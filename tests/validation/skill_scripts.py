@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from console import INTERRUPTED_EXIT
+
 import ast
 import contextlib
 import functools
@@ -56,7 +58,6 @@ from command_wrappers import (
     trap_action,
     unwrapped,
 )
-from console import INTERRUPTED_EXIT
 from device_names import is_reserved_device_name
 from diff_paths import DRIVE
 from duplication import SKILL_CORE_SCRIPTS
@@ -2026,6 +2027,20 @@ def console_entry_points(root: Path) -> list[Path]:
     )
 
 
+def program_modules(root: Path) -> list[Path]:
+    """The Python whose __main__ block is held to run_main: console_entry_points, ejryan89-skill-core's modules, and
+    everything under tests/ but its fixtures, regression suites aside."""
+    fixtures = root / "tests" / "fixtures"
+    more = [
+        *file_presence.matching(root / SKILL_CORE_SCRIPTS, "*.py"),
+        *file_presence.matching(root / "tests", "**/*.py", skip=lambda folder: folder == fixtures),
+    ]
+    return sorted(
+        {*console_entry_points(root), *(path for path in more if not is_test_script(path))},
+        key=lambda path: path.relative_to(root).as_posix(),
+    )
+
+
 # The standard streams run_main configures, under every name sys gives them.
 STANDARD_STREAMS = frozenset(
     f"sys.{name}" for stream in ("stdin", "stdout", "stderr") for name in (stream, f"__{stream}__")
@@ -2357,9 +2372,33 @@ def _runs_through_the_runner(statement: ast.stmt, aliases: dict[str, str]) -> bo
     )
 
 
+# The table that excuses a module's __main__ block from starting with run_main, and its one key.
+MAIN_ALLOWANCE = "MAIN_ALLOWED"
+MAIN_BLOCK = "__main__"
+
+
+def _main_block_problems(name: str, tree: ast.Module, aliases: dict[str, str]) -> list[str]:
+    """Each __main__ block that does not start with run_main in a module that gives no reason in MAIN_ALLOWED, or the
+    table when every block does."""
+    bypassing = [node.lineno for node in main_blocks(tree) if not _runs_through_the_runner(node.body[0], aliases)]
+    allowed = module_allowance(tree, MAIN_ALLOWANCE)
+    if not bypassing:
+        unused = f"every __main__ block starts with {CONSOLE_RUNNER}(), so delete it"
+        return [] if allowed == {} else [f"{name}: {MAIN_ALLOWANCE} sanctions nothing: {unused}"]
+    if allowed is not None and set(allowed) == {MAIN_BLOCK}:
+        return []
+    return [
+        f"{name}:{line} does not call {SKILL_CORE}'s {CONSOLE_RUNNER}() first in its __main__ block; see {CONSOLE_DOC}"
+        for line in bypassing
+    ]
+
+
 def console_setup_problems(root: Path) -> list[str]:
-    """Report an entry point whose __main__ block does not start by calling ejryan89-skill-core's run_main(), and a
-    module that reconfigures a stream's encoding itself.
+    """Report a program, a module program_modules lists, whose __main__ block does not start by calling
+    ejryan89-skill-core's run_main(), unless the module says why beside it as `MAIN_ALLOWED = {"__main__": reason}`, or
+    that runs main outside one; such a table that excuses nothing; and a module console_entry_points lists that
+    reconfigures a stream's encoding itself. A stated limit: a program with no __main__ block that runs no main is not
+    read as one.
 
     Skill scripts, deploy.py, the deployer, and tools/ print paths and text the user wrote, which a Windows pipe's
     legacy code page cannot encode, and promise a FAILED line, never a traceback, when they fail; one runner sets up
@@ -2370,19 +2409,16 @@ def console_setup_problems(root: Path) -> list[str]:
     through a function's parameter or return, an attribute, a container, or a descriptor that arithmetic computes.
     """
     problems: list[str] = []
-    for _, name, tree in python_trees(console_entry_points(root), root, problems):
+    held_to_streams = set(console_entry_points(root))
+    for path, name, tree in python_trees(program_modules(root), root, problems):
         aliases = import_aliases(tree)
-        problems += [
-            f"{name}:{line} reconfigures a stream itself; call {CONSOLE_RUNNER}() from {SKILL_CORE} instead; "
-            f"see {CONSOLE_DOC}"
-            for line in _stream_change_lines(tree, aliases)
-        ]
-        for node in main_blocks(tree):
-            if not _runs_through_the_runner(node.body[0], aliases):
-                problems.append(
-                    f"{name}:{node.lineno} does not call {SKILL_CORE}'s {CONSOLE_RUNNER}() first in its __main__ "
-                    f"block; see {CONSOLE_DOC}"
-                )
+        if path in held_to_streams:
+            problems += [
+                f"{name}:{line} reconfigures a stream itself; call {CONSOLE_RUNNER}() from {SKILL_CORE} instead; "
+                f"see {CONSOLE_DOC}"
+                for line in _stream_change_lines(tree, aliases)
+            ]
+        problems += _main_block_problems(name, tree, aliases)
         problems += [
             f'{name}:{line} runs main outside an `if __name__ == "__main__":` block, so importing it runs it; run '
             f"{SKILL_CORE}'s {CONSOLE_RUNNER}(main) first in that block instead; see {CONSOLE_DOC}"
@@ -3417,7 +3453,7 @@ POWERSHELL_TEMPORARY = re.compile(
 # the env: drive given no name after it, as `Join-Path Env: TEMP` and "Env:$name" give, and a lookup through the
 # Environment class given anything but one string literal that expands no variable.
 POWERSHELL_UNREAD_VARIABLE = re.compile(
-    r"(?<![\w-])env:(?![\\/]?[A-Za-z_]\w*)"
+    r"(?<![\w-])env:(?![\\/]?[^\W\d]\w*)"
     r"|GetEnvironmentVariable\(\s*(?!['\"][^'\"$]*['\"]\s*[,)])"
     r"|GetEnvironmentVariables\(\)\s*(?:\[|\.(?:get_)?Item\()\s*(?!['\"][^'\"$]*['\"]\s*[\])])",
     re.IGNORECASE,

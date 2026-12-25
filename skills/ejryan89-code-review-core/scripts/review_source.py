@@ -5,14 +5,15 @@ review_snapshot's UPFRONT_CHARACTERS, a `$` or a character of the reviewer guard
 lists every other path the snapshot can hold, with its blob id, in the snapshot's manifest. A reviewer whose prompt
 names these commands reads any other file, and searches the commit, through them. A snapshot that holds every file
 already has only the search, over the snapshot's own files, which serves a reviewer the runtime gives no Grep or Glob,
-as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
+as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL. Each runs by the Python command
+review-prs's grant names, PYTHON below:
 
-  python -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
+  <PYTHON> -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
       Writes the head file at <path> into the snapshot from the commit, by the blob id the manifest lists, and
       prints `SOURCE_FILE <absolute path>` to Read; `EXCLUDED <path> <reason>` when the snapshot leaves it out; or
       `FAILED <reason>`, as for a path the commit does not hold. Nothing here counts the fetch: the reviewer
       guard counts the Read of the file it prints, which is how the reviewer reaches the file's content.
-  python -B "<this script>" source-search --run "<run>" --role "<role>" --pattern='<pattern>'
+  <PYTHON> -B "<this script>" source-search --run "<run>" --role "<role>" --pattern='<pattern>'
       Prints `MATCH <path>:<line>: <text>` for each line of the commit's files that matches the extended regular
       expression, in the paths the snapshot can hold, then `MATCHES <n>`, or `MATCHES more than <n>` when it stopped.
       The reviewer guard counts the search as one search by the role when it allows the command, so this script
@@ -41,18 +42,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import errno
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import errno
+import os
 
 import file_presence
 import json_writer
 from atomic_file import read_refusals, while_refused
-from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path

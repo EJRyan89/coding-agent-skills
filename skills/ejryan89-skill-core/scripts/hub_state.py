@@ -26,7 +26,9 @@ raises GitError with git's reason. An untracked file named `._<name>` that is a 
 AppleDouble header `00 05 16 07 00 02 00 00`, and stands beside a `<name>` in its folder, the sidecar macOS writes
 beside a file on a FAT, exFAT, or SMB volume, is not a changed path. A tracked one, modified or not, and an untracked
 one without the header, without a `<name>` beside it, in a wholly untracked folder status names as the folder, or
-whose folder or checkout top cannot be read, are each still a changed path.
+whose folder or checkout top cannot be read, are each still a changed path. An untracked `.DS_Store` that is a
+regular file and opens with Finder's header, the store Finder writes into each folder it opens, is not a changed path
+either, and any other `.DS_Store` is one, under the same rules.
 
 The hub's git configuration is shared by every worktree, so a program that writes it can add a hook path or an alias
 that reaches every worktree. The check reads that file's own settings with `git config --local`, not following an
@@ -61,6 +63,7 @@ calls it, the record is only read. Its limits:
 
 - A write to the hub of an untracked file shaped as a sidecar, `._<name>` holding the AppleDouble header beside
   `<name>`, is not named.
+- A write to the hub of an untracked `.DS_Store` holding Finder's header is not named.
 - The record is a detector's memory, not a control: whatever can write the configuration can delete or rewrite the
   record beside it.
 - A setting in a file the configuration includes, the worktree-specific `config.worktree`, or the global or system

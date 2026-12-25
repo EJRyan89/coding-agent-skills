@@ -89,8 +89,6 @@ PLAIN_WORD = re.compile(r"[A-Za-z][a-z]*")
 CODE_PATH = re.compile(r"[^`\s]+")
 # A bare path is ejryan89-skill-core's prose_paths PROSE_PATH, read whole, so a path never starts after a `%` or `\`.
 BARE_PATH = re.compile(PROSE_PATH)
-# One entry of a tool list written as text: comma- or space-separated, with a parenthesized pattern kept whole.
-TOOL_ENTRY = re.compile(r"[^,\s(]+(?:\([^)]*\))?")
 AGENT_DIRECTORIES = (".claude/agents/", ".github/agents/")
 
 
@@ -124,7 +122,8 @@ def _tool_grant(skill: str, text: str) -> tuple[list[str] | None, int]:
     """The tool list a skill's frontmatter grants, from `tools` (agents) or `allowed-tools` (skills), and the line
     number where its body starts. None is no list, so every tool is inherited.
 
-    A list written as text (`Read, Grep` or `Read Grep`) is split into entries, keeping `Bash(git log:*)` whole.
+    A list written as text (`Read, Grep` or `Read Grep`) is split into entries by frontmatter.allowed_grants, keeping
+    `Bash(git log:*)` whole.
     """
     try:
         found = frontmatter.split(frontmatter.document_lines(text))
@@ -132,11 +131,10 @@ def _tool_grant(skill: str, text: str) -> tuple[list[str] | None, int]:
             return None, 1
         document = frontmatter.Frontmatter(found[0])
         value = document.value("tools") if "tools" in document else document.value("allowed-tools")
+        grants = None if value is None else frontmatter.allowed_grants(value)
     except frontmatter.FrontmatterError as exc:
         raise RuntimeContractError(f"The review skill {skill} has frontmatter that cannot be read: {exc}") from exc
-    if isinstance(value, str):
-        value = TOOL_ENTRY.findall(value)
-    return value, found[1] + 1
+    return grants, found[1] + 1
 
 
 def frontmatter_value(source: str, text: str, key: str) -> str | None:
@@ -192,7 +190,7 @@ def inspect_skill(skill: str, text: str, commit: str, repository_files: set[str]
     """Whether a review skill starts subagents, from its tool list and its text, with the evidence."""
     tools, body_start = _tool_grant(skill, text)
     names = {_tool_name(item) for item in tools} if tools is not None else None
-    can_delegate = names is None or "*" in names or bool(names & DELEGATION_TOOLS)
+    can_delegate = names is None or frontmatter.EVERY_TOOL in (tools or []) or bool(names & DELEGATION_TOOLS)
     own = PurePosixPath(skill)
     # Every file of a name: .claude/agents/ and .github/agents/ may both define it, and the skill needs each.
     agents: dict[str, list[str]] = {}

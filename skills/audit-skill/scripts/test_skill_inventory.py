@@ -1010,6 +1010,13 @@ class ToolsTests(TemporaryTestCase):
             "node tools/a.js *": False,
             "node --require ./hook.js tools/a.js *": False,
             "node --require=./hook.js tools/a.js *": False,
+            "node --env-file e.env tools/a.js *": False,
+            "node -C dev tools/a.js *": False,
+            "node --conditions=dev tools/a.js *": False,
+            "node --env_file e.env tools/a.js *": False,
+            "node --env_file=a_b.env tools/a.js *": False,
+            "node --env_file=e.env -e tools/a.js *": True,
+            "node -C=dev tools/a.js *": True,
             "node --no-warnings tools/a.js *": True,
             "node -e tools/a.js *": True,
         }
@@ -1648,6 +1655,19 @@ class ScanTests(TemporaryTestCase):
             "node -e 'console.log(1)'",
             "node --no-warnings -pe '1'",
             "node --eval='1'",
+            "node --env-file e.env -e 'console.log(1)'",
+            "node -C dev -e 'console.log(1)'",
+            "node --experimental-loader ./hooks.mjs -e '1'",
+            "node --test-reporter ./report.mjs -p '1'",
+            "node --permission --allow-fs-read ./data.js -p '1'",
+            # Node reads an underscore in a long option's name as a dash.
+            "node --no-warnings --experimental_loader ./hooks.mjs -e '1'",
+            "node --test_reporter ./report.mjs --print '1'",
+            "node --allow_fs-read ./data.js --eval='1'",
+            # An option no table holds, whose next word may be its value.
+            "node --title x -e '1'",
+            "node --title x --no-warnings --redirect-warnings out.txt -pe '1'",
+            "echo '1' | node --title x -",
             "pwsh -Command '1'",
             "pwsh -NoProfile -c '1'",
             "pwsh -cwa 'Get-Item $args' x",
@@ -1672,6 +1692,15 @@ class ScanTests(TemporaryTestCase):
                     self.assertEqual(0, code, error)
                     self.assertIn("generated-code", [line.split()[3] for line in lines])
 
+    def test_a_here_document_s_delimiter_is_read_in_ascii(self) -> None:
+        # A long s folds to an ASCII letter when case is ignored.
+        for delimiter, cued in (("EOF", True), ("eof", True), ("\u017f", False)):
+            with self.subTest(delimiter=delimiter):
+                skill = write(self.root / "SKILL.md", f"```bash\ncat <<{delimiter}\nx\n{delimiter}\n```\n")
+                code, lines, error = run("scan", str(skill))
+                self.assertEqual(0, code, error)
+                self.assertEqual(cued, "generated-code" in [line.split()[3] for line in lines if line])
+
     def test_a_plain_python_command_is_not_generated_code(self) -> None:
         token = "{{" + "PYTHON}}"
         for command in (
@@ -1684,6 +1713,16 @@ class ScanTests(TemporaryTestCase):
             "cpython -c 'print(1)'",
             "node scripts/count.js -e",
             "node -r ./setup.js scripts/count.js -e",
+            "node --env-file e.env serve -p 8080",
+            "node --env_file e.env serve -p 8080",
+            "node --env_file=a_b.env serve -p 8080",
+            # An option no table holds: the script after it, by its suffix, after `=`, or past one value.
+            "node --no-warnings scripts/count.js -p 8080",
+            "node --title x scripts/count.js -e",
+            "node --title=x serve -p 8080",
+            "node --title x serve -p 8080",
+            "node --no-warnings --env-file e.env serve -p 8080",
+            "node --title -- serve -p 8080",
             "pwsh -File scripts/count.ps1 -Command x",
             "pwsh -NoProfile -ExecutionPolicy Bypass -File x.ps1",
             "pwsh x.ps1",
@@ -2110,6 +2149,8 @@ def test_a_deterministic_prose_shape_is_its_cue(line: str, cue: str, tmp_path: P
         "Then add `--force` when given. Ask once for the run, never per pull request.",
         # A value shown once, a recommendation to split a file, and lines that come in groups.
         "Associate it using the finding's label, such as `v2 F002`, as the report shows it.",
+        # A span of long s letters, which fold to an ASCII letter, holds no status word.
+        "When it refuses, report it as `\u017f\u017f\u017f` below.",
         "Recommend splitting the body into reference files.",
         "`CONFLICT` lines come in groups of two or more versions.",
         "- **`judgment`**: the evaluation's result for that model.",
@@ -3530,13 +3571,13 @@ class AgentTests(SourceTreeTestCase):
         forged = GUARDED_AGENT.replace("model: inherit", "model: in\u2028herit\x85").replace(
             "timeout: 30", "timeout: 3\u20290"
         )
-        definition = self.agent("guarded", forged.replace("tools: Read, Grep", "tools: Read\u2028[31m, Grep"))
+        definition = self.agent("guarded", forged.replace("tools: Read, Grep", "tools: Read, Bash(x\u2028[31m), Grep"))
         code, lines, error = run("scan", str(skill.parent))
         self.assertEqual(0, code, error)
         self.assertEqual(
             [
                 f"AGENT guarded {definition.as_posix()}",
-                "AGENT_TOOLS guarded Read,[31m,Grep",
+                "AGENT_TOOLS guarded Read,Bash(x[31m),Grep",
                 "AGENT_MODEL guarded inherit",
                 "AGENT_CLAUDE_MD guarded omitted",
                 "AGENT_HOOK guarded PreToolUse Read|Grep python timeout=30 on_failure=block",
@@ -3545,6 +3586,46 @@ class AgentTests(SourceTreeTestCase):
             [line for line in lines if line.startswith("AGENT")],
         )
         self.assertEqual([], [line for line in lines if LINE_UNSAFE.search(line)])
+
+    def test_tools_is_read_entry_by_entry_and_text_that_is_no_entry_makes_the_definition_unreadable(self) -> None:
+        # Claude Code's sub-agents page writes `Agent(worker, researcher)` in tools, a comma inside one entry.
+        skill = self.skill("Start one fresh subagent of type `guarded` for each role.\n", {"agent_deps": ["guarded"]})
+        for written, line in (
+            ("tools: Agent(worker, researcher), Read", "AGENT_TOOLS guarded Agent(worker,researcher),Read"),
+            ('tools:\n  - "Agent(worker, researcher)"\n  - Read', "AGENT_TOOLS guarded Agent(worker,researcher),Read"),
+            ("tools: Read; Grep", "holds text that is no entry: ';'"),
+        ):
+            with self.subTest(written=written):
+                definition = self.agent("guarded", GUARDED_AGENT.replace("tools: Read, Grep", written))
+                code, lines, error = run("scan", str(skill.parent))
+                self.assertEqual(0, code, error)
+                if line.startswith("AGENT_TOOLS"):
+                    self.assertIn(line, lines)
+                else:
+                    self.assertIn(f"AGENT_UNREADABLE {definition.as_posix()} tools {line}", lines)
+
+    def test_a_grant_whose_pattern_s_end_is_unclear_fails_tools_rather_than_hiding_the_grants_after_it(self) -> None:
+        skill = write(
+            self.root / "skills" / "alpha" / "SKILL.md",
+            '---\nname: alpha\nallowed-tools: Read, Bash(printf "(" *), Agent\n---\nBody.\n',
+        )
+        reason = (
+            "a quoted or escaped parenthesis changes where the pattern of Bash ends; take it, or the quote, out of "
+            "the pattern"
+        )
+        code, lines, _ = run("tools", str(skill))
+        self.assertEqual((1, [f"FAILED {skill.as_posix()}: {reason}"]), (code, lines))
+
+    def test_an_empty_tools_list_grants_no_tool_and_the_rest_of_the_definition_is_reported(self) -> None:
+        # Claude Code's errors page: "If you leave the `tools` list empty ... launches the subagent without tools."
+        skill = self.skill("Start one fresh subagent of type `guarded` for each role.\n", {"agent_deps": ["guarded"]})
+        for written in ("tools: []", 'tools: ""', 'tools: [""]'):
+            with self.subTest(written=written):
+                self.agent("guarded", GUARDED_AGENT.replace("tools: Read, Grep", written))
+                lines = self.lines("scan", skill.parent, ("AGENT",))
+                self.assertIn("AGENT_TOOLS guarded none", lines)
+                self.assertIn("AGENT_MODEL guarded inherit", lines)
+                self.assertTrue(any(line.startswith("AGENT_HOOK guarded PreToolUse") for line in lines), lines)
 
     def test_a_definition_holding_a_control_character_yaml_forbids_is_unreadable_on_one_line(self) -> None:
         # YAML 1.2 allows ESC nowhere in a stream, so the reader refuses the definition rather than read its grants.
@@ -4189,6 +4270,17 @@ class RuntimeSupportTests(SourceTreeTestCase):
 
     def full(self, **extra: object) -> dict[str, object]:
         return {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}, **extra}
+
+    def test_a_scoped_grant_s_need_is_shown_by_the_grant_as_written(self) -> None:
+        skill = self.skill(
+            "Start a subagent of type `guarded`.\n",
+            self.full(agent_deps=["guarded"]),
+            frontmatter="allowed-tools: Agent(guarded, Explore)\n",
+        )
+        self.agent("guarded")
+        lines = self.runtime(skill)
+        self.assertIn("RUNTIME_NEEDS agent-delegation grant Agent(guarded, Explore)", lines)
+        self.assertIn("RUNTIME_NEEDS fail-closed-agent-hooks agent guarded", lines)
 
     def test_full_on_a_runtime_that_lacks_the_guard_an_agent_needs_is_overclaimed(self) -> None:
         skill = self.skill(
@@ -7282,6 +7374,30 @@ def test_the_one_folder_listings_leave_out_a_sidecar_beside_its_file_and_keep_an
     assert [path.name for path in scripts] == ["._check.py", "check.py", "run.py"]
 
 
+def test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other(tmp_path: Path) -> None:
+    # Finder's header, written out rather than taken from ds_store, so the inventory is held to the bytes Finder
+    # writes; it holds on every platform.
+    finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 4
+    skill = tmp_path / "Skill With Spaces"
+    write(skill / "SKILL.md", "---\nname: demo\ndescription: Demo.\n---\nRun `scripts/run.py`.\n")
+    write(skill / "scripts" / "run.py", "print('x')\n")
+    write(skill / "references" / "notes.md", "Notes.\n")
+    code, before, error = run("inventory", str(skill))
+    assert (code, error) == (0, "")
+    for folder in (skill, skill / "scripts", skill / "references"):
+        write(folder / ".DS_Store", finders)
+    code, after, error = run("inventory", str(skill))
+    assert (code, error) == (0, "")
+    assert after == before
+    # One that does not open with Finder's header is the skill's own file, and is counted.
+    write(skill / "scripts" / ".DS_Store", "my own notes, long enough to hold a header\n")
+    code, kept, error = run("inventory", str(skill))
+    assert (code, error) == (0, "")
+    files = [line.rsplit(" ", 3) for line in kept if line.startswith("FILE ") and line not in before]
+    assert [(kind, size, path) for kind, size, _tokens, path in files] == [("FILE data", "43", "scripts/.DS_Store")]
+    assert next(line for line in kept if line.startswith("TOTAL data ")).startswith("TOTAL data 1 43 ")
+
+
 def test_local_names_are_a_function_s_parameters_and_own_bindings_but_its_declared_and_nested_scopes_names() -> None:
     tree = ast.parse(
         "def outer(a, /, b, *rest, c, **more):\n"
@@ -7931,6 +8047,13 @@ def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script
     # Only the exit statements were read, so a stated 1 for a terminating error was a false EXIT_MISMATCH.
     facts = skill_inventory.shell_facts(script, ".ps1")
     assert (facts.codes, facts.unread) == ({0, 1}, [])
+
+
+@pytest.mark.parametrize("folded", ["\u017f", "\u212a", "\u0131", "\u0130"])
+def test_an_error_action_parameter_is_spelled_in_ascii(folded: str) -> None:
+    # pwsh reads no letter that only folds to an ASCII one as part of the parameter's name.
+    assert skill_inventory.POWERSHELL_ERROR_ACTION.search(" -ErrorAction Stop")
+    assert not skill_inventory.POWERSHELL_ERROR_ACTION.search(f" -ErrorA{folded}tion Stop")
 
 
 @pytest.mark.parametrize(

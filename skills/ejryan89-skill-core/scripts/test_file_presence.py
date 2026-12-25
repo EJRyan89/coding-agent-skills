@@ -842,6 +842,25 @@ class SidecarTests(unittest.TestCase):
             sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*")),
         )
 
+    def test_sidecars_take_a_ds_store_finder_wrote_so_a_copy_holds_none_and_keep_any_other(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, so the copy is held to the bytes Finder writes.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        for name in ("note.md", "docs/inner.md"):
+            self.plant(name, b"text\n")
+        for store in (".DS_Store", "docs/.DS_Store"):
+            self.plant(store, finders)
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.assertEqual({".DS_Store"}, file_presence.sidecars(self.root, [path.name for path in self.root.iterdir()]))
+        self.assertEqual(set(), file_presence.sidecars(self.root / "own", [".DS_Store"]))
+        target = tempfile.TemporaryDirectory()
+        self.addCleanup(target.cleanup)
+        copy = Path(target.name) / "copy"
+        shutil.copytree(self.root, copy, ignore=file_presence.sidecars)
+        self.assertEqual(
+            ["docs", "docs/inner.md", "note.md", "own", "own/.DS_Store"],
+            sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*")),
+        )
+
     def test_a_dot_underscore_entry_whose_header_or_metadata_cannot_be_read_is_listed(self) -> None:
         self.plant("note.md", b"text\n")
         self.plant("._note.md")
@@ -868,6 +887,51 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual(["._alone.md", "note.md"], self.names(file_presence.listed(self.root)))
         self.assertEqual(["._note.md"], opened)
 
+    def test_a_ds_store_finder_wrote_is_neither_listed_nor_matched_and_any_other_is(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, so the listing is held to the bytes Finder
+        # writes.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        for name in ("note.md", "agents/reviewer.agent.md"):
+            self.plant(name, b"text\n")
+        for store in (".DS_Store", "agents/.DS_Store"):
+            self.plant(store, finders)
+        self.assertEqual(["agents", "note.md"], self.names(file_presence.listed(self.root)))
+        self.assertEqual(["agents", "note.md"], self.names(matching(self.root, "*")))
+        self.assertEqual(["agents/reviewer.agent.md"], self.names(matching(self.root, "agents/*")))
+        self.assertEqual(["agents/reviewer.agent.md", "note.md"], self.names(matching(self.root, "**/*.md")))
+        self.assertEqual([], self.names(matching(self.root, "**/.DS_Store")))
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.assertEqual(["own/.DS_Store"], self.names(file_presence.listed(self.root / "own")))
+        self.assertEqual(["own/.DS_Store"], self.names(matching(self.root, "**/.DS_Store")))
+
+    def test_a_pattern_in_another_case_matches_no_system_file_where_the_folder_folds_case(self) -> None:
+        # `matching` compares a name as its folder's file system does, so where it folds case `.ds_store` and
+        # `._note.MD` match the entries `.DS_Store` and `._NOTE.md`; the system's files are left out before any name is
+        # compared, so a pattern reaches only the store and the `._` entry `listed` gives, whichever way names compare.
+        self.plant("note.md", b"text\n")
+        self.plant("._note.md")
+        self.plant(".DS_Store", b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.plant("own/._NOTE.md")
+        for folds, store, sidecar in ((True, ["own/.DS_Store"], ["own/._NOTE.md"]), (False, [], [])):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.dict(path_keys._FOLDS_CASE, clear=True),
+                mock.patch.object(path_keys, "_asked_folds_case", return_value=folds),
+            ):
+                self.assertEqual(["note.md", "own"], self.names(file_presence.listed(self.root)))
+                self.assertEqual(store, self.names(matching(self.root, "**/.ds_store")))
+                self.assertEqual(sidecar, self.names(matching(self.root, "**/._note.MD")))
+
+    def test_a_ds_store_whose_metadata_cannot_be_read_is_listed_and_matched(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, so only the raised metadata read keeps it.
+        self.plant("note.md", b"text\n")
+        self.plant(".DS_Store", b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        # An entry whose own metadata cannot be read, as `folder_walk.is_ds_store_entry` raises for one.
+        with mock.patch.object(folder_walk, "is_ds_store_entry", side_effect=PermissionError(13, "Permission denied")):
+            self.assertEqual([".DS_Store", "note.md"], self.names(file_presence.listed(self.root)))
+            self.assertEqual([".DS_Store"], self.names(matching(self.root, "**/.DS_Store")))
+
     def test_untracked_sidecars_are_the_untracked_names_listed_leaves_out(self) -> None:
         for name in ("note.md", "docs/inner.md", "plain.md"):
             self.plant(name, b"text\n")
@@ -888,6 +952,26 @@ class SidecarTests(unittest.TestCase):
         found = file_presence.untracked_sidecars(self.root, untracked)
         self.assertEqual(frozenset({"._note.md", "._docs", "docs/._inner.md"}), found)
         self.assertEqual(frozenset(), file_presence.untracked_sidecars(self.root, []))
+
+    def test_untracked_sidecars_takes_an_untracked_ds_store_finder_wrote_and_keeps_any_other(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as git_worktrees' and the .NET skills' readings
+        # of a checkout's untracked files drop it.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        self.plant("note.md", b"text\n")
+        for store in (".DS_Store", "docs/.DS_Store"):
+            self.plant(store, finders)
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.plant("folder/.DS_Store/inner.md", b"text\n")
+        untracked = [
+            "note.md",
+            ".DS_Store",
+            "docs/.DS_Store",
+            "own/.DS_Store",
+            "folder/.DS_Store/inner.md",
+            "missing/.DS_Store",
+        ]
+        found = file_presence.untracked_sidecars(self.root, untracked)
+        self.assertEqual(frozenset({".DS_Store", "docs/.DS_Store"}), found)
 
     def test_untracked_sidecars_lists_each_folder_once_and_only_for_a_dot_underscore_name(self) -> None:
         for name in ("a.md", "b.md", "docs/c.md"):

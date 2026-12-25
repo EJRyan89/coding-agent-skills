@@ -24,6 +24,7 @@ import bounded_process
 import job_tree
 from bounded_process import Finished, run_bounded
 from process_identity import process_status
+from test_job_tree import ended
 
 # The prompt switches, written out here rather than read from bounded_process, so the pins below fail when the
 # module's set changes: git's terminal prompt and every askpass helper git or ssh would start, Git Credential Manager's
@@ -384,20 +385,24 @@ class BoundedProcessTests(unittest.TestCase):
     def test_a_process_left_holding_the_output_does_not_hold_the_timeout(self) -> None:
         # The command starts a child that inherits its output and outlives it, as git-remote-https can. The child holds
         # it until the test releases it, so a call that read the output to its end would return only once the child
-        # had gone and created its marker.
+        # had gone and created its marker. The folder goes only once the child has ended: a marker created while the
+        # folder is removed fails the removal, and a child whose release file went first would run on to its cap.
         with tempfile.TemporaryDirectory() as temporary:
-            release, marker = Path(temporary) / "release", Path(temporary) / "marker"
+            release, marker, started = (Path(temporary) / name for name in ("release", "marker", "started"))
             program = (
                 "import subprocess, sys, time\n"
                 f"held = subprocess.Popen([sys.executable, '-c', {HELD_PROGRAM!r}, *{[str(release), str(marker)]!r}])\n"
+                f"print(held.pid, flush=True); open({str(started)!r}, 'w').close()\n"
                 "time.sleep(600)\n"
             )
             try:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    run_bounded([sys.executable, "-c", program], 1)
+                with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                    run_bounded([sys.executable, "-c", program], 1, tree=OnceWritten(started))
                 self.assertFalse(marker.exists(), "the call returned while the child still held the output")
             finally:
                 release.touch()
+            child = int(raised.exception.output)
+            self.assertTrue(ended(child, STARTUP_SECONDS), f"process {child} still ran after its release")
 
     def test_a_missing_command_raises_file_not_found(self) -> None:
         with self.assertRaises(FileNotFoundError):

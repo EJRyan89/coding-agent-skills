@@ -110,19 +110,21 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import failed_line, run_main
+
 import argparse
 import ast
 import io
 import os
 import re
-import sys
 import tokenize
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_writer
@@ -146,7 +148,6 @@ from conditions import (
     unread_lines,
     unset_variables_line,
 )
-from console import failed_line, run_main
 from diff_paths import HUNK_HEADER
 from suite_names import SUITE_NAME_PATTERNS
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
@@ -209,7 +210,7 @@ POWERSHELL_DOUBLE_QUOTES = frozenset('"\u201c\u201d\u201e')
 POWERSHELL_HEADER = re.compile(
     r"(?<![^\r\n\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000)+,;{}])function"
     r"[\x00\r\n\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
-    r"(?:(?:global|script|local|private):)?([A-Za-z_][\w-]*)",
+    r"(?:(?:global|script|local|private):)?([^\W\d][\w-]*)",
     re.IGNORECASE,
 )
 # A call: a dotted name, not itself an attribute of something else, followed by its opening parenthesis.

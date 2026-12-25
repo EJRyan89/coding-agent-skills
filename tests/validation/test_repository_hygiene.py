@@ -72,6 +72,9 @@ class RepositoryHygieneFixtures(unittest.TestCase):
                 "synced.md": f"C:/Data/{synced}/notes\n",
                 "internal.md": f"https://{internal}\n",
                 "public.md": "https://github.com/contoso/tools-internal-docs\n",
+                # A Kelvin sign, which is no drive's letter and which no organization's name holds.
+                "drive.md": "\u212a:\\" + "Users\\someuser\\tools\n",
+                "kelvin.md": f"https://github.com/\u212a{'-internal'}/tools\n",
             }
             for name, content in samples.items():
                 (root / name).write_text(content, encoding="utf-8")

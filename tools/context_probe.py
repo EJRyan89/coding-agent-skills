@@ -50,19 +50,21 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import failed_kind, run_main
+
 import argparse
 import hashlib
 import re
 import stat
-import sys
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -76,7 +78,6 @@ import folder_walk
 import json_reader
 import json_writer
 from audit_ai_config import CLAUDE_HOOKS
-from console import failed_kind, run_main
 from git_client import GitClient, GitError
 from link_probe import is_link_or_junction
 from markdown_sections import document_headings, find_fences

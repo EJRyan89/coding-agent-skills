@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path, PurePosixPath
 
 import file_presence
@@ -482,12 +482,38 @@ def _tool_option_problems(
         for source in unreadable
     ]
     written = {_as_skill_grant(grant, aliases): grant for grant in grants}
-    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(list(written)), []):
+    try:
+        entries = frontmatter.allowed_entries(list(written))
+        started = frontmatter.allowed_entries(grants)
+    except frontmatter.FrontmatterError as error:
+        return [*problems, f"{where} passes {option} grants that cannot be read: {error}; see {GRANTS_DOC}"]
+    for line in skill_inventory.grant_findings(entries, []):
         kind, _, detail = line.partition(" ")
         problem = pattern_problem(where, kind, written.get(detail, detail))
         if problem is not None:
             problems.append(problem)
-    return problems + prime(lambda: started_tool_problems(where, skill_inventory.allowed_entries(grants)))
+    return problems + prime(lambda: started_tool_problems(where, started))
+
+
+def _skill_entries(
+    root: Path, skill_files: list[Path], problems: list[str]
+) -> Iterator[tuple[str, list[tuple[str, str | None]]]]:
+    """Each skill's file name and its allowed-tools entries, with a problem added for one whose frontmatter or
+    allowed-tools cannot be read, which is not given."""
+    for skill_md in skill_files:
+        name = skill_md.relative_to(root).as_posix()
+        try:
+            found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
+            document = frontmatter.Frontmatter(found[0] if found else [])
+        except frontmatter.FrontmatterError as error:
+            problems.append(f"{name}: its frontmatter cannot be read: {error}")
+            continue
+        try:
+            entries = frontmatter.allowed_entries(document.value(frontmatter.ALLOWED_TOOLS_KEY))
+        except frontmatter.FrontmatterError as error:
+            problems.append(f"{name}: its allowed-tools cannot be read: {error}")
+            continue
+        yield name, entries
 
 
 def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
@@ -495,15 +521,8 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
     tools/checkout.py's checkout_root, so the grant would pre-approve the tool writing into any directory, the
     deployer's skills directories included."""
     problems: list[str] = []
-    for skill_md in skill_files:
-        name = skill_md.relative_to(root).as_posix()
-        try:
-            found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
-        except frontmatter.FrontmatterError as error:
-            problems.append(f"{name}: its frontmatter cannot be read: {error}")
-            continue
-        document = frontmatter.Frontmatter(found[0] if found else [])
-        for tool, pattern in skill_inventory.allowed_entries(document.value("allowed-tools")):
+    for name, entries in _skill_entries(root, skill_files, problems):
+        for tool, pattern in entries:
             match = GRANTED_TOOL.match(pattern or "")
             if pattern is None or "*" not in pattern or match is None or not file_presence.is_present(root / match[1]):
                 continue
@@ -678,16 +697,7 @@ def repository_tool_grant_problems(
     A stated limit: a granted `.sh` or `.ps1` script that starts such a tool is not read, since only a Python script
     can state RUNS_REPOSITORY_CODE; no skill holds a shell script that starts one."""
     problems: list[str] = []
-    grants: list[tuple[str, list[tuple[str, str | None]]]] = []
-    for skill_md in skill_files:
-        name = skill_md.relative_to(root).as_posix()
-        try:
-            found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
-            allowed = frontmatter.Frontmatter(found[0] if found else []).value("allowed-tools")
-        except frontmatter.FrontmatterError as error:
-            problems.append(f"{name}: its frontmatter cannot be read: {error}")
-            continue
-        grants.append((name, skill_inventory.allowed_entries(allowed)))
+    grants = list(_skill_entries(root, skill_files, problems))
     # Every skill's PowerShell grants are read in one pwsh start.
     return problems + prime(
         lambda: [problem for name, entries in grants for problem in started_tool_problems(name, entries, marked)]

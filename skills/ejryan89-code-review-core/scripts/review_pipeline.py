@@ -40,26 +40,27 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+
 import argparse
 import contextlib
 import functools
 import os
 import shutil
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any, NamedTuple
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_writer
 import private_folder
 import whole_number
-from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from flat_text import single_line
 from github_client import GitHubError
 from path_containment import overlaps, resolved_path
@@ -239,6 +240,7 @@ from review_specialists import (
     reviewer_models,
     role_diff_file,
     role_summaries,
+    write_entrypoint_analyzers,
 )
 from review_vocabularies import guard_runs
 
@@ -658,6 +660,7 @@ def _write_roles(
         prompt_path = run / "reviewer.prompt.md"
         attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
         request = read_json(request_path, reviewer_written=True)
+        analyzers = write_entrypoint_analyzers(run, Path(request["source_snapshot"]["root"]), manifest)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
         for attempt, (prompt, result) in enumerate(files):
             atomic_write_text(
@@ -669,6 +672,7 @@ def _write_roles(
                     reviewer_root=reviewer_root,
                     entrypoint=entrypoint,
                     result_file=result,
+                    analyzers=analyzers,
                     self_check=self_check_command(run, adapter["name"], attempt) if hosting.commands else "",
                     links=links,
                     local_checkout=checkout,

@@ -26,10 +26,11 @@ Exit status:
 
 from __future__ import annotations
 
+from console import run_main
+
 import argparse
 import sys
 
-from console import run_main
 from flat_text import flat_text, single_line
 
 FORMS = ("line", "lines")

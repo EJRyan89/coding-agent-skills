@@ -333,13 +333,18 @@ repository and pull request number the result carries.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import errno
 import fnmatch
 import os
 import re
-import sys
 import tempfile
 from collections import Counter, deque
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
@@ -347,11 +352,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise, takewhile
-from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
-from typing import Any, NamedTuple, override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from typing import Any, NamedTuple, TypeVar, override
 
 import audit_findings
 import bash_syntax
@@ -374,12 +376,12 @@ import skill_menu
 import whole_number
 from agent_skills import is_skill_file
 from bash_syntax import BashSyntaxError, Simple
-from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, program_name
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import SKIPPED_FOLDERS, Walk
+from frontmatter import allowed_entries, entry_text
 from git_client import GitClient, GitError
 from link_destinations import link_destinations
 from link_probe import is_link_or_junction
@@ -422,6 +424,10 @@ from skill_roots import SKILL_CORE, skills_directory_holding
 from suite_names import is_suite_name
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
 from tree_reader import TreeReader, TreeRefused
+
+# Type variables, since an entry point compiles on the oldest grammar it refuses, which has no type parameters.
+K = TypeVar("K")
+T = TypeVar("T")
 
 # Where Claude Code keeps the plugins it installs, under the home: each under its marketplace and version, so a plugin
 # root lies PLUGIN_DEPTH folders down, as deep as locate searches any plugin folder.
@@ -524,7 +530,6 @@ INTERNAL_WORDING = re.compile(r"(?i)\binternal\b|not intended for direct invocat
 # capital or the end, so an abbreviation such as "e.g." inside a sentence does not end it.
 SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z]|\s*$)")
 MCP_TOOL = re.compile(r"\bmcp__[A-Za-z0-9_-]+")
-ALLOWED_NAME = re.compile(r"[A-Za-z_][\w-]*")
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Grant patterns that match every command, so they scope nothing.
 UNSCOPED_PATTERNS = frozenset({"", "*", ":*"})
@@ -598,9 +603,31 @@ PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
 # these tables as running no script.
 PYTHON_FLAG_OPTIONS = frozenset("bBdEiIOPqRsSuvx")
 LAUNCHER_VERSION = re.compile(r"-(?:\d[\w.-]*|V:\S+)")
-# Node's options that run code from the command line, and those that take the next word as a value.
+# Node's options that run code from the command line, and those that take the next word as a value. Node has more of the
+# second kind, and each reader says what it does with one that is not here. An option whose value may be a script file
+# belongs here, since node_inline_code would read that file as the script Node runs.
 NODE_INLINE_OPTIONS = frozenset({"--eval", "--print"})
-NODE_VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--input-type"})
+NODE_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "-r",
+        "--allow-fs-read",
+        "--allow-fs-write",
+        "--bench-reporter",
+        "--conditions",
+        "--env-file",
+        "--env-file-if-exists",
+        "--experimental-loader",
+        "--import",
+        "--input-type",
+        "--loader",
+        "--require",
+        "--test-coverage-exclude",
+        "--test-coverage-include",
+        "--test-global-setup",
+        "--test-reporter",
+    }
+)
 CUES = (
     ("wide-glob", re.compile(r"\*\*/\*|\*\*[\\/]")),
     (
@@ -617,7 +644,7 @@ CUES = (
     (
         "generated-code",
         re.compile(
-            rf"(?i)<<-?\s*['\"]?[A-Z_]+['\"]?|"
+            rf"(?i)<<-?\s*['\"]?(?a:[A-Z_]+)['\"]?|"
             rf"{WORD_START}(?:write|writes|generate|generates|compose)"
             rf"{WORD_END}.{{0,40}}{WORD_START}(?:script|code|glue|program|one-liner){WORD_END}"
         ),
@@ -650,7 +677,7 @@ CUES = (
 # sentence, or follows "then" or "and". A list item's marker and the space and the tab around it are read as
 # markdown_sections reads them.
 VALUE_SPAN = r"`(?!--)[^`\n]+`"
-STATUS_SPAN = r"`[A-Z][A-Z0-9_]+[^`\n]*`"
+STATUS_SPAN = r"`(?a:[A-Z][A-Z0-9_]+)[^`\n]*`"
 FLAG_SPAN = r"`--[\w-]+[^`\n]*`"
 INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(?:then|and)\s+)"
 # The cue patterns that find a code span by single backticks, VALUE_SPAN, STATUS_SPAN, and FLAG_SPAN among the cue
@@ -887,7 +914,7 @@ POWERSHELL_INVOKED = re.compile(
 # must provide a value expression following the '??' operator"), so the reader reads its text, not the parse failure's
 # exit 1. The form that runs there, `?? $(throw 'x')`, is read through its `$(`.
 POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
-POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
+POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora(?a:[a-z]*))(?![\w-]):?")
 POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\()\s*throw(?![\w-])(?!\s*=)")
 POWERSHELL_THROW_CALL = re.compile(r"(?i)\.\s*ThrowTerminatingError\s*\(")
 # The ErrorAction values under which an error ends no script, by name and by number, in case-folded text, and the
@@ -1723,47 +1750,6 @@ def parse_allowed_tools(value: str | list[str] | None) -> list[str] | None:
     return list(dict.fromkeys(name for name, _ in allowed_entries(value)))
 
 
-def split_entries(text: str) -> list[tuple[str, str | None]]:
-    """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
-
-    A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
-    `Bash(echo $(date))` one. Between entries, separators, quotes, and stray text are skipped; a pattern left open
-    runs to the end of the text.
-    """
-    entries: list[tuple[str, str | None]] = []
-    position = 0
-    while (name := ALLOWED_NAME.search(text, position)) is not None:
-        position = name.end()
-        if not text.startswith("(", position):
-            entries.append((name.group(0), None))
-            continue
-        depth = 0
-        for index in range(position, len(text)):
-            depth += {"(": 1, ")": -1}.get(text[index], 0)
-            if depth == 0:
-                entries.append((name.group(0), text[position + 1 : index]))
-                position = index + 1
-                break
-        else:
-            entries.append((name.group(0), text[position + 1 :]))
-            position = len(text)
-    return entries
-
-
-def allowed_entries(value: str | list[str] | None) -> list[tuple[str, str | None]]:
-    """Each allowed-tools entry as its tool name and its pattern, or None for a bare tool name."""
-    if value is None:
-        return []
-    entries: list[tuple[str, str | None]] = []
-    for text in value if isinstance(value, list) else [value]:
-        entries += [entry for entry in split_entries(text) if entry not in entries]
-    return entries
-
-
-def entry_text(name: str, pattern: str | None) -> str:
-    return name if pattern is None else f"{name}({pattern})"
-
-
 def command_parts(command: str) -> list[str]:
     """The commands a command line joins with &&, ||, ;, or |, each stripped, which Claude Code checks against the
     grants one by one. An operator inside quotes, or escaped with a backslash outside single quotes, joins nothing."""
@@ -1997,6 +1983,12 @@ def python_group_words(letters: str) -> int | None:
     return 1
 
 
+def node_option_name(word: str) -> str:
+    """The name of the option `word` is to Node, which reads each underscore of a long option's name as a dash: a long
+    one's without the `=` and value after it, and a short one as it stands."""
+    return word.partition("=")[0].replace("_", "-") if word.startswith("--") else word
+
+
 def node_script_index(arguments: list[str]) -> int | None:
     """Where Node's script stands among its arguments: the first word that is no option, or the word after `--`, past
     each option of NODE_VALUE_OPTIONS and its value, as the next word or, for a long option, after `=`. None for any
@@ -2009,12 +2001,9 @@ def node_script_index(arguments: list[str]) -> int | None:
             return index + 1
         if not word.startswith("-"):
             return index
-        if word in NODE_VALUE_OPTIONS:
-            index += 2
-        elif word.startswith("--") and word.partition("=")[0] in NODE_VALUE_OPTIONS and "=" in word:
-            index += 1
-        else:
+        if node_option_name(word) not in NODE_VALUE_OPTIONS:
             return None
+        index += 1 if "=" in word else 2
     return None
 
 
@@ -3288,17 +3277,28 @@ def python_inline_code(words: list[str]) -> bool:
 
 def node_inline_code(words: list[str]) -> bool:
     """Whether Node's arguments run code they hold, by -e or -p, alone or in a group, or their long forms, or - for
-    the program on standard input, before any script."""
+    the program on standard input, before any script. The word after an option NODE_VALUE_OPTIONS does not hold may be
+    its value or the script, so it is read as the script only when it has a script's suffix. `node --no-warnings serve
+    -p` is so read as running code, a cue too many rather than one missed."""
     rest = iter(words)
+    may_be_value = False
     for word in rest:
-        if word == "-" or word.split("=", 1)[0] in NODE_INLINE_OPTIONS:
+        name = node_option_name(word)
+        if word == "-" or name in NODE_INLINE_OPTIONS:
             return True
-        if not word.startswith("-") or word == "--":
+        if word == "--":
             return False
-        if word in NODE_VALUE_OPTIONS:
+        if not word.startswith("-"):
+            if not may_be_value or SCRIPT_FILE.fullmatch(word):
+                return False
+            may_be_value = False
+        elif name in NODE_VALUE_OPTIONS and "=" not in word:
             next(rest, None)
+            may_be_value = False
         elif not word.startswith("--") and ("e" in word or "p" in word):
             return True
+        else:
+            may_be_value = "=" not in word
     return False
 
 
@@ -4207,7 +4207,7 @@ class CallTargets:
 
         return self.whole(self.read, id(form), read)
 
-    def whole[T](self, readings: dict[Any, list[T]], key: Hashable, read: Callable[[], list[T]]) -> list[T]:
+    def whole(self, readings: dict[Any, list[T]], key: Hashable, read: Callable[[], list[T]]) -> list[T]:
         """What `read` gives for one name or form, read once and kept in `readings`, with a cycle of them read whole,
         as Tarjan's strongly connected components are found: a chain that leads back to one still being read leads to
         nothing more there, and each reading such a chain began in is kept only once the earliest one the cycle leads
@@ -4250,7 +4250,7 @@ class CallTargets:
         return value
 
     @contextmanager
-    def deeper[K](self, readings: dict[K, Any], key: K) -> Iterator[None]:
+    def deeper(self, readings: dict[K, Any], key: K) -> Iterator[None]:
         """Follow one more link of a chain of bindings, partials, and getattrs, which the syntax tree's depth bound
         does not hold, since each link may be a statement of its own: past nesting_depth's DEPTH_LIMIT links it
         raises FollowedTooDeep, for the caller to read the call as one it cannot follow, and a reading the error
@@ -4368,7 +4368,7 @@ def no_modules(_dotted: str) -> exit_constants.ModuleConstants | None:
 
 # Whether the exit reader reads, or Python ships, the module an import names by its dotted name, so no code it runs
 # hides an exit from the reader.
-type ModuleRead = Callable[[str], bool]
+ModuleRead = Callable[[str], bool]
 
 
 def standard_module(dotted: str) -> bool:
@@ -5494,7 +5494,7 @@ def python_constants(trees: dict[Path, ast.Module]) -> dict[Path, exit_constants
     return {path: exit_constants.read(tree, import_aliases(tree)) for path, tree in trees.items()}
 
 
-def module_path[T](path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:
+def module_path(path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     """The path of the module a script at `path` imports by its dotted name, as Python finds it from the script's
     own folder and then from `folders`, among `modules`, or None for one not among them."""
     relative = Path(*dotted.split("."))
@@ -6068,8 +6068,13 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
     except frontmatter.FrontmatterError as exc:
         settings = (frontmatter_setting(document, key)[1] for key in FRONTMATTER_SETTINGS)
         return UnreadableAgent(path, str(exc), tuple(refusal for refusal in settings if refusal is not None))
-    listed = tools_value if isinstance(tools_value, list) else re.split(r"[,\s]+", tools_value or "")
-    tools = ",".join(name.strip() for name in listed if name.strip()) or "all"
+    try:
+        listed = None if tools_value is None else frontmatter.written_grants(tools_value)
+    except frontmatter.FrontmatterError as exc:
+        return UnreadableAgent(path, f"tools {exc}")
+    # An agent with no tools key inherits every tool; one whose list is empty starts with none, as Claude Code's errors
+    # page says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
+    tools = "all" if listed is None else ",".join(listed) or "none"
     model = (model or "none").strip()
     return AgentDefinition(name or path.stem, path, tools, model, effort, omits, agent_hooks(hook_lines))
 
@@ -6930,7 +6935,7 @@ def main(arguments: list[str] | None = None) -> int:
             output = findings(given_path(args.report), given_path(args.directory))
         else:
             output = scan([given_path(path) for path in args.paths])
-    except InputError as exc:
+    except (InputError, frontmatter.FrontmatterError) as exc:
         print(single_line(f"FAILED {exc}"))
         return 1
     except TreeRefused as exc:

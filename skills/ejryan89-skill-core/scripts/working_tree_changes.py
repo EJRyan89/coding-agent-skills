@@ -16,7 +16,7 @@ checked-out commit and never from stat data, and a tracked file now something ot
 as a folder or a FIFO, is a change and is never opened. The result is what git's own refreshing read lists.
 
 Untracked files come from `git_worktrees.untracked_files`, which takes no lock and leaves out the AppleDouble sidecars
-macOS writes on a FAT, exFAT, or SMB volume, with the status `?`.
+macOS writes on a FAT, exFAT, or SMB volume and the `.DS_Store` Finder writes, with the status `?`.
 Renames are not found, so a rename is its deletion and its addition. A patch read compares content itself, so a
 caller that reads a patch only puts `NO_REFRESH` before its `diff`.
 

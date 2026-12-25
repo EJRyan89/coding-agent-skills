@@ -63,17 +63,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import re
 import sys
-from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from console import run_main
+
+import argparse
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 

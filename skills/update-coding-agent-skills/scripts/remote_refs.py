@@ -38,13 +38,15 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from console import run_main
+
+import argparse
+
 from flat_text import flat_text
 from git_client import DEFAULT_TIMEOUT_SECONDS, GitClient, GitError, output_lines
 from seconds_option import positive_seconds

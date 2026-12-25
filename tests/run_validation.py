@@ -28,9 +28,8 @@ suites for a tool floor. A change it cannot determine runs everything.
 selection for a narrow change. For a wide one, a change to the deployer or ejryan89-skill-core, which most suites
 import, or one whose selection holds more than job_selection.PRE_PUSH_WIDE_SHARE of the recorded seconds of every job,
 it runs the policy checks, the static checks of each kind of file changed, and the suites that read or run a changed
-file: those that import or name it, and those job_selection.CHANGE_REACHES adds, such as the fault corpus, which runs
-every entry point as a program, but for the near-full runs job_selection.PRE_PUSH_LEFT_OUT names; on at most
-job_selection.PRE_PUSH_WORKERS workers; it names each job it runs and says continuous integration runs the rest. A
+file, as job_selection.pre_push_direct_suites selects them, on at most job_selection.PRE_PUSH_WORKERS workers; it names
+each job it runs and says continuous integration runs the rest. A
 change it cannot determine is a usage error naming the base, since running everything instead would be the full local
 run no session makes.
 
@@ -77,24 +76,29 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import fnmatch
 import io
 import os
-import sys
 import time
 import unittest
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, NamedTuple, NoReturn, TextIO, cast, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "validation"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import duplication
+import entry_point_floor
 import exit_tables
 import file_presence
+import folded_ranges
 import fsops_platform
 import job_selection
 import kinds_table
@@ -121,7 +125,6 @@ import tree_readers
 import upgrade_notes
 import workarounds
 import workflows
-from console import run_main
 from dealing import shard_of
 from job_pool import (
     OUTPUT_LOCK,
@@ -163,7 +166,9 @@ INDIRECTION_ALLOWED = {
 # tests run in the pool as the regression suite beside it.
 POLICY_MODULES = (
     duplication,
+    entry_point_floor,
     exit_tables,
+    folded_ranges,
     fsops_platform,
     job_selection,
     kinds_table,

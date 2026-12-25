@@ -2308,6 +2308,42 @@ class BuiltInAgentCollisionTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class FinderStoreTests(unittest.TestCase):
+    """The `.DS_Store` macOS Finder writes into each folder it opens is no agent, skill, or instruction file of the
+    repository's, so an agents folder Finder has opened is audited as if it were not there."""
+
+    # Finder's header, written out rather than taken from ds_store, so the audit is held to the bytes Finder writes.
+    FINDERS = b"\x00\x00\x00\x01Bud1" + b"\x00\x00\x10\x00" + b"\x00" * 16
+    FILES: ClassVar[dict[str, str | bytes]] = {
+        "AGENTS.md": "See CLAUDE.md.\n",
+        "CLAUDE.md": "# Project\n",
+        ".github/agents/reviewer.agent.md": "---\ndescription: Reviews.\n---\nReview.\n",
+        ".claude/agents/helper.md": "---\nname: helper\ndescription: Helps.\n---\nHelp.\n",
+    }
+
+    def test_a_ds_store_finder_wrote_in_an_agents_folder_draws_no_finding(self) -> None:
+        stores = (".github/agents/.DS_Store", ".claude/agents/.DS_Store", ".github/.DS_Store", ".DS_Store")
+        with tempfile.TemporaryDirectory() as clean, tempfile.TemporaryDirectory() as opened:
+            _write_fixture(Path(clean), self.FILES)
+            _write_fixture(Path(opened), {**self.FILES, **dict.fromkeys(stores, self.FINDERS)})
+            (Path(clean) / ".git").mkdir()
+            (Path(opened) / ".git").mkdir()
+            expected = _finding_rows(audit.audit(Path(clean)).findings)
+            self.assertEqual(expected, _finding_rows(audit.audit(Path(opened)).findings))
+
+    def test_any_other_ds_store_in_an_agents_folder_is_still_judged_as_an_agent(self) -> None:
+        self.assertEqual(
+            [("ERROR", "copilot-agent", ".github/agents/.DS_Store")],
+            [
+                row[:3]
+                for row in runtime_rows(
+                    {**self.FILES, ".github/agents/.DS_Store": "my own notes, long enough to hold a header\n"},
+                    ("copilot-agent",),
+                )
+            ],
+        )
+
+
 class CopilotConfigurationTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -5657,6 +5693,7 @@ class AuditPolicyReferenceTests(unittest.TestCase):
             "codex-skill",
             "codex-config",
             "codex-hook",
+            "copilot-hook",
             "codex-agent",
             "codex-rule",
             "limitation",
@@ -6174,6 +6211,7 @@ class UnreadableConfigurationTests(unittest.TestCase):
             (".claude/settings.json", "claude-settings", "Could not read or parse:"),
             (".codex/config.toml", "mcp", "Error reading config:"),
             (".codex/hooks.json", "codex-hook", "Could not read or parse:"),
+            (".github/copilot/settings.json", "copilot-hook", "Could not read:"),
         ):
             with self.subTest(rel=rel):
                 (self.root / rel).mkdir(parents=True)
@@ -6196,6 +6234,7 @@ class UnreadableConfigurationTests(unittest.TestCase):
             (".claude/settings.json", "claude-settings"),
             (".codex/config.toml", "mcp"),
             (".codex/hooks.json", "codex-hook"),
+            (".github/copilot/settings.json", "copilot-hook"),
         ):
             with self.subTest(rel=rel):
                 (self.root / rel).mkdir(parents=True)
@@ -8386,6 +8425,79 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             rows,
         )
 
+    def test_a_claude_code_agent_s_empty_tools_are_none_and_only_a_missing_or_blank_key_inherits_every_tool(
+        self,
+    ) -> None:
+        # Claude Code's errors page, "Agent would be spawned with zero tools": an agent whose tools list is empty has
+        # none, where one with no tools key inherits every tool. YAML reads a blank value as no value.
+        inherited = "every tool (inherited)"
+        for written, tools in (
+            ("", inherited),
+            ("tools:\n", inherited),
+            ("tools: # every one\n", inherited),
+            ("tools:\n  ~\n", inherited),
+            ("tools:\n  null\n", inherited),
+            ("tools: ~\n", inherited),
+            ("tools: null # none given\n", inherited),
+            ("tools:\n  # none given\n  NULL # here\n", inherited),
+            ('tools: "null"\n', "null"),
+            ("tools:\n  '~'\n", "~"),
+            ("tools: null\n  and void\n", "null and void"),
+            ("tools: []\n", "none"),
+            ('tools: ""\n', "none"),
+            ('tools: [""]\n', "none"),
+            ('tools: " , "\n', "none"),
+            ("tools: Read, Grep\n", "Read, Grep"),
+            ("tools: [Read, Grep]\n", "Read, Grep"),
+            ("tools:\n  Read: true\n", "unknown, since the value is neither text nor a list of names"),
+        ):
+            with self.subTest(written=written):
+                agent = f"---\nname: demo\ndescription: Does it.\n{written}---\n"
+                self.assertEqual(
+                    [
+                        (
+                            "INFO",
+                            "claude-agent",
+                            ".claude/agents/demo.md",
+                            f"Claude Code agent 'demo': tools {tools}; the default model; no hooks of its own",
+                        )
+                    ],
+                    runtime_rows({".claude/agents/demo.md": agent}, ("claude-agent",)),
+                )
+
+    def test_a_claude_code_agent_whose_hooks_are_empty_has_none_of_its_own(self) -> None:
+        for written, hooks in (
+            ("hooks:\n", "no hooks of its own"),
+            ("hooks: {}\n", "no hooks of its own"),
+            ("hooks: ~\n", "no hooks of its own"),
+            ("hooks: { }\n", "no hooks of its own"),
+            ("hooks: []\n", "no hooks of its own"),
+            ("hooks: [ ]\n", "no hooks of its own"),
+            ("hooks:\n  PreToolUse:\n    - matcher: Bash\n", "its own hooks"),
+            ("hooks: {PreToolUse: [{matcher: Bash}]}\n", "its own hooks"),
+        ):
+            with self.subTest(written=written):
+                agent = f"---\nname: demo\ndescription: Does it.\n{written}---\n"
+                self.assertEqual(
+                    [f"Claude Code agent 'demo': tools every tool (inherited); the default model; {hooks}"],
+                    [row[3] for row in runtime_rows({".claude/agents/demo.md": agent}, ("claude-agent",))],
+                )
+
+    def test_a_yaml_null_is_no_value_whichever_field_holds_it(self) -> None:
+        for key, path, checks in (
+            ("name", ".claude/agents/demo.md", ("claude-agent",)),
+            ("model", ".claude/agents/demo.md", ("claude-agent",)),
+            ("tools", ".github/agents/demo.agent.md", ("copilot-agent",)),
+            ("allowed-tools", ".github/skills/demo/SKILL.md", ("copilot-skill",)),
+        ):
+            others = "".join(f"{other}: demo\n" for other in ("name", "description") if other != key)
+            blank, *nulls = (
+                runtime_rows({path: f"---\n{others}{key}:{value}\n---\n"}, checks) for value in ("", " ~", " null")
+            )
+            with self.subTest(key=key):
+                self.assertTrue(blank)
+                self.assertEqual([blank, blank], nulls)
+
     def test_copilot_cli_judges_a_claude_code_agent_by_its_custom_agent_fields(self) -> None:
         # Copilot CLI's command reference reads custom agents from .claude/agents after .github/agents, each by the
         # ID its file name gives.
@@ -8423,6 +8535,400 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
                 ("copilot-agent", "collision"),
             ),
         )
+
+
+COPILOT_HOOK_FILE = ".github/hooks/guard.json"
+COPILOT_SETTINGS_FILE = ".github/copilot/settings.json"
+COPILOT_COMMAND = {"type": "command", "bash": "./check.sh"}
+WHOLE_FIELD = (
+    "WARNING",
+    "Copilot CLI rejects the whole 'hooks' field of a settings file for one malformed entry, so an error in it can "
+    "stop every hook the file sets",
+)
+
+
+def copilot_hook_rows(files: dict[str, str | bytes]) -> list[tuple[str, str, str | None, str]]:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        _write_fixture(root, files)
+        return _finding_rows(audit.check_copilot_hooks(root))
+
+
+def copilot_file_problems(hooks: object, **fields: object) -> list[tuple[str, str]]:
+    """The severity and message of each finding on a hook file that holds `hooks`."""
+    data = {"version": 1, "hooks": hooks, **fields}
+    return [(row[0], row[3]) for row in copilot_hook_rows({COPILOT_HOOK_FILE: json.dumps(data)})]
+
+
+class CopilotHookTests(unittest.TestCase):
+    """Copilot CLI's repository hooks, read as GitHub's hooks reference gives them."""
+
+    def test_a_hook_file_and_a_settings_file_the_page_accepts_have_no_finding(self) -> None:
+        hooks = {
+            "preToolUse": [
+                {
+                    "type": "command",
+                    "bash": "./a.sh",
+                    "powershell": "./a.ps1",
+                    "timeoutSec": 30,
+                    "matcher": "bash|edit",
+                },
+                {"command": "python a.py", "timeout": 5},
+                {"type": "http", "url": "https://hooks.example.com/x", "allowedEnvVars": ["TOKEN"]},
+            ],
+            "PreToolUse": [{"bash": "./a.sh", "matcher": "*"}],
+        }
+        prompts = {name: [{"type": "prompt", "prompt": "Read the notes."}] for name in ("sessionStart", "SessionStart")}
+        files: dict[str, str | bytes] = {
+            COPILOT_HOOK_FILE: json.dumps({"version": 1, "hooks": hooks}),
+            COPILOT_SETTINGS_FILE: json.dumps({"model": "auto", "hooks": {**hooks, **prompts}}),
+        }
+        self.assertEqual([], copilot_hook_rows(files))
+        self.assertEqual([], copilot_hook_rows({}))
+        self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: "{}"}))
+
+    def test_only_the_json_files_directly_in_the_hooks_folder_are_read(self) -> None:
+        bad = json.dumps({"version": 2})
+        rows = copilot_hook_rows(
+            {".github/hooks/a.json": bad, ".github/hooks/pre-commit": bad, ".github/hooks/below/b.json": bad}
+        )
+        self.assertEqual([".github/hooks/a.json"], [row[2] for row in rows])
+
+    def test_a_hook_file_that_is_no_json_object_or_has_another_version_is_an_error(self) -> None:
+        for content, severity, message in (
+            ("[]", "ERROR", "Top-level value must be an object"),
+            ('{"version": 2, "hooks": {}}', "ERROR", "version must be 1, or Copilot CLI rejects the file"),
+            ('{"version": "1", "hooks": {}}', "ERROR", "version must be 1, or Copilot CLI rejects the file"),
+            ('{"version": true, "hooks": {}}', "ERROR", "version must be 1, or Copilot CLI rejects the file"),
+            ('{"version": null, "hooks": {}}', "ERROR", "version must be 1, or Copilot CLI rejects the file"),
+            (
+                '{"hooks": {}}',
+                "WARNING",
+                "The file sets no version; GitHub's hooks reference gives a hook file version 1, and does not say what "
+                "Copilot CLI does with one that sets none",
+            ),
+        ):
+            with self.subTest(content=content):
+                self.assertEqual(
+                    [(severity, "copilot-hook", COPILOT_HOOK_FILE, message)],
+                    copilot_hook_rows({COPILOT_HOOK_FILE: content}),
+                )
+        (row,) = copilot_hook_rows({COPILOT_HOOK_FILE: "{bad"})
+        self.assertEqual(("ERROR", "copilot-hook", COPILOT_HOOK_FILE), row[:3])
+        self.assertTrue(row[3].startswith("Could not read or parse:"), row)
+
+    def test_a_settings_file_is_held_to_no_version_and_one_with_comments_is_not_checked(self) -> None:
+        # The configuration directory reference: the settings file "supports JSON with comments (JSONC)".
+        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {}\n}'})
+        self.assertEqual(("WARNING", "copilot-hook", COPILOT_SETTINGS_FILE), row[:3])
+        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse as plain JSON:"), row)
+        for version in ({}, {"version": 2}):
+            with self.subTest(version=version):
+                self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({**version, "hooks": {}})}))
+        self.assertEqual(
+            [("ERROR", "copilot-hook", COPILOT_SETTINGS_FILE, "Top-level value must be an object")],
+            copilot_hook_rows({COPILOT_SETTINGS_FILE: "[]"}),
+        )
+        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: b'{"hooks": "\xff"}'})
+        self.assertEqual("ERROR", row[0])
+        self.assertTrue(row[3].startswith("Could not read:"), row)
+
+    def test_an_error_in_a_settings_file_says_that_it_can_stop_every_hook_the_file_sets(self) -> None:
+        settings = {"hooks": {"preToolUse": [COPILOT_COMMAND, {"type": "command"}]}}
+        self.assertEqual(
+            [
+                ("ERROR", "Hook on 'preToolUse': a command hook needs 'bash', 'powershell', 'command', or 'exec'"),
+                WHOLE_FIELD,
+            ],
+            [(row[0], row[3]) for row in copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps(settings)})],
+        )
+        # A warning alone rejects nothing.
+        settings = {"hooks": {"agentStop": [{**COPILOT_COMMAND, "matcher": "x"}]}}
+        rows = copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps(settings)})
+        self.assertEqual(["WARNING"], [row[0] for row in rows])
+
+    def test_the_hook_events_are_the_pages(self) -> None:
+        # The Hook events table, "every supported event", and the PascalCase names the page's headings pair with them.
+        listed = [
+            "agentStop",
+            "errorOccurred",
+            "notification",
+            "permissionRequest",
+            "postToolUse",
+            "postToolUseFailure",
+            "preCompact",
+            "preToolUse",
+            "sessionEnd",
+            "sessionStart",
+            "subagentStart",
+            "subagentStop",
+            "userPromptSubmitted",
+            "userPromptTransformed",
+        ]
+        paired = [
+            "SessionStart",
+            "SessionEnd",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "Stop",
+            "SubagentStop",
+            "ErrorOccurred",
+            "PreCompact",
+            "PermissionRequest",
+        ]
+        for event in (*listed, *paired):
+            with self.subTest(event=event):
+                self.assertEqual([], copilot_file_problems({event: [COPILOT_COMMAND]}))
+        for event in ("SubagentStart", "Notification", "UserPromptTransformed", "AgentStop", "UserPromptSubmitted"):
+            with self.subTest(event=event):
+                camel = event[0].lower() + event[1:]
+                self.assertEqual(
+                    [
+                        (
+                            "WARNING",
+                            f"Hook event '{event}' is not a name GitHub's hooks reference gives, so whether Copilot "
+                            f"CLI runs its hooks is unknown; '{camel}' is one it does",
+                        )
+                    ],
+                    copilot_file_problems({event: [COPILOT_COMMAND]}),
+                )
+        for event in ("Setup", "beforeToolUse", "pretooluse"):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    [("ERROR", f"Hook event '{event}' is not one Copilot CLI knows, so its hooks never run")],
+                    copilot_file_problems({event: [COPILOT_COMMAND]}),
+                )
+
+    def test_a_level_that_is_not_the_pages_shape_is_named(self) -> None:
+        nested = {"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}
+        for hooks, severity, message in (
+            ([], "ERROR", "'hooks' must be an object mapping event names to lists of hooks"),
+            ({"preToolUse": COPILOT_COMMAND}, "ERROR", "Hook event 'preToolUse': must be a list of hooks"),
+            ({"preToolUse": ["x"]}, "ERROR", "Hook on 'preToolUse': each handler must be an object"),
+            (
+                {"PreToolUse": [nested]},
+                "WARNING",
+                "Hook on 'PreToolUse': an entry nests its handlers in a 'hooks' list, as Claude Code's do, and "
+                "GitHub's hooks reference does not say whether Copilot CLI reads that form; list each hook directly "
+                "under its event",
+            ),
+        ):
+            with self.subTest(hooks=hooks):
+                self.assertEqual([(severity, message)], copilot_file_problems(hooks))
+
+    def test_a_handler_is_held_to_the_types_and_fields_the_page_gives(self) -> None:
+        runs_nothing = "a command hook needs 'bash', 'powershell', 'command', or 'exec'"
+        for event, handler, problem in (
+            ("preToolUse", {"type": "agent", "prompt": "x"}, "type 'agent' is not one Copilot CLI runs"),
+            ("preToolUse", {"type": None, "bash": "x"}, "type None is not one Copilot CLI runs"),
+            ("preToolUse", {"type": ["command"], "bash": "x"}, "type ['command'] is not one Copilot CLI runs"),
+            (
+                "preToolUse",
+                {"type": "prompt", "prompt": "x"},
+                "Copilot CLI does not support a prompt hook on this event",
+            ),
+            ("Stop", {"type": "prompt", "prompt": "x"}, "Copilot CLI does not support a prompt hook on this event"),
+            ("sessionStart", {"type": "prompt"}, "a prompt hook needs 'prompt'"),
+            ("agentStop", {"type": "http"}, "an http hook needs 'url'"),
+            ("agentStop", {}, runs_nothing),
+            ("agentStop", {"type": "command", "bash": " "}, runs_nothing),
+            ("agentStop", {"exec": "x", "bash": "y"}, "'exec' cannot be combined with 'bash'"),
+            (
+                "agentStop",
+                {"exec": "x", "command": "y", "powershell": "z"},
+                "'exec' cannot be combined with 'powershell' or 'command'",
+            ),
+        ):
+            with self.subTest(event=event, handler=handler):
+                self.assertEqual(
+                    [("ERROR", f"Hook on '{event}': {problem}")], copilot_file_problems({event: [handler]})
+                )
+
+    def test_a_timeout_is_a_positive_number_of_seconds_and_timeout_sec_is_read_first(self) -> None:
+        for fields, problem in (
+            ({}, None),
+            ({"timeoutSec": 1.5}, None),
+            ({"timeoutSec": 5, "timeout": 0}, None),
+            ({"timeoutSec": 0}, "timeoutSec"),
+            ({"timeoutSec": "30"}, "timeoutSec"),
+            ({"timeoutSec": True, "timeout": 5}, "timeoutSec"),
+            # The page gives the field the type number, which null is not, and reads timeout only without a timeoutSec.
+            ({"timeoutSec": None}, "timeoutSec"),
+            ({"timeoutSec": None, "timeout": 5}, "timeoutSec"),
+            ({"timeout": None}, "timeout"),
+            ({"timeoutSec": 5, "timeout": None}, None),
+            ({"timeout": -1}, "timeout"),
+        ):
+            with self.subTest(fields=fields):
+                expected = (
+                    [("ERROR", f"Hook on 'agentStop': {problem} must be a positive number of seconds")]
+                    if problem
+                    else []
+                )
+                self.assertEqual(expected, copilot_file_problems({"agentStop": [{**COPILOT_COMMAND, **fields}]}))
+
+    def test_a_url_the_page_rejects_is_an_error(self) -> None:
+        scheme = "url must be an https URL"
+        guard = "url must use https on this event, since the response can grant tool permissions"
+        cases: tuple[tuple[str, dict[str, object], str], ...] = (
+            ("agentStop", {"url": "ftp://example.com/x"}, scheme),
+            ("agentStop", {"url": "example.com/x"}, scheme),
+            ("agentStop", {"url": "https:///x"}, scheme),
+            ("agentStop", {"url": "https://[bad/x"}, scheme),
+            ("agentStop", {"url": "http://example.com/x"}, scheme),
+            ("agentStop", {"url": "http://localhost.example.com/x"}, scheme),
+            ("agentStop", {"url": "http://127.example.com/x"}, scheme),
+            ("agentStop", {"url": "http://127.0.0.1.example.com/x"}, scheme),
+            ("agentStop", {"url": "http://128.0.0.1/x"}, scheme),
+            ("agentStop", {"url": "http://[::2]/x"}, scheme),
+            ("preToolUse", {"url": "http://localhost/x"}, guard),
+            ("PreToolUse", {"url": "http://localhost/x"}, guard),
+            ("PermissionRequest", {"url": "http://localhost/x"}, guard),
+            (
+                "agentStop",
+                {"url": "http://localhost/x", "allowedEnvVars": ["A"]},
+                "url must use https when allowedEnvVars is set",
+            ),
+        )
+        for event, fields, problem in cases:
+            with self.subTest(event=event, fields=fields):
+                self.assertEqual(
+                    [("ERROR", f"Hook on '{event}': {problem}")],
+                    copilot_file_problems({event: [{"type": "http", **fields}]}),
+                )
+        self.assertEqual([], copilot_file_problems({"preToolUse": [{"type": "http", "url": "HTTPS://example.com"}]}))
+
+    def test_an_http_url_on_this_machine_is_a_warning(self) -> None:
+        for url in ("http://localhost:8080/x", "http://127.0.0.1/x", "http://127.8.9.10/x", "HTTP://[::1]:9/x"):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    [
+                        (
+                            "WARNING",
+                            "Hook on 'agentStop': Copilot CLI sends to an http URL on this machine only where "
+                            "COPILOT_HOOK_ALLOW_LOCALHOST=1 is set, and rejects it elsewhere",
+                        )
+                    ],
+                    copilot_file_problems({"agentStop": [{"type": "http", "url": url}]}),
+                )
+
+    def test_a_matcher_is_held_to_what_the_page_says_of_its_event(self) -> None:
+        # Matcher filtering: the events its table lists, and Claude's `*` on PreToolUse and PermissionRequest alone.
+        for event in ("notification", "permissionRequest", "postToolUse", "preCompact", "preToolUse", "subagentStart"):
+            with self.subTest(event=event):
+                self.assertEqual([], copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": "x"}]}))
+        for event in ("agentStop", "Stop", "sessionStart", "postToolUseFailure"):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    [
+                        (
+                            "WARNING",
+                            f"Hook event '{event}' has no matcher support, and Copilot CLI's hooks page does not say "
+                            f"what Copilot CLI does with the matcher 'x', so whether the hook runs on every {event} or "
+                            "never is unknown",
+                        )
+                    ],
+                    copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": "x"}]}),
+                )
+        for event in ("PreToolUse", "PermissionRequest"):
+            for matcher in ("*", "**", ""):
+                with self.subTest(event=event, matcher=matcher):
+                    self.assertEqual([], copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": matcher}]}))
+        for event in ("preToolUse", "PostToolUse"):
+            for matcher in ("*", "**"):
+                with self.subTest(event=event, matcher=matcher):
+                    self.assertEqual(
+                        [
+                            (
+                                "ERROR",
+                                f"Hook on '{event}': the matcher {matcher!r} is no regular expression, so Copilot CLI "
+                                "skips the hook; leave matcher out to run it every time",
+                            )
+                        ],
+                        copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": matcher}]}),
+                    )
+        for event in ("preToolUse", "PostToolUse", "notification"):
+            with self.subTest(event=event, matcher=""):
+                self.assertEqual(
+                    [
+                        (
+                            "ERROR",
+                            f"Hook on '{event}': an empty matcher must match the whole value, so it matches none and "
+                            "the hook never fires; leave matcher out to run it every time",
+                        )
+                    ],
+                    copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": ""}]}),
+                )
+        for not_text in (["bash"], None):
+            with self.subTest(matcher=not_text):
+                self.assertEqual(
+                    [("ERROR", "Hook on 'preToolUse': a matcher must be text")],
+                    copilot_file_problems({"preToolUse": [{**COPILOT_COMMAND, "matcher": not_text}]}),
+                )
+
+    def test_a_hook_file_s_command_the_cloud_agent_does_not_run_is_a_warning(self) -> None:
+        for handler, runs in (
+            ({"bash": "x"}, True),
+            ({"command": "x"}, True),
+            ({"bash": "x", "powershell": "y"}, True),
+            ({"powershell": "x"}, False),
+            ({"exec": "x", "args": ["y"]}, False),
+        ):
+            with self.subTest(handler=handler):
+                expected = [
+                    (
+                        "WARNING",
+                        "Hook on 'preToolUse': the cloud agent, which reads this file too, runs only a hook's 'bash' "
+                        "or 'command', so it does not run this one",
+                    )
+                ]
+                hooks = {"preToolUse": [handler]}
+                self.assertEqual([] if runs else expected, copilot_file_problems(hooks))
+                # The cloud agent reads no settings file.
+                self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({"hooks": hooks})}))
+
+    def test_a_hook_file_s_prompt_the_cloud_agent_may_not_fire_is_a_warning(self) -> None:
+        for event in ("sessionStart", "SessionStart"):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    [
+                        (
+                            "WARNING",
+                            f"Hook on '{event}': the cloud agent, which reads this file too, runs non-interactively, "
+                            "so this prompt hook may not fire there",
+                        )
+                    ],
+                    copilot_file_problems({event: [{"type": "prompt", "prompt": "Read the notes."}]}),
+                )
+
+    def test_disable_all_hooks_is_named_with_what_it_skips(self) -> None:
+        self.assertEqual(
+            [("INFO", "disableAllHooks is true, so none of this file's hooks run")],
+            copilot_file_problems({"preToolUse": [COPILOT_COMMAND]}, disableAllHooks=True),
+        )
+        self.assertEqual([], copilot_file_problems({"preToolUse": [COPILOT_COMMAND]}, disableAllHooks=False))
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "copilot-hook",
+                    COPILOT_SETTINGS_FILE,
+                    "disableAllHooks is true, so Copilot CLI runs no hook in this repository, from any source, but "
+                    "an administrator's policy hooks",
+                )
+            ],
+            copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({"disableAllHooks": True})}),
+        )
+
+    def test_the_audit_runs_the_check_and_reports_an_unreadable_settings_file_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _write_fixture(root, {"CLAUDE.md": "# Rules\n", COPILOT_HOOK_FILE: '{"version": 2}'})
+            (root / COPILOT_SETTINGS_FILE).mkdir(parents=True)
+            errors = [(f.check, f.path) for f in audit.audit(root).findings if f.severity == "ERROR"]
+        self.assertEqual([("copilot-hook", COPILOT_HOOK_FILE), ("copilot-hook", COPILOT_SETTINGS_FILE)], errors)
 
 
 def codex_rows(files: dict[str, str | bytes]) -> list[tuple[str, str, str | None, int | None, str]]:
@@ -11007,6 +11513,8 @@ UNPARSEABLE_READERS = {
     ".vscode/mcp.json": (UNPARSEABLE_JSON, "ERROR", "mcp", "Could not read or parse:"),
     ".claude/settings.json": (UNPARSEABLE_JSON, "ERROR", "claude-settings", "Could not read or parse:"),
     ".codex/hooks.json": (UNPARSEABLE_JSON, "ERROR", "codex-hook", "Could not read or parse:"),
+    ".github/hooks/guard.json": (UNPARSEABLE_JSON, "ERROR", "copilot-hook", "Could not read or parse:"),
+    ".github/copilot/settings.json": (UNPARSEABLE_JSON, "WARNING", "copilot-hook", "Its hooks were not checked"),
     ".codex/config.toml": (UNPARSEABLE_TOML, "ERROR", "mcp", "Invalid TOML:"),
     ".codex/agents/reviewer.toml": (UNPARSEABLE_TOML, "ERROR", "codex-agent", "Could not read or parse:"),
     MANIFEST_PATH: (UNPARSEABLE_JSON, "WARNING", "authority", "Manifest exists but is malformed"),

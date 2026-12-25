@@ -47,6 +47,10 @@ def found(*matches: tuple[str, str, str], more: bool = False) -> review_shared_p
         ("CREATE OR ALTER PROCEDURE [dbo].[usp_CancelOrder]", "usp_CancelOrder"),
         ("create function dbo.fn_IsOpen (@id int)", "fn_IsOpen"),
         ("CREATE TRIGGER trg_Orders ON dbo.Orders", "trg_Orders"),
+        # Turkish names: a dotted capital I and a dotless i fold to ASCII letters, and \u015e and \u00d6 do not.
+        ("CREATE PROCEDURE dbo.\u0130PTAL_ET (@id int)", "\u0130PTAL_ET"),
+        ("CREATE PROCEDURE [dbo].[S\u0130PAR\u0130\u015e_\u0130PTAL]", "S\u0130PAR\u0130\u015e_\u0130PTAL"),
+        ("create function \u00f6deme_al\u0131nd\u0131(@id int)", "\u00f6deme_al\u0131nd\u0131"),
         ("public class OrderGate", None),
         ("if (order.IsOpen)", None),
         ("", None),
