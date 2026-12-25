@@ -3368,6 +3368,7 @@ def test_the_cues_are_the_ones_scan_names() -> None:
         "rule-based-work",
         "shell-file-command",
         "subagent-reply",
+        "unknown-fence",
         "untrusted-after-contract",
         "wide-glob",
     } == skill_inventory.CUE_NAMES
@@ -6351,6 +6352,67 @@ def test_a_bash_fence_is_read_whole_with_each_command_on_the_line_it_starts(tmp_
         "```\n",
     )
     assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [3, 4, 8, 9]
+
+
+def test_a_fence_whose_label_the_audit_does_not_know_is_cued_at_its_opening_line(tmp_path: Path) -> None:
+    skill = write(
+        tmp_path / "SKILL.md",
+        "---\nname: x\n---\n"
+        "```posh\ngit push\n```\n"  # 4
+        "~~~shell-script\ngit push\n~~~\n"  # 7
+        "```\ngit push\n```\n"  # 10: no label
+        "- Step:\n\n  ```POSH title\n  git push\n  ```\n",  # 15: in a list item, its label the first word
+    )
+    lines = skill_inventory.scan([skill])
+    assert [line for line in lines if " unknown-fence " in line] == [
+        f"CUE {skill.as_posix()} 4 unknown-fence posh",
+        f"CUE {skill.as_posix()} 7 unknown-fence shell-script",
+        f"CUE {skill.as_posix()} 10 unknown-fence none",
+        f"CUE {skill.as_posix()} 15 unknown-fence POSH",
+    ]
+
+
+@pytest.mark.parametrize("label", ["bash", "BASH", "console", "fish", "cmd", "pwsh", "python", "js", "yaml", "json"])
+def test_a_fence_whose_label_the_audit_knows_is_not_cued(tmp_path: Path, label: str) -> None:
+    skill = write(tmp_path / "SKILL.md", f"```{label}\nx\n```\n\n~~~{label}\nx\n~~~\n")
+    assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == []
+
+
+def test_a_text_fence_and_an_indented_code_block_are_no_unknown_fence(tmp_path: Path) -> None:
+    # An indented block can carry no label, so it is never one the author could name.
+    skill = write(tmp_path / "SKILL.md", "```text\nx\n```\n\n```md\nx\n```\n\nIntro.\n\n    git push\n")
+    assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == []
+
+
+@pytest.mark.parametrize("label", ["posh", ""])
+def test_a_grant_a_command_of_an_unknown_fence_matches_is_not_called_idle(tmp_path: Path, label: str) -> None:
+    allowed = ["Bash(python3 scripts/stamp.py)", "PowerShell(python3 scripts/stamp.py)"]
+    fence = f"```{label}\n$ python3 scripts/stamp.py\n```\n"
+    assert grant_lines(tmp_path, allowed, fence) == []
+    continued = f"```{label}\npython3 \\\nscripts/stamp.py\n```\n"
+    assert grant_lines(tmp_path, allowed, continued) == []
+    assert grant_lines(tmp_path, allowed, "Intro.\n") == [f"IDLE_ALLOWED {entry}" for entry in allowed]
+
+
+@pytest.mark.parametrize("label", ["posh", ""])
+def test_an_unknown_fence_yields_no_use_or_ungranted_command(tmp_path: Path, label: str) -> None:
+    # Its lines may be output or a template, so they are never read as commands a finding names.
+    skill = write(
+        tmp_path / "SKILL.md",
+        f"---\nname: x\nallowed-tools: Bash(git status)\n---\n`git status`\n\n```{label}\ngit push $(x)\n```\n",
+    )
+    _, lines, _ = run("tools", str(skill))
+    assert [line for line in lines if line.startswith(("USED", "MISSING_ALLOWED", "UNGRANTED", "EXPANDS"))] == []
+    write(skill, f"---\nname: x\nallowed-tools: Read\n---\n```{label}\ngit push\n```\n")
+    _, lines, _ = run("tools", str(skill))
+    assert [line for line in lines if line.startswith(("USED", "MISSING_ALLOWED"))] == []
+
+
+def test_a_file_command_of_an_unknown_fence_is_cued_as_in_one_with_no_label(tmp_path: Path) -> None:
+    skill = write(tmp_path / "SKILL.md", "```posh\ncat a\n```\n```\ncat b\n```\n```posh\nif cat x; then\n```\n")
+    lines = skill_inventory.scan([skill])
+    assert cued_lines(lines, "shell-file-command") == [2, 5]
+    assert [line for line in lines if line.startswith("BASH_UNREADABLE")] == []
 
 
 def test_a_bash_fence_bash_refuses_is_named_unread_and_other_fences_hold_no_bash(tmp_path: Path) -> None:
