@@ -20,9 +20,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tracemalloc
 import unittest
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, override
@@ -41,6 +42,7 @@ import review_run
 import review_runtime
 import review_snapshot
 import review_source
+from flat_text import flat_text
 from review_documents import ExtractionRefused, document_diff, document_format, extract, locations
 from review_guard import read_log
 from review_runtime import (
@@ -390,6 +392,114 @@ class ExtractionTests(unittest.TestCase):
 
         self.assertEqual(lines(content), ["[P1] one two three four", "[P2] A B", "[P3] C D"])
 
+    def test_a_paragraph_in_a_line_is_set_off_only_from_text_before_it(self) -> None:
+        cell = "".join(paragraph(text) for text in ("", " ", "one", "", "two"))
+        row = f"<w:tbl><w:tr><w:tc>{cell}</w:tc><w:tc>{paragraph('three')}{paragraph('four')}</w:tc></w:tr></w:tbl>"
+        self.assertEqual(["[P1 R1] | one / two | three / four |"], lines(word_document(row)))
+
+    def test_a_paragraph_added_to_a_line_copies_none_of_the_text_before_it(self) -> None:
+        block = documents._Block("P1", cells=[])
+        for _ in range(2):  # a line of one part would be joined without a copy
+            block.add("x" * 500_000)
+        block.pending = True
+        tracemalloc.start()
+        try:
+            block.add("y")
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(" / y", "".join(block.parts)[1_000_000:])
+        self.assertLess(peak, 10_000)
+
+    def test_empty_changes_nested_in_one_another_are_dropped_as_one_pass_after_another_drops_them(self) -> None:
+        def in_passes(text: str) -> str:
+            text, previous = flat_text(text), None
+            while previous != text:
+                previous = text
+                text = text.replace("{++}", "").replace("[--]", "").replace("{+ +}", " ").replace("[- -]", " ")
+            return flat_text(text)
+
+        for length in range(6):
+            for pieces in itertools.product(("{+", "+}", "[-", "-]", " ", "a", "{", "}", "+"), repeat=length):
+                text = "".join(pieces)
+                self.assertEqual(in_passes(text), documents._flat(text), text)
+
+    def test_a_line_is_read_a_few_times_however_deep_its_empty_changes_nest(self) -> None:
+        reads: list[str] = []
+
+        class Counted(str):
+            __slots__ = ()
+
+            @override
+            def replace(self, *arguments: Any) -> str:
+                reads.append("replace")
+                return Counted(super().replace(*arguments))
+
+            @override
+            def __iter__(self) -> Iterator[str]:
+                reads.append("iterate")
+                return super().__iter__()
+
+        with mock.patch.object(documents, "flat_text", lambda text: Counted(flat_text(text))):
+            self.assertEqual("a", documents._flat("{+" * 500 + "[-" * 500 + "-]" * 500 + "+}" * 500 + "a"))
+        self.assertLess(len(reads), 10)
+
+    def test_a_long_chain_of_styles_is_followed_once_and_reaches_the_level_at_its_end(self) -> None:
+        length = 300
+        chain = "".join(
+            f'<w:style w:type="paragraph" w:styleId="s{index}"><w:name w:val="Body {index}"/>'
+            f'<w:basedOn w:val="s{index + 1}"/></w:style>'
+            for index in range(length)
+        )
+        end = f'<w:style w:type="paragraph" w:styleId="s{length}"><w:name w:val="heading 3"/></w:style>'
+        read: list[str] = []
+        pattern = documents.HEADING_STYLE
+
+        def counted(name: str) -> re.Match[str] | None:
+            read.append(name)
+            return pattern.fullmatch(name)
+
+        content = word_document(
+            paragraph("first", style="s0"),
+            paragraph("last", style=f"s{length - 1}"),
+            styles=f"<w:styles {NAMESPACES}>{chain}{end}</w:styles>",
+        )
+        with mock.patch.object(documents, "HEADING_STYLE", SimpleNamespace(fullmatch=counted)):
+            self.assertEqual(["[P1] ### first", "[P2] ### last"], lines(content))
+        self.assertLess(len(read), 2 * length)
+
+    def test_each_style_has_the_level_its_own_chain_reaches(self) -> None:
+        def followed(style: str, named: dict[str, str], outline: dict[str, int], based: dict[str, str]) -> int | None:
+            seen: set[str] = set()
+            current: str | None = style
+            while current is not None and current not in seen:
+                seen.add(current)
+                if named.get(current) in {"heading 2", "title"}:
+                    return 2 if named[current] == "heading 2" else 1
+                if current in outline:
+                    return outline[current] + 1 if outline[current] < 9 else None
+                current = based.get(current)
+            return None
+
+        # Every set of three styles, each with a name or none, an outline level or none, and a base: itself, another,
+        # one the document does not define, or none, so chains that end, that share an end, and that loop.
+        each = [
+            (name, level, base)
+            for name, level in (("body", None), ("heading 2", None), ("title", 4), (None, 0), ("body", 9), (None, None))
+            for base in ("a", "b", "c", "undefined", None)
+        ]
+        for chosen in itertools.product(each, repeat=3):
+            styles = dict(zip("abc", chosen, strict=True))
+            named = {style: name for style, (name, _, _) in styles.items() if name is not None}
+            outline = {style: level for style, (_, level, _) in styles.items() if level is not None}
+            based = {style: base for style, (_, _, base) in styles.items() if base is not None}
+            expected = {style: followed(style, named, outline, based) for style in {*named, *outline}}
+            self.assertEqual(
+                {style: level for style, level in expected.items() if level is not None},
+                documents._style_levels(named, outline, based),
+                styles,
+            )
+
     def test_a_document_without_text_extracts_to_nothing(self) -> None:
         self.assertEqual(extract("docx", word_document(paragraph())), b"")
 
@@ -472,6 +582,18 @@ class RefusalTests(unittest.TestCase):
         with mock_parser_never_created(self):
             self.assertRefused(word_document(document=external), "declares a document type or an entity")
             self.assertRefused(word_document(document=laughs), "declares a document type or an entity")
+
+    def test_a_namespace_past_the_limit_is_refused_in_either_part_wherever_it_is_declared(self) -> None:
+        reason = "declares an XML namespace longer than 200 characters, which this reader refuses"
+        past, at = "u" * 201, "u" * 200
+        root = body_xml(paragraph("x")).replace(b"<w:document ", f'<w:document xmlns:x="{past}" '.encode())
+        inner = paragraph("x", inner=f'<w:r><a xmlns="{past}"/></w:r>')
+        styles = STYLES.replace("<w:styles ", f'<w:styles xmlns:x="{past}" ')
+        self.assertRefused(word_document(document=root), f"word/document.xml {reason}")
+        self.assertRefused(word_document(inner), f"word/document.xml {reason}")
+        self.assertRefused(word_document(paragraph("x"), styles=styles), f"word/styles.xml {reason}")
+        unset = paragraph("x", inner=f'<w:r><a xmlns="{at}"><b xmlns=""/></a></w:r>')
+        self.assertEqual(["[P1] x"], lines(word_document(unset)))
 
     def test_a_member_path_that_leaves_the_package_is_refused(self) -> None:
         for name in ("../evil.xml", "/abs.xml", "c:/abs.xml", "word\\..\\x.xml", "word//x.xml", "word/./x.xml"):

@@ -780,6 +780,22 @@ or removed fails validation until its pattern follows it.
   in C, whose depth is judged with `nesting_depth:nests_past` instead.
 - **Examples:** #1613, #1617, #1729, #1886, #1893, #2170, #2190, #2390, #2844, #2849, #2851, #3590
 
+### A step taken for each item reads only that item
+
+- **Rule:** A step a reader takes for each item of text somebody else writes reads none of what the items before it left,
+  and copies no value whose length that text decides. It keeps the answer it needs as the items pass, and a value each
+  item would carry is bounded first, by a refusal or a cut.
+- **Why:** The input chooses both how many items there are and how long the value or the text so far is, so the time or
+  the memory grows with their product, and a document of a few hundred bytes stalls the review of it.
+- **Use:** `xml_reader:NAMESPACE_CHARACTERS`, the longest namespace either reader of untrusted XML takes, since the
+  parser copies one into each name that uses it.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_xml_reader.py::NamespaceTests` and
+  `skills/ejryan89-code-review-core/scripts/test_review_documents.py::ExtractionTests`
+- **Search for:** `"".join(` over all that is collected so far, inside a loop or a handler called for each item; a
+  `while` that runs a replacement over a whole text until nothing changes; and a chain followed from its start for
+  each of its links.
+- **Examples:** #4682
+
 ### A walk over bindings reads each binding once per question
 
 - **Rule:** A check that follows a name back through the bindings that may reach it keeps one set of the bindings it

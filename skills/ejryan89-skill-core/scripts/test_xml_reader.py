@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from xml_reader import CONTENT_ERRORS, XmlRefused, read_xml
 DOCTYPE_REFUSED = "the document declares a DOCTYPE, which could expand entities without bound"
 ENTITY_REFUSED = "the document declares an ENTITY, which could expand without bound"
 NOT_WELL_FORMED = "the document is not well-formed XML: "
+LONG_NAMESPACE = "the document declares an XML namespace longer than 200 characters, which this reader refuses"
 
 
 class ReaderTestCase(unittest.TestCase):
@@ -98,6 +100,40 @@ class DepthTests(ReaderTestCase):
         for _ in range(limit - 1):
             element = element[0]
         self.assertEqual("b", element.tag)
+
+
+class NamespaceTests(ReaderTestCase):
+    def test_a_namespace_past_the_limit_is_refused_wherever_and_however_it_is_declared(self) -> None:
+        long = "u" * 201
+        for text in (
+            f'<Project xmlns="{long}"/>',
+            f'<Project xmlns:x="{long}"/>',
+            f'<Project xmlns="short" xmlns:x="{long}"/>',
+            f'<Project><Item><Inner xmlns="{long}"/></Item></Project>',
+            f'<Project xmlns="{"&amp;" * 201}"/>',
+            # The refusal is given for what the parser reached first, so a fault after it is not the reason.
+            f'<Project xmlns="{long}"><unclosed></Project>',
+        ):
+            with self.subTest(text[:40]):
+                self.assert_refused(text, LONG_NAMESPACE)
+
+    def test_a_namespace_at_the_limit_is_read_as_the_parser_reads_it(self) -> None:
+        name = "u" * 200
+        root = read_xml(f'<P xmlns="{name}" xmlns:x="{name}">a<!-- b -->c<x:Q x:r="1"/>d<R xmlns=""/><?s t?>e</P>')
+        self.assertEqual([f"{{{name}}}P", f"{{{name}}}Q", "R"], [element.tag for element in root.iter()])
+        self.assertEqual({f"{{{name}}}r": "1"}, root[0].attrib)
+        self.assertEqual(["ac", "d", "e"], [root.text, root[0].tail, root[1].tail])
+
+    def test_a_refused_namespace_is_never_copied_into_the_names_that_use_it(self) -> None:
+        namespace = "u" * 100_000
+        text = f'<Project xmlns="{namespace}">{"".join(f"<a{index}/>" for index in range(1_000))}</Project>'
+        tracemalloc.start()
+        try:
+            self.assert_refused(text, LONG_NAMESPACE)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 20 * len(text), "a tree of these names holds the namespace a thousand times")
 
 
 class ParseTests(ReaderTestCase):

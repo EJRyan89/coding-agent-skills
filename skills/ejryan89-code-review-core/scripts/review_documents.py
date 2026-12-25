@@ -2,7 +2,8 @@
 
 A `.docx` is a zip package of XML parts, which the standard library reads. Its bytes are the pull request author's,
 so the package and its XML are refused before parsing whenever they could make the reader leave the package, fetch
-anything, expand without bound, or read a part twice; see `ExtractionRefused`.
+anything, expand without bound, or read a part twice, and an XML namespace longer than `xml_reader` takes is refused
+as the parser reaches it; see `ExtractionRefused`.
 
 Each extracted line starts with its place in the document, `[P<n>]` for the body's n-th block (a paragraph or a
 whole table, every paragraph counted, empty ones included) and `[P<n> R<r>]` for a table's r-th row, so a finding on
@@ -48,6 +49,7 @@ from executable_locator import find_executables
 from flat_text import flat_text
 from pdf_tool import PdfToolRefused, install_text, probe_pdftotext, select_pdftotext
 from text_lines import text_lines
+from xml_reader import LONG_NAMESPACE, NAMESPACE_CHARACTERS
 
 DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 # A PDF is extracted whether or not the snapshot's NUL test finds it binary: one written without compressed streams
@@ -86,6 +88,8 @@ LANGUAGE_READER_ALLOWED = {
 # escaped with a backslash, as Markdown escapes it, so this shape is a heading's alone.
 HEADING_MARKER = re.compile(r"#{1,6} ")
 HASH_FIRST = re.compile(r"\\*#")
+# A tracked change that adds or removes nothing but a space, as `_Body` writes one, and what is left of it.
+EMPTY_CHANGES = {"{++}": "", "[--]": "", "{+ +}": " ", "[- -]": " "}
 XML_ENCODING = re.compile(r"""<\?xml[^>]*?\bencoding\s*=\s*["']([^"']*)["']""")
 DECLARATION = re.compile(rb"<!(?:doctype|entity)", re.IGNORECASE)
 EXTRACTED_NOTES = {
@@ -315,16 +319,22 @@ def _checked(data: bytes, part: str) -> bytes:
 
 def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> None:
     """Parse a part `_checked` passed with expat, whose own handlers refuse a document type and an entity too, and
-    which never parses a parameter entity."""
+    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused."""
 
     def refuse(*_: object) -> int:
         raise ExtractionRefused(f"{part} declares a document type or an entity")
+
+    def namespace(_prefix: str | None, name: str | None) -> None:
+        # Called before the element that declares it, so the parser copies no refused namespace into a name.
+        if name is not None and len(name) > NAMESPACE_CHARACTERS:
+            raise ExtractionRefused(f"{part} {LONG_NAMESPACE}")
 
     parser = expat.ParserCreate("utf-8", " ")
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     parser.StartDoctypeDeclHandler = refuse
     parser.EntityDeclHandler = refuse
     parser.ExternalEntityRefHandler = refuse
+    parser.StartNamespaceDeclHandler = namespace
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = text
@@ -363,34 +373,40 @@ def _heading_styles(data: bytes) -> dict[str, int]:
             current[0] = None
 
     _parse(data, STYLES_PART, start, end, lambda _: None)
-    levels: dict[str, int] = {}
-    for style in {*named, *outline}:
-        level = _style_level(style, named, outline, based)
-        if level is not None:
-            levels[style] = level
-    return levels
+    return _style_levels(named, outline, based)
 
 
 INT_PARSE_ALLOWED = {
-    "_style_level": "the pattern takes one digit from 1 to 9",
+    "_style_levels": "the pattern takes one digit from 1 to 9",
 }
 
 
-def _style_level(style: str, named: dict[str, str], outline: dict[str, int], based: dict[str, str]) -> int | None:
-    seen: set[str] = set()
-    current: str | None = style
-    while current is not None and current not in seen:
-        seen.add(current)
-        name = named.get(current, "")
-        match = HEADING_STYLE.fullmatch(name)
-        if match:
-            return int(match.group(1))
-        if name == "title":
-            return 1
-        if current in outline:
-            return _outline_level(outline[current])
-        current = based.get(current)
-    return None
+def _style_levels(named: dict[str, str], outline: dict[str, int], based: dict[str, str]) -> dict[str, int]:
+    """The heading level of each style that has a name or an outline level and reaches one, its own or that of the
+    nearest style it is based on."""
+    # Each style's answer is kept, so that styles based on one another in a long chain are each looked at once.
+    found: dict[str, int | None] = {}
+    for style in {*named, *outline}:
+        chain: list[str] = []
+        current: str | None = style
+        level: int | None = None
+        while current is not None:
+            if current in found:
+                level = found[current]
+                break
+            found[current] = None  # what a chain that comes back to it reaches
+            chain.append(current)
+            name = named.get(current, "")
+            match = HEADING_STYLE.fullmatch(name)
+            if match or name == "title":
+                level = int(match.group(1)) if match else 1
+                break
+            if current in outline:
+                level = _outline_level(outline[current])
+                break
+            current = based.get(current)
+        found.update(dict.fromkeys(chain, level))
+    return {style: level for style in {*named, *outline} if (level := found[style]) is not None}
 
 
 def _number(value: str) -> int | None:
@@ -417,12 +433,21 @@ class _Block:
     cells: list[str] | None = None
     # A paragraph inside the line (in a table cell or a text box) began after text, so the next text is set off.
     pending: bool = False
+    # Whether `parts` holds anything but whitespace, kept as they are added so that no paragraph reads them again.
+    filled: bool = False
 
     def add(self, text: str) -> None:
-        if self.pending and "".join(self.parts).strip():
+        if self.pending and self.filled:
             self.parts.append(" / ")
         self.pending = False
         self.parts.append(text)
+        self.filled = self.filled or bool(text.strip())
+
+    def take_cell(self) -> str:
+        """The text of the table cell that ends here, the line then holding none for the next cell."""
+        text = _flat("".join(self.parts))
+        self.parts, self.pending, self.filled = [], False, False
+        return text
 
 
 class _Body:
@@ -513,9 +538,7 @@ class _Body:
             if block is not None and not self.paragraphs and not self.tables:
                 self._emit_paragraph(block)
         elif local == "tc" and block is not None and block.cells is not None and self.tables == 1:
-            block.cells.append(_flat("".join(block.parts)))
-            block.parts = []
-            block.pending = False
+            block.cells.append(block.take_cell())
         elif local == "tr" and block is not None and block.cells is not None and self.tables == 1:
             if any(block.cells):
                 self.lines.append((block.label, "| " + " | ".join(block.cells) + " |"))
@@ -551,11 +574,20 @@ class _Body:
 def _flat(text: str) -> str:
     """One line of a Word document: as `flat_text` makes it, with no empty tracked-change marker."""
     text = flat_text(text)
-    previous = None
-    while previous != text:
-        previous = text
-        text = text.replace("{++}", "").replace("[--]", "").replace("{+ +}", " ").replace("[- -]", " ")
-    return flat_text(text)
+    if not any(empty in text for empty in EMPTY_CHANGES):
+        return text
+    # Dropping one empty change can leave the change around it empty, so each closing bracket is judged by the text
+    # kept before it. No two of the four overlap, so the order they are dropped in changes nothing.
+    kept: list[str] = []
+    for character in text:
+        kept.append(character)
+        if character in "}]":
+            for size in (4, 5):
+                left = EMPTY_CHANGES.get("".join(kept[-size:]))
+                if left is not None:
+                    kept[-size:] = left
+                    break
+    return flat_text("".join(kept))
 
 
 def split_label(line: str) -> tuple[str, str]:
