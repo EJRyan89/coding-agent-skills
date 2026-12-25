@@ -12,6 +12,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
@@ -33,6 +34,8 @@ from test_audit_ai_config import _outside_folder, looked_at
 
 # The launcher test's --timeout.
 LAUNCHER_TIMEOUT_SECONDS = 2.0
+# How long the program the launcher leaves gets to end once released, on a loaded machine.
+RELEASED_SECONDS = 60.0
 # Characters a line reader may take as the end of a line, each of which a configured value can hold.
 LINE_SEPARATORS = ("\n", "\r", "\u0085", "\u2028", "\u2029")
 
@@ -639,9 +642,11 @@ class HandshakeTests(unittest.TestCase):
         self._write(".mcp.json", "mcpServers", {"launched": launched})
         output = io.StringIO()
         joins: list[float | None] = []
+        readers: list[threading.Thread] = []
         close = bounded_process.Streaming.close
 
         def closing(running: bounded_process.Streaming) -> None:
+            readers.append(running._reader)
             with mock.patch.object(running._reader, "join", wraps=running._reader.join) as join:
                 close(running)
             joins.extend(call.args[0] if call.args else call.kwargs.get("timeout") for call in join.call_args_list)
@@ -656,6 +661,11 @@ class HandshakeTests(unittest.TestCase):
             ended_unreleased = release.with_name(release.name + ".unreleased").exists()
         finally:
             release.touch()
+        # The program's stdout ends when the program does. A folder removed before the program saw its release file
+        # would leave it running to its cap.
+        for reader in readers:
+            reader.join(RELEASED_SECONDS)
+            self.assertFalse(reader.is_alive(), "the program the launcher left still ran after its release")
         self.assertEqual(
             (1, ["HANDSHAKE_FAILED launched source=.mcp.json timed out waiting for a response"]),
             (code, output.getvalue().splitlines()),
