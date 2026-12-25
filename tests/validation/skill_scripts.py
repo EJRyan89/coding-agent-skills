@@ -80,6 +80,7 @@ from python_checks import (
     _process_start,
     _top_functions,
     git_client_classes,
+    is_validation_program,
     reaches,
     sanctioned_problems,
 )
@@ -4152,8 +4153,9 @@ SCRIPT_ANALYZER_RUNNER = ("tests/validation/shell_targets.py", "SCRIPT_ANALYZER_
 SCRIPT_ANALYZER_SETTINGS = "-Settings @{}"
 SCRIPT_ANALYZER_COMMAND = "Invoke-ScriptAnalyzer"
 # Where every command a module starts must name a program the reader can read, or say why in COMMANDS_ALLOWED: the
-# deployer, the tools, and validation. A skill's scripts are held to it by skill_command_problems.
-READABLE_COMMAND_ROOTS = ("deployer", "tools", "tests/validation", "deploy.py", "tests/run_validation.py")
+# deployer, the tools, and validation, whose programs directly under tests/, the runner and the known-failure job's
+# among them, python_checks.is_validation_program names. A skill's scripts are held to it by skill_command_problems.
+READABLE_COMMAND_ROOTS = ("deployer", "tools", "tests/validation", "deploy.py")
 CHECKER_ROOTS = (*READABLE_COMMAND_ROOTS, "skills", ".claude/skills", "conftest.py")
 # The reader's problem with a call through an alias it cannot resolve, and the alias.
 UNRESOLVED_ALIAS = re.compile(r" cannot resolve callable alias (\S+);")
@@ -4235,7 +4237,8 @@ def _checker_files(root: Path, files: list[Path]) -> list[tuple[Path, str]]:
     return sorted(
         (path, name)
         for path, name in names
-        if not is_test_script(path) and any(posix_within(name, top) for top in CHECKER_ROOTS)
+        if not is_test_script(path)
+        and (is_validation_program(name) or any(posix_within(name, top) for top in CHECKER_ROOTS))
     )
 
 
@@ -4243,8 +4246,8 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
     """Each process start outside its checker's runner that may start ShellCheck, ruff, mypy, or a `bash -n`; each
     import of mypy or ruff but CHECKER_IMPORTS, which would run it in this process; each function but a runner that
     names a runner's settings; each PSScriptAnalyzer run written outside SCRIPT_ANALYZER_RUNNER, and that runner without
-    SCRIPT_ANALYZER_SETTINGS; and, under READABLE_COMMAND_ROOTS, each command whose program the reader cannot read where
-    the module's COMMANDS_ALLOWED does not say why.
+    SCRIPT_ANALYZER_SETTINGS; and, under READABLE_COMMAND_ROOTS or in a validation program, each command whose
+    program the reader cannot read where the module's COMMANDS_ALLOWED does not say why.
 
     A start is read as its program reads its words, as started_checkers says, and PSScriptAnalyzer's command in any
     case, as PowerShell resolves it. The runner's SCRIPT_ANALYZER_SETTINGS is read in the case written, so the runner
@@ -4270,7 +4273,7 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
         problems += _checker_import_problems(reader, name)
         problems += _checker_setting_problems(reader, name)
         problems += _script_analyzer_problems(reader, name)
-        if any(posix_within(name, top) for top in READABLE_COMMAND_ROOTS):
+        if is_validation_program(name) or any(posix_within(name, top) for top in READABLE_COMMAND_ROOTS):
             problems += _readable_command_problems(reader, name)
     return problems
 
