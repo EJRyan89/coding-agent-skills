@@ -17,7 +17,7 @@ import json_writer
 from atomic_file import read_refusals, replace_bytes, while_refused
 from path_containment import resolved_path
 from path_keys import path_key
-from review_config import ConfigurationError, load_config
+from review_config import load_config
 from review_guard import (
     UNGUARDED,
     claimed,
@@ -249,7 +249,7 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
             # A repository entrypoint reviewer may predate comment dispositions; if it gives any, it gives all.
             require_comment_dispositions=False,
         )
-    except (PersistenceError, RecordError, ConfigurationError) as exc:
+    except (PersistenceError, RecordError) as exc:
         return {role["id"]: str(exc)}
     if result["status"] != "complete":
         return {role["id"]: f"result status is {result['status']}"}
@@ -257,16 +257,16 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
     # analyzer coverage is held to the run's analyzer listing as a specialist's is. Its protocol takes no `cited`, which
     # only a specialist whose manifest sets `cites` gives.
     changed = parse_unified_diff(read_diff(Path(request["diff_path"])))
-    for finding in result["findings"]:
+    for index, finding in enumerate(result["findings"]):
         if "cited" in finding:
             return {
-                role["id"]: f"Finding {finding['candidate_key']} gives cited, which the entrypoint protocol does not "
+                role["id"]: f"Finding {index} gives cited, which the entrypoint protocol does not "
                 "take; leave cited out and name the site in the finding's body"
             }
         if finding["path"] not in changed:
             return {
-                role["id"]: f"Finding {finding['candidate_key']} at {finding['path']}:{finding['line']} is not on a "
-                "file the pull request changes; take the path from a `diff --git` header in DIFF_FILE"
+                role["id"]: f"Finding {index} is not on a file the pull request changes; take its path from a "
+                "`diff --git` header in DIFF_FILE"
             }
     try:
         error = entrypoint_analyzer_error(run, result["findings"])

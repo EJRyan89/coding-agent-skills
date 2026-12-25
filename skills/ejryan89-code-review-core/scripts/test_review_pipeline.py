@@ -4015,8 +4015,7 @@ class RepositoryReviewerTests(PipelineFixture):
         claim(ready["roles"][0])
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
         reason = (
-            "Finding outside at never/changed.py:999999 is not on a file the pull request changes; "
-            "take the path from a `diff --git` header in DIFF_FILE"
+            "Finding 0 is not on a file the pull request changes; take its path from a `diff --git` header in DIFF_FILE"
         )
         self.assertEqual(reason, review_dispatch.validate_result(Path(ready["run"]), "fixture-review"))
         code, out, err = self.run_main("check", "--run", str(ready["run"]))
@@ -5518,7 +5517,7 @@ class CitedPipelineTests(PipelineFixture):
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code, out)
         self.assertIn(
-            "Finding cited gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
+            "Finding 0 gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
             "in the finding's body",
             out,
         )
