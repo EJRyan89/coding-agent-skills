@@ -9,7 +9,7 @@ What the audit engine checks and why. Each check maps to a function in `scripts/
 - Checks: 1. Inventory, 2. Authority Classification, 3. Vocabulary and Scope Integrity, 4. Parity, 5. Orphans,
   6. MCP Configuration, 7. Instruction Layering, 8. Skills, Agents, and Roles, 9. Behavioral Constraints,
   10. Ownership, 11. User-Authored Collisions, 12. Claude Code Project Configuration, 13. Codex Project
-  Configuration, 14. Applicable Limitations
+  Configuration, 14. Copilot CLI Hooks, 15. Applicable Limitations
 
 ## Read-Only Safety Model
 
@@ -20,7 +20,7 @@ The engine never writes, modifies, or deletes files. It does not run generators,
 1. Inventory runs for every repository.
 2. Authority classification runs for every repository. It names whether the retired `ai_config.py` generator scheme governs the repository, and so selects the scheme's own checks; it gates no other check.
 3. When the inventory found nothing, no `inventory` finding of any severity, no check after classification runs: the scope is `not-applicable` and the result `RESULT INCONCLUSIVE` (exit code `1`), never a `COMPLIANT` over nothing.
-4. Otherwise every agent-support check runs on any repository, whatever its layout: MCP configuration (check 6), instruction layering (check 7), skills, agents, and roles (check 8) but for `provenance` and `runtime-role`, Claude Code's and Codex's project configuration (checks 12 and 13), and the applicable limitations (check 14).
+4. Otherwise every agent-support check runs on any repository, whatever its layout: MCP configuration (check 6), instruction layering (check 7), skills, agents, and roles (check 8) but for `provenance` and `runtime-role`, Claude Code's and Codex's project configuration (checks 12 and 13), Copilot CLI's hooks (check 14), and the applicable limitations (check 15).
 5. A **conforming** repository also receives the scheme's own checks: vocabulary and the generator scope (check 3), parity (check 4), orphans (check 5), `provenance` and `runtime-role` (check 8), behavioral constraints (check 9), ownership (check 10), user-authored collisions (check 11), and the limitation that a generated Copilot projection is provenance-checked only. Any other classification reads no manifest, and takes its scope from its files (check 3).
 
 The result: any `ERROR` is `RESULT ERRORS`, since the checks that found it ran. Without one, `RESULT INCONCLUSIVE` when the scope is `not-applicable`, when a repository that is not conforming has `no-declared-scope`, so no instruction-layering check ran for any runtime or surface, though the checks of the files it holds did, or when the authority is **alternative**, whose generated files the audit cannot check; otherwise `RESULT COMPLIANT`.
@@ -161,6 +161,17 @@ Codex's project files under `.codex`, each loaded once the project's `.codex` la
 
 **Why**: A committed hook, agent, or rule changes what Codex runs for everyone who trusts the repository.
 
-### 14. Applicable Limitations (`limitation`)
+### 14. Copilot CLI Hooks (`copilot-hook`)
+
+The hooks Copilot CLI reads from the repository, the `.json` files directly in `.github/hooks`, which the cloud agent reads too, and the `hooks` of `.github/copilot/settings.json`, read statically as GitHub's hooks reference describes them. Unlike Claude Code's and Codex's, the hooks sit directly under their event, with no matcher groups:
+
+- The page rejects, drops, or does not support each of these, an `ERROR`: a hook file that does not parse as a JSON object, or whose `version` is not 1; an event the page does not list, whose hooks never run; an event that is not a list, or a hook that is not an object; a `type` other than `command`, the default, `http`, or `prompt`; a `prompt` hook on an event other than `sessionStart`; a hook without the field its type requires (`bash`, `powershell`, `command`, or `exec`; `url`; or `prompt`), or with `exec` beside one of the other three; a `timeoutSec`, or its alias `timeout`, that is not a positive number of seconds; a `url` that is not `https`, but for an `http` one on this machine, which is an `ERROR` too on `preToolUse` and `permissionRequest` or with `allowedEnvVars`; a `matcher` that is not text; and a `*` or `**` matcher on any name but `PreToolUse` and `PermissionRequest`, which is no regular expression, so the hook is skipped.
+- The page leaves each of these open, or only some places run it, a `WARNING`: a hook file with no `version`; a PascalCase event name the page does not give, such as `SubagentStart`; Claude Code's form, a nested `hooks` list; a `matcher` on an event the page gives none; an `http` URL on this machine, which needs `COPILOT_HOOK_ALLOW_LOCALHOST=1`; and, in a hook file, a command with neither `bash` nor `command`, which the cloud agent does not run.
+- In `settings.json`, where one malformed entry rejects the whole `hooks` field, a `WARNING` says so beside any `ERROR`. No `version` is asked of it, and one that does not parse as plain JSON is a `WARNING` that its hooks were not checked, since Copilot CLI's settings may hold comments.
+- `disableAllHooks: true` is an `INFO` naming what it skips: the file's own hooks, or, in `settings.json`, every hook in the repository but an administrator's policy hooks.
+
+**Why**: A hook Copilot CLI drops, or the cloud agent does not run, guards nothing and fails silently.
+
+### 15. Applicable Limitations (`limitation`)
 
 `INFO` findings for each documented limitation this repository hits: marker-only parity for TOML and YAML artifacts, a manifest without `copilot_sections`, provenance-only Copilot projections in a conforming repository, unanalyzed path-specific instructions, nested `.mcp.json` files, and `CLAUDE.md` imports in forms the audit does not read. They never change the exit code. See `known-limitations.md` for detail.

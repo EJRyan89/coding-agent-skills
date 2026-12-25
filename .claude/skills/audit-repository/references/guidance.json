@@ -376,6 +376,12 @@
       "read": []
     },
     {
+      "url": "https://code.claude.com/docs/en/errors",
+      "subject": "claude-code",
+      "governs": "a subagent whose tools list is empty: Claude Code starts it with no tools, as audit-ai-config's claude-agent line reports it",
+      "read": []
+    },
+    {
       "url": "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md",
       "subject": "claude-code",
       "governs": "the changelog: each release's new and changed behavior",

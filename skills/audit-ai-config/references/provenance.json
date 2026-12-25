@@ -203,6 +203,40 @@
         "passage": "A custom agent's profile starts with YAML frontmatter that sets its properties."
       }
     ],
+    "copilot-hook": [
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "Copilot CLI combines hooks from .github/hooks/*.json and from the hooks field at the top level of .github/copilot/settings.json, and also reads .claude/settings.json, while the cloud agent loads .github/hooks/*.json alone."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "Hook configuration files use JSON format with version 1; a malformed hook item in a file from .github/hooks is dropped while its valid siblings load, invalid JSON, a bad version, or an event list that is not an array rejects the file, and any item-level error in settings.json rejects the whole hooks field."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "The Hook events table lists every supported event in camelCase, and the page pairs most of them with a PascalCase name, such as UserPromptSubmit and Stop, but gives none for notification, subagentStart, or userPromptTransformed."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "A command hook, the type when none is named, needs bash, powershell, or command unless exec is given, which must not be combined with them; an http hook needs a url, which must use https for preToolUse, for permissionRequest, and when allowedEnvVars is set, with http allowed only to localhost, 127.*, and [::1] when COPILOT_HOOK_ALLOW_LOCALHOST=1 is set; a prompt hook needs a prompt and is only supported on sessionStart; and timeoutSec, or its alias timeout, defaults to 30 seconds."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "The cloud agent honors only the bash field, with command as a fallback, and exec and args are only supported in Copilot CLI."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "The matcher of notification, permissionRequest, postToolUse, preCompact, preToolUse, and subagentStart is a regular expression anchored to the full value, an invalid one skips the hook, and only PascalCase PreToolUse and PermissionRequest take *, **, or an empty matcher as every tool."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "disableAllHooks set to true skips the hooks of the one .github/hooks file that sets it, or, at the top level of repository settings.json, every hook from every source but policy hooks, in Copilot CLI only."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference",
+        "passage": "Copilot CLI's settings.json file supports JSON with comments (JSONC)."
+      }
+    ],
     "copilot-skill": [
       {
         "page": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills",

@@ -91,13 +91,21 @@ and actual skill or agent selection remain manual verification items. Copilot co
 review's documented PR-head loading is reported as a trust warning, but the audit
 cannot determine what a particular historical review actually loaded.
 
-Copilot CLI's repository hook files in `.github/hooks`, its repository settings in
-`.github/copilot/settings.json` and `.github/copilot/settings.local.json`, its
-language servers in `.github/lsp.json`, its extensions in `.github/extensions`, and
-the MCP servers of a project `.copilot` folder are inventoried, and show a Copilot
-CLI surface, but no check reads what they hold: a hook Copilot would
-drop and a malformed settings, language-server, or `.copilot/mcp-config.json` file
-pass without a finding.
+Copilot CLI's repository hooks, in `.github/hooks` and in the `hooks` field of
+`.github/copilot/settings.json`, are checked as GitHub's hooks reference gives them. What
+that check does not judge: whether a matcher other than `*` or `**` is a valid regular
+expression, or an empty one ever matches, since the page does not name the dialect; the
+types of the fields a hook does not need, such as `args`, `cwd`, `env`, and `headers`; the
+hooks of `.github/copilot/settings.local.json`, which is personal; and the hooks of
+`.claude/settings.json`, which Copilot CLI reads too but which are judged as Claude Code's
+alone, since the page does not say how Copilot CLI reads their matcher groups. A
+`settings.json` that holds comments has its hooks reported as not checked.
+
+The other settings of `.github/copilot/settings.json`, `.github/copilot/settings.local.json`,
+Copilot CLI's language servers in `.github/lsp.json`, its extensions in
+`.github/extensions`, and the MCP servers of a project `.copilot` folder are inventoried,
+and show a Copilot CLI surface, but no check reads what they hold: a malformed
+language-server or `.copilot/mcp-config.json` file passes without a finding.
 
 ## Frontmatter is read as simple YAML
 
