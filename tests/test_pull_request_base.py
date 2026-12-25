@@ -38,6 +38,7 @@ LOADED = [
         "bounded_process",
         "console",
         "device_names",
+        "ds_store",
         "executable_locator",
         "file_presence",
         "flat_text",
