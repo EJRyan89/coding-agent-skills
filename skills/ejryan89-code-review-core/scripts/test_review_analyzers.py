@@ -895,7 +895,9 @@ class RuleOwnerTests(unittest.TestCase):
         self.assertEqual(["Microsoft.CodeAnalysis.CSharp.CodeStyle"], rule_owners("IDE0072", self.LISTED))
         self.assertEqual(["Microsoft.CodeAnalysis.CSharp.CodeStyle"], rule_owners("ide0005", self.LISTED))
         self.assertEqual(
-            ["microsoft.codeanalysis.netanalyzers"], rule_owners("CA1801", self.LISTED), "listed in any case"
+            ["Microsoft.CodeAnalysis.NetAnalyzers"],
+            rule_owners("CA1801", self.LISTED),
+            "listed in any case, and named as the platform spells it",
         )
         both = [*self.LISTED, "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
         self.assertEqual(
@@ -903,11 +905,11 @@ class RuleOwnerTests(unittest.TestCase):
             rule_owners("IDE0005", both),
         )
 
-    def test_owners_are_in_the_order_their_names_sort_without_regard_to_case(self) -> None:
+    def test_owners_are_in_one_order_and_spelling_whatever_the_listed_ones(self) -> None:
         listed = ["Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "microsoft.codeanalysis.csharp.codestyle"]
-        expected = ["microsoft.codeanalysis.csharp.codestyle", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
-        self.assertNotEqual(expected, sorted(listed), "byte order puts the capitalized name first")
+        expected = ["Microsoft.CodeAnalysis.CSharp.CodeStyle", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
         self.assertEqual(expected, rule_owners("IDE0005", listed))
+        self.assertEqual(expected, rule_owners("IDE0005", reversed(listed)))
 
     def test_a_rule_of_no_family_or_of_an_unlisted_owner_belongs_to_none(self) -> None:
         for rule in ("CT2020", "CAS1000", "IDE", "IDE0005x", "0005", "E501", "arrange-act-assert"):

@@ -5445,12 +5445,12 @@ class CitedPipelineTests(PipelineFixture):
         refused = {
             "known": (
                 {"coverage": "known", "tool": "ruff", "rule": "E501"},
-                "Finding 0 analyzer names a tool ANALYZERS_FILE lists as ruff; use available",
+                "Finding 0 analyzer names a tool ANALYZERS_FILE lists; use available",
             ),
             "unlisted": (
                 {"coverage": "available", "tool": "pylint", "rule": "C0301"},
-                "Finding 0 analyzer names a tool ANALYZERS_FILE does not list; an available tool is one it "
-                "lists (ruff), otherwise use known",
+                "Finding 0 analyzer names a tool ANALYZERS_FILE does not list; an available tool is named as it "
+                "lists one, otherwise use known",
             ),
         }
         for name, (analyzer, reason) in refused.items():
@@ -5477,9 +5477,9 @@ class CitedPipelineTests(PipelineFixture):
         result["findings"][0].update(path="src/A.cs", line=1, evidence="src/A.cs:1 adds: class A {}")
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
         self.assertEqual(
-            "Finding 0 analyzer names a rule, and the repository's .editorconfig or .globalconfig configures "
-            "SA1600, so the repository has its analyzer; use available with the listed analyzer that provides it "
-            "(none), or leave analyzer out if none does",
+            "Finding 0 analyzer names a rule the repository's .editorconfig or .globalconfig configures, so the "
+            "repository has its analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or "
+            "leave analyzer out if none does",
             review_dispatch.validate_result(Path(ready["run"]), "fixture-review"),
         )
 
@@ -5491,7 +5491,8 @@ class CitedPipelineTests(PipelineFixture):
         self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "ruff", "rule": "E501"})
         with self.assertRaisesRegex(
             review_run.PipelineError,
-            r"\Avalidate-result could not read the run's analyzer listing: .*analyzer-listing",
+            r"\Avalidate-result could not read the run's analyzer listing: .*analyzer-listing.*"
+            r"; prepare the review again\Z",
         ):
             review_dispatch.validate_result(run, "fixture-review")
 

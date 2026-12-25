@@ -88,6 +88,7 @@ from review_runtime import (
 )
 from review_specialists import (
     GENERIC_INSTRUCTIONS_KEY,
+    PLAN_BYTES,
     AnalyzerListingError,
     CitedFileError,
     CitedSource,
@@ -191,7 +192,7 @@ def with_results(plan: dict[str, Any], results: Mapping[str, Path] | None) -> di
 
 def read_plan(run: Path, results: Mapping[str, Path] | None = None) -> dict[str, Any]:
     """A specialist run's plan, each role's result read from `results` where it names one."""
-    return with_results(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024), results)
+    return with_results(read_json(run / "work" / "plan.json", maximum_bytes=PLAN_BYTES), results)
 
 
 def current_results(state: RunState) -> dict[str, Path]:
@@ -270,7 +271,9 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
     try:
         error = entrypoint_analyzer_error(run, result["findings"])
     except AnalyzerListingError as exc:
-        raise PipelineError(f"{step} could not read the run's analyzer listing: {exc}") from exc
+        raise PipelineError(
+            f"{step} could not read the run's analyzer listing: {exc}; prepare the review again"
+        ) from exc
     return {} if error is None else {role["id"]: error}
 
 

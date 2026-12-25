@@ -151,6 +151,9 @@ PLAN_SCHEMA_VERSION = 1
 CONDITION_TIMEOUT_SECONDS = 120
 # Bytes of each of a condition script's output streams kept for a failure's detail; the rest is cut and the cut named.
 CONDITION_OUTPUT_BYTES = 64 * 1024
+# How much a check reads of a plan, or of an entrypoint run's analyzer listing. Each lists every analyzer the pull
+# request's head names, so one bound holds both, and neither kind of review fails where the other runs.
+PLAN_BYTES = 64 * 1024 * 1024
 # The environment variables that name a condition script's inputs, beside its usual environment and its
 # `--source-root` argument: the run's unified diff, and the file it may write for the specialists it opens.
 CONDITION_DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
@@ -2411,7 +2414,7 @@ def _entrypoint_listing(path: Path) -> _Listed:
     """The listing an entrypoint run's `work/analyzer-listing.json` holds, or AnalyzerListingError naming why it cannot
     be read or is not the object prepare writes."""
     try:
-        value = read_json(path)
+        value = read_json(path, maximum_bytes=PLAN_BYTES)
     except PersistenceError as exc:
         raise AnalyzerListingError(f"{ANALYZER_LISTING} cannot be read: {exc}") from exc
     try:
@@ -2797,13 +2800,14 @@ def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
 
 
 class _Listed(NamedTuple):
-    """What a role's analyzer coverage is checked against: the inventory's tools (name as NuGet compares it -> name),
-    the rule IDs its settings configure (as the compiler lowers them -> as kept) with the first of each family, and
-    whether the settings configured more rules than the plan kept."""
+    """What a role's analyzer coverage is checked against: the inventory's tools (as NuGet compares their names), the
+    rule IDs its settings configure (as the compiler lowers them) with their families, and whether the settings
+    configured more rules than the plan kept. No name is kept as the repository's files spell it, so no refusal can
+    quote one."""
 
-    tools: dict[str, str]
-    rules: dict[str, str]
-    families: dict[str, str]
+    tools: frozenset[str]
+    rules: frozenset[str]
+    families: frozenset[str]
     truncated: bool
 
 
@@ -2812,12 +2816,13 @@ def _analyzer_listing(
 ) -> _Listed:
     """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
     rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
-    rules = {roslyn_lower(kept): kept for rule in analyzer_rules if (kept := configured_rule(rule)) is not None}
-    families: dict[str, str] = {}
-    for key in sorted(rules):
-        if family := rule_family(rules[key]):
-            families.setdefault(family, rules[key])
-    return _Listed({ordinal_fold(tool): tool for tool in analyzer_tools}, rules, families, truncated)
+    rules = [kept for rule in analyzer_rules if (kept := configured_rule(rule)) is not None]
+    return _Listed(
+        frozenset(map(ordinal_fold, analyzer_tools)),
+        frozenset(map(roslyn_lower, rules)),
+        frozenset(family for rule in rules if (family := rule_family(rule))),
+        truncated,
+    )
 
 
 def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str | None:
@@ -2828,16 +2833,15 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
     judged by its tool alone."""
     analyzer = read_analyzer(RESULT, analyzer, path)
-    coverage, tool, rule = analyzer["coverage"], analyzer["tool"], analyzer["rule"]
+    coverage, tool, rule = analyzer["coverage"], ordinal_fold(analyzer["tool"]), analyzer["rule"]
     if coverage == "custom-candidate":
         return None
-    names = sorted(listed.tools.values(), key=str.casefold)
-    named = listed.tools.get(ordinal_fold(tool))
-    owner = " or ".join(owners := rule_owners(rule, names))
-    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it. No
-    # refusal quotes the tool or the rule the reviewer wrote, which the pull request under review may steer: each names
-    # them as the finding's, and the analyzers by the names ANALYZERS_FILE and the platform give them.
-    if owners and named not in owners:
+    owner = " or ".join(owners := rule_owners(rule, listed.tools))
+    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it. A
+    # refusal reaches the orchestrating session, so it quotes neither the tool and the rule the reviewer wrote nor an
+    # analyzer or a rule ID the repository's files name, all of which the pull request's author may choose. It names
+    # an analyzer only as the platform spells it, and the reviewer reads every other name in ANALYZERS_FILE.
+    if owners and tool not in map(ordinal_fold, owners):
         if coverage == "available":
             return (
                 f"names a tool for its rule, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that tool"
@@ -2849,35 +2853,29 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
             "the analyzer that provides its rule, or leave analyzer out"
         )
     if coverage == "available":
-        if named is None:
-            return (
-                "names a tool ANALYZERS_FILE does not list; an available tool is one it lists "
-                f"({', '.join(names) or 'none'}), otherwise use known"
-            )
-        return None
-    if named is not None:
-        return f"names a tool ANALYZERS_FILE lists as {named}; use available"
-    return _configured_error(rule, listed, names, file)
+        if tool in listed.tools:
+            return None
+        return (
+            "names a tool ANALYZERS_FILE does not list; an available tool is named as it lists one, otherwise use known"
+        )
+    if tool in listed.tools:
+        return "names a tool ANALYZERS_FILE lists; use available"
+    return _configured_error(rule, listed, file)
 
 
-def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -> str | None:
+def _configured_error(rule: str, listed: _Listed, file: str) -> str | None:
     """Why a `known` rule on `file` is one the repository's .NET analyzer settings show it already has, or may have
     past the cap on configured rules; None on a file outside the .NET build, which those settings never reach."""
     if not in_dotnet_build(file):
         return None
-    advice = (
-        f"use available with the listed analyzer that provides it ({', '.join(names) or 'none'}), or leave analyzer "
-        "out if none does"
-    )
+    advice = "use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does"
     # A family several packages share, such as RS or RCS, counts as one: a rule of another package of it is refused
     # too, which fails closed.
-    exact = listed.rules.get(roslyn_lower(rule))
-    configured = exact or listed.families.get(rule_family(rule) or "")
-    if configured is not None:
-        which = configured if exact else f"{configured} of its family"
+    exact = roslyn_lower(rule) in listed.rules
+    if exact or rule_family(rule) in listed.families:
         return (
-            f"names a rule, and the repository's .editorconfig or .globalconfig configures {which}, so the "
-            f"repository has its analyzer; {advice}"
+            f"names a rule {'' if exact else 'of a family '}the repository's .editorconfig or .globalconfig "
+            f"configures, so the repository has its analyzer; {advice}"
         )
     if listed.truncated:
         return (
