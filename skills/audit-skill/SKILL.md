@@ -108,6 +108,7 @@ Give the user the report's Overall verdict and Top wins, the `REPORT` path, and 
 - Listing: <INVOCATION>, description ≈ <N> tok loaded every session while model-invocable; trigger scenario <path> with <requests> requests and <near misses> near misses, or none (omit outside a source tree)
 - Plugins: <each CARRIED_BY plugin, or "left out" with each LEFT_OUT item and reason>; for a plugin's copy, <PLUGIN name and root> and what it carries beside the skill (omit when none is printed)
 - Allowed tools: <comma-separated list>
+- Not read for grants: the fence at <file>:<line> of each `unknown-fence` cue (omit when none)
 - Declared dependencies: <DECLARED names by kind, each agent with the skill that declares it, then the tools and optional tools; "none", or "unreadable <path>">
 
 ---

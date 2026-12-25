@@ -223,3 +223,13 @@ def test_every_runtime_prompt_a_skill_this_source_ships_or_keeps_hands_a_subagen
     # tools/runtime_prompts.py keeps a sample for each skill whose subagent reads a prompt a script writes, so the audit
     # measures what the subagent reads, a repository skill's included.
     assert lines("scan", folder / "SKILL.md", ("RUNTIME_PROMPT_UNSAMPLED",)) == []
+
+
+def test_no_skill_here_has_a_fence_whose_label_the_audit_does_not_know() -> None:
+    unknown = [
+        line
+        for folder in SKILL_FOLDERS
+        for line in skill_inventory.scan([folder], compare_status=False)
+        if line.startswith("CUE ") and line.split()[3] == "unknown-fence"
+    ]
+    assert unknown == []
