@@ -743,7 +743,9 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::RefusalTests::test_nesting_past_the_recursion_limit_is_refused`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, whose
-  table holds each parser of text by its own grammar's deep nesting
+  table holds each parser of text by its own grammar's deep nesting, and
+  `tests/validation/test_command_reader.py::test_a_run_of_links_of_any_length_names_its_program`, a run of single
+  links three times the recursion limit long read to its program
 - **Search for:** a function that calls itself on a child of its input with no depth parameter and no
   `except RecursionError`; `literal_eval(` or `ast.parse(` outside `python_reader.py`, whose handler would have to
   name `MemoryError` and `RecursionError` beside `SyntaxError`; `json.loads(` outside `json_reader.py`; an
