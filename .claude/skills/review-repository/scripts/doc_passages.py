@@ -35,7 +35,7 @@ line for the rest.
 
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
 gives no name, and gets a `REFUSED <path>: a path that could name a file outside the snapshot, so no name in it was
-looked for; judge it from the diff` line instead, listed first, at most conditions.UNREAD_BYTES of them with an
+looked for; judge it from the diff` line instead, listed first, at most unified_diff.UNREAD_BYTES of them with an
 `OMITTED <n> more files not read` line for the rest, which opens the route as a passage does, so a route never closes
 over a file whose names no one looked for.
 

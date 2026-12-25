@@ -31,8 +31,8 @@ A string or a comment never counts, so neither a patch target nor a note does, a
 nothing, its comments included, and gets an `UNREADABLE <test>: <reason>` line, as does a Bash test whose words the
 Bash grammar cannot read. A test that names nothing can only leave a definition listed, never close the route over
 one, so the lines go first in the file the reviewer reads whenever it is written, with the REFUSED lines below, at
-most conditions.UNREAD_BYTES of them with an `OMITTED <n> more files not read` line for the rest. A script's `main` also
-counts as named when a test names the script's file name outside a comment, since that test runs it. A test names a
+most unified_diff.UNREAD_BYTES of them with an `OMITTED <n> more files not read` line for the rest. A script's `main`
+also counts as named when a test names the script's file name outside a comment, since that test runs it. A test names a
 PowerShell or Bash function when it names the script's file name and, outside a comment, the function as a whole word
 (a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is read as
 pwsh reads it: a `#` or `<#` that starts a token, outside a string, so a `<#` in a line comment or a string opens

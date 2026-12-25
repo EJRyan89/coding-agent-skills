@@ -33,6 +33,7 @@ import review_input
 import review_specialists
 import skill_inventory
 import snapshot_manifest
+import unified_diff
 from console import run_main
 from markdown_sections import markdown_section
 from test_review_confinement import process_spy, read_spy
@@ -50,7 +51,7 @@ RUNTIMES = ("claude-code", "codex", "copilot-cli")
 # control character below U+0020 in one.
 SEPARATORS = ("\u2028", "\u2029", "\x85")
 # The first word of every line the input writes.
-WRITTEN_WORDS = frozenset({*review_input.ANCHORS, "SKILL", "UNAUDITED", "OMITTED"})
+WRITTEN_WORDS = frozenset({*review_input.ANCHORS, "SKILL", "UNAUDITED", "OMITTED", "REFUSED"})
 # The close on a change whose skills write nothing, as an independent literal rather than the constant under test.
 NOTHING_ADDED_LINE = (
     "CLOSED no measured line lies on an added line of a changed skill, and none adds a line to its Markdown\n"
@@ -347,7 +348,7 @@ class FolderTests(SnapshotCase):
     def targets(self, diff: str) -> list[tuple[str, str, str]]:
         """Each skill folder the diff reaches, as a review's confinement holds the snapshot."""
         with skill_inventory.confined(self.root, snapshot_manifest.unread_paths(self.root)):
-            found = review_input.changed_folders(review_input.read_diff(diff, self.root), self.root)
+            found = review_input.changed_folders(unified_diff.read_files(diff, self.root)[0], self.root)
         return [(target.folder, target.state, target.unaudited) for target in found]
 
     def test_a_skill_inside_another_is_the_deeper_one(self) -> None:
@@ -465,7 +466,7 @@ class FolderTests(SnapshotCase):
 
     def test_a_skill_whose_main_file_the_change_adds_is_added(self) -> None:
         self.skill("demo", DEMO)
-        files = review_input.read_diff(added_file("skills/demo/SKILL.md", DEMO), self.root)
+        files, _ = unified_diff.read_files(added_file("skills/demo/SKILL.md", DEMO), self.root)
         targets = review_input.changed_folders(files, self.root)
         self.assertEqual([("skills/demo", "added")], [(target.folder, target.state) for target in targets])
 
@@ -566,6 +567,54 @@ class FolderTests(SnapshotCase):
             (0, "SKILL skills/demo added\nUNAUDITED skills/demo skills/demo/SKILL.md file-size-limit\n"),
             (code, written),
         )
+
+    def refused(self, quoted: str) -> str:
+        """The line naming a path the diff reader refused, by its JSON form."""
+        return (
+            f"REFUSED {quoted}: a path that could name a file outside the snapshot, so no skill it belongs to was "
+            "measured; judge it from the diff\n"
+        )
+
+    def test_a_skill_file_whose_path_the_diff_reader_refuses_opens_the_route_naming_it(self) -> None:
+        # The author chooses the path, so one the reader refuses must not close the route as if no skill had changed.
+        self.skill("demo", DEMO)
+        for path in ("skills/demo/references/a?b.md", "skills/demo:x/SKILL.md", "skills/demo/../../outside.md"):
+            with self.subTest(path=path):
+                code, written, _ = self.run_input(added_file(path, "x\n"))
+                self.assertEqual((0, self.refused(f'"{path}"')), (code, written))
+                self.assert_one_word_a_line(written)
+
+    def test_a_rename_into_a_skill_from_a_refused_path_opens_the_route(self) -> None:
+        # The reader names only the path it refused, here one in no skill folder, so any refusal opens the route.
+        path = self.skill("demo", DEMO)
+        diff = f"diff --git a/old:name b/{path}\nsimilarity index 100%\nrename from old:name\nrename to {path}\n"
+        code, written, _ = self.run_input(diff)
+        self.assertEqual((0, self.refused('"old:name"')), (code, written))
+
+    def test_a_refused_path_is_named_before_the_skills_measured_and_before_an_agent_folder_close(self) -> None:
+        path = self.skill("demo", DEMO)
+        refused = added_file("skills/a?b/SKILL.md", CLEAN)
+        measured = self.run_input(added_file(path, DEMO))
+        code, written, stdout = self.run_input(added_file(path, DEMO) + refused)
+        self.assertEqual((0, self.refused('"skills/a?b/SKILL.md"') + measured[1]), (code, written))
+        self.assertEqual(measured[2], stdout)
+        code, written, _ = self.run_input(changed_file(".claude/skills/own/SKILL.md", CLEAN, {7}) + refused)
+        self.assertEqual((0, self.refused('"skills/a?b/SKILL.md"')), (code, written))
+
+    def test_no_number_of_refused_paths_pushes_the_file_past_core_s_bound_or_a_skill_s_lines_out(self) -> None:
+        path = self.skill("demo", DEMO)
+        many = "".join(added_file(f"skills/a?{number}/SKILL.md", CLEAN) for number in range(500))
+        measured = self.run_input(added_file(path, DEMO))[1]
+        code, written, _ = self.run_input(many + added_file(path, DEMO))
+        self.assertEqual(0, code)
+        self.assertTrue(written.endswith(" more files not read\n" + measured), written[-2000:])
+        # Skills whose lines alone overflow the smaller bound share what the refusals leave of it.
+        skills = "".join(added_file(self.skill(f"demo-{number}", DEMO), DEMO) for number in range(8))
+        with mock.patch.object(review_input, "OUTPUT_BYTES", 6 * 1024):
+            code, written, _ = self.run_input(many + skills)
+        self.assertEqual(0, code)
+        self.assertIn("\nOMITTED skills/demo-7 ", written)
+        self.assertLessEqual(len(written.encode("utf-8")), 6 * 1024)
 
     def test_a_file_named_skills_is_no_skill_folder(self) -> None:
         # A folder holding a SKILL.md beside a file named skills is no `.../skills/<name>` folder.
@@ -769,7 +818,7 @@ class MeasureTests(SnapshotCase):
             + added_file(demo, DEMO)
             + added_file(broken, broken_text)
         )
-        targets, entries = review_input.gather(self.root, diff, lambda: 0.0)
+        targets, entries, _ = review_input.gather(self.root, diff, lambda: 0.0)
         self.assertEqual(["skills/quiet", "skills/demo", "skills/broken"], [target.folder for target in targets])
         lines = [entry.line for entry in entries]
         self.assertEqual("SKILL skills/demo added", lines[0])

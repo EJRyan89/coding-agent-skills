@@ -11,16 +11,17 @@ alone: it follows no link out of it, reads no path the manifest leaves unread, a
 
 A changed path belongs to the deepest folder above it named `skills/<name>` whose SKILL.md the snapshot holds, and a
 skill's deploy metadata `deploy-meta/<name>.json` to the folder `skills/<name>` beside it; a path in no such folder is
-no skill's, and a path git's quoting makes unsafe to place in the snapshot is left out, as unified_diff refuses it.
-`skills` and `deploy-meta` are matched as git names them, letter case included, as the deployer reads a source tree. A
-skill whose folder lies in an agent folder, such as `.claude/skills/<name>`, is out of scope, judged by its folder: the
-snapshot leaves agent configuration out, so it is left out of the file, and a change that reaches only such skills
-closes the route naming the first, quoted. A path in an agent folder inside a skill's folder, as
-`skills/<name>/.claude/skills/<other>` is, is that skill's: only a path whose outermost skill folder lies in an agent
-folder is out of scope. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's
-like any other file. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without the
-status-line comparison, in diff order, and a skill is started only while TIME_BUDGET_SECONDS have not passed since the
-run began, within the review's condition timeout.
+no skill's. A file with a path unified_diff refuses, as one that could land outside the snapshot, is measured in no
+skill. Its refusal opens the route wherever the path lies: the author chose it, and it may be one side of a rename whose
+other side is a skill's. `skills` and `deploy-meta` are matched as git names them, letter case included, as the deployer
+reads a source tree. A skill whose folder lies in an agent folder, such as `.claude/skills/<name>`, is out of scope,
+judged by its folder: the snapshot leaves agent configuration out, so it is left out of the file, and a change that
+reaches only such skills closes the route naming the first, quoted. A path in an agent folder inside a skill's folder,
+as `skills/<name>/.claude/skills/<other>` is, is that skill's: only a path whose outermost skill folder lies in an agent
+folder is out of scope. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's like any
+other file. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without the status-line
+comparison, in diff order, and a skill is started only while TIME_BUDGET_SECONDS have not passed since the run began,
+within the review's condition timeout.
 
 Each measurement line is kept by its word's anchor form in ANCHORS: a line naming a file and a line of it is kept when
 the change adds that line, under any of the changed paths the line may open with; one about the frontmatter when the
@@ -31,14 +32,16 @@ skill_inventory's FILE line names as the skill's `main` or a `doc`, its Markdown
 the text though no measurement names it; FILE itself is never kept. A word ANCHORS does not name ends that skill's
 measurement as unaudited, so a new word is never kept or dropped unread.
 
-It writes, for each skill with a kept or an unaudited line, `SKILL <folder> added|changed`, `added` when the change
-adds, copies, or renames its SKILL.md, then its kept lines as skill_inventory prints them, each path the repository's,
-then its context lines, then an `UNAUDITED <folder> <reason>` line for each part the measurement left out: `<bucket>:
-<path> <reason>` for a bucket of lines skill_inventory withholds, `<command>: <reason>` for a command a refusal or a
-failure ended or a line it printed saying a part could not be read, a path the snapshot leaves unread for its SKILL.md,
-and `time budget: ...` for one the budget left unstarted. The file holds at most OUTPUT_BYTES: whole lines in order
-while they fit, then `OMITTED <folder> <count> lines: <WORD>=<n>,...` for each skill whose lines it leaves out while
-those fit, and `OMITTED <n> more skills` for the rest.
+It first names each refused path, `REFUSED "<path>": <reason>; judge it from the diff`, quoted as JSON, at most
+unified_diff.UNREAD_BYTES of them with an `OMITTED <n> more files not read` line for the rest. It then writes, for each
+skill with a kept or an unaudited line, `SKILL <folder> added|changed`, `added` when the change adds, copies, or renames
+its SKILL.md, then its kept lines as skill_inventory prints them, each path the repository's, then its context lines,
+then an `UNAUDITED <folder> <reason>` line for each part the measurement left out: `<bucket>: <path> <reason>` for a
+bucket of lines skill_inventory withholds, `<command>: <reason>` for a command a refusal or a failure ended or a line it
+printed saying a part could not be read, a path the snapshot leaves unread for its SKILL.md, and `time budget: ...` for
+one the budget left unstarted. The file holds at most OUTPUT_BYTES: whole lines in order while they fit, then `OMITTED
+<folder> <count> lines: <WORD>=<n>,...` for each skill whose lines it leaves out while those fit, and `OMITTED <n> more
+skills` for the rest.
 
 The skill's text and its folder's name are the pull request author's: each line is written flattened to one line, so no
 text of theirs starts a line of its own, and every line begins with a word of its own. A path the confinement refuses as
@@ -60,11 +63,12 @@ other exception is a defect, which ends the run with its FAILED line at exit 1 a
 the review refuses, so it fails.
 
 Exit status:
-  0  it wrote at least one kept measurement or context line or UNAUDITED line, which opens the route
-  1  it wrote one line `CLOSED <reason>`: no skill folder changed, every skill it reaches lies in an agent folder, or no
-     changed skill has a measured line on an added line or an added line of its Markdown, and none of it is
-     unaudited, which closes the route; or a last line FAILED <reason> for a defect, with no CLOSED line written, which
-     fails the review
+  0  it wrote at least one kept measurement or context line, UNAUDITED line, or line naming a refused path, which opens
+     the route
+  1  it wrote one line `CLOSED <reason>`: no path was refused, and no skill folder changed, every skill it reaches lies
+     in an agent folder, or no changed skill has a measured line on an added line or an added line of its Markdown, and
+     none of it is unaudited, which closes the route; or a last line FAILED <reason> for a defect, with no CLOSED line
+     written, which fails the review
   2  a usage error or a last line FAILED <reason> for a diff, output, snapshot, or manifest it cannot read or write,
      which fails the review
 """
@@ -99,7 +103,7 @@ from dotnet_solution import FileRefused
 from flat_text import single_line
 from path_containment import posix_within
 from removed_statements import added_lines
-from unified_diff import FileDiff, read_files
+from unified_diff import FileDiff, read_files, refusal_line, unread_lines
 
 # The variables a review sets for a condition.
 CONDITION_DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
@@ -133,23 +137,19 @@ MEASUREMENT_ERRORS = (skill_inventory.Withheld, skill_inventory.InputError, File
 # The failures the input states of its own: its diff, its output, the snapshot, or the snapshot's manifest it cannot
 # read or write. A measurement's own OSError is a MEASUREMENT_ERRORS one, caught before it reaches here.
 INPUT_ERRORS = (OSError, snapshot_manifest.RuntimeContractError, DiffPathError)
-# main catches the input's own failures alone: the one value json_writer.dumps writes, in run, is a folder of the
-# diff, quoted by folder_field and close_reason, which _run decodes with errors="replace", so it holds no lone
-# surrogate, all dumps refuses in a string.
+# main catches the input's own failures alone: json_writer.dumps writes only a folder or a path of the diff, in run,
+# which _run decodes with errors="replace", so it holds no lone surrogate, all dumps refuses in a string.
 CONTENT_ERRORS_ALLOWED = {
     "main": (
-        "json_writer.dumps quotes a folder of a diff decoded with errors='replace', which holds no lone surrogate, "
-        "so a refusal is a defect, which run_main writes as FAILED with exit 1 and no CLOSED line"
+        "json_writer.dumps quotes a folder or a path of a diff decoded with errors='replace', which holds no lone "
+        "surrogate, so a refusal is a defect, which run_main writes as FAILED with exit 1 and no CLOSED line"
     ),
 }
 # The reads outside a reader bound to the snapshot: the review's own files, and the diff's paths placed in it.
 TREE_READ_ALLOWED = {
-    "read_diff": (
-        "unified_diff.read_files reads no file: it resolves each path the diff names against the snapshot, through "
-        "diff_paths.snapshot_path, only to leave out one that could land outside it, under the review's confinement",
-        ("gather",),
-    ),
     "gather": (
+        "unified_diff.read_files reads no file: it resolves each path the diff names against the snapshot, through "
+        "diff_paths.snapshot_path, only to refuse one that could land outside it, under the review's confinement; "
         "snapshot_manifest.unread_paths reads the snapshot's manifest, a file the review wrote beside the snapshot's "
         "files, before the confinement it names the unread paths for begins",
         ("run",),
@@ -384,12 +384,6 @@ class Entry:
     line: str
 
 
-def read_diff(text: str, root: Path) -> list[FileDiff]:
-    """The files the diff changes that the snapshot can hold; a path unified_diff refuses is no file a reader opens."""
-    files, _ = read_files(text, root)
-    return files
-
-
 def _number(text: str) -> int | None:
     return whole_number.parse(text)
 
@@ -617,14 +611,14 @@ def measure(
         return [], [*unaudited, f"anchors: {_reason(error, repository)}"]
 
 
-def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Target], list[Entry]]:
-    """The skill folders the diff reaches and the entries the input writes for them, under the snapshot's
-    confinement; RuntimeContractError for a manifest that cannot be read."""
+def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Target], list[Entry], list[str]]:
+    """The skill folders the diff reaches, the entries the input writes for them, and each path the diff reader
+    refused, under the snapshot's confinement; RuntimeContractError for a manifest that cannot be read."""
     start = clock()
     unread = snapshot_manifest.unread_paths(root)
     entries: list[Entry] = []
     with skill_inventory.confined(root, unread) as confinement:
-        files = read_diff(text, root)
+        files, refused = read_files(text, root)
         targets = changed_folders(files, root)
         added = {file.path: added_in(file) for file in files if file.new is not None}
         for target in (target for target in targets if not target.agent):
@@ -642,7 +636,7 @@ def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Targ
             entries += [
                 Entry(target.folder, "UNAUDITED", single_line(f"UNAUDITED {field} {reason}")) for reason in unaudited
             ]
-    return targets, entries
+    return targets, entries, refused
 
 
 def folder_field(folder: str) -> str:
@@ -720,10 +714,11 @@ def close_reason(targets: list[Target]) -> str:
 def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> int:
     """Measure the skills the diff `text` changes in the snapshot at `root`, write `output`, and give the exit
     status."""
-    targets, entries = gather(root, text, clock)
+    targets, entries, refused = gather(root, text, clock)
+    unread = unread_lines([refusal_line(path, "no skill it belongs to was measured") for path in refused])
     kept_folders = {entry.folder for entry in entries if entry.word not in ("SKILL", "UNAUDITED")}
-    if entries:
-        written, status = render(entries, OUTPUT_BYTES), OPENED
+    if entries or refused:
+        written, status = unread + render(entries, OUTPUT_BYTES - len(unread.encode("utf-8"))), OPENED
     else:
         written, status = closed(close_reason(targets)), CLOSED
     output.write_bytes(written.encode("utf-8"))
