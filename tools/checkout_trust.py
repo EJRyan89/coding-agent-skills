@@ -21,6 +21,7 @@ branch that sets either more than once is refused rather than read as one value.
 from __future__ import annotations
 
 import functools
+import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -135,9 +136,10 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
     for key, values in settings.items():
         if len(values) > 1:
             listed = ", ".join(flat_text(redacted(value)) if key == "remote" else value for value in values)
+            setting = shlex.quote(f"branch.{name}.{key}")  # a fork's branch name may hold a shell's operators
             return (
                 f"its branch {name} sets branch.{name}.{key} more than once: {listed}; keep one value: run"
-                f" git config --unset-all branch.{name}.{key}, then set the one you mean"
+                f" git config --unset-all {setting}, then set the one you mean"
             )
     remote = next(iter(settings["remote"]), "")
     merge = next(iter(settings["merge"]), None)

@@ -1,5 +1,5 @@
 """The one redaction of a git remote's URL, and of a git setting's name that holds one, for a message that prints it, so
-no credential it holds is printed.
+no credential it holds is printed, and the one sentence that refuses a remote with more than one URL.
 
 A remote's URL is the user's configuration and may hold a credential, as `https://user:token@host/owner/repo` or a token
 alone before the `@`. Git drops the userinfo from a URL in its own messages, but `git config --get-all
@@ -37,6 +37,10 @@ Stated limit: the redaction may remove text that is no credential. Text before a
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Sequence
+
+from flat_text import flat_text
 
 # A scheme and `://`, with a remote helper's `<transport>::` before it or not, after any leading whitespace.
 URL_START = re.compile(r"\s*(?:[A-Za-z][A-Za-z0-9+.-]*::)?[A-Za-z][A-Za-z0-9+.-]*://")
@@ -79,3 +83,17 @@ def redacted_key(key: str) -> str:
         return key
     start = 0 if url is None else url.start()
     return f"{section}.{subsection[:start]}{redacted(subsection[start:])}{dot}{variable}" if dot else key
+
+
+def several_urls(remote: str, urls: Sequence[str]) -> str:
+    """The reason a script gives for refusing `remote`, whose `urls` are more than one, on one line: each URL redacted,
+    and the command that keeps the one put in place of `<url>`. The command changes the repository's own configuration
+    alone, so a URL set in the global, the system, or an included file stays and the remote is refused again."""
+    named = " and ".join(flat_text(redacted(url)) for url in urls)
+    # `git remote set-url` exits 128 on a remote with more than one URL, and its `--delete` on one URL held twice.
+    # The setting is quoted, since git takes a remote name that holds a shell's operators.
+    setting = flat_text(shlex.quote(f"remote.{remote}.url"))
+    return (
+        f"{flat_text(remote)} has more than one URL, {named}, so which repository it names cannot be told; "
+        f"keep one with git config --replace-all {setting} <url>"
+    )

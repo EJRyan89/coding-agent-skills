@@ -1,8 +1,9 @@
 """Regression tests for the one redaction of a git remote's URL, and of a setting's name that holds one, for a message
-that prints it."""
+that prints it, and for the one sentence that refuses a remote with more than one URL."""
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flat_text import flat_text
-from remote_url import redacted, redacted_key
+from remote_url import redacted, redacted_key, several_urls
 
 PLANTED = "SECRETTOK"
 
@@ -160,3 +161,36 @@ def test_a_url_that_keys_a_setting_is_redacted_in_the_setting_s_name(key: str, e
 )
 def test_a_setting_s_name_with_no_url_to_redact_is_printed_as_it_is(key: str) -> None:
     assert redacted_key(key) == key
+
+
+def test_a_remote_with_several_urls_is_refused_with_each_redacted_on_one_line_and_the_command_that_keeps_one() -> None:
+    assert several_urls("origin", ["https://user:SECRETTOK@host/o/r", "https://host/o/re\npo", ""]) == (
+        "origin has more than one URL, https://<credentials>@host/o/r and https://host/o/re po and , so which "
+        "repository it names cannot be told; keep one with git config --replace-all remote.origin.url <url>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("remote", "setting"),
+    [
+        ("up-stream", "remote.up-stream.url"),
+        ("a;b", "'remote.a;b.url'"),
+        ("a$(id)", "'remote.a$(id).url'"),
+        ("a`id`", "'remote.a`id`.url'"),
+        ("a'b", """'remote.a'"'"'b.url'"""),
+    ],
+)
+def test_the_command_that_keeps_one_url_quotes_a_remote_s_name_a_shell_would_read_otherwise(
+    remote: str, setting: str
+) -> None:
+    # git takes each of these as a remote's name.
+    sentence = several_urls(remote, ["one", "two"])
+    assert sentence.endswith(f"; keep one with git config --replace-all {setting} <url>")
+    assert shlex.split(setting) == [f"remote.{remote}.url"]
+
+
+def test_a_remote_s_name_holding_a_control_character_is_printed_on_one_line_as_the_urls_are() -> None:
+    assert several_urls("a\tb", ["one", "two"]) == (
+        "a b has more than one URL, one and two, so which repository it names cannot be told; "
+        "keep one with git config --replace-all 'remote.a b.url' <url>"
+    )

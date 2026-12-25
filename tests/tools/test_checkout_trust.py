@@ -146,6 +146,17 @@ class CheckoutTests(unittest.TestCase):
                 self.foreign(),
             )
 
+    def test_the_command_a_repeated_setting_names_quotes_a_branch_name_a_shell_would_read_otherwise(self) -> None:
+        # git takes the name, and a fork's author chooses the one gh pr checkout gives the branch.
+        self.git.output(["switch", "-q", "-c", "a;b$(id)"], directory=self.root)
+        for remote in ("origin", "someone"):
+            self.add("branch.a;b$(id).remote", remote)
+        self.assertEqual(
+            "its branch a;b$(id) sets branch.a;b$(id).remote more than once: origin, someone; keep one value: run"
+            " git config --unset-all 'branch.a;b$(id).remote', then set the one you mean",
+            self.foreign(),
+        )
+
     def test_a_branch_pushed_to_the_user_s_own_fork_with_u_is_refused_until_its_upstream_is_unset(self) -> None:
         push_to_own_fork(self.root, self.git, "-u")
         self.assertEqual(another_remote("main", "fork"), self.foreign())
