@@ -28,6 +28,10 @@
       {
         "page": "https://code.claude.com/docs/en/sub-agents",
         "passage": "A project subagent is a Markdown file in .claude/agents whose frontmatter requires a name, of at most 256 characters without a colon, and a description, and whose tools, given as a comma-separated string or a YAML list, inherit every tool when omitted, beside optional model and hooks; Claude Code scans .claude/agents recursively, so a definition in a subfolder is one too."
+      },
+      {
+        "page": "https://code.claude.com/docs/en/errors",
+        "passage": "Omitting the tools field never triggers the refusal of an agent that would be spawned with zero tools, and an agent whose tools list is left empty is launched without tools."
       }
     ],
     "claude-hook": [

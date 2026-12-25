@@ -1112,6 +1112,13 @@ class Nested:
 
 
 NESTED = Nested()
+
+
+class Unset(str):
+    """The empty text of a key with no value, which YAML reads as unset, told apart from one written as `""`."""
+
+
+UNSET = Unset()
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
 # A frontmatter entry's line: its key, a colon, and its value without the spaces and tabs around it. The value is read
@@ -1222,7 +1229,9 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
         for offset, line in enumerate(body, start=1)
         if line.strip(BLANKS) and not line.lstrip(BLANKS).startswith("#")
     ]
-    if not content and (not inline or inline[0] not in "\"'["):
+    if not content and not inline:
+        return UNSET, None
+    if not content and inline[0] not in "\"'[":
         return inline, None
     if not inline:
         first = content[0][1]
@@ -1248,7 +1257,7 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
             # Kept as text, as Claude Code reads an argument-hint such as [pr-number] [priority].
             return inline, None
         return inline or NESTED, (0, f"Frontmatter entry cannot be read as YAML: {error}")
-    return ("" if value is None else value), None
+    return (UNSET if value is None else value), None
 
 
 # A block scalar header: | (literal) or > (folded), then a chomping and an indentation indicator in either order.
@@ -1864,18 +1873,29 @@ def _claude_agent_fields(rel: str, values: dict[str, FrontmatterValue], findings
         findings.append(Finding("ERROR", "claude-agent", rel, message="Agent frontmatter requires description"))
     if findings:
         return findings
-    tools = values.get("tools")
-    granted = ", ".join(tools) if isinstance(tools, list) else tools if isinstance(tools, str) and tools else None
-    hooks = "its own hooks" if "hooks" in values else "no hooks of its own"
+    granted = _claude_agent_tools(values.get("tools", UNSET))
+    hooks = "no hooks of its own" if values.get("hooks", "") in ("", "{}") else "its own hooks"
     model = _text(values, "model") or "the default model"
     return [
         Finding(
             "INFO",
             "claude-agent",
             rel,
-            message=f"Claude Code agent '{name}': tools {granted or 'every tool (inherited)'}; {model}; {hooks}",
+            message=f"Claude Code agent '{name}': tools {granted}; {model}; {hooks}",
         )
     ]
+
+
+def _claude_agent_tools(tools: FrontmatterValue) -> str:
+    """The tools a Claude Code agent's `tools` gives it, as its INFO names them."""
+    # An agent with no tools key inherits every tool; one whose list is empty has none, as Claude Code's errors page
+    # says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
+    if isinstance(tools, Unset):
+        return "every tool (inherited)"
+    if isinstance(tools, Nested):
+        return "unknown, since the value is neither text nor a list of names"
+    granted = tools if isinstance(tools, str) else ", ".join(name for name in tools if name.strip())
+    return granted if granted.strip(", ") else "none"
 
 
 def derive_generator_scope(root: Path) -> tuple[dict[str, list[str]] | None, str]:

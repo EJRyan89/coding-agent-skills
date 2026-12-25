@@ -8386,6 +8386,52 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             rows,
         )
 
+    def test_a_claude_code_agent_s_empty_tools_are_none_and_only_a_missing_or_blank_key_inherits_every_tool(
+        self,
+    ) -> None:
+        # Claude Code's errors page, "Agent would be spawned with zero tools": an agent whose tools list is empty has
+        # none, where one with no tools key inherits every tool. YAML reads a blank value as no value.
+        inherited = "every tool (inherited)"
+        for written, tools in (
+            ("", inherited),
+            ("tools:\n", inherited),
+            ("tools: # every one\n", inherited),
+            ("tools: []\n", "none"),
+            ('tools: ""\n', "none"),
+            ('tools: [""]\n', "none"),
+            ('tools: " , "\n', "none"),
+            ("tools: Read, Grep\n", "Read, Grep"),
+            ("tools: [Read, Grep]\n", "Read, Grep"),
+            ("tools:\n  Read: true\n", "unknown, since the value is neither text nor a list of names"),
+        ):
+            with self.subTest(written=written):
+                agent = f"---\nname: demo\ndescription: Does it.\n{written}---\n"
+                self.assertEqual(
+                    [
+                        (
+                            "INFO",
+                            "claude-agent",
+                            ".claude/agents/demo.md",
+                            f"Claude Code agent 'demo': tools {tools}; the default model; no hooks of its own",
+                        )
+                    ],
+                    runtime_rows({".claude/agents/demo.md": agent}, ("claude-agent",)),
+                )
+
+    def test_a_claude_code_agent_whose_hooks_are_empty_has_none_of_its_own(self) -> None:
+        for written, hooks in (
+            ("hooks:\n", "no hooks of its own"),
+            ("hooks: {}\n", "no hooks of its own"),
+            ("hooks:\n  PreToolUse:\n    - matcher: Bash\n", "its own hooks"),
+            ("hooks: {PreToolUse: [{matcher: Bash}]}\n", "its own hooks"),
+        ):
+            with self.subTest(written=written):
+                agent = f"---\nname: demo\ndescription: Does it.\n{written}---\n"
+                self.assertEqual(
+                    [f"Claude Code agent 'demo': tools every tool (inherited); the default model; {hooks}"],
+                    [row[3] for row in runtime_rows({".claude/agents/demo.md": agent}, ("claude-agent",))],
+                )
+
     def test_copilot_cli_judges_a_claude_code_agent_by_its_custom_agent_fields(self) -> None:
         # Copilot CLI's command reference reads custom agents from .claude/agents after .github/agents, each by the
         # ID its file name gives.
