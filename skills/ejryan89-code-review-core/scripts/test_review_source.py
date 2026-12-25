@@ -1695,7 +1695,7 @@ class CommandTests(LazySnapshotFixture):
         # two tries find none either, each kind of call hidden on its own, so the check that runs first and the read
         # after it each wait the name out, rather than refusing a run that holds run.json throughout.
         state = self.run_directory / review_guard.RUN_FILE
-        real_stat, real_read_text = Path.stat, Path.read_text
+        real_stat, real_open = Path.stat, Path.open
         waits: list[float] = []
         absent: list[str] = []
 
@@ -1708,13 +1708,13 @@ class CommandTests(LazySnapshotFixture):
             hidden(path, "stat")
             return real_stat(path, *args, **kwargs)
 
-        def read_text(path: Path, *args: Any, **kwargs: Any) -> str:
+        def open_(path: Path, *args: Any, **kwargs: Any) -> Any:
             hidden(path, "read")
-            return real_read_text(path, *args, **kwargs)
+            return real_open(path, *args, **kwargs)
 
         with (
             mock.patch.object(Path, "stat", stat),
-            mock.patch.object(Path, "read_text", read_text),
+            mock.patch.object(Path, "open", open_),
             mock.patch.object(time, "sleep", waits.append),
         ):
             found = review_source._run(self.run_directory, "generic-review")

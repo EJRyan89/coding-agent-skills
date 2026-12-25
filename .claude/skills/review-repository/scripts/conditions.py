@@ -1,8 +1,7 @@
 """What this skill's conditions share: the variables a review sets for a condition, the reader of the diff it names
 (ejryan89-skill-core's unified_diff, which implement-change's local checks read too), the scripts they read, the
 paths the snapshot records it leaves out and how a route's `reads` glob matches one, where it holds a code file kept in
-an agent-configuration folder, this repository's rule for a suite, the lines naming what a condition could not read,
-and how a condition fails.
+an agent-configuration folder, this repository's rule for a suite, and how a condition fails.
 
 doc_passages.py, untested_functions.py, and token_mentions.py import it, and the specialists manifest declares it as a
 resource, so it sits beside them in the reviewer folder a review materializes.
@@ -30,6 +29,8 @@ from suite_names import is_suite_name
 
 # Re-exported: each condition reads the diff through this module, beside the rest it shares.
 from unified_diff import FileDiff as FileDiff
+from unified_diff import refusal_line as refusal_line
+from unified_diff import unread_lines as unread_lines
 
 # The variables are ejryan89-code-review-core's side of the condition protocol as much as this one's.
 DUPLICATION_ALLOWED = {
@@ -75,9 +76,6 @@ FIXTURES = "tests/fixtures/"
 Exclusion = Callable[[str], bool]
 # A condition's exit status 1 closes its route, so a failure exits with this instead and fails the review.
 FAILURE_STATUS = 2
-# The bytes of the lines naming what a condition could not read, an eighth of the CONDITION_FILE_BYTES a review
-# gives its reviewer, so what the condition found still fits beside them.
-UNREAD_BYTES = 4 * 1024
 
 
 def is_suite(relative: str) -> bool:
@@ -207,28 +205,3 @@ def run_condition(run: Callable[[], int]) -> int:
     except Exception as error:  # noqa: BLE001 - a condition reports any failure as its FAILED line and FAILURE_STATUS
         print(failed_line(error))
         return FAILURE_STATUS
-
-
-def refusal_line(path: str, unread: str) -> str:
-    """The line a condition writes for its reviewer for a path `read_files` refused, the path quoted as JSON so it
-    stays one line, saying what of the file went `unread`."""
-    return (
-        f"REFUSED {json_writer.dumps(path)}: a path that could name a file outside the snapshot, so {unread}; judge it "
-        "from the diff"
-    )
-
-
-def unread_lines(lines: list[str]) -> str:
-    """The lines naming the files a condition refused or could not read, for the top of the file its reviewer reads,
-    each ending a line, while they stay within UNREAD_BYTES, then an OMITTED line counting the rest. The author writes
-    the paths, so no number or length of them pushes what the condition found past the bound a review gives the
-    file, and the reviewer still learns that more went unread."""
-    written: list[str] = []
-    size = 0
-    for line in lines:
-        size += len(line.encode("utf-8")) + 1
-        if size > UNREAD_BYTES:
-            break
-        written.append(f"{line}\n")
-    left_out = len(lines) - len(written)
-    return "".join(written) + (f"OMITTED {left_out} more files not read\n" if left_out else "")

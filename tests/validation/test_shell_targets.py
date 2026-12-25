@@ -1095,6 +1095,8 @@ echo "${arr[@]^^}"
 echo "${arr[0],,}"
 echo "${1^^}"
 echo "${@,,}"
+echo "${10^^}"
+echo "${10@Q}"
 """
 
 # Each GNU-only option on its own line, through a path, a wrapper, and find's action.
@@ -1121,6 +1123,10 @@ xargs -I {} sed -i s/a/b/
 sed.exe -i 's/a/b/' file
 /usr/bin/env LC_ALL=C sed -i 's/a/b/' file
 /usr/bin/sudo -u someone sed -i 's/a/b/' file
+stat -c%s file
+date -d@0
+xargs -a/tmp/list echo
+xargs -I{} -a list echo {}
 """
 
 # The same words where Bash reads them as text, and the forms macOS's tools read.
@@ -1157,6 +1163,12 @@ echo "${#name}" "${name:-,,}"
 xargs echo -a x
 sed -e -i file
 xargs -I {} echo {}
+xargs -I{} echo -a {}
+stat -f%m file
+grep -e^P file
+sed -es/i/j/ file
+xargs - -a x
+echo "${10}" "${#10}" "${10:-,,}"
 env --unknown sed -i 's/a/b/' file
 """
 
@@ -1200,6 +1212,8 @@ class ShellPortabilityFixtures(unittest.TestCase):
                     (22, "${arr[0],,}"),
                     (23, "${1^^}"),
                     (24, "${@,,}"),
+                    (25, "${10^^}"),
+                    (26, "${10@Q}"),
                 )
             ],
             self.forms(BASH_4_REFUSED),
@@ -1236,6 +1250,10 @@ class ShellPortabilityFixtures(unittest.TestCase):
                         "sed -i",
                         "sed -i",
                         "sed -i",
+                        "stat -c",
+                        "date -d",
+                        "xargs -a",
+                        "xargs -a",
                     ),
                     start=1,
                 )

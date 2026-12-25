@@ -197,19 +197,20 @@ class TreeReader:
         """`atomic_file.is_read_only` of a judged path: whether it, or the file a link there leads to, is read-only."""
         return is_read_only(self.judged(path))
 
-    def contents(self, path: Path, *, replaced: bool = False) -> bytes:
-        """The bytes of the regular file a judged path leads to, within `dotnet_solution.read_bounded`'s bound. For a
-        file the caller says another process `replaced` through `atomic_file`, a read refused with one of the errors
+    def contents(self, path: Path, *, replaced: bool = False, maximum_bytes: int | None = None) -> bytes:
+        """The bytes of the regular file a judged path leads to, within `maximum_bytes`, or when it is None within
+        `dotnet_solution.read_bounded`'s own bound; a file over it raises `dotnet_solution.FileTooLarge`. For a file the
+        caller says another process `replaced` through `atomic_file`, a read refused with one of the errors
         `atomic_file.read_refusals(replaced=True)` names, a name hidden for a moment or an open Windows refuses while
         the replace holds the old file, is tried again after `atomic_file.while_refused`'s waits, and the last try's
         `FileRefused` is raised once they are spent. Any other refusal is raised at once."""
         judged = self.judged(path)
         if not replaced:
-            return read_bounded(judged)
+            return read_bounded(judged, maximum_bytes=maximum_bytes)
 
         def read() -> bytes:
             try:
-                return read_bounded(judged)
+                return read_bounded(judged, maximum_bytes=maximum_bytes)
             except FileRefused as refused:
                 if isinstance(refused.error, read_refusals(replaced=True)):
                     raise _RefusedForAMoment(refused) from None

@@ -5,11 +5,15 @@ Usage:
   python tools/private_scan.py [--terms <file>]
 
 The list, `~/.coding-agent-skills/private-terms.txt` unless `--terms` names another, holds one term per line. It is
-read as tools/context_probe.py reads it, through its `read_terms`: lines end at LF, CRLF, or CR, each term is taken
+read as tools/context_probe.py reads it, through its `numbered_terms`: lines end at LF, CRLF, or CR, each term is taken
 without the whitespace around it, and blank lines are left out. A list that is missing, anything but a regular file,
 unreadable, holds a byte-order mark at its start or anywhere after it, or holds no term stops the run before git
 starts, with the probe's refusal of the same list: `git grep -f` would read a mark as part of the term it sits in,
-and a list with no term checks nothing, so either would pass as a clean scan.
+and a list with no term checks nothing, so either would pass as a clean scan. A list holding a term with a character
+outside ASCII is refused too, by its line's number and never its text: git folds such a letter's case only as the
+environment's locale does, so under the C locale a commit holding the term in its other case would pass as clean. The
+whole ASCII part beside the character finds the term whatever its case and the locale. The probe takes such a term,
+since it matches the profile itself.
 
 What it reads is the commit HEAD names in the checkout this script lies in, resolved once (`commit_of("HEAD")`), so
 each read below takes the same commit: what is read is what a tag of that commit publishes. Every file of the commit
@@ -80,7 +84,7 @@ from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 
 from tools import context_probe
-from tools.context_probe import ProbeError, read_terms, term_pattern
+from tools.context_probe import ProbeError, numbered_terms, term_pattern
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 # What a missing list, or one with no term, stops: the scan, whose clean result would otherwise mean nothing.
@@ -121,6 +125,20 @@ def parser() -> argparse.ArgumentParser:
     parse = argparse.ArgumentParser(description="Scan the commit this checkout's HEAD names for the private terms.")
     parse.add_argument("--terms", type=Path, help=f"the private-term list, {context_probe.DEFAULT_TERMS} unless given")
     return parse
+
+
+def scan_terms(listed: Path) -> list[str]:
+    """The terms of the list at `listed`, or a ProbeError for a list the probe refuses, or a ScanError naming the line
+    of a term git would not find in every case under every locale."""
+    numbered = numbered_terms(listed, TREE_UNSCANNED)
+    outside = next((number for number, term in numbered if not term.isascii()), None)
+    if outside is not None:
+        raise ScanError(
+            f"the private-term list at {listed} holds a term with a character outside ASCII on line {outside}, which"
+            " git finds in its other case only under some locales; list the whole ASCII part beside that character"
+            " instead"
+        )
+    return [term for _, term in numbered]
 
 
 def head_commit(repository: Path, client: GitClient) -> str:
@@ -212,7 +230,7 @@ def scan(terms: Sequence[str], repository: Path, client: GitClient) -> tuple[str
 def report(arguments: argparse.Namespace, repository: Path, client: GitClient) -> tuple[list[str], int]:
     """The lines the scan prints and its exit status."""
     try:
-        terms = read_terms((arguments.terms or context_probe.DEFAULT_TERMS).expanduser(), TREE_UNSCANNED)
+        terms = scan_terms((arguments.terms or context_probe.DEFAULT_TERMS).expanduser())
         commit, hits = scan(terms, repository, client)
     except (ProbeError, ScanError) as error:
         return [f"FAILED {flat_text(str(error))}"], 1

@@ -62,6 +62,7 @@ from review_io import (
     parse_json,
     read_diff,
     read_json,
+    read_text_at_most,
 )
 from review_languages import (
     GUIDANCE_AUTHORITY,
@@ -604,11 +605,13 @@ def _stated_close(output: Path) -> bool:
     if not stat.S_ISREG(status.st_mode) or status.st_size > CLOSED_LINE_BYTES:
         return False
     try:
-        text = output.read_text(encoding="utf-8")
+        text = read_text_at_most(output, CLOSED_LINE_BYTES)
     except UnicodeDecodeError:
         return False
     except OSError as exc:
         raise SpecialistError(f"Condition output cannot be read: {output.name}: {exc.strerror or exc}") from exc
+    if text is None:  # it grew past the bound after the size check
+        return False
     line = text.removesuffix("\n")
     return line.startswith(CLOSED_WORD) and bool(line.removeprefix(CLOSED_WORD).strip()) and "\n" not in line
 

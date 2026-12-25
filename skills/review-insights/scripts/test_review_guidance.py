@@ -34,6 +34,7 @@ from git_client import GitClient
 from review_config import load_config, write_config
 from review_records import ReviewRecord
 from test_review_insights import InsightFixture
+from test_review_io import bytes_read, status_of_one_byte
 from test_steps_in_proportion import assert_steps_alike, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
@@ -505,6 +506,27 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(digest(CHECKLIST), rg.read_working_copy(self.checkout, "docs/checklist.md").digest)
         with mock.patch.object(rg, "READ_BYTES", path.stat().st_size - 1):
             self.assertIsNone(rg.read_working_copy(self.checkout, "docs/checklist.md").digest)
+
+    def test_a_working_copy_that_grows_past_the_read_bound_after_its_size_is_checked_is_not_read(self) -> None:
+        # The bound holds on the bytes read, not on a status taken before the read, which a writer can outgrow.
+        path = self.checkout / "docs" / "checklist.md"
+        size = path.stat().st_size
+        with mock.patch.object(rg, "READ_BYTES", size), status_of_one_byte(path.resolve()):
+            self.assertEqual(digest(CHECKLIST), rg.read_working_copy(self.checkout, "docs/checklist.md").digest)
+            path.write_bytes(CHECKLIST.encode("utf-8") + b"\n")
+            self.assertIsNone(rg.read_working_copy(self.checkout, "docs/checklist.md").digest)
+
+    def test_a_working_copy_over_the_read_bound_is_read_to_one_byte_past_it_and_no_further(self) -> None:
+        # The bound is the read's own, so a file much larger than it, whose status understates it, is not read whole.
+        path = self.checkout / "docs" / "checklist.md"
+        path.write_bytes(b"a" * 4096)
+        with (
+            mock.patch.object(rg, "READ_BYTES", 16),
+            status_of_one_byte(path.resolve()),
+            bytes_read(path.resolve()) as sizes,
+        ):
+            self.assertIsNone(rg.read_working_copy(self.checkout, "docs/checklist.md").digest)
+        self.assertEqual([17], sizes)
 
     def test_a_path_reached_through_a_link_is_never_read_even_when_the_link_stays_inside(self) -> None:
         outside = Path(tempfile.mkdtemp())

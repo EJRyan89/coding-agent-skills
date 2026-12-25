@@ -63,9 +63,12 @@ from runtime_support import names_git
 from text_lines import text_lines
 from toolchain import find_mypy, find_ruff, mypy_job, ruff_job
 from type_check_roots import (
+    MYPY_PATH_PREFIX,
     PLATFORM_VARIABLE,
     PYPROJECT,
     TYPE_CHECK_ROOTS,
+    MypyPathRefused,
+    mypy_path_folders,
     shared_job_name,
     skill_job_name,
     strict_job_name,
@@ -436,10 +439,11 @@ def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:
     scripts/ whose modules import a module beside them by its bare name, as the deployer suites import harness. A
     skill's scripts/ is checked from inside it, where such imports already resolve.
     """
-    configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    configured = configuration.get("tool", {}).get("mypy", {}).get("mypy_path", [])
-    if not isinstance(configured, list):
-        return ["pyproject.toml: [tool.mypy] mypy_path must be a list"]
+    try:
+        folders = mypy_path_folders(root / PYPROJECT)
+    except MypyPathRefused as refused:
+        return [f"{PYPROJECT}: {refused}"]
+    configured = [f"{MYPY_PATH_PREFIX}{folder}" for folder in folders or []]
     expected: dict[str, str] = {}
     unreadable: list[str] = []
     skill_scripts = set(skill_script_directories(root))
@@ -4189,13 +4193,18 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
 # A process runner returns a result whose exit status its caller must judge, so a call of one is never a bare
 # expression statement, which would read a failure as success. The runners are ejryan89-skill-core's run_bounded, the
 # deployer's run_tool, validation's program_output, and GitClient.run; GitClient.output and every GitHubClient
-# method raise on a failure, so they are not among them. A call that is deliberately fire-and-forget states why in a
-# module-level RESULT_DISCARD_ALLOWED = {scope: reason}.
+# method raise on a failure, so they are not among them. A diff reader returns the files it read and the paths it
+# refused, which the pull request's author chose, so a caller that drops the second reads a refused change as none. A
+# result deliberately dropped states why in a module-level RESULT_DISCARD_ALLOWED = {scope: reason}. A stated limit: the
+# drops read are a bare call, a tuple of two names whose second opens with `_`, and index 0 of the call. A list target,
+# a starred name, a chained assignment, a result held whole under one name, and refused paths bound to a name nothing
+# reads are not.
 RESULT_RUNNERS = (
     "bounded_process.run_bounded",
     "platform_support.run_tool",
     "job_pool.program_output",
 )
+DIFF_READERS = ("unified_diff.read_files", "conditions.read_files")
 RESULT_CLIENT = "git_client.GitClient"
 RESULT_CLIENT_METHOD = "run"
 RESULT_DISCARD_ALLOWANCE = "RESULT_DISCARD_ALLOWED"
@@ -4336,9 +4345,23 @@ def _discarded_runner(call: ast.Call, resolver: CallableResolver, clients: _GitC
     return None
 
 
+def _dropped_refusals(node: ast.AST, resolver: CallableResolver) -> str | None:
+    """The diff reader whose refused paths `node` drops: called bare, unpacked into a second name that opens with `_`,
+    or read at index 0; None for any other node."""
+    match node:
+        case ast.Assign(targets=[ast.Tuple(elts=[_, ast.Name(id=second)])], value=ast.Call() as call):
+            dropped = second.startswith("_")
+        case ast.Expr(value=ast.Call() as call) | ast.Subscript(value=ast.Call() as call, slice=ast.Constant(value=0)):
+            dropped = True
+        case _:
+            return None
+    called = resolver.name(call.func)
+    return next((reader for reader in DIFF_READERS if dropped and resolves_to(called, reader)), None)
+
+
 def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each expression statement that discards a process runner's result, which no RESULT_DISCARD_ALLOWED entry
-    sanctions."""
+    """Each expression statement that discards a process runner's result, and each drop of a diff reader's refused
+    paths, which no RESULT_DISCARD_ALLOWED entry sanctions."""
     problems: list[str] = []
     trees = [(name, tree) for _, name, tree in python_trees(claim_files(root, files), root, problems)]
     classes = git_client_classes(trees)
@@ -4356,6 +4379,16 @@ def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
             if isinstance(node, ast.Expr)
             and isinstance(node.value, ast.Call)
             and (runner := _discarded_runner(node.value, resolver, clients))
+        ]
+        found += [
+            (
+                node.lineno,
+                scope,
+                f"drops the paths {reader} refused, which the caller must report; read them, or state why in "
+                f"{RESULT_DISCARD_ALLOWANCE}",
+            )
+            for node, scope in scoped_nodes(tree.body)
+            if isinstance(node, ast.stmt | ast.expr) and (reader := _dropped_refusals(node, resolver))
         ]
         problems += sanctioned_problems(name, tree, RESULT_DISCARD_ALLOWANCE, found)
     return problems
@@ -4757,7 +4790,10 @@ GIT_SEPARATOR_ALLOWANCE = "GIT_SEPARATOR_ALLOWED"
 DIFF_NAME_OPTIONS = frozenset({"--name-only", "--name-status", "--raw", "--numstat"})
 # Each subcommand that lists names, with the options that make it list them; none means it always does, as the
 # plumbing diffs print raw output unless told otherwise, and grep, check-ignore, and check-attr print each path they
-# match. An option counts alone or with a value after =, as --porcelain=v2.
+# match. An option counts alone or with a value after =, as --porcelain=v2, and so does a long option that abbreviates
+# it, as --porc, and a bundle of short options that holds it, as -sb, since git reads each as the option. An option
+# known only at run time, as a starred value, is not read as one that lists names, a stated limit no repository code
+# meets.
 GIT_NAME_LISTINGS: dict[str, frozenset[str]] = {
     "check-attr": frozenset(),
     "check-ignore": frozenset(),
@@ -5084,7 +5120,24 @@ def _lists_names(command: str, options: list[str], silent: bool) -> bool:
     listing = GIT_NAME_LISTINGS.get(command)
     if listing is None or silent or (command in GIT_ARGUMENT_LISTINGS and not options):
         return False
-    return not listing or any(option.split("=", 1)[0] in listing for option in options)
+    return not listing or any(_may_name_listing(option, listing) for option in options)
+
+
+def _may_name_listing(option: str, listing: frozenset[str]) -> bool:
+    """Whether git may read a word as one of a listing's options: the option, alone or with a value after =, a long
+    option that abbreviates one, as `--porc` does `--porcelain`, or a bundle of short options that holds one, as `-sb`
+    holds `-s`. An option known only at run time is not read as one; in a call that lists names, _read_listing stops
+    at it."""
+    name = option.split("=", 1)[0]
+    if name in listing:
+        return True
+    if name.startswith("--"):
+        return len(name) > len("--") and any(known.startswith(name) for known in listing)
+    return (
+        name.startswith("-")
+        and len(name) > len("-s")
+        and any(len(known) == len("-s") and known[1] in name[1:] for known in listing)
+    )
 
 
 def _format_joint(text: str) -> str | None:

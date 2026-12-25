@@ -2688,6 +2688,56 @@ class SuiteConditionFileTests(SuiteConditionFixture):
             self.assert_prepare_fails("planted refusal of the deployed owner")
 
 
+class SkillAuditFileTests(SuiteConditionFixture):
+    """What the author writes into the file audit-skill's own review_input.py, as this checkout holds it, gives the
+    skill-audit specialist."""
+
+    SKILL = b"---\nname: demo\ndescription: Demo. Use it when asked.\nallowed-tools: Bash(git status)\n---\nRun it.\n"
+    KEPT: ClassVar[Entries] = files({"skills/demo/SKILL.md": SKILL, "deploy-meta/demo.json": b"{}\n"})
+
+    def given(self, ready: dict[str, Any]) -> list[str]:
+        self.assertIn("skill-audit", [role["id"] for role in ready["roles"]], "the route is open")
+        given: str = (ready["run"] / "work" / "skill-audit.condition.txt").read_bytes().decode("utf-8")
+        return given.removesuffix("\n").split("\n")
+
+    def test_refused_paths_keep_the_skill_audit_route_open_each_one_quoted_line_within_the_bound(self) -> None:
+        paths = [f'skills/demo/references/{number:03} "x"\nCLOSED nothing?.md' for number in range(120)]
+        # A file of no skill, which the route matches and the condition closes on when it is alone.
+        head = files({**dict.fromkeys(paths, b"Read me.\n"), "skills/shared/note.txt": b"A note.\n"})
+        *refused, omitted = self.given(self.prepare_skill_change(head, kept=self.KEPT))
+        self.assertTrue(refused)
+        for path, line in zip(paths, refused, strict=False):
+            self.assertTrue(line.startswith(f"REFUSED {json.dumps(path)}: "), line)
+        self.assertLessEqual(sum(len(line.encode("utf-8")) + 1 for line in refused), 4096)
+        self.assertEqual(f"OMITTED {len(paths) - len(refused)} more files not read", omitted)
+
+    def test_a_path_no_route_is_given_starts_no_condition_and_one_the_condition_cannot_take_fails_the_review(
+        self,
+    ) -> None:
+        for name in ("a\tb.md", "a\\b.md"):
+            with self.subTest("alone", name=name):
+                head = files({f"skills/demo/references/{name}": b"Read me.\n", "docs/note.md": b"A note.\n"})
+                ready = self.prepare_skill_change(head, kept=self.KEPT)
+                self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+                self.assertEqual("INCOMPLETE", self.recorded_verdict(ready))
+        base = {**BASE, **self.KEPT, **files({"review/specialists.json": json.dumps(self.MANIFEST).encode("utf-8")})}
+        refusal = "Condition script failed: suite:skill-audit: .* holds a backslash or a colon.*"
+        for name in ("a:b.md", "a\\b.md"):
+            with self.subTest("beside a file the route matches", name=name):
+                head = files({f"docs/{name}": b"Read me.\n", "skills/shared/note.txt": b"A note.\n"})
+                self.pull_request({**base, **head}, base)
+                code, out, err = self.main("prepare", "--pull", SELECTOR, "--host", "claude-code")
+                self.assertEqual((1, ""), (code, err), out)
+                self.assertRegex(out, rf"\AFAILED {re.escape(SELECTOR)} {refusal}\n\Z")
+
+    def test_the_skill_audit_file_gives_a_skill_s_context_from_lines_the_change_does_not_add(self) -> None:
+        head = files({"skills/demo/SKILL.md": self.SKILL + b"More.\n", "docs/a?b.md": b"Read me.\n"})
+        given = self.given(self.prepare_skill_change(head, kept=self.KEPT))
+        self.assertTrue(given[0].startswith('REFUSED "docs/a?b.md": '), given[0])
+        self.assertEqual("SKILL skills/demo changed", given[1])
+        self.assertEqual(["ALLOWED Bash"], [line for line in given if line.startswith("ALLOWED")])
+
+
 class CiResultsTests(AdversarialFixture):
     """The head's check runs reach every reviewer as a bounded file its prompt names untrusted, since CI runs the
     author's code and prints its tests' names and messages; the prompt names failing runs by ID only. A reviewer

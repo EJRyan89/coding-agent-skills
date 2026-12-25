@@ -207,3 +207,29 @@ class ReadFilesTests(unittest.TestCase):
         files, refused = unified_diff.read_files(diff, self.root)
         self.assertEqual(([], ["k.py"]), (refused, [file.path for file in files]))
         self.assertEqual(("@@ -1 +1 @@", "-a", "+b", ""), files[0].lines)
+
+
+class RefusalLineTests(unittest.TestCase):
+    def test_a_refused_path_is_named_on_one_line_by_its_json_form(self) -> None:
+        self.assertEqual(
+            'REFUSED "tools\\\\..\\\\outside.py": a path that could name a file outside the snapshot, so no line of it '
+            "was read; judge it from the diff",
+            unified_diff.refusal_line("tools\\..\\outside.py", "no line of it was read"),
+        )
+        self.assertTrue(unified_diff.refusal_line("a\u2028b", "nothing").startswith('REFUSED "a\\u2028b": '))
+
+    def test_the_lines_naming_what_went_unread_stay_within_their_bound_and_count_the_rest(self) -> None:
+        # An author writes the paths a condition refuses, so the lines naming them are bounded, and a reviewer still
+        # learns how many more there were, however long one path is.
+        line = unified_diff.refusal_line("a" * 100, "nothing")
+        fitting = unified_diff.UNREAD_BYTES // (len(line) + 1)
+        written = unified_diff.unread_lines([line] * (fitting + 3))
+        self.assertEqual(f"{line}\n" * fitting + "OMITTED 3 more files not read\n", written)
+        self.assertLessEqual(len(written.encode("utf-8")) - len("OMITTED 3 more files not read\n"), 4096)
+        self.assertEqual("OMITTED 1 more files not read\n", unified_diff.unread_lines(["x" * 5000]))
+        # A line that fills the bound exactly, with its line break, is kept; one byte more is not.
+        exact = "x" * (unified_diff.UNREAD_BYTES - 1)
+        self.assertEqual(f"{exact}\n", unified_diff.unread_lines([exact]))
+        self.assertEqual("OMITTED 1 more files not read\n", unified_diff.unread_lines([exact + "x"]))
+        self.assertEqual(f"{line}\n", unified_diff.unread_lines([line]))
+        self.assertEqual("", unified_diff.unread_lines([]))
