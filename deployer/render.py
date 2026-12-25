@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import tempfile
 import tomllib
+import unicodedata
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -655,14 +656,35 @@ def powershell_file_line(index: int) -> str:
     return f"{POWERSHELL_FILE_MARK}{index}"
 
 
-FOLDED_PATHS_REMEDY = "Rename one of them in the source so that no two names differ only in letter case, then rerun."
+def _shared_name_refusal(paths: tuple[str, str], spellings: tuple[str, str]) -> SourceRefusal:
+    """The refusal of two staged paths whose `spellings`, the paths or a folder on their way, may name one file or
+    folder, naming what the two differ in. Spellings that differ in Unicode normalization print alike, so those are
+    shown with each character outside ASCII escaped."""
+    first, second = spellings
+    case = unicodedata.normalize("NFC", first) != unicodedata.normalize("NFC", second)
+    if case and first.casefold() == second.casefold():
+        differ = "letter case"
+        line = (
+            f"{paths[0]} and {paths[1]} name one file where the deployer stages them, since {first} and {second} "
+            f"differ only in {differ} and its file system compares names without it"
+        )
+    else:
+        differ = "letter case or Unicode normalization" if case else "Unicode normalization"
+        shown = [name.encode("ascii", "backslashreplace").decode("ascii") for name in (*paths, first, second)]
+        line = (
+            f"{shown[0]} and {shown[1]} can name one file, since {shown[2]} and {shown[3]} differ only in "
+            f"{differ.replace(' or ', ' and ')}, which some file systems, macOS's among them, treat as one name"
+        )
+    return SourceRefusal(
+        f"ERROR: {line}", f"Rename one of them in the source so that no two names differ only in {differ}, then rerun."
+    )
 
 
 def refuse_folded_paths(staged: Staged, staging_root: Path) -> None:
-    """Refuse a staged tree two of whose paths name one file or folder where the deployer stages it: names that
-    differ only in letter case, on a file system that compares names without regard to it, such as a source checked
-    out on a case-sensitive volume and deployed to a home on a folding one. Staging creates each file exclusively, so
-    the second would meet the first; refused here, before anything is written, it names both."""
+    """Refuse a staged tree two of whose paths differ only in letter case where the file system the deployer stages
+    them on compares names without regard to it, such as a source checked out on a case-sensitive volume and deployed
+    to a home on a folding one, or only in Unicode normalization on every file system, one that keeps the two apart
+    included, so a source deploys alike everywhere. Refused here, before anything is written, it names both."""
     seen: dict[str, tuple[str, str]] = {}
     for logical in sorted(staged.logical_files()):
         parts = PurePosixPath(logical).parts
@@ -671,11 +693,7 @@ def refuse_folded_paths(staged: Staged, staging_root: Path) -> None:
             key = "/".join(platform_support.name_key(part, staging_root) for part in parts[:depth])
             first, first_logical = seen.setdefault(key, (spelling, logical))
             if first != spelling:
-                raise SourceRefusal(
-                    f"ERROR: {first_logical} and {logical} name one file where the deployer stages them, since "
-                    f"{first} and {spelling} differ only in letter case and its file system compares names without it",
-                    FOLDED_PATHS_REMEDY,
-                )
+                raise _shared_name_refusal((first_logical, logical), (first, spelling))
 
 
 def _powershell_files(staged: Staged) -> dict[str, bytes]:
