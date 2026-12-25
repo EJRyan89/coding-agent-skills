@@ -115,6 +115,7 @@ CANARY_METADATA = ("agent_deps", "shared_deps", "runtime_support", "selectable")
 # skill-evals command line among them with the modules it reads a run's configuration from. The suite holds this list
 # to that module's imports and renderers.
 RUNTIME_PROMPT_SOURCES = (
+    ".claude/skills/audit-repository/",
     ".claude/skills/review-repository/",
     "skills/ejryan89-code-review-core/",
     "skills/review-document/",

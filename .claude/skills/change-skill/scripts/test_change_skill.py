@@ -688,18 +688,25 @@ class RuntimePromptSourceTests(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertIn(f"tools/{module}.py", change_skill.RUNTIME_PROMPT_SOURCES)
 
-    def test_the_sources_hold_each_repository_reviewer_the_tool_renders_and_its_scenarios(self) -> None:
-        # A repository reviewer's sample is rendered from its scenarios, with the reviewer's own files placed from
-        # this checkout.
-        reviewers = {name for name in runtime_prompts.RENDERERS if (REPOSITORY / ".claude" / "skills" / name).is_dir()}
-        self.assertEqual({"review-repository"}, reviewers)
-        for name in sorted(reviewers):
-            with self.subTest(reviewer=name):
+    def test_the_sources_hold_each_repository_skill_the_tool_renders_and_the_reviewers_scenarios(self) -> None:
+        # A repository skill's sample is rendered from its own files in this checkout, so each one's folder is a
+        # source; a repository reviewer's is rendered from its scenarios too, so only the reviewer's are a source.
+        repository_skills = {
+            name for name in runtime_prompts.RENDERERS if (REPOSITORY / ".claude" / "skills" / name).is_dir()
+        }
+        self.assertEqual({"audit-repository", "review-repository"}, repository_skills)
+        for name in sorted(repository_skills):
+            with self.subTest(skill=name):
                 self.assertIn(f".claude/skills/{name}/", change_skill.RUNTIME_PROMPT_SOURCES)
-                self.assertIn(f"tests/fixtures/skill-evals/{name}/", change_skill.RUNTIME_PROMPT_SOURCES)
         self.assertEqual(
             REPOSITORY / "tests" / "fixtures" / "skill-evals" / "review-repository", runtime_prompts.REVIEWER_SCENARIOS
         )
+        scenarios = {
+            source.split("/")[3]
+            for source in change_skill.RUNTIME_PROMPT_SOURCES
+            if source.startswith("tests/fixtures/skill-evals/") and source.split("/")[3] in repository_skills
+        }
+        self.assertEqual({"review-repository"}, scenarios)
 
 
 class RegenerationCatalogueTests(unittest.TestCase):
