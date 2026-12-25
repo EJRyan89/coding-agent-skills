@@ -334,6 +334,14 @@ class ReviewOperationTests(unittest.TestCase):
             with self.subTest(merged_at=merged_at):
                 self.assertEqual(expected, merged_date(self._pull(2, "MERGED", merged_at)))
 
+    def test_a_merge_time_in_another_form_or_outside_the_calendar_names_its_pull_request(self) -> None:
+        for merged_at in ("2026-W47T10", "20261123T100000Z", "0001-01-01T00:00:00+01:00"):
+            with (
+                self.subTest(merged_at=merged_at),
+                self.assertRaisesRegex(ReviewOperationError, "^Pull 2 has invalid mergedAt$"),
+            ):
+                merged_date(self._pull(2, "MERGED", merged_at))
+
     def test_generic_and_specialized_results_share_record_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

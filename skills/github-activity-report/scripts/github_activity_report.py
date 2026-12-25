@@ -35,6 +35,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Generic, TypeVar
 from urllib.parse import quote
 
+import calendar_date
 import file_presence
 import whole_number
 from atomic_file import replace_text
@@ -596,21 +597,15 @@ def month_label(value: date) -> str:
 
 
 def _utc_date(value: Any, path: str) -> date:
-    """The UTC date of an ISO 8601 timestamp that states its offset or `Z`.
+    """The UTC date of an ISO 8601 time that states its offset or `Z`.
 
     A timestamp without one is refused: read in the machine's zone, the same text would fall in a different month
     depending on where the report runs.
     """
-    expected = "an ISO 8601 timestamp with a UTC offset"
-    if not isinstance(value, str):
-        raise READ.fail(path, expected, describe(value))
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        raise READ.fail(path, expected, describe(value)) from None
-    if moment.utcoffset() is None:
-        raise READ.fail(path, expected, describe(value))
-    return moment.astimezone(UTC).date()
+    moment = calendar_date.utc_moment(value, offset_required=True) if isinstance(value, str) else None
+    if moment is None:
+        raise READ.fail(path, calendar_date.MOMENT_WITH_OFFSET, describe(value))
+    return moment.date()
 
 
 @dataclass
@@ -1006,7 +1001,7 @@ def _history_row(fields: list[str], line: int, path: Path, columns: tuple[str, .
     try:
         _utc_date(captured_at, "captured_at")
     except FieldError:
-        raise refuse(f"has captured_at {_quoted(captured_at)}, not a timestamp with a UTC offset") from None
+        raise refuse(f"has captured_at {_quoted(captured_at)}, not {calendar_date.MOMENT_WITH_OFFSET}") from None
     try:
         capped = _capped_field(capped_text)
     except ValueError:

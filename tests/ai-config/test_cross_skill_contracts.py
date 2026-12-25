@@ -1158,27 +1158,14 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertNotIn(
             "Wait for it to finish", workflow, "the Workflow tool returns at once; there is nothing to wait on"
         )
-        minutes = re.findall(
-            r"no other input; do not pass `scriptPath`\. Run `wait-reviewers` with the run list and a "
-            r"command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line",
+        # Step 3 alone gives the wait's command, its two time limits, and what its lines mean, which
+        # test_review_prs_waits_for_native_subagents_before_checking_them holds.
+        self.assertIn(
+            "and no other input. Then wait with `wait-reviewers` as step 3 does, until it prints no `RUNNING` line or "
+            "the Workflow tool reports that it finished.",
             workflow,
         )
-        timeouts = re.findall(
-            r'review_pipeline\.py" wait-reviewers --runs "<run list>" --timeout (\d+)\n',
-            workflow,
-        )
-        self.assertEqual((1, 1), (len(minutes), len(timeouts)), "the Workflow path waits in repeated bounded calls")
-        timeout, command_minutes = int(timeouts[0]), int(minutes[0])
-        self.assertLessEqual(timeout, 100, "each wait fits well inside a 2-minute command limit")
-        self.assertGreater(command_minutes * 60, timeout)
-        self.assertLessEqual(
-            timeout,
-            literal_int(
-                REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py", "MAX_WAIT_SECONDS"
-            ),
-        )
-        self.assertIn("Its `READY`, `OVERDUE`, and `FAILED` lines mean what they mean in step 3.", workflow)
+        self.assertNotIn("--timeout", workflow)
         # Every mode ends by listing the runs that never reached finalize, and a denied command is a failure.
         self.assertIn(
             'run the pipeline\'s `unfinalized --runs "<run list>"` command. Report each '
@@ -1217,7 +1204,9 @@ class CrossSkillContractTests(unittest.TestCase):
         # A role whose result is valid while its reviewer still reads lines of its diff is running, not ready, and a
         # subagent that returned owing lines would otherwise hold the wait to the reviewer limit.
         self.assertIn(
-            "`READY <selector>` means every role of that run has a valid result and owes no line of its diff.", review
+            "`READY <selector>` means every role of that run has a valid result and owes no line of its diff, or its "
+            "reviewer has ended, whatever it left, which step 4 judges.",
+            review,
         )
         self.assertIn(
             "`OVERDUE <selector> <id> <seconds>s` means that role ran past the reviewer limit; step 4 retries it.",

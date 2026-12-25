@@ -36,6 +36,7 @@ LOADED = [
         "apple_double",
         "atomic_file",
         "bounded_process",
+        "calendar_date",
         "console",
         "device_names",
         "ds_store",
@@ -259,6 +260,12 @@ def test_times_are_compared_as_times_not_as_text() -> None:
             Answers([[base_change("yesterday")]]),
             "the timeline's base_ref_changed event's created_at",
             id="a base change whose time is no time",
+        ),
+        pytest.param(
+            payload(),
+            Answers([[base_change("2026-W01-5T11:00:00Z")]]),
+            "an ISO 8601 time with its offset",
+            id="a base change whose time is a week date",
         ),
         pytest.param(
             payload(),

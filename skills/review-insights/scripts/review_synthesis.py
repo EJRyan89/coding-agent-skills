@@ -49,6 +49,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import calendar_date
 import file_presence
 import json_reader
 import json_writer
@@ -384,7 +385,7 @@ def scoped_flags(
     lines = []
     scope = {repository.lower() for repository in repositories}
     for flag in flags:
-        created = date.fromisoformat(flag["created_at"][:10])
+        created = calendar_date.required_moment(flag["created_at"]).date()
         repository = (flag["repository"] or "").lower() or None
         if flag["status"] != "open" or (repository is not None and repository not in scope):
             continue
@@ -410,11 +411,8 @@ def period_dates(name: str) -> tuple[date, date] | None:
     match = PERIOD.fullmatch(name)
     if not match:
         return None
-    try:
-        first, last = date.fromisoformat(match.group(1)), date.fromisoformat(match.group(2))
-    except ValueError:
-        return None
-    return (first, last) if first <= last else None
+    first, last = calendar_date.parse(match.group(1)), calendar_date.parse(match.group(2))
+    return (first, last) if first and last and first <= last else None
 
 
 class Period(NamedTuple):
@@ -908,7 +906,8 @@ def prepare(
     and no open flags in scope is skipped, with no file. A flag line names its finding only for a flag `anchored`
     holds (see scoped_flags)."""
     report = analyzed.report
-    start, end = date.fromisoformat(report["start_date"]), date.fromisoformat(report["end_date"])
+    start = calendar_date.required_date(report["start_date"])
+    end = calendar_date.required_date(report["end_date"])
     flag_lines = scoped_flags(flags, report["repositories"], start, end, anchored)
     # A result may cite any finding the input names: an analyzed one, or one an open flag names outside the range.
     refs = {finding_ref(record, finding) for record in analyzed.records for finding in record["findings"]}

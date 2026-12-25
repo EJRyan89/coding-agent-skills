@@ -294,7 +294,7 @@ OUTSIDE_THE_BOUNDARY = {
     ),
     f"{SKILL_CORE}/check_provenance.py": "reads an audit skill's own references/provenance.json, never the audited",
     f"{SKILL_CORE}/atomic_file.py": "replaces a file with bytes review_io has already serialized and checked",
-    f"{SKILL_CORE}/calendar_date.py": "parses a YYYY-MM-DD date in text it is given, opening and starting nothing",
+    f"{SKILL_CORE}/calendar_date.py": "parses a date or a time in text it is given, opening and starting nothing",
     f"{SKILL_CORE}/console.py": "sets each entry point's output encoding; its FAILED line flattens through flat_text",
     f"{SKILL_CORE}/evaluation_results.py": (
         "reads the tables of docs/skill-evaluations.md from text it is given, opening and starting nothing"

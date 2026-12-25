@@ -44,7 +44,7 @@ import argparse
 import copy
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from skill_roots import sibling_scripts
@@ -52,6 +52,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import calendar_date
 import json_writer
 from flat_text import flat_text, single_line
 from github_client import GitHubError
@@ -498,13 +499,7 @@ def _baseline(
 def _moment(value: Any) -> datetime | None:
     """An ISO 8601 time as a UTC moment, reading one without an offset as UTC as a review's report does, or None when
     it is not a string or not a time."""
-    if not isinstance(value, str):
-        return None
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(UTC)
+    return calendar_date.utc_moment(value) if isinstance(value, str) else None
 
 
 def _since_review(ledger: list[LedgerEntry], baseline: int) -> dict[str, int]:

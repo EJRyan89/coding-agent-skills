@@ -1156,8 +1156,8 @@ LINK_NOTE = "snapshot excludes symbolic link app/cache"
 # The SHA-256 of an empty ledger's canonical JSON, `[]`: the base of a pull request without a review.
 NO_REVIEW = {"version": None, "ledger_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"}
 CHECKOUT_NOTE = (
-    "This session runs inside <root>/checkout, so its CLAUDE.md files and project memory load into every reviewer on "
-    "every turn; start review sessions from a directory outside the checkout."
+    "This session runs inside <root>/checkout, so a Claude Code reviewer starts with the git status of that working "
+    "copy, not of the commit it reviews; start review sessions from a directory outside the checkout."
 )
 READS = [
     ("get_pull", REPOSITORY, NUMBER),

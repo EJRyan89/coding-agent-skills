@@ -93,10 +93,11 @@ it, so nothing inside it is listed. A matching entry that is a link, not a plain
 out of the tree, and one whose own metadata cannot be read is printed as UNSEARCHED, never taken for no file there.
 Names are compared as the folder holding each file compares them, so `Design.md` is found for `design.md` only where
 that folder folds case. A `.gitignore` is not read: a folder it ignores is searched unless the rule above skips it, so a
-draft kept in an ignored folder is still found. A folder or entry the walk could not list or examine, and a folder whose
-name holds a line break, a control character, or an invisible character, which a line shows only as a space or an
-escape and so names another folder, is printed as UNSEARCHED, and a single match found beside one is printed as a
-CANDIDATE, since the folder not searched may hold another. So every FOUND and CANDIDATE path prints as it is.
+draft kept in an ignored folder is still found. A folder or entry the walk could not list or examine is printed as
+UNSEARCHED, and so is a folder that holds a match and whose name holds a line break, a control character, or an
+invisible character, which a line shows only as a space or an escape and so names another folder. A single match found
+beside an UNSEARCHED line is printed as a CANDIDATE, since what the line names may hold another. So every FOUND and
+CANDIDATE path prints as it is.
 
 The walk is bounded: it lists at most 10000 folders (RESOLVE_FOLDER_LIMIT), the working directory included, so a search
 started in a large folder, such as a home folder, ends. Past the bound it stops and prints UNSEARCHED for the next

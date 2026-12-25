@@ -36,10 +36,12 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from itertools import islice
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TypedDict
 
+import calendar_date
 from dotnet_solution import FileRefused, FileTooLarge
 from flat_text import flat_text
 from git_client import GitClient, GitError
@@ -142,7 +144,7 @@ VersionKey = tuple[str, str]
 class Source:
     """The latest record a repository-scoped reviewer wrote: when, at which reviewer commit, and its files' hashes."""
 
-    stamp: str
+    stamp: datetime
     commit: str | None
     hashes: dict[str, str]
 
@@ -223,7 +225,7 @@ def reviewer_sources(repositories: list[str], records: Mapping[Path, ReviewRecor
         adapter = review["adapter"]
         if by_name is None or adapter["scope"] != "repository" or not adapter["source_hashes"]:
             continue
-        stamp = review["reviewed_at"]
+        stamp = calendar_date.required_moment(review["reviewed_at"])
         if adapter["name"] not in by_name or by_name[adapter["name"]].stamp < stamp:
             # A reviewer read from another checkout, its `reviewer_root`, was built from that checkout's files, which
             # the reviewed repository neither holds nor can change, so none of them is its guidance; its record still

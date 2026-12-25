@@ -55,15 +55,11 @@ def utc_today() -> date:
 
 def utc_date(value: str) -> date:
     """The UTC date of an ISO 8601 time, such as GitHub's `mergedAt`; a time without an offset is already UTC."""
-    moment = datetime.fromisoformat(value)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC).date()
+    return calendar_date.required_moment(value).date()
 
 
 def watermark_date(identity: str, value: str) -> date:
     """The date a repository's merged_since watermark names: its first ten characters, as YYYY-MM-DD."""
-    # The contract's YYYY-MM-DD: date.fromisoformat alone also takes a week date or the basic form.
     found = calendar_date.parse(value[:10])
     if found is not None:
         return found
