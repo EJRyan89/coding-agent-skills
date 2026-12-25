@@ -1013,36 +1013,48 @@ def session_commands(
     return prompted_commands(fence, lines, SESSION_PROMPT, awaits_more)
 
 
+# How many unprompted lines are held for one command, each checked for whether it finishes it.
+HELD_LINES = 100
+
+
 def prompted_commands(
     fence: Fence, lines: list[str], prompt_pattern: re.Pattern[str], awaits_more: Callable[[str], bool]
 ) -> list[tuple[int, str]] | None:
     """The body lines a fence runs as a session, by index, each as CommonMark gives it to the fence's content without
     its prompt, where `prompt_pattern` reads a command line's prompt and `awaits_more` whether a command's lines so
-    far are unfinished, as session_commands reads them, or None for a fence no line of which that prompt starts."""
+    far are unfinished, as session_commands reads them, or None for a fence no line of which that prompt starts.
+
+    A limit: each check reads the whole command again, so only HELD_LINES unprompted lines are held for a command, all
+    told, up to the next prompt. A command they do not finish is read as one that never finishes, as written, with every
+    later line up to the next prompt as output, a `> ` line included, and the caller is not told."""
     contents = [(index, fence.content(lines[index])) for index in fence.body()]
     if not any(prompt_pattern.match(text) for _, text in contents):
         return None
     commands: list[tuple[int, str]] = []
     prompted = continued = False
-    # Where the command being read starts among `commands`, and the unprompted lines read since it stopped, held until
-    # they finish it.
-    start = 0
+    # Where the command being read starts among `commands`, how many lines were checked for it, and the unprompted lines
+    # read since it stopped, held until they finish it.
+    start = checked = 0
     held: list[str] = []
     for index, text in contents:
         if (prompt := prompt_pattern.match(text)) is not None:
             command = text[prompt.end() :]
-            start, held = len(commands), []
+            start, held, checked = len(commands), [], 0
         elif held or (
             prompted
             and not continued
+            and checked < HELD_LINES
             and not CONTINUATION_PROMPT.match(text)
             and awaits_more("\n".join(line for _, line in commands[start:]))
         ):
             held.append(text)
+            checked += 1
             if not awaits_more("\n".join([*(line for _, line in commands[start:]), *held])):
                 last, typed = commands[-1]
                 commands[-1] = (last, "\n".join([typed, *held]))
                 continued, held = continues(held[-1]), []
+            elif checked == HELD_LINES:
+                prompted, held = False, []
             continue
         elif continued or (prompted and CONTINUATION_PROMPT.match(text)):
             command = CONTINUATION_PROMPT.sub("", text, count=1)
