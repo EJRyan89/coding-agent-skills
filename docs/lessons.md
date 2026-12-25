@@ -912,8 +912,10 @@ or removed fails validation until its pattern follows it.
   `test_pattern_shapes:whole_line_shapes`, the same for a pattern held to its whole text;
   `test_pattern_shapes:assert_matched_alike`, which holds a pattern spelled again to the one it replaced over each text
   given, as `test_pattern_shapes:short_texts` gives every short one of the characters that decide it.
-- **Guard:** `skills/ejryan89-skill-core/scripts/test_pattern_shapes.py::test_the_class_a_modules_hold_no_backtracking_shape_but_those_known`
-  and `skills/ejryan89-skill-core/scripts/test_pattern_shapes.py::test_a_pattern_that_must_reach_the_text_s_end_is_read_to_it`
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_analyzer_config.py::test_a_property_line_s_blanks_are_read_once`,
+  `skills/ejryan89-skill-core/scripts/test_markdown_sections.py::test_a_delimiter_row_s_blanks_are_read_once`,
+  `tests/tools/test_release_notes.py::test_a_field_line_s_blanks_are_read_once`, and
+  `skills/audit-skill/scripts/test_skill_inventory.py::test_a_grant_searches_a_command_once_for_each_piece_between_its_wildcards`
 - **Search for:** `(.*?)\s*` or `(.*?)[ \t]*` before `$` or in a `fullmatch`; a repeat that opens a searched pattern, as
   `\s*&&`; and `".*".join(` or an f-string handed to `re`.
 - **Examples:** #4016, #4018, #4024
