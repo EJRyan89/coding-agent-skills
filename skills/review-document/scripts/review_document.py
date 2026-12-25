@@ -149,6 +149,7 @@ import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
 from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+from dotnet_solution import FileTooLarge
 from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
@@ -334,17 +335,16 @@ def given_path(path: str | Path) -> Path:
 
 def document_bytes(path: Path, form: str | None) -> bytes:
     """The document's bytes at `path`, already resolved, as `checked_content` keeps them, read through a reader bound
-    to the folder holding it. Refused when it is not a file or is over the size a review reads, which its status
-    shows before it is read. A path with nothing at it is refused as missing, something else as not a file, and one a
-    stat cannot examine with the stat's reason."""
+    to the folder holding it. Refused when it is not a file or is over the size a review reads, which the read judges
+    on its status before it opens the file and on the bytes it reads, at most one past that size. A path with nothing
+    at it is refused as missing, something else as not a file, and one a stat cannot examine with the stat's reason."""
     reader = TreeReader(path.parent)
     if reason := reader.missing_reason(path):
         raise DocumentError(f"{path} {reason}")
-    if reader.status(path).st_size > MAX_CHANGED_FILE_BYTES:
-        raise over_limit(str(path))
-    content = reader.contents(path)
-    if len(content) > MAX_CHANGED_FILE_BYTES:
-        raise over_limit(str(path))
+    try:
+        content = reader.contents(path, maximum_bytes=MAX_CHANGED_FILE_BYTES)
+    except FileTooLarge:
+        raise over_limit(str(path)) from None
     return checked_content(str(path), content, form)
 
 

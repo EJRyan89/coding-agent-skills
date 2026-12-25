@@ -84,6 +84,31 @@ def status_of_one_byte(path: Path) -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def bytes_read(path: Path) -> Iterator[list[int]]:
+    """The length of each read of `path` through a stream `Path.open` gives, as a list filled while the context holds,
+    so a test of a bounded reader counts the bytes it read, not only its refusal."""
+    real_open = Path.open
+    sizes: list[int] = []
+
+    def opened(self: Path, *args: Any, **kwargs: Any) -> Any:
+        stream = real_open(self, *args, **kwargs)
+        if self != path:
+            return stream
+        real_read = stream.read
+
+        def read(*size: int) -> Any:
+            data = real_read(*size)
+            sizes.append(len(data))
+            return data
+
+        stream.read = read
+        return stream
+
+    with mock.patch.object(Path, "open", opened):
+        yield sizes
+
+
 class ReadJsonTests(unittest.TestCase):
     @override
     def setUp(self) -> None:

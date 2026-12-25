@@ -1003,15 +1003,19 @@ or removed fails validation until its pattern follows it.
   read, whatever the file's status said before it was opened.
 - **Why:** A file that grows between the status and the read is read whole, so a bound checked on the status alone
   does not hold for a file a writer can still append to, such as a reviewer's result.
-- **Use:** `review_io:read_text_at_most` for text, and `dotnet_solution:read_bounded` for bytes within its fixed bound,
-  each reading one byte past its bound and refusing a file that holds it.
+- **Use:** `review_io:read_text_at_most` for text, and `dotnet_solution:read_bounded` or
+  `tree_reader:TreeReader.contents` for bytes, given the caller's bound, each reading one byte past its bound and
+  refusing a file that holds it, the last two with `dotnet_solution:FileTooLarge`, which a caller can answer apart from
+  any other `dotnet_solution:FileRefused`.
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_a_file_that_grows_past_the_bound_after_its_size_is_checked_is_refused`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime_validation.py::AdapterManifestValidationTests::test_a_local_manifest_that_grows_past_its_bound_after_its_size_is_checked_is_refused`,
   `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::SuiteConditionTests::test_a_closed_line_that_grows_past_its_bound_after_its_size_is_checked_states_no_close`,
-  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_that_grows_past_the_read_bound_after_its_size_is_checked_is_not_read`
+  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_that_grows_past_the_read_bound_after_its_size_is_checked_is_not_read`,
+  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_over_the_read_bound_is_read_to_one_byte_past_it_and_no_further`,
+  `skills/review-document/scripts/test_review_document.py::LooseFileTests::test_a_document_over_the_limit_whose_status_understates_it_is_read_to_one_byte_past_it_and_refused`
 - **Search for:** an `st_size` compared with a bound before a `read_text(`, a `read_bytes(`, or a `.read()` given no
   size, with no check of the length read; and one before a reader whose own bound is larger, such as
-  `TreeReader.contents` under a bound below `dotnet_solution:READ_LIMIT_BYTES`.
+  `TreeReader.contents` given no `maximum_bytes` under a bound below `dotnet_solution:READ_LIMIT_BYTES`.
 - **Examples:** #4348
 
 ### A folder whose contents a later step trusts is one no other account can swap

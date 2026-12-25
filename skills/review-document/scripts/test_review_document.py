@@ -76,6 +76,7 @@ from test_review_documents import (
     without_pdftotext,
     word_document,
 )
+from test_review_io import bytes_read, status_of_one_byte
 from tree_reader import TreeReader, TreeRefused
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
@@ -1061,6 +1062,23 @@ class LooseFileTests(DocumentTestCase):
         with mock.patch.object(Path, "open", autospec=True, side_effect=opened):
             code, lines = run_main("build", str(over), "--output", str(self.output))
         self.assertEqual((1, [f"FAILED {over} is over the 16 MiB a review reads"]), (code, lines))
+
+    def test_a_document_over_the_limit_whose_status_understates_it_is_read_to_one_byte_past_it_and_refused(
+        self,
+    ) -> None:
+        # The bound is the read's own, so a document that grew after its status was taken is not read whole.
+        document = self.root / "grown.md"
+        document.write_bytes(b"a\n" * 2048)
+        with (
+            mock.patch.object(review_document, "MAX_CHANGED_FILE_BYTES", 2 * 1024 * 1024),
+            status_of_one_byte(document),
+        ):
+            document.write_bytes(b"a\n" * (2 * 1024 * 1024))
+            with bytes_read(document) as sizes:
+                code, lines = run_main("build", str(document), "--output", str(self.output))
+        self.assertEqual((1, [f"FAILED {document} is over the 2 MiB a review reads"]), (code, lines))
+        self.assertEqual([2 * 1024 * 1024 + 1], sizes)
+        self.assertFalse(self.output.exists())
 
     def test_a_document_that_cannot_be_opened_is_named_with_the_readers_words(self) -> None:
         # The reader names a file it could not read `<path> cannot be read: <reason>`, as `chmod 200` leaves one on
