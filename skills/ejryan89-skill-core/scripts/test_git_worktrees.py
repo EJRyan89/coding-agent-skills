@@ -195,6 +195,18 @@ class ChangeTests(RepositoryTestCase):
         # Read from a folder below the top, whose paths git still gives from the top.
         self.assertEqual(expected, untracked_files(GitClient(), self.repository / "docs"))
 
+    def test_an_untracked_ds_store_finder_wrote_is_no_change_to_either_listing_and_any_other_is(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as Finder writes one into each folder it opens.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        (self.repository / ".DS_Store").write_bytes(finders)
+        (self.repository / "own").mkdir()
+        (self.repository / "own" / ".DS_Store").write_bytes(b"my own notes, long enough to hold a header\n")
+        (self.repository / "plain.md").write_text("plain\n", encoding="utf-8")
+        self.assertEqual([Change("??", "own/"), Change("??", "plain.md")], changes(GitClient(), self.repository))
+        self.assertEqual(["own/.DS_Store", "plain.md"], untracked_files(GitClient(), self.repository))
+        # Read from a folder below the top, whose paths git still gives from the top.
+        self.assertEqual(["own/.DS_Store", "plain.md"], untracked_files(GitClient(), self.repository / "own"))
+
     def test_untracked_files_lists_what_each_pathspec_matches_read_from_the_top_but_the_sidecars(self) -> None:
         (self.repository / "src" / "deep").mkdir(parents=True)
         for name in ("App.cs", "src/Lib.cs", "src/deep/Inner.cs", "src/notes.txt", "src/._Lib.cs"):

@@ -424,8 +424,9 @@ def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
     the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
-    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads them. A
-    PullRequestError when a listing is cut short, its last name with no NUL after it."""
+    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or `.DS_Store` Finder writes, is no change, as
+    `changed_since` reads them. A PullRequestError when a listing is cut short, its last name with no NUL after
+    it."""
     committed = git_output(git, top, ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"])
     try:
         names = {name for name in nul_fields(committed, "git diff") if name}

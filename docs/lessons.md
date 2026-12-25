@@ -1756,7 +1756,9 @@ or removed fails validation until its pattern follows it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
-  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file. A checkout's
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
+  `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
   untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
   `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
   `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
@@ -1765,6 +1767,10 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`,
   `skills/ejryan89-skill-core/scripts/test_ds_store.py::DsStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_folder_walk.py::FinderStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests::test_a_ds_store_finder_wrote_is_neither_listed_nor_matched_and_any_other_is`,
+  `skills/audit-ai-config/scripts/test_audit_ai_config.py::FinderStoreTests`,
+  `skills/audit-skill/scripts/test_skill_inventory.py::test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other`,
   `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
@@ -1774,7 +1780,7 @@ or removed fails validation until its pattern follows it.
   the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them; and a git
   `ls-files --others` or names-listing `status` read as a checkout's changes outside `git_worktrees` and
   `validation_support`.
-- **Examples:** #3109, #3111, #3131, #3176, #4260
+- **Examples:** #3109, #3111, #3131, #3176, #4260, #4353
 
 ### A grant is earned by a step that names its tool
 
