@@ -8969,6 +8969,9 @@ class PythonChecksPolicies(unittest.TestCase):
         self.assertEqual(["max-complexity"], sorted(lint["mccabe"]))
         self.assertEqual(["max-args", "max-positional-args", "max-statements"], sorted(lint["pylint"]))
         self.assertEqual(["exclude", "format", "line-length", "lint", "target-version"], sorted(configuration))
+        # Behind the floor: from py314 the formatter writes `except A, B:`, which an older Python cannot compile, so an
+        # entry point would end there in a SyntaxError and never name the floor.
+        self.assertEqual("py313", configuration["target-version"])
         # ruff's default exclusions are emptied, so every Python file under the roots is formatted and linted.
         self.assertEqual([], configuration["exclude"])
 

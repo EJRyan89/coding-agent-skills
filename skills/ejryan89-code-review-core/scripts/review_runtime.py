@@ -2263,7 +2263,7 @@ def _read_batch_blob(stdout: GitStream, blob: str) -> bytes:
     return content
 
 
-def git_blob_reader(checkout: Path, blobs: Sequence[str]) -> Generator[bytes, None, None]:
+def git_blob_reader(checkout: Path, blobs: Sequence[str]) -> Generator[bytes]:
     """The exact bytes of each blob, in order, streamed from one `git cat-file --batch`.
 
     cat-file applies no attribute, filter, or line-ending conversion. It runs through ejryan89-skill-core's client, with
@@ -2340,7 +2340,7 @@ def _commit_members(
     documents: _Documents | None = None,
     probed: Exclusion = _never_excluded,
     prefix_reader: BlobPrefixReader = git_blob_prefix,
-) -> Generator[SnapshotMember, None, None]:
+) -> Generator[SnapshotMember]:
     """Each path of the commit's tree, as (path, content bytes) when the snapshot keeps it or (path, reason) when not.
     A changed document's content is its extracted text, which `documents` records (see `_kept_content`).
 
@@ -2477,7 +2477,7 @@ def _tarball_members(
     configured: Exclusion = _never_excluded,
     documents: _Documents | None = None,
     probed: Exclusion = _never_excluded,
-) -> Generator[SnapshotMember, None, None]:
+) -> Generator[SnapshotMember]:
     """Each entry of GitHub's tarball below its top folder, as (path, content bytes) when the snapshot keeps it or
     (path, reason) when not, a changed document's content being its extracted text, which `documents` records. A
     changed file over the size limit that `probed` accepts has only the first BINARY_PROBE_BYTES of its entry read

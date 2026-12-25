@@ -19,7 +19,9 @@ strict = true
 # tests/validation/toolchain.py), so a gitignored file is checked too.
 exclude = []
 line-length = 120
-target-version = "py312"
+# Behind the Python floor on purpose: from py314 the formatter drops the parentheses of `except (A, B):`, which an older
+# Python cannot compile, so an entry point started on one would end in a SyntaxError and never name the floor.
+target-version = "py313"
 
 [tool.ruff.format]
 quote-style = "double"
