@@ -5,7 +5,7 @@ argument-hint: "<why <name>...|where <assembly>|conflicts|graph> [--project <pat
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/dependency_graph.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/dependency_graph.py\" *)"]
 ---
 
-Answer a dependency question about the .NET solution in the current directory from its project files alone. One script builds the graph and answers every query. Each line it prints is one tab-separated fact; its docstring names every line. Act on the printed lines, not the exit code: a query that reports a conflict or an unreadable file also exits 1. A last line `FAILED <reason>` means stop and report the reason.
+Answer a dependency question about the .NET solution in the current directory from its project files alone. One script builds the graph and answers every query. Each line it prints is one tab-separated fact. Act on the printed lines, not the exit code: a query that reports a conflict or an unreadable file also exits 1. A last line `FAILED <reason>` means stop and report the reason.
 
 ## 1. Choose the query from the question
 

@@ -19,7 +19,7 @@ The report needs an authenticated GitHub CLI (`gh auth status`) whose token can 
 
 For a group, repeat `--user "<USER>"` for each login, or pass `--team "<SLUG>"` instead. Add `--history "<PATH>"` to keep every run's months in a CSV file at the path the user names, and `--metric "<METRIC>"` to choose what the comparison compares: `prs_authored`, `prs_merged` (the default), `commits`, `prs_reviewed`, or `reviews_submitted`. The history file holds per-person activity over time: tell the user to keep it private, and never suggest a path for it yourself. See Failures for what a failed run leaves in it and how to rerun.
 
-A run can outlast a runtime's default shell-command timeout, so run the command in the background and wait for it to exit before reading its output; where the runtime cannot run a command in the background, give it the longest timeout the runtime allows. Do not start a second run while one is still going. Progress goes to stderr; the report goes to stdout.
+A run can outlast a runtime's default shell-command timeout, so run the command in the background and wait for it to exit before reading its output; where the runtime cannot run a command in the background, give it the longest timeout the runtime allows. Do not start a second run while one is still going.
 
 ## Output
 
