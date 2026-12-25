@@ -2403,7 +2403,7 @@ def entrypoint_analyzer_error(run: Path, findings: Sequence[Mapping[str, Any]]) 
             finding["analyzer"], listed, f"adapter-result.findings[{index}].analyzer", finding["path"]
         )
         if error is not None:
-            return f"Finding {finding['candidate_key']} analyzer {error}"
+            return f"Finding {index} analyzer {error}"
     return None
 
 

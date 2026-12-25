@@ -5445,11 +5445,11 @@ class CitedPipelineTests(PipelineFixture):
         refused = {
             "known": (
                 {"coverage": "known", "tool": "ruff", "rule": "E501"},
-                "Finding wide analyzer names a tool ANALYZERS_FILE lists as ruff; use available",
+                "Finding 0 analyzer names a tool ANALYZERS_FILE lists as ruff; use available",
             ),
             "unlisted": (
                 {"coverage": "available", "tool": "pylint", "rule": "C0301"},
-                "Finding wide analyzer names a tool ANALYZERS_FILE does not list; an available tool is one it "
+                "Finding 0 analyzer names a tool ANALYZERS_FILE does not list; an available tool is one it "
                 "lists (ruff), otherwise use known",
             ),
         }
@@ -5477,7 +5477,7 @@ class CitedPipelineTests(PipelineFixture):
         result["findings"][0].update(path="src/A.cs", line=1, evidence="src/A.cs:1 adds: class A {}")
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
         self.assertEqual(
-            "Finding wide analyzer names a rule, and the repository's .editorconfig or .globalconfig configures "
+            "Finding 0 analyzer names a rule, and the repository's .editorconfig or .globalconfig configures "
             "SA1600, so the repository has its analyzer; use available with the listed analyzer that provides it "
             "(none), or leave analyzer out if none does",
             review_dispatch.validate_result(Path(ready["run"]), "fixture-review"),
