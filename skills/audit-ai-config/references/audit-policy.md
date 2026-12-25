@@ -86,17 +86,10 @@ Parsed statically, never started:
 - `.vscode/mcp.json` needs a `servers` object, and a missing one is an `ERROR` (`mcpServers` is the usual mistake); each server needs `command` or `url`. A missing `mcpServers` in the other two files, or an entry that is not an object, is a `WARNING`.
 - One reader reads each JSON file for the audit and for the handshake, so both report the same problems for it.
 - `.codex/config.toml` must parse; an HTTP server there must not carry `env` or `env_vars`.
-- Each manifest server's transport must support each of its targets (the transport matrix below).
+- Each manifest server's transport must support each of its targets ("Transport compatibility" in `generated-layout.md`).
 - A `tools` allowlist other than `["*"]` on a server in the shared `.mcp.json` is an `ERROR` when `copilot_local` is targeted, because the shared file cannot enforce it.
 - The same server name in several files with different `command`, `args`, `url`, `cwd`, or `env` is a `WARNING`.
 - Targeting `copilot_repository` always produces a manual-verification `WARNING`, plus a `readOnlyHint` warning when code review is targeted.
-
-| Transport | `claude` | `codex` | `copilot_local` | `vscode` | `copilot_repository` |
-|---|---|---|---|---|---|
-| `stdio` | Yes | Yes | Yes | Yes | Yes |
-| `local` | No | No | Yes | No | Yes |
-| `http` | Yes | Yes | Yes | Yes | Yes |
-| `sse` | Yes | No | Yes | Yes | Yes |
 
 **Why**: MCP misconfiguration is silent; a runtime just does not see the server.
 

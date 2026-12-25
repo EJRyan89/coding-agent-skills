@@ -23,7 +23,7 @@ import atomic_file
 import file_lock
 from harness import NO_WAITS, DeployerTestCase, meeting_a_replace
 
-from deployer import journal, manifest, pipeline, plan, platform_support
+from deployer import fsops, journal, manifest, pipeline, plan, platform_support
 from deployer.paths import Paths
 
 RACE_REFUSAL = (
@@ -255,8 +255,8 @@ class DryRunRaceTests(RaceCase):
 
 
 class DryRunOwnershipRaceTests(RaceCase):
-    """A deployment that commits after the dry run decided which checkout owns the source, and before it took its
-    baseline, refuses the dry run: the ownership read is the manifest the re-check compares too."""
+    """A deployment that commits after the dry run decided which checkout owns the source refuses the dry run: the
+    ownership read is the manifest the re-check compares too."""
 
     def assert_refused(self, result_output: str) -> None:
         self.assertIn(RACE_REFUSAL, result_output)
@@ -264,18 +264,14 @@ class DryRunOwnershipRaceTests(RaceCase):
         self.assertNotIn("=== DRY RUN ===", result_output)
 
     def after_the_ownership_read(self, meanwhile: Callable[[], None]) -> Any:
-        """journal.check_manifest_beside_runs, the dry run's first call after its ownership read, preceded once by
-        `meanwhile`; a deployment `meanwhile` runs makes its own calls to it unchanged."""
-        real = journal.check_manifest_beside_runs
-        started: list[bool] = []
+        """journal.dry_run_baseline, the dry run's first call after its ownership read, preceded by `meanwhile`."""
+        real = journal.dry_run_baseline
 
-        def check(*arguments: Any, **keywords: Any) -> None:
-            if not started:
-                started.append(True)
-                meanwhile()
-            real(*arguments, **keywords)
+        def baseline(*arguments: Any, **keywords: Any) -> Any:
+            meanwhile()
+            return real(*arguments, **keywords)
 
-        return mock.patch.object(journal, "check_manifest_beside_runs", check)
+        return mock.patch.object(journal, "dry_run_baseline", baseline)
 
     def test_a_takeover_committed_after_the_ownership_read_refuses_the_dry_run(self) -> None:
         self.deployed()
@@ -317,6 +313,73 @@ class DryRunOwnershipRaceTests(RaceCase):
                 changes_home="the test rewrites the manifest, as a deployment that commits during the dry run does",
             )
         self.assert_refused(result.output)
+
+
+class DryRunBaselineRaceTests(RaceCase):
+    """A deployment that runs whole between two of the dry run's first reads, committed or interrupted, is reported as
+    a pending recovery or refuses the dry run, and never meets a plan that says neither."""
+
+    # Each window opens as the named read returns, in the dry run's order. The first is before the baseline, the others
+    # after it.
+    OWNERSHIP, BESIDE, PENDING = "_reject_other_checkout", "check_manifest_beside_runs", "pending_runs"
+
+    def after(self, name: str, meanwhile: Callable[[], None]) -> Any:
+        """The dry run's read `name`, followed once by `meanwhile`, whose own calls to it are left alone."""
+        module = pipeline if name == self.OWNERSHIP else journal
+        real = getattr(module, name)
+        started: list[bool] = []
+
+        def read(*arguments: Any, **keywords: Any) -> Any:
+            answer = real(*arguments, **keywords)
+            if not started:
+                started.append(True)
+                meanwhile()
+            return answer
+
+        return mock.patch.object(module, name, read)
+
+    def committed(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(0, pipeline.run(["--all"], self.paths, stdin=io.StringIO("")))
+
+    def interrupted(self) -> None:
+        """A deployment killed with its first journal entry written and nothing changed yet, so the plan reads the home
+        as it was, and the run folder alone shows the run."""
+        real = fsops.append_line
+
+        def append_line(path: Path, line: str) -> None:
+            real(path, line)
+            raise SystemExit(1)
+
+        with mock.patch.object(fsops, "append_line", append_line), self.assertRaises(SystemExit):
+            self.committed()
+
+    def test_a_deployment_between_two_of_the_dry_run_s_reads_never_meets_a_plan(self) -> None:
+        refused = (1, "A deployment ran while this dry run read the home")
+        pending = (0, "Pending recovery: the next deployment will recover run ")
+        cases = (
+            (self.OWNERSHIP, self.committed, refused),
+            (self.OWNERSHIP, self.interrupted, pending),
+            (self.BESIDE, self.committed, refused),
+            (self.BESIDE, self.interrupted, pending),
+            (self.PENDING, self.committed, refused),
+            (self.PENDING, self.interrupted, refused),
+        )
+        self.deployed()
+        for number, (window, meanwhile, (code, line)) in enumerate(cases):
+            with self.subTest(window=window, meanwhile=meanwhile.__name__):
+                # A skill to update, so the deployment meanwhile has a change to journal.
+                self.make_skill("alpha", f"Alpha, edit {number}")
+                with self.after(window, meanwhile):
+                    result = self.deploy(
+                        "--all", "--dry-run", changes_home="the test runs a deployment during the dry run"
+                    )
+                self.assertEqual(code, result.code, result.output)
+                self.assertIn(line, result.output)
+                self.assertNotIn(RENDERED, result.output)
+                self.assertNotIn("=== DRY RUN ===", result.output)
+                # Recover what the interrupted deployment left, so each case starts from a settled home.
+                self.deploy_ok("--all", probe=lambda pid: platform_support.ProcessStatus(False, None))
 
 
 class DryRunReCheckLockTests(RaceCase):
