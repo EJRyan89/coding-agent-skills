@@ -960,7 +960,9 @@ def _presence_problem(name: str, test: PresenceTest) -> str:
 # The Bash 4 forms the portability policy refuses, which macOS's /bin/bash 3.2 refuses or reads differently: the case
 # modifications and the `@` transformations of a parameter expansion, the operators Bash 4 added, and the builtins and
 # declaration options it added.
-BASH_4_EXPANSION = re.compile(r"\$\{[#!]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*])(?:\[[^]]*\])?(?:\^\^?|,,?|@[QEPAaKkUuL])")
+BASH_4_EXPANSION = re.compile(
+    r"\$\{[#!]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])(?:\[[^]]*\])?(?:\^\^?|,,?|@[QEPAaKkUuL])"
+)
 BASH_4_OPERATORS = frozenset({"|&", "&>>", ";&", ";;&"})
 BASH_4_BUILTINS = frozenset({"mapfile", "readarray"})
 # The declaration builtins, and the option letters Bash 4 added to them: an associative array, a name reference, case
@@ -1000,7 +1002,6 @@ GNU_ONLY_OPTIONS = {
     "mv": GnuOnlyOptions(every_long=True),
     "find": GnuOnlyOptions(primaries=frozenset({"-printf", "-fprintf"})),
 }
-SHORT_CLUSTER = re.compile(r"-[A-Za-z0-9]+")
 
 
 def _gnu_only_option(table: GnuOnlyOptions, arguments: list[str]) -> str | None:
@@ -1017,7 +1018,7 @@ def _gnu_only_option(table: GnuOnlyOptions, arguments: list[str]) -> str | None:
             if table.every_long or name in table.long:
                 return name
             continue
-        if not SHORT_CLUSTER.fullmatch(word):
+        if not word.startswith("-") or word == "-":
             if table.first_operand_ends:
                 return None
             continue
@@ -1132,8 +1133,8 @@ def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
     BASH_4_BUILTINS, and BASH_4_DECLARATION_LETTERS, such as a negative array subscript, `[[ -v NAME ]]`, or `wait -n`,
     is not read; a form in a here-document is named at the line of the command it feeds; a `${ }` expansion nested in
     another's default is read as written, even inside quotes Bash removes; a GNU-only option outside GNU_ONLY_OPTIONS
-    is not read, nor one in a script eval, a trap, or a shell's -c runs, nor one a word only running settles, which is
-    passed."""
+    is not read, nor a long one abbreviated, as `date --dat=@0`, nor one in a script eval, a trap, or a shell's -c
+    runs, nor one a word only running settles, which is passed."""
     problems: list[str] = []
     scripts = sorted(
         (
