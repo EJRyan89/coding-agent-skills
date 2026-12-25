@@ -11,9 +11,10 @@ directory, so it needs nothing here.
 
 It does not end Claude Code's search for instructions: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, and
 `.claude/rules/` are read from every folder above the working directory up to the file system's root, past any git
-root. A Claude Code session started in such a folder therefore runs with CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES
-in its environment, which switches off every instruction file and auto memory, the user's own included, wherever it
-lies, and keeps the session from writing auto memory into the user's own configuration.
+root. A caller that starts a Claude Code session to run skills in such a folder, as the runtime canary, the plugin
+canary, and the skill evaluations do, gives it CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES in its environment, which
+switches off every instruction file and auto memory, the user's own included, wherever it lies, and keeps the session
+from writing auto memory into the user's own configuration.
 
 Nothing commits in such a folder, so a hook the user's own git templates copy into it never runs.
 """
@@ -24,8 +25,9 @@ from pathlib import Path
 
 from git_client import GitClient
 
-# The settings every Claude Code session started in such a folder runs with, one constant rather than one per setting,
-# since no session needs one without the other and a caller that spread only one would leave the other's gap open.
+# The settings a caller gives a Claude Code session it starts in such a folder to run skills, as the runtime canary, the
+# plugin canary, and the skill evaluations do, one constant rather than one per setting, since no session needs one
+# without the other and a caller that spread only one would leave the other's gap open.
 # CLAUDE_CODE_DISABLE_CLAUDE_MDS keeps the session from reading any CLAUDE.md, CLAUDE.local.md, or rules file as
 # instructions, or its auto memory, since its search for them does not stop at a git root; checked against Claude Code
 # with a local stand-in for its API, so no model started: with it, no such file above or in the working directory

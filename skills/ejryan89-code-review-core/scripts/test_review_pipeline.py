@@ -1533,7 +1533,7 @@ class SelfCheckTests(PipelineFixture):
         code, out, _ = self.run_main("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
         self.assertEqual(1, code)
         reason = out.removeprefix("INVALID ").rstrip("\n")
-        self.assertIn("app/service.py", reason)
+        self.assertIn("finding 0 at line 1 of the path it names is not an added line", reason)
         self.assertTrue(Path(role["result_file"]).exists(), "validate-result must not set the result aside")
         self.assertEqual([], list(Path(role["result_file"]).parent.glob("*.rejected-*")))
         self.assertEqual(before, run_file.read_bytes(), "validate-result must not count a retry")
@@ -5399,10 +5399,11 @@ class CitedPipelineTests(PipelineFixture):
         self.assertTrue(out.rstrip("\n").endswith(" python-review gave no result"), out)
         self.assertFalse(self.archive.exists(), "nothing is recorded")
 
-    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name.
+    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name. The
+    # snapshot's own reason names the path a reviewer wrote, so the line names the finding and not that reason.
     UNREADABLE = (
-        " could not read the code a finding cites: python-review: finding 0 cites app/service.py, which could not be "
-        "read from the source snapshot: Source snapshot hash mismatch: app/service.py"
+        " could not read the code a finding cites: python-review: finding 0 cites a path which could not be read from "
+        "the source snapshot: the snapshot refused it"
     )
 
     def test_a_cited_file_the_snapshot_cannot_give_as_it_lists_it_fails_the_step_naming_it(self) -> None:

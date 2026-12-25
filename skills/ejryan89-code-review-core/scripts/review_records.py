@@ -586,7 +586,7 @@ class RecordFieldError(FieldError, RecordError):
 READ = FieldReader(RecordFieldError)
 # A reviewer's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a field
 # it adds counts the fields and quotes none.
-RESULT = FieldReader(RecordFieldError, name_unknown=False)
+RESULT = FieldReader(RecordFieldError, name_unknown=False, quote_strings=False)
 
 
 ANALYZER_NAME_KIND = (
@@ -619,7 +619,9 @@ def read_cited(reader: FieldReader, value: object, path: str) -> Cited:
     cited = reader.json_object(value, path, required=CITED_FIELDS, optional=OPTIONAL_CITED_FIELDS)
     relative = reader.repository_path(cited["path"], f"{path}.path")
     if reviewable_path(relative) is None:
-        raise reader.fail(f"{path}.path", "a path a diff header may name", json_writer.dumps(relative))
+        # The path whole, as a record names it, or by its length alone for a reader that quotes no string.
+        found = json_writer.dumps(relative) if reader.quote_strings else reader.describe(relative)
+        raise reader.fail(f"{path}.path", "a path a diff header may name", found)
     line = reader.integer(cited["line"], f"{path}.line", minimum=1)
     read: Cited = {"path": relative, "line": line}
     if "end_line" in cited:
@@ -651,12 +653,12 @@ def read_analyzer(reader: FieldReader, value: object, path: str) -> Analyzer:
     for field in ("tool", "rule"):
         name = reader.string(analyzer[field], f"{path}.{field}")
         if not ANALYZER_NAME.fullmatch(name):
-            raise reader.fail(f"{path}.{field}", ANALYZER_NAME_KIND, describe(name))
+            raise reader.fail(f"{path}.{field}", ANALYZER_NAME_KIND, reader.describe(name))
     rule = analyzer["rule"]
     if coverage == "custom-candidate" and not (
         len(rule) <= CUSTOM_RULE_MAXIMUM_LENGTH and CUSTOM_RULE.fullmatch(rule) is not None
     ):
-        raise reader.fail(f"{path}.rule", CUSTOM_RULE_KIND, describe(rule))
+        raise reader.fail(f"{path}.rule", CUSTOM_RULE_KIND, reader.describe(rule))
     return cast(Analyzer, analyzer)
 
 
@@ -696,7 +698,8 @@ def validate_dispositions(
     reader: FieldReader = READ,
 ) -> None:
     """Exactly one well-formed disposition for each expected ID (a prior finding or a review comment). `reader` reads
-    them as the format that holds them, at `path`."""
+    them as the format that holds them, at `path`. A mismatch names the expected IDs left out and counts the unknown
+    ones, which the writer of the dispositions chose, so none of its text reaches the refusal."""
     actual: set[str] = set()
     for index, disposition in enumerate(reader.array(dispositions, path)):
         item = f"{path}[{index}]"
@@ -710,7 +713,7 @@ def validate_dispositions(
     if actual != expected:
         missing = sorted(expected - actual)
         unknown_ids = sorted(actual - expected)
-        raise RecordError(f"{label} dispositions mismatch; missing={missing}, unknown={unknown_ids}")
+        raise RecordError(f"{label} dispositions mismatch; missing={missing}, unknown={len(unknown_ids)}")
 
 
 ADAPTER_RESULT_FIELDS = frozenset(
@@ -880,25 +883,28 @@ def validate_repeat(
     """One reviewer finding's `repeats` link, once its reference is resolved: `linked` is the finding of the same
     result it names, or None for a prior finding ID. A finding of the result must be another one and not itself a
     repeat; a prior finding must have been judged still present, at least in part, and have a known severity; either
-    must be at least as severe. `label` names the finding in the message."""
+    must be at least as severe. `label` names the finding in the message, and the target is named only by its position
+    in the result: a prior finding's ID is the writer's text, so none is quoted."""
     target = finding["repeats"]
     if linked is not None:
         if linked is finding:
             raise RecordError(f"Finding {label} cannot repeat itself")
         if "repeats" in linked:
-            raise RecordError(f"Finding {label} repeats a repeat: link it to what {target} repeats instead")
+            what = f"finding {target}" if type(target) is int else "that finding"
+            raise RecordError(f"Finding {label} repeats a repeat: link it to what {what} repeats instead")
         severity = linked["severity"]
     else:
         if judged.get(target) not in OPEN_DISPOSITIONS:
             raise RecordError(
-                f"Finding {label} repeats prior finding {target}, so that finding's disposition must "
-                "be still_present or partially_addressed"
+                f"Finding {label} repeats a prior finding whose disposition must be still_present or "
+                "partially_addressed"
             )
         severity = prior_severities.get(target)
         if severity not in SEVERITY_RANK:
-            raise RecordError(f"Finding {label} repeats prior finding {target}, whose severity is unknown")
+            raise RecordError(f"Finding {label} repeats a prior finding whose severity is unknown")
     if SEVERITY_RANK[severity] < SEVERITY_RANK[finding["severity"]]:
-        raise RecordError(f"Finding {label} repeats a less severe finding: {target}")
+        named = f"finding: {target}" if type(target) is int else "finding" if linked is not None else "prior finding"
+        raise RecordError(f"Finding {label} repeats a less severe {named}")
 
 
 def assign_finding_ids(findings: Iterable[AdapterFinding]) -> list[tuple[str, AdapterFinding]]:
