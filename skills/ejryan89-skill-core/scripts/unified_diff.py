@@ -1,8 +1,10 @@
 """The one reader of the files a unified diff changes: each file's paths, where its head lands under a root, and its
-hunks.
+hunks; and the lines a review's condition names the paths it refused by.
 
-review-repository's conditions read a pull request's diff through it, and implement-change's local checks read the
-change since the base through it, so both take a diff's files, its renames and copies, and its refused paths alike.
+A review's conditions read a pull request's diff through it, and implement-change's local checks read the change since
+the base through it, so all take a diff's files, its renames and copies, and its refused paths alike. A condition that
+judges nothing in a refused path keeps its route open and names the path to its reviewer, since the pull request's
+author chose it.
 """
 
 from __future__ import annotations
@@ -11,10 +13,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import json_writer
 from diff_paths import COPY_HEADERS, DiffPathError, git_line_path, header_path, snapshot_path, unquote
 
 # The mark an editor may write at a text's start, before what would be its first `diff --git` line.
 BYTE_ORDER_MARK = "\ufeff"
+# The bytes of the lines naming what a review's condition could not read, an eighth of what a review gives a
+# condition's file, so what the condition found still fits beside them.
+UNREAD_BYTES = 4 * 1024
 
 
 @dataclass(frozen=True)
@@ -110,3 +116,28 @@ def _file_paths(named: str | None, header: list[str]) -> tuple[str | None, str |
         deleted = any(line.startswith("deleted file mode ") for line in header)
         return None if added else path, None if deleted else path, None
     return old, new, None
+
+
+def refusal_line(path: str, unread: str) -> str:
+    """The line a condition writes for its reviewer for a path `read_files` refused, the path quoted as JSON so it
+    stays one line, saying what of the file went `unread`."""
+    return (
+        f"REFUSED {json_writer.dumps(path)}: a path that could name a file outside the snapshot, so {unread}; judge it "
+        "from the diff"
+    )
+
+
+def unread_lines(lines: list[str]) -> str:
+    """The lines naming the files a condition refused or could not read, for the top of the file its reviewer reads,
+    each ending a line, while they stay within UNREAD_BYTES, then an OMITTED line counting the rest. The author writes
+    the paths, so no number or length of them pushes what the condition found past the bound a review gives the
+    file, and the reviewer still learns that more went unread."""
+    written: list[str] = []
+    size = 0
+    for line in lines:
+        size += len(line.encode("utf-8")) + 1
+        if size > UNREAD_BYTES:
+            break
+        written.append(f"{line}\n")
+    left_out = len(lines) - len(written)
+    return "".join(written) + (f"OMITTED {left_out} more files not read\n" if left_out else "")

@@ -1920,6 +1920,31 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         "from github_client import GitHubClient\n\n\ndef f():\n    GitHubClient().run(['pr', 'list'])\n",
         refused=False,
     ),
+    # "a call that drops the paths ... `unified_diff.read_files`, or `review-repository`'s `conditions.read_files` over
+    # it, refused: a bare call, a tuple of two names whose second opens with `_`, or index 0 of the call. It reads those
+    # spellings alone, so ... passes, a stated limit".
+    **{
+        f"refused paths {drop} in {module}": _form(
+            discarded_result_problems, f"import {module}\n\n\ndef f(text, root):\n    {code}\n", refused=refused
+        )
+        for module in ("unified_diff", "conditions")
+        for drop, code, refused in (
+            ("dropped by a bare call", f"{module}.read_files(text, root)", True),
+            ("dropped by name", f"files, _ = {module}.read_files(text, root)", True),
+            ("dropped by a longer name", f"files, _refused = {module}.read_files(text, root)", True),
+            ("dropped by index", f"return {module}.read_files(text, root)[0]", True),
+            ("kept by name", f"files, refused = {module}.read_files(text, root)", False),
+            ("kept by index", f"return {module}.read_files(text, root)[1]", False),
+            ("in a list target", f"[files, _] = {module}.read_files(text, root)", False),
+            ("in a starred name", f"files, *_ = {module}.read_files(text, root)", False),
+            ("in a chained assignment", f"held = files, _ = {module}.read_files(text, root)", False),
+            ("in a result held whole", f"held = {module}.read_files(text, root)\n    return held[0]", False),
+            ("in a name nothing reads", f"files, refused = {module}.read_files(text, root)\n    return files", False),
+        )
+    },
+    "a second result dropped of another reader": _form(
+        discarded_result_problems, "import other\n\n\ndef f():\n    files, _ = other.read_files()\n", refused=False
+    ),
     # "a formatted string that names the exit status a command ended with ... names the reason the command gave too".
     "an exit status named alone": _form(
         reason_problems, "def f(result):\n    raise RuntimeError(f'git exited {result.returncode}')\n"
@@ -5558,6 +5583,41 @@ def test_discarded_result_policy_refuses_a_runner_result_left_unread() -> None:
         f"{alpha}:12 discards the result of bounded_process.run_bounded, {judge}",
         f"{alpha}:13 discards the result of platform_support.run_tool, {judge}",
         *(f"{alpha}:{line} discards the result of GitClient.run, {judge}" for line in (14, 15, 16, 18)),
+        f"{alpha}: RESULT_DISCARD_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
+        "tools/broken.py: RESULT_DISCARD_ALLOWED must map each function, class, or assignment to its reason",
+    ]
+
+
+REFUSED_SOURCE = """\
+from unified_diff import read_files
+
+
+def drops(text, root):
+    files, _ = read_files(text, root)
+    return files
+
+
+def sanctioned(text, root):
+    return read_files(text, root)[0]
+
+
+def reports(text, root):
+    files, refused = read_files(text, root)
+    return files, refused
+
+
+RESULT_DISCARD_ALLOWED = {"sanctioned": "a reason", "stale": "a reason"}
+"""
+
+
+def test_discarded_result_policy_refuses_a_diff_reader_s_refused_paths_left_unread() -> None:
+    alpha = "skills/alpha/scripts/alpha.py"
+    found = run_claim_policy(
+        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", REFUSED_SOURCE, "tests/support/x.py"
+    )
+    assert found == [
+        f"{alpha}:5 drops the paths unified_diff.read_files refused, which the caller must report; read them, or state "
+        "why in RESULT_DISCARD_ALLOWED",
         f"{alpha}: RESULT_DISCARD_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: RESULT_DISCARD_ALLOWED must map each function, class, or assignment to its reason",
     ]
