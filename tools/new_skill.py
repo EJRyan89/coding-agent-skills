@@ -19,8 +19,10 @@ by the audit-skill inventory's rules, which validation applies; and each --tool,
 yet runs. It refuses, changing nothing, when the name is invalid or already a shipped skill, a bundle, or a
 repository skill under .claude/skills, which would make the cost audit's lookup by name ambiguous, when the name or
 description breaks the Agent Skills frontmatter rules, a description over the length a runtime adapter allows
-included, when a tool is not in deployer/tools.py, when a --skill-dep names no skill in the source, or when the
-skill reference cannot be read or lacks a generated block; a write that fails partway removes what it wrote.
+included, when a tool is not in deployer/tools.py, when a --skill-dep names no skill in the source, when
+--allowed-tools holds text frontmatter.written_grants cannot read as grants, which splits it where a skill's
+allowed-tools splits, keeping a pattern's own commas, or when the skill reference cannot be read or lacks a
+generated block; a write that fails partway removes what it wrote.
 
 With --repository it scaffolds one of this repository's own skills instead: .claude/skills/<name>/SKILL.md, with
 no allowed-tools unless given, since a repository skill runs the repository's tools rather than scripts of its own,
@@ -58,6 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
 import file_presence
+import frontmatter
 import json_writer
 import runtime_support
 from skill_roots import SKILL_CORE, sibling_scripts
@@ -136,7 +139,7 @@ def shell_grant_problems(allowed_tools: list[str]) -> list[str]:
     """Why each Bash or PowerShell entry grants every command, leaves one shell prompting, leaves a path open before
     its *, or runs no script before it; empty when none."""
     found = []
-    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(allowed_tools), []):
+    for line in skill_inventory.grant_findings(frontmatter.allowed_entries(allowed_tools), []):
         kind, entry = line.split(" ", 1)
         if kind == "UNSCOPED_ALLOWED":
             found.append(
@@ -423,12 +426,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--allowed-tools",
-        help="comma-separated allowed-tools entries (default: Bash and PowerShell for scripts/<name with "
-        "underscores>.py, and Read; none for a repository skill)",
+        help="allowed-tools entries separated by commas or spaces, a pattern's own commas kept (default: Bash and "
+        "PowerShell for scripts/<name with underscores>.py, and Read; none for a repository skill)",
     )
     parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, metavar="DIR", help=ROOT_HELP)
     arguments = parser.parse_args(argv)
-    allowed = None if arguments.allowed_tools is None else arguments.allowed_tools.split(",")
+    try:
+        allowed = None if arguments.allowed_tools is None else frontmatter.written_grants(arguments.allowed_tools)
+        if allowed == []:
+            raise frontmatter.FrontmatterError("names no tool")
+    except frontmatter.FrontmatterError as exc:
+        print(f"FAILED --allowed-tools {exc}", file=sys.stderr)
+        return 2
     if arguments.repository:
         return _main_repository(arguments, allowed)
     try:
@@ -443,7 +452,13 @@ def main(argv: list[str] | None = None) -> int:
             allowed,
             arguments.skill_dep,
         )
-    except (OSError, json_writer.JsonWriteRefused, ScaffoldError, skill_reference.SkillReferenceError) as exc:
+    except (
+        OSError,
+        frontmatter.FrontmatterError,
+        json_writer.JsonWriteRefused,
+        ScaffoldError,
+        skill_reference.SkillReferenceError,
+    ) as exc:
         print(f"FAILED {exc}", file=sys.stderr)
         return 2
     print(f"CREATED skills/{arguments.name}/SKILL.md")
@@ -465,7 +480,13 @@ def _main_repository(arguments: argparse.Namespace, allowed: list[str] | None) -
         written = scaffold_repository(
             arguments.root, arguments.name, arguments.description, arguments.argument_hint, arguments.user_only, allowed
         )
-    except (OSError, json_writer.JsonWriteRefused, ScaffoldError, skill_reference.SkillReferenceError) as exc:
+    except (
+        OSError,
+        frontmatter.FrontmatterError,
+        json_writer.JsonWriteRefused,
+        ScaffoldError,
+        skill_reference.SkillReferenceError,
+    ) as exc:
         print(f"FAILED {exc}", file=sys.stderr)
         return 2
     for path in written:
