@@ -24,7 +24,7 @@ The two after tagging hold no release: what they find feeds the next milestone.
 
 ## 2. Run the script
 
-From a worktree on the commit being audited, `origin/main` before a tag, never the hub, since `--record` writes files the hub must keep unchanged, run the mode you chose:
+From a worktree on the commit being audited, `origin/main` before a tag, never the hub, since `--record` writes files the hub must keep unchanged, run the script with the name of the audit the user asked for, `release`, `twins`, `rotation`, or `guidance`, as `<mode>`:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py '<mode>'
