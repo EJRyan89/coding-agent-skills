@@ -638,6 +638,26 @@ class FileNameTests(AdversarialFixture):
         measured = review_runtime.measure_source_snapshot(self.checkout, commit, destination=self.root / "measured")
         self.assertEqual({"name-collision": len(collided)}, measured.excluded)
 
+    def test_a_byte_that_is_not_utf_8_hides_no_line_from_a_search_under_any_locale(self) -> None:
+        # Under a UTF-8 locale, git on macOS stopped at such a byte, so an author hid the rest of its line from every
+        # search by writing one before it.
+        commit = write_commit(self.checkout, files({"app/service.py": b"NAME = '\xe9'; run(payload)\nrun(other)\n"}))
+        for upfront in (None, lambda path: False):
+            destination = self.root / f"stray byte {upfront is None}"
+            materialize_source_snapshot(self.checkout, REPOSITORY, commit, destination, upfront=upfront)
+            for name in ("C", "C.UTF-8", "en_US.UTF-8"):
+                with self.subTest(lazy=upfront is not None, locale=name), mock.patch.dict(os.environ, {"LC_ALL": name}):
+                    matches, _ = review_runtime.search_source(
+                        self.checkout if upfront is not None else None,
+                        destination,
+                        "run[(]",
+                        repository=REPOSITORY,
+                        commit=commit,
+                    )
+                    self.assertEqual(
+                        [("app/service.py", "1"), ("app/service.py", "2")], [match[:2] for match in matches]
+                    )
+
     def test_a_pull_request_adding_another_case_of_a_path_is_reviewed_whichever_spelling_git_lists_first(self) -> None:
         # Reported from Windows: the whole pull request used to fail at prepare, so it was never reviewed. Git lists
         # Foo.IX.Test first, so the snapshot keeps it whichever spelling the pull request adds. Added second, the

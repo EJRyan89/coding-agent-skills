@@ -1088,6 +1088,9 @@ class SearchLocaleTests(LazySnapshotFixture):
             ("it(.{1,4})s a", [self.LATIN, self.QUOTE]),
             ("it(.{1,4})+s a", [self.LATIN, self.QUOTE]),
             ("^caf(.{1,4})? x", [self.BARE, self.ACCENTED]),
+            # So is an operator after a character, an interval as much as ?, *, or +.
+            ("^caf\u00e9{0,1} x", [self.ACCENTED]),
+            ("^caf(.{1,4}){0,1} x", [self.BARE, self.ACCENTED]),
             # Text outside ASCII written as itself is found as it is.
             ("it\u2019s a", [self.QUOTE]),
             ("^caf(\u00e9|e) x", [self.ACCENTED]),

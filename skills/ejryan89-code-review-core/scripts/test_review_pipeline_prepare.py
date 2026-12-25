@@ -865,7 +865,7 @@ def source_contract(run: str, role: str) -> str:
         "  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write\n"
         "  . in place of each single quote, or of the whole bracket expression or escape that holds it.\n"
         "  The search matches bytes, so write (.{1,4}) for a character outside ASCII that a . or bracket\n"
-        "  expression would match, or that ?, * or + follows. Claude Code asks before running a command\n"
+        "  expression would match, or that ?, *, + or { follows. Claude Code asks before running a command\n"
         "  in which a $ stands before a letter, even in single quotes, so write a dollar sign in a\n"
         "  pattern as [$], with no backslash, or last in a longer bracket expression.\n"
     )
@@ -881,7 +881,7 @@ def search_contract(run: str, role: str) -> str:
         "  Put the pattern between the single quotes as it is, on one line, but write . in place of\n"
         "  each single quote, or of the whole bracket expression or escape that holds it. The search\n"
         "  matches bytes, so write (.{1,4}) for a character outside ASCII that a . or bracket expression\n"
-        "  would match, or that ?, * or + follows. Claude Code asks before running a command in which a\n"
+        "  would match, or that ?, *, + or { follows. Claude Code asks before running a command in which a\n"
         "  $ stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$],\n"
         "  with no backslash, or last in a longer bracket expression.\n"
     )
