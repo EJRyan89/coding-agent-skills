@@ -661,7 +661,9 @@ or removed fails validation until its pattern follows it.
   `tests/validation/language_readers.py::LanguageReaderPolicies::test_no_pattern_spells_a_language_s_structure_outside_its_owner`,
   which refuses a pattern that spells a Bash function header, a comment test, a brace-depth count, an ATX heading, a
   single-backtick code span, a console fence's prompt, or a prose path outside the module that owns its reading,
-  unless the module's sanction states why
+  unless the module's sanction states why, and
+  `tests/validation/folded_ranges.py::FoldedRangePolicies::test_a_range_of_ascii_letters_that_ignores_case_is_read_in_ascii`,
+  which refuses a range of ASCII letters that also takes a letter folding to one
 - **Search for:** `str.splitlines()` of a file an author writes, which breaks at characters YAML, CommonMark, and .NET
   read as text, rather than `text_lines`; `.replace("\r\n", "\n").split("\n")` or a `split("\n")` of a parameter
   holding such a file, which misses a lone CR, a line end to each of them, and which the policy does not trace to a
