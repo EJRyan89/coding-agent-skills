@@ -1672,6 +1672,15 @@ class ScanTests(TemporaryTestCase):
                     self.assertEqual(0, code, error)
                     self.assertIn("generated-code", [line.split()[3] for line in lines])
 
+    def test_a_here_document_s_delimiter_is_read_in_ascii(self) -> None:
+        # A long s folds to an ASCII letter when case is ignored.
+        for delimiter, cued in (("EOF", True), ("eof", True), ("\u017f", False)):
+            with self.subTest(delimiter=delimiter):
+                skill = write(self.root / "SKILL.md", f"```bash\ncat <<{delimiter}\nx\n{delimiter}\n```\n")
+                code, lines, error = run("scan", str(skill))
+                self.assertEqual(0, code, error)
+                self.assertEqual(cued, "generated-code" in [line.split()[3] for line in lines if line])
+
     def test_a_plain_python_command_is_not_generated_code(self) -> None:
         token = "{{" + "PYTHON}}"
         for command in (
@@ -2110,6 +2119,8 @@ def test_a_deterministic_prose_shape_is_its_cue(line: str, cue: str, tmp_path: P
         "Then add `--force` when given. Ask once for the run, never per pull request.",
         # A value shown once, a recommendation to split a file, and lines that come in groups.
         "Associate it using the finding's label, such as `v2 F002`, as the report shows it.",
+        # A span of long s letters, which fold to an ASCII letter, holds no status word.
+        "When it refuses, report it as `\u017f\u017f\u017f` below.",
         "Recommend splitting the body into reference files.",
         "`CONFLICT` lines come in groups of two or more versions.",
         "- **`judgment`**: the evaluation's result for that model.",
@@ -7809,6 +7820,13 @@ def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script
     # Only the exit statements were read, so a stated 1 for a terminating error was a false EXIT_MISMATCH.
     facts = skill_inventory.shell_facts(script, ".ps1")
     assert (facts.codes, facts.unread) == ({0, 1}, [])
+
+
+@pytest.mark.parametrize("folded", ["\u017f", "\u212a", "\u0131", "\u0130"])
+def test_an_error_action_parameter_is_spelled_in_ascii(folded: str) -> None:
+    # pwsh reads no letter that only folds to an ASCII one as part of the parameter's name.
+    assert skill_inventory.POWERSHELL_ERROR_ACTION.search(" -ErrorAction Stop")
+    assert not skill_inventory.POWERSHELL_ERROR_ACTION.search(f" -ErrorA{folded}tion Stop")
 
 
 @pytest.mark.parametrize(

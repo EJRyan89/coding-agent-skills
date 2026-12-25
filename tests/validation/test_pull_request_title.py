@@ -23,13 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import executable_locator
 import pull_request_title
+from forms_considered import TITLE_TYPES
 from git_client import GitError, GitResult
 from pull_request_title import head_branch, title_problems, title_types_problems
 from validation_support import PullRequest
 
 from tools import release_notes
 from tools.release_notes import ReleaseNotesError
-from tools.worktrees import TITLE_TYPES
 
 
 def git(repository: Path, *arguments: str) -> None:

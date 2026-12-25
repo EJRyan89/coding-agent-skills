@@ -239,6 +239,7 @@ from review_specialists import (
     reviewer_models,
     role_diff_file,
     role_summaries,
+    write_entrypoint_analyzers,
 )
 from review_vocabularies import guard_runs
 
@@ -658,6 +659,7 @@ def _write_roles(
         prompt_path = run / "reviewer.prompt.md"
         attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
         request = read_json(request_path, reviewer_written=True)
+        analyzers = write_entrypoint_analyzers(run, Path(request["source_snapshot"]["root"]), manifest)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
         for attempt, (prompt, result) in enumerate(files):
             atomic_write_text(
@@ -669,6 +671,7 @@ def _write_roles(
                     reviewer_root=reviewer_root,
                     entrypoint=entrypoint,
                     result_file=result,
+                    analyzers=analyzers,
                     self_check=self_check_command(run, adapter["name"], attempt) if hosting.commands else "",
                     links=links,
                     local_checkout=checkout,
