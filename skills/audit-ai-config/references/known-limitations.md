@@ -94,7 +94,8 @@ cannot determine what a particular historical review actually loaded.
 Copilot CLI's repository hooks, in `.github/hooks` and in the `hooks` field of
 `.github/copilot/settings.json`, are checked as GitHub's hooks reference gives them. What
 that check does not judge: whether a matcher other than `*` or `**` is a valid regular
-expression, or an empty one ever matches, since the page does not name the dialect; the
+expression, since the page does not name the dialect; whether the cloud agent fires a hook's
+event, or its firewall allows the host of an `http` hook's URL, which an administrator sets; the
 types of the fields a hook does not need, such as `args`, `cwd`, `env`, and `headers`; the
 hooks of `.github/copilot/settings.local.json`, which is personal; and the hooks of
 `.claude/settings.json`, which Copilot CLI reads too but which are judged as Claude Code's

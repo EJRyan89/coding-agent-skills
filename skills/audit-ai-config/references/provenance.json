@@ -222,7 +222,7 @@
       },
       {
         "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
-        "passage": "The cloud agent honors only the bash field, with command as a fallback, and exec and args are only supported in Copilot CLI."
+        "passage": "Of a command hook's fields the cloud agent honors only bash, with command as a fallback, and exec and args are only supported in Copilot CLI; a prompt hook may not fire there, since its jobs run non-interactively, and an http hook's url must target a host its firewall allows."
       },
       {
         "page": "https://docs.github.com/en/copilot/reference/hooks-reference",

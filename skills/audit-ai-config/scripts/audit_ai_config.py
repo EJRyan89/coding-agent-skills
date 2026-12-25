@@ -48,6 +48,7 @@ import errno
 import fnmatch
 import functools
 import hashlib
+import ipaddress
 import re
 import sys
 import tomllib
@@ -1121,6 +1122,8 @@ class Unset(str):
 
 
 UNSET = Unset()
+# YAML's spellings of no value, which the frontmatter reader returns as the text they are written as.
+YAML_NULLS = ("~", "null", "Null", "NULL")
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
 # A frontmatter entry's line: its key, a colon, and its value without the spaces and tabs around it. The value is read
@@ -1876,7 +1879,7 @@ def _claude_agent_fields(rel: str, values: dict[str, FrontmatterValue], findings
     if findings:
         return findings
     granted = _claude_agent_tools(values.get("tools", UNSET))
-    hooks = "no hooks of its own" if values.get("hooks", "") in ("", "{}") else "its own hooks"
+    hooks = "no hooks of its own" if values.get("hooks", "") in ("", "{}", *YAML_NULLS) else "its own hooks"
     model = _text(values, "model") or "the default model"
     return [
         Finding(
@@ -1892,7 +1895,7 @@ def _claude_agent_tools(tools: FrontmatterValue) -> str:
     """The tools a Claude Code agent's `tools` gives it, as its INFO names them."""
     # An agent with no tools key inherits every tool; one whose list is empty has none, as Claude Code's errors page
     # says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
-    if isinstance(tools, Unset):
+    if isinstance(tools, Unset) or tools in YAML_NULLS:
         return "every tool (inherited)"
     if isinstance(tools, Nested):
         return "unknown, since the value is neither text nor a list of names"
@@ -3793,7 +3796,7 @@ class HookRules:
     timeout_fields: tuple[str, ...] = ("timeout",)
     # Event names the page neither gives nor rules out, each with the name it gives for the event.
     unnamed_events: dict[str, str] = field(default_factory=dict)
-    # Whether the cloud agent, which runs only a command hook's bash or command, reads the file too.
+    # Whether the cloud agent, which of a command hook's fields runs only bash or command, reads the file too.
     cloud_agent: bool = False
 
 
@@ -5486,10 +5489,25 @@ def _copilot_entry_problems(rules: HookRules, event: str, entry: Any) -> list[tu
     if not isinstance(entry, dict):
         return problems
     kind = entry.get("type", rules.default_type)
+    prompt = entry.get("prompt")
     if kind == "command":
         problems.extend(_copilot_command_problems(rules, event, entry))
     elif kind == "http" and isinstance(entry.get("url"), str) and entry["url"].strip():
         problems.extend(_copilot_url_problems(event, entry["url"], entry.get("allowedEnvVars")))
+    elif (
+        kind == "prompt"
+        and rules.cloud_agent
+        and COPILOT_EVENT_OF[event] == "sessionStart"
+        and isinstance(prompt, str)
+        and prompt.strip()
+    ):
+        problems.append(
+            (
+                "WARNING",
+                f"Hook on '{event}': the cloud agent, which reads this file too, runs non-interactively, so this "
+                "prompt hook may not fire there",
+            )
+        )
     return [*problems, *_copilot_matcher_problems(rules, event, entry.get("matcher"))]
 
 
@@ -5525,7 +5543,7 @@ def _copilot_url_problems(event: str, url: str, allowed_variables: object) -> li
         scheme, host = "", ""
     if scheme == "https" and host:
         return []
-    if scheme != "http" or not (host in ("localhost", "::1") or host.startswith("127.")):
+    if scheme != "http" or not _is_this_machine(host):
         return [("ERROR", f"Hook on '{event}': url must be an https URL")]
     if COPILOT_EVENT_OF[event] in COPILOT_HTTPS_EVENTS:
         reason = "url must use https on this event, since the response can grant tool permissions"
@@ -5541,6 +5559,17 @@ def _copilot_url_problems(event: str, url: str, allowed_variables: object) -> li
     ]
 
 
+def _is_this_machine(host: str) -> bool:
+    """Whether a URL's host is one the page lets an http URL name: localhost, an address in 127.0.0.0/8, or ::1."""
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # a name, whatever address it starts with
+    return address == ipaddress.IPv6Address("::1") or (address.version == 4 and address.is_loopback)
+
+
 def _copilot_matcher_problems(rules: HookRules, event: str, matcher: object) -> list[tuple[str, str]]:
     if matcher is None:
         return []
@@ -5548,6 +5577,15 @@ def _copilot_matcher_problems(rules: HookRules, event: str, matcher: object) -> 
         return [("ERROR", f"Hook on '{event}': a matcher must be text")]
     if event in rules.matcher_unstated_events:
         return [_matcher_unstated(rules, event, matcher, "the hook runs")]
+    if matcher == "" and event not in COPILOT_CLAUDE_MATCHERS:
+        # Matcher filtering: a matcher "is compiled as ^(?:PATTERN)$ and must match the full value".
+        return [
+            (
+                "ERROR",
+                f"Hook on '{event}': an empty matcher must match the whole value, so it matches none and the hook "
+                "never fires; leave matcher out to run it every time",
+            )
+        ]
     if matcher in COPILOT_EVERY_TOOL and event not in COPILOT_CLAUDE_MATCHERS:
         return [
             (

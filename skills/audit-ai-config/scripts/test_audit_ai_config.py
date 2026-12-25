@@ -8399,6 +8399,10 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ("", inherited),
             ("tools:\n", inherited),
             ("tools: # every one\n", inherited),
+            ("tools:\n  ~\n", inherited),
+            ("tools:\n  null\n", inherited),
+            ("tools: ~\n", inherited),
+            ("tools: null\n", inherited),
             ("tools: []\n", "none"),
             ('tools: ""\n', "none"),
             ('tools: [""]\n', "none"),
@@ -8425,6 +8429,7 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
         for written, hooks in (
             ("hooks:\n", "no hooks of its own"),
             ("hooks: {}\n", "no hooks of its own"),
+            ("hooks: ~\n", "no hooks of its own"),
             ("hooks:\n  PreToolUse:\n    - matcher: Bash\n", "its own hooks"),
             ("hooks: {PreToolUse: [{matcher: Bash}]}\n", "its own hooks"),
         ):
@@ -8513,13 +8518,12 @@ class CopilotHookTests(unittest.TestCase):
                 {"command": "python a.py", "timeout": 5},
                 {"type": "http", "url": "https://hooks.example.com/x", "allowedEnvVars": ["TOKEN"]},
             ],
-            "sessionStart": [{"type": "prompt", "prompt": "Read the notes."}],
-            "SessionStart": [{"type": "prompt", "prompt": "Read the notes."}],
             "PreToolUse": [{"bash": "./a.sh", "matcher": "*"}],
         }
+        prompts = {name: [{"type": "prompt", "prompt": "Read the notes."}] for name in ("sessionStart", "SessionStart")}
         files: dict[str, str | bytes] = {
             COPILOT_HOOK_FILE: json.dumps({"version": 1, "hooks": hooks}),
-            COPILOT_SETTINGS_FILE: json.dumps({"model": "auto", "hooks": hooks}),
+            COPILOT_SETTINGS_FILE: json.dumps({"model": "auto", "hooks": {**hooks, **prompts}}),
         }
         self.assertEqual([], copilot_hook_rows(files))
         self.assertEqual([], copilot_hook_rows({}))
@@ -8708,6 +8712,10 @@ class CopilotHookTests(unittest.TestCase):
             ("agentStop", {"url": "https://[bad/x"}, scheme),
             ("agentStop", {"url": "http://example.com/x"}, scheme),
             ("agentStop", {"url": "http://localhost.example.com/x"}, scheme),
+            ("agentStop", {"url": "http://127.example.com/x"}, scheme),
+            ("agentStop", {"url": "http://127.0.0.1.example.com/x"}, scheme),
+            ("agentStop", {"url": "http://128.0.0.1/x"}, scheme),
+            ("agentStop", {"url": "http://[::2]/x"}, scheme),
             ("preToolUse", {"url": "http://localhost/x"}, guard),
             ("PreToolUse", {"url": "http://localhost/x"}, guard),
             ("PermissionRequest", {"url": "http://localhost/x"}, guard),
@@ -8726,7 +8734,7 @@ class CopilotHookTests(unittest.TestCase):
         self.assertEqual([], copilot_file_problems({"preToolUse": [{"type": "http", "url": "HTTPS://example.com"}]}))
 
     def test_an_http_url_on_this_machine_is_a_warning(self) -> None:
-        for url in ("http://localhost:8080/x", "http://127.0.0.1/x", "HTTP://[::1]:9/x"):
+        for url in ("http://localhost:8080/x", "http://127.0.0.1/x", "http://127.8.9.10/x", "HTTP://[::1]:9/x"):
             with self.subTest(url=url):
                 self.assertEqual(
                     [
@@ -8774,6 +8782,18 @@ class CopilotHookTests(unittest.TestCase):
                         ],
                         copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": matcher}]}),
                     )
+        for event in ("preToolUse", "PostToolUse", "notification"):
+            with self.subTest(event=event, matcher=""):
+                self.assertEqual(
+                    [
+                        (
+                            "ERROR",
+                            f"Hook on '{event}': an empty matcher must match the whole value, so it matches none and "
+                            "the hook never fires; leave matcher out to run it every time",
+                        )
+                    ],
+                    copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": ""}]}),
+                )
         self.assertEqual(
             [("ERROR", "Hook on 'preToolUse': a matcher must be text")],
             copilot_file_problems({"preToolUse": [{**COPILOT_COMMAND, "matcher": ["bash"]}]}),
@@ -8799,6 +8819,20 @@ class CopilotHookTests(unittest.TestCase):
                 self.assertEqual([] if runs else expected, copilot_file_problems(hooks))
                 # The cloud agent reads no settings file.
                 self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({"hooks": hooks})}))
+
+    def test_a_hook_file_s_prompt_the_cloud_agent_may_not_fire_is_a_warning(self) -> None:
+        for event in ("sessionStart", "SessionStart"):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    [
+                        (
+                            "WARNING",
+                            f"Hook on '{event}': the cloud agent, which reads this file too, runs non-interactively, "
+                            "so this prompt hook may not fire there",
+                        )
+                    ],
+                    copilot_file_problems({event: [{"type": "prompt", "prompt": "Read the notes."}]}),
+                )
 
     def test_disable_all_hooks_is_named_with_what_it_skips(self) -> None:
         self.assertEqual(
