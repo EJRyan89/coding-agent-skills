@@ -48,7 +48,7 @@ Stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
   `error = exc; error.kind`, or tests the error's class other than by isinstance, as `type(error) is GitError`, is read
   as treating every kind alike, and so is a handler that raises a new GitError from the one it caught.
 - A handler that catches only a class derived from GitError is read as not catching, so the error is followed to the
-  next handler, and where that is an `except Exception`, nothing is refused; the repository defines no such class.
+  next handler, and where that is an `except Exception`, nothing is refused.
 - The rule reads whether a handler tells kinds apart, never what it makes of the place: `except GitError: hub = None`
   passes, and so does a lookup whose error reaches an `except Exception`.
 - Only the lookups PLACE_LOOKUPS names are followed: a git call a scope makes itself is not.

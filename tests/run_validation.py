@@ -1,7 +1,6 @@
 """Run the complete repository validation suite.
 
-Usage: python -B tests/run_validation.py [-k PATTERN ... | --changed | --pre-push | --full] [-v] [--pr-body FILE]
-                                        [--pr-title FILE] [--shard INDEX/COUNT]
+Usage: python -B tests/run_validation.py [options], which --help lists
 
 It runs every regression suite under tests/ and each skill's scripts/ in one pool of worker processes, largest first,
 and the policy checks in this process while the pool works, printing their report when they finish. The policies live
@@ -10,10 +9,10 @@ tests/validation/test_<module>.py, which run in the pool as regression suites. E
 `python -B -m pytest <suite> --basetemp <folder>`, with a base folder of its own for its temporary folders, from the
 repository root, where pytest loads the root conftest.py, and a large one is split into shards, each its own pytest
 process that conftest.py's --suite-shard deals the suite's tests to, so no single suite sets the length of the run.
--k selects the policy checks whose name, and the suites whose path, matches a pattern, and a pattern that matches
-none of either, alone or beside one that does, is a usage error rather than a run that passes without it. -k
-selects by name, so --changed and --full, which select by the change, are usage errors beside it. VALIDATION_JOBS sets
-the number of workers.
+-k selects the policy checks whose name, and the suites whose path, matches a pattern, and a pattern that matches none
+of either, alone or beside one that does, is a usage error rather than a run that passes without it. -k selects by name,
+so an option that selects by the change, such as --changed, is a usage error beside it. VALIDATION_JOBS sets the number
+of workers.
 
 When every changed file is documentation, it runs the policy checks and only the suites that name a changed
 file, and, when a changed file is Markdown, the PowerShell analyzer and the ShellCheck check of Markdown Bash fences;
@@ -35,17 +34,17 @@ job_selection.PRE_PUSH_WORKERS workers; it names each job it runs and says conti
 change it cannot determine is a usage error naming the base, since running everything instead would be the full local
 run no session makes.
 
---pr-body names a file holding the pull request's body, whose `## Upgrade note` the upgrade-notes check reads beside
-the notes merged into origin/main since the last tag, and whose `## Forms considered` the forms-considered check holds
-filled for a fix; the title-and-body workflow passes the body this way. Without it, the check reads the notes in
-the commit messages since that tag on HEAD, the branch's own included. --pr-title names a file holding the pull
-request's title, which the title check holds to the typed prefix; that workflow passes it the same way, and without
-it the check passes. Given with no -k, --changed, --full, or --shard, either one limits the run to the checks that
-judge the pull request, PULL_REQUEST_POLICIES, starts no suite, and needs none of the validation tools, since those
-checks read text and git alone, so the local check of a title and a body is never a full run, and that workflow's
-job is one such run. --no-pr-checks leaves PULL_REQUEST_POLICIES out of any other run, and is refused beside
---pr-title or --pr-body: CI's legs pass it on a pull request, whose title and body that workflow judges on each edit,
-since without a body the checks would read the branch's commits in its place.
+--pr-body names a file holding the pull request's body, whose `## Upgrade note` the upgrade-notes check reads beside the
+notes merged into origin/main since the last tag, and whose `## Forms considered` the forms-considered check holds
+filled for a fix; the title-and-body workflow passes the body this way. Without it, the check reads the notes in the
+commit messages since that tag on HEAD, the branch's own included. --pr-title names a file holding the pull request's
+title, which the title check holds to the typed prefix; that workflow passes it the same way, and without it the check
+passes. Given with none of the options that select jobs or a leg, which pull_request_only names, either one limits the
+run to the checks that judge the pull request, PULL_REQUEST_POLICIES, starts no suite, and needs none of the validation
+tools, since those checks read text and git alone, so the local check of a title and a body is never a full run, and
+that workflow's job is one such run. --no-pr-checks leaves PULL_REQUEST_POLICIES out of any other run, and is refused
+beside --pr-title or --pr-body: CI's legs pass it on a pull request, whose title and body that workflow judges on each
+edit, since without a body the checks would read the branch's commits in its place.
 
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
@@ -71,8 +70,8 @@ its suite, tests/test_run_validation.py, passes, and it constructs each check th
 Exit status:
   0  every selected policy check and suite job passed
   1  a policy check or suite job failed, or a last line FAILED <reason> when the runner itself crashed
-  2  a usage error, such as a -k pattern that matches nothing, -k beside --changed or --full, --pre-push when
-     the files changed since the base cannot be determined, an empty selection or a leg dealt nothing, a
+  2  a usage error, such as a -k pattern that matches nothing, -k beside an option that selects by the change,
+     --pre-push when the files changed since the base cannot be determined, an empty selection or a leg dealt nothing, a
      VALIDATION_JOBS that is no worker count, or legs that cannot be dealt; or a missing prerequisite
 """
 

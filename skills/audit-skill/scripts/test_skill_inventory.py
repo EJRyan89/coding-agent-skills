@@ -939,6 +939,44 @@ class ToolsTests(TemporaryTestCase):
                 expected = [f"NO_SCRIPT_ALLOWED {tool}({pattern})" for tool in ("Bash", "PowerShell")]
                 self.assertEqual(expected if reported else [], [x for x in lines if x.startswith("NO_SCRIPT")])
 
+    def test_a_script_path_runs_only_after_an_interpreter_and_the_options_it_reads(self) -> None:
+        # A program that is no interpreter, such as cp, takes a script's path as a file to read or overwrite, and an
+        # interpreter's options are read from its own table: each option it knows, a value an option takes, and an
+        # option it does not know read as running no script, which reports the grant.
+        own = '"${CLAUDE_SKILL_DIR}/scripts/a.py"'
+        cases = {
+            f"cp {own} *": True,
+            f"cat {own} *": True,
+            f"mv {own} *": True,
+            f"python3 -u {own} *": False,
+            f"python -Bu {own} *": False,
+            "python -b -d -E -i -I -O -OO -P -q -R -s -S -v -x tools/a.py *": False,
+            "python -W ignore tools/a.py *": False,
+            "python -Wignore tools/a.py *": False,
+            "python -X utf8 tools/a.py *": False,
+            "python -uX utf8 tools/a.py *": False,
+            "python --check-hash-based-pycs never tools/a.py *": False,
+            "python -- tools/a.py *": False,
+            "/usr/bin/python3 -u tools/a.py *": False,
+            "py -3 -u tools/a.py *": False,
+            "python -Z tools/a.py *": True,
+            "python -h tools/a.py *": True,
+            "python --help tools/a.py *": True,
+            "python -um tools/a.py *": True,
+            "python - tools/a.py *": True,
+            "node tools/a.js *": False,
+            "node --require ./hook.js tools/a.js *": False,
+            "node --require=./hook.js tools/a.js *": False,
+            "node --no-warnings tools/a.js *": True,
+            "node -e tools/a.js *": True,
+        }
+        for pattern, reported in cases.items():
+            with self.subTest(pattern=pattern):
+                allowed = json.dumps([f"Bash({pattern})", f"PowerShell({pattern})"])
+                lines = self.tools(f"---\nallowed-tools: {allowed}\n---\n")
+                expected = [f"NO_SCRIPT_ALLOWED {tool}({pattern})" for tool in ("Bash", "PowerShell")]
+                self.assertEqual(expected if reported else [], [x for x in lines if x.startswith("NO_SCRIPT")])
+
     def test_commands_are_read_from_every_fence_form_and_from_code_spans_that_run_a_script(self) -> None:
         # The grant checks read a command wherever the body shows one: a fence Markdown allows anywhere, under any
         # command shell's label, and a code span outside a fence in which a program runs a script.
@@ -962,6 +1000,7 @@ class ToolsTests(TemporaryTestCase):
         not_commands = {
             "a span that only names the script": "See `${CLAUDE_SKILL_DIR}/scripts/start.py`.\n",
             "a span that starts with the script": "Its `start.py go` command.\n",
+            "a span that copies the script": 'Copy it with `cp "${CLAUDE_SKILL_DIR}/scripts/start.py" out`.\n',
             "a text fence": f"```text\n{command}\n```\n",
             "a span inside a fence": f"```text\n`{command}`\n```\n",
         }
