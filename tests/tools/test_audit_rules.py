@@ -182,7 +182,8 @@ class AuditRulesTestCase(unittest.TestCase):
                 finally:
                     link.unlink()
                 self.assertEqual(
-                    f"FAILED {self.root / linked} is a link, which --write never writes through\n", errors.getvalue()
+                    f"FAILED {self.root / linked} is a link, which a write of a tracked file never goes through\n",
+                    errors.getvalue(),
                 )
                 self.assertEqual([], list(elsewhere.rglob("*")))
 

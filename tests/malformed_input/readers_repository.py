@@ -56,6 +56,7 @@ conditions = module_at(REPOSITORY_SKILLS / "review-repository" / "scripts" / "co
 pull_request = module_at(REPOSITORY_SKILLS / "implement-change" / "scripts" / "pull_request.py")
 untested_functions = module_at(REPOSITORY_SKILLS / "review-repository" / "scripts" / "untested_functions.py")
 shepherd = module_at(REPOSITORY_SKILLS / "shepherd-pull-requests" / "scripts" / "shepherd_pull_requests.py")
+pull_request_base = module_at(REPOSITORY / "tests" / "pull_request_base.py")
 
 GUIDANCE_SUBJECTS = [*RUNTIMES, PYTHON_SUBJECT]
 GUIDANCE = (REPOSITORY / GUIDANCE_PATH).read_bytes()
@@ -181,6 +182,14 @@ MUTATION_VERDICT = {
 def _mutation_leg(path: Path) -> object:
     selected = mutation_gate.read_selection(path.with_name(mutation_gate.MUTANTS_FILE))
     return mutation_gate.read_leg(path, selected, mutation_gate.WINDOWS_LEG)
+
+
+def _base_pull_request(path: Path) -> object:
+    return pull_request_base.pull_request({"GITHUB_EVENT_PATH": str(path)})
+
+
+def _mutation_merge_train(path: Path) -> str:
+    return mutation_gate.merge_train({"GITHUB_EVENT_PATH": str(path)})
 
 
 def _mutation_selection(path: Path) -> None:
@@ -743,12 +752,46 @@ READERS = [
         filename=mutation_gate.VERDICT_FILE,
     ),
     Reader(
+        "tests.pull_request_base.pull_request",
+        "json",
+        json.dumps(
+            {
+                "action": "edited",
+                "pull_request": {"number": 7, "head": {"sha": "0123456789abcdef0123456789abcdef01234567"}},
+                "repository": {"full_name": "example/project"},
+            }
+        ).encode(),
+        _base_pull_request,
+        (pull_request_base.CheckError,),
+        filename="event.json",
+    ),
+    Reader(
         "tools.mutation_gate.read_selection",
         "json",
         json.dumps(MUTATION_SELECTION).encode(),
         mutation_gate.read_selection,
         (mutation_gate.RecordError,),
         filename=mutation_gate.MUTANTS_FILE,
+    ),
+    Reader(
+        "tools.mutation_gate.merge_train",
+        "json",
+        json.dumps(
+            {
+                "action": "ready_for_review",
+                "pull_request": {
+                    "head": {"ref": "chore/merge-train-3", "repo": {"full_name": "example/project"}},
+                    "base": {"repo": {"full_name": "example/project"}},
+                },
+            }
+        ).encode(),
+        _mutation_merge_train,
+        (mutation_gate.RecordError,),
+        filename="event.json",
+        accepts={
+            "wrong_type:action": "the select step reads the head branch alone; the workflow's conditions read the "
+            "action, as GitHub names it"
+        },
     ),
     Reader(
         "tools.plugin_build.load_catalogue",

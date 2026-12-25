@@ -91,6 +91,14 @@ and actual skill or agent selection remain manual verification items. Copilot co
 review's documented PR-head loading is reported as a trust warning, but the audit
 cannot determine what a particular historical review actually loaded.
 
+Copilot CLI's repository hook files in `.github/hooks`, its repository settings in
+`.github/copilot/settings.json` and `.github/copilot/settings.local.json`, its
+language servers in `.github/lsp.json`, its extensions in `.github/extensions`, and
+the MCP servers of a project `.copilot` folder are inventoried, and show a Copilot
+CLI surface, but no check reads what they hold: a hook Copilot would
+drop and a malformed settings, language-server, or `.copilot/mcp-config.json` file
+pass without a finding.
+
 ## Frontmatter is read as simple YAML
 
 Skill and agent frontmatter is read line by line so that each finding names its line. Quoted scalars, lists, block

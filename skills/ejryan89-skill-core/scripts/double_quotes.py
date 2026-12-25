@@ -7,9 +7,15 @@ quote; PowerShell also reads each curly double quote, U+201C, U+201D, and U+201E
 `QUOTE_BREAKS` maps each to its name, as a refusal names it. Each caller adds its own: a line break, which ends the
 command, or a backslash, which Bash reads as an escape before some characters inside double quotes. A character found
 later is added here once, and every caller refuses it.
+
+`UNSAFE_ARGUMENT` is the screen for free text passed back that way and printed on one fact line, such as a subject a
+decision names or a note a person gave: it matches each of `QUOTE_BREAKS`, a backslash, and each control character or
+line separator. `UNSAFE_TEXT` names what it matches, as a refusal or a prompt states the limit.
 """
 
 from __future__ import annotations
+
+import re
 
 QUOTE_BREAKS = {
     '"': "a double quote",
@@ -19,3 +25,9 @@ QUOTE_BREAKS = {
     "`": "a backtick",
     "$": "a dollar sign",
 }
+
+UNSAFE_ARGUMENT = re.compile("[" + "".join(map(re.escape, QUOTE_BREAKS)) + r"\\\x00-\x1f\x7f-\x9f\u2028\u2029" + "]")
+UNSAFE_TEXT = (
+    "quotes, backticks, dollar signs, backslashes, the line separators U+2028 and U+2029, or control characters such "
+    "as tabs and line breaks"
+)

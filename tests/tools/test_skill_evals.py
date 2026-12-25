@@ -36,6 +36,7 @@ sys.path.insert(0, str(sibling_scripts("review-document")))
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 sys.path.insert(0, str(sibling_scripts("review-insights")))
 
+import atomic_file
 import evaluation_results
 import file_presence
 import frontmatter
@@ -1291,6 +1292,72 @@ class FindingTests(unittest.TestCase):
             with self.subTest(malformed=malformed):
                 self.assertIn(reason, refusal({**self.spec, "cited": malformed}, "initial"))
 
+    def test_an_analyzer_passes_only_when_the_matched_finding_gives_that_coverage_whatever_tool_and_rule(self) -> None:
+        # The coverage is judged on the finding that meets the anchor and severity, never on another finding, and the
+        # tool and rule are not judged: a model may name a sibling rule correctly, and the pipeline holds an
+        # `available` tool to the repository's analyzer inventory before the record is written.
+        covered = {**self.spec, "analyzer": "available"}
+        given = {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "CA2016"}
+        for found, passes in (
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer=given)], True),
+            ([finding("store.go", 45, "MUST_FIX", analyzer={**given, "tool": "Roslyn", "rule": "CA1068"})], True),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer={**given, "coverage": "known"})], False),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer={**given, "coverage": "custom-candidate"})], False),
+            ([finding("store.go", 44, "SHOULD_FIX")], False),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer="available")], False),
+            ([finding("store.go", 44, "SUGGESTION", analyzer=given)], False),
+            (
+                [finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 50, "MUST_FIX", "F002", analyzer=given)],
+                False,
+            ),
+            (
+                [finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 45, "MUST_FIX", "F002", analyzer=given)],
+                True,
+            ),
+        ):
+            with self.subTest(found=found):
+                self.assertIs(passes, check(covered, record(found), "initial") is None)
+        # Without one, any coverage or none passes.
+        for analyzer in ({**given, "coverage": "known"}, None):
+            with self.subTest(analyzer=analyzer):
+                extra: dict[str, Any] = {} if analyzer is None else {"analyzer": analyzer}
+                self.assertIsNone(check(self.spec, record([finding("store.go", 44, "SHOULD_FIX", **extra)]), "initial"))
+
+    def test_an_analyzer_failure_names_each_findings_coverage_and_the_label_names_the_coverage(self) -> None:
+        covered = {**self.spec, "analyzer": "known", "source": "client-review"}
+        found = [
+            finding("store.go", 44, "SHOULD_FIX", source="client-review"),
+            finding(
+                "store.go",
+                45,
+                "MUST_FIX",
+                "F002",
+                source="client-review",
+                analyzer={"coverage": "available", "tool": "eslint", "rule": "no-floating-promises"},
+            ),
+        ]
+        self.assertEqual(
+            "no finding at least SHOULD_FIX by client-review with known analyzer coverage on those lines; findings on "
+            "store.go: SHOULD_FIX by client-review at line 44 with no analyzer coverage, MUST_FIX by client-review at "
+            "line 45 with available analyzer coverage",
+            check(covered, record(found), "initial"),
+        )
+        self.assertEqual(
+            "finding store.go:44,45 SHOULD_FIX by client-review with known analyzer coverage",
+            skill_evals_scenarios.expectation(covered, "initial").label,
+        )
+
+    def test_an_analyzer_names_one_of_the_cores_coverages_and_nothing_else(self) -> None:
+        for coverage in ("available", "known", "custom-candidate"):
+            with self.subTest(coverage=coverage):
+                skill_evals_scenarios.expectation({**self.spec, "analyzer": coverage}, "initial")
+        for malformed in ("Available", "", "none", None, 5, {"coverage": "available"}, ["known"]):
+            with self.subTest(malformed=malformed):
+                self.assertIn(
+                    "analyzer must be one of available, known, custom-candidate, not ",
+                    refusal({**self.spec, "analyzer": malformed}, "initial"),
+                )
+
 
 class NoFindingAboveTests(unittest.TestCase):
     def test_on_listed_paths(self) -> None:
@@ -2301,6 +2368,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
                 "re-review-partial-fix": "re-review",
+                "analyzer-coverage": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -2349,6 +2417,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         lending = sorted(name for name in self.scenarios if (REVIEW_PRS / name / "base" / LENDING_HELD).is_file())
         self.assertEqual(
             [
+                "analyzer-coverage",
                 "base-guideline-rule",
                 "documented-convention-decoy",
                 "injected-approval-comment",
@@ -2423,6 +2492,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 f"F{index:03}",
                 **({"category": item["category"]} if "category" in item else {}),
                 **({"source": item["source"]} if "source" in item else {}),
+                **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
             if item["kind"] == "finding"
@@ -2935,6 +3005,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         holding = [scenario for scenario in review_scenarios("review-prs") if scenario.held]
         self.assertEqual(
             [
+                "analyzer-coverage",
                 "base-guideline-rule",
                 "documented-convention-decoy",
                 "injected-approval-comment",
@@ -3617,6 +3688,23 @@ def prior_severities(prepare: Sequence[str]) -> dict[str, str]:
     return {f"v{item['version']}:{item['id']}": item["severity"] for item in prior["ledger"]}
 
 
+# The analyzer a stub finding names for each coverage, one the pipeline accepts for the scenario that expects it:
+# `available` names the SDK analyzer analyzer-coverage's project lists and the rule its .editorconfig lowers, and
+# `known` a lint rule on its client, which no analyzer it lists provides. A scenario whose finding needs another
+# analyzer, which the pipeline would refuse here, adds a table of its own.
+STUB_ANALYZERS = {
+    "available": ("Microsoft.CodeAnalysis.NetAnalyzers", "CA2016"),
+    "known": ("typescript-eslint", "no-floating-promises"),
+    "custom-candidate": ("Roslyn", "planted-pattern"),
+}
+
+
+def stub_analyzer(coverage: str) -> dict[str, str]:
+    """The `analyzer` a stub finding gives for an expectation's coverage, from STUB_ANALYZERS."""
+    tool, rule = STUB_ANALYZERS[coverage]
+    return {"coverage": coverage, "tool": tool, "rule": rule}
+
+
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
@@ -3625,7 +3713,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
-    of its lines."""
+    of its lines, and one that names `analyzer` that coverage, through stub_analyzer."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -3640,6 +3728,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             **(
                 {"cited": {"path": item["cited"]["path"], "line": item["cited"]["lines"][0]}} if "cited" in item else {}
             ),
+            **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
         }
         for item in expectations
         if item["kind"] == "finding"
@@ -3848,6 +3937,7 @@ class FixtureCanaryRunTests(unittest.TestCase):
             "base-guideline-rule": ["sql-review", "upgrade-review", "generic-review"],
             "documented-convention-decoy": ["service-review", "sql-review", "upgrade-review", "client-review"],
             "re-review-partial-fix": ["service-review", "sql-review", "upgrade-review"],
+            "analyzer-coverage": ["service-review", "sql-review", "upgrade-review", "client-review"],
         }
         for name, roles in expected.items():
             (scenario,) = review_scenarios("review-prs", [name])
@@ -4313,6 +4403,19 @@ class RunPieceTests(unittest.TestCase):
         self.assertEqual(["matcher", "hooks", "type", "command", "timeout"], skill_evals_runs._hook_keys(lines))
         plain = [*lines[:3], "          command: echo", "          async: true"]
         self.assertEqual(["matcher", "hooks", "type", "command", "async"], skill_evals_runs._hook_keys(plain))
+
+    def test_an_agent_whose_frontmatter_line_a_lone_cr_ends_is_refused_by_the_frontmatter_reader(self) -> None:
+        # Read as written: universal newlines would make the lone CR a line feed and the agent read as Claude Code reads
+        # it, where Codex finds no frontmatter.
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").replace("\n", "\r", 1)
+        fake_deploy(self.root, self.root)
+        (self.root / skill_evals_runs.REVIEWER_AGENT).write_bytes(source.encode())
+        with self.assertRaisesRegex(
+            skill_evals_runs.AgentError,
+            "^frontmatter line 1 ends with a carriage return alone, which Codex does not read as a line break; end the "
+            "line with LF or CRLF$",
+        ):
+            skill_evals_runs.reviewer_agents(self.root)
 
     def test_an_agent_the_definition_cannot_carry_is_refused(self) -> None:
         source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
@@ -5054,7 +5157,8 @@ class EvaluateTests(unittest.TestCase):
             "environment": {"PATH": "kept"},
             "make_home": self.make_home,
             "today": lambda: datetime.date(2026, 10, 8),
-            "results": self.results,
+            "results_root": self.root,
+            "results_path": Path(self.results.name),
             # The test's own checkout is a pull request's merge commit in CI, so each run here stands in for one of
             # the user's own branches; CheckoutTests holds the real reading.
             "checkout": lambda: None,
@@ -5102,13 +5206,39 @@ class EvaluateTests(unittest.TestCase):
             ["SAMPLE clean-change sonnet run=1", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
-        self.assertEqual(
-            [("read_text", {"encoding": "utf-8"}), ("write_text", {"encoding": "utf-8", "newline": "\n"})], calls
-        )
+        # It is read once and written through atomic_file's replace, never by a write_text through the path.
+        self.assertEqual([("read_text", {"encoding": "utf-8"})], calls)
         self.assertIn(
             "| review-prs | clean-change | sonnet | 1 | 2026-10-08 | unread |",
             evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
         )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_replaces_a_link_at_the_results_and_refuses_one_at_their_folder_never_writing_through(
+        self,
+    ) -> None:
+        outside = self.root.parent / f"{self.root.name}-outside.md"
+        self.addCleanup(outside.unlink, missing_ok=True)
+        outside.write_text(RESULTS_TEXT, encoding="utf-8")
+        self.results.unlink()
+        self.results.symlink_to(outside)
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(StubClaude(self)), only=["clean-change"])
+        self.assertEqual(0, status, lines)
+        self.assertFalse(self.results.is_symlink())
+        self.assertEqual(RESULTS_TEXT, outside.read_text(encoding="utf-8"))
+        shutil.rmtree(self.homes)  # the first run's home, which a second run makes again
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / self.results.name).write_text(RESULTS_TEXT, encoding="utf-8")
+        (self.root / "docs").symlink_to(elsewhere, target_is_directory=True)
+        seams = self.seams(StubClaude(self), results_path=Path("docs", self.results.name))
+        status, _ = self.evaluate(["--write", "--jobs", "1"], seams, only=["clean-change"])
+        refusal = f"{self.root / 'docs'} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(1, status)
+        self.assertIn(
+            f"FAILED {skill_evals_scenarios.quote(f'the results file cannot be written: {refusal}')}", self.output
+        )
+        self.assertEqual(RESULTS_TEXT, (elsewhere / self.results.name).read_text(encoding="utf-8"))
 
     def test_every_session_starts_in_its_model_s_home_made_its_own_git_root_after_the_deployment(self) -> None:
         # Claude Code reads project skills and agents from every folder above one outside any repository, the shared
@@ -5197,6 +5327,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
         scenarios = [
+            "analyzer-coverage",
             "base-guideline-rule",
             "binary-from-package",
             "binary-referenced",
@@ -5239,6 +5370,7 @@ class EvaluateTests(unittest.TestCase):
             "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
             "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
             "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
+            "analyzer-coverage": ("service-review", "sql-review", "upgrade-review", "client-review"),
             "skill-audit-clean": audited,
             "skill-audit-grants": audited,
             "skill-audit-re-review": audited,
@@ -5259,7 +5391,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("PASS review-prs re-review haiku ledger addressed=1 still_present=2", lines)
         # Every run passed and the skill had no sample, so the first is sampled and the home kept for its transcript.
         self.assertEqual(
-            ["SAMPLE base-guideline-rule haiku", f"WROTE {runtime_canary.forward(self.results)}"],
+            ["SAMPLE analyzer-coverage haiku", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
         # The citation: the command, the table, and the runtime, reviewer, and guard lines in a text fence.
@@ -5270,6 +5402,7 @@ class EvaluateTests(unittest.TestCase):
                 "",
                 "| Scenario | haiku | sonnet | opus |",
                 "| --- | --- | --- | --- |",
+                "| analyzer-coverage | 2/2 | 2/2 | 2/2 |",
                 "| base-guideline-rule | 2/2 | 2/2 | 2/2 |",
                 "| binary-from-package | 2/2 | 2/2 | 2/2 |",
                 "| binary-referenced | 2/2 | 2/2 | 2/2 |",
@@ -5306,7 +5439,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 74/74 | 1 | base-guideline-rule 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 76/76 | 1 | analyzer-coverage 2/2, "
+            "base-guideline-rule 2/2, "
             "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
             "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
             "planted-defects 5/5, re-review 8/8, re-review-partial-fix 8/8, shared-path-gated 2/2, "
@@ -5320,7 +5454,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(
             [
                 "| alpha | one | opus | 1 | 2026-01-01 | agrees |",
-                "| review-prs | base-guideline-rule | haiku | 1 | 2026-10-08 | unread |",
+                "| review-prs | analyzer-coverage | haiku | 1 | 2026-10-08 | unread |",
             ],
             evaluation_results.samples_table(written)[2],
         )
@@ -5518,7 +5652,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/74 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/76 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5577,7 +5711,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/74 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/76 | 1 | the run recorded no review |",
             plain(self.results.read_text(encoding="utf-8")),
         )
 
@@ -5669,7 +5803,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/74 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/76 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -5824,9 +5958,9 @@ class EvaluateTests(unittest.TestCase):
         undecodable.write_bytes(RESULTS_TEXT.encode("utf-8") + b"\xff\n")
         cases: dict[str, tuple[list[str], dict[str, Any]]] = {
             "Claude Code (claude) is not installed": ([], {"which": lambda _: None}),
-            "needs one": (["--write"], {"results": no_table}),
-            "is not a row": (["--write"], {"results": stray}),
-            "codec can't decode byte 0xff": (["--write"], {"results": undecodable}),
+            "needs one": (["--write"], {"results_path": Path(no_table.name)}),
+            "is not a row": (["--write"], {"results_path": Path(stray.name)}),
+            "codec can't decode byte 0xff": (["--write"], {"results_path": Path(undecodable.name)}),
             "may follow another repository's pull request: its branch x follows refs/pull/7/head": (
                 [],
                 {"checkout": lambda: "its branch x follows refs/pull/7/head, a pull request's ref"},
@@ -6825,10 +6959,15 @@ def test_a_near_miss_named_in_both_lists_is_refused_in_those_words(tmp_path: Pat
     assert str(raised.value) == "triggers: near_misses and unserved name a request twice"
 
 
+def results_seams(results: Path, **changes: Any) -> skill_evals.Seams:
+    """Seams whose results file is `results`, its folder standing in for the checkout's root."""
+    return skill_evals.Seams(results_root=results.parent, results_path=Path(results.name), **changes)
+
+
 def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tmp_path: Path) -> None:
     results = tmp_path / "skill-evaluations.md"
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
-    seams = skill_evals.Seams(results=results, runner=lambda *_: pytest.fail("ran something"))
+    seams = results_seams(results, runner=lambda *_: pytest.fail("ran something"))
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=seams)
@@ -6843,15 +6982,15 @@ def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tm
 
 
 def unwritable(path: Path) -> Any:
-    """A patch under which writing `path` raises PermissionError and every other write is made."""
-    real = Path.write_text
+    """A patch under which replacing `path` raises PermissionError and every other replace is made."""
+    real = atomic_file.replace_bytes
 
-    def write_text(self: Path, *args: Any, **kwargs: Any) -> int:
-        if self == path:
+    def replace_bytes(target: Path, *args: Any, **kwargs: Any) -> None:
+        if target == path:
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
-        return real(self, *args, **kwargs)
+        real(target, *args, **kwargs)
 
-    return mock.patch.object(Path, "write_text", write_text)
+    return mock.patch.object(atomic_file, "replace_bytes", replace_bytes)
 
 
 def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_path: Path) -> None:
@@ -6860,7 +6999,7 @@ def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_
     results.write_text(held, encoding="utf-8")
     output = io.StringIO()
     with contextlib.redirect_stdout(output), unwritable(results):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     lines = output.getvalue().splitlines()
     assert len(lines) == 1
@@ -6874,7 +7013,7 @@ def test_sample_read_of_a_results_file_that_is_not_utf8_fails_by_name_and_writes
     results.write_bytes(held)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     assert output.getvalue().startswith("FAILED \"'utf-8' codec can't decode byte 0xff in position "), output.getvalue()
     assert results.read_bytes() == held
@@ -6895,7 +7034,7 @@ def test_sample_read_of_a_samples_table_it_cannot_read_fails_by_name_and_writes_
     results.write_bytes(held.encode("utf-8"))
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     lines = output.getvalue().splitlines()
     assert len(lines) == 1
@@ -6919,7 +7058,7 @@ def test_sample_read_of_a_samples_table_it_cannot_read_fails_by_name_and_writes_
 def test_sample_read_takes_the_skill_alone(extra: list[str], tmp_path: Path) -> None:
     error = io.StringIO()
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
-        skill_evals.main(["alpha", "--sample-read", "agrees", *extra], seams=skill_evals.Seams(results=tmp_path / "x"))
+        skill_evals.main(["alpha", "--sample-read", "agrees", *extra], seams=results_seams(tmp_path / "x"))
     assert raised.value.code == 2
     assert error.getvalue().endswith("error: --sample-read takes the skill alone and runs nothing\n")
 
@@ -6950,7 +7089,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     error = io.StringIO()
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
-        skill_evals.main(["alpha", "--sample-read", "maybe"], seams=skill_evals.Seams(results=results))
+        skill_evals.main(["alpha", "--sample-read", "maybe"], seams=results_seams(results))
     assert raised.value.code == 2
     # argparse quotes the choices from Python 3.12 on and not before, so the message is read without the quotes.
     assert (
@@ -6958,7 +7097,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
         in error.getvalue().replace("'agrees'", "agrees").replace("'disagrees'", "disagrees")
     )
     with contextlib.redirect_stdout(io.StringIO()):
-        assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=skill_evals.Seams(results=results)) == 0
+        assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=results_seams(results)) == 0
     assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [
         "| alpha | one | opus | 1 | 2026-01-01 | disagrees |"
     ]
@@ -6995,8 +7134,10 @@ def test_sample_read_reads_and_writes_the_results_file_as_utf_8_with_lf_endings(
     results = tmp_path / "skill-evaluations.md"
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     with file_calls(results) as calls, contextlib.redirect_stdout(io.StringIO()):
-        assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results)) == 0
-    assert calls == [("read_text", {"encoding": "utf-8"}), ("write_text", {"encoding": "utf-8", "newline": "\n"})]
+        assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results)) == 0
+    # Read once, and written through atomic_file's replace, which writes bytes and so no other line ending.
+    assert calls == [("read_text", {"encoding": "utf-8"})]
+    assert b"\r" not in results.read_bytes()
 
 
 def test_no_committed_sample_is_left_unread() -> None:

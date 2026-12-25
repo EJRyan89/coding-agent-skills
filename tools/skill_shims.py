@@ -38,10 +38,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import frontmatter
 from console import run_main
-from file_presence import is_directory, is_occupied, is_present, listed
-from text_lines import text_lines
+from file_presence import is_directory, is_present, listed
 from type_check_roots import REPOSITORY_SKILLS
 
 from deployer.render import CODEX_METADATA, CODEX_USER_ONLY
@@ -89,9 +89,11 @@ def shim_path(name: str) -> Path:
 
 def shim_text(name: str, skill_text: str) -> str | None:
     """The shim's SKILL.md for the repository skill whose SKILL.md is skill_text, or None when it has no closed
-    frontmatter."""
+    frontmatter. Raises FrontmatterError for a frontmatter line a lone carriage return ends, which Codex reading the
+    shim would find no frontmatter in."""
+    lines = frontmatter.document_lines(skill_text)
     try:
-        found = frontmatter.split(text_lines(skill_text))
+        found = frontmatter.split(lines)
     except frontmatter.FrontmatterError:
         return None
     if not found or not found[0]:
@@ -235,7 +237,8 @@ def problems(root: Path) -> list[str]:
 
 
 def write(root: Path, names: list[str] | None = None) -> list[Path]:
-    """Write each missing or stale shim file, of the named skills or of every skill, and return the paths written."""
+    """Write each missing or stale shim file, of the named skills or of every skill, and return the paths written.
+    Each is written through atomic_file.replace_tracked, which refuses a link at a folder on the way to it."""
     written = []
     for name, files in sorted(_expected(root).items()):
         if not isinstance(files, dict) or (names is not None and name not in names):
@@ -244,12 +247,9 @@ def write(root: Path, names: list[str] | None = None) -> list[Path]:
             path = root / SHIMS / name / relative
             if is_present(path) and _current(path, text):
                 continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if is_occupied(path) and not is_present(path):
-                # A link to nothing reads as a missing shim, and writing through it would create the file it leads
-                # to, wherever that is, so the link itself is removed and the shim written in its place.
-                path.unlink()
-            path.write_text(text, encoding="utf-8", newline="\n")
+            # A link at the shim's path, to a file or to nothing, is replaced, never written through, and one at a
+            # folder on the way raises OSError before the shim is written.
+            atomic_file.replace_tracked(root, SHIMS / name / relative, text)
             written.append(SHIMS / name / relative)
     return written
 

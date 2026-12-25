@@ -161,6 +161,19 @@ def owed_issue(fixture: Fixture) -> None:
     write(formatted(fixture, KNOWN_FAILURES), json.dumps([entry]))
 
 
+BASE_EVENT = "{work}/event.json"
+
+
+def base_event(fixture: Fixture) -> None:
+    """The payload GitHub writes for a pull request's event, which the base check reads before it asks GitHub."""
+    payload = {
+        "action": "edited",
+        "pull_request": {"number": 7, "head": {"sha": "0123456789abcdef0123456789abcdef01234567"}},
+        "repository": {"full_name": "example/project"},
+    }
+    write(formatted(fixture, BASE_EVENT), json.dumps(payload))
+
+
 def shepherd_hub(fixture: Fixture) -> None:
     fixture.repository()
     fixture.git("remote", "add", "origin", GITHUB_ORIGIN)
@@ -383,6 +396,15 @@ DRIVERS: list[Driver] = [
         git=True,
         not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
+    ),
+    Driver(
+        "tests/pull_request_base.py",
+        "",
+        (),
+        base_event,
+        (BASE_EVENT,),
+        gh=True,
+        environment={"GITHUB_EVENT_PATH": BASE_EVENT},
     ),
     Driver(
         "tests/run_validation.py",

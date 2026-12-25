@@ -52,6 +52,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import file_presence
 import json_writer
 import runtime_support
@@ -74,6 +75,13 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 OWN_SCRIPTS = '{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/'
 
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "unlink": "undoes a failed scaffold: the two files replace_tracked wrote, through folders it refused links at",
+    "rmdir": "undoes a failed scaffold: the skill folder replace_tracked made, once it is empty",
+    "shutil.rmtree": "undoes a failed repository scaffold: the two folders that did not exist before it began",
+}
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
 PRESENCE_ALLOWED = {
@@ -280,13 +288,15 @@ def scaffold(
     reference = _current_reference(root, existing)
 
     try:
-        skill_md.parent.mkdir(parents=True)
-        skill_md.write_text(
-            skill_markdown(name, description, argument_hint, user_only, allowed),
-            encoding="utf-8",
-            newline="\n",
+        # Each file in the place of a link, never through one at a folder on the way, which raises OSError first.
+        atomic_file.replace_tracked(
+            root, Path("skills", name, "SKILL.md"), skill_markdown(name, description, argument_hint, user_only, allowed)
         )
-        meta.write_text(metadata(tools, opt_in, user_only, allowed, dependencies), encoding="utf-8", newline="\n")
+        atomic_file.replace_tracked(
+            root,
+            Path("deploy-meta", f"{name}.json"),
+            metadata(tools, opt_in, user_only, allowed, dependencies),
+        )
         skill_reference.write(root)
         found = skill_reference.problems(root)
     except BaseException:
@@ -300,9 +310,10 @@ def scaffold(
     return [*found, *grant_remaining(root, skill_md.relative_to(root)), *unrun]
 
 
-def _current_reference(root: Path, source: deploy_source.Source) -> str:
-    """The skill reference's text, once it is known to hold every generated block and the reference check can read
-    everything it reads, so a scaffold never stops after writing for want of them."""
+def _current_reference(root: Path, source: deploy_source.Source) -> bytes:
+    """The skill reference's bytes, read once, so a failed scaffold puts it back as it was, its line endings
+    included, once its text is known to hold every generated block and the reference check can read everything it
+    reads, so a scaffold never stops after writing for want of them."""
     reference = root / skill_reference.REFERENCE
     # A path whose stat fails raises, and one of the wrong kind is named so, never reported as one that is not there.
     try:
@@ -311,24 +322,24 @@ def _current_reference(root: Path, source: deploy_source.Source) -> str:
         raise ScaffoldError(f"{skill_reference.REFERENCE.as_posix()} is not a file") from None
     if not present:
         raise ScaffoldError(f"{skill_reference.REFERENCE.as_posix()} does not exist")
+    stored = reference.read_bytes()
     try:
-        document = reference.read_text(encoding="utf-8")
-        skill_reference.regenerate(document, skill_reference.entries(source))
+        skill_reference.regenerate(stored.decode("utf-8").replace("\r\n", "\n"), skill_reference.entries(source))
         skill_reference.problems(root)
     except UnicodeError as exc:
         raise ScaffoldError(f"{skill_reference.REFERENCE.as_posix()} or a file it reads is not UTF-8: {exc}") from exc
-    return document
+    return stored
 
 
-def _remove_scaffold(root: Path, skill_md: Path, meta: Path, reference: str) -> None:
+def _remove_scaffold(root: Path, skill_md: Path, meta: Path, reference: bytes) -> None:
     """Undo a scaffold that failed after it started writing: its two files, its folder, and the reference's update."""
     for path in (skill_md, meta):
         path.unlink(missing_ok=True)
     if skill_md.parent.is_dir() and not any(skill_md.parent.iterdir()):
         skill_md.parent.rmdir()
     path = root / skill_reference.REFERENCE
-    if path.read_text(encoding="utf-8") != reference:
-        path.write_text(reference, encoding="utf-8", newline="\n")
+    if path.read_bytes() != reference:
+        atomic_file.replace_tracked(root, skill_reference.REFERENCE, reference)
 
 
 # What validation still needs of a fresh skill's grants, by the inventory line that says so.
@@ -376,9 +387,9 @@ def scaffold_repository(
         raise ScaffoldError(f"{shim.parent.as_posix()} already exists")
 
     try:
-        (root / skill_md.parent).mkdir(parents=True)
-        (root / skill_md).write_text(
-            skill_markdown(name, description, argument_hint, user_only, allowed), encoding="utf-8", newline="\n"
+        # In the place of a link, and never through a link at a folder on the way, as every write here.
+        atomic_file.replace_tracked(
+            root, skill_md, skill_markdown(name, description, argument_hint, user_only, allowed)
         )
         return [skill_md, *skill_shims.write(root, [name])]
     except BaseException:

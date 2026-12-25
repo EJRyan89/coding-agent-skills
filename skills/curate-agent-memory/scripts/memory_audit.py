@@ -196,7 +196,7 @@ from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import LINK_LIMIT, followed_inside
 from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
-from link_probe import is_link_or_junction
+from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
 from path_containment import refused_in, resolved_path, within, without_extended_prefix
 from path_keys import name_key, opens_as, path_key
@@ -926,10 +926,9 @@ def walked_into(
         if links > LINK_LIMIT:
             raise TreeRefused(path, f"{UNPLACED}: more than {LINK_LIMIT} links lie on the way to it")
         try:
-            written = candidate.readlink()
-        except ValueError as error:
-            # Windows's os.readlink reads only a symbolic link or a mount point; another reparse point, such as an app
-            # execution alias or a WSL link, raises ValueError, and where it leads cannot be told.
+            written = Path(link_text(candidate))
+        except UnreadableLink as error:
+            # Where a reparse point Windows cannot read leads cannot be told; any other OSError is raised as before.
             raise TreeRefused(
                 path, f"{UNPLACED}: {candidate} is a link whose target cannot be read: {error}"
             ) from error
@@ -1569,11 +1568,14 @@ class UnreadableSettings(Exception):
 
 @dataclass(frozen=True)
 class ManagedPolicy:
-    """What Claude Code's managed sources decide: the source and value of autoMemoryDirectory, when one sets it, and
-    whether one it reads turns permissions.blockReadsOutsideWorkingDirectories on."""
+    """What Claude Code's managed sources decide: the source and value of autoMemoryDirectory, when one sets it,
+    whether one it reads turns permissions.blockReadsOutsideWorkingDirectories on, and, where none does and one holds a
+    `permissions` that is not an object, why whether reads are blocked cannot be known. That reason decides only a
+    directory a repository's settings choose, the one the block applies to, so it is kept here rather than raised."""
 
     directory: tuple[str, object] | None
     blocks: bool
+    unknown: str | None = None
 
 
 def delivers_policy(settings: dict[str, Any]) -> bool:
@@ -1644,8 +1646,9 @@ def managed_policy(files: Path | None) -> ManagedPolicy:
     the first admin source that sets it and the block from any, the HKCU registry taking no part
     (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed sources" and "Compose every
     managed source"). Server-managed settings and a macOS configuration profile it cannot read, as SETTINGS_NOTE says.
-    The block is read from the sources Claude Code reads its permissions from, which no page names a cross-source key.
-    Raises UnreadableSettings, or OSError, for a source that cannot be read."""
+    The block is read from the sources Claude Code reads its permissions from, which no page names a cross-source key;
+    a `permissions` that is not an object is kept as the policy's `unknown`, for `blocking_scope` to raise. Raises
+    UnreadableSettings, or OSError, for a source that cannot be read."""
     admin = [*([registry_settings("HKLM")] if MANAGED_FROM_REGISTRY else []), files_policy(files)]
     counted = [(origin, settings) for origin, settings in admin if delivers_policy(settings)]
     steering = next((s for _, s in admin if "managedSourcesBehavior" in s or delivers_policy(s)), {})
@@ -1657,7 +1660,14 @@ def managed_policy(files: Path | None) -> ManagedPolicy:
     directory = next(
         ((origin, s["autoMemoryDirectory"]) for origin, s in counted if s.get("autoMemoryDirectory") is not None), None
     )
-    return ManagedPolicy(directory, any(blocks_reads(origin, s) for origin, s in counted))
+    unknown: str | None = None
+    blocks = False
+    for origin, settings in counted:
+        try:
+            blocks = blocks_reads(origin, settings) or blocks
+        except UnreadableSettings as exc:
+            unknown = unknown or str(exc)
+    return ManagedPolicy(directory, blocks, None if blocks else unknown)
 
 
 def blocks_reads(where: str, settings: dict[str, Any]) -> bool:
@@ -1780,6 +1790,8 @@ def blocking_scope(scopes: tuple[tuple[str, Path], ...], managed: ManagedPolicy 
     """
     if managed is not None and managed.blocks:
         return "managed"
+    if managed is not None and managed.unknown is not None:
+        raise UnreadableSettings(managed.unknown)
     for scope, path in scopes:
         if blocks_reads(str(path), read_settings(path, scope_reader(scope, path))):
             return scope

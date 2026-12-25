@@ -88,6 +88,8 @@ from frontmatter import (
     USER_ONLY_KEY,
     Frontmatter,
     FrontmatterError,
+    LoneCarriageReturnError,
+    document_lines,
     is_delimiter,
     user_only_value,
 )
@@ -362,6 +364,16 @@ def found_folder(root: Path, path: Path) -> bool:
         return folder_at(root, path)
     except OSError:
         return False
+
+
+def read_written_or_none(root: Path, path: Path) -> str | None:
+    """The file's text with each line break as written, decoded as read_text decodes it, or None when it cannot be read
+    or decoded: the text a frontmatter is read from, where read_text's normalized line endings would make a lone
+    carriage return, which ejryan89-skill-core's reader refuses, a line feed first."""
+    try:
+        return read_bytes(root, path).decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
 
 
 def read_text_or_none(root: Path, path: Path) -> str | None:
@@ -706,12 +718,26 @@ def is_redirecting_agents_md(content: str) -> bool:
 # Check 1: Inventory
 # ---------------------------------------------------------------------------
 
-# Fixed and recursively discovered configuration files.
+# The project configuration Copilot CLI's pages say it loads beside its instructions, agents, skills, and .github MCP
+# servers: its repository settings (the configuration directory reference), its language servers (the LSP servers
+# page), its extensions (its changelog), its repository hook files (the hooks reference), and the skills and MCP
+# servers of a project .copilot folder (its changelog).
+COPILOT_SETTINGS = ".github/copilot/settings.json"
+COPILOT_LSP = ".github/lsp.json"
+COPILOT_EXTENSIONS = ".github/extensions"
+COPILOT_HOOKS = ".github/hooks"
+COPILOT_PROJECT_SKILLS = ".copilot/skills"
+COPILOT_MCP_CONFIG = ".copilot/mcp-config.json"
+COPILOT_SETUP_STEPS = ".github/workflows/copilot-setup-steps.yml"
+
+# Fixed and recursively discovered configuration files. A personal file, CLAUDE.local.md or a settings.local.json, is
+# inventoried as any other: committed, it loads for everyone who clones the repository, and absent, it says nothing.
 INVENTORY_FILES: list[str] = [
     "CLAUDE.md",
     ".claude/CLAUDE.md",
     "CLAUDE.local.md",
     ".claude/settings.json",
+    ".claude/settings.local.json",
     "GEMINI.md",
     "REVIEW.md",
     ".codex/config.toml",
@@ -719,8 +745,12 @@ INVENTORY_FILES: list[str] = [
     ".mcp.json",
     ".github/mcp.json",
     ".vscode/mcp.json",
+    COPILOT_MCP_CONFIG,
+    COPILOT_LSP,
     ".github/copilot-instructions.md",
-    ".github/workflows/copilot-setup-steps.yml",
+    COPILOT_SETTINGS,
+    ".github/copilot/settings.local.json",
+    COPILOT_SETUP_STEPS,
     ".github/ai-config-manifest.json",
 ]
 RECURSIVE_INVENTORY_NAMES: list[str] = ["AGENTS.md", "AGENTS.override.md"]
@@ -733,7 +763,7 @@ GENERATOR_TARGETS = frozenset({"TARGET_RUNTIMES", "TARGET_SURFACES", "TARGET_FEA
 MAINTAINING_SECTION = re.compile(r"Maintaining[ \t]+AI[ \t]+Agent[ \t]+Config", re.IGNORECASE | re.ASCII)
 # The folders whose presence alone a check reads, as the scope a repository's files show reads .codex and .github; the
 # inventory reports one it cannot examine, or a file in its place.
-INVENTORY_FOLDERS: list[str] = [".codex", ".github"]
+INVENTORY_FOLDERS: list[str] = [".codex", ".copilot", ".github"]
 
 
 # The fixed files a check reads with no finding of its own when it cannot read or decode one, or with only a WARNING:
@@ -771,6 +801,7 @@ def check_inventory(root: Path) -> list[Finding]:
             *_inventory_agent_directories(root),
             *_inventory_claude_rules(root),
             *_inventory_codex_folders(root),
+            *_inventory_copilot_folders(root),
             *_inventory_path_instructions(root),
             *_inventory_generator_scripts(root),
             *_inventory_parity_workflows(root),
@@ -922,7 +953,7 @@ def _inventory_skill_directories(root: Path) -> list[Finding]:
     """The skills in each skill folder, and an ERROR for a folder, or a skill's SKILL.md, that cannot be examined or
     listed, or holds the wrong kind."""
     findings: list[Finding] = []
-    for skill_dir in (".claude/skills", ".agents/skills", ".github/skills"):
+    for skill_dir in (".claude/skills", ".agents/skills", ".github/skills", COPILOT_PROJECT_SKILLS):
         d = root / skill_dir
         try:
             if not folder_at(root, d):
@@ -973,6 +1004,31 @@ def _inventory_claude_rules(root: Path) -> list[Finding]:
     return [*found, *unread_findings(root, walk), *skipped_folder_findings(root, walk)]
 
 
+def _inventory_copilot_folders(root: Path) -> list[Finding]:
+    """Copilot CLI's repository hook files, the `.json` files directly in .github/hooks its hooks reference names, and
+    its project extensions, each entry directly in .github/extensions, which its changelog names; and an ERROR for
+    either folder that cannot be examined or listed, or has a file in its place, and for each entry in it that cannot
+    be examined."""
+    findings: list[Finding] = []
+    for folder, kind in ((COPILOT_HOOKS, "Copilot hook files"), (COPILOT_EXTENSIONS, "Copilot extensions")):
+        try:
+            if folder == COPILOT_HOOKS:
+                listing = _folder_files(root, folder, "*.json")
+            elif folder_at(root, root / folder):
+                listing = list_directory(root, root / folder)
+            else:
+                continue
+        except OSError as error:
+            findings.append(_unreadable_finding(root, root / folder, error))
+            continue
+        names = [path.name for path in listing.paths]
+        if names:
+            findings.append(_inventory_finding(folder, f"{kind} found: {', '.join(names)}"))
+        findings.extend(outside_link_findings(root, listing))
+        findings.extend(unread_findings(root, listing))
+    return findings
+
+
 def _inventory_codex_folders(root: Path) -> list[Finding]:
     """Codex's custom agents and rules, the files directly in .codex/agents and .codex/rules its pages describe, and
     an ERROR for either folder that cannot be examined or listed, or has a file in its place, and for each entry in it
@@ -980,7 +1036,7 @@ def _inventory_codex_folders(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for folder, pattern, kind in ((".codex/agents", "*.toml", "Custom agents"), (".codex/rules", "*.rules", "Rules")):
         try:
-            listing = _codex_files(root, folder, pattern)
+            listing = _folder_files(root, folder, pattern)
         except OSError as error:
             findings.append(_unreadable_finding(root, root / folder, error))
             continue
@@ -1082,11 +1138,14 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
     """
     rel = path.as_posix()
     try:
-        lines = text_lines(read_text(root, path))
+        # As written, without read_text's normalized line endings, so a lone carriage return reaches document_lines.
+        text = read_bytes(root, path).decode("utf-8-sig")
     except (OSError, UnicodeError) as error:
         return {}, [Finding("ERROR", "copilot-config", rel, message=f"Could not read: {error}")]
-    # A delimiter is judged as ejryan89-skill-core's reader and YAML judge one: `---` and spaces or tabs alone.
+    # A delimiter is judged as ejryan89-skill-core's reader and YAML judge one: `---` and spaces or tabs alone; and a
+    # frontmatter line a lone carriage return ends, which Codex reads as no break, is refused as that reader refuses it.
     try:
+        lines = document_lines(text)
         if not lines or not is_delimiter(lines[0], 1):
             return {}, [Finding("ERROR", "copilot-config", rel, message="Missing YAML frontmatter")]
         end = next((index for index in range(1, len(lines)) if is_delimiter(lines[index], index + 1)), None)
@@ -1452,7 +1511,7 @@ def check_copilot_configuration(root: Path, manifest: dict[str, Any], *, scheme:
         for artifact in manifest.get("artifacts", [])
         if isinstance(artifact, dict) and isinstance(artifact.get("path"), str)
     }
-    for skill_dir in (".github/skills", ".claude/skills", ".agents/skills"):
+    for skill_dir in (".github/skills", ".claude/skills", ".agents/skills", COPILOT_PROJECT_SKILLS):
         directory = root / skill_dir
         try:
             if not folder_at(root, directory):
@@ -1473,7 +1532,7 @@ def check_copilot_configuration(root: Path, manifest: dict[str, Any], *, scheme:
             findings.extend(_validate_skill(path, root))
             if skill_dir == ".github/skills":
                 findings.extend(_provenance(root, path, "skill", manifest_paths) if scheme else [])
-            else:
+            elif skill_dir != COPILOT_PROJECT_SKILLS:  # Copilot's own folder, which no other runtime reads
                 findings.extend(_agent_skill_rules(path, root, skill_dir))
     for agent_dir in (".github/agents", ".claude/agents"):
         directory = root / agent_dir
@@ -1544,7 +1603,7 @@ def _agent_skill_rules(path: Path, root: Path, skill_dir: str) -> list[Finding]:
 
 def _claude_skill_rules(root: Path, path: Path, rel: str, values: dict[str, FrontmatterValue]) -> list[Finding]:
     """A skill that reads $ARGUMENTS without the argument-hint Claude Code shows during autocomplete."""
-    text = read_text_or_none(root, path)  # _validate_skill reports a skill it cannot read
+    text = read_written_or_none(root, path)  # _validate_skill reports a skill it cannot read
     reads_arguments = text is not None and any("$ARGUMENTS" in line for line in _skill_body(text))
     if not reads_arguments or _text(values, "argument-hint").strip():
         return []
@@ -1562,8 +1621,8 @@ def _claude_skill_rules(root: Path, path: Path, rel: str, values: dict[str, Fron
 def _skill_body(text: str) -> list[str]:
     """The lines after a skill's frontmatter, as ejryan89-skill-core's reader finds where it closes: all of them when
     there is no frontmatter, and none when the frontmatter never closes, which _validate_skill reports."""
-    lines = text_lines(text)
     try:
+        lines = document_lines(text)
         parts = split_frontmatter(lines)
     except FrontmatterError:
         return []
@@ -1856,24 +1915,44 @@ def derive_generator_scope(root: Path) -> tuple[dict[str, list[str]] | None, str
     return None, "manifest-declared-only"
 
 
-# The files and folders under .github that show a repository configures Copilot, for a repository outside the
-# generator scheme, where a .github folder alone, which most repositories hold for their workflows, shows nothing: its
-# instructions, its path-specific instructions, its custom agents and skills, its MCP configuration, and the cloud
-# agent's setup steps.
-COPILOT_SETUP_STEPS = ".github/workflows/copilot-setup-steps.yml"
-COPILOT_FILES = (".github/copilot-instructions.md", ".github/mcp.json", COPILOT_SETUP_STEPS)
-COPILOT_FOLDERS = (".github/agents", ".github/skills")
+# The files and folders that show a repository configures Copilot, for a repository outside the generator scheme,
+# where a .github folder alone, which most repositories hold for their workflows, shows nothing: its instructions, its
+# path-specific instructions, its custom agents and skills, its MCP configuration, the cloud agent's setup steps, and
+# the project configuration Copilot CLI's pages say it loads besides: its repository settings, its language servers,
+# its extensions, its hook files, and the skills and MCP servers of a project .copilot folder. A personal
+# settings.local.json shows no surface on its own, as CLAUDE.local.md shows no Claude Code.
+COPILOT_FILES = (
+    ".github/copilot-instructions.md",
+    ".github/mcp.json",
+    COPILOT_SETUP_STEPS,
+    COPILOT_SETTINGS,
+    COPILOT_LSP,
+    COPILOT_MCP_CONFIG,
+)
+# .github/prompts is not among them: GitHub's prompt-file tutorial says prompt files are only available in VS Code,
+# Visual Studio, and JetBrains IDEs, so none shows Copilot CLI
+# (https://docs.github.com/en/copilot/tutorials/customization-library/prompt-files/your-first-prompt-file).
+COPILOT_FOLDERS = (".github/agents", ".github/skills", COPILOT_EXTENSIONS, COPILOT_PROJECT_SKILLS)
 
 
 def configures_copilot(root: Path) -> bool:
     """Whether the repository configures Copilot by a file of its own: one of COPILOT_FILES, path-specific instructions,
-    or one of COPILOT_FOLDERS. The inventory reports each of these that cannot be examined."""
+    one of COPILOT_FOLDERS, or a hook file in COPILOT_HOOKS, which a git hook kept there is not. The inventory reports
+    each of these that cannot be examined."""
     instructions = root / ".github/instructions"
     return (
         any(found_file(root, root / name) for name in COPILOT_FILES)
         or any(found_folder(root, root / name) for name in COPILOT_FOLDERS)
         or (found_folder(root, instructions) and bool(walk_files(root, instructions, _is_path_instructions).paths))
+        or _has_copilot_hook_file(root)
     )
+
+
+def _has_copilot_hook_file(root: Path) -> bool:
+    try:
+        return bool(_folder_files(root, COPILOT_HOOKS, "*.json").paths)
+    except OSError:
+        return False  # the inventory reports a hooks folder it cannot list as an ERROR
 
 
 def derive_file_scope(root: Path, *, scheme: bool = True) -> dict[str, list[str]]:
@@ -2415,8 +2494,9 @@ def _expected_skill_shim(
     try:
         if not file_at(root, canonical):
             return None
-        lines = text_lines(read_text(root, canonical))
-    except (OSError, UnicodeError):
+        # As written, so a frontmatter line a lone CR ends, which Codex reads as no frontmatter, builds no shim.
+        lines = document_lines(read_bytes(root, canonical).decode("utf-8-sig"))
+    except (OSError, UnicodeError, FrontmatterError):
         return None  # the .claude/skills checks report a canonical skill they cannot read
     if not lines or lines[0] != "---":
         return None
@@ -4838,6 +4918,26 @@ def _claude_rules(root: Path) -> list[Finding]:
 
 
 def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
+    """Whether a rule loads at launch or by the globs its paths frontmatter lists. A frontmatter line a lone carriage
+    return ends is reported unchecked: the memory page states no line-ending rule and loads a rule whose frontmatter
+    it cannot parse as one with no paths, so whether Claude Code reads those paths is unknown, and Codex, whose
+    reading the frontmatter reader's refusal names, does not read .claude/rules."""
+    written = read_written_or_none(root, path)
+    try:
+        document_lines(written or "")
+    except LoneCarriageReturnError as error:
+        return [
+            Finding(
+                "ERROR",
+                "claude-memory",
+                rel,
+                message=f"Frontmatter line {error.line} ends with a carriage return alone, and the memory page does "
+                "not say how Claude Code reads one, so whether the rule loads at launch or by its paths was not "
+                "checked; end the line with LF or CRLF",
+            )
+        ]
+    except FrontmatterError:
+        pass  # _frontmatter reports it
     if not text.startswith("---"):
         values: dict[str, FrontmatterValue] = {}
         problems: list[Finding] = []
@@ -4893,7 +4993,10 @@ CODEX_HOOKS = HookRules(
     ),
     types={"command": ("command",), "mcp_tool": ("server", "tool"), "prompt": (), "agent": ()},
     skipped_types=frozenset({"prompt", "agent"}),
-    event_types={},
+    # "SessionEnd doesn't support MCP tool hooks", under MCP tool hooks; prompt and agent, skipped everywhere, are named
+    # before an event's types are read.
+    event_types={"SessionEnd": frozenset({"command"})},
+    # The page does not say whether Codex skips an mcp_tool hook on SessionEnd or refuses the configuration.
     unsupported_outcomes={},
     short_timeout_events=frozenset({"SessionEnd", "Interrupt"}),
     # "SessionEnd and Interrupt use 1 second by default and support up to 3 seconds."
@@ -5031,8 +5134,9 @@ def _codex_hooks(root: Path) -> list[Finding]:
     return findings
 
 
-def _codex_files(root: Path, folder: str, pattern: str) -> Listing:
-    """The files directly in one of Codex's folders that match `pattern`, or none when there is no such folder.
+def _folder_files(root: Path, folder: str, pattern: str) -> Listing:
+    """The files directly in a runtime's folder, one of Codex's or Copilot's hooks folder, that match `pattern`, or
+    none when there is no such folder.
     Raises OSError for one that cannot be examined or listed, or a file in its place, which the inventory reports."""
     directory = root / folder
     if not folder_at(root, directory):
@@ -5044,7 +5148,7 @@ def _codex_agents(root: Path) -> list[Finding]:
     """Each custom agent TOML file: one that does not parse, a required field it lacks, and a session setting it
     sets that Codex ignores there."""
     try:
-        listing = _codex_files(root, CODEX_AGENTS, "*.toml")
+        listing = _folder_files(root, CODEX_AGENTS, "*.toml")
     except OSError:
         return []  # the inventory reports a Codex folder it cannot read as an ERROR
     findings = outside_link_findings(root, listing)
@@ -5078,7 +5182,7 @@ def _codex_rules(root: Path) -> list[Finding]:
     """Each rules file, read as the Starlark it is with Python's parser, which never runs it: one that does not parse,
     and each prefix_rule, whose decision defaults to allow, that lets a command run outside the sandbox."""
     try:
-        listing = _codex_files(root, CODEX_RULES, "*.rules")
+        listing = _folder_files(root, CODEX_RULES, "*.rules")
     except OSError:
         return []  # the inventory reports a Codex folder it cannot read as an ERROR
     findings = outside_link_findings(root, listing)

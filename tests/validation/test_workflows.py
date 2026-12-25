@@ -177,6 +177,11 @@ class WorkflowsFixtures(unittest.TestCase):
                     "github.event.draft",
                     "github.event.label.name",
                     "github.event_name.pull_request.draft",
+                    # The action GitHub names is allowed whole, and nothing below or beside it.
+                    "github.event.action.x",
+                    "github.event.actions",
+                    "github.event.pull_request.action",
+                    "github.head_ref",
                 )
             ),
             (clean + "          data: ${{ toJSON(github) }}\n", "github context"),
@@ -288,6 +293,8 @@ class WorkflowsFixtures(unittest.TestCase):
         "!github.event.pull_request.draft",
         "!cancelled() && !GitHub.Event.Pull_Request.Draft",
         "github.event.pull_request.draft == false",
+        "github.event.action == 'closed'",
+        "!cancelled() && GitHub.Event.Action != 'closed'",
     ],
 )
 def test_the_allowed_github_fields_and_other_contexts_pass(expression: str) -> None:
@@ -315,6 +322,9 @@ BARE_CONDITION = (
         ("true", "toJSON(github)"),
         ("true", "secrets.TOKEN != ''"),
         ("true", "github.event_name == `schedule`"),
+        # A pull request's head branch is its author's text, refused even where GitHub evaluates it itself.
+        ("${{ !startsWith(github.head_ref, 'chore/merge-train-') }}", "true"),
+        ("startsWith(github.event.pull_request.head.ref, 'chore/merge-train-') == false", "true"),
     ],
 )
 def test_a_bare_condition_is_read_as_the_expression_github_evaluates(job: str, step: str) -> None:
@@ -329,6 +339,7 @@ def test_a_bare_condition_is_read_as_the_expression_github_evaluates(job: str, s
     [
         ("github.event_name == 'schedule'", "github.ref != 'refs/heads/main' && matrix.shard == '1/2'"),
         ("${{ !cancelled() }}", "steps.cache.outputs.cache-hit != 'true'"),
+        ("${{ github.event.action == 'closed' }}", "github.event.action != 'closed'"),
     ],
 )
 def test_a_bare_condition_reading_only_the_allowed_fields_passes(job: str, step: str) -> None:
@@ -2288,8 +2299,25 @@ class ValidateTextFixtures(unittest.TestCase):
 TEXT_WORKFLOW_FIXTURE = (
     "name: Pull request title and body\n\non:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n\n"
     "permissions:\n  contents: read\n\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-    "  cancel-in-progress: true\n\njobs:\n  title-and-body:\n    name: Pull request title and body\n"
+    "  cancel-in-progress: true\n\njobs:\n  base:\n    name: Pull request base\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      issues: read\n"
+    "      actions: read\n    steps:\n"
+    "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
+    "          persist-credentials: false\n"
+    "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
+    "          python-version: '3.12'\n"
+    "      - name: Ask whether the base changed since Validation started\n        env:\n"
+    "          GH_TOKEN: ${{ github.token }}\n        run: python -B tests/pull_request_base.py\n\n"
+    "  title-and-body:\n    name: Pull request title and body\n    needs: base\n    if: ${{ !cancelled() }}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n"
+    "      - name: Require the base check to pass\n        env:\n          BASE: ${{ needs.base.result }}\n"
+    "        run: |\n"
+    '          if [ "$BASE" != success ]; then\n'
+    '            echo "::error::The base check did not pass: $BASE."\n'
+    '            echo "======================================================================"\n'
+    '            echo "FAILED Pull request base"\n'
+    "            exit 1\n"
+    "          fi\n"
     "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
     "          persist-credentials: false\n          fetch-depth: 0\n"
     "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
@@ -2298,6 +2326,8 @@ TEXT_WORKFLOW_FIXTURE = (
     '          if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then\n'
     '            echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull '
     'request."\n'
+    '            echo "======================================================================"\n'
+    '            echo "FAILED Pull request base"\n'
     "            exit 1\n"
     "          fi\n"
     '          jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"\n'
@@ -2330,20 +2360,116 @@ class TextWorkflowFixtures(unittest.TestCase):
             ),
             (TEXT_WORKFLOW_FIXTURE.replace(", edited]", "]"), "runs on pull request events"),
             (TEXT_WORKFLOW_FIXTURE.replace("cancel-in-progress: true", "cancel-in-progress: false"), "concurrency"),
-            (TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"), "the workflow's jobs are ['text']"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"),
+                "the workflow's jobs are ['base', 'text']",
+            ),
             (TEXT_WORKFLOW_FIXTURE.replace("          fetch-depth: 0\n", ""), "the title-and-body job's checkout"),
-            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the title-and-body job's python"),
+            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the base job's python"),
             (TEXT_WORKFLOW_FIXTURE.replace("ubuntu-latest", "windows-latest"), "runs-on is 'windows-latest'"),
             (
                 TEXT_WORKFLOW_FIXTURE.replace("      contents: read\n    steps", "      contents: write\n    steps"),
                 "the title-and-body job's permissions",
             ),
-            (TEXT_WORKFLOW_FIXTURE.replace("            exit 1\n", "            exit 0\n"), script),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "            exit 1\n          fi\n      - name: Check out",
+                    "            exit 0\n          fi\n      - name: Check out",
+                ),
+                script,
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "            exit 1\n          fi\n          jq", "            exit 0\n          fi\n          jq"
+                ),
+                script,
+            ),
             (TEXT_WORKFLOW_FIXTURE.replace(' --pr-body "$RUNNER_TEMP/pull-request-body.md"', ""), script),
             (TEXT_WORKFLOW_FIXTURE.replace(" -v --pr-title", " -v --shard 1/1 --pr-title"), script),
+            # Neither job goes on after an error, at a step or at its own key.
             (
-                TEXT_WORKFLOW_FIXTURE.replace("        run: |\n", "        continue-on-error: true\n        run: |\n"),
-                "goes on after an error",
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: python -B tests/pull_request_base.py\n",
+                    "        continue-on-error: true\n        run: python -B tests/pull_request_base.py\n",
+                ),
+                "the base job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: |\n", "        continue-on-error: true\n        run: |\n", 1
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "      - name: Check the title and the body\n        run: |\n",
+                    "      - name: Check the title and the body\n        continue-on-error: true\n        run: |\n",
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    continue-on-error: true\n"
+                ),
+                "the base job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            # The base change read from the pull request's state, not from the event alone.
+            (TEXT_WORKFLOW_FIXTURE.replace("  base:\n", "  pull-request-base:\n"), "the workflow's jobs are"),
+            (TEXT_WORKFLOW_FIXTURE.replace("    name: Pull request base\n", "    name: Base\n"), "the base job's name"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("run: python -B tests/pull_request_base.py", "run: echo skipped"),
+                "the base job's scripts",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", ""), "the base job's permissions"),
+            # The base check reads GitHub with the run's own read-only token, and with nothing else.
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("        env:\n          GH_TOKEN: ${{ github.token }}\n", ""),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}"),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "          GH_TOKEN: ${{ github.token }}\n",
+                    "          GH_TOKEN: ${{ github.token }}\n          GH_REPO: example/other\n",
+                ),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", "      actions: write\n"),
+                "the base job's permissions",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("    timeout-minutes: 5\n", "    timeout-minutes: 30\n"), "the base job's"),
+            # The required check runs, and fails, when the base job fails or is skipped, since a skipped required check
+            # would count as passing.
+            (TEXT_WORKFLOW_FIXTURE.replace("    needs: base\n", ""), "the title-and-body job's needs"),
+            (TEXT_WORKFLOW_FIXTURE.replace("    if: ${{ !cancelled() }}\n", ""), "the title-and-body job's if"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("    if: ${{ !cancelled() }}\n", "    if: ${{ always() }}\n"),
+                "the title-and-body job's if",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("BASE: ${{ needs.base.result }}", "BASE: success"),
+                "the title-and-body job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace('if [ "$BASE" != success ]', 'if [ "$BASE" = failure ]'),
+                script,
+            ),
+            # The gate and the refusal of a base change each name the base check where the shepherd reads a failing
+            # check's name.
+            (TEXT_WORKFLOW_FIXTURE.replace('            echo "FAILED Pull request base"\n', "", 1), script),
+            (
+                "".join(TEXT_WORKFLOW_FIXTURE.rsplit('            echo "FAILED Pull request base"\n', 1)),
+                script,
             ),
             (
                 TEXT_WORKFLOW_FIXTURE.replace(
@@ -2724,7 +2850,19 @@ def mutation_reach(leg: str, runner: str, shellcheck: str) -> str:
     )
 
 
-MUTATION_DEAL_IF = "${{ !cancelled() && needs.select.result == 'success' }}"
+MUTATION_SELECT_IF = "${{ !github.event.pull_request.draft && github.event.action != 'closed' }}"
+MUTATION_DEAL_IF = (
+    "${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.merge_train != 'true' }}"
+)
+MUTATION_JOIN_IF = (
+    "${{ !cancelled() && !github.event.pull_request.draft && github.event.action != 'closed' "
+    "&& needs.select.outputs.merge_train != 'true' }}"
+)
+MUTATION_CLOSED = (
+    "  closed:\n    name: Mutation run closed\n    if: ${{ github.event.action == 'closed' }}\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n"
+    "      - name: Cancel\n        run: echo \"This run's group cancels the pull request's earlier run.\"\n"
+)
 MUTATION_DEAL = (
     "  deal:\n    name: Mutation gate deal\n    needs: [select, reach-linux, reach-windows]\n"
     f"    if: {MUTATION_DEAL_IF}\n"
@@ -2767,11 +2905,13 @@ def mutation_leg(leg: str, runner: str, shellcheck: str) -> str:
 
 
 MUTATION = (
-    "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
-    "jobs:\n  select:\n    name: Mutation gate mutants\n    if: ${{ !github.event.pull_request.draft }}\n"
+    "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review, closed]\n"
+    "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n"
+    f"jobs:\n  select:\n    name: Mutation gate mutants\n    if: {MUTATION_SELECT_IF}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
     "    outputs:\n      linux_reach: ${{ steps.select.outputs.linux_reach }}\n"
-    "      windows_reach: ${{ steps.select.outputs.windows_reach }}\n    steps:\n"
+    "      windows_reach: ${{ steps.select.outputs.windows_reach }}\n"
+    "      merge_train: ${{ steps.select.outputs.merge_train }}\n    steps:\n"
     "      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
     "          fetch-depth: 0\n"
     f"{MUTATION_SETUP}      - name: Install\n        run: |\n{MUTATION_INSTALL_STEP}"
@@ -2785,14 +2925,14 @@ MUTATION = (
     + mutation_leg("Linux", "ubuntu-latest", MUTATION_LINUX_SHELLCHECK)
     + mutation_leg("Windows", "windows-latest", MUTATION_WINDOWS_SHELLCHECK)
     + "  mutation:\n    name: Mutation gate\n    needs: [select, deal, linux, windows]\n"
-    "    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n"
+    f"    if: {MUTATION_JOIN_IF}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout@abc\n"
     "        with:\n          persist-credentials: false\n"
     "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n"
     "      - uses: actions/download-artifact@abc\n        with:\n          pattern: mutation-*\n"
     "          path: mutation\n          merge-multiple: true\n"
     "      - name: Join\n        id: join\n        run: python -B tools/mutation_gate.py join mutation\n"
-    f"{MUTATION_SAVE}"
+    f"{MUTATION_SAVE}" + MUTATION_CLOSED
 )
 
 
@@ -2804,42 +2944,116 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
     ("drifted", "problem"),
     [
         pytest.param(
-            MUTATION.replace(", ready_for_review]", ", ready_for_review, edited]"),
+            MUTATION.replace(", ready_for_review, closed]", ", ready_for_review, closed, edited]"),
             "pull request events",
             id="on an edit",
         ),
         # The gate runs once a pull request is ready, never on each push to it.
         pytest.param(
-            MUTATION.replace("[opened, reopened, ready_for_review]", "[opened, synchronize, reopened]"),
+            MUTATION.replace("[opened, reopened, ready_for_review, closed]", "[opened, synchronize, reopened, closed]"),
             "pull request events",
             id="on every push, as it once ran",
         ),
         pytest.param(
-            MUTATION.replace(", ready_for_review]", ", ready_for_review, synchronize]"),
+            MUTATION.replace(", ready_for_review, closed]", ", ready_for_review, closed, synchronize]"),
             "pull request events",
             id="on a push too",
         ),
         pytest.param(
-            MUTATION.replace("[opened, reopened, ready_for_review]", "[opened, reopened]"),
+            MUTATION.replace("[opened, reopened, ready_for_review, closed]", "[opened, reopened, closed]"),
             "pull request events",
             id="never when a draft is marked ready",
+        ),
+        # Closing or merging a pull request starts a run whose group cancels the earlier one, and whose one job does
+        # nothing and reports no verdict.
+        pytest.param(
+            MUTATION.replace(", ready_for_review, closed]", ", ready_for_review]"),
+            "pull request events",
+            id="a closed pull request's run left holding the runners",
+        ),
+        pytest.param(
+            MUTATION.replace("  cancel-in-progress: true\n", "  cancel-in-progress: false\n"),
+            "concurrency",
+            id="a close that queues behind the run it should cancel",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  group: ${{ github.workflow }}-${{ github.ref }}\n", "  group: ${{ github.workflow }}\n"
+            ),
+            "concurrency",
+            id="one pull request's run cancelling another's",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n", ""
+            ),
+            "concurrency",
+            id="a close in no group, which cancels nothing",
+        ),
+        pytest.param(
+            MUTATION.replace(MUTATION_SELECT_IF, "${{ !github.event.pull_request.draft }}"),
+            "select job's if",
+            id="a close that makes mutants",
+        ),
+        pytest.param(
+            MUTATION.replace(" && github.event.action != 'closed' && needs", " && needs"),
+            "mutation job's if",
+            id="a close that reports a verdict",
+        ),
+        pytest.param(
+            MUTATION.replace("    if: ${{ github.event.action == 'closed' }}\n", ""),
+            "closed job's if",
+            id="a job that does nothing on every run",
+        ),
+        pytest.param(
+            MUTATION.replace("    name: Mutation run closed\n", "    name: Mutation gate\n"),
+            "closed job's name",
+            id="a close reported as the gate's verdict",
+        ),
+        pytest.param(
+            MUTATION.replace(MUTATION_CLOSED, ""),
+            "jobs are",
+            id="no job for a close",
+        ),
+        # A merge train's select job reads its branch from the event payload and selects nothing, and the deal and
+        # the join skip on its output, so the train holds one runner for its select job alone.
+        pytest.param(
+            MUTATION.replace("      merge_train: ${{ steps.select.outputs.merge_train }}\n", ""),
+            "select job's outputs",
+            id="a train the later jobs cannot tell",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                " && needs.select.outputs.merge_train != 'true' }}\n    runs-on: ubuntu-latest\n"
+                "    timeout-minutes: 15\n    outputs:\n      linux:",
+                " }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    outputs:\n      linux:",
+            ),
+            "deal job's if",
+            id="a train's deal",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                " && needs.select.outputs.merge_train != 'true' }}\n    runs-on: ubuntu-latest\n"
+                "    timeout-minutes: 15\n    steps:",
+                " }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:",
+            ),
+            "mutation job's if",
+            id="a train's join",
         ),
         # A draft's opening or reopening starts nothing: the select job and the join both skip a draft, and the legs
         # need the select job, so they skip with it.
         pytest.param(
-            MUTATION.replace("    if: ${{ !github.event.pull_request.draft }}\n", ""),
+            MUTATION.replace(f"    if: {MUTATION_SELECT_IF}\n", ""),
             "select job's if",
             id="a draft's select job",
         ),
         pytest.param(
-            MUTATION.replace("!cancelled() && !github.event.pull_request.draft", "!cancelled()"),
+            MUTATION.replace("!cancelled() && !github.event.pull_request.draft && ", "!cancelled() && "),
             "mutation job's if",
             id="a draft's join",
         ),
         pytest.param(
-            MUTATION.replace(
-                "    if: ${{ !github.event.pull_request.draft }}\n", "    if: github.event.pull_request.draft\n"
-            ),
+            MUTATION.replace(f"    if: {MUTATION_SELECT_IF}\n", "    if: github.event.pull_request.draft\n"),
             "select job's if",
             id="only a draft",
         ),
@@ -2961,7 +3175,7 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="a join that waits for no deal",
         ),
         pytest.param(
-            MUTATION.replace("    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n", ""),
+            MUTATION.replace(f"    if: {MUTATION_JOIN_IF}\n", ""),
             "mutation job's if",
             id="a join skipped by a leg",
         ),
@@ -3232,8 +3446,9 @@ def test_a_token_job_given_its_own_permissions_holds_exactly_those() -> None:
     ]
 
 
-def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_query() -> None:
-    # Pinned against literals: the steps given the token, their commands, and the watch job's permissions.
+def test_the_steps_given_the_token_are_the_open_issue_query_the_changelog_watch_and_the_base_check() -> None:
+    # Pinned against literals: the steps given the token, their commands, and the jobs' permissions where they are not
+    # the open-issue query's.
     assert {name: dict(steps) for name, steps in TOKEN_STEPS.items()} == {
         "validate.yml": {
             ("known-failures", "Ask whether each known failure's issue is open"): (
@@ -3245,8 +3460,14 @@ def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_quer
                 'python3 tools/runtime_changelogs.py --summary "$GITHUB_STEP_SUMMARY"'
             )
         },
+        "pull-request-text.yml": {
+            ("base", "Ask whether the base changed since Validation started"): "python -B tests/pull_request_base.py"
+        },
     }
-    assert TOKEN_STEP_PERMISSIONS == {"runtime-changelogs.yml": {"contents": "read"}}
+    assert TOKEN_STEP_PERMISSIONS == {
+        "runtime-changelogs.yml": {"contents": "read"},
+        "pull-request-text.yml": {"contents": "read", "issues": "read", "actions": "read"},
+    }
 
 
 @pytest.mark.parametrize(

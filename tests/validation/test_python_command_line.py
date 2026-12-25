@@ -74,3 +74,24 @@ def test_started_modules_reads_m_as_the_interpreter_does(words: list[str | None]
 )
 def test_started_packages_reads_each_module_by_its_top_package(words: list[str | None], packages: set[str]) -> None:
     assert python_command_line.started_packages(words) == packages
+
+
+@pytest.mark.parametrize(
+    ("words", "operand"),
+    [
+        pytest.param(["python", "-mpip", "install"], 2, id="joined to -m"),
+        pytest.param(["python", "-Impip", "install"], 2, id="joined behind a flag"),
+        pytest.param(["python", "-m", "pip", "install"], 3, id="the next word"),
+        pytest.param(["python", "-Im", "pip", "install"], 3, id="the next word behind a flag"),
+        pytest.param(["python", "-m", "pip.__main__", "install"], 3, id="a submodule of the package"),
+        pytest.param(["python", "-mpip.__main__"], 2, id="a joined submodule, with no operand"),
+        pytest.param(["python", "-m", "pip_tools", "x"], None, id="another package"),
+        pytest.param(["python", "-m", None, "install"], None, id="a module known only at run time"),
+        pytest.param(["python", "-W", "-mpip", "x.py"], 3, id="a word read wherever it stands, failing closed"),
+        pytest.param(["pip", "install"], None, id="the program, not -m"),
+    ],
+)
+def test_started_operands_finds_where_a_package_started_with_m_reads_its_own(
+    words: list[str | None], operand: int | None
+) -> None:
+    assert python_command_line.started_operands(words, "pip") == operand

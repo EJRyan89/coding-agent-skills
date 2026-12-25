@@ -123,6 +123,19 @@ def reserve_folder(path: Path) -> None:
     path.mkdir()
 
 
+def remove_file(path: Path) -> None:
+    """Unlink one file, never a folder: a read-only file, which Windows will not delete, is made writable and deleted,
+    and a removal refused with PermissionError is tried again after atomic_file's short waits, as `remove`'s is."""
+
+    def unlink() -> None:
+        try:
+            path.unlink()
+        except OSError as error:
+            _retry_writable(os.unlink, os.fspath(path), error)
+
+    while_refused(unlink)
+
+
 def remove_empty_folder(path: Path) -> None:
     """Remove an empty folder, and only an empty one: one with anything inside raises the platform's OSError and
     stays as it is. A removal refused with PermissionError is tried again after atomic_file's short waits."""

@@ -27,7 +27,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, cast
 from unittest import mock
 
@@ -74,6 +74,7 @@ from json_writer import JsonWriteRefused
 
 from deployer import journal, manifest
 from deployer.errors import DeployError
+from deployer.recovery_io import DISK
 from tools import (
     checkout_trust,
     context_probe,
@@ -126,9 +127,12 @@ def ended(call: Callable[[], int]) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-def forward(text: str, folder: Path) -> str:
-    """Text with the row's folder, as a path is printed with either slash, written <tmp>."""
-    return text.replace(str(folder), "<tmp>").replace(folder.as_posix(), "<tmp>").replace("\\", "/")
+def forward(text: str, folder: PurePath) -> str:
+    """Text with the row's folder, as a path is printed with either slash or as an OSError quotes it, doubling each
+    backslash, written <tmp>, and each separator after it written as one slash."""
+    for form in (str(folder).replace("\\", "\\\\"), str(folder), folder.as_posix()):
+        text = text.replace(form, "<tmp>")
+    return text.replace("\\\\", "/").replace("\\", "/")
 
 
 @contextlib.contextmanager
@@ -173,6 +177,13 @@ def _deployer_error(drive: Callable[[Path], None]) -> Callable[[Path], object]:
 
 def _journal(folder: Path) -> None:
     journal.Journal(folder / "journal.jsonl", "run").write(cast(journal.JournalEntry, {}))
+
+
+def _record_deletion(folder: Path) -> object:
+    """A deletion's record of a copy of alpha, which the deployer does not delete once its record cannot be written:
+    the refusal reaches the caller as the OSError a failed append raises, naming the journal."""
+    deleting = journal._Deleting(folder / "journal.jsonl", "run", "claude", "alpha", folder / ".alpha.deploying-del")
+    return forward(raised(OSError, lambda: journal._record_deletion(DISK, deleting, deleting.deletion, {})), folder)
 
 
 def _manifest(folder: Path) -> None:
@@ -229,7 +240,8 @@ def _plugin_release_build(folder: Path) -> object:
 def _skill_evals(folder: Path) -> object:
     results = folder / "results.md"
     results.write_text("results\n", encoding="utf-8")
-    outcome = ended(lambda: skill_evals.record_reading("alpha", "agrees", results))
+    seams = skill_evals.Seams(results_root=folder, results_path=Path(results.name))
+    outcome = ended(lambda: skill_evals.record_reading("alpha", "agrees", seams))
     return outcome, results.read_text(encoding="utf-8")
 
 
@@ -405,7 +417,7 @@ def _remove_briefs(folder: Path) -> object:
 
 def _write_json(folder: Path) -> object:
     path = folder / "record.json"
-    return raised(OSError, lambda: audit_repository.write_json(path, {})), path.exists()
+    return raised(OSError, lambda: audit_repository.write_json(folder, path.name, {})), path.exists()
 
 
 REFUSALS: tuple[Row, ...] = (
@@ -484,6 +496,12 @@ REFUSALS: tuple[Row, ...] = (
         DUMPS,
         _deployer_error(_journal),
         f"DeployError: ERROR: Cannot write the journal <tmp>/journal.jsonl: {REASON}\n{DEBUG_HINT}",
+    ),
+    Row(
+        "deployer.journal._record_deletion",
+        DUMPS,
+        _record_deletion,
+        f"OSError: [Errno 22] its record cannot be journaled: {REASON}: '<tmp>/journal.jsonl'",
     ),
     Row(
         "deployer.manifest.Manifest.save",
@@ -691,6 +709,14 @@ def test_each_place_ends_a_refused_write_as_its_contract_says(row: Row, tmp_path
         outcome = row.drive(tmp_path)
     assert step.called, f"{row.place} never reached {row.step}"
     assert outcome == row.outcome
+
+
+@pytest.mark.parametrize("folder", [PurePosixPath("/srv/base"), PureWindowsPath("D:/base")], ids=str)
+def test_a_folder_is_written_tmp_as_printed_and_as_an_os_error_quotes_it(folder: PurePath) -> None:
+    printed = f"Cannot write {folder / 'journal.jsonl'}"
+    quoted = f"OSError: {OSError(22, REASON, str(folder / 'journal.jsonl'))}"
+    assert forward(printed, folder) == "Cannot write <tmp>/journal.jsonl"
+    assert forward(quoted, folder) == f"OSError: [Errno 22] {REASON}: '<tmp>/journal.jsonl'"
 
 
 def test_a_once_step_refuses_its_first_call_and_runs_the_step_it_wraps_on_every_later_call() -> None:

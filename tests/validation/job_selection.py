@@ -16,16 +16,19 @@ from pathlib import Path, PurePosixPath
 
 import json_reader
 from dealing import deal
+from flat_text import flat_text
+from git_client import GitError, nul_fields
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
 from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
-from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files, untracked_paths
+from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files
+from working_tree_changes import changed_since
 
 from deployer import platform_support
-from tools.release_notes import git_output
+from tools.release_notes import CLIENT, ReleaseNotesError, git_output
 
 POWERSHELL_JOB = "static PowerShell checks (PSScriptAnalyzer on .ps1 files and PowerShell fences)"
 MARKDOWN_SHELL_JOB = "static Markdown shell checks (ShellCheck on Bash fences outside skills/ and tests/)"
@@ -76,7 +79,9 @@ SCANNED_CODE = (
     "deployer/*.py",
     SKILL_SCRIPTS,
     ".claude/skills/*/scripts/*.py",
-    "tests/validation/*.py",
+    # The validation programs directly under tests/ and the policies under tests/validation/: a * crosses folders, so
+    # this pattern takes every module under tests/ as well.
+    "tests/*.py",
 )
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
@@ -162,7 +167,9 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             ".claude/skills/*/SKILL.md",
             "agents/*.md",
             "deploy-meta/*.json",
-            "tests/validation/*.py",
+            # What Validation runs, which the suite reads for a model it must never start: the programs directly under
+            # tests/ and the policies under tests/validation/, which a * crossing folders both takes.
+            "tests/*.py",
             *REVIEW_PIPELINE_MODULES,
         ),
         (CROSS_SKILL_SUITE,),
@@ -178,7 +185,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (SOURCE_TREE_AUDIT_SUITE, CORPUS_SUITE),
     ),
     (
-        ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/validation/*.py"),
+        ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/*.py"),
         (SANCTION_TABLE_SUITE,),
     ),
     (("tests/*.py",), (VALIDATION_MODULE_SUITE,)),
@@ -460,16 +467,18 @@ def changed_paths(root: Path, base: str) -> list[str]:
     NUL-separated so a name git would quote is read as itself.
 
     Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/. An
-    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `untracked_paths` reads
-    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell.
+    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads
+    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell, or a listing is cut short.
     """
-    paths: set[str] = set()
-    for command in (
-        ["diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD"],
-        ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-    ):
-        paths.update(name for name in git_output(root, *command).split("\0") if name)
-    paths.update(untracked_paths(root))
+    committed = git_output(root, "diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD")
+    try:
+        paths = {name for name in nul_fields(committed, "git diff") if name}
+    except GitError as exc:
+        raise ReleaseNotesError(flat_text(str(exc))) from exc
+    try:
+        paths.update(change.path for change in changed_since(CLIENT, root, "HEAD"))
+    except GitError as exc:
+        raise ReleaseNotesError(f"listing the working tree's changes failed: {flat_text(str(exc))}") from exc
     return sorted(paths)
 
 

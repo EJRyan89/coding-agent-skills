@@ -342,9 +342,12 @@ or removed fails validation until its pattern follows it.
   `guidance_record:CONTENT_ERRORS`, `check_provenance:CONTENT_ERRORS`, and `diff_paths:CONTENT_ERRORS`, named whole in
   the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_json:CONTENT_ERRORS`
   and `file_presence:NotAFile`; `review_io:PersistenceError`, the family of `review_io:read_json`, which the
-  content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader; and
-  `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again.
+  content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader;
+  `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again; and
+  `link_probe:link_text`, which reads a link's text and raises `link_probe:UnreadableLink`, an OSError, where
+  Windows' os.readlink raises ValueError for a reparse point it cannot read.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_each_handler_around_a_reader_catches_its_whole_content_family`,
+  `tests/validation/test_repository_hygiene.py::PrivateReferenceLinkTests::test_a_link_whose_target_windows_cannot_read_is_named_rather_than_raising`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/validation/test_python_checks.py::test_content_errors_policy_reads_read_json_as_raising_persistence_error`,
@@ -595,6 +598,8 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/tools/test_bash_syntax.py::ArrayAssignmentTests::test_an_array_assignment_to_a_subscript_is_read_where_bash_reads_an_array`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_git_command_is_read_wherever_bash_starts_a_command`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_git_or_a_shell_named_by_a_path_or_with_exe_is_read_as_bash_runs_it`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_dashed_git_program_is_read_as_its_git_subcommand`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_command_whose_own_program_only_running_names_may_run_any_git_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_here_document_s_body_is_read_as_data`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_bash_line_ends_at_lf_alone`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_script_the_grammar_refuses_raises_its_error`,
@@ -634,6 +639,10 @@ or removed fails validation until its pattern follows it.
   and `tests/validation/python_checks.py::PythonChecksPolicies::test_text_is_split_into_lines_where_its_program_ends_one`,
   which refuse a splitlines() of anything but plain bytes, and a split at LF alone of a file an author writes, outside
   a stated reason,
+  `tests/validation/test_python_checks.py::test_frontmatter_text_policy_refuses_each_universal_read_and_passes_the_rest`
+  and `tests/validation/python_checks.py::PythonChecksPolicies::test_frontmatter_is_read_from_text_as_written`, which
+  refuse handing the frontmatter reader a read_text() whose universal newlines make a lone CR, which Codex does not
+  break at, a line feed before the reader can refuse it,
   `tests/deployer/test_rendering_locking.py::RenderedExecutableTests::test_an_unexpanded_token_after_lone_cr_line_ends_is_reported_on_its_true_line`,
   which holds the deployer's token refusal to the line an editor shows,
   `tests/deployer/test_frontmatter.py::DocumentTests::test_a_line_breaks_only_where_yaml_breaks_one`,
@@ -654,7 +663,9 @@ or removed fails validation until its pattern follows it.
 - **Search for:** `str.splitlines()` of a file an author writes, which breaks at characters YAML, CommonMark, and .NET
   read as text, rather than `text_lines`; `.replace("\r\n", "\n").split("\n")` or a `split("\n")` of a parameter
   holding such a file, which misses a lone CR, a line end to each of them, and which the policy does not trace to a
-  file; a `^` or `$` under `re.MULTILINE` over such a file, which anchors at LF alone; a split that rejoins the lines it
+  file; a SKILL.md, agent, or other frontmatter file read with `Path.read_text`, or a helper of the module's own that
+  normalizes its line ends, before its frontmatter is read, including through a parameter, which the policy does not
+  trace, rather than with `frontmatter.document_text`; a `^` or `$` under `re.MULTILINE` over such a file, which anchors at LF alone; a split that rejoins the lines it
   keeps with `"\n"`, which rewrites each CR, rather than `text_lines.lines_and_breaks`; a `---` delimiter judged after `str.strip()` or `str.rstrip()`, which strip
   characters YAML reads as text or forbids; a reader of Markdown that skips fenced code but not indented code; a Python parser or folding, `float(`, `int(` with or without a base, `casefold()`, `lower()`,
   `strip()`, or a pattern with `re.IGNORECASE` and no `re.ASCII`, applied to a value another program reads, each
@@ -1623,18 +1634,20 @@ or removed fails validation until its pattern follows it.
 - **Why:** A deletion a kill or an error stops partway leaves a remainder that matches nothing, which a recovery that
   reads it where the copy stood takes for someone's change and keeps or refuses.
 - **Use:** `deployer.journal:_delete_checked` and `deployer.journal:_delete_backup`, which rename the copy to
-  `deployer.names:checking_name` and judge it again there, `deployer.journal:_delete_judged`, which renames a copy
-  proven the run's to `deployer.names:deletion_name` before deleting it, or to `deployer.names:spare_deletion_name`
-  while a held leftover stays there, and
-  `deployer.journal:_finish_deletion`, which finishes what a stopped deletion left under either name and only names
-  what it cannot delete, so a held leftover fails no later run.
+  `deployer.names:checking_name` and judge it again there, `deployer.journal:_to_deletion_name`, which journals the
+  second look's record of each file and then renames a copy proven the run's to `deployer.names:deletion_name`, or to
+  `deployer.names:spare_deletion_name` while a leftover stays there, `deployer.journal:_delete_recorded`, which deletes
+  it file by file against that record and keeps what changed after the look, and `deployer.journal:_finish_deletion`,
+  which finishes what a stopped deletion left under either name and only names what it cannot delete, so a leftover
+  fails no later run.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests::test_finalization_and_recovery_settle_each_backup_alike`,
   whose rows include a deletion killed partway and one failing partway, and
   `tests/deployer/test_recovery_migration.py::RecoveryTests::test_a_rollback_killed_partway_through_deleting_the_installed_copy_is_finished_by_the_next`,
-  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_held_leftover_at_the_deletion_name_fails_no_later_rollback_or_finalization`
+  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization`
   and the tests of a deletion stopped partway beside one, such as
   `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_rollback_killed_partway_through_its_deletion_beside_a_held_leftover_is_finished_by_the_next`,
-  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`
+  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`,
+  and, for a file written or added after the second look, `tests/deployer/test_deletion_record.py::DeletionRecordTests`
 - **Search for:** `fsops.remove(` or `shutil.rmtree(` of a path a later step reads with `hash_path(`, `_hash_existing(`,
   or `backup_unchanged(`; a retry that compares a tree it may have been deleting when it stopped; a deletion name
   given a copy before the copy is proven the run's.
@@ -1669,7 +1682,9 @@ or removed fails validation until its pattern follows it.
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
   which a writer asks of a path as given before it resolves it; `atomic_file:replace_bytes`, which replaces the
-  link itself; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
+  link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
+  scripts, which also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would
+  put the file wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
   first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
   nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
@@ -1679,12 +1694,15 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
   which drives each deployer write,
   `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests::test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created`,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceTrackedTests::test_a_link_at_a_folder_on_the_way_is_refused_before_anything_is_written`,
+  the tracked-write policy,
+  `tests/validation/fsops_platform.py::FsopsPlatformPolicies::test_tools_write_tracked_files_only_through_replace_tracked`,
   and `skills/ejryan89-skill-core/scripts/test_atomic_file.py::LinkAtTheTargetTests::test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone`,
   which pins on Windows that its exclusive create follows such a link
 - **Search for:** `is_occupied(path) and not is_present(path, other_is_absent=True)`, which names a link to nothing as
   of another kind; `not path.is_file()` or `other_is_absent=True` worded as `is not a file`, which names a missing path
   so too; `.write_text(` or `open(path, "w")` after a reading of absence, or with no reading at all, which follows the
-  link; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
+  link; a write of a tracked file under `tools/` or a repository skill's `scripts/` by anything but `replace_tracked`; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
   exclusive create anywhere but `create_exclusive`, `os.open(` with `O_CREAT | O_EXCL` or `open(path, "x")` or
   `"xb"`, which creates through it on Windows;
   `path.resolve()` or `resolved_path(` before a write or a `mkdir` that creates a missing target; a missing path handed
@@ -1874,7 +1892,7 @@ or removed fails validation until its pattern follows it.
   alone, sent as an unredirected header.
 - **Guard:** `tests/tools/test_runtime_changelogs.py::test_the_token_goes_to_github_s_api_over_https_alone`,
   `tests/tools/test_runtime_changelogs.py::test_a_fetch_sends_the_token_to_the_api_and_never_on_to_a_redirect`,
-  `tests/validation/test_workflows.py::test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_query`
+  `tests/validation/test_workflows.py::test_the_steps_given_the_token_are_the_open_issue_query_the_changelog_watch_and_the_base_check`
 - **Search for:** `api.github.com` in a module under `tools/`, `deployer/`, or a skill's `scripts/` that a workflow
   runs and that reads it through `urllib.request` rather than `gh`; a workflow step that runs such a module with no
   `GH_TOKEN` in its `env`; `add_header("Authorization"` or `headers={"Authorization"`, which a redirect carries to
@@ -2003,6 +2021,25 @@ or removed fails validation until its pattern follows it.
   `systemctl` with no macOS term; `rg -n -i 'on linux' -g '*.md'` in a sentence that also names Windows, `python3`, or
   a `bin/` path, and no macOS term.
 - **Examples:** #4275
+
+### A read of a checkout never writes its index
+
+- **Rule:** A read of what a checkout holds or has changed takes no lock on its index: its status through
+  ejryan89-skill-core's `git_worktrees.changes`, and its changes against a commit through
+  `working_tree_changes.changed_since`, or, for a patch, which compares content itself, a `diff` given `NO_REFRESH`
+  first.
+- **Why:** git refreshes each index entry whose stat data no longer matches its file and writes the index back under
+  `index.lock`, and `--no-optional-locks` stops that for `status` but not for `diff`, so a commit made in the same
+  checkout during the read fails on the lock. Turning the refresh off alone lists a file touched but unchanged as
+  modified, so a listing hashes what that read cannot settle.
+- **Use:** `git_worktrees:changes`, `working_tree_changes:changed_since`, `working_tree_changes:NO_REFRESH`
+- **Guard:**
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_status_is_read_only_through_its_one_helper`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_changes_against_a_commit_are_read_only_through_their_one_helper`
+- **Search for:** `"status"` or `"diff"` given to git outside those helpers, a `diff` naming at most one revision and
+  no `--cached`, `--staged`, or `--no-index`; `git describe --dirty`, which writes the index whatever the options;
+  a `git diff` or `git status` in a Bash or PowerShell script outside the suites.
+- **Examples:** #3256, #3260
 
 ## Prompt patterns
 
