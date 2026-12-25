@@ -1324,7 +1324,7 @@ class DeployAtTests(DeployerTestCase):
             self.refused_at_its_commit(
                 lambda: self.write(self.source / "skills" / "alpha" / "notes.md", "Notes\n"),
                 "alpha/scripts/Notes.txt and alpha/scripts/notes.txt name one file where the deployer stages them",
-                render.FOLDED_PATHS_REMEDY,
+                "Rename one of them in the source so that no two names differ only in letter case, then rerun.",
             )
 
     def test_a_bash_check_that_fails_printing_nothing_is_refused_with_the_step_for_bash_not_for_the_commit(
