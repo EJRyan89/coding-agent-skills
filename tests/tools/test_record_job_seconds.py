@@ -887,10 +887,9 @@ def legs_of(linux: tuple[int, int], windows: tuple[int, int], macos: tuple[int, 
     ]
 
 
-MAIN_LISTING = "gh run list --workflow validate.yml --status success --json databaseId,attempt,headBranch --branch main"
-PULL_LISTING = (
-    "gh run list --workflow validate.yml --status success --json databaseId,attempt,headBranch --event pull_request"
-)
+LISTING = "gh run list --workflow validate.yml --status success --json databaseId,attempt,headBranch"
+MAIN_LISTING = f"{LISTING} --branch main --event push --limit"
+PULL_LISTING = f"{LISTING} --event pull_request --limit"
 CLOSING = "Pull requests' own runs are left out: they start no macOS leg, and their legs wait for runners too."
 
 
@@ -975,8 +974,8 @@ def test_the_legs_report_reads_the_newest_ten_runs_of_each_kind_or_count(tmp_pat
         read = [int(command[-1].split("/runs/")[1].split("/")[0]) for command in stub.commands if command[1] == "api"]
         assert read == [*range(130, 130 - count, -1), *range(230, 230 - count, -1)]
         # Trains are found among the pull requests' newest runs, since GitHub lists no branch by its start.
-        limits = [command[command.index("--limit") + 1] for command in stub.commands if command[1] == "run"]
-        assert limits == ["301", str(count + 1)]
+        listings = [" ".join(command) for command in stub.commands if command[1] == "run"]
+        assert listings == [f"{PULL_LISTING} 301", f"{MAIN_LISTING} {count + 1}"]
 
 
 def test_a_leg_github_says_started_before_it_was_created_waited_for_nothing(tmp_path: Path) -> None:
