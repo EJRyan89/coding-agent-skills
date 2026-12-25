@@ -61,11 +61,12 @@ from github_client import CommandResult, GitHubError, replace_undecodable
 from link_probe import is_link_or_junction
 from path_keys import name_key
 from review_archive import latest_record, list_versions, pull_directory, record_paths
-from review_config import ConfigurationError, write_config
+from review_config import DASHBOARD_END_MARKER, DASHBOARD_START_MARKER, ConfigurationError, write_config
 from review_github import GitHubClient, PullFiles, pending_review_payload
 from review_operation import reviewed_head
 from review_records import Comment, ReviewRecord, payload_hash, render_markdown
 from review_runtime import materialize_source_snapshot, verify_github_tarball
+from skill_roots import sibling_scripts
 from test_review_archive import unlistable
 from test_review_documents import (
     OUTLASTING_SECONDS,
@@ -2144,6 +2145,58 @@ class PullRequestTitleTests(AdversarialFixture):
             [line for line in report.splitlines() if line.startswith("| **Title** |")],
         )
         self.assertNotRegex(report, r"(?<!\\)<img")
+
+
+class DashboardTextTests(unittest.TestCase):
+    def test_a_title_and_a_profile_name_reach_the_dashboard_only_as_text_on_their_row(self) -> None:
+        sys.path.insert(0, str(sibling_scripts("update-pr-dashboard")))
+        import update_pr_dashboard as tracker
+
+        start, end = DASHBOARD_START_MARKER, DASHBOARD_END_MARKER
+        hostile = (
+            "x | y \\| <!-- hidden --> [link](https://e.example) ![image](i.png) `code` *bold* _it_ $m$ <b>tag</b> "
+            f"@someone https://e.example\n{end}\r{start}\u2028| cell |\u0085\x1b[31m \u202egnp"
+        )
+        item = {
+            "repository": REPOSITORY,
+            "number": NUMBER,
+            "url": f"https://github.com/{REPOSITORY}/pull/{NUMBER}",
+            "title": hostile,
+            "author": "writer",
+            "author_name": hostile,
+            "requested_reviewers": ["reviewer"],
+            "draft": False,
+            "base_ref": "main",
+            "head_sha": "a" * 40,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "reviewed_head_sha": None,
+            "user_review_state": None,
+            "user_review_sha": None,
+        }
+        written = []
+        with tempfile.TemporaryDirectory() as temporary:
+            source, dashboard = Path(temporary, "input.json"), Path(temporary, "dashboard.md")
+            source.write_text(json.dumps([item]), encoding="utf-8")
+            dashboard.write_text(f"Before\n{start}\n{end}\nAfter\n", encoding="utf-8", newline="")
+            for _ in range(2):
+                tracker.update_dashboard_rows(source, dashboard, "reviewer", detector=mock.Mock())
+                written.append(dashboard.read_bytes().decode("utf-8"))
+        self.assertEqual(written[0], written[1])
+        before, rest = written[0].split(f"{start}\n")
+        owned, after = rest.split(f"\n{end}\n")
+        self.assertEqual(("Before\n", "After\n"), (before, after))
+        # The table is its header, its rule, and the one row, whose seven cells hold the two texts in the first and
+        # the third.
+        table = [line for line in owned.splitlines() if line.startswith("|")]
+        self.assertEqual(3, len(table), owned)
+        requestor, _, pull, *others = table[2].removeprefix("| ").removesuffix(" |").split(" | ")
+        self.assertEqual(4, len(others), table[2])
+        # Letters, digits, single spaces, and character entities are text wherever Markdown or HTML reads them.
+        self.assertRegex(requestor, r"\A(?:[A-Za-z0-9]|(?<! ) |&#[0-9]+;|&(?:amp|lt|gt);)+\Z")
+        self.assertIn("&#92;u202egnp", requestor)
+        self.assertEqual(f"[#{NUMBER} {requestor}](https://github.com/{REPOSITORY}/pull/{NUMBER})", pull)
+        self.assertNotIn("<!--", owned)
+        self.assertNotIn("-->", owned)
 
 
 class ReportProseTests(AdversarialFixture):
