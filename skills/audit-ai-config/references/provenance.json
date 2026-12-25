@@ -28,6 +28,10 @@
       {
         "page": "https://code.claude.com/docs/en/sub-agents",
         "passage": "A project subagent is a Markdown file in .claude/agents whose frontmatter requires a name, of at most 256 characters without a colon, and a description, and whose tools, given as a comma-separated string or a YAML list, inherit every tool when omitted, beside optional model and hooks; Claude Code scans .claude/agents recursively, so a definition in a subfolder is one too."
+      },
+      {
+        "page": "https://code.claude.com/docs/en/errors",
+        "passage": "Omitting the tools field never triggers the refusal of an agent that would be spawned with zero tools, and an agent whose tools list is left empty is launched without tools."
       }
     ],
     "claude-hook": [
@@ -197,6 +201,40 @@
       {
         "page": "https://docs.github.com/en/copilot/reference/custom-agents-configuration",
         "passage": "A custom agent's profile starts with YAML frontmatter that sets its properties."
+      }
+    ],
+    "copilot-hook": [
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "Copilot CLI combines hooks from .github/hooks/*.json and from the hooks field at the top level of .github/copilot/settings.json, and also reads .claude/settings.json, while the cloud agent loads .github/hooks/*.json alone."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "Hook configuration files use JSON format with version 1; a malformed hook item in a file from .github/hooks is dropped while its valid siblings load, invalid JSON, a bad version, or an event list that is not an array rejects the file, and any item-level error in settings.json rejects the whole hooks field."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "The Hook events table lists every supported event in camelCase, and the page pairs most of them with a PascalCase name, such as UserPromptSubmit and Stop, but gives none for notification, subagentStart, or userPromptTransformed."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "A command hook, the type when none is named, needs bash, powershell, or command unless exec is given, which must not be combined with them; an http hook needs a url, which must use https for preToolUse, for permissionRequest, and when allowedEnvVars is set, with http allowed only to localhost, 127.*, and [::1] when COPILOT_HOOK_ALLOW_LOCALHOST=1 is set; a prompt hook needs a prompt and is only supported on sessionStart; and timeoutSec, or its alias timeout, defaults to 30 seconds."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "Of a command hook's fields the cloud agent honors only bash, with command as a fallback, and exec and args are only supported in Copilot CLI; a prompt hook may not fire there, since its jobs run non-interactively, and an http hook's url must target a host its firewall allows."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "The matcher of notification, permissionRequest, postToolUse, preCompact, preToolUse, and subagentStart is a regular expression anchored to the full value, an invalid one skips the hook, and only PascalCase PreToolUse and PermissionRequest take *, **, or an empty matcher as every tool."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "disableAllHooks set to true skips the hooks of the one .github/hooks file that sets it, or, at the top level of repository settings.json, every hook from every source but policy hooks, in Copilot CLI only."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference",
+        "passage": "Copilot CLI's settings.json file supports JSON with comments (JSONC)."
       }
     ],
     "copilot-skill": [
@@ -369,11 +407,15 @@
         "decision": "The manifest is editable, so the scope it declares is compared with the literal targets of a recognized generator, read without running it: check 3 of references/audit-policy.md."
       },
       {
-        "decision": "Without a manifest or a generator, and in every repository the generator scheme does not govern, the scope is the runtimes and surfaces the repository's own files show it serves: a CLAUDE.md, or a root AGENTS.md with no CLAUDE.local.md, for Claude Code; a root AGENTS.md, .codex, or .agents/skills for Codex; and, where the scheme governs, a .github folder for Copilot's CLI, app, and code review, which read those files with no setting of the repository's own. Outside the scheme, by the maintainer's decision, a .github folder alone, which most repositories hold for their workflows, shows no Copilot surface: Copilot's CLI and app need a file of Copilot's own, and code review on GitHub.com is outside the audit's compatibility window. By the same decision, an AGENTS.md or a CLAUDE.md alone, which Copilot's CLI and app read too, does not start their checks there, since on that one file they would mostly repeat Codex's findings: check 3 of references/audit-policy.md."
+        "decision": "Without a manifest or a generator, and in every repository the generator scheme does not govern, the scope is the runtimes and surfaces the repository's own files show it serves: a CLAUDE.md, or a root AGENTS.md with no CLAUDE.local.md, for Claude Code; a root AGENTS.md or AGENTS.override.md, .codex, or .agents/skills for Codex; and, where the scheme governs, a .github folder for Copilot's CLI, app, and code review, which read those files with no setting of the repository's own. Outside the scheme, by the maintainer's decision, a .github folder alone, which most repositories hold for their workflows, shows no Copilot surface: Copilot's CLI and app need a file of Copilot's own, and code review on GitHub.com is outside the audit's compatibility window. By the same decision, an AGENTS.md or a CLAUDE.md alone, which Copilot's CLI and app read too, does not start their checks there, since on that one file they would mostly repeat Codex's findings: check 3 of references/audit-policy.md."
       },
       {
         "page": "https://code.claude.com/docs/en/memory",
         "passage": "Claude Code reads a repository's AGENTS.md as its project instructions when there is no CLAUDE.md, .claude/CLAUDE.md, or CLAUDE.local.md in the working directory or above it, and reading AGENTS.md directly requires Claude Code v2.1.277 or later."
+      },
+      {
+        "page": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+        "passage": "Codex reads a directory's AGENTS.override.md in place of its AGENTS.md when the override is there and not empty."
       },
       {
         "page": "https://docs.github.com/en/copilot/reference/custom-instructions-support",

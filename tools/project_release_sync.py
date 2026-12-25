@@ -27,17 +27,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
 import sys
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from console import run_main
+
+import argparse
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from github_client import GitHubClient, GitHubError
 from release_tags import release_order
 from typed_fields import FieldReader

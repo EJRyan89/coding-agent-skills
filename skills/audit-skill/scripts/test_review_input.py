@@ -28,13 +28,14 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+from console import run_main
+
 import frontmatter
 import review_input
 import review_specialists
 import skill_inventory
 import snapshot_manifest
 import unified_diff
-from console import run_main
 from markdown_sections import markdown_section
 from test_review_confinement import process_spy, read_spy
 

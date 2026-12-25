@@ -156,15 +156,17 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import re
 import sys
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 from skill_roots import sibling_scripts
 
@@ -172,7 +174,6 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import git_worktrees
 import whole_number
-from console import run_main
 from flat_text import flat_text, prints_as_is, reason_line, single_line
 from git_client import GitClient, GitError, output_line, output_lines
 from git_worktrees import Worktree, list_worktrees
@@ -182,7 +183,7 @@ from hub_state import Difference, changes, differences
 from path_keys import path_key
 from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines, unprintable_branch
 from pull_carried import carried
-from remote_url import redacted
+from remote_url import redacted, several_urls
 from review_github import FILE_STATUSES
 from text_lines import program_lines, text_lines
 
@@ -395,11 +396,7 @@ def locate(git: GitClient, directory: Path) -> Place:
     if len(urls) > 1:
         # git fetches from the first URL, an empty one resetting the list, while `config --get` answers the last; two
         # naming different repositories would have the tick arm one's pull requests and fast-forward from the other.
-        named = " and ".join(flat_text(redacted(url)) for url in urls)
-        raise ShepherdError(
-            f"{REMOTE} has more than one URL, {named}, so which repository it "
-            f"names cannot be told; keep one with git remote set-url {REMOTE} <url>"
-        )
+        raise ShepherdError(several_urls(REMOTE, urls))
     url = urls[0]
     repository = github_repository(url)
     if repository is None:

@@ -60,7 +60,10 @@ jobs:
     # The name says Windows beside the Linux job; tools/record_job_seconds.py reads each leg's shard from it.
     name: Windows shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # Ends a hung leg, and is no measure of a slow one: a leg with nothing wrong in it has taken 26 minutes on a slow
+    # Windows runner. A leg cancelled at the limit names no job that failed, where the runner ends and names a hung job
+    # at job_pool's COMMAND_TIMEOUT_SECONDS, so the limit leaves room for that to happen late in a leg.
+    timeout-minutes: 45
     # The legs read the checkout and nothing else: no command a step here runs is given the token, so no suite
     # holds it; the pinned actions take the run's token as the default of their `token` input, as every job's do.
     permissions:
@@ -222,7 +225,8 @@ jobs:
     # say another; tools/record_job_seconds.py reads each Linux leg's shard from the name.
     name: Linux shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # As the Windows legs' limit: it ends a hung leg.
+    timeout-minutes: 45
     # As the Windows legs: the checkout and nothing else, and no command a step runs is given the token.
     permissions:
       contents: read
@@ -369,7 +373,8 @@ jobs:
     # runs them, since the status function runs this job whatever the scope job did.
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.macos != 'false' }}
-    timeout-minutes: 30
+    # As the Windows legs' limit: it ends a hung leg.
+    timeout-minutes: 45
     # As the Windows legs: the checkout and nothing else, and no command a step runs is given the token.
     permissions:
       contents: read

@@ -83,12 +83,17 @@ request, and every request without GH_TOKEN, is unauthenticated.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import http.client
 import os
 import re
-import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -96,10 +101,8 @@ import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import frontmatter
@@ -109,7 +112,6 @@ import private_folder
 import python_reader
 import versions
 from agent_skills import CODEX_METADATA
-from console import run_main
 from flat_text import single_line
 from guidance_record import GUIDANCE_PATH, PYTHON_SUBJECT, Changelog, GuidanceRecord, GuidanceRecordError
 from markdown_literal import markdown_line

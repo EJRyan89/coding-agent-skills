@@ -8,24 +8,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import fnmatch
 import ntpath
 import os
 import posixpath
 import re
-import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_reader
 import json_writer
-from console import run_main
 from device_names import is_reserved_device_name
 from executable_locator import RelativeEnvironmentPath, absolute_home
 from flat_text import LINE_UNSAFE, flat_text, prints_as_is, reason_line, single_line

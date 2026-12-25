@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import python_floor
+
 import os
 import re
 import sys
@@ -256,7 +258,7 @@ def missing_prerequisites(
 # collect and report tests differently in an unchanged tree.
 DEPENDENCY_DOC = "docs/dependency-updates.md"
 VALIDATION_FLOORS: dict[str, tuple[int, ...]] = {
-    "Python": tools.MINIMUM_PYTHON,
+    "Python": python_floor.MINIMUM_PYTHON,
     platform_support.BASH_NAME: (5, 2),
     "ShellCheck": (0, 9, 0),
     "PSScriptAnalyzer": (1, 25, 0),
@@ -900,7 +902,7 @@ class ToolchainPolicies(unittest.TestCase):
     def test_each_documented_copy_of_a_floor_is_the_floor_and_the_dependency_document_names_it(self) -> None:
         catalogue = {**tools.SKILL_TOOLS, **tools.VERIFY_TOOLS}
         floors = {name: tools.format_version(tool.minimum) for name, tool in catalogue.items() if tool.minimum}
-        python = tools.format_version(tools.MINIMUM_PYTHON)
+        python = tools.format_version(python_floor.MINIMUM_PYTHON)
         shellcheck = tools.format_version(VALIDATION_FLOORS["ShellCheck"])
         found_python = r"Python (\d+\.\d+\.\d+)"
         copilot = r"Copilot CLI (?:older than )?(\d+(?:\.\d+)+)"

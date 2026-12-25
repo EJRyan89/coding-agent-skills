@@ -81,15 +81,17 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import os
-import re
 import sys
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import os
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import file_presence
 import json_writer
@@ -111,7 +113,6 @@ from conditions import (
     unread_lines,
     unset_variables_line,
 )
-from console import run_main
 from markdown_sections import CODE, HEADING, TABLE_ROW, blocks, code_spans
 from removed_statements import Statement, added_lines, stated_at, statements
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts

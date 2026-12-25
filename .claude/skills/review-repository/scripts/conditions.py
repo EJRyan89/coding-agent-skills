@@ -9,6 +9,8 @@ resource, so it sits beside them in the reviewer folder a review materializes.
 
 from __future__ import annotations
 
+from console import failed_line
+
 import dataclasses
 import fnmatch
 import os
@@ -21,7 +23,6 @@ import file_presence
 import json_writer
 import unified_diff
 from agent_configuration import held_code_path
-from console import failed_line
 from diff_paths import snapshot_path
 from json_reader import read_file
 from suite_names import is_suite_name

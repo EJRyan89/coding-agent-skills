@@ -71,7 +71,7 @@ Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`,
 
 ## Files the layout leaves to each runtime
 
-The generator writes none of the runtimes' own project configuration, so the audit reads it as the runtime's pages describe it, whether or not a generator exists: check 1 of `audit-policy.md` inventories each file, check 8 reads the skills and agents, check 12 reads Claude Code's files, and check 13 Codex's.
+The generator writes none of the runtimes' own project configuration, so the audit reads it as the runtime's pages describe it, whether or not a generator exists: check 1 of `audit-policy.md` inventories each file, check 8 reads the skills and agents, check 12 reads Claude Code's files, check 13 Codex's, and check 14 Copilot CLI's hooks.
 
 | Runtime | Files | What the audit reads |
 |---|---|---|
@@ -85,4 +85,5 @@ The generator writes none of the runtimes' own project configuration, so the aud
 | Codex | `.codex/hooks.json`, the `[hooks]` tables of `.codex/config.toml` | Each hook's event, shape, matcher, and timeout |
 | Codex | `.codex/agents/*.toml` | Each custom agent's required fields and the session settings it cannot set |
 | Codex | `.codex/rules/*.rules` | Each `prefix_rule`'s pattern and decision |
-| Copilot CLI | `.github/hooks/*.json`, `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, `.github/lsp.json`, `.github/extensions/`, `.copilot/skills/`, `.copilot/mcp-config.json` | Their presence, and the skills in `.copilot/skills`, which check 8 reads |
+| Copilot CLI | `.github/hooks/*.json`, the `hooks` of `.github/copilot/settings.json` | Each hook's event, shape, matcher, and timeout |
+| Copilot CLI | `.github/copilot/settings.local.json`, `.github/lsp.json`, `.github/extensions/`, `.copilot/skills/`, `.copilot/mcp-config.json` | Their presence, and the skills in `.copilot/skills`, which check 8 reads |

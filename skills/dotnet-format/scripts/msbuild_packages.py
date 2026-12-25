@@ -38,17 +38,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import re
 import sys
-from collections.abc import Callable, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import re
+from collections.abc import Callable, Sequence
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import json_reader
-from console import run_main
 from dotnet_format_targets import Failed as TargetsFailed
 from dotnet_format_targets import (
     given_folder,
