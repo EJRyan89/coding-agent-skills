@@ -13,13 +13,17 @@ naming the floor and the interpreter's version, and console imports it first, so
   it, as `from skill_roots import sibling_scripts` does; any other path statement or assignment. Each is named by its
   line, and an entry point with no module-level `from console import run_main` fails;
 - each entry point, console.py, and python_floor.py to OLDEST_GRAMMAR's grammar, since Python compiles a whole file
-  before it runs its first line, so a newer construct anywhere in one fails on an older Python before the check;
+  before it runs its first line, so a newer construct anywhere in one fails on an older Python before the check. The
+  parse accepts an f-string only Python 3.12 parses, so its tokens are read for one: inside a replacement field, a
+  backslash outside a format's literal text, the f-string's own quote, a comment, a line break when the f-string is
+  single-quoted, or a field inside a format's field;
+- the repository to at least one entry point, so a scan that finds none is never read as every one passing;
 - console.py's first statement after its docstring and `__future__` to `import python_floor`, so none of its other
   imports runs first; console's later imports, flat_text among them, therefore never run on an older Python, and only
   console.py itself must compile there;
 - python_floor.py's own body, which does run there, to importing sys alone, so it names no newer standard-library
-  module or typing name, and to no `|` outside an annotation, which `from __future__ import annotations` leaves
-  unevaluated, so it builds no union at run time; every `|` it holds outside an annotation is read as one.
+  module or typing name, to `from __future__ import annotations`, which leaves an annotation unevaluated, and to no `|`
+  or `|=` outside an annotation, so it builds no union at run time; every one it holds there is read as one.
 
 The policy reads no further than that closure: a module an entry point or console imports after the check runs
 only once the floor has passed, so widening the closure would hold code to a grammar nothing older ever runs.
@@ -36,7 +40,10 @@ Stated limits, each failing closed, with a SyntaxError or an AttributeError befo
 from __future__ import annotations
 
 import ast
+import io
+import tokenize
 import unittest
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import python_reader
@@ -50,6 +57,8 @@ FLOOR_MODULE = FLOOR.stem
 # The oldest grammar an entry point, console, and the floor module parse as: the oldest Python an entry point refuses
 # by name rather than failing to compile on it.
 OLDEST_GRAMMAR = (3, 8)
+# How deep a Python before 3.12 reads replacement fields: a field, and one inside its format.
+FIELD_DEPTH = 2
 # The one import that checks the floor, and what may run before it.
 CHECK_MODULE, CHECK_NAME = "console", "run_main"
 CHECK = f"from {CHECK_MODULE} import {CHECK_NAME}"
@@ -60,19 +69,109 @@ PATH_NAMES = frozenset({"__file__", "Path", "str"})
 PATHLIB_NAMES = frozenset({"Path", "PurePath", "PurePosixPath", "PureWindowsPath", "PosixPath", "WindowsPath"})
 
 
-def _grammar_problem(name: str, source: str) -> tuple[str, int, str] | None:
-    """`name`'s problem when its source does not parse as OLDEST_GRAMMAR's grammar, or None."""
+@dataclass
+class _Field:
+    """A replacement field being read: where its text begins, the brackets open in it, and where its expression ends
+    once its format begins."""
+
+    start: tuple[int, int]
+    brackets: int = 0
+    format_at: tuple[int, int] | None = None
+
+
+@dataclass
+class _FString:
+    """An f-string being read: its quote, and its open replacement fields, each inside the format of the one before."""
+
+    quote: str
+    fields: list[_Field] = field(default_factory=list)
+
+
+def _newer_f_strings(source: str) -> list[tuple[int, str]]:
+    """The line of each replacement field no Python before 3.12 parses, and what it holds, for source that parses.
+
+    An older Python reads an f-string as one string token, then each field's text: so the text holds no quote that
+    would end the token, no line break in a single-quoted one, no backslash or comment, and no third level of fields.
+    """
+    lines = io.StringIO(source).readlines()
+    found: dict[tuple[int, str], None] = {}
+    strings: list[_FString] = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.FSTRING_START:
+            strings.append(_FString(token.string.lstrip("fFrR")))
+        elif not strings:
+            continue
+        elif token.type == tokenize.FSTRING_END:
+            strings.pop()
+        elif token.type == tokenize.COMMENT:
+            found[token.start[0], "holds a comment inside a replacement field"] = None
+        elif token.type == tokenize.OP:
+            found.update(dict.fromkeys(_read_operator(strings[-1], token, lines)))
+    return list(found)
+
+
+def _read_operator(string: _FString, token: tokenize.TokenInfo, lines: list[str]) -> list[tuple[int, str]]:
+    """Take one operator inside an f-string: it opens or closes a replacement field, begins its format, or is a
+    bracket of its expression. The problems it shows, as _newer_f_strings gives them."""
+    current = string.fields[-1] if string.fields else None
+    if current is None or (current.format_at is not None and token.string == "{"):
+        depth = len(string.fields) + 1
+        string.fields.append(_Field(token.end))
+        return [(token.start[0], "nests a replacement field three deep")] if depth > FIELD_DEPTH else []
+    if token.string == "}" and not current.brackets:
+        string.fields.pop()
+        return _field_problems(string.quote, current, token.start, lines)
+    if token.string == ":" and not current.brackets:
+        current.format_at = token.start
+    elif token.string in "([{":
+        current.brackets += 1
+    elif token.string in ")]}":
+        current.brackets -= 1
+    return []
+
+
+def _field_problems(quote: str, read: _Field, end: tuple[int, int], lines: list[str]) -> list[tuple[int, str]]:
+    """What a replacement field that ends at `end` holds that no Python before 3.12 parses, at the field's line."""
+    whole = _text(lines, read.start, end)
+    problems = {
+        "reuses its own quote inside a replacement field": quote in whole,
+        "breaks its line inside a replacement field though it is single-quoted": len(quote) == 1 and "\n" in whole,
+        "holds a backslash inside a replacement field": "\\" in _text(lines, read.start, read.format_at or end),
+    }
+    return [(read.start[0], what) for what, holds in problems.items() if holds]
+
+
+def _text(lines: list[str], start: tuple[int, int], end: tuple[int, int]) -> str:
+    """The source between two token positions."""
+    (first, left), (last, right) = start, end
+    if first == last:
+        return lines[first - 1][left:right]
+    return "".join([lines[first - 1][left:], *lines[first : last - 1], lines[last - 1][:right]])
+
+
+def _grammar_problems(name: str, source: str) -> list[tuple[str, int, str]]:
+    """What in `name`'s source keeps it from parsing as OLDEST_GRAMMAR's grammar."""
     try:
         python_reader.parse(source, name, feature_version=OLDEST_GRAMMAR)
     except python_reader.PythonRefused as error:
         version = ".".join(map(str, OLDEST_GRAMMAR))
-        return (
+        return [
+            (
+                name,
+                error.line or 0,
+                f"does not parse as Python {version} grammar, the oldest whose interpreter an entry point refuses by "
+                f"name, so an older Python fails on it before the floor is checked: {error}",
+            )
+        ]
+    return [
+        (
             name,
-            error.line or 0,
-            f"does not parse as Python {version} grammar, the oldest whose interpreter an entry point refuses by "
-            f"name, so an older Python fails on it before the floor is checked: {error}",
+            line,
+            f"an f-string {what}, which no Python before 3.12 parses, so an older Python fails on it before the floor "
+            "is checked; build the value outside the f-string",
         )
-    return None
+        for line, what in _newer_f_strings(source)
+    ]
 
 
 def _is_path_value(node: ast.expr) -> bool:
@@ -168,21 +267,24 @@ def _order_problems(name: str, tree: ast.Module) -> list[tuple[str, int, str]]:
 
 
 def _console_problems(tree: ast.Module) -> list[tuple[str, int, str]]:
-    """Whether console's first import after its docstring and `__future__` is the floor module's."""
+    """Whether console's first statement after its docstring and `__future__` is the floor module's import."""
     name = CONSOLE.as_posix()
     for index, node in enumerate(tree.body):
-        if (index == 0 and isinstance(node, ast.Expr)) or (
-            isinstance(node, ast.ImportFrom) and node.module == "__future__"
-        ):
-            continue
+        match node:
+            case ast.Expr(value=ast.Constant(value=str())) if index == 0:
+                continue
+            case ast.ImportFrom(module="__future__"):
+                continue
+            case _:
+                pass
         if isinstance(node, ast.Import) and [alias.name for alias in node.names] == [FLOOR_MODULE]:
             return []
         return [
             (
                 name,
                 node.lineno,
-                f"its first import after __future__ is not `import {FLOOR_MODULE}`, so its other imports run before "
-                "the Python floor is checked",
+                f"its first statement after its docstring and __future__ is not `import {FLOOR_MODULE}`, so what it "
+                "runs before that runs before the Python floor is checked",
             )
         ]
     return [(name, 0, f"never imports {FLOOR_MODULE}, so nothing it runs checks the Python floor")]
@@ -202,10 +304,24 @@ def _annotations(tree: ast.Module) -> set[int]:
 
 
 def _floor_problems(tree: ast.Module) -> list[tuple[str, int, str]]:
-    """What the floor module's own body runs that an older Python may lack: an import of anything but sys, or a `|`
-    evaluated at run time."""
+    """What the floor module's own body runs that an older Python may lack: an import of anything but sys, an
+    annotation evaluated for want of `from __future__ import annotations`, or a `|` evaluated at run time."""
     name = FLOOR.as_posix()
     problems: list[tuple[str, int, str]] = []
+    if not any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(alias.name == "annotations" for alias in node.names)
+        for node in tree.body
+    ):
+        problems.append(
+            (
+                name,
+                0,
+                "has no `from __future__ import annotations`, so an older Python evaluates its annotations, which may "
+                "hold a `|` it cannot",
+            )
+        )
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names if alias.name != "sys"]
@@ -229,7 +345,7 @@ def _floor_problems(tree: ast.Module) -> list[tuple[str, int, str]]:
             f"`{ast.unparse(node)}` is a `|` outside an annotation, which an older Python cannot evaluate",
         )
         for node in ast.walk(tree)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr) and id(node) not in annotated
+        if isinstance(node, ast.BinOp | ast.AugAssign) and isinstance(node.op, ast.BitOr) and id(node) not in annotated
     ]
     return problems
 
@@ -246,24 +362,23 @@ def _read(root: Path, relative: Path) -> tuple[str, ast.Module] | None:
 def floor_problems(root: Path = REPOSITORY_ROOT, files: list[Path] | None = None) -> list[str]:
     """Every entry point that runs something before the floor is checked or does not parse as the oldest grammar, and
     a console or floor module that does not check it first, each by its path from the root and, where it has one, its
-    line."""
+    line; and a scan that found no entry point."""
     found: list[tuple[str, int, str]] = []
     unreadable: list[str] = []
-    for entry in entry_points(root, unreadable, files):
+    entries = entry_points(root, unreadable, files)
+    for entry in entries:
         found += _order_problems(entry.name, entry.tree)
-        grammar = _grammar_problem(entry.name, python_source(entry.path))
-        if grammar is not None:
-            found.append(grammar)
+        found += _grammar_problems(entry.name, python_source(entry.path))
     for relative, check in ((CONSOLE, _console_problems), (FLOOR, _floor_problems)):
         read = _read(root, relative)
         if read is None:
             found.append((relative.as_posix(), 0, "cannot be read, so the Python floor check cannot be held"))
             continue
         source, tree = read
-        grammar = _grammar_problem(relative.as_posix(), source)
-        found += [grammar] if grammar is not None else check(tree)
+        found += _grammar_problems(relative.as_posix(), source) or check(tree)
     problems = [f"{name}:{line}: {text}" if line else f"{name}: {text}" for name, line, text in sorted(found)]
-    return [*unreadable, *problems]
+    none = [] if entries else ["no entry point was found, so nothing shows that one checks the Python floor"]
+    return [*none, *unreadable, *problems]
 
 
 class EntryPointFloorPolicies(unittest.TestCase):

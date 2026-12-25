@@ -2832,7 +2832,8 @@ def read_selection(path: Path) -> Selected:
 def read_leg_name(value: str, where: str) -> str:
     """A leg's name as a key of a record's object at `where`."""
     if value not in LEGS:
-        raise READ.fail(f"{where}.{value}", f"a leg, one of {', '.join(f'"{leg}"' for leg in LEGS)}", f'"{value}"')
+        legs = ", ".join(f'"{leg}"' for leg in LEGS)
+        raise READ.fail(f"{where}.{value}", f"a leg, one of {legs}", f'"{value}"')
     return value
 
 
@@ -4339,7 +4340,8 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
     if result.finished:
         return 0
     # A workflow command, which puts the summary's first line on the run's annotations.
-    print(f"::error title=Mutation gate unfinished::{result.text.split('\n', 1)[0]}", flush=True)
+    summary = result.text.split("\n", 1)[0]
+    print(f"::error title=Mutation gate unfinished::{summary}", flush=True)
     return 1
 
 

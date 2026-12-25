@@ -514,7 +514,7 @@ class Repository:
     def __init__(self, root: PurePath, resolved: PurePath) -> None:
         self.places = tuple(dict.fromkeys(place.as_posix().rstrip("/") for place in (root, resolved)))
         self.prefixes = tuple(
-            dict.fromkeys(prefix for place in self.places for prefix in (f"{place}/", f"{place.replace('/', '\\')}\\"))
+            dict.fromkeys(prefix for place in self.places for prefix in (f"{place}/", place.replace("/", "\\") + "\\"))
         )
 
     def __call__(self, text: str) -> str:

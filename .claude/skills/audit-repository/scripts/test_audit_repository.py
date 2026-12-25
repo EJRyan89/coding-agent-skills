@@ -2097,6 +2097,12 @@ class RepositoryGuidanceTests(unittest.TestCase):
                 self.assertEqual([], [name for name in spans if name not in defined])
                 self.assertEqual([], identifier.findall(re.sub(r"`[^`]+`", "", where)))
 
+    def test_the_python_brief_names_the_module_that_declares_the_floor_not_one_that_imports_it(self) -> None:
+        # The reason stands beside the declaration, so a module that imports the name holds no answer.
+        named = [path for path, where in audit.PYTHON_FACTS if "Python floor" in where]
+        self.assertEqual(1, len(named), named)
+        self.assertRegex((REPOSITORY / named[0]).read_text(encoding="utf-8"), r"(?m)^MINIMUM_PYTHON = \(")
+
     def test_each_adapted_runtime_brief_names_its_support_document_and_the_files_its_audit_corrected(self) -> None:
         corrected = [
             "CLAUDE.md",

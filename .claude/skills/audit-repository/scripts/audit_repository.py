@@ -446,7 +446,7 @@ RUNTIME_FACTS = {
 PYTHON_FACTS = (
     ("pyproject.toml", "the Python version and the ruff, mypy, and pytest settings"),
     ("requirements/requirements-dev.txt", "the development dependencies and how they are pinned"),
-    ("deployer/tools.py", "the Python floor and its reason"),
+    ("skills/ejryan89-skill-core/scripts/python_floor.py", "the Python floor, `MINIMUM_PYTHON`, and its reason"),
     (".github/CONTRIBUTING.md", "Python checks"),
     ("docs/dependency-updates.md", "how the pins are kept current"),
     ("conftest.py", "how the suites isolate git and their homes"),

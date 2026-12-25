@@ -4,7 +4,8 @@ Python.
 The policy fails an entry point that runs anything before its console import but the statements that put
 ejryan89-skill-core on the path, one that does not parse as the oldest grammar it refuses, a console module whose first
 import is not the floor check, and a floor module that imports anything but sys or uses `|` at run time; it passes
-entry points laid out as every entry point of the repository is.
+entry points laid out as every entry point of the repository is. It fails an f-string only Python 3.12 parses, and a
+tree with no entry point.
 """
 
 from __future__ import annotations
@@ -194,6 +195,126 @@ class EntryPointFloorFixtures(unittest.TestCase):
         for problem in problems:
             self.assertIn("does not parse as Python 3.8 grammar, the oldest whose interpreter an entry point", problem)
 
+    def test_an_f_string_only_a_newer_python_parses_fails_naming_its_line(self) -> None:
+        # Each form Python 3.12 parses and every older one refuses, which ast.parse accepts whatever feature_version is.
+        backslash = "holds a backslash inside a replacement field"
+        quote = "reuses its own quote inside a replacement field"
+        line_break = "breaks its line inside a replacement field though it is single-quoted"
+        forms = {
+            "a backslash in a string": ("f\"{x.replace('\\\\', y)}\"", backslash),
+            "a backslash in a raw f-string": ("rf\"{x.replace('\\n', y)}\"", backslash),
+            "a continued line": ('f"""{x + \\\n1}"""', backslash),
+            "a backslash in an inner f-string": ("f\"{f'\\n{x}'}\"", backslash),
+            "a backslash in a format's field": ("f\"{x:{y.get('\\n')}}\"", backslash),
+            "its own quote": ('f"{x["a"]}"', quote),
+            "its own quote in a format's field": ('f"{x:{y["a"]}}"', quote),
+            "its own quote in an inner f-string": ('f"{f\'{x["a"]}\'}"', quote),
+            "its own triple quote": ('f"""{x["""a"""]}"""', quote),
+            "a comment": ('f"""{x  # why\n}"""', "holds a comment inside a replacement field"),
+            "a line break": ('f"{\nx}"', line_break),
+            "a line break past a conversion": ('f"{x!r\n}"', line_break),
+            "a format in a format": ('f"{x:{y:{z}}}"', "nests a replacement field three deep"),
+        }
+        name = "skills/alpha/scripts/alpha.py"
+        for form, (literal, what) in forms.items():
+            for place, files in (
+                (name, {name: good_script(f"\n\ndef pick(x, y, z):\n    return {literal}\n")}),
+                (
+                    CONSOLE.as_posix(),
+                    {name: good_script(), CONSOLE.as_posix(): f"{GOOD_CONSOLE}\n\nTEXT = {literal}\n"},
+                ),
+                (FLOOR.as_posix(), {name: good_script(), FLOOR.as_posix(): f"{GOOD_FLOOR}\n\nTEXT = {literal}\n"}),
+            ):
+                with self.subTest(form=form, place=place):
+                    line = files[place][: files[place].index(literal)].count("\n") + 1
+                    self.assertEqual(
+                        [f"{place}:{line}: an f-string {what}, which no Python before 3.12 parses"],
+                        [problem.split(", so ")[0] for problem in self.problems(files)],
+                    )
+
+    def test_an_f_string_every_python_parses_passes(self) -> None:
+        forms = (
+            "f\"{x['a']}\"",
+            'f"""{x["a"]}"""',
+            'f"""{\nx}"""',
+            "f\"{'#'}{'}'}\"",
+            'f"# {x}"',
+            'f"\\n{x}\\\\"',
+            'f"{x:\\t>3}"',
+            'f"{x!r:>{y}}{{{z}}}"',
+            'f"""{f\'{x["a"]}\'}"""',
+            'f"{ {1: x}[1] }"',
+            'f"a\\\n{x}"',
+            '"\\n" + f"{x}"',
+        )
+        body = "".join(f"\n\ndef pick_{index}(x, y, z):\n    return {form}\n" for index, form in enumerate(forms))
+        self.assertEqual([], self.problems({"skills/alpha/scripts/alpha.py": good_script(body)}))
+
+    def test_no_entry_point_fails(self) -> None:
+        self.assertEqual(
+            ["no entry point was found, so nothing shows that one checks the Python floor"], self.problems({})
+        )
+
+    def test_a_file_that_cannot_be_read_is_reported(self) -> None:
+        name = "skills/beta/scripts/beta.py"
+        problems = self.problems({"skills/alpha/scripts/alpha.py": good_script(), name: "def broken(:\n"})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith(f"{name} "), problems[0])
+
+    def test_each_statement_that_only_resembles_an_allowed_one_before_the_console_import_fails(self) -> None:
+        core = "Path(__file__).resolve().parents[2]"
+        full = f'str({core} / "ejryan89-skill-core" / "scripts")'
+        statements = (
+            # A string that is no docstring, since a statement stands before it.
+            "'a note'",
+            "import sys as system",
+            "import sys, os",
+            "from pathlib import Path as Folder",
+            "from pathlib import *",
+            "from .pathlib import Path",
+            # A path statement that differs from the one allowed: its call, its place, its folders, or its value.
+            f"sys.path.append({full})",
+            f"sys.path.insert(1, {full})",
+            f"sys.path.insert(index=0, object={full})",
+            f'sys.path.insert(0, str({core} / "ejryan89-skill-core"))',
+            f'sys.path.insert(0, str({core} / "scripts"))',
+            f'sys.path.insert(0, str({core}.absolute() / "ejryan89-skill-core" / "scripts"))',
+            f'sys.path.insert(0, str({core}.name / "ejryan89-skill-core" / "scripts"))',
+            'sys.path.insert(0, str(ROOT / "ejryan89-skill-core" / "scripts"))',
+            'sys.path.insert(0, (lambda: 0)() / "ejryan89-skill-core" / "scripts")',
+            # A second statement for ejryan89-skill-core, though each alone is allowed.
+            CORE_LINE.strip(),
+        )
+        for statement in statements:
+            with self.subTest(statement=statement):
+                body = (
+                    "import sys\nfrom pathlib import Path\n\n"
+                    + CORE_LINE
+                    + statement
+                    + "\nfrom console import run_main\n"
+                )
+                problems = self.problems({"skills/alpha/scripts/alpha.py": script(body)})
+                self.assertEqual(1, len(problems), problems)
+                self.assertRegex(
+                    problems[0], r"^skills/alpha/scripts/alpha\.py:14: `.*` runs before `from console import "
+                )
+
+    def test_an_import_that_is_not_consoles_run_main_is_no_check(self) -> None:
+        # exit_tables reads each as an entry point still, through the import inside the main block.
+        for statement in ("from .console import run_main", "from console import use_utf8_output"):
+            with self.subTest(statement=statement):
+                files = {
+                    "skills/alpha/scripts/alpha.py": script(statement + "\n").replace(
+                        "    run_main(main)", "    from console import run_main\n\n    run_main(main)"
+                    )
+                }
+                self.assertIn(
+                    "skills/alpha/scripts/alpha.py: imports no run_main from console at module level, so nothing "
+                    "checks the Python floor before it runs; start it as docs/adding-a-skill.md's "
+                    '"Script results" says',
+                    self.problems(files),
+                )
+
     def test_console_and_the_floor_module_are_held_to_the_oldest_grammar_and_their_imports(self) -> None:
         entry = {"skills/alpha/scripts/alpha.py": good_script()}
         console_first = GOOD_CONSOLE.replace(
@@ -205,11 +326,46 @@ class EntryPointFloorFixtures(unittest.TestCase):
             "MINIMUM_PYTHON = (3, 12, 0)\n", "MINIMUM_PYTHON = (3, 12, 0)\nKIND = int | str\n"
         )
         floor_grammar = GOOD_FLOOR.replace("MINIMUM_PYTHON = (3, 12, 0)\n", "type Version = tuple[int, ...]\n")
+        check = "import python_floor  # noqa: F401 - the check\n"
+        not_first = (
+            "its first statement after its docstring and __future__ is not `import python_floor`, so what it runs "
+            "before that runs before the Python floor is checked"
+        )
+        future = "from __future__ import annotations\n"
         cases = [
+            ({CONSOLE.as_posix(): console_first}, f"{CONSOLE.as_posix()}:5: {not_first}"),
+            # A leading statement that is no docstring runs, whatever it calls.
+            ({CONSOLE.as_posix(): f"print()\n{check}"}, f"{CONSOLE.as_posix()}:1: {not_first}"),
+            ({CONSOLE.as_posix(): f"0\n{check}"}, f"{CONSOLE.as_posix()}:1: {not_first}"),
             (
-                {CONSOLE.as_posix(): console_first},
-                f"{CONSOLE.as_posix()}:5: its first import after __future__ is not `import python_floor`, so its "
-                "other imports run before the Python floor is checked",
+                {CONSOLE.as_posix(): GOOD_CONSOLE.replace(check, "import python_floor, io\n")},
+                f"{CONSOLE.as_posix()}:5: {not_first}",
+            ),
+            (
+                {CONSOLE.as_posix(): '"""Console."""\n'},
+                f"{CONSOLE.as_posix()}: never imports python_floor, so nothing it runs checks the Python floor",
+            ),
+            (
+                {CONSOLE.as_posix(): GOOD_CONSOLE + "\n\ntype Version = int\n"},
+                f"{CONSOLE.as_posix()}:14: does not parse as Python 3.8 grammar",
+            ),
+            (
+                {FLOOR.as_posix(): GOOD_FLOOR.replace("import sys\n", "import os\nimport sys\n")},
+                f"{FLOOR.as_posix()}:5: imports os; it imports sys alone",
+            ),
+            (
+                {FLOOR.as_posix(): GOOD_FLOOR.replace("import sys\n", "import sys\nfrom . import flat_text\n")},
+                f"{FLOOR.as_posix()}:6: imports .; it imports sys alone",
+            ),
+            # Without the __future__ import an older Python evaluates the annotations, whose `|` it cannot.
+            (
+                {FLOOR.as_posix(): GOOD_FLOOR.replace(future, "")},
+                f"{FLOOR.as_posix()}: has no `from __future__ import annotations`, so an older Python evaluates its "
+                "annotations, which may hold a `|` it cannot",
+            ),
+            (
+                {FLOOR.as_posix(): GOOD_FLOOR + "\n\ndef both(a, b):\n    a |= b\n    return a\n"},
+                f"{FLOOR.as_posix()}:19: `a |= b` is a `|` outside an annotation",
             ),
             (
                 {FLOOR.as_posix(): floor_imports},
