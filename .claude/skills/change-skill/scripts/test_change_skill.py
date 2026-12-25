@@ -302,10 +302,56 @@ class GateTests(unittest.TestCase):
         body = skill_text("Alpha does a thing. Use it when asked.", body="Run it twice.\n")
         self.assertEqual(["GATE audit-skill alpha"], self.gates(committed={"skills/alpha/SKILL.md": body}))
 
-    def test_a_suite_or_script_change_owes_the_cost_audit_alone(self) -> None:
-        self.assertEqual(
-            ["GATE audit-skill alpha"], self.gates(uncommitted={"skills/alpha/scripts/test_alpha.py": "pass\n"})
-        )
+    def test_what_an_agent_reads_owes_the_audit_a_script_owes_it_if_its_output_changed_and_a_suite_owes_none(
+        self,
+    ) -> None:
+        body = skill_text("Alpha does a thing. Use it when asked.", body="Run it twice.\n")
+        metadata = json.dumps({"tools": ["gh"], "agent_deps": []}) + "\n"
+        reference = "REGENERATE python tools/skill_reference.py --write"
+        always, if_output = "GATE audit-skill alpha", "GATE audit-skill alpha if-output"
+        script, suite = {"skills/alpha/scripts/alpha.py": "1\n"}, {"skills/alpha/scripts/test_alpha.py": "pass\n"}
+        cases: dict[str, tuple[Mapping[str, str], list[str]]] = {
+            "Markdown": ({"skills/alpha/SKILL.md": body}, [always]),
+            "a reference": ({"skills/alpha/references/rules.md": "# Rules\n"}, [always]),
+            "a reference that is no Markdown": ({"skills/alpha/references/rules.json": "{}\n"}, [always]),
+            "Markdown beside the scripts": ({"skills/alpha/scripts/notes.md": "# Notes\n"}, [always]),
+            "metadata": ({"deploy-meta/alpha.json": metadata}, [reference, always]),
+            "a script": (script, [if_output]),
+            "a script that is no Python": ({"skills/alpha/scripts/alpha.sh": "true\n"}, [if_output]),
+            "a suite": (suite, []),
+            "a script and its suite": ({**script, **suite}, [if_output]),
+            "a script and Markdown": ({**script, "skills/alpha/SKILL.md": body}, [always]),
+            "a repository skill's Markdown": (
+                {".claude/skills/beta/references/rules.md": "# Rules\n"},
+                ["GATE audit-skill beta"],
+            ),
+            "a repository skill's script": (
+                {".claude/skills/beta/scripts/beta.py": "1\n"},
+                ["GATE audit-skill beta if-output"],
+            ),
+            "a repository skill's suite": ({".claude/skills/beta/scripts/test_beta.py": "pass\n"}, []),
+        }
+        for name, (files, expected) in cases.items():
+            with self.subTest(change=name):
+                self.assertEqual(expected, self.gates(uncommitted=files))
+                git(self.root, "checkout", "-q", "--", ".")
+                git(self.root, "clean", "-q", "-f", "-d")
+
+    def test_a_removed_reference_owes_the_audit_and_a_removed_suite_owes_none(self) -> None:
+        self.on_main({"skills/alpha/references/rules.md": "# Rules\n", "skills/alpha/scripts/test_alpha.py": "pass\n"})
+        (self.root / "skills/alpha/scripts/test_alpha.py").unlink()
+        self.assertEqual([], self.gates())
+        (self.root / "skills/alpha/references/rules.md").unlink()
+        self.assertEqual(["GATE audit-skill alpha"], self.gates())
+
+    def test_a_script_beside_a_changed_agent_owes_the_audit_of_the_skill_declaring_it(self) -> None:
+        changed = {"agents/helper.md": "---\nname: helper\n---\n\nHelp more.\n", "skills/gamma/scripts/g.py": "1\n"}
+        self.assertEqual(["GATE audit-skill gamma", "GATE runtime-canary gamma"], self.gates(uncommitted=changed))
+
+    def test_the_audits_owed_come_before_those_a_printed_line_decides(self) -> None:
+        body = skill_text("Gamma does a thing. Use it when asked.", body="Run it twice.\n")
+        changed = {"skills/alpha/scripts/alpha.py": "1\n", ".claude/skills/beta/references/rules.md": body}
+        self.assertEqual(["GATE audit-skill beta", "GATE audit-skill alpha if-output"], self.gates(uncommitted=changed))
 
     def test_a_description_change_owes_the_reference_the_canary_and_the_trigger_run(self) -> None:
         changed = skill_text("Alpha does another thing. Use it when asked.")
@@ -427,12 +473,15 @@ class GateTests(unittest.TestCase):
         (self.root / "deploy-meta" / "gamma.json").write_bytes(b'{"agent_deps": ["\xff"]}\n')
         git(self.root, "commit", "-q", "-am", "gamma's metadata in another codec")
         git(self.root, "branch", "-f", "main", "HEAD")
-        self.assertEqual(["GATE audit-skill alpha"], self.gates(uncommitted={"skills/alpha/scripts/alpha.py": "1\n"}))
+        self.assertEqual(
+            ["GATE audit-skill alpha if-output"], self.gates(uncommitted={"skills/alpha/scripts/alpha.py": "1\n"})
+        )
 
     def on_main(self, files: Mapping[str, str]) -> None:
         """The files committed as main's own, so the change the gates read starts from them."""
         write(self.root, files)
-        git(self.root, "commit", "-q", "-am", "metadata on main")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "files on main")
         git(self.root, "branch", "-f", "main", "HEAD")
 
     def test_skill_deps_of_another_kind_owe_the_evaluation_their_reach_could_hold(self) -> None:
@@ -444,7 +493,7 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(
                     [
                         "REGENERATE python tools/runtime_prompts.py --write",
-                        "GATE audit-skill ejryan89-code-review-core",
+                        "GATE audit-skill ejryan89-code-review-core if-output",
                         "GATE evaluate-skill review-prs if-prompt",
                     ],
                     self.gates(uncommitted=pipeline),
@@ -460,12 +509,14 @@ class GateTests(unittest.TestCase):
     def test_unreadable_metadata_owes_nothing_while_no_skill_is_touched_and_no_agent_changes(self) -> None:
         self.on_main({"deploy-meta/gamma.json": '{"agent_deps": "helper"}\n'})
         self.assertEqual([], self.gates(uncommitted={"docs/guide.md": "# Guide, again\n"}))
-        self.assertEqual(["GATE audit-skill alpha"], self.gates(uncommitted={"skills/alpha/scripts/alpha.py": "1\n"}))
+        self.assertEqual(
+            ["GATE audit-skill alpha if-output"], self.gates(uncommitted={"skills/alpha/scripts/alpha.py": "1\n"})
+        )
 
     def test_a_dependencys_unreadable_metadata_owes_the_evaluation_its_reach_could_hold(self) -> None:
         self.on_main({"deploy-meta/ejryan89-code-review-core.json": '{"skill_deps": "ejryan89-skill-core"}\n'})
         self.assertEqual(
-            ["GATE audit-skill alpha", "GATE evaluate-skill review-prs if-prompt"],
+            ["GATE audit-skill alpha if-output", "GATE evaluate-skill review-prs if-prompt"],
             self.gates(uncommitted={"skills/alpha/scripts/alpha.py": "1\n"}),
         )
 
@@ -540,7 +591,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(
             [
                 "REGENERATE python tools/runtime_prompts.py --write",
-                "GATE audit-skill ejryan89-code-review-core",
+                "GATE audit-skill ejryan89-code-review-core if-output",
                 "GATE evaluate-skill review-prs if-prompt",
             ],
             self.gates(
