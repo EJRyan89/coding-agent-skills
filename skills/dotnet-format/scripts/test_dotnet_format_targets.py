@@ -2016,3 +2016,10 @@ def test_a_tie_goes_to_a_sln_over_a_slnx_by_its_suffix_as_dotnet_compares_it(tmp
     named, plain = tmp_path / f"A.{LONG_S}lnx", tmp_path / "B.sln"
     assert targets.best_solution(tmp_path, [plain, named], []) == (named, 0)
     assert targets.best_solution(tmp_path, [tmp_path / "A.slnx", plain], []) == (plain, 0)
+
+
+def test_a_project_s_name_is_read_in_any_case_on_every_platform_as_dotnet_reads_it() -> None:
+    assert [name for name in ("App.csproj", "App.CSPROJ", "App.csproj.user") if targets.is_project_name(name)] == [
+        "App.csproj",
+        "App.CSPROJ",
+    ]

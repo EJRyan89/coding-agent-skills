@@ -221,13 +221,13 @@ line as CommonMark gives it to the fence's content, and places the shell-file-co
 that runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a
 command after a continuation is placed on its own line; an untagged fence is read so when the grammar reads it, and
 holds no Bash otherwise. A fence of any other shell, console, fish, cmd, or PowerShell, places the cue on each line
-whose first word, after its prompt, names a file command, in any case in a cmd or PowerShell fence and as written in a
-console or fish fence, as it reads a Bash fence. A console fence that holds a prompt line is a session, which both the
-cue and the grant checks read on its prompted lines and the lines that continue them, after a backslash or with a `> `
-prompt, without the prompt, the rest being output. A prompt takes a form Pygments' console lexer reads, `$`, `%`, or
-U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a bracketed one, as `[root@host dir]#`, or
-`sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a space; a bare `# ` starts a comment, and
-markdown_sections' session_commands names where the two readings differ. A console fence
+whose first word, after its prompt, names a file command, in any case, as it reads a Bash fence, but as written in a
+console fence with no prompt, any line of which may be output. A console fence that holds a prompt line is a session,
+which both the cue and the grant checks read on its prompted lines and the lines that continue them, after a backslash
+or with a `> ` prompt, without the prompt, the rest being output. A prompt takes a form Pygments' console lexer reads,
+`$`, `%`, or U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a bracketed one, as
+`[root@host dir]#`, or `sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a space; a bare `# `
+starts a comment, and markdown_sections' session_commands names where the two readings differ. A console fence
 with no prompt line is read whole, and another shell's fence on every line, after any `$ ` or `> ` prompt. A fence of
 any other language holds none. A Bash script given to scan is read whole the
 same way. BASH_UNREADABLE <file> <line> <reason> is such a labelled fence, opened at that line, or a script, at its
@@ -340,7 +340,6 @@ from console import run_main
 import argparse
 import ast
 import errno
-import fnmatch
 import os
 import re
 import tempfile
@@ -389,6 +388,7 @@ from markdown_sections import (
     LINE_PROMPT,
     LIST_MARKER,
     POWERSHELL_FENCES,
+    SESSION_FENCES,
     SHELL_FENCES,
     Fence,
     code_block_lines,
@@ -403,7 +403,7 @@ from markdown_sections import (
 from module_assignments import assigned_names, sole_assignment
 from name_lists import listed_names
 from path_containment import relative_within, resolved_path, within, written_refusal
-from path_keys import path_key
+from path_keys import name_matches, opens_as, path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
 from prose_paths import PATH_CHARACTER, RELATIVE_PATH
 from python_names import (
@@ -560,10 +560,6 @@ BASH_FENCES = FENCE_LANGUAGES["shell"] - {"console"}
 FIRST_WORD_FENCES = (
     FENCE_LANGUAGES["shell"] | FENCE_LANGUAGES["fish"] | FENCE_LANGUAGES["cmd"] | FENCE_LANGUAGES["powershell"]
 ) - BASH_FENCES
-# The FIRST_WORD_FENCES labels whose shell finds a command in any case: cmd's and PowerShell's. Bash, which runs a
-# console fence's commands, and fish match a function, an alias, or a builtin as written, and find a program in any
-# case only where the file system ignores case; scan reads their first word as written, as it reads a Bash fence.
-ANY_CASE_FENCES = FENCE_LANGUAGES["cmd"] | FENCE_LANGUAGES["powershell"]
 # Where a command line read by its first word stops naming the command's own words: a redirection, a pipe, or the
 # next command, in a POSIX shell's, fish's, cmd's, and PowerShell's own syntax.
 COMMAND_END = re.compile(r"[>|;&]")
@@ -1208,9 +1204,14 @@ TREE_READ_ALLOWED = {
         ("command_scripts", "errexit_starts", "runs_repository_code"),
     ),
     "listed_entries": (
+        "asks a folder outside the examined one how it compares names: the source tree's runtime prompt samples, or "
+        "the agent definitions beside the skill's root",
+        ("defined_agents", "sample_lines"),
+    ),
+    "confined_entries": (
         "lists a folder outside the examined one: the source tree's runtime prompt samples, its trigger scenarios, or "
         "the agent definitions beside the skill's root",
-        ("defined_agents", "listed_in_folders", "sample_lines"),
+        ("listed_entries", "listed_in_folders"),
     ),
     "listed_in_folders": (
         "lists the source tree's trigger scenario folders for the skill, outside the examined folder",
@@ -1559,6 +1560,11 @@ class SnapshotReader(TreeReader):
     def opens_as(self, path: Path, name: str) -> bool:
         confine(path)
         return super().opens_as(path, name)
+
+    @override
+    def matches(self, path: Path, pattern: str) -> bool:
+        confine(path)
+        return super().matches(path, pattern)
 
     @override
     def listing(self, folder: Path) -> list[Path]:
@@ -2164,24 +2170,33 @@ def opened_path(path: Path) -> Path:
 
 
 def listed_entries(folder: Path, pattern: str) -> list[Path]:
-    """The entries of `folder` whose names match the one-segment glob `pattern`, in path order, as Path.glob matches
-    them, but listed with `file_presence.listed`, which raises for a folder it cannot list, where glob matches nothing
-    there and the audit would answer as though the folder were empty, and leaves out the AppleDouble sidecars macOS
-    writes beside a file on a FAT, exFAT, or SMB volume."""
+    """The entries of `folder` whose names match the one-segment glob `pattern` as the folder compares names, in path
+    order, as confined_entries lists them."""
+    return [path for path in confined_entries(folder) if name_matches(path.name, pattern, folder)]
+
+
+def confined_entries(folder: Path) -> list[Path]:
+    """The entries of `folder` in path order, listed with `file_presence.listed`, which raises for a folder it cannot
+    list, where glob matches nothing there and the audit would answer as though the folder were empty, and leaves out
+    the AppleDouble sidecars macOS writes beside a file on a FAT, exFAT, or SMB volume."""
     confine(folder)
     entries = listed(folder)
     confine_listing(folder, [path.name for path in entries])
-    return [path for path in entries if fnmatch.fnmatch(path.name, pattern)]
+    return entries
 
 
 def listed_in_folders(folder: Path, name: str) -> list[Path]:
-    """The entries named `name` in the folders `folder` holds, in path order, as Path.glob("*/<name>") matches them;
-    `folder` or a folder in it that cannot be listed, or looked at, raises."""
+    """The entry each folder in `folder` gives a program that opens `name` there, in path order; `folder` or a folder
+    in it that cannot be listed, or looked at, raises."""
     confine(folder)
     children = list(folder.iterdir())
     confine_listing(folder, [child.name for child in children])
     return sorted(
-        path for child in children if is_directory(child, other_is_absent=True) for path in listed_entries(child, name)
+        path
+        for child in children
+        if is_directory(child, other_is_absent=True)
+        for path in confined_entries(child)
+        if opens_as(path, name)
     )
 
 
@@ -2552,7 +2567,7 @@ def fence_reads(lines: list[str], start: int) -> dict[int, Counter[str]]:
                     reads[body[line - 1]][path] += 1
                 continue
             session = prompted_commands(fence, lines, BASH_PROMPT, bash_syntax.awaits_more)
-        any_case = label in ANY_CASE_FENCES
+        any_case = not may_hold_output(fence, lines)
         for index, command in first_word_commands(fence, lines) if session is None else session:
             reads[index] = command_line_paths(command, any_case=any_case)
     return reads
@@ -3433,14 +3448,22 @@ def first_word_file_command_lines(fence: Fence, lines: list[str]) -> set[int]:
     each line as CommonMark gives it to the fence's content. A session runs the lines session_commands reads, each
     without its prompt; any other fence runs every line, after its blanks and any `$ ` or `> ` prompt, since the other
     labels name a script. A continuation line's first word is read as a command name though it may be an argument of
-    the command it continues, as `  head` after `$ git log --author \\`. A first word is matched in any case in an
-    ANY_CASE_FENCES fence, and as written otherwise."""
-    any_case = fence.language.casefold() in ANY_CASE_FENCES
+    the command it continues, as `  head` after `$ git log --author \\`. A first word is matched in any case, but in
+    a fence that may hold output, as may_hold_output reads one, as written."""
+    any_case = not may_hold_output(fence, lines)
     return {
         index
         for index, text in first_word_commands(fence, lines)
         if first_word_runs_file_command(text, any_case=any_case)
     }
+
+
+def may_hold_output(fence: Fence, lines: list[str]) -> bool:
+    """Whether a command's output may stand among the lines read as a fence's commands: a session's fence that shows no
+    prompt to tell the two apart, where `Find the file` may be a line a program printed."""
+    return (
+        fence.language.casefold() in SESSION_FENCES and session_commands(fence, lines, bash_syntax.awaits_more) is None
+    )
 
 
 def first_word_commands(fence: Fence, lines: list[str]) -> list[tuple[int, str]]:
@@ -3456,7 +3479,7 @@ def first_word_commands(fence: Fence, lines: list[str]) -> list[tuple[int, str]]
 def first_word_runs_file_command(command: str, *, any_case: bool) -> bool:
     """Whether a command of a FIRST_WORD_FENCES fence, without its prompt, starts with one of SHELL_FILE_COMMANDS
     after its blanks, by its file name without `.exe`: in any case when `any_case` is set, as PowerShell and cmd find
-    a program, and as written otherwise, as Bash and fish match a command."""
+    a program, and Bash and fish one in a folder that ignores case, and as written otherwise."""
     words = command.split()
     if not words:
         return False

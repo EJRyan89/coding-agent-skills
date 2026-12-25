@@ -11,6 +11,7 @@ import hashlib
 import io
 import itertools
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -32,6 +33,7 @@ import flat_text
 import folder_walk
 import link_probe
 import markdown_literal
+import path_keys
 import pytest
 from folder_walk import SKIPPED_FOLDERS
 from markdown_sections import document_headings, markdown_section
@@ -1326,6 +1328,32 @@ class ParityTests(unittest.TestCase):
         self.assertTrue(
             any(f.severity == "ERROR" and "allowlist" in f.message for f in result.findings),
         )
+
+    def test_a_manifest_path_is_held_to_the_allowlist_as_git_spells_it_on_every_platform(self) -> None:
+        # Windows' path case, which fnmatch.fnmatch folds through, stands in for this machine's.
+        for normcase in (os.path.normcase, ntpath.normcase):
+            with self.subTest(normcase=normcase.__module__), mock.patch.object(os.path, "normcase", normcase):
+                self.assertIsNone(audit.validate_manifest_path(".github/agents/reviewer.md"))
+                self.assertEqual(
+                    "path not in manifest allowlist: .GitHub/agents/reviewer.md",
+                    audit.validate_manifest_path(".GitHub/agents/reviewer.md"),
+                )
+                # The wildcard takes the slash too, so the segment count is what refuses a deeper path.
+                self.assertEqual(
+                    "skill projection path must have exactly one skill-name segment: .github/skills/a/b/SKILL.md",
+                    audit.validate_manifest_path(".github/skills/a/b/SKILL.md"),
+                )
+
+    def test_a_folder_s_entries_match_a_pattern_as_the_folder_compares_names(self) -> None:
+        folder = self.root / "listed"
+        folder.mkdir()
+        rules = folder / "Rules.MD"
+        rules.write_text("x\n", encoding="utf-8")
+        found = [rules] if (folder / "rules.md").exists() else []
+        self.assertEqual(found, audit.list_directory(self.root, folder, "*.md").paths)
+        for folds in (True, False):
+            with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds):
+                self.assertEqual([rules] if folds else [], audit.list_directory(self.root, folder, "*.md").paths)
 
     def test_ownership_marker_missing(self) -> None:
         (self.root / "AGENTS.md").write_text("# Plain AGENTS.md\n\nNo marker.\n", encoding="utf-8")

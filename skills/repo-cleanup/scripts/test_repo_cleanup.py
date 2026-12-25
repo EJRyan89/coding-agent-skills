@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import cleanup_policy
 import git_client
+import path_keys
 import private_folder
 import repo_cleanup as rc
 from git_client import GitClient, GitError, GitResult
@@ -2339,6 +2340,15 @@ class RemoveWorktreeTests(WorktreeTestCase):
         ):
             with self.subTest(entry=entry):
                 self.assertEqual(regenerable, is_regenerable(entry, tree, shipped))
+
+    def test_a_project_file_is_found_as_its_folder_compares_names(self) -> None:
+        folder = self.root / "cased"
+        folder.mkdir()
+        (folder / "App.CSPROJ").write_text("x", encoding="utf-8")
+        self.assertEqual((folder / "app.csproj").exists(), rc.holds_project(folder, ("*.csproj",)))
+        for folds in (True, False):
+            with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds):
+                self.assertEqual(folds, rc.holds_project(folder, ("*.sln", "*.csproj")))
 
     def test_a_projects_build_and_ide_output_is_removed_with_its_worktree_and_a_bin_without_one_keeps_it(self) -> None:
         for name in ("App/App.csproj", "web/package.json"):

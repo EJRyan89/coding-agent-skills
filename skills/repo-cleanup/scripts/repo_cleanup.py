@@ -46,7 +46,6 @@ from console import run_main
 
 import argparse
 import dataclasses
-import fnmatch
 import hashlib
 import json
 import os
@@ -79,7 +78,7 @@ from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import COUNT_START, listed_name, quoted
 from path_containment import refused_in, relative_within, within
-from path_keys import name_key, path_key
+from path_keys import name_key, name_matches, path_key
 from remote_url import several_urls
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
@@ -1444,7 +1443,7 @@ def regenerable_file(services: Services, worktree: str, path: str, policy: Polic
 
 
 def holds_project(holder: Path, patterns: tuple[str, ...]) -> bool:
-    """Whether a file in `holder` matches one of the project file `patterns`, as Path.glob matches a name.
+    """Whether a file in `holder` matches one of the project file `patterns`, as the folder compares names.
 
     The folder is listed with iterdir, so one that cannot be listed, or a match that cannot be looked at, raises
     CleanupError, which keeps the worktree with that reason, where glob would match nothing there and the reason
@@ -1452,7 +1451,7 @@ def holds_project(holder: Path, patterns: tuple[str, ...]) -> bool:
     """
     try:
         return any(
-            fnmatch.fnmatch(found.name, pattern) and file_presence.is_present(found, other_is_absent=True)
+            name_matches(found.name, pattern, holder) and file_presence.is_present(found, other_is_absent=True)
             for found in holder.iterdir()
             for pattern in patterns
         )

@@ -19,6 +19,7 @@ from typing import NoReturn, override
 from unittest import mock
 
 import file_presence
+import path_keys
 from harness import backup_entry, install_entry, make_directory_link, tree_state
 from test_recovery_migration import RecoveryTestCase
 
@@ -549,6 +550,18 @@ class PreviewIOTests(unittest.TestCase):
             for pattern in ("*/SKILL.md", "**"):
                 with self.subTest(folder=folder.name, pattern=pattern), self.assertRaises(ValueError):
                     self.preview.matching(folder, pattern)
+
+    def test_a_name_the_preview_moved_in_matches_as_the_folder_on_disk_compares_names(self) -> None:
+        # One entry is on disk and one moved in by the preview, so both halves of the listing answer alike.
+        on_disk, moved_in = self.root / "held.OLD", self.root / "moved.OLD"
+        on_disk.mkdir()
+        self.laid_out()
+        self.preview.relocate(self.alpha, moved_in)
+        both = [on_disk, moved_in]
+        self.assertEqual(both if (self.root / "HELD.old").exists() else [], self.preview.matching(self.root, "*.old"))
+        for folds in (True, False):
+            with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds):
+                self.assertEqual(both if folds else [], self.preview.matching(self.root, "*.old"))
 
     def test_a_folder_the_preview_made_and_one_absent_are_listed_and_refused_as_the_disk_does(self) -> None:
         # A deletion finished in a folder the preview made lists what the preview moved into it, and stops where the

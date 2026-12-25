@@ -1184,7 +1184,9 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/validation/duplication.py::DuplicationPolicies::test_repository_copies_only_what_it_sanctions`,
   which fails a version's numbers read by hand outside the version reader, and a path case-folded by hand outside
   the path key, and os.path.normcase of a path or a name anywhere outside the path key's module, and a name compared
-  with the Git directory's name by equality other than through the name key;
+  with the Git directory's name by equality other than through the name key, and fnmatch.fnmatch or fnmatch.filter
+  anywhere;
+  `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_matched_as_the_platform_compares_names_fails_and_one_its_folder_compares_passes`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_compared_with_git_by_hand_fails_and_one_keyed_by_its_folder_passes`,
   `skills/ejryan89-skill-core/scripts/test_versions.py::OrderTests::test_versions_order_by_number_never_as_text`,
   `skills/ejryan89-skill-core/scripts/test_path_keys.py::PathKeyTests::test_two_spellings_of_one_path_have_one_key`,

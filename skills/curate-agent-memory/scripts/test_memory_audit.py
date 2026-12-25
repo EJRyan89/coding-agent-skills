@@ -14,7 +14,15 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack, chdir, contextmanager, nullcontext, redirect_stderr, redirect_stdout
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    chdir,
+    contextmanager,
+    nullcontext,
+    redirect_stderr,
+    redirect_stdout,
+)
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -5119,6 +5127,17 @@ def test_an_instruction_file_is_found_by_the_name_its_folder_gives_it(tmp_path: 
     assert memory_audit.destination_files(tmp_path, []) == expected
 
 
+def test_a_file_a_wildcard_pattern_names_is_found_as_its_folder_compares_names(tmp_path: Path) -> None:
+    guide = write(tmp_path / "docs" / "Guide.MD", "rules\n")
+    found = [guide] if (tmp_path / "docs" / "guide.md").exists() else []
+    assert memory_audit.pattern_files(tmp_path, "docs/**/*.md") == found
+    assert memory_audit.user_pattern_files(tmp_path, "docs/**/*.md") == found
+    for folds in (True, False):
+        with mock.patch.object(path_keys, "folds_case", return_value=folds):
+            assert memory_audit.pattern_files(tmp_path, "docs/**/*.md") == ([guide] if folds else [])
+            assert memory_audit.user_pattern_files(tmp_path, "docs/**/*.md") == ([guide] if folds else [])
+
+
 def test_a_folder_a_destination_pattern_matches_is_passed_over(tmp_path: Path) -> None:
     guide = write(tmp_path / "docs" / "guide.md", "rules\n")
     (tmp_path / "docs" / "folder.md").mkdir()
@@ -5136,6 +5155,21 @@ def test_memory_entries_lists_the_memory_files_and_names_what_is_none(tmp_path: 
     files, others = memory_audit.memory_entries(store)
     assert [path.name for path in files] == ["alpha.md", "beta.md"]
     assert others == [("folder.md", "not a regular file")]
+
+
+def test_the_listing_the_index_and_delete_agree_on_a_memory_file_s_name_in_another_case(tmp_path: Path) -> None:
+    # The store itself is asked, so Notes.MD is a memory file for all three where it folds case, and for none where it
+    # keeps it.
+    store = tmp_path / "memory"
+    notes = write(store / "Notes.MD", "x\n")
+    answers: list[tuple[bool, AbstractContextManager[object]]] = [((store / "notes.md").exists(), nullcontext())]
+    answers += [(folds, mock.patch.object(path_keys, "folds_case", return_value=folds)) for folds in (True, False)]
+    for folds, answered in answers:
+        with answered:
+            problem = None if folds else "not a .md file"
+            assert memory_audit.memory_entries(store) == ([notes] if folds else [], [])
+            assert memory_audit.index_target_problem(store, "Notes.MD") == problem
+            assert memory_audit.refusal(store, "Notes.MD") == problem
 
 
 # The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the listing is

@@ -6498,7 +6498,7 @@ def test_another_shell_s_fence_runs_the_program_each_line_s_first_word_names(tmp
     assert not [line for line in lines if line.startswith("BASH_UNREADABLE ")]
 
 
-def test_a_console_fence_with_a_prompt_reads_its_prompted_and_continuation_lines_as_written(tmp_path: Path) -> None:
+def test_a_console_fence_with_a_prompt_reads_its_prompted_and_continuation_lines_and_no_output(tmp_path: Path) -> None:
     skill = write(
         tmp_path / "SKILL.md",
         "```console\n"
@@ -6508,7 +6508,7 @@ def test_a_console_fence_with_a_prompt_reads_its_prompted_and_continuation_lines
         "$ echo a |\n"
         "> cat y\n"  # 6: the continuation of the command above
         "  $ cat x\n"  # 7: a prompt after blanks
-        "$ Cat x\n"  # 8: Bash matches a command's name as written
+        "$ Cat x\n"  # 8: a folder that ignores case, as macOS's does, gives Bash cat for Cat
         "done\n"
         "> cat z\n"  # 10: a `> ` line after output is output too
         "$ cat a | \\\n"  # 11
@@ -6524,35 +6524,36 @@ def test_a_console_fence_with_a_prompt_reads_its_prompted_and_continuation_lines
         "cat v\n"  # 21
         "```\n",
     )
-    assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [6, 7, 11, 12, 17, 21]
+    assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [6, 7, 8, 11, 12, 17, 21]
 
 
-def test_a_console_fence_without_a_prompt_reads_every_line_and_each_shell_matches_as_it_finds_a_program(
+def test_a_console_fence_without_a_prompt_reads_every_line_as_written_and_a_script_s_in_any_case(
     tmp_path: Path,
 ) -> None:
     skill = write(
         tmp_path / "SKILL.md",
         "```console\n"
-        "Ls is fun\n"  # 2: Bash and fish match a command's name as written
+        "Ls is fun\n"  # 2: with no prompt, a line may be output, so its first word is read as written
         "cat x\n"  # 3: with no prompt to tell a command from output, every line is read
         "```\n"
         "```fish\n"
-        "Cat x\n"
+        "Cat x\n"  # 6: a script's line is a command, which fish finds as Bash does
         "grep x y\n"  # 7
+        "$ Cat x\n"  # 8
         "```\n"
         "```cmd\n"
-        "CAT.EXE x\n"  # 10: cmd and PowerShell find a program in any case
+        "CAT.EXE x\n"  # 11: cmd and PowerShell find a program in any case
         "```\n"
         "```powershell\n"
-        "Cat x\n"  # 13
+        "Cat x\n"  # 14
         "```\n"
         "```console\n"
         "$HOME/bin/tool x\n"  # a `$` with no space after it is no prompt
         "$\n"
-        "cat x\n"  # 18: so this fence is read whole
+        "cat x\n"  # 19: so this fence is read whole
         "```\n",
     )
-    assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [3, 7, 10, 13, 18]
+    assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [3, 6, 7, 8, 11, 14, 19]
 
 
 def grant_lines(tmp_path: Path, allowed: list[str], body: str) -> list[str]:
@@ -7108,10 +7109,29 @@ def test_every_shell_fence_after_another_fence_is_read_by_its_commands(tmp_path:
     assert outside_report(folder) == ["OUTSIDE_MISSING SKILL.md:8 ../read.md", "TOTAL outside 0 0 0"]
 
 
-def test_a_file_command_is_found_in_any_case_only_in_a_shell_that_finds_one_so(tmp_path: Path) -> None:
-    # PowerShell runs `CAT` as cat; fish, like Bash, runs no command of that name.
-    folder = source_skill(tmp_path, "```powershell\nCAT ../shouted.md\n```\n```fish\nCAT ../fish.md\n```\n")
-    assert outside_report(folder) == ["OUTSIDE_MISSING SKILL.md:5 ../shouted.md", "TOTAL outside 0 0 0"]
+def test_a_file_command_is_found_in_any_case_but_in_a_console_fence_with_no_prompt(tmp_path: Path) -> None:
+    # PowerShell runs `CAT` as cat, and so does Bash or fish in a folder that ignores case; a line of a console fence
+    # with no prompt may be output, so it is read as written.
+    folder = source_skill(
+        tmp_path,
+        "```powershell\nCAT ../shouted.md\n```\n```fish\nCAT ../fish.md\n$ CAT ../prompted.md\n```\n"
+        "```bash\n$ CAT ../session.md\nCAT ../output.md\n```\n```console\nCAT ../unprompted.md\n```\n",
+    )
+    assert outside_report(folder) == [
+        "OUTSIDE_MISSING SKILL.md:5 ../shouted.md",
+        "OUTSIDE_MISSING SKILL.md:8 ../fish.md",
+        "OUTSIDE_MISSING SKILL.md:9 ../prompted.md",
+        "OUTSIDE_MISSING SKILL.md:12 ../session.md",
+        "TOTAL outside 0 0 0",
+    ]
+
+
+def test_a_folder_s_entries_are_named_as_the_folder_compares_names(tmp_path: Path) -> None:
+    sample = write(tmp_path / "samples" / "Sample.TXT", "x\n")
+    scenario = write(tmp_path / "scenarios" / "one" / "Scenario.JSON", "{}\n")
+    folds = (tmp_path / "samples" / "sample.txt").exists()
+    assert skill_inventory.listed_entries(sample.parent, "*.txt") == ([sample] if folds else [])
+    assert skill_inventory.listed_in_folders(tmp_path / "scenarios", "scenario.json") == ([scenario] if folds else [])
 
 
 def test_a_path_a_file_command_reads_twice_is_named_twice_and_one_it_also_writes_once(tmp_path: Path) -> None:

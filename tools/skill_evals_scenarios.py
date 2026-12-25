@@ -4,7 +4,6 @@ expectations each run is judged against."""
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import os
 import re
 import shutil
@@ -1421,7 +1420,7 @@ def held_files(directory: Path) -> list[tuple[str, str]]:
         (tree, path.relative_to(directory / tree).as_posix())
         for tree in ("base", "head")
         for path in _files_below(directory / tree)
-        if fnmatch.fnmatch(path.name, f"*{HELD}")
+        if path.name.endswith(HELD)
     ]
 
 
