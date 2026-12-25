@@ -3,6 +3,7 @@ summary."""
 
 from __future__ import annotations
 
+import itertools
 import os
 import subprocess
 import sys
@@ -313,26 +314,29 @@ def _settle(job: Job, outcome: Failure | Terminated | None, endings: list[Termin
     return outcome
 
 
-def _attempts(job: Job, started: float) -> tuple[Failure | Terminated | None, list[Terminated]]:
+def _attempts(job: Job, started: float) -> tuple[Failure | Terminated | None, list[Terminated], list[float]]:
     """Run a job, starting it again up to TERMINATION_RETRIES times while its program is ended before any output, and
-    return its last attempt's outcome and the endings that started it again."""
+    return its last attempt's outcome, the endings that started it again, and when each attempt started."""
     endings: list[Terminated] = []
+    starts = [started]
     outcome = _attempt(job)
     while isinstance(outcome, Terminated) and len(endings) < TERMINATION_RETRIES:
         endings.append(outcome)
+        starts.append(time.perf_counter())
         with OUTPUT_LOCK:
             print(
-                f"RETRY {time.perf_counter() - started:6.1f}s {job.label}: {outcome}; a termination, not a failed "
-                "check, so it starts once more",
+                f"RETRY {starts[-1] - starts[-2]:6.1f}s {job.label}: {outcome}; a termination, not a failed check, so "
+                "it starts once more",
                 flush=True,
             )
         outcome = _attempt(job)
-    return outcome, endings
+    return outcome, endings, starts
 
 
 def status_line(failed: bool, seconds: float, label: str) -> str:
-    """The line a verbose run prints for a finished job or policy check, `ok <seconds>s <label>` or `FAIL <seconds>s
-    <label>`, which tools/record_job_seconds.py reads to record each one's seconds: the one writer of that line."""
+    """The line a verbose run prints for a finished job, by its last attempt's seconds, or policy check, `ok <seconds>s
+    <label>` or `FAIL <seconds>s <label>`, which tools/record_job_seconds.py reads to record each one's seconds: the
+    one writer of that line."""
     return f"{'FAIL' if failed else 'ok'} {seconds:6.1f}s {label}"
 
 
@@ -348,17 +352,17 @@ def near_limit_notes(seconds: float) -> list[str]:
 
 def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, list[str]]:
     """Run a job as _attempts does and return its failure, its retry, and, when it passes, the notes its last attempt's
-    programs kept, with one more when it neared the time limit. A passing job with notes prints its line, as a verbose
-    run prints every job's, and a NOTE line for each note."""
+    programs kept, with one more when an attempt neared the time limit. A passing job with notes prints its line, as a
+    verbose run prints every job's, and a NOTE line for each note."""
     started = time.perf_counter()
     try:
-        outcome, endings = _attempts(job, started)
+        outcome, endings, starts = _attempts(job, started)
         notes: list[str] = _JOB_NOTES.kept
     finally:
         del _JOB_NOTES.kept
-    seconds = time.perf_counter() - started
+    attempts = [end - start for start, end in itertools.pairwise([*starts, time.perf_counter()])]
     failure = _settle(job, outcome, endings)
-    notes = [] if failure is not None else [*notes, *near_limit_notes(seconds)]
+    notes = [] if failure is not None else [*notes, *near_limit_notes(max(attempts))]
     retry = None
     if endings:
         result = "passed" if failure is None else "was ended again" if failure.terminated else "failed"
@@ -366,7 +370,7 @@ def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, lis
     if verbose or failure is not None or endings or notes:
         note = f" (retried after status {endings[0].status})" if endings else ""
         with OUTPUT_LOCK:
-            print(f"{status_line(failure is not None, seconds, job.label)}{note}", flush=True)
+            print(f"{status_line(failure is not None, attempts[-1], job.label)}{note}", flush=True)
             for kept in notes:
                 print(f"NOTE {job.label}: {kept}", flush=True)
     return failure, retry, notes

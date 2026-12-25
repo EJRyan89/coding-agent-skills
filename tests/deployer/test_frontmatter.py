@@ -665,6 +665,198 @@ class DocumentTests(unittest.TestCase):
             self.assertEqual(f"{path} cannot be read: Permission denied", str(raised.exception))
 
 
+class GrantTests(unittest.TestCase):
+    def test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads(self) -> None:
+        # A list, a scalar whose entries commas, spaces, or a block scalar's lines separate, and a list item that
+        # holds two entries each give one grant per entry, its pattern whole up to the parenthesis that closes it.
+        expected = ["Read", 'Bash(bash "x.sh" *)', "Bash(echo $(date) *)", "Agent"]
+        for block in (
+            'allowed-tools: ["Read", "Bash(bash \\"x.sh\\" *)", "Bash(echo $(date) *)", "Agent"]',
+            'allowed-tools: Read, Bash(bash "x.sh" *), Bash(echo $(date) *), Agent',
+            'allowed-tools: Read Bash(bash "x.sh" *) Bash(echo $(date) *) Agent',
+            'allowed-tools: |\n  Read\n  Bash(bash "x.sh" *)\n  Bash(echo $(date) *)\n  Agent',
+            'allowed-tools:\n  - Read, Bash(bash "x.sh" *)\n  - Bash(echo $(date) *)\n  - Agent\n  - Read',
+        ):
+            with self.subTest(block=block):
+                value = parse(block).value(frontmatter.ALLOWED_TOOLS_KEY)
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+
+    def test_an_entry_s_name_pattern_and_wildcard_are_read_as_written(self) -> None:
+        self.assertEqual([], frontmatter.allowed_grants(None))
+        self.assertEqual(
+            [("Bash", "git log:*"), ("mcp__docs__search", None)],
+            frontmatter.allowed_entries("Bash(git log:*), mcp__docs__search"),
+        )
+        # A `*` outside a pattern names every tool.
+        self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b)'))
+
+    def test_a_pattern_whose_end_is_unclear_is_refused_by_every_reader_rather_than_taking_the_entries_after_it(
+        self,
+    ) -> None:
+        # Its text would hold the grants written after it, so a reader would report a skill that grants Agent as one
+        # that does not. No runtime's page says how it reads a quoted or an escaped parenthesis, so where one changes
+        # the end, neither reading is taken.
+        opened = "leaves the pattern of Bash open; close its parenthesis"
+        quoted = (
+            "a quoted or escaped parenthesis changes where the pattern of Bash ends; take it, or the quote, out of "
+            "the pattern"
+        )
+        for value, reason in (
+            ("Bash(a, b", opened),
+            ("Read, Bash(a (b), Agent", opened),
+            (["Agent", "Bash(x"], opened),
+            ('Read, Bash(grep "(" *), Agent', quoted),
+            ('Read, Bash(printf "(" *), Agent, Workflow', quoted),
+            ("Read, Bash(grep '(' *), Agent", quoted),
+            ('Bash(printf ")" *), Agent', quoted),
+            # Nothing is left open: the second grant's parenthesis closes the first's.
+            ('Bash(grep "(" *), Agent, Bash(grep ")" *)', quoted),
+            (r"Bash(grep \( *), Agent, Bash(grep \) *)", quoted),
+            (r"Bash(grep \"(\" *), Agent, Bash(grep \")\" *)", quoted),
+            (r'Bash(grep "\"(" *), Agent, Bash(grep ")\"" *)', quoted),
+            (['Bash(grep "(" *)', "Agent"], quoted),
+            # Two apostrophes in one text quote what stands between them, the first pattern's end included.
+            ("Bash(echo don't *), Agent, Bash(echo won't *)", quoted),
+        ):
+            for reader in (frontmatter.allowed_entries, frontmatter.allowed_grants, frontmatter.written_grants):
+                with self.subTest(value=value, reader=reader.__name__):
+                    with self.assertRaises(FrontmatterError) as raised:
+                        reader(value)
+                    self.assertEqual(reason, str(raised.exception))
+
+    def test_a_quote_that_changes_no_pattern_s_end_leaves_every_entry_read(self) -> None:
+        for expected in (
+            ['Bash(grep "(a)" *)', "Agent"],
+            ['Bash(echo "$(date)" *)', "Agent"],
+            [r"Bash(grep \(a\) *)", "Agent"],
+            # An apostrophe that nothing closes quotes nothing.
+            ["Bash(echo don't *)", "Agent"],
+            ["Bash(echo don't (x) *)", "Agent"],
+            ['Bash(echo 5" *)', "Agent"],
+        ):
+            for value in (expected, ", ".join(expected), " ".join(expected)):
+                with self.subTest(value=value):
+                    self.assertEqual(expected, frontmatter.allowed_grants(value))
+                    self.assertEqual(expected, frontmatter.written_grants(value))
+        # Each item of a list is read alone, so an apostrophe in one never pairs with another's.
+        apart = ["Bash(echo don't *)", "Agent", "Bash(echo won't *)"]
+        self.assertEqual(apart, frontmatter.allowed_grants(apart))
+
+    def test_a_grant_written_twice_is_one_grant_in_a_text_and_across_a_list(self) -> None:
+        for value in ("Read, Bash(x), Read, Bash(x)", ["Read", "Bash(x)", "Read"], ["Read Read", "Bash(x), Read"]):
+            with self.subTest(value=value):
+                self.assertEqual(["Read", "Bash(x)"], frontmatter.allowed_grants(value))
+                self.assertEqual(["Read", "Bash(x)"], frontmatter.written_grants(value))
+
+    def test_a_name_keeps_its_wildcard_in_every_form(self) -> None:
+        # Claude Code's sub-agents page grants every tool of one MCP server as `mcp__github__*`; cut at its `*`, the
+        # grant would read as one of every tool. A `*` elsewhere in a name is that name's too, and a bare one is not.
+        expected = ["Read", "mcp__github__*", "mcp__docs__get_*", "mcp__*__find", "*"]
+        for block in (
+            'allowed-tools: ["Read", "mcp__github__*", "mcp__docs__get_*", "mcp__*__find", "*"]',
+            "allowed-tools: Read, mcp__github__*, mcp__docs__get_*, mcp__*__find, *",
+            "allowed-tools: Read mcp__github__* mcp__docs__get_* mcp__*__find *",
+            "allowed-tools: |\n  Read\n  mcp__github__*\n  mcp__docs__get_*\n  mcp__*__find\n  *",
+        ):
+            with self.subTest(block=block):
+                value = parse(block).value(frontmatter.ALLOWED_TOOLS_KEY)
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+                assert value is not None
+                self.assertEqual(expected, frontmatter.written_grants(value))
+
+    def test_each_form_a_runtime_s_own_page_gives_is_read_as_written(self) -> None:
+        for page, block, expected in (
+            # Claude Code, code.claude.com/docs/en: skills, permissions, and sub-agents.
+            ("skills", "allowed-tools: Read Grep", ["Read", "Grep"]),
+            (
+                "skills",
+                'allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)',
+                ['Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)'],
+            ),
+            ("permissions", "allowed-tools: mcp__puppeteer", ["mcp__puppeteer"]),
+            ("permissions", "allowed-tools: mcp__github__get_*", ["mcp__github__get_*"]),
+            ("sub-agents", "tools: Read, Grep, Glob, Bash", ["Read", "Grep", "Glob", "Bash"]),
+            ("sub-agents", "tools: Agent(worker, researcher), Read", ["Agent(worker, researcher)", "Read"]),
+            ("sub-agents", "tools: mcp__github__*", ["mcp__github__*"]),
+            # GitHub Copilot, docs.github.com: the custom agents reference, and adding a skill.
+            ("custom agents", 'tools: ["*"]', ["*"]),
+            ("custom agents", 'tools: ["read", "edit", "search"]', ["read", "edit", "search"]),
+            ("custom agents", "tools: some-mcp-server/some-tool", ["some-mcp-server/some-tool"]),
+            ("custom agents", "tools: ['read', 'github/*']", ["read", "github/*"]),
+            ("custom agents", "tools: ['read', 'github/get_issue']", ["read", "github/get_issue"]),
+            (
+                "custom agents",
+                "tools: read, playwright/*, github/get_issue",
+                ["read", "playwright/*", "github/get_issue"],
+            ),
+            ("custom agents", "tools: ['tool-a', 'custom-mcp/tool-1']", ["tool-a", "custom-mcp/tool-1"]),
+            ("skills on GitHub", "allowed-tools: shell", ["shell"]),
+            # The Agent Skills specification, agentskills.io, whose format Codex's skills page follows; Codex's own
+            # pages give neither key.
+            ("specification", "allowed-tools: Bash(git:*) Bash(jq:*) Read", ["Bash(git:*)", "Bash(jq:*)", "Read"]),
+        ):
+            with self.subTest(page=page, block=block):
+                value = parse(block).value(block.partition(":")[0])
+                assert value is not None
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+                self.assertEqual(expected, frontmatter.written_grants(value))
+
+    def test_a_wildcard_is_every_tool_only_as_a_whole_entry(self) -> None:
+        # Alone between separators or in a list item it is an entry; whatever else it touches, it is never one.
+        for value in ("*", ["*"], "Read, *", "* Read", "Read,*,Grep", '"*"'):
+            with self.subTest(value=value):
+                self.assertIn("*", frontmatter.allowed_grants(value))
+        for text, expected in (
+            ("github/*", ["github/*"]),
+            ("1st-server/*", ["1st-server/*"]),
+            ("io.github.example/server/*", ["io.github.example/server/*"]),
+            ("docs.search:*", ["docs.search:*"]),
+            ("server@*", ["server@*"]),
+            ("server\u2014*", ["server\u2014*"]),
+            ("*/get_issue", ["*/get_issue"]),
+            ("**", ["**"]),
+            ("*(x)", ["*(x)"]),
+            ("Read;*", ["Read;*"]),
+            ("Read ;*", ["Read"]),
+            ("Read *;", ["Read"]),
+            ("Bash(x)*", ["Bash(x)"]),
+            ("(*)", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, frontmatter.allowed_grants(text))
+
+    def test_a_written_grant_list_splits_where_allowed_tools_does_and_refuses_text_it_would_skip(self) -> None:
+        # A pattern's commas stay in it, and commas or spaces separate entries.
+        self.assertEqual(
+            ["Bash(git log --format=%h,%s *)", "PowerShell(git log --format=%h,%s *)", "Read"],
+            frontmatter.written_grants("Bash(git log --format=%h,%s *),PowerShell(git log --format=%h,%s *) Read"),
+        )
+        # A list's items are read the same way, each grant once.
+        self.assertEqual(
+            ["Agent(worker, researcher)", "Read", "Bash"],
+            frontmatter.written_grants(["Agent(worker, researcher), Read", "Bash", "Read"]),
+        )
+        # A value that names no tool has no grant, which each caller judges.
+        for empty in ("", " , ", [], [""]):
+            with self.subTest(empty=empty):
+                self.assertEqual([], frontmatter.written_grants(empty))
+        # What the lenient reader would skip or close is refused, naming what it found.
+        for text, reason in (
+            ('Read, "Bash(x)"', "holds text that is no entry: '\"'"),
+            ("Read, Bash(x", "leaves the pattern of Bash open"),
+            ("Bash(x)Read", "puts no comma or space between Bash\\(x\\) and Read"),
+            ("Read; Grep", "holds text that is no entry: ';'"),
+            ("Read, Grep;", "holds text that is no entry: ';'"),
+            ("; ;", "holds text that is no entry: '; ;'"),
+            ("Read ;*", "holds text that is no entry: ';\\*'"),
+            ("Bash(x)*", "holds text that is no entry: '\\*'"),
+            ("Read;Grep", "holds text that is no entry: 'Read;Grep'"),
+            (["Read", "Bash(x"], "leaves the pattern of Bash open"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(FrontmatterError, reason):
+                frontmatter.written_grants(text)
+
+
 class ContentErrorsTests(unittest.TestCase):
     def test_the_family_is_the_frontmatter_error(self) -> None:
         self.assertEqual((FrontmatterError,), frontmatter.CONTENT_ERRORS)
@@ -675,4 +867,13 @@ class ContentErrorsTests(unittest.TestCase):
 
 
 def test_the_readers_that_raise_the_family_are_named() -> None:
-    assert frontmatter.CONTENT_READERS == ("document_lines", "split", "parse", "read")
+    assert frontmatter.CONTENT_READERS == (
+        "document_lines",
+        "split",
+        "parse",
+        "read",
+        "split_entries",
+        "written_grants",
+        "allowed_entries",
+        "allowed_grants",
+    )

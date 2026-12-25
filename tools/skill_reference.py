@@ -23,14 +23,17 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import re
+from dataclasses import dataclass
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
 import file_presence
@@ -38,7 +41,6 @@ import frontmatter
 import json_writer
 import runtime_support
 import skill_menu
-from console import run_main
 from markdown_sections import code_block_lines, code_spans, document_headings, markdown_section
 from text_lines import LINE_BREAK, text_lines
 

@@ -8,6 +8,7 @@ import contextlib
 import fnmatch
 import inspect
 import io
+import itertools
 import json
 import os
 import re
@@ -296,6 +297,25 @@ class CrossSkillContractTests(unittest.TestCase):
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
         self.assertIn("For `Skill`, use native skill invocation.", contract)
 
+    def test_runtime_compatibility_says_what_a_runtime_without_a_capability_does(self) -> None:
+        # Any program that reads the adapters' folder follows this file, one that never asks before a command, has no
+        # subagents, or is none of the runtimes a skill offers included.
+        contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
+        rules = {
+            "- A skill's `allowed-tools` list": "It may ask nothing, so where a skill leaves a command to the user's "
+            "approval, have their yes in this conversation before you run it.",
+            "- For `Agent`,": "With no subagents, take the path the skill gives for that; if it gives none, say so and "
+            "stop rather than do their work in this session.",
+            "- When a skill asks which runtime this is,": "any GitHub Copilot surface answers `copilot-cli` when that "
+            "is the Copilot choice offered, and a runtime that is not Claude Code, Codex, or Copilot says so and "
+            "stops, never naming another.",
+        }
+        for opening, rule in rules.items():
+            with self.subTest(rule=opening):
+                lines = [line for line in contract.splitlines() if line.startswith(opening)]
+                self.assertEqual(1, len(lines), lines)
+                self.assertTrue(lines[0].endswith(rule), lines[0])
+
     def test_runtime_compatibility_holds_only_rules_a_shipped_skill_uses(self) -> None:
         # Every Codex and Copilot run of any skill reads this file first, so a rule no shipped skill needs is paid for
         # on every run.
@@ -309,10 +329,7 @@ class CrossSkillContractTests(unittest.TestCase):
         ]:
             document = skill_frontmatter.read(path)
             for key in ("allowed-tools", "tools"):
-                if key in document:
-                    value = document.value(key)
-                    entries = value if isinstance(value, list) else str(value).split(",")
-                    granted |= {entry.strip().split("(", 1)[0] for entry in entries if entry.strip()}
+                granted |= {name for name, _ in skill_frontmatter.allowed_entries(document.value(key))}
         self.assertTrue(mapped, "the tool-mapping line was not found")
         self.assertEqual(set(), mapped - granted, "runtime-compatibility.md maps a tool nothing shipped grants")
         for unused in ("EnterWorktree", "CLAUDE_SESSION_ID", "model:", "MCP", "<usage>", "gh pr review", "KEY=value"):
@@ -601,11 +618,17 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn('REVIEWER = "code-review-reviewer"', guard.read_text(encoding="utf-8"))
         skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("start one fresh native subagent of type `code-review-reviewer`", skill)
-        # Claude Code refuses a result no guard held, so the general-purpose fallback is for the other runtimes, and
-        # on Claude Code each skill takes the remedy the refusal names.
+        # Claude Code refuses a result no guard held, so the general-purpose fallback is Codex's, and on Claude Code
+        # each skill takes the remedy the refusal names. Copilot CLI never reaches it: the review core does not
+        # delegate there, so prepare works a suite's roles inline and prints no ROLE line.
+        self.assertNotIn("agent-delegation", review_runtime.RUNTIME_CAPABILITIES["copilot-cli"])
+        for kind in ("generic", "specialists"):
+            with self.subTest(kind=kind):
+                self.assertEqual("inline", review_runtime.choose_dispatch("copilot-cli", kind))
+        self.assertEqual("copilot-host", review_runtime.choose_dispatch("copilot-cli", "entrypoint"))
         fallback = (
-            "on Codex or Copilot CLI, use a general-purpose subagent{} on Claude Code, which refuses a result no "
-            "reviewer guard held, start none"
+            "on Codex, use a general-purpose subagent{} on Claude Code, which refuses a result no reviewer guard "
+            "held, start none"
         )
         self.assertIn("If this session has no `code-review-reviewer` type", skill)
         self.assertIn(fallback.format(" instead;"), skill)
@@ -616,11 +639,38 @@ class CrossSkillContractTests(unittest.TestCase):
         # The review-insights synthesis reads finding and flag text, so it runs as the guarded agent too.
         insights = (REPOSITORY_ROOT / "skills/review-insights/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("Start one fresh subagent of type `code-review-reviewer`", insights)
-        self.assertIn(fallback.format(" instead;"), insights)
+        # A synthesis is no review run: no dispatch keeps it from a subagent on Copilot CLI, so its fallback names both.
+        self.assertIn(
+            "on Codex or Copilot CLI, use a general-purpose subagent instead; on Claude Code, which refuses a result "
+            "no reviewer guard held, start none",
+            insights,
+        )
         self.assertIn(
             "start none, tell the user a new session loads the agent, and follow the prompt yourself", insights
         )
         self.assertNotIn("general-purpose subagent with exactly this prompt", insights)
+        # The skill reference says which roles the session works itself on Copilot CLI, which is the dispatch above, not
+        # that it cannot start a subagent, and claims no runtime does the dashboard alike: Codex's sandbox refuses its
+        # gh calls.
+        reference = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "In Copilot CLI, which can, the review core hands a subagent no role: the session works the generic "
+            "reviewer's and the specialists' roles itself, and a repository entrypoint reviewer runs on the bounded "
+            "Copilot host",
+            reference,
+        )
+        self.assertNotIn("(Copilot CLI, or a review started from inside a subagent)", reference)
+        self.assertNotIn("works the same in every runtime", reference)
+        # The operations documents give the code reviews' fallback to Codex alone too, and the synthesis's to both.
+        operations = (REPOSITORY_ROOT / "docs/code-review-operations.md").read_text(encoding="utf-8")
+        self.assertIn("so on Codex `review-prs` and `review-document` fall back to a general-purpose", operations)
+        self.assertEqual(2, operations.count("the general-purpose subagent `review-prs` falls back to on Codex"))
+        contract = (REPOSITORY_ROOT / "docs/code-review-operations-contract.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "the general-purpose subagent `review-prs` and `review-document` fall back to on Codex, and "
+            "`review-insights` on Codex or Copilot CLI,",
+            contract,
+        )
         # Claude Code loads an agent deployed into a watched folder with no restart; only a session started before
         # ~/.claude/agents existed lacks the type, so no skill says that every earlier session does.
         for text in (skill, document, insights):
@@ -676,14 +726,15 @@ class CrossSkillContractTests(unittest.TestCase):
             "PowerShell": (platform_support.find_pwsh(os.environ.get("PATH", "")), ["-NoProfile", "-Command", command]),
         }
 
-    def reviewer_hook_command(self) -> str:
+    def reviewer_hook_command(self, event: str = "PreToolUse") -> str:
+        """The command the reviewer agent runs at `event`, and no other event's."""
         frontmatter, _ = frontmatter_and_body(
             (REPOSITORY_ROOT / "agents/code-review-reviewer.md").read_text(encoding="utf-8")
         )
         # As the deployer renders it, with Python named as this platform names it.
         lines = frontmatter.replace("{{PYTHON}}", platform_support.PYTHON).splitlines()
-        start = lines.index("          command: >-") + 1
-        folded = [line.strip() for line in lines[start:] if line.startswith("            ")]
+        start = lines.index("          command: >-", lines.index(f"  {event}:")) + 1
+        folded = [line.strip() for line in itertools.takewhile(lambda line: line.startswith(" " * 12), lines[start:])]
         command = " ".join(folded)  # a folded block scalar joins its lines with single spaces
         self.assertNotIn("$", command, "neither shell may expand anything in the command")
         return command
@@ -844,6 +895,54 @@ class CrossSkillContractTests(unittest.TestCase):
                             },
                             json.loads(result.stdout),
                         )
+
+    def test_the_reviewer_hooks_answer_a_python_below_the_floor_as_a_guard_that_cannot_run(self) -> None:
+        # Python calls no sys.excepthook for the SystemExit the floor refuses with, so the guard makes it an exception
+        # the commands answer: a denial before the call, and nothing after it or at the end. A floor above every
+        # Python stands in for a Python below it, so the commands run unchanged.
+        denial = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "Code-review reviewer boundary: the guard could not run (RuntimeError).",
+            }
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            profile = Path(temporary).resolve()
+            skills = profile / ".claude/skills"
+            for skill in ("ejryan89-code-review-core", "ejryan89-skill-core"):
+                shutil.copytree(
+                    REPOSITORY_ROOT / "skills" / skill / "scripts",
+                    skills / skill / "scripts",
+                    ignore=shutil.ignore_patterns("__pycache__", "test_*"),
+                )
+            floor = skills / "ejryan89-skill-core/scripts/python_floor.py"
+            raised, count = re.subn(
+                r"(?m)^MINIMUM_PYTHON = \(.*\)$", "MINIMUM_PYTHON = (99, 0, 0)", floor.read_text(encoding="utf-8")
+            )
+            self.assertEqual(1, count)
+            floor.write_text(raised, encoding="utf-8")
+            environment = {**os.environ, HOME_VARIABLE: str(profile)}
+            hook_event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "C:/anything.txt"}, "cwd": "C:/"})
+            for event, answer in (("PreToolUse", denial), ("PostToolUse", None), ("Stop", None)):
+                command = self.reviewer_hook_command(event)
+                for shell, (executable, arguments) in self.reviewer_hook_shells(command).items():
+                    with self.subTest(event=event, shell=shell):
+                        if executable is None:
+                            self.fail(f"{shell} is a validation prerequisite")
+                        result = subprocess.run(
+                            [executable, *arguments],
+                            input=hook_event,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            cwd=profile,
+                            env=environment,
+                            check=False,
+                        )
+                        self.assertIn("ERROR: Python 99.0.0 or newer is required; this is Python ", result.stderr)
+                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                        self.assertEqual(answer, json.loads(result.stdout) if result.stdout else None)
 
     def test_the_reviewer_hook_runs_the_deployed_guard_whatever_home_says(self) -> None:
         # Claude Code runs hooks in Git Bash, whose $HOME follows HOME, or in PowerShell when it finds no Git Bash,

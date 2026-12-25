@@ -122,11 +122,12 @@ def recording_reaches(touched: list[tuple[str, bool]]) -> Iterator[None]:
 
 
 def outside_folder(test: unittest.TestCase) -> Path:
-    """A throwaway folder outside the test's repository, holding the SDK-style project E/E.csproj."""
+    """A throwaway folder outside the test's repository, holding the SDK-style project E/E.csproj, one level down in a
+    temporary folder of its own, so it is no entry of any folder the tree reader asks how it compares names."""
     directory = tempfile.TemporaryDirectory()
     test.addCleanup(directory.cleanup)
-    outside = Path(directory.name).resolve()
-    (outside / "E").mkdir()
+    outside = Path(directory.name).resolve() / "outside"
+    (outside / "E").mkdir(parents=True)
     (outside / "E" / "E.csproj").write_text(SDK_PROJECT, encoding="utf-8")
     return outside
 
@@ -1277,11 +1278,13 @@ class ResolveTests(unittest.TestCase):
     def test_a_solution_entry_outside_the_repository_is_compared_by_its_text_listing_no_folder_outside(self) -> None:
         # Lib.sln lists Lib\Lib.csproj and a project outside the repository. The choice of the solution compares
         # each entry with the changed file's project; the outside entry is compared by its text, so the case probe of
-        # the path key never lists the outside folder or anything below it.
+        # the path key never lists the outside folder or anything below it. The probe may look up any one entry of a
+        # folder above the repository, so the outside folder is an entry of none.
         repo = self.repository
         repo.write("Lib/Lib.csproj", SDK_PROJECT)
         repo.write("Lib/Code.cs")
         outside = outside_folder(self)
+        self.assertNotIn(outside.parent, repo.root.parents)
         entry = os.path.relpath(outside / "E" / "E.csproj", repo.root).replace("/", "\\")
         repo.write("Lib.sln", solution("Lib\\Lib.csproj", entry))
         repo.commit("code")

@@ -11,11 +11,12 @@ script refuses an explicit output path inside its own skills directory or one th
 
 from __future__ import annotations
 
+from console import failed_line, use_utf8_output
+
 from pathlib import Path
 from typing import override
 
 import json_reader
-from console import failed_line, use_utf8_output
 from executable_locator import absolute_home
 from file_presence import MISSING, is_present, refusal_reason
 from path_containment import refused_in

@@ -105,8 +105,9 @@ CONFTEST = "conftest.py"
 # suite further, at the cost of one more process start and suite import each, about half a second on CI's Windows
 # runners, which at six tests a shard was more than many shards' tests took. A recorded test counts as its seconds,
 # and this stays below the least recorded test's seconds with room to grow, or recorded_shard_problems deals that test
-# beside others once its suite gains a test or two. At the cap each shard grows with its suite, so job_selection's
-# policy refuses a suite whose slowest shard nears the time a job may run.
+# beside others once its suite gains a test or two. A test `parametrize` expands counts as one, so a suite gains no
+# shard for its cases, and at the cap each shard grows with its suite; job_selection's policy is what holds either, by
+# refusing a suite whose slowest process nears the time a job may run.
 TESTS_PER_SHARD = 8
 MAXIMUM_SHARDS = 18
 # The seconds a test takes run alone, recorded for a test that costs many times a typical one, by suite and then by
@@ -114,8 +115,8 @@ MAXIMUM_SHARDS = 18
 # collects only as its cases; any other test counts as one. The suite gets shards for its total, and conftest.py deals
 # the heaviest test first onto the lightest shard, so a recorded test runs on a shard of its own instead of lengthening
 # a shared one, as long as the suite's other tests fit on its other shards; recorded_shard_problems holds that, which
-# can fail once a suite outgrows MAXIMUM_SHARDS. Measured on 2026-10-08 on a 24-CPU Windows machine, each test run
-# alone.
+# can fail once a suite outgrows MAXIMUM_SHARDS, or for a test whose seconds are about what a shard's other tests take.
+# Measured on 2026-10-08 on a 24-CPU Windows machine, each test run alone.
 RECORDED_TEST_SECONDS: dict[str, dict[str, float]] = {
     "skills/ejryan89-code-review-core/scripts/test_adversarial_inputs.py": {
         # Writes and reads back a path at this machine's limit, which with long paths enabled is 32,507 units.
@@ -278,12 +279,32 @@ def defined_test_count(suite: Path) -> int:
 
 
 def shard_count(suite: Path, recorded: Mapping[str, float] | None = None) -> int:
-    """A suite's shards: one per TESTS_PER_SHARD of its cost, up to MAXIMUM_SHARDS, and never more than its tests,
-    since a shard dealt no test collects none, which pytest fails."""
+    """A suite's shards: one per TESTS_PER_SHARD of its cost, up to MAXIMUM_SHARDS, and never more than the tests it
+    defines, since a shard dealt no test collects none, which pytest fails."""
+    return min(MAXIMUM_SHARDS, uncapped_shard_count(suite, recorded or {}))
+
+
+def uncapped_shard_count(suite: Path, recorded: Mapping[str, float]) -> int:
+    """The shards shard_count would give a suite were there no MAXIMUM_SHARDS."""
     if suite.suffix.casefold() != ".py":
         return 1
-    cost = int(suite_cost(suite, recorded or {})) // TESTS_PER_SHARD
-    return max(1, min(MAXIMUM_SHARDS, defined_test_count(suite), cost))
+    return max(1, min(defined_test_count(suite), int(suite_cost(suite, recorded)) // TESTS_PER_SHARD))
+
+
+def shorter_process_advice(suite: Path, recorded: Mapping[str, float], *, shared: bool = False) -> str:
+    """The step that shortens a suite's slowest process or, when `shared`, that parts one of its `recorded` tests from
+    the tests it shares a shard with."""
+    tests = defined_test_count(suite) if suite.suffix.casefold() == ".py" else 1
+    shards = uncapped_shard_count(suite, recorded)
+    if tests == 1:
+        return "Move part of it to a suite of its own, since no shard count splits a shell suite or a single test"
+    if shards > MAXIMUM_SHARDS:
+        return "Split its slowest test, raise MAXIMUM_SHARDS, or move part of it to a suite of its own"
+    if shards == tests:
+        return "Split its slowest test, since each of its tests already runs on a shard of its own"
+    if shared:
+        return "Remove the test's recorded seconds, which are too few to give it a shard of its own"
+    return "Split its slowest test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own"
 
 
 def shard_options(index: int, count: int, recorded: Mapping[str, float]) -> list[str]:
@@ -452,8 +473,8 @@ def recorded_shard_problems(
     """Report a recorded test that conftest.py would deal onto a shard beside another test.
 
     The heaviest test goes first onto an empty shard, and another test joins it only once every other shard carries as
-    much. Below MAXIMUM_SHARDS a suite's shard count grows with its tests, so the others fit around a recorded test; at
-    the cap a growing suite fills them, and the recorded test would lengthen a shared shard again.
+    much. That happens once a suite outgrows MAXIMUM_SHARDS, or when the test's seconds are about what a shard's other
+    tests take.
     """
     problems: list[str] = []
     for name, seconds in recorded.items():
@@ -466,8 +487,7 @@ def recorded_shard_problems(
             continue
         shards = deal(defined, shard_count(path, seconds), seconds)
         problems.extend(
-            f"{name} deals {test} onto a shard beside other tests, since the suite fills its "
-            f"{MAXIMUM_SHARDS} shards; raise MAXIMUM_SHARDS or split the suite"
+            f"{name} deals {test} onto a shard beside other tests. {shorter_process_advice(path, seconds, shared=True)}"
             for test in sorted(set(seconds) & set(shards))
             if list(shards.values()).count(shards[test]) > 1
         )
@@ -1128,7 +1148,7 @@ class RepositoryModules:
 # The autouse fixtures the root conftest.py isolates git with, against the scope each declares: a test's own home, and
 # the homes a class's and a module's fixtures run in.
 ISOLATION_FIXTURES = {"isolated_git_module": "module", "isolated_git_class": "class", "git_home": "function"}
-# The configuration pytest runs every suite with, as pyproject.toml's [tool.pytest.ini_options] holds it: no cache
+# The configuration pytest runs every suite with, as pyproject.toml's native [tool.pytest] table holds it: no cache
 # written into the checkout, output not captured, every strictness option pytest has on (misspelled markers and
 # options and duplicate parametrization ids refused), and nothing selected, deselected, or skipped.
 PYTEST_CONFIGURATION = {
@@ -1272,8 +1292,7 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     so it is pinned here rather than read.
     """
     problems = [
-        f"{name} is a pytest configuration file beside pyproject.toml; keep the configuration in "
-        "[tool.pytest.ini_options] alone"
+        f"{name} is a pytest configuration file beside pyproject.toml; keep the configuration in [tool.pytest] alone"
         for name in PYTEST_CONFIGURATION_FILES
         if name != "pyproject.toml" and file_presence.is_present(root / name, other_is_absent=True)
     ]
@@ -1294,8 +1313,8 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     ]
     configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     table = configuration.get("tool", {}).get("pytest", {})
-    if table != {"ini_options": PYTEST_CONFIGURATION}:
-        problems.append(f"pyproject.toml: [tool.pytest] must be ini_options = {PYTEST_CONFIGURATION!r}, not {table!r}")
+    if table != PYTEST_CONFIGURATION:
+        problems.append(f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {table!r}")
     return problems
 
 
@@ -2493,8 +2512,8 @@ class SuiteDiscoveryPolicies(unittest.TestCase):
         # would pass as having none.
         known = {
             "tests/test_conftest.py:120",
-            "tests/validation/test_suite_discovery.py:76",
-            "tests/validation/test_job_pool.py:599",
+            "tests/validation/test_suite_discovery.py:77",
+            "tests/validation/test_job_pool.py:620",
             "tests/tools/test_python_diagnostics.py:125",
             "tests/tools/test_python_diagnostics.py:177",
             "tests/tools/test_python_diagnostics.py:202",

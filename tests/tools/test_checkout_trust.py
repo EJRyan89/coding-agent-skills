@@ -146,6 +146,124 @@ class CheckoutTests(unittest.TestCase):
                 self.foreign(),
             )
 
+    def on_branch(self, name: str) -> None:
+        self.git.output(["switch", "-q", "-c", name], directory=self.root)
+
+    def test_the_command_a_repeated_setting_names_clears_it(self) -> None:
+        # The command is run as printed.
+        self.on_branch("fix/a-b_c.1")
+        for remote in ("origin", "someone"):
+            self.add("branch.fix/a-b_c.1.remote", remote)
+        _, _, step = (self.foreign() or "").partition("; keep one value: run ")
+        command, _, _ = step.partition(", then set the one you mean")
+        self.assertEqual("git config --unset-all branch.fix/a-b_c.1.remote", command)
+        self.assertEqual(0, self.run_unguarded(*command.split()[1:]))
+        self.assertIsNone(self.foreign())
+
+    def run_unguarded(self, *arguments: str) -> int:
+        """Run git without the client, which refuses to change a setting that may name a transport's program and to
+        start a rebase's commands, and return its exit code."""
+        return subprocess_runner(["git", "-C", str(self.root), *arguments], 60).returncode
+
+    def test_the_step_a_refused_upstream_names_clears_it_whichever_settings_the_branch_holds(self) -> None:
+        # git branch --unset-upstream exits 128 on a branch that holds one of the two settings alone, and crashes on an
+        # empty remote, so only a branch that holds a value for both is told to run it.
+        command = "run git branch --unset-upstream"
+        both = "remove branch.main.remote and branch.main.merge with git config --edit"
+        for remote, merge, step in (
+            ("someone", "refs/heads/topic", command),
+            ("origin", "refs/tags/v1", command),
+            ("someone", None, "remove branch.main.remote with git config --edit"),
+            (None, "refs/tags/v1", "remove branch.main.merge with git config --edit"),
+            ("", "refs/tags/v1", both),
+            ("someone", "", both),
+            ("origin", "", both),
+        ):
+            with self.subTest(remote=remote, merge=merge):
+                root = own_checkout(temporary_root(self), self.git)
+                self.root = root
+                for key, value in (("remote", remote), ("merge", merge)):
+                    if value is not None:
+                        self.git.output(["config", f"branch.main.{key}", value], directory=root)
+                _, _, printed = (self.foreign() or "").partition("; if the branch is your own, ")
+                printed = printed.removesuffix(", and push it to your fork without -u from then on")
+                if printed.startswith("run "):
+                    self.assertEqual(0, self.run_unguarded(*printed.split()[2:]), printed)
+                else:
+                    # The edit is made here as an editor would make it.
+                    for setting in printed.removeprefix("remove ").partition(" with ")[0].split(" and "):
+                        self.assertEqual(0, self.run_unguarded("config", "--unset-all", setting), printed)
+                self.assertIsNone(self.foreign())
+                self.assertEqual(step, printed)
+
+    def test_the_step_a_detached_head_names_works_in_a_rebase_once_it_is_finished(self) -> None:
+        # git refuses to switch branches while a rebase, which detaches HEAD, is under way.
+        self.assertNotEqual(0, self.run_unguarded(*AUTHOR, "rebase", "-q", "--exec", "exit 1", "HEAD~1"))
+        self.assertEqual(
+            "its HEAD is detached at a commit no branch of origin holds; if the commit is your own, finish what git has"
+            " under way there, such as a rebase, then run git switch -c <branch> to put it on a branch of your own, or"
+            " push it to a branch of origin",
+            self.foreign(),
+        )
+        self.assertEqual(128, self.run_unguarded("switch", "-q", "-c", "mine"))
+        self.assertEqual(0, self.run_unguarded("rebase", "--quit"))
+        self.assertEqual(0, self.run_unguarded("switch", "-q", "-c", "mine"))
+        self.assertIsNone(self.foreign())
+
+    def test_git_s_own_reason_is_printed_on_one_line(self) -> None:
+        # A timeout's reason holds the command git ran, and so the branch's name.
+        self.on_branch("a\u2028READY")
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            if "branch.a\u2028READY.remote" in command:
+                raise GitError(f"git {' '.join(command[-3:])} did not finish within 20 seconds", kind="timeout")
+            return subprocess_runner(command, timeout)
+
+        self.assertEqual(
+            "cannot read the checkout's branch: git -z --get-all branch.a READY.remote did not finish within 20"
+            f" seconds; {UNREADABLE_STEP}",
+            checkout_trust.refusal(functools.partial(checkout_trust.foreign_checkout, GitClient(run), self.root)),
+        )
+
+    def test_a_branch_name_a_shell_may_read_otherwise_is_in_no_command_and_on_one_line(self) -> None:
+        # A fork's author chooses the name gh pr checkout gives the branch. Bash runs what the first holds, and
+        # PowerShell what the second does, since it ends a quoted string at a curly quote too; the others would split
+        # or reorder the FAILED line.
+        for name, shown in (
+            ("a;b$(id)", "a;b$(id)"),
+            ("x\u2019;calc;\u2019", "x\u2019;calc;\u2019"),
+            ("a\u2028READY", "a READY"),
+            ("a\u202eb", "a\\u202eb"),
+        ):
+            with self.subTest(name=name):
+                self.on_branch(name)
+                for remote in ("origin", "someone"):
+                    self.add(f"branch.{name}.remote", remote)
+                self.assertEqual(
+                    f"its branch {shown} sets branch.{shown}.remote more than once: origin, someone; edit"
+                    f" branch.{shown}.remote with git config --edit, keeping one value",
+                    self.foreign(),
+                )
+
+    def test_every_ref_a_refusal_names_is_printed_on_one_line(self) -> None:
+        self.on_branch("a\u2028b")
+        for merge, reason in (
+            ("refs/pull/7/head\u2028READY", f"refs/pull/7/head READY, a pull request's ref; {PULL_REQUEST_STEP}"),
+            ("refs/tags/a\u2028READY", f"refs/tags/a READY, not a branch; {UPSTREAM_STEP}"),
+        ):
+            with self.subTest(merge=merge):
+                self.git.output(["config", "branch.a\u2028b.remote", "origin"], directory=self.root)
+                self.git.output(["config", "branch.a\u2028b.merge", merge], directory=self.root)
+                self.assertEqual(f"its branch a b follows {reason}", self.foreign())
+        self.add("branch.a\u2028b.merge", "refs/heads/c\u202ed")
+        self.assertEqual(
+            "its branch a b sets branch.a b.merge more than once: refs/tags/a READY, refs/heads/c\\u202ed; edit"
+            " branch.a b.merge with git config --edit, keeping one value",
+            self.foreign(),
+        )
+        self.git.output(["symbolic-ref", "HEAD", "refs/other/a\u2028READY"], directory=self.root)
+        self.assertEqual(f"its HEAD names refs/other/a READY, not a branch; {NOT_A_BRANCH_STEP}", self.foreign())
+
     def test_a_branch_pushed_to_the_user_s_own_fork_with_u_is_refused_until_its_upstream_is_unset(self) -> None:
         push_to_own_fork(self.root, self.git, "-u")
         self.assertEqual(another_remote("main", "fork"), self.foreign())
@@ -170,12 +288,13 @@ class CheckoutTests(unittest.TestCase):
                 self.assertEqual(reason, make_foreign(root, self.git, case))
                 self.assertEqual(reason, checkout_trust.foreign_checkout(self.git, root))
 
-    def test_a_branch_whose_name_ends_in_a_character_strip_drops_is_named_whole(self) -> None:
+    def test_a_branch_whose_name_ends_in_a_character_strip_drops_is_read_whole(self) -> None:
+        # A name read without its last character would find none of the branch's settings, and so refuse nothing.
         name = "topic\u00a0"
         self.git.output(["checkout", "-q", "-b", name], directory=self.root)
         self.git.output(["config", f"branch.{name}.remote", "someone"], directory=self.root)
         self.git.output(["config", f"branch.{name}.merge", "refs/heads/topic"], directory=self.root)
-        self.assertEqual(another_remote(name, "someone"), self.foreign())
+        self.assertEqual(another_remote("topic", "someone"), self.foreign())
 
     def test_a_tag_named_like_the_branch_never_renames_the_branch_whose_settings_are_read(self) -> None:
         # git symbolic-ref --short names the branch heads/main beside a tag main, whose settings are none.
@@ -345,12 +464,18 @@ class CheckoutTests(unittest.TestCase):
 
     def test_an_empty_or_valueless_merge_setting_is_refused_never_read_as_no_upstream(self) -> None:
         # git takes an empty merge value as an upstream named '', and refuses a valueless one; neither is unset.
+        reason = (
+            "its branch main follows an empty name, not a branch; if the branch is your own, remove branch.main.remote"
+            " and branch.main.merge with git config --edit"
+        )
         follow(self.root, self.git, "origin", "")
-        self.assertEqual(f"its branch main follows an empty name, not a branch; {UPSTREAM_STEP}", self.foreign())
+        self.assertEqual(reason, self.foreign())
         self.unset_upstream()
         with (self.root / ".git" / "config").open("a", encoding="utf-8") as config:
-            config.write('[branch "main"]\n\tmerge\n')
-        self.assertEqual(f"its branch main follows an empty name, not a branch; {UPSTREAM_STEP}", self.foreign())
+            config.write('[branch "main"]\n\tremote = origin\n\tmerge\n')
+        self.assertEqual(reason, self.foreign())
+        # The step names no git branch --unset-upstream, which git refuses beside a merge setting with no value.
+        self.assertEqual(128, self.run_unguarded("branch", "--unset-upstream"))
 
     def test_a_setting_holding_a_newline_is_read_as_the_one_value_git_reads(self) -> None:
         # One fetch refspec holding a newline is one refspec to git, which writes no ref from it, never two refspecs

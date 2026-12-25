@@ -27,21 +27,24 @@ The entrypoint sample replaces the fixture's generated commit IDs with <base-com
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import dataclasses
 import importlib.util
 import os
 import re
 import shutil
-import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -61,7 +64,6 @@ import review_hosts
 import review_pipeline
 import review_run
 import review_synthesis
-from console import run_main
 from executable_locator import PYTHON
 from git_client import GitClient
 

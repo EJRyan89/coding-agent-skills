@@ -121,6 +121,9 @@ It reads only the claim, through `_load_claim`, and never makes one or prunes an
 of OTHER_CHANGES_FILE, which a reviewer reads only in the part it needs, count nothing. What it counts is what Claude
 Code returned to the reviewer, not what stayed in its context, which compaction may later clear.
 
+Started by a Python older than the floor, the agent's hook commands answer as for a guard that cannot load: a call is
+denied, and `post` and `stop` print nothing on stdout and exit 0.
+
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse
 than a failed one that check reports and retries.
@@ -141,18 +144,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+try:
+    from console import read_utf8_input, run_main
+except SystemExit as refusal:
+    raise RuntimeError("the Python floor refused this interpreter") from refusal
+
 import contextlib
 import enum
 import os
 import re
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 # This skill's own scripts, where snapshot_manifest reads the snapshot's manifest: the agent's hook runs this file
 # through runpy in isolated mode, which puts no folder of the script's on sys.path. Appended, so none of them shadows
 # a library.
@@ -166,7 +176,6 @@ import hook_decision
 import json_reader
 import json_writer
 import private_folder
-from console import read_utf8_input, run_main
 from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
@@ -369,6 +378,12 @@ ANOTHER_REVIEWER = (
     "file, read it again"
 )
 
+
+# Why the console import above makes the floor's refusal an exception.
+FLOOR_ALLOWED = {
+    "SystemExit": "the reviewer agent's hook commands deny the call, or end quietly after it, through sys.excepthook, "
+    "which Python calls for an exception and never for the SystemExit the floor refuses with",
+}
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.

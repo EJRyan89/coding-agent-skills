@@ -54,24 +54,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import contextlib
 import functools
 import io
 import re
-import sys
 import tokenize
 from collections.abc import Callable, Iterator, Sequence
-from pathlib import Path, PurePosixPath
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import hidden_comments
 import markdown_sections
 import python_reader
-from console import run_main
 from flat_text import fact_line
 from git_client import GitClient, GitError
 from lessons_patterns import Refused, target_name
@@ -113,7 +114,7 @@ LANGUAGE_READER_ALLOWED = {
 }
 
 # One line's fact: its key, then its fields, which main prints through fact_line.
-type Fact = tuple[str, ...]
+Fact = tuple[str, ...]
 
 
 def platform_test(node: ast.expr, values: dict[str, str], names: frozenset[str]) -> bool | None:

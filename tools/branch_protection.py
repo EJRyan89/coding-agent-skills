@@ -20,17 +20,19 @@ Exit status:
 
 from __future__ import annotations
 
-import base64
-import re
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import base64
+import re
+from collections.abc import Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import json_reader
-from console import run_main
 from github_client import GitHubClient, GitHubError
 from text_lines import text_lines
 

@@ -24,7 +24,14 @@ from job_pool import COMMAND_TIMEOUT_SECONDS, NEAR_LIMIT_SECONDS, UNSPLIT_SUITE_
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
-from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
+from suite_discovery import (
+    FIXTURE_ROOT,
+    RECORDED_TEST_SECONDS,
+    policy_module_files,
+    regression_suites,
+    shorter_process_advice,
+    suite_jobs,
+)
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
 from validation_notes import note_line
 from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, relative, repository_files
@@ -147,6 +154,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (
             "deployer/tools.py",
             "skills/ejryan89-skill-core/scripts/pdf_tool.py",
+            "skills/ejryan89-skill-core/scripts/python_floor.py",
             "tests/validation/toolchain.py",
             "requirements/requirements-dev.in",
             "requirements/requirements-dev.txt",
@@ -158,10 +166,11 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ),
     ),
     (("conftest.py", "pyproject.toml", *DEVELOPMENT_DEPENDENCIES), ("*.py",)),
-    # The fault corpus runs every entry point as a program, importing none of them.
+    # The fault corpus runs every entry point as a program, importing none of them, and so does the floor suite, under
+    # an older Python's version.
     (
         ("*.py",),
-        ("tests/malformed_input/test_faults*.py",),
+        ("tests/malformed_input/test_faults*.py", "tests/validation/test_entry_point_floor.py"),
     ),
     (("*",), (ROUTING_SUITE,)),
     (
@@ -414,16 +423,22 @@ def pre_push_wide_reason(
 
 
 def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], files: list[str]) -> list[Path]:
-    """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one that
-    names a changed file, by path or by an end of its path no other path in `files` ends with, and each suite
-    CHANGE_REACHES adds
-    for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A suite that reaches a change only through another
-    module, through the skill it shares, or through a PRE_PUSH_LEFT_OUT pattern is left out."""
+    """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one in a
+    changed module's skill `scripts/` that imports it through other modules of that folder, as `importers` follows them
+    over that folder's files alone, one that names a changed file, by path or by an end of its path no other path in
+    `files` ends with, and each suite CHANGE_REACHES adds for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A
+    suite that reaches a change only through another skill's modules, a module outside a skill, the skill it shares, or
+    a PRE_PUSH_LEFT_OUT pattern is left out, and so, a stated limit, is one that runs an importer of a changed module by
+    its path without importing it."""
     changed = {module_name(path) for path in paths if path.endswith(".py")}
     labels = {suite: suite.relative_to(root).as_posix() for suite in suites}
     imports = python_imports(root, labels.values())
     named = suites_naming(paths, suites, shared_suffixes(files))
     kept = reached_suite_patterns(paths) - set(PRE_PUSH_LEFT_OUT)
+    within_skill: set[str] = set()
+    for folder in {folder for path in paths if path.endswith(".py") and (folder := skill_scripts_folder(path))}:
+        inside = python_imports(root, [name for name in files if posix_within(name, folder, strict=True)])
+        within_skill |= importers([path for path in paths if posix_within(path, folder, strict=True)], inside)
     return [
         suite
         for suite in suites
@@ -431,6 +446,7 @@ def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], fil
         or any(fnmatch.fnmatchcase(labels[suite], pattern) for pattern in kept)
         or suite in named
         or imports.get(labels[suite], set()) & changed
+        or labels[suite] in within_skill
     ]
 
 
@@ -470,8 +486,9 @@ def changed_paths(root: Path, base: str) -> list[str]:
     NUL-separated so a name git would quote is read as itself.
 
     Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/. An
-    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads
-    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell, or a listing is cut short.
+    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or `.DS_Store` Finder writes, is no
+    change, as `changed_since` reads them. Raises ReleaseNotesError naming why when git cannot run or cannot tell, or
+    a listing is cut short.
     """
     committed = git_output(root, "diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD")
     try:
@@ -684,27 +701,28 @@ def shard_time_problems(
     shards: Mapping[str, int],
     seconds: Mapping[str, Mapping[str, float]],
     slowest: Mapping[str, Mapping[str, float]],
+    root: Path = REPOSITORY_ROOT,
+    recorded: Mapping[str, Mapping[str, float]] = RECORDED_TEST_SECONDS,
 ) -> tuple[list[str], list[str]]:
     """Report each suite of `shards`, which gives each suite's shard count, whose slowest process took more than
-    NEAR_LIMIT_SECONDS on a platform: its slowest shard, or the whole suite when it runs in one process and the table
-    records no shard of it. Then name each suite the table gives no such seconds for, with the platforms it lacks them
-    on, since a sharded suite's `seconds` are its shards' total and say nothing of one shard's."""
+    NEAR_LIMIT_SECONDS on a platform: its slowest shard, or the whole suite when it runs in one process. Then name
+    each suite the table gives no such seconds for, with the platforms it lacks them on, since a sharded suite's
+    `seconds` are its shards' total and say nothing of one shard's."""
     problems: list[str] = []
     unmeasured: list[str] = []
     for suite, count in sorted(shards.items()):
         lacking = []
         for platform in sorted(seconds):
-            shard = slowest.get(platform, {}).get(suite)
-            measured = seconds[platform].get(suite) if shard is None and count == 1 else shard
+            measured = (seconds if count == 1 else slowest).get(platform, {}).get(suite)
             if measured is None:
                 lacking.append(platform)
             elif measured > NEAR_LIMIT_SECONDS:
-                named = suite if shard is None else f"{suite}'s slowest shard"
+                named = suite if count == 1 else f"{suite}'s slowest shard"
+                advice = shorter_process_advice(root / suite, recorded.get(suite, {}))
                 problems.append(
                     f"{JOB_SECONDS.name} records {named} at {measured} seconds on {platform}, past "
                     f"{NEAR_LIMIT_SECONDS} of the {COMMAND_TIMEOUT_SECONDS} a job may run, so a slow runner can end "
-                    "it; split its slowest test, or raise MAXIMUM_SHARDS, and remove this entry, which the next record "
-                    "measures again"
+                    f"it. {advice}. Then remove this entry, which the next record measures again"
                 )
         if lacking:
             unmeasured.append(f"{suite} on {', '.join(lacking)}")

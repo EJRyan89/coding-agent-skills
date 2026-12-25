@@ -21,17 +21,19 @@ Exit status:
 
 from __future__ import annotations
 
-import subprocess
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import subprocess
+from collections.abc import Sequence
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dependency_graph
 from bounded_process import non_interactive_environment, run_bounded
-from console import run_main
 from executable_locator import located_command
 from sdk_why import Completed, Services
 

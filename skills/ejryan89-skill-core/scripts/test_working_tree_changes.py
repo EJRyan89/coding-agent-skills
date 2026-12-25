@@ -178,6 +178,13 @@ class ChangedFileTests(RepositoryTestCase):
         self.write("._alone.txt", sidecar)
         self.assertEqual([Change("?", "._alone.txt")], self.listed())
 
+    def test_an_untracked_ds_store_finder_wrote_is_no_change_and_any_other_file_of_that_name_is(self) -> None:
+        # Finder's header, written out rather than taken from ds_store.
+        self.write(".DS_Store", bytes((0, 0, 0, 1)) + b"Bud1" + bytes(16))
+        self.assertEqual([], self.listed())
+        self.write("own/.DS_Store", b"my own notes, long enough to hold a header")
+        self.assertEqual([Change("?", "own/.DS_Store")], self.listed())
+
     def test_from_a_folder_below_the_top_both_listings_read_each_pathspec_from_the_top(self) -> None:
         self.write("src/kept.cs", b"class A {}\n")
         self.git(self.repository, "add", ".")
