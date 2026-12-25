@@ -7,15 +7,15 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/flag_review_fi
 
 # Flag a review finding
 
-Use the configured code-review flag store through the commands below; do not edit the store, a Markdown ledger, or a review report. Each command prints one fact per line. A failure prints `FAILED <reason>` and changes nothing; show the reason. Keep each command's form: `--` before the free-text values lets one begin with `-`, and each value in a word of its own lets one hold braces. The commands pass a category, rationale, or resolution inside double quotes, where the shell changes some characters, so write each without dollar signs, backticks, backslashes, straight or curly double quotes, tabs, or line breaks, rephrasing any part that holds one, such as `5 dollars` for `$5`; a value holding one is refused.
+Use the configured code-review flag store through the commands below; do not edit the store, a Markdown ledger, or a review report. Each command prints one fact per line. A failure prints `FAILED <reason>` and changes nothing; show the reason. Keep each command's form: `--` before the free-text values lets one begin with `-`, and each value in a word of its own lets one hold braces. The commands pass a category, rationale, or resolution inside double quotes, where the shell changes some characters, so write each without dollar signs, backticks, backslashes, straight or curly double quotes, tabs, or line breaks, rephrasing any part that holds one, such as `5 dollars` for `$5`.
 
-Add a flag with a category and rationale. Where evidence is available, support the rationale with it, such as the reviewer's instructions that bear on the finding or the part of its output that shows the cause. This is a recommendation, not a requirement: add a flag without evidence just the same, and never delay or refuse one to gather it. Associate the flag with a pull request and finding when it concerns one, using the full `owner/repo` identity and the finding's label, such as `v2 F002`, as the review report shows it. When neither the user nor the conversation gives the label, list the pull request's open findings and ask the user which one they mean:
+Add a flag with a category and rationale. Where evidence is available, support the rationale with it, such as the reviewer's instructions that bear on the finding or the part of its output that shows the cause. Add a flag without evidence just the same, and never delay or refuse one to gather it. Associate the flag with a pull request and finding when it concerns one, using the full `owner/repo` identity and the finding's label, such as `v2 F002`, as the review report shows it. When neither the user nor the conversation gives the label, list the pull request's open findings and ask the user which one they mean:
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py" findings --repository "<owner/repo>" --pull "<number>"
 ```
 
-It prints `FINDING v<version> <finding> <severity> <path>:<line> <headline>` per open or unverified finding, under the label its report shows, then `COUNT <n>`. Then add the flag with the label as written; it refuses a finding that review does not have:
+It prints `FINDING v<version> <finding> <severity> <path>:<line> <headline>` per open or unverified finding, under the label its report shows, then `COUNT <n>`. Then add the flag with the label as written:
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py" add --repository "<owner/repo>" --pull "<number>" --finding "<label>" -- "<category>" "<rationale>"
@@ -37,7 +37,7 @@ Correct an open flag's category, rationale, or both by its ID; what it names and
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py" edit --category --body -- "<flag id>" "<category>" "<rationale>"
 ```
 
-Leave out both the option and the value for one that stays. It prints `EDITED <flag id>`, and refuses a resolved or unknown flag.
+Leave out both the option and the value for one that stays. It prints `EDITED <flag id>`.
 
 Resolve an open flag by its ID (such as `RF-000004`) with a non-empty resolution:
 
