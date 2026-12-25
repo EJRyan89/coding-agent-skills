@@ -396,15 +396,23 @@ class JobSecondsFixtures(unittest.TestCase):
 
     def test_a_suite_whose_slowest_process_nears_the_time_limit_is_refused_on_that_platform(self) -> None:
         # Pinned against literals: 720 seconds is 60% of the 20 minutes a job's program may run.
-        shards = {"tests/test_near.py": 9, "tests/test_far.py": 9, "tests/test_whole.sh": 1, "tests/test_brief.sh": 1}
+        shards = {
+            "tests/test_capped.py": 18,
+            "tests/test_near.py": 9,
+            "tests/test_far.py": 9,
+            "tests/test_whole.sh": 1,
+            "tests/test_brief.sh": 1,
+        }
         seconds = {
             "Windows": {
+                "tests/test_capped.py": 9000.0,
                 "tests/test_near.py": 3000.0,
                 "tests/test_far.py": 3000.0,
                 "tests/test_whole.sh": 720.1,
                 "tests/test_brief.sh": 720.0,
             },
             "Linux": {
+                "tests/test_capped.py": 900.0,
                 "tests/test_near.py": 900.0,
                 "tests/test_far.py": 900.0,
                 "tests/test_whole.sh": 5.0,
@@ -412,18 +420,21 @@ class JobSecondsFixtures(unittest.TestCase):
             },
         }
         slowest = {
-            "Windows": {"tests/test_near.py": 720.1, "tests/test_far.py": 720.0},
-            "Linux": {"tests/test_near.py": 100.0, "tests/test_far.py": 100.0},
+            "Windows": {"tests/test_capped.py": 800.0, "tests/test_near.py": 720.1, "tests/test_far.py": 720.0},
+            "Linux": {"tests/test_capped.py": 100.0, "tests/test_near.py": 100.0, "tests/test_far.py": 100.0},
         }
-        step = (
-            "past 720 of the 1200 a job may run, so a slow runner can end it; split its slowest test, or raise "
-            "MAXIMUM_SHARDS, and remove this entry, which the next record measures again"
-        )
+        past = "seconds on Windows, past 720 of the 1200 a job may run, so a slow runner can end it"
+        then = "Then remove this entry, which the next record measures again"
         self.assertEqual(
             (
                 [
-                    f"job_seconds.json records tests/test_near.py's slowest shard at 720.1 seconds on Windows, {step}",
-                    f"job_seconds.json records tests/test_whole.sh at 720.1 seconds on Windows, {step}",
+                    # Only a suite at the cap gains a shard when the cap is raised.
+                    f"job_seconds.json records tests/test_capped.py's slowest shard at 800.0 {past}. Split its slowest "
+                    f"test, or raise MAXIMUM_SHARDS. {then}",
+                    f"job_seconds.json records tests/test_near.py's slowest shard at 720.1 {past}. Split its slowest "
+                    f"test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own. {then}",
+                    f"job_seconds.json records tests/test_whole.sh at 720.1 {past}. Move part of it to a suite of its "
+                    f"own, since no shard count splits a suite that runs in one process. {then}",
                 ],
                 [],
             ),
@@ -451,13 +462,18 @@ class JobSecondsFixtures(unittest.TestCase):
             shard_time_problems(shards, seconds, slowest),
         )
 
-    def test_a_suite_dealt_whole_since_the_record_is_held_to_the_shard_it_recorded(self) -> None:
-        slowest = {"Windows": {"tests/test_a.py": 800.0}}
-        problems, skipped = shard_time_problems(
-            {"tests/test_a.py": 1}, {"Windows": {"tests/test_a.py": 1500.0}}, slowest
-        )
-        self.assertEqual((1, []), (len(problems), skipped))
-        self.assertIn("tests/test_a.py's slowest shard at 800.0 seconds on Windows", problems[0])
+    def test_a_suite_dealt_whole_since_the_record_is_held_to_its_total_and_never_to_an_old_shard(self) -> None:
+        # One process now runs what the shards ran between them.
+        for total, shard, refused in ((1500.0, 100.0, True), (90.0, 800.0, False)):
+            with self.subTest(total=total):
+                problems, skipped = shard_time_problems(
+                    {"tests/test_a.py": 1},
+                    {"Windows": {"tests/test_a.py": total}},
+                    {"Windows": {"tests/test_a.py": shard}},
+                )
+                self.assertEqual((refused, []), (bool(problems), skipped))
+                if refused:
+                    self.assertIn("records tests/test_a.py at 1500.0 seconds on Windows", problems[0])
 
     def test_the_policy_prints_each_suite_it_skipped_and_none_when_it_judged_them_all(self) -> None:
         for skipped, expected in (

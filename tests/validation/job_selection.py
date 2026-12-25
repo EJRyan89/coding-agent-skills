@@ -24,7 +24,7 @@ from job_pool import COMMAND_TIMEOUT_SECONDS, NEAR_LIMIT_SECONDS, UNSPLIT_SUITE_
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
-from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
+from suite_discovery import FIXTURE_ROOT, MAXIMUM_SHARDS, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
 from validation_notes import note_line
 from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, relative, repository_files
@@ -680,31 +680,40 @@ def stale_job_seconds_problems(
     ]
 
 
+def _shorter_process(count: int) -> str:
+    """What shortens the slowest process of a suite dealt in `count` shards, for shard_time_problems' refusal."""
+    if count == 1:
+        return "Move part of it to a suite of its own, since no shard count splits a suite that runs in one process"
+    if count < MAXIMUM_SHARDS:
+        return (
+            "Split its slowest test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own"
+        )
+    return "Split its slowest test, or raise MAXIMUM_SHARDS"
+
+
 def shard_time_problems(
     shards: Mapping[str, int],
     seconds: Mapping[str, Mapping[str, float]],
     slowest: Mapping[str, Mapping[str, float]],
 ) -> tuple[list[str], list[str]]:
     """Report each suite of `shards`, which gives each suite's shard count, whose slowest process took more than
-    NEAR_LIMIT_SECONDS on a platform: its slowest shard, or the whole suite when it runs in one process and the table
-    records no shard of it. Then name each suite the table gives no such seconds for, with the platforms it lacks them
-    on, since a sharded suite's `seconds` are its shards' total and say nothing of one shard's."""
+    NEAR_LIMIT_SECONDS on a platform: its slowest shard, or the whole suite when it runs in one process. Then name
+    each suite the table gives no such seconds for, with the platforms it lacks them on, since a sharded suite's
+    `seconds` are its shards' total and say nothing of one shard's."""
     problems: list[str] = []
     unmeasured: list[str] = []
     for suite, count in sorted(shards.items()):
         lacking = []
         for platform in sorted(seconds):
-            shard = slowest.get(platform, {}).get(suite)
-            measured = seconds[platform].get(suite) if shard is None and count == 1 else shard
+            measured = (seconds if count == 1 else slowest).get(platform, {}).get(suite)
             if measured is None:
                 lacking.append(platform)
             elif measured > NEAR_LIMIT_SECONDS:
-                named = suite if shard is None else f"{suite}'s slowest shard"
+                named = suite if count == 1 else f"{suite}'s slowest shard"
                 problems.append(
                     f"{JOB_SECONDS.name} records {named} at {measured} seconds on {platform}, past "
                     f"{NEAR_LIMIT_SECONDS} of the {COMMAND_TIMEOUT_SECONDS} a job may run, so a slow runner can end "
-                    "it; split its slowest test, or raise MAXIMUM_SHARDS, and remove this entry, which the next record "
-                    "measures again"
+                    f"it. {_shorter_process(count)}. Then remove this entry, which the next record measures again"
                 )
         if lacking:
             unmeasured.append(f"{suite} on {', '.join(lacking)}")

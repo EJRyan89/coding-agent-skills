@@ -152,16 +152,18 @@ REVIEW_REPOSITORY = skill_evals_scenarios.SCENARIO_ROOT / "review-repository"
 
 
 @functools.cache
-def every_scenario(skill: str, *rest: Path) -> tuple[Scenario, ...]:
-    """Every scenario of a skill, loaded once a process: loading checks each one, so a test that loads them all for
-    itself costs more with every scenario the skill gains, and no test changes a committed scenario."""
-    return tuple(skill_evals_scenarios.load_scenarios(skill, (), *rest))
+def every_scenario(load: Callable[..., list[Scenario]], skill: str, *rest: Path) -> tuple[Scenario, ...]:
+    """Every scenario of a skill as `load` gives them, loaded once a process: loading checks each one, so a test that
+    loads them all for itself costs more with every scenario the skill gains, and no test changes a committed scenario.
+    A test that replaces the loader is given its own scenarios, and leaves none of them to another test."""
+    return tuple(load(skill, (), *rest))
 
 
 def review_scenarios(skill: str, names: Sequence[str] = (), *rest: Path) -> list[Scenario]:
     """A skill's scenarios as load_scenarios gives them, leaving out its trigger scenarios when it has a review scenario
     too: the review runs these tests judge are the reviews, and the trigger run is judged on audit-skill's."""
-    loaded = skill_evals_scenarios.load_scenarios(skill, names, *rest) if names else list(every_scenario(skill, *rest))
+    load = skill_evals_scenarios.load_scenarios
+    loaded = load(skill, names, *rest) if names else list(every_scenario(load, skill, *rest))
     return [scenario for scenario in loaded if scenario.mode != skill_evals_scenarios.TRIGGER] or loaded
 
 
@@ -5804,7 +5806,7 @@ class EvaluateTests(unittest.TestCase):
     def test_a_reviewer_on_neither_the_judged_nor_the_pinned_model_fails_the_run(self) -> None:
         self.pinned_design_gaps(model="opus")
         claude = StubClaude(self, reviewer="claude-sonnet-5-5")
-        status, lines = self.evaluate(["--model", "haiku"], self.seams(claude))
+        status, lines = self.evaluate(["--model", "haiku"], self.seams(claude), only=["design-gaps"])
         self.assertEqual(1, status)
         reason = "reviewers ran on claude-sonnet-5-5, not claude-haiku-5-5 or the pinned claude-opus-5-5"
         self.assertIn(f'NOT_COUNTED design-gaps haiku record "{reason}"', lines)
@@ -6378,6 +6380,13 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
             written,
         )
     case.assertIn("| review-prs | opus | old |", written)
+
+
+def test_a_replaced_loader_is_read_and_leaves_nothing_to_the_next_test() -> None:
+    committed = review_scenarios("review-prs")
+    with mock.patch.object(skill_evals_scenarios, "load_scenarios", return_value=committed[:1]):
+        assert review_scenarios("review-prs") == committed[:1]
+    assert review_scenarios("review-prs") == committed
 
 
 def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_whole_rows() -> None:
