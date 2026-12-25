@@ -27,9 +27,11 @@ ANALYZER_CONFIG_BREAKS = "\r\n\x85\u2028\u2029"
 ANALYZER_CONFIG_LINE = re.compile(r"[^\r\n\x85\u2028\u2029]*(?:\r\n|[\r\n\x85\u2028\u2029])|[^\r\n\x85\u2028\u2029]+\Z")
 # An analyzer config's section header and property line, Roslyn's s_sectionMatcher and s_propertyMatcher in
 # AnalyzerConfig.cs, matched as ASCII against a line `compiler_classes` maps: a key holds word characters, `.`, `-`,
-# and `_`, `=` or `:` separates it from the value, and a `#` or `;` after a header or a value starts a comment.
+# and `_`, `=` or `:` separates it from the value, and a `#` or `;` after a header or a value starts a comment. The
+# property line is spelled to read each run of blanks once, since a pull request's author writes the line: Roslyn's lazy
+# value reads the rest of a run again from each blank in it.
 SECTION_LINE = re.compile(r"^\s*\[(([^#;]|\\#|\\;)+)\]\s*([#;].*)?$", re.ASCII)
-PROPERTY_LINE = re.compile(r"^\s*([\w\.\-_]+)\s*[=:]\s*(.*?)\s*([#;].*)?$", re.ASCII)
+PROPERTY_LINE = re.compile(r"^\s*+([\w\.\-_]++)\s*+[=:]\s*+((?:[^#;\n]*[^#;\s])?)\s*+([#;].*)?$", re.ASCII)
 # The general categories .NET's regular expressions read as a word character: letters, nonspacing marks, decimal
 # digits, and connector punctuation.
 WORD_CATEGORIES = frozenset({"Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Nd", "Pc"})

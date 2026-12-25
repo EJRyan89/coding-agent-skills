@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from analyzer_config import ConfigLine, analyzer_config_lines, is_section_header, read_line, roslyn_lower
+from analyzer_config import (
+    PROPERTY_LINE,
+    ConfigLine,
+    analyzer_config_lines,
+    is_section_header,
+    read_line,
+    roslyn_lower,
+)
+from test_pattern_shapes import assert_matched_alike, short_texts, whole_line_shapes
 
 NEXT_LINE = chr(0x85)
 LINE_SEPARATOR = chr(0x2028)
@@ -56,6 +65,22 @@ class ReadLineTests(unittest.TestCase):
     def test_a_section_header_is_read_alike_by_both_readers(self) -> None:
         self.assertTrue(is_section_header("[*.cs] ; comment"))
         self.assertFalse(is_section_header("key = [value]"))
+
+
+# PROPERTY_LINE as Roslyn spells it, the oracle the new spelling is held to: its lazy value, tried one character longer
+# at a time, read the rest of a run of blanks inside it again at each step.
+ROSLYN_PROPERTY_LINE = re.compile(r"^\s*([\w\.\-_]+)\s*[=:]\s*(.*?)\s*([#;].*)?$", re.ASCII)
+
+
+def test_a_property_line_is_matched_as_roslyn_s_pattern_matches_it() -> None:
+    # A line holds no line feed, which ends it.
+    texts = short_texts("a. =:#;\t\r", 5, ("", "a=", " a :"))
+    assert_matched_alike(ROSLYN_PROPERTY_LINE, PROPERTY_LINE, "match", texts)
+
+
+def test_a_property_line_s_blanks_are_read_once() -> None:
+    assert whole_line_shapes(ROSLYN_PROPERTY_LINE) == ["ADJACENT"]
+    assert whole_line_shapes(PROPERTY_LINE) == []
 
 
 class RoslynLowerTests(unittest.TestCase):

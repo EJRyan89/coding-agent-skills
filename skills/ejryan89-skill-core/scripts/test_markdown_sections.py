@@ -21,6 +21,7 @@ from bash_syntax import awaits_more
 from markdown_sections import (
     ATX_HEADING,
     DATA_FENCES,
+    DELIMITER_ROW,
     EXECUTABLE_FENCES,
     FENCE_LANGUAGES,
     FENCE_OPENER,
@@ -48,6 +49,7 @@ from markdown_sections import (
     top_level_sections,
     without_code_spans,
 )
+from test_pattern_shapes import assert_matched_alike, short_texts, whole_line_shapes
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
@@ -593,6 +595,21 @@ def test_an_atx_heading_is_matched_as_the_lazy_pattern_matched_it() -> None:
             assert (new and (new.span(), new.regs, new.groupdict())) == (
                 old and (old.span(), old.regs, old.groupdict())
             ), (method, line)
+
+
+# DELIMITER_ROW as it was written before it read a run of blanks once, the oracle the new spelling is held to: the
+# blanks after a cell could be split between its own run and the row's last.
+QUADRATIC_DELIMITER_ROW = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
+
+
+def test_a_delimiter_row_is_matched_as_the_earlier_pattern_matched_it() -> None:
+    texts = short_texts("|:- \ta", 6, ("", "|-", "|--|"))
+    assert_matched_alike(QUADRATIC_DELIMITER_ROW, DELIMITER_ROW, "fullmatch", texts)
+
+
+def test_a_delimiter_row_s_blanks_are_read_once() -> None:
+    assert whole_line_shapes(QUADRATIC_DELIMITER_ROW) == ["ADJACENT"]
+    assert whole_line_shapes(DELIMITER_ROW) == []
 
 
 @pytest.mark.parametrize(
