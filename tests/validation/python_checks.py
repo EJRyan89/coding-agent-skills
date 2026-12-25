@@ -498,7 +498,8 @@ def strict_area_problems(root: Path, pinned: tuple[str, ...] = STRICT_TYPE_CHECK
 
 
 # The Python whose universal claims the policies below hold: every non-test module under these folders and these files,
-# the policies and their runner among them. claim_omissions states why the rest of the formatted Python is left out.
+# the policies among them, and each validation program directly under VALIDATION_PROGRAMS, such as the runner, which
+# claim_roots adds. claim_omissions states why the rest of the formatted Python is left out.
 CLAIM_ROOTS = (
     "skills",
     "deployer",
@@ -506,17 +507,33 @@ CLAIM_ROOTS = (
     "tools",
     ".claude/skills",
     "tests/validation",
-    "tests/run_validation.py",
     "conftest.py",
 )
+# The folder whose own modules, not those below it, are the programs Validation runs, tests/run_validation.py and the
+# known-failure job's among them.
+VALIDATION_PROGRAMS = "tests"
+
+
+def is_validation_program(name: str) -> bool:
+    """Whether the repository path `name` is a program Validation runs: a non-test Python module directly under
+    VALIDATION_PROGRAMS."""
+    path = PurePosixPath(name)
+    return path.suffix == ".py" and path.parent.as_posix() == VALIDATION_PROGRAMS and not is_test_script(path)
+
+
+def claim_roots(root: Path, files: list[Path]) -> tuple[str, ...]:
+    """CLAIM_ROOTS and each validation program among files."""
+    names = [path.relative_to(root).as_posix() for path in files]
+    return (*CLAIM_ROOTS, *sorted(name for name in names if is_validation_program(name)))
 
 
 def claim_files(root: Path, files: list[Path]) -> list[Path]:
-    """The non-test Python modules under CLAIM_ROOTS among files, in path order."""
+    """The non-test Python modules claim_roots names among files, in path order."""
+    roots = claim_roots(root, files)
     found = [
         path
         for path in files
-        if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), CLAIM_ROOTS)
+        if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), roots)
     ]
     return sorted(found, key=lambda path: path_order(path.relative_to(root)))
 
@@ -8696,7 +8713,8 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_claim_policies_read_every_module_their_rules_speak_of(self) -> None:
         modules = formatted_modules(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
-        self.assertEqual([], scope_problems("the claim policies", modules, CLAIM_ROOTS, claim_omissions()))
+        roots = claim_roots(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
+        self.assertEqual([], scope_problems("the claim policies", modules, roots, claim_omissions()))
 
     def test_json_reader_is_the_one_parse_of_json(self) -> None:
         self.assertEqual([], json_parse_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
