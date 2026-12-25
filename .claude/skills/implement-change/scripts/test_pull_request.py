@@ -1032,6 +1032,23 @@ class CheckCommandTests(Repository):
                     lines,
                 )
 
+    def test_a_base_remote_url_holding_credentials_is_named_with_them_redacted(self) -> None:
+        # The FAILED line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
+        first = git(self.root, "remote", "get-url", "origin")
+        git(self.root, "config", "--add", "remote.origin.url", "https://user:SECRETTOK@github.com/Owner/Repo")
+        self.title.write_text("fix: resolves #5\n", encoding="utf-8")
+        code, lines = self.run_script("check", *self.files_arguments())
+        self.assertEqual(
+            (
+                1,
+                f"FAILED origin has more than one URL, {first} and https://<credentials>@github.com/Owner/Repo, so "
+                "which repository it names cannot be told; keep one with git remote set-url origin <url>",
+            ),
+            (code, lines[-1]),
+            lines,
+        )
+        self.assertNotIn("SECRETTOK", "\n".join(lines))
+
     def test_a_base_whose_remote_names_no_github_repository_names_only_references_that_name_none(self) -> None:
         self.assertEqual(["CLOSES 5", "CLOSES 7"], self.closes_lines())
 

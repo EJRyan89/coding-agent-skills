@@ -249,6 +249,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/process_identity.py",
     f"{SKILL_CORE}/python_reader.py",
     f"{SKILL_CORE}/refusing_rename.py",
+    f"{SKILL_CORE}/remote_url.py",
     f"{SKILL_CORE}/search_boundary.py",
     f"{SKILL_CORE}/test_search_boundary.py",
     f"{SKILL_CORE}/skill_menu.py",
@@ -418,6 +419,7 @@ READER_SOURCES = (
     "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     "skills/ejryan89-skill-core/scripts/python_names.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
 )
 # The scripts the threat model names that another route holds, each with its reason.
