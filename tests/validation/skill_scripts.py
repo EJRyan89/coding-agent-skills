@@ -63,6 +63,7 @@ from duplication import SKILL_CORE_SCRIPTS
 from exit_calls import EXIT_CALLS, call_code, exit_argument, exit_name
 from fsops_platform import CHECKED_TEMPORARY_DIRECTORY, TEMPORARY_DIRECTORY_CALL, write_destinations, write_nodes
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
+from git_client import dashed_subcommand
 from git_subcommands import UNREAD_PART, powershell_program
 from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
@@ -4048,15 +4049,18 @@ def script_contract_problems(root: Path) -> list[str]:
     return problems
 
 
-# The command each shared client runs, and the client a skill script runs it through.
+# The command each shared client runs, and the client a skill script runs it through. A program is read as one of them
+# by its name as written, after its path and .exe, so git in another case, as `Git`, is not read as git, a stated
+# limit no repository code writes: it is no declared tool, which skill_command_problems refuses.
 CLIENT_COMMANDS = {"git": "git_client.py's GitClient", "gh": "github_client.py's GitHubClient"}
 CLIENTS_DOC = '"Script results" in docs/adding-a-skill.md'
 
 
 def _client_commands(node: ast.AST, reader: CommandReader) -> list[tuple[int, str]]:
     """The line and the git or gh command a node starts: a list or tuple that begins with it, or a call that runs a
-    command given it, such as `subprocess.run("git fetch", shell=True)`, directly or through a name bound to it; and
-    UNREAD_BASH for Bash such a call hands a shell that the grammar refuses, which may run either."""
+    command given it, such as `subprocess.run("git fetch", shell=True)`, directly or through a name bound to it, git's
+    dashed program, as git-fetch, read as git; and UNREAD_BASH for Bash such a call hands a shell that the grammar
+    refuses, which may run either."""
     found: list[tuple[int, str]] = []
     if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
         first = node.elts[0]
@@ -4064,6 +4068,8 @@ def _client_commands(node: ast.AST, reader: CommandReader) -> list[tuple[int, st
             found = [(first.lineno, str(_text_constant(first).value).split(" ", 1)[0])]
     elif isinstance(node, ast.Call):
         found = reader.started(node)
+    # git runs its dashed program, git-<name>, as `git <name>`.
+    found = [(line, "git" if dashed_subcommand(command) else command) for line, command in found]
     return [(line, command) for line, command in found if command in CLIENT_COMMANDS or command.startswith(UNREAD_BASH)]
 
 
