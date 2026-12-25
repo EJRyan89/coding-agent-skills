@@ -465,6 +465,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import json_writer
 import private_folder
 import whole_number
@@ -513,7 +514,13 @@ from tools.skill_evals_scenarios import (
     quote,
 )
 
-RESULTS = REPOSITORY_ROOT / "docs" / "skill-evaluations.md"
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the throwaway homes the scenarios run in, under the temporary directory",
+}
+RESULTS_PATH = Path("docs/skill-evaluations.md")
+RESULTS = REPOSITORY_ROOT / RESULTS_PATH
 DEFAULT_TIMEOUT = 1800
 DEFAULT_JOBS = 3
 
@@ -613,9 +620,15 @@ class Seams:
     environment: Mapping[str, str] | None = None
     make_home: Callable[[], Path] = new_home
     today: Callable[[], datetime.date] = datetime.date.today
-    results: Path = RESULTS
+    results_root: Path = REPOSITORY_ROOT
+    results_path: Path = RESULTS_PATH
     git: GitClient = field(default_factory=GitClient)
     checkout: Callable[[], str | None] = this_checkout
+
+    @property
+    def results(self) -> Path:
+        """The results file, from the checkout's root."""
+        return self.results_root / self.results_path
 
 
 def preflight(write: bool, seams: Seams) -> tuple[str, str | None]:
@@ -693,7 +706,7 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
         else:
             written = replace_sample(written, skill, sample, seams.today())
             print(f"SAMPLE {sample[0]} {sample[1]}{run_token(sample[2])}")
-        if not write_results(seams.results, written):
+        if not write_results(seams, written):
             return 1
         print(f"WROTE {runtime_canary.forward(seams.results)}")
     if not failed and sample is None:
@@ -757,8 +770,9 @@ def gives_another_option(argv: Sequence[str]) -> bool:
     return any(value is not None for value in others)
 
 
-def record_reading(skill: str, reading: str, results: Path) -> int:
+def record_reading(skill: str, reading: str, seams: Seams) -> int:
     """Mark the skill's sampled transcript in the results file with the reader's reading."""
+    results = seams.results
     try:
         text = read_sample(results.read_text(encoding="utf-8"), skill, reading)
     except (
@@ -770,16 +784,17 @@ def record_reading(skill: str, reading: str, results: Path) -> int:
     ) as exc:  # a results file missing, not UTF-8, or not as read
         print(f"FAILED {quote(str(exc))}")
         return 1
-    if not write_results(results, text):
+    if not write_results(seams, text):
         return 1
     print(f"WROTE {runtime_canary.forward(results)}")
     return 0
 
 
-def write_results(results: Path, text: str) -> bool:
-    """Write the results file, or print FAILED naming why it cannot be written and return False."""
+def write_results(seams: Seams, text: str) -> bool:
+    """Write the results file, or print FAILED naming why it cannot be written and return False. It is written in the
+    place of a link at its path, never through it, and a link at a folder on the way refuses the write."""
     try:
-        results.write_text(text, encoding="utf-8", newline="\n")
+        atomic_file.replace_tracked(seams.results_root, seams.results_path, text)
     except OSError as exc:
         print(f"FAILED {quote(f'the results file cannot be written: {exc}')}")
         return False
@@ -793,7 +808,7 @@ def main(argv: Sequence[str], root: Path = SCENARIO_ROOT, seams: Seams | None = 
     if namespace.sample_read is not None:
         if gives_another_option(argv):
             command.error("--sample-read takes the skill alone and runs nothing")
-        return record_reading(options.skill, namespace.sample_read, (seams or Seams()).results)
+        return record_reading(options.skill, namespace.sample_read, seams or Seams())
     if options.write and (options.records or options.scenarios or options.models):
         command.error("--write records a full run: every scenario on every model, with no --records")
     try:

@@ -36,6 +36,7 @@ sys.path.insert(0, str(sibling_scripts("review-document")))
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 sys.path.insert(0, str(sibling_scripts("review-insights")))
 
+import atomic_file
 import evaluation_results
 import file_presence
 import frontmatter
@@ -5212,7 +5213,8 @@ class EvaluateTests(unittest.TestCase):
             "environment": {"PATH": "kept"},
             "make_home": self.make_home,
             "today": lambda: datetime.date(2026, 10, 8),
-            "results": self.results,
+            "results_root": self.root,
+            "results_path": Path(self.results.name),
             # The test's own checkout is a pull request's merge commit in CI, so each run here stands in for one of
             # the user's own branches; CheckoutTests holds the real reading.
             "checkout": lambda: None,
@@ -5260,13 +5262,39 @@ class EvaluateTests(unittest.TestCase):
             ["SAMPLE clean-change sonnet run=1", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
-        self.assertEqual(
-            [("read_text", {"encoding": "utf-8"}), ("write_text", {"encoding": "utf-8", "newline": "\n"})], calls
-        )
+        # It is read once and written through atomic_file's replace, never by a write_text through the path.
+        self.assertEqual([("read_text", {"encoding": "utf-8"})], calls)
         self.assertIn(
             "| review-prs | clean-change | sonnet | 1 | 2026-10-08 | unread |",
             evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
         )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_replaces_a_link_at_the_results_and_refuses_one_at_their_folder_never_writing_through(
+        self,
+    ) -> None:
+        outside = self.root.parent / f"{self.root.name}-outside.md"
+        self.addCleanup(outside.unlink, missing_ok=True)
+        outside.write_text(RESULTS_TEXT, encoding="utf-8")
+        self.results.unlink()
+        self.results.symlink_to(outside)
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(StubClaude(self)), only=["clean-change"])
+        self.assertEqual(0, status, lines)
+        self.assertFalse(self.results.is_symlink())
+        self.assertEqual(RESULTS_TEXT, outside.read_text(encoding="utf-8"))
+        shutil.rmtree(self.homes)  # the first run's home, which a second run makes again
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / self.results.name).write_text(RESULTS_TEXT, encoding="utf-8")
+        (self.root / "docs").symlink_to(elsewhere, target_is_directory=True)
+        seams = self.seams(StubClaude(self), results_path=Path("docs", self.results.name))
+        status, _ = self.evaluate(["--write", "--jobs", "1"], seams, only=["clean-change"])
+        refusal = f"{self.root / 'docs'} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(1, status)
+        self.assertIn(
+            f"FAILED {skill_evals_scenarios.quote(f'the results file cannot be written: {refusal}')}", self.output
+        )
+        self.assertEqual(RESULTS_TEXT, (elsewhere / self.results.name).read_text(encoding="utf-8"))
 
     def test_every_session_starts_in_its_model_s_home_made_its_own_git_root_after_the_deployment(self) -> None:
         # Claude Code reads project skills and agents from every folder above one outside any repository, the shared
@@ -5990,9 +6018,9 @@ class EvaluateTests(unittest.TestCase):
         undecodable.write_bytes(RESULTS_TEXT.encode("utf-8") + b"\xff\n")
         cases: dict[str, tuple[list[str], dict[str, Any]]] = {
             "Claude Code (claude) is not installed": ([], {"which": lambda _: None}),
-            "needs one": (["--write"], {"results": no_table}),
-            "is not a row": (["--write"], {"results": stray}),
-            "codec can't decode byte 0xff": (["--write"], {"results": undecodable}),
+            "needs one": (["--write"], {"results_path": Path(no_table.name)}),
+            "is not a row": (["--write"], {"results_path": Path(stray.name)}),
+            "codec can't decode byte 0xff": (["--write"], {"results_path": Path(undecodable.name)}),
             "may follow another repository's pull request: its branch x follows refs/pull/7/head": (
                 [],
                 {"checkout": lambda: "its branch x follows refs/pull/7/head, a pull request's ref"},
@@ -6991,10 +7019,15 @@ def test_a_near_miss_named_in_both_lists_is_refused_in_those_words(tmp_path: Pat
     assert str(raised.value) == "triggers: near_misses and unserved name a request twice"
 
 
+def results_seams(results: Path, **changes: Any) -> skill_evals.Seams:
+    """Seams whose results file is `results`, its folder standing in for the checkout's root."""
+    return skill_evals.Seams(results_root=results.parent, results_path=Path(results.name), **changes)
+
+
 def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tmp_path: Path) -> None:
     results = tmp_path / "skill-evaluations.md"
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
-    seams = skill_evals.Seams(results=results, runner=lambda *_: pytest.fail("ran something"))
+    seams = results_seams(results, runner=lambda *_: pytest.fail("ran something"))
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=seams)
@@ -7009,15 +7042,15 @@ def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tm
 
 
 def unwritable(path: Path) -> Any:
-    """A patch under which writing `path` raises PermissionError and every other write is made."""
-    real = Path.write_text
+    """A patch under which replacing `path` raises PermissionError and every other replace is made."""
+    real = atomic_file.replace_bytes
 
-    def write_text(self: Path, *args: Any, **kwargs: Any) -> int:
-        if self == path:
+    def replace_bytes(target: Path, *args: Any, **kwargs: Any) -> None:
+        if target == path:
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
-        return real(self, *args, **kwargs)
+        real(target, *args, **kwargs)
 
-    return mock.patch.object(Path, "write_text", write_text)
+    return mock.patch.object(atomic_file, "replace_bytes", replace_bytes)
 
 
 def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_path: Path) -> None:
@@ -7026,7 +7059,7 @@ def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_
     results.write_text(held, encoding="utf-8")
     output = io.StringIO()
     with contextlib.redirect_stdout(output), unwritable(results):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     lines = output.getvalue().splitlines()
     assert len(lines) == 1
@@ -7040,7 +7073,7 @@ def test_sample_read_of_a_results_file_that_is_not_utf8_fails_by_name_and_writes
     results.write_bytes(held)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     assert output.getvalue().startswith("FAILED \"'utf-8' codec can't decode byte 0xff in position "), output.getvalue()
     assert results.read_bytes() == held
@@ -7061,7 +7094,7 @@ def test_sample_read_of_a_samples_table_it_cannot_read_fails_by_name_and_writes_
     results.write_bytes(held.encode("utf-8"))
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     lines = output.getvalue().splitlines()
     assert len(lines) == 1
@@ -7085,7 +7118,7 @@ def test_sample_read_of_a_samples_table_it_cannot_read_fails_by_name_and_writes_
 def test_sample_read_takes_the_skill_alone(extra: list[str], tmp_path: Path) -> None:
     error = io.StringIO()
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
-        skill_evals.main(["alpha", "--sample-read", "agrees", *extra], seams=skill_evals.Seams(results=tmp_path / "x"))
+        skill_evals.main(["alpha", "--sample-read", "agrees", *extra], seams=results_seams(tmp_path / "x"))
     assert raised.value.code == 2
     assert error.getvalue().endswith("error: --sample-read takes the skill alone and runs nothing\n")
 
@@ -7116,7 +7149,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     error = io.StringIO()
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
-        skill_evals.main(["alpha", "--sample-read", "maybe"], seams=skill_evals.Seams(results=results))
+        skill_evals.main(["alpha", "--sample-read", "maybe"], seams=results_seams(results))
     assert raised.value.code == 2
     # argparse quotes the choices from Python 3.12 on and not before, so the message is read without the quotes.
     assert (
@@ -7124,7 +7157,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
         in error.getvalue().replace("'agrees'", "agrees").replace("'disagrees'", "disagrees")
     )
     with contextlib.redirect_stdout(io.StringIO()):
-        assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=skill_evals.Seams(results=results)) == 0
+        assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=results_seams(results)) == 0
     assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [
         "| alpha | one | opus | 1 | 2026-01-01 | disagrees |"
     ]
@@ -7161,8 +7194,10 @@ def test_sample_read_reads_and_writes_the_results_file_as_utf_8_with_lf_endings(
     results = tmp_path / "skill-evaluations.md"
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     with file_calls(results) as calls, contextlib.redirect_stdout(io.StringIO()):
-        assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results)) == 0
-    assert calls == [("read_text", {"encoding": "utf-8"}), ("write_text", {"encoding": "utf-8", "newline": "\n"})]
+        assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results)) == 0
+    # Read once, and written through atomic_file's replace, which writes bytes and so no other line ending.
+    assert calls == [("read_text", {"encoding": "utf-8"})]
+    assert b"\r" not in results.read_bytes()
 
 
 def test_no_committed_sample_is_left_unread() -> None:

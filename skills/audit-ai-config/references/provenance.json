@@ -128,6 +128,10 @@
       },
       {
         "page": "https://learn.chatgpt.com/docs/hooks",
+        "passage": "Under MCP tool hooks, SessionEnd doesn't support MCP tool hooks, and the page does not say whether Codex skips such a hook or refuses the configuration."
+      },
+      {
+        "page": "https://learn.chatgpt.com/docs/hooks",
         "passage": "Codex supports command and mcp_tool handlers and parses prompt and agent handlers but skips them; an mcp_tool handler requires server and tool, its timeout defaults to 600 seconds, and a command hook with async set runs in the background, where it can't block, approve, rewrite, or otherwise control the operation that triggered it, so tool policies, permission decisions, prompt rejection, and turn continuation use synchronous hooks."
       },
       {
