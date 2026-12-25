@@ -3135,7 +3135,7 @@ def test_resolve_policy_reads_a_from_import_as_a_module_only_where_the_files_hol
 
 
 def test_resolve_policy_names_a_module_it_cannot_read_and_refuses_a_listing_it_reads_nothing_in() -> None:
-    nothing = ["could not measure: no module under the roots the resolve policy reads was given, so none was read"]
+    nothing = ["no module under the roots it reads was read, so the resolve policy could not judge anything"]
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         assert python_checks.resolve_problems(root, []) == nothing
@@ -4007,7 +4007,7 @@ def test_json_write_policy_with_no_module_to_read_could_not_measure() -> None:
             },
         )
         found = python_checks.json_write_problems(root, sorted(root.rglob("*.py")))
-    assert found == ["could not measure: no module the claims read was given, so no json.dumps write was looked for"]
+    assert found == ["no module the claims read was read, so the json.dumps write policy could not judge anything"]
 
 
 ENCODING_SOURCE = """\
@@ -4109,7 +4109,7 @@ def test_encoding_policy_with_no_python_to_read_could_not_measure() -> None:
         root = Path(temporary)
         write_fixture_tree(root, {"docs/outside.py": "open('notes.txt')\n", "skills/alpha/SKILL.md": "open()\n"})
         found = python_checks.encoding_problems(root, sorted(root.rglob("*.*")))
-    assert found == ["could not measure: no Python under the format roots was given, so no text open was looked for"]
+    assert found == ["no Python file under the format roots was read, so the encoding policy could not judge anything"]
 
 
 def test_claim_policies_read_the_policies_their_runner_and_the_root_modules() -> None:
@@ -10937,6 +10937,11 @@ RESTRICTING_POLICIES = [
     pytest.param(python_checks.owner_only_problems, id="rule 2"),
     pytest.param(python_checks.policed_call_problems, id="rule 3"),
 ]
+RESTRICTING_POLICY_NAMES: dict[Callable[[Path, list[Path]], list[str]], str] = {
+    python_checks.indirection_problems: "indirection",
+    python_checks.owner_only_problems: "owner-only",
+    python_checks.policed_call_problems: "policed-call",
+}
 
 
 @pytest.mark.parametrize("policy", RESTRICTING_POLICIES)
@@ -10964,7 +10969,8 @@ def test_each_restricting_policy_refuses_a_listing_with_no_module_to_read(
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         assert policy(root, []) == [
-            f"{root.as_posix()}: the listing holds no module the claim policies read, so none was checked"
+            f"no non-test Python module under the claim roots was read, so the {RESTRICTING_POLICY_NAMES[policy]} "
+            "policy could not judge anything"
         ]
 
 
@@ -11863,7 +11869,7 @@ def test_walk_policy_passes_the_same_walk_with_a_memo_or_a_walk_allowed_entry() 
 def test_walk_policy_reports_a_listing_with_no_module_to_read() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         assert python_checks.walk_problems(Path(temporary), []) == [
-            f"{Path(temporary).as_posix()}: the listing holds no module the claim policies read, so none was checked"
+            "no non-test Python module under the claim roots was read, so the walk policy could not judge anything"
         ]
 
 
@@ -11991,3 +11997,213 @@ def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_t
             write_fixture_tree(root, {"tools/deep.py": source})
             depths.append(walk_depth(lambda: python_checks.json_write_problems(root, sorted(root.rglob("*.py")))))
     assert depths[0] == depths[1], depths
+
+
+# A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
+# listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
+@pytest.mark.parametrize(
+    ("policy", "kept_out", "line"),
+    [
+        pytest.param(
+            python_checks.ctypes_declaration_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the ctypes declaration policy could not "
+            "judge anything",
+            id="ctypes declaration",
+        ),
+        pytest.param(
+            python_checks.discarded_result_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the discarded result policy could not judge "
+            "anything",
+            id="discarded result",
+        ),
+        pytest.param(
+            python_checks.fact_split_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the fact split policy could not judge "
+            "anything",
+            id="fact split",
+        ),
+        pytest.param(
+            python_checks.gh_limit_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the gh limit policy could not judge anything",
+            id="gh limit",
+        ),
+        pytest.param(
+            python_checks.git_answered_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the git answered policy could not judge "
+            "anything",
+            id="git answered",
+        ),
+        pytest.param(
+            python_checks.git_separator_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the git separator policy could not judge "
+            "anything",
+            id="git separator",
+        ),
+        pytest.param(
+            python_checks.git_status_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the git status policy could not judge "
+            "anything",
+            id="git status",
+        ),
+        pytest.param(
+            python_checks.int_parse_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the int parse policy could not judge "
+            "anything",
+            id="int parse",
+        ),
+        pytest.param(
+            python_checks.json_parse_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the json parse policy could not judge "
+            "anything",
+            id="json parse",
+        ),
+        pytest.param(
+            python_checks.line_split_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the line split policy could not judge "
+            "anything",
+            id="line split",
+        ),
+        pytest.param(
+            python_checks.link_test_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the link test policy could not judge "
+            "anything",
+            id="link test",
+        ),
+        pytest.param(
+            python_checks.option_default_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the option default policy could not judge "
+            "anything",
+            id="option default",
+        ),
+        pytest.param(
+            python_checks.output_split_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the output split policy could not judge "
+            "anything",
+            id="output split",
+        ),
+        pytest.param(
+            python_checks.presence_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the presence policy could not judge anything",
+            id="presence",
+        ),
+        pytest.param(
+            python_checks.process_environment_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the process environment policy could not "
+            "judge anything",
+            id="process environment",
+        ),
+        pytest.param(
+            python_checks.reason_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the reason policy could not judge anything",
+            id="reason",
+        ),
+        pytest.param(
+            python_checks.time_option_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the time option policy could not judge "
+            "anything",
+            id="time option",
+        ),
+        pytest.param(
+            python_checks.untracked_listing_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the untracked listing policy could not "
+            "judge anything",
+            id="untracked listing",
+        ),
+        pytest.param(
+            python_checks.python_suppression_problems,
+            "README.md",
+            "no Python file or ruff configuration was read, so the Python suppression policy could not judge anything",
+            id="python suppression",
+        ),
+        pytest.param(
+            python_checks.type_check_skipped_problems,
+            "tools/notes.md",
+            "no Python file under a root mypy checks was read, so the type-check-skipped policy could not judge "
+            "anything",
+            id="type check skipped",
+        ),
+        pytest.param(
+            python_checks.noqa_without_reason,
+            "README.md",
+            "no Python file was read, so the noqa reason policy could not judge anything",
+            id="noqa without reason",
+        ),
+        pytest.param(
+            python_checks.ceiling_noqa,
+            "README.md",
+            "no Python file was read, so the ceiling noqa policy could not judge anything",
+            id="ceiling noqa",
+        ),
+        pytest.param(
+            python_checks.type_ignore_without_reason,
+            "README.md",
+            "no Python file was read, so the type-ignore reason policy could not judge anything",
+            id="type ignore without reason",
+        ),
+        pytest.param(
+            python_checks.issue_numbers_in_comments,
+            "docs/notes.py",
+            "no Python file under the format roots was read, so "
+            "the issue-number comment policy could not judge anything",
+            id="issue numbers in comments",
+        ),
+        pytest.param(
+            python_checks.frontmatter_text_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "frontmatter text policy could not judge anything",
+            id="frontmatter text",
+        ),
+        pytest.param(
+            python_checks.indirection_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "indirection policy could not judge anything",
+            id="indirection through _policy_trees",
+        ),
+        pytest.param(
+            python_checks.owner_only_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "owner-only policy could not judge anything",
+            id="owner-only through _policy_trees",
+        ),
+        pytest.param(
+            python_checks.policed_call_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "policed-call policy could not judge anything",
+            id="policed-call through _policy_trees",
+        ),
+        pytest.param(
+            python_checks.walk_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the walk policy could not judge anything",
+            id="walk through _policy_trees",
+        ),
+    ],
+)
+def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], kept_out: str | None, line: str, tmp_path: Path
+) -> None:
+    if kept_out is not None:
+        write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
+    assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]

@@ -161,7 +161,8 @@ skill and agent behavior, not documentation. `DOCUMENTATION_FILES` and `DOCUMENT
 `tests/run_validation.py` name only files no suite executes.
 
 A guard, gate, verdict, count, or measurement has a test in which its evidence never existed, as item 5 of
-[Validation](adding-a-skill.md#validation) in the skill contract states.
+[Validation](adding-a-skill.md#validation) in the skill contract states, and a validation policy over a listing of files
+refuses an empty one, which `empty_listing_problems` holds.
 
 A defect or drift found after its change merged is an instance of a pattern in the [lessons catalogue](lessons.md).
 The pull request that fixes it cites the pattern it violated and runs that pattern's **Search for** forms across the
@@ -215,7 +216,8 @@ The gates that call a model never run in continuous integration, so they stay wi
 paths, `allowed-tools`, runtime adapters, or agents runs the `runtime-canary` repository skill, a change to a skill's
 prompt, description, model guidance, or reviewer instructions runs each `evaluate-skill` evaluation `change_skill.py gates` owes,
 the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed, and a change to a
-skill under `skills/` or `.claude/skills/` runs `audit-skill` on it. A canary run that started the real profile's
+skill under `skills/` or `.claude/skills/` runs `audit-skill` where "Audit the cost" in `.claude/skills/change-skill/SKILL.md`
+owes it. A canary run that started the real profile's
 installed copy of a skill, which no runtime keeps out of a model's reach, tested nothing: the canary prints it
 `UNCOUNTED`, runs the skill again, and judges only the last run, so the record holds every `UNCOUNTED` line beside the
 run that counted, and a rerun of the whole canary chosen because it passed is no result. `CLAUDE.md` ("Required

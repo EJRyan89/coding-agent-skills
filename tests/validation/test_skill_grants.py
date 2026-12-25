@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -26,7 +27,6 @@ import skill_inventory
 from skill_grants import (
     GRANTS_DOC,
     REPOSITORY_CODE_TOOLS,
-    REPOSITORY_TOOL_COMMAND,
     description_problems,
     repository_code_declaration_problems,
     repository_skill_files,
@@ -124,7 +124,7 @@ class SkillGrantsFixtures(unittest.TestCase):
                     f"see {GRANTS_DOC}",
                     f".claude/skills/unpaired/SKILL.md grants Bash({own} *) in one shell only; see {GRANTS_DOC}",
                 ],
-                skill_grant_problems(root, repository_skill_files(root), REPOSITORY_TOOL_COMMAND),
+                skill_grant_problems(root, repository_skill_files(root), skill_grants.runs_repository_script),
             )
 
     def test_root_option_policy_refuses_a_star_over_an_unbounded_root(self) -> None:
@@ -831,7 +831,7 @@ class SkillGrantsFixtures(unittest.TestCase):
             )
             self.assertEqual(
                 problems(".claude/skills/glued/SKILL.md", repository["glued"]),
-                skill_grant_problems(root, repository_skill_files(root), REPOSITORY_TOOL_COMMAND),
+                skill_grant_problems(root, repository_skill_files(root), skill_grants.runs_repository_script),
             )
 
     def test_grant_policy_fails_a_grant_that_names_a_program_but_no_script(self) -> None:
@@ -1558,3 +1558,300 @@ def test_a_grant_is_read_from_the_frontmatter_lines_yaml_reads(separator: str, t
         else []
     )
     assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == unread
+
+
+# A grant runs a repository tool by Python under any name it answers to, after any of its options, with the script's
+# path spelled as either shell reads it, or as a module of the tools folder; one whose options this cannot read is
+# refused when it names a tool, since that tool may be what it runs.
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        pytest.param("python tools/open.py *", id="the plain form"),
+        pytest.param("python3 -B tools/open.py *", id="python3"),
+        pytest.param("Python3.12 -B tools/open.py *", id="a versioned name in another case"),
+        pytest.param("python.exe -B tools/open.py *", id=".exe"),
+        pytest.param("/usr/bin/python3 -B tools/open.py *", id="a path to the interpreter"),
+        pytest.param("C:\\Python312\\python.exe -B tools/open.py *", id="a Windows path to the interpreter"),
+        pytest.param("py -3 tools/open.py *", id="the launcher with a version"),
+        pytest.param("python -I tools/open.py *", id="-I"),
+        pytest.param("python -IB tools/open.py *", id="flags in one word"),
+        pytest.param("python -W error tools/open.py *", id="an option's value as the next word"),
+        pytest.param("python -Werror tools/open.py *", id="an option's value joined"),
+        pytest.param("python -IW error tools/open.py *", id="a value option behind a flag"),
+        pytest.param("python -IXutf8 tools/open.py *", id="a value option behind a flag, its value joined"),
+        pytest.param("python -- tools/open.py *", id="after --"),
+        pytest.param("python -B ./tools/open.py *", id="./tools"),
+        pytest.param("python -B tools\\open.py *", id="a backslash"),
+        pytest.param("python -B .\\tools\\open.py *", id=".\\tools"),
+        pytest.param('python -B "tools/open.py" *', id="the script quoted"),
+        pytest.param('python "-B" tools/open.py *', id="an option quoted"),
+        pytest.param("python -m tools.open *", id="the tool as a module"),
+        pytest.param("python -mtools.open *", id="the tool as a module joined to -m"),
+        pytest.param("python -B ././tools/open.py *", id="./ twice"),
+    ],
+)
+def test_a_grant_runs_a_tool_by_any_spelling_python_reads(pattern: str, tmp_path: Path) -> None:
+    parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": parser,
+            ".claude/skills/star/SKILL.md": (
+                f"---\nname: star\nallowed-tools: {json.dumps([f'Bash({pattern})'])}\n---\n"
+            ),
+        },
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * covers tools/open.py --root, which it does not "
+        f"parse with tools.checkout.checkout_root; bound the option or grant the forms the skill runs; "
+        f"see {GRANTS_DOC}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "problem"),
+    [
+        pytest.param(
+            "python -Q tools/open.py *",
+            "names tools/open.py after '-Q', an option of Python's this cannot read",
+            id="an option Python's catalogue lacks",
+        ),
+        pytest.param(
+            "python --frobnicate tools/open.py *",
+            "names tools/open.py after '--frobnicate', an option of Python's this cannot read",
+            id="a long option Python's catalogue lacks",
+        ),
+        pytest.param("python -c pass tools/open.py *", None, id="-c runs its program text"),
+        pytest.param("python -Q tools/missing.py *", None, id="an unread option before no tool there"),
+        pytest.param("python -m pytest tools/open.py *", None, id="-m starts another module"),
+        pytest.param("python -B scripts/open.py *", None, id="a script outside tools"),
+        pytest.param("python -B tools/missing.py *", None, id="a tool by name that is not there"),
+        pytest.param("python -B tools/open.py --write", None, id="no *"),
+        pytest.param(
+            "node tools/open.py *",
+            "names tools/open.py after 'node', a program this does not read as Python",
+            id="another program",
+        ),
+        pytest.param(
+            "env tools/open.py *",
+            "names tools/open.py after 'env', a program this does not read as Python",
+            id="a wrapper that runs the tool by its first line",
+        ),
+        pytest.param(
+            "env python -B tools/open.py *",
+            "names tools/open.py after 'env', a program this does not read as Python",
+            id="a wrapper that runs Python",
+        ),
+        pytest.param(
+            "uv run tools/open.py *",
+            "names tools/open.py after 'uv', a program this does not read as Python",
+            id="a runner's subcommand",
+        ),
+        pytest.param(
+            "nice -n 5 tools/open.py *",
+            "names tools/open.py after 'nice', a program this does not read as Python",
+            id="a wrapper with an option",
+        ),
+        pytest.param(
+            "tools/open.py *",
+            "runs tools/open.py itself, by the interpreter its first line names, not as this reads Python",
+            id="the tool as the program",
+        ),
+        pytest.param(
+            "./tools/open.py *",
+            "runs tools/open.py itself, by the interpreter its first line names, not as this reads Python",
+            id="the tool as the program by ./",
+        ),
+        pytest.param("env tools/missing.py *", None, id="a wrapper before no tool there"),
+        pytest.param("gh pr view *", None, id="no tool named"),
+        pytest.param("gh api repos/*/pulls *", None, id="a wildcard in a word that names no .py file"),
+        pytest.param("python -B *", None, id="a lone * for the script, left to NO_SCRIPT_ALLOWED"),
+    ],
+)
+def test_a_grant_whose_tool_cannot_be_read_is_refused(pattern: str, problem: str | None, tmp_path: Path) -> None:
+    parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": parser,
+            "scripts/open.py": parser,
+            ".claude/skills/star/SKILL.md": (
+                f"---\nname: star\nallowed-tools: {json.dumps([f'Bash({pattern})'])}\n---\n"
+            ),
+        },
+    )
+    expected = (
+        [
+            f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * may cover tools/open.py --root: it "
+            f"{problem}, so which script it runs is not known; grant the tool as python -B tools/open.py; "
+            f"see {GRANTS_DOC}"
+        ]
+        if problem
+        else []
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == expected
+
+
+UNDER_TOOLS = "a path under tools/ that names no one tool"
+UNPLAIN = "a spelling no plain repository path is, as a wildcard, a .. step, or a segment normalising drops makes it"
+
+
+# A grant that runs a path under tools/ other than one tool by name, as a subfolder spells one, or a path no plain
+# repository path is, as a wildcard, a .. step, a dot segment, or a doubled slash spells one, wherever it leads, is
+# refused, failing closed, since Claude Code may match the * of either to a tool whose --root it covers.
+@pytest.mark.parametrize(
+    ("pattern", "script", "reason"),
+    [
+        pytest.param("python -B tools/./open.py *", "tools/./open.py", UNPLAIN, id="a dot segment"),
+        pytest.param("python -B tools//open.py *", "tools//open.py", UNPLAIN, id="a doubled slash"),
+        pytest.param("python -B tools/../tools/open.py *", "tools/../tools/open.py", UNPLAIN, id="a .. step"),
+        pytest.param("python -B ./tools/./open.py *", "tools/./open.py", UNPLAIN, id="./ then a dot segment"),
+        pytest.param("python -B t*/open.py *", "t*/open.py", UNPLAIN, id="a wildcard in the folder"),
+        pytest.param("python -B */open.py *", "*/open.py", UNPLAIN, id="a wildcard for the folder"),
+        pytest.param("python -B tools/op?n.py *", "tools/op?n.py", UNPLAIN, id="a one-character wildcard"),
+        pytest.param("python -B tools/[o]pen.py *", "tools/[o]pen.py", UNPLAIN, id="a bracket wildcard"),
+        pytest.param("python -m t*.open *", "t*/open.py", UNPLAIN, id="a wildcard in a module"),
+        pytest.param(
+            "python -B scripts/../tools/open.py *",
+            "scripts/../tools/open.py",
+            UNPLAIN,
+            id="a .. step from another folder",
+        ),
+        pytest.param("python -B tools/sub/open.py *", "tools/sub/open.py", UNDER_TOOLS, id="a subfolder"),
+        pytest.param("python -m tools.sub.open *", "tools/sub/open.py", UNDER_TOOLS, id="a subfolder's module"),
+        pytest.param("python -B tools *", "tools", UNDER_TOOLS, id="the folder"),
+    ],
+)
+def test_a_grant_of_a_path_that_names_no_one_tool_is_refused(
+    pattern: str, script: str, reason: str, tmp_path: Path
+) -> None:
+    parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": parser,
+            "tools/sub/open.py": parser,
+            ".claude/skills/star/SKILL.md": (
+                f"---\nname: star\nallowed-tools: {json.dumps([f'Bash({pattern})'])}\n---\n"
+            ),
+        },
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * may cover {script} --root: it runs {script}, "
+        f"{reason}, so which script it runs is not known; grant the tool as python -B tools/<name>.py; "
+        f"see {GRANTS_DOC}"
+    ]
+
+
+# A grant whose start this does not read names a tool by a spelling no plain repository path is, so it is refused
+# whether or not a tool is there, since the * may match it to one.
+@pytest.mark.parametrize(
+    ("pattern", "named", "problem"),
+    [
+        pytest.param(
+            "env python -B t*/open.py *",
+            "t*/open.py",
+            "names t*/open.py after 'env', a program this does not read as Python",
+            id="a wrapper before a wildcard",
+        ),
+        pytest.param(
+            "python -Q tools/./open.py *",
+            "tools/./open.py",
+            "names tools/./open.py after '-Q', an option of Python's this cannot read",
+            id="an unread option before a dot segment",
+        ),
+        pytest.param(
+            "nice -n 5 scripts/../tools/open.py *",
+            "scripts/../tools/open.py",
+            "names scripts/../tools/open.py after 'nice', a program this does not read as Python",
+            id="a wrapper before a .. step",
+        ),
+    ],
+)
+def test_an_unread_grant_naming_a_tool_by_no_plain_path_is_refused(
+    pattern: str, named: str, problem: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(
+        tmp_path,
+        {".claude/skills/star/SKILL.md": f"---\nname: star\nallowed-tools: {json.dumps([f'Bash({pattern})'])}\n---\n"},
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * may cover {named} --root: it {problem}, so "
+        f"which script it runs is not known; grant the tool as python -B tools/<name>.py; see {GRANTS_DOC}"
+    ]
+
+
+# A repository skill's command runs the repository's own tool or test by the same reading, so a grant must cover it.
+@pytest.mark.parametrize(
+    ("command", "own"),
+    [
+        pytest.param("python -B tools/b.py", True, id="the plain form"),
+        pytest.param("python3 -B tools/b.py", True, id="python3"),
+        pytest.param("python -I tools/b.py", True, id="-I"),
+        pytest.param("python -B ./tools/b.py", True, id="./tools"),
+        pytest.param("python -B tools\\b.py", True, id="a backslash"),
+        pytest.param("py -3 tests/b.py", True, id="the launcher, a test"),
+        pytest.param("python -m tools.b", True, id="the tool as a module"),
+        pytest.param("python -Q tools/b.py", True, id="an option this cannot read, failing closed"),
+        pytest.param("python -c pass", False, id="-c"),
+        pytest.param("python -m pytest tests/b.py", False, id="-m starts another module"),
+        pytest.param("python -B scripts/b.py", False, id="a script outside tools and tests"),
+        pytest.param("gh pr view", False, id="not Python"),
+        pytest.param("env python -B tools/b.py", False, id="a wrapper, a stated limit that fails safe"),
+        pytest.param("uv run python tools/b.py", False, id="a runner, a stated limit that fails safe"),
+        pytest.param("python", False, id="Python alone"),
+        pytest.param("python -m", False, id="-m as the last word"),
+        pytest.param("python --", False, id="-- as the last word"),
+        pytest.param("python -B scripts/../tools/b.py", True, id="a .. step into tools, failing closed"),
+        pytest.param("python -B t*/b.py", True, id="a wildcard, failing closed"),
+        pytest.param("python -B tools/./b.py", True, id="a dot segment"),
+        pytest.param("python -Q scripts/../tools/b.py", True, id="an unread option before a .. step"),
+    ],
+)
+def test_a_repository_skill_command_runs_its_own_tool_by_any_spelling(command: str, own: bool) -> None:
+    assert bool(skill_grants.runs_repository_script(command)) is own
+
+
+# A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
+# listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
+@pytest.mark.parametrize(
+    ("policy", "kept_out", "line"),
+    [
+        pytest.param(
+            skill_grants.skill_grant_problems,
+            None,
+            "no skill's SKILL.md was read, so the skill grant policy could not judge anything",
+            id="skill grant",
+        ),
+        pytest.param(
+            skill_grants.repository_tool_grant_problems,
+            None,
+            "no skill's SKILL.md was read, so the repository tool grant policy could not judge anything",
+            id="repository tool grant",
+        ),
+        pytest.param(
+            skill_grants.status_line_problems,
+            None,
+            "no skill's SKILL.md was read, so the status line policy could not judge anything",
+            id="status line",
+        ),
+        pytest.param(
+            skill_grants.description_problems,
+            None,
+            "no skill's SKILL.md was read, so the description policy could not judge anything",
+            id="description",
+        ),
+        pytest.param(
+            skill_grants.root_option_problems,
+            None,
+            "no repository skill's SKILL.md was read, so the --root grant policy could not judge anything",
+            id="root option",
+        ),
+    ],
+)
+def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], kept_out: str | None, line: str, tmp_path: Path
+) -> None:
+    if kept_out is not None:
+        write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
+    assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]

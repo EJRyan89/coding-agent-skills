@@ -17,7 +17,7 @@ from flat_text import flat_text
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import top_level_sections
 from text_lines import text_lines
-from validation_support import REPOSITORY_ROOT, repository_files, repository_paths
+from validation_support import REPOSITORY_ROOT, nothing_read, repository_files, repository_paths
 
 # A path into a real profile or home, up to its account name, which this policy and the captured-output samples'
 # check (tests/tools/test_captured_samples.py) both read as PROFILE. Windows' own profile folder, on any drive or
@@ -82,7 +82,7 @@ PRIVATE_REFERENCE = re.compile(
     ),
     re.IGNORECASE,
 )
-NO_FILES_SCANNED = "no file was scanned, so the scan could not measure anything"
+NO_FILES_SCANNED = nothing_read("file", "hygiene scan")
 
 
 def private_references(root: Path, paths: list[Path]) -> list[str]:

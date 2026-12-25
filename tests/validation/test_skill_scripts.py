@@ -22,12 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import command_wrappers
 import skill_scripts
+from bash_syntax import simple_commands
 from call_tables import EVENT_LOOP
 from command_wrappers import UNREAD_PROGRAM
 from skill_scripts import (
     CLIENT_CLASSES,
     COMMAND_RUNNERS,
     CommandReader,
+    _parameter_awk_programs,
     client_command_problems,
     command_reader,
     console_entry_points,
@@ -35,6 +37,7 @@ from skill_scripts import (
     gh_filter_problems,
     main_blocks,
     optional_tool_placement_problems,
+    reading_words,
     script_contract_problems,
     secret_named_function_problems,
     shell_commands,
@@ -1914,6 +1917,52 @@ class SkillScriptsFixtures(unittest.TestCase):
 
     def test_shell_command_extraction_marks_a_program_it_cannot_read(self) -> None:
         self.assertIn(f"{UNREAD_PROGRAM}$tool", shell_commands('xargs "$tool" foo'))
+        self.assertEqual({"tar", f"{UNREAD_PROGRAM}tar -I"}, shell_commands("tar -I zstd -xf a"))
+        self.assertEqual(
+            {"sort", f"{UNREAD_PROGRAM}sort --compress-program"}, shell_commands("sort --compress-program=x")
+        )
+        for script, program, why in (
+            ("tar --use-compress-program=x -xf a", "tar", "--use-compress-program"),
+            ("tar -xf a --to-command=x", "tar", "--to-command"),
+            ("awk 'BEGIN { system(\"x\") }'", "awk", "may start a program through system()"),
+            ("awk '{ print | \"x\" }'", "awk", "may start a program through a pipe"),
+            ("awk -f run.awk f", "awk", "-f"),
+            # A program already refused is not read again with its parameter unsettled.
+            ('awk "BEGIN { system(1); $body }"', "awk", "may start a program through system()"),
+        ):
+            with self.subTest(script=script):
+                self.assertEqual({program, f"{UNREAD_PROGRAM}{program} {why}"}, shell_commands(script))
+
+    def test_an_awk_program_a_parameter_holds_is_one_no_reader_reads(self) -> None:
+        # Bash hands awk the parameter's value, which may call system(), so the reader takes no literal from its name.
+        unread = f"{UNREAD_PROGRAM}awk runs a program only running settles"
+        for script, programs in (
+            ('prog=\'BEGIN{system("git push")}\'; awk "$prog"', {"awk"}),
+            ('awk "${prog}" f', {"awk"}),
+            ('awk "$1" f', {"awk"}),
+            ("awk $prog f", {"awk"}),
+            ('awk "BEGIN { $body }"', {"awk"}),
+            ('awk -F : -v "x=$y" "$prog" f', {"awk"}),
+            ('env awk "$prog"', {"env", "awk"}),
+            ("eval 'awk \"$prog\"'", {"eval", "awk"}),
+            ("bash -c \"awk '$prog' f\"", {"bash", "awk"}),
+        ):
+            with self.subTest(script=script):
+                self.assertEqual({*programs, unread}, shell_commands(script))
+        # awk's own field in single quotes or behind a backslash, and a parameter that is a value or a file, are read,
+        # and so is another command that holds a parameter.
+        for script, programs in (
+            ("awk '{ print $1 }' f", {"awk"}),
+            ('awk "{ print \\$1 }" f', {"awk"}),
+            ('awk -F "$sep" -v x="$y" \'{ print $1, x }\' "$file"', {"awk"}),
+            ('sort "$file"', {"sort"}),
+            ('eval "$setup"', {"eval"}),
+        ):
+            with self.subTest(script=script):
+                self.assertEqual(programs, shell_commands(script))
+        # The second reading adds awk's refusal alone, never another program the first reading already judged.
+        (command,) = simple_commands('xargs "$tool" awk')
+        self.assertEqual(set(), _parameter_awk_programs(command, reading_words(command)[0]))
 
     def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
         # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
@@ -2643,7 +2692,8 @@ class SkillScriptsFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     "skill beta runs a program it names by `$env:TOOL`, which the policy cannot read; name the "
-                    f"program with a literal; see {doc}",
+                    "program with a literal, or, where an option or an awk program starts it, declare it and run it "
+                    f"as a command of its own, or move the work to a tested script; see {doc}",
                     "skill beta runs copilot without declaring it in tools",
                     "skill beta runs dotnet-format without declaring it in tools",
                     f"skill beta runs Invoke-ScriptAnalyzer, which a standard install lacks; see {doc}",
@@ -3500,6 +3550,7 @@ class EntryPointRunnerTests(unittest.TestCase):
 
 STARTS_OUTSIDE = "outside its runner"
 UNREAD = "cannot read the program"
+NO_MODULE_READ = "no Python module was read, so the checker command policy could not judge anything"
 
 # Each module that starts a checker some way the policy must see, the problem it must report, and the forms it passes.
 CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
@@ -3652,25 +3703,26 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "NAME = 'Invoke-ScriptAnalyzer'\n",
         None,
     ),
+    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs, so the policy reads
+    # none of them, and a listing of one alone says it read nothing.
     "tests/validation/test_expected.py": (
         "import subprocess\n\ndef test_it():\n    subprocess.run(['shellcheck', 'x.sh'])\n",
-        None,
+        NO_MODULE_READ,
     ),
-    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs.
     "tests/test_program.py": (
         "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
         "def run(program):\n    subprocess.run([program])\n",
-        None,
+        NO_MODULE_READ,
     ),
     "tests/support/helper.py": (
         "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
         "def run(program):\n    subprocess.run([program])\n",
-        None,
+        NO_MODULE_READ,
     ),
     "tests/fixtures/sample/program.py": (
         "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
         "def run(program):\n    subprocess.run([program])\n",
-        None,
+        NO_MODULE_READ,
     ),
 }
 
@@ -3688,6 +3740,8 @@ class CheckerCommandFixtures(unittest.TestCase):
                 problems = self.problems({name: source})
                 if expected is None:
                     self.assertEqual([], problems)
+                elif expected == NO_MODULE_READ:
+                    self.assertEqual([expected], problems)
                 else:
                     self.assertTrue(problems, "the policy reported nothing")
                     self.assertTrue(all(problem.startswith(f"{name}:") for problem in problems), problems)

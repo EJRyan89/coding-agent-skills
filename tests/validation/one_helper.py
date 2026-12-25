@@ -243,6 +243,7 @@ from python_checks import formatted_modules, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
     CallableResolver,
+    nothing_read,
     parse_python,
     python_trees,
     repository_files,
@@ -714,9 +715,11 @@ def closing_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 
 def closing_reference_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each place a module other than the helper reads a closing reference itself, or reads one text alone."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = closing_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "closing-reference")]
     problems: list[str] = []
-    for _, name, tree in python_trees(closing_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_closing_problems(name, tree)
     return problems
 
@@ -806,9 +809,11 @@ def status_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 def status_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each place a module other than the helper runs git status itself that it does not sanction, and each
     sanction that holds nothing."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = status_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "git status")]
     problems: list[str] = []
-    for _, name, tree in python_trees(status_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_status_problems(name, tree)
     return problems
 
@@ -954,8 +959,11 @@ def diff_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each place a module other than the helper runs a working-tree diff that may write the index, which it
     does not sanction, and each sanction that holds nothing."""
     listed = repository_files(root) if files is None else list(files)
+    modules = diff_modules(root, listed)
+    if not modules:
+        return [nothing_read("module this policy reads", "working-tree diff")]
     problems: list[str] = []
-    for _, name, tree in python_trees(diff_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_diff_problems(name, tree)
     return problems
 
@@ -1171,9 +1179,11 @@ def snapshot_path_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 def snapshot_path_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each place a module other than the helper joins a snapshot path it judged itself that it does not
     sanction, and each sanction that holds nothing."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = snapshot_path_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "snapshot path")]
     problems: list[str] = []
-    for _, name, tree in python_trees(snapshot_path_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_snapshot_path_problems(name, tree)
     return problems
 
@@ -1255,9 +1265,11 @@ def repository_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 def repository_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each owner/name pattern a module other than the helper spells with its own character class that it does
     not sanction, and each sanction that holds nothing."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = repository_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "repository name")]
     problems: list[str] = []
-    for _, name, tree in python_trees(repository_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_repository_problems(name, tree)
     return problems
 
@@ -1345,9 +1357,11 @@ def review_identity_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 def review_identity_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each place a module other than the helper keys reviews by a record's head that it does not sanction,
     and each sanction that holds nothing."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = review_identity_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "review identity")]
     problems: list[str] = []
-    for _, name, tree in python_trees(review_identity_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_review_identity_problems(name, tree)
     return problems
 
@@ -1437,9 +1451,11 @@ def markdown_escape_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 def markdown_escape_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each hand-written Markdown escape a module other than the helper writes that it does not sanction, and
     each sanction that holds nothing."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = markdown_escape_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "Markdown escape")]
     problems: list[str] = []
-    for _, name, tree in python_trees(markdown_escape_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_markdown_escape_problems(name, tree)
     return problems
 

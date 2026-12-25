@@ -11,15 +11,26 @@ import shutil
 import sys
 import tempfile
 import unittest
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from itertools import dropwhile
 from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
+from executable_locator import program_name
 from module_closure import imported_names
+from python_command_line import (
+    INTERPRETER_JOINED_VALUES,
+    INTERPRETER_SHORT_FLAGS,
+    INTERPRETER_VALUE_OPTIONS,
+    MODULE_OPTION,
+    interpreter_flag,
+)
 from skill_layout import embedded_program_problems, output_placeholder_problems
 from skill_roots import sibling_scripts
 from skill_scripts import (
+    PYTHON_PROGRAM,
     RESULTS_DOC,
     command_reader,
     import_folders,
@@ -33,6 +44,7 @@ from validation_support import (
     REPOSITORY_SKILLS,
     UnreadablePython,
     import_aliases,
+    nothing_read,
     parse_python,
     parse_source,
     python_source,
@@ -80,10 +92,20 @@ SUITE_PROFILE_COPIES = "references/suite-profile"
 # A fence command that runs the skill's own scripts, which its grants must cover: a shipped skill names them through
 # its directory, and a repository skill runs the repository's tools and tests from the working tree.
 OWN_SCRIPT_COMMAND = re.compile(r"\$\{CLAUDE_SKILL_DIR\}")
-REPOSITORY_TOOL_COMMAND = re.compile(r"^python (?:-B )?(?:tools|tests)/")
+# The folders whose Python a repository skill runs as the repository's own, by its path or as a module.
+# The folder whose scripts a grant names one by one, each as tools/<name>.py.
+TOOLS_FOLDER = "tools"
+REPOSITORY_SCRIPT_FOLDERS = (TOOLS_FOLDER, "tests")
+# The Windows launcher, which takes a version selector, as -3 or -3.11-64, before Python's own options.
+LAUNCHER = "py"
 # A repository tool a grant runs, and the option that points the tool at another directory than the checkout it runs
 # from: a grant whose * covers it may only when the tool parses it with the check that refuses all but a checkout.
-GRANTED_TOOL = re.compile(r"^python (?:-B )?(tools/[\w-]+\.py)(?: |$)")
+GRANTED_TOOL = re.compile(r"tools/[\w-]+\.py")
+# A character Claude Code's permission matching or the shell may read as standing for others.
+WILDCARD = re.compile(r"[*?\[]")
+PYTHON_SUFFIX = ".py"
+UNDER_TOOLS = f"a path under {TOOLS_FOLDER}/ that names no one tool"
+UNPLAIN = "a spelling no plain repository path is, as a wildcard, a .. step, or a segment normalising drops makes it"
 ROOT_OPTION = "--root"
 CHECKOUT_PARSER = "tools.checkout.checkout_root"
 # The option a repository tool grants a Claude Code session tools with, and the text of one whole grant: a tool's
@@ -123,7 +145,7 @@ def repository_skill_files(root: Path) -> list[Path]:
 
 
 def skill_grant_problems(
-    root: Path, skill_files: list[Path] | None = None, own: re.Pattern[str] = OWN_SCRIPT_COMMAND
+    root: Path, skill_files: list[Path] | None = None, own: Callable[[str], object] = OWN_SCRIPT_COMMAND.search
 ) -> list[str]:
     """Report shell grants that cover every command or one shell only, a sibling's folder rather than its scripts,
     a path a * continues, such as the skill's own scripts/*, rather than a script by name, or a program with no
@@ -135,10 +157,14 @@ def skill_grant_problems(
     fence Markdown allows and from each code span outside one that runs a script.
 
     The rules are the audit-skill inventory's, so the audit and this policy cannot disagree. A shipped skill's
-    own scripts run through ${CLAUDE_SKILL_DIR}; a repository skill's are the repository's tools and tests.
+    own scripts run through ${CLAUDE_SKILL_DIR}; a repository skill's are the repository's tools and tests, which
+    `own` tells from a command, as runs_repository_script does.
     """
+    skills = shipped_skill_files(root) if skill_files is None else skill_files
+    if not skills:
+        return [nothing_read("skill's SKILL.md", "skill grant")]
     problems: list[str] = []
-    for skill_md in shipped_skill_files(root) if skill_files is None else skill_files:
+    for skill_md in skills:
         name = skill_md.relative_to(root).as_posix()
         found = skill_inventory.tools(skill_md)
         for line in found:
@@ -163,7 +189,7 @@ def skill_grant_problems(
                 )
             elif kind == "MISSING_ALLOWED" and detail.split(" ")[0] == "Bash":
                 problems.append(f"{name}:{detail.split(' ')[1]} runs a command without a shell grant; see {GRANTS_DOC}")
-            elif kind == "UNGRANTED" and own.search(detail.split(" ", 2)[2]):
+            elif kind == "UNGRANTED" and own(detail.split(" ", 2)[2]):
                 tool, number, command = detail.split(" ", 2)
                 problems.append(f"{name}:{number} no {tool} grant covers {command}; see {GRANTS_DOC}")
             elif kind == "GRANTED_REPOSITORY_CODE":
@@ -201,8 +227,10 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
         found = (relative_within(path, top) for top in tops)
         return next((relative.as_posix() for relative in found if relative is not None), text)
 
-    problems: list[str] = []
     files = [*shipped_skill_files(root), *repository_skill_files(root)] if skill_files is None else skill_files
+    if not files:
+        return [nothing_read("skill's SKILL.md", "status line")]
+    problems: list[str] = []
     for skill_md in files:
         for line in skill_inventory.status_lines(skill_md.parent):
             kind, _, detail = line.partition(" ")
@@ -516,23 +544,168 @@ def _skill_entries(
         yield name, entries
 
 
+@dataclass(frozen=True)
+class PythonStart:
+    """What a command's words start Python on, as its interpreter reads them: the script, or the file of the module
+    -m names, as the repository writes its path, `-` for standard input, empty for a program -c holds or for
+    nothing; or the option the reading stopped at, one Python's catalogue in python_command_line does not name."""
+
+    script: str
+    stopped: str | None = None
+
+
+def repository_path(word: str) -> str:
+    """A path word as either shell reads it, in the repository's form: its quotes off, each backslash a slash, and
+    each ./ that leads it taken off, so tools\\x.py and ./tools/x.py are tools/x.py."""
+    path = word.strip("\"'").replace("\\", "/")
+    while path.startswith("./"):
+        path = path[len("./") :]
+    return path
+
+
+def python_start(words: Sequence[str]) -> PythonStart | None:
+    """What a command's words start Python on, or None when its program is not Python by any name the interpreter
+    answers to, in any case, with a path after either separator or .exe, as skill_scripts' PYTHON_PROGRAM reads one.
+    The launcher's version selector, as -3, comes before Python's options; each flag, an option and the value it
+    takes, and the flags behind one dash, the last of them -W or -X with its value joined or as the next word, are
+    passed over as python_command_line reads them, until --, -m, -c, -, or the first other word ends them."""
+    program = program_name(repository_path(words[0]).rpartition("/")[2]) if words else ""
+    if not PYTHON_PROGRAM.fullmatch(program):
+        return None
+    rest = [word.strip("\"'") for word in words[1:]]
+    if program.casefold() == LAUNCHER:
+        rest = list(dropwhile(skill_inventory.LAUNCHER_VERSION.fullmatch, rest))
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word == "--":
+            return PythonStart(repository_path(rest[index + 1]) if index + 1 < len(rest) else "")
+        if word == "-" or not word.startswith("-"):
+            return PythonStart(repository_path(word))
+        if word in INTERPRETER_VALUE_OPTIONS or interpreter_flag(word):
+            index += 2 if word in INTERPRETER_VALUE_OPTIONS else 1
+            continue
+        letters = word[1:].lstrip("".join(INTERPRETER_SHORT_FLAGS)) if not word.startswith("--") else ""
+        if f"-{letters[:1]}" in INTERPRETER_JOINED_VALUES:
+            index += 1 if letters[1:] else 2
+            continue
+        if letters[:1] == MODULE_OPTION:
+            module = letters[1:] or (rest[index + 1] if index + 1 < len(rest) else "")
+            return PythonStart(f"{module.replace('.', '/')}.py" if module else "")
+        if letters[:1] == "c":
+            return PythonStart("")
+        return PythonStart("", word)
+    return PythonStart("")
+
+
+def plain_path(path: str) -> bool:
+    """Whether a repository path spells the one path it names as written: no wildcard, no .. step, and nothing
+    normalising drops, such as a dot segment, a doubled slash, or a trailing slash. Standing input, -, and the empty
+    script of -c or of nothing are plain, as is a lone *, which stands for any script at all and is left to the
+    grant check's NO_SCRIPT_ALLOWED."""
+    if path in ("", "-", "*"):
+        return True
+    return not WILDCARD.search(path) and ".." not in path.split("/") and PurePosixPath(path).as_posix() == path
+
+
+def _may_run_repository_script(path: str, folders: Sequence[str]) -> bool:
+    """Whether a path may run a script of the repository's folders: one under them, or one whose spelling is no
+    plain repository path, which may lead under them however it starts."""
+    return _in_folders(path, folders) or not plain_path(path)
+
+
+def _in_folders(path: str, folders: Sequence[str]) -> bool:
+    """Whether a repository path is one of the repository's top folders or below one, as a folder Python runs by its
+    __main__.py is."""
+    return path.partition("/")[0] in folders
+
+
+def runs_repository_script(command: str) -> bool:
+    """Whether a repository skill's command runs the repository's own Python, a script or a module below tools/ or
+    tests/, as python_start reads its words, or a path no plain repository path is, which may lead there; one whose
+    options python_start stops at runs it when a later word names such a path, which fails closed. A stated limit no
+    skill's Markdown writes: a command whose program is not Python, as env python -B tools/x.py or uv run python
+    tools/x.py, is not read as running the repository's Python, so it gets no UNGRANTED line; the session then asks
+    before running it, since no grant covers it, which fails safe."""
+    words = command.split()
+    start = python_start(words)
+    if start is None:
+        return False
+    if start.stopped is not None:
+        return any(_may_run_repository_script(repository_path(word), REPOSITORY_SCRIPT_FOLDERS) for word in words[1:])
+    return _may_run_repository_script(start.script, REPOSITORY_SCRIPT_FOLDERS)
+
+
 def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
     """Report each grant whose * covers a tools/ script's --root option that the script does not parse with
     tools/checkout.py's checkout_root, so the grant would pre-approve the tool writing into any directory, the
-    deployer's skills directories included."""
+    deployer's skills directories included. The script is the one python_start reads the grant running; a grant that
+    names a present tools/ script but whose start this does not read, one whose options python_start stops at, one
+    that runs the script as its program, or one whose program is not Python, as env, uv run, or nice before it, is
+    refused, since that script may be what it runs, and so is one whose start this does not read that names a .py
+    file by a path no plain repository path is (a stated limit: another word there, as t* or repos/*/pulls, is not
+    read as a path, since a wrapper's arguments need not be paths); so is one that starts a path under tools/ other
+    than one tool by name, as a subfolder's script, or a path no plain repository path is, as t*/x.py, */x.py,
+    tools/./x.py, tools//x.py, or scripts/../tools/x.py, which Claude Code may match to a tool whose --root the *
+    covers. A lone * is left to the grant check's NO_SCRIPT_ALLOWED."""
+    if not skill_files:
+        return [nothing_read("repository skill's SKILL.md", "--root grant")]
     problems: list[str] = []
     for name, entries in _skill_entries(root, skill_files, problems):
         for tool, pattern in entries:
-            match = GRANTED_TOOL.match(pattern or "")
-            if pattern is None or "*" not in pattern or match is None or not file_presence.is_present(root / match[1]):
-                continue
-            if unbounded_root_option(root / match[1]):
+            words = pattern.split() if pattern is not None and "*" in pattern else []
+            start = python_start(words)
+            if start is None or start.stopped is not None:
+                named = next(
+                    (
+                        path
+                        for word in words
+                        if (
+                            GRANTED_TOOL.fullmatch(path := repository_path(word))
+                            and file_presence.is_present(root / path)
+                        )
+                        or (path.endswith(PYTHON_SUFFIX) and not plain_path(path))
+                    ),
+                    None,
+                )
+                if named is not None:
+                    grant = named if GRANTED_TOOL.fullmatch(named) else f"{TOOLS_FOLDER}/<name>.py"
+                    problems.append(
+                        f"{name} grants {tool}({pattern}), whose * may cover {named} {ROOT_OPTION}: it "
+                        f"{_unread_start(words, named, start)}, so which script it runs is not known; grant the tool "
+                        f"as python -B {grant}; see {GRANTS_DOC}"
+                    )
+            elif not plain_path(start.script) or (
+                _in_folders(start.script, (TOOLS_FOLDER,)) and not GRANTED_TOOL.fullmatch(start.script)
+            ):
+                reason = UNDER_TOOLS if plain_path(start.script) else UNPLAIN
                 problems.append(
-                    f"{name} grants {tool}({pattern}), whose * covers {match[1]} {ROOT_OPTION}, which it does not "
+                    f"{name} grants {tool}({pattern}), whose * may cover {start.script} {ROOT_OPTION}: it runs "
+                    f"{start.script}, {reason}, so which script it runs is not known; grant the tool as "
+                    f"python -B {TOOLS_FOLDER}/<name>.py; see {GRANTS_DOC}"
+                )
+            elif (
+                GRANTED_TOOL.fullmatch(start.script)
+                and file_presence.is_present(root / start.script)
+                and unbounded_root_option(root / start.script)
+            ):
+                problems.append(
+                    f"{name} grants {tool}({pattern}), whose * covers {start.script} {ROOT_OPTION}, which it does not "
                     f"parse with {CHECKOUT_PARSER}; bound the option or grant the forms the skill runs; "
                     f"see {GRANTS_DOC}"
                 )
     return problems
+
+
+def _unread_start(words: Sequence[str], named: str, start: PythonStart | None) -> str:
+    """Why a grant that names a tools/ script is not read as starting Python on it: an option of Python's the reading
+    stops at, the script run as the program itself, by the interpreter its first line names, or another program
+    before it, such as env, uv, or nice, which may run it as Python by any route."""
+    if start is not None:
+        return f"names {named} after {start.stopped!r}, an option of Python's this cannot read"
+    if repository_path(words[0]) == named:
+        return f"runs {named} itself, by the interpreter its first line names, not as this reads Python"
+    return f"names {named} after {words[0]!r}, a program this does not read as Python"
 
 
 def unbounded_root_option(script: Path) -> bool:
@@ -696,6 +869,8 @@ def repository_tool_grant_problems(
 
     A stated limit: a granted `.sh` or `.ps1` script that starts such a tool is not read, since only a Python script
     can state RUNS_REPOSITORY_CODE; no skill holds a shell script that starts one."""
+    if not skill_files:
+        return [nothing_read("skill's SKILL.md", "repository tool grant")]
     problems: list[str] = []
     grants = list(_skill_entries(root, skill_files, problems))
     # Every skill's PowerShell grants are read in one pwsh start.
@@ -725,6 +900,8 @@ def description_problems(root: Path, skill_files: list[Path]) -> list[str]:
     from deployer.errors import DeployError
     from tools import skill_reference
 
+    if not skill_files:
+        return [nothing_read("skill's SKILL.md", "description")]
     problems: list[str] = []
     for skill_md in skill_files:
         name = skill_md.relative_to(root).as_posix()
@@ -769,7 +946,7 @@ class SkillGrantsPolicies(unittest.TestCase):
         self.assertTrue(skills)
         self.assertEqual([], embedded_program_problems(REPOSITORY_ROOT, REPOSITORY_SKILLS))
         self.assertEqual([], output_placeholder_problems(REPOSITORY_ROOT, REPOSITORY_SKILLS))
-        self.assertEqual([], skill_grant_problems(REPOSITORY_ROOT, skills, REPOSITORY_TOOL_COMMAND))
+        self.assertEqual([], skill_grant_problems(REPOSITORY_ROOT, skills, runs_repository_script))
         self.assertEqual([], description_problems(REPOSITORY_ROOT, skills))
 
     def test_repository_tool_grants_cover_no_root_option_outside_a_checkout(self) -> None:

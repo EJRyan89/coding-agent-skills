@@ -52,7 +52,7 @@ class RepositoryHygieneFixtures(unittest.TestCase):
     def test_a_private_reference_scan_given_no_file_reports_that_it_measured_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             self.assertEqual(
-                ["no file was scanned, so the scan could not measure anything"],
+                ["no file was read, so the hygiene scan policy could not judge anything"],
                 private_references(Path(temporary), []),
             )
 
@@ -364,7 +364,9 @@ def test_the_upgrade_notes_and_the_fixtures_may_name_a_row_by_its_date(tmp_path:
 
 
 def test_a_dated_row_reference_scan_given_no_file_reports_that_it_measured_nothing(tmp_path: Path) -> None:
-    assert dated_row_references(tmp_path, []) == ["no file was scanned, so the scan could not measure anything"]
+    assert dated_row_references(tmp_path, []) == [
+        "no file was read, so the hygiene scan policy could not judge anything"
+    ]
 
 
 def test_a_tracked_file_missing_from_the_working_tree_is_skipped(tmp_path: Path) -> None:
