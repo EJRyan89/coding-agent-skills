@@ -5,7 +5,7 @@
 Review every `agent` cue, a line that names a subagent, or the tool that starts one, as the doer of a task, whatever verb gives it the task; a line that only says what a subagent is, owns, or does elsewhere is none. For each subagent invocation:
 
 - Identify the subagent type, if named. Estimate the prompt size from the surrounding quoted block or described context injection.
-- Two independent subagent calls described sequentially → **MUST FIX**; recommend parallel fan-out in a single assistant turn. A parallel fan-out in one turn is good; never flag it.
+- Two independent subagent calls described sequentially → **MUST FIX**; recommend parallel fan-out in a single assistant turn. A parallel fan-out in one turn is good; never flag it. A loop over the items an earlier step fans out in one turn, such as a retry of each one that failed, is not two calls described sequentially.
 - Injected context that could be passed as a file path instead (e.g. an inlined file list) → SUGGESTION.
 - A scope narrow enough for an inline search or read → SUGGESTION.
 - `subagent-reply` (the skill delegates but never bounds the reply) → SUGGESTION: even when the result goes to a file, every closing message lands in the orchestrator's context. Recommend a fixed one-line reply such as `WROTE <path>`.

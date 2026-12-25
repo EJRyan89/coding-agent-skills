@@ -239,8 +239,8 @@ def _wrapped_programs(
     PowerShell start-up runs holds, as shell_commands and powershell_startup_programs read them. `unread`, given, is
     the word the caller wrote for one it cannot read, as powershell_readings writes UNREAD_WORD: in a program's place
     it is UNREAD_PROGRAM, and a start-up or a shell reads it as a word it cannot read. A shell, find, or wrapper is
-    the one `program` reads its first word as naming by its file name: as written in Bash, and in any case in
-    PowerShell, so `/bin/bash -c`, `bash.exe -c`, and `/usr/bin/env` run what their bare names run."""
+    the one `program` reads its first word as naming by its file name, in any case, so `/bin/bash -c`, `bash.exe -c`,
+    and `/usr/bin/env` run what their bare names run."""
     found: set[str] = set()
     while words:
         known = [None if word == unread else word for word in words]
@@ -790,6 +790,20 @@ class _Element:
 Binding = ast.expr | _Element | None
 
 
+@dataclass(frozen=True)
+class _Cut:
+    """A `%` or `.format()` a run of links passed: the placeholder its sources are cut at on the way back, the kind
+    its findings name, and the cut the question had before it."""
+
+    placeholder: str
+    kind: str
+    outer: tuple[str, ...]
+
+
+# What a link does on the way back: a cut's prefixes, or a key's finish.
+_Exit = _Cut | tuple[str, object]
+
+
 def _is_lookup(call: ast.Call, aliases: dict[str, str]) -> bool:
     """Whether a call looks a program up: shutil.which under any name its imports give it, or a function named in
     LOOKUP_NAMES."""
@@ -1113,8 +1127,97 @@ class CommandReader:
         under another cut, so that route's cut source, a cut prefix or its "without a literal program prefix"
         finding, can be missing, while the uncut literal is still given. `prefix = command` after
         `command = prefix % part` in a loop, run as `prefix if flag else command`, gives `'git status %s; curl x'` but
-        not `'git status '`; no module here rebinds a command from its own cut."""
+        not `'git status '`; no module here rebinds a command from its own cut.
+
+        A run of links that each hand one value on, a conversion, a lookup, a list's first item, the left side of a +,
+        an unpacking, a walrus, a path method, a join, a `%` or `.format()` cut, or a name bound once, one statement
+        each, is walked in a loop, never recursing once per link: what each link does on the way back, a key's finish
+        and a cut's prefixes, is kept in order and done in reverse once the run's end is read. A stated limit, failing
+        closed: a link with more than one way on, an if-expression, an or, a name bound more than once, a function's
+        return, an attribute, or a parameter, recurses once per such link, so a run of thousands of those ends the
+        policy in a RecursionError rather than a pass; no module here writes one."""
         question = Question() if question is None else question
+        exits: list[_Exit] = []
+        node = self._run_end(node, question, exits)
+        found = self._end_sources(node, question)
+        for exit_ in reversed(exits):
+            if isinstance(exit_, _Cut):
+                question.cut = exit_.outer
+                found = _prefixes(found, exit_.placeholder, exit_.kind)
+            else:
+                question.finish(exit_)
+        return found
+
+    def _run_end(self, node: ast.expr | None, question: Question, exits: list[_Exit]) -> ast.expr | None:
+        """The node a run of single links from a command expression ends at, None for one that gives nothing, each
+        link's way back added to exits in the order the run takes them: a cut entered, or a name's key started."""
+        while True:
+            following = self._next_link(node, question, exits)
+            if following is node:
+                return node
+            node = following
+
+    def _next_link(self, node: ast.expr | None, question: Question, exits: list[_Exit]) -> ast.expr | None:
+        """The one node a link hands its value on to, or the node itself when it is no single link: a name bound
+        once and already on the path, or already read under this cut, gives nothing, as None."""
+        if isinstance(node, (ast.Starred, ast.NamedExpr, ast.Await)):
+            return node.value
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+            return node.elts[0]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            empty = isinstance(node.left, (ast.List, ast.Tuple)) and not node.left.elts
+            return node.right if empty else node.left
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            return self._enter_cut(node.left, "%", "%-format", question, exits)
+        if isinstance(node, ast.Call):
+            return self._call_link(node, question, exits)
+        if isinstance(node, ast.Name):
+            return self._name_link(node, question, exits)
+        return node
+
+    def _enter_cut(
+        self, node: ast.expr, placeholder: str, kind: str, question: Question, exits: list[_Exit]
+    ) -> ast.expr:
+        """The string a `%` or `.format()` fills in, read on under the question's cut with this placeholder applied
+        first, each source cut at its first placeholder on the way back."""
+        outer = question.cut
+        question.cut = (placeholder, *(applied for applied in outer if applied != placeholder))
+        exits.append(_Cut(placeholder, kind, outer))
+        return node
+
+    def _call_link(self, call: ast.Call, question: Question, exits: list[_Exit]) -> ast.expr | None:
+        function = call.func
+        if _is_lookup(call, self.resolver.aliases(function)):
+            return _lookup_argument(call)
+        if self.resolver.name(function) in PROGRAM_CONVERSIONS and call.args:
+            return call.args[0]
+        if isinstance(function, ast.Attribute):
+            receiver = function.value
+            if function.attr in PATH_METHODS:
+                return receiver
+            if function.attr == "format":
+                return self._enter_cut(receiver, "{", ".format()", question, exits)
+            if function.attr == "join" and isinstance(receiver, ast.Constant) and isinstance(receiver.value, str):
+                return call.args[0] if call.args else None
+        return call
+
+    def _name_link(self, node: ast.Name, question: Question, exits: list[_Exit]) -> ast.expr | None:
+        """The one value a name that is no parameter is bound to, read under its key, or None when that key is on the
+        path or read under this cut; the name itself for any other name, which _name_sources reads."""
+        key, values = self.bindings.of(node)
+        value = values[0] if len(values) == 1 else None
+        if self.parameters.get(key) is not None or not isinstance(value, ast.expr):
+            return node
+        read = ("name", key)
+        if question.on_path(read) or question.done(read):
+            return None
+        question.start(read)
+        exits.append(read)
+        return value
+
+    def _end_sources(self, node: ast.expr | None, question: Question) -> list[Source]:
+        """What names the program at the end of a run of single links: a literal, an f-string's prefix, or what each
+        way on from an if-expression, an or, a call of the module's own function, a name, or an attribute gives."""
         if node is None:
             return []
         if isinstance(node, ast.Constant):
@@ -1125,37 +1228,18 @@ class CommandReader:
                 return [first]
             return [Unreadable(node, "f-string command without a literal program prefix")]
         if isinstance(node, (ast.List, ast.Tuple)):
-            if node.elts:
-                return self.program_literals(node.elts[0], question)
             return [Unreadable(node, f"the program in `{ast.unparse(node)}`, which the module fills in elsewhere")]
-        if isinstance(node, (ast.Starred, ast.NamedExpr, ast.Await)):
-            return self.program_literals(node.value, question)
         if isinstance(node, ast.IfExp):
             return self.program_literals(node.body, question) + self.program_literals(node.orelse, question)
         if isinstance(node, ast.BoolOp):
             return [found for value in node.values for found in self.program_literals(value, question)]
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            empty = isinstance(node.left, (ast.List, ast.Tuple)) and not node.left.elts
-            return self.program_literals(node.right if empty else node.left, question)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
-            return self._cut_sources(node.left, "%", "%-format", question)
         if isinstance(node, ast.Call):
-            return self._call_sources(node, question)
+            return self._returned(node, question)
         if isinstance(node, ast.Name):
             return self._name_sources(node, question)
         if isinstance(node, ast.Attribute):
             return self._attribute_sources(node, question)
         return [Unreadable(node, f"the program in `{ast.unparse(node)}`")]
-
-    def _cut_sources(self, node: ast.expr, placeholder: str, kind: str, question: Question) -> list[Source]:
-        """What names the program of a string a `%` or `.format()` fills in, each source cut at its first placeholder,
-        read under the question's cut with this placeholder applied first."""
-        outer = question.cut
-        question.cut = (placeholder, *(applied for applied in outer if applied != placeholder))
-        try:
-            return _prefixes(self.program_literals(node, question), placeholder, kind)
-        finally:
-            question.cut = outer
 
     def _as_text(self, node: ast.Constant) -> ast.Constant:
         """A string literal itself, or a bytes literal as the string it holds, placed in the literal's scope."""
@@ -1165,22 +1249,6 @@ class CommandReader:
             self._texts[id(node)] = _text_constant(node)
             self.scope_names[id(self._texts[id(node)])] = self.scope_names.get(id(node), MODULE_SCOPE)
         return self._texts[id(node)]
-
-    def _call_sources(self, call: ast.Call, question: Question) -> list[Source]:
-        function = call.func
-        if _is_lookup(call, self.resolver.aliases(function)):
-            return self.program_literals(_lookup_argument(call), question)
-        if self.resolver.name(function) in PROGRAM_CONVERSIONS and call.args:
-            return self.program_literals(call.args[0], question)
-        if isinstance(function, ast.Attribute):
-            receiver = function.value
-            if function.attr in PATH_METHODS:
-                return self.program_literals(receiver, question)
-            if function.attr == "format":
-                return self._cut_sources(receiver, "{", ".format()", question)
-            if function.attr == "join" and isinstance(receiver, ast.Constant) and isinstance(receiver.value, str):
-                return self.program_literals(call.args[0] if call.args else None, question)
-        return self._returned(call, question)
 
     def _returned(self, call: ast.Call, question: Question) -> list[Source]:
         """What a call of one of the module's own functions returns, or Unreadable for any other call."""
@@ -1808,6 +1876,9 @@ def skill_command_problems(root: Path, known: set[str], standard: set[str]) -> l
     skill declares them too, so a skill that reaches ejryan89-skill-core's GitHub client declares gh. A file holding
     Bash the grammar refuses, a script, a fence, or the script a command it runs hands a shell, is reported by its
     path: Bash runs the lines before a syntax error, so none of the file's programs can be trusted as read.
+
+    A stated limit: a program whose own word spells it in another case than the catalogue, as `Curl`, or a shell a
+    Python list starts, as `Bash`, is refused as one a standard install lacks, never read as the tool it runs.
     """
     skills: list[tuple[str, set[str], list[Path], list[Path]]] = []
     listed: list[str] = []

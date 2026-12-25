@@ -516,7 +516,8 @@ class SharedFactPolicy(unittest.TestCase):
         ),
         PATH_KEYS: (
             "def path_key(path):\n    return os.path.normcase(os.path.abspath(path))\n\n\n"
-            "def name_key(name, directory=None):\n    return name.casefold()\n"
+            "def name_key(name, directory=None):\n    return name.casefold()\n\n\n"
+            "def name_matches(name, pattern, directory):\n    return fnmatch.fnmatchcase(name, pattern)\n"
         ),
         EXIT_CALLS: (
             'EXIT_CALLS = frozenset({"sys.exit", "exit", "quit", "builtins.exit", "builtins.quit", "os._exit", '
@@ -987,6 +988,29 @@ class SharedFactPolicy(unittest.TestCase):
         )
         self.assertEqual([], self.problems({canary: shared}))
 
+    def test_a_name_matched_as_the_platform_compares_names_fails_and_one_its_folder_compares_passes(self) -> None:
+        canary = "tools/glob_tool.py"
+        for matching, line in (
+            ('import fnmatch\n\nfound = fnmatch.fnmatch(path.name, "*.md")\n', 3),
+            ('import fnmatch\n\nfound = fnmatch.filter(names, "*.md")\n', 3),
+            ('from fnmatch import fnmatch as matches\n\nfound = matches(path.name, "*.md")\n', 3),
+            ('import fnmatch as globs\n\nfound = [name for name in names if globs.fnmatch(name, "*.md")]\n', 3),
+            # Handed on rather than called, it still matches by the platform.
+            ('import fnmatch\n\nwanted = functools.partial(fnmatch.fnmatch, pat="*.md")\n', 3),
+        ):
+            with self.subTest(matching=matching):
+                self.assertEqual(
+                    [self.restated(canary, line, "name_matches", self.PATH_KEYS)], self.problems({canary: matching})
+                )
+        shared = (
+            "import fnmatch\n\nfrom path_keys import name_matches\n\n"
+            'found = name_matches(path.name, "*.md", path.parent)\n'
+            'written = fnmatch.fnmatchcase(path.name, "review*.json")\npattern = fnmatch.translate("*.md")\n'
+            # A function or method of the module's own that shares the name matches nothing by the platform.
+            "def matches(text):\n    return text\n\n\nown = self.fnmatch(name)\nkept = filter(None, names)\n"
+        )
+        self.assertEqual([], self.problems({canary: shared}))
+
     def test_a_name_compared_with_git_by_hand_fails_and_one_keyed_by_its_folder_passes(self) -> None:
         canary = "tools/git_tool.py"
         for comparison, line in (
@@ -1137,6 +1161,7 @@ class SharedFactPolicy(unittest.TestCase):
                         (self.REVIEW_CONFIG, "DEFAULT_CONFIG_NAME"),
                         (self.PATH_KEYS, "path_key"),
                         (self.PATH_KEYS, "name_key"),
+                        (self.PATH_KEYS, "name_matches"),
                     )
                 ],
                 shared_fact_owner_problems(root),

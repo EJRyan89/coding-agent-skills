@@ -200,7 +200,7 @@ from link_destinations import link_destinations, written_destination
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
 from path_containment import refused_in, resolved_path, within, without_extended_prefix
-from path_keys import name_key, opens_as, path_key
+from path_keys import fold, name_key, name_matches, opens_as, path_key
 from prose_paths import PATH_CHARACTER
 from skill_roots import skills_directory_holding
 from text_lines import text_lines
@@ -738,19 +738,23 @@ def entry_problem(path: Path) -> str | None:
 # Why a name is refused before any file is touched: delete's names and an index entry's targets share these reasons.
 NOT_IN_STORE = "not a file name directly inside the memory directory"
 NOT_MARKDOWN = "not a .md file"
+# What names a memory file, matched as the store's file system compares names, so the listing, an index entry's target,
+# and delete agree on every name.
+MEMORY_PATTERN = "*.md"
 CURRENT_FOLDER = re.compile(r"^(?:\.[\\/])+")
 
 
 def index_target_problem(memory_dir: Path, target: str) -> str | None:
     """Why an index entry's target is no memory file to read, or None when it names one directly in the store.
 
-    The target is judged by its text before any file is touched: after any leading `./`, it must be a bare *.md name,
-    so a `..` segment, an absolute path, or a path through a subfolder, symbolic link, or junction is never followed.
+    The target is judged before the file it names is touched: after any leading `./`, it must be a bare name that
+    matches *.md as the store compares names, so a `..` segment, an absolute path, or a path through a subfolder,
+    symbolic link, or junction is never followed.
     """
     name = store_name(target)
     if not bare_name(name):
         return NOT_IN_STORE
-    if not name.lower().endswith(".md"):
+    if not TreeReader(memory_dir).matches(memory_dir / name, MEMORY_PATTERN):
         return NOT_MARKDOWN
     return entry_problem(memory_dir / name)
 
@@ -765,7 +769,7 @@ def memory_entries(memory_dir: Path) -> tuple[list[Path], list[tuple[str, str]]]
     files: list[Path] = []
     others: list[tuple[str, str]] = []
     listing = reader.listing(memory_dir) if reader.folder(memory_dir) else []
-    for path in (entry for entry in listing if fnmatch.fnmatch(entry.name, "*.md")):
+    for path in (entry for entry in listing if reader.matches(entry, MEMORY_PATTERN)):
         if target_identity(memory_dir, path.name) == index_identity:
             continue
         problem = entry_problem(path)
@@ -1134,17 +1138,23 @@ def tree_present(reader: TreeReader, path: Path) -> bool:
     return reader.present(path, other_is_absent=True)
 
 
+def may_match(name: str, pattern: str) -> bool:
+    """Whether `name` matches the glob `pattern` in some folder, one that folds case included, so a walk need ask only
+    the folders that hold such a name which it is there."""
+    return fnmatch.fnmatchcase(fold(name, folds=True), fold(pattern, folds=True))
+
+
 def pattern_files(root: Path, pattern: str) -> list[Path]:
     """The paths below `root` a destination pattern names, in path order.
 
     A pattern without `**/` names one file, which `destination_sources` looks up through a reader bound to `root`.
     `<folder>/**/<name>` names each file below the folder that a reader bound to `root` finds with ejryan89-skill-core's
     folder walk, which skips its one stated set of folders and every nested checkout, and enters no link, nor follows
-    one leading out of `root` even to learn what it is: a name with a wildcard as fnmatch matches it, and a fixed name
-    as the folder holding the file gives the entry for it (`path_keys.opens_as`), as a runtime opens it, so a
-    `claude.md` is the folder's CLAUDE.md where it folds case. A folder that leads out of `root`
-    (`TreeReader.leads_out`) names none, and one the reader refuses otherwise raises its `TreeRefused`. A folder the
-    walk cannot list, or an entry it cannot examine, raises the error it met."""
+    one leading out of `root` even to learn what it is: a name with a wildcard as the folder holding the file compares
+    names (`path_keys.name_matches`), and a fixed name as that folder gives the entry for it (`path_keys.opens_as`), as
+    a runtime opens it, so a `claude.md` is the folder's CLAUDE.md where it folds case. A folder that leads out of
+    `root` (`TreeReader.leads_out`) names none, and one the reader refuses otherwise raises its `TreeRefused`. A folder
+    the walk cannot list, or an entry it cannot examine, raises the error it met."""
     folder, below, name = pattern.rpartition("**/")
     if not below:
         return [root / pattern]
@@ -1155,8 +1165,8 @@ def pattern_files(root: Path, pattern: str) -> list[Path]:
     if not reader.folder(base):
         return []
     if "*" in name:
-        walk = reader.search(base, lambda found: fnmatch.fnmatch(found, name))
-        files = walk.files
+        walk = reader.search(base, lambda found: may_match(found, name))
+        files = [path for path in walk.files if reader.matches(path, name)]
     else:
         walk = reader.search(base, lambda found: found.casefold() == name.casefold())
         files = [path for path in walk.files if reader.opens_as(path, name)]
@@ -1169,9 +1179,9 @@ def pattern_files(root: Path, pattern: str) -> list[Path]:
 def user_pattern_files(user_dir: Path, pattern: str) -> list[Path]:
     """The paths below the user's configuration directory a destination pattern names, in path order, as Claude Code
     loads them, a link followed: a pattern without `**/` names one file, looked up where it is, and `<folder>/**/<name>`
-    names each file below the folder that ejryan89-skill-core's folder walk finds, which enters no folder link, a
-    fixed name as the folder holding the file gives the entry for it (`path_keys.opens_as`). A folder the walk cannot
-    list, or an entry it cannot examine, raises the error it met."""
+    names each file below the folder that ejryan89-skill-core's folder walk finds, which enters no folder link,
+    each name compared as `pattern_files` compares it. A folder the walk cannot list, or an entry it cannot examine,
+    raises the error it met."""
     folder, below, name = pattern.rpartition("**/")
     if not below:
         return [user_dir / pattern]
@@ -1179,8 +1189,8 @@ def user_pattern_files(user_dir: Path, pattern: str) -> list[Path]:
     if not is_directory(base):
         return []
     if "*" in name:
-        walk = folder_walk.walk_files(base, lambda found: fnmatch.fnmatch(found, name))
-        files = walk.files
+        walk = folder_walk.walk_files(base, lambda found: may_match(found, name))
+        files = [path for path in walk.files if name_matches(path.name, name, path.parent)]
     else:
         walk = folder_walk.walk_files(base, lambda found: found.casefold() == name.casefold())
         files = [path for path in walk.files if opens_as(path, name)]
@@ -1409,7 +1419,7 @@ def refusal(memory_dir: Path, name: str) -> str | None:
         return NOT_IN_STORE
     if holds_line_break(name):
         return "the name holds a line break, so no line can name it; rename the file first"
-    if not name.lower().endswith(".md"):
+    if not TreeReader(memory_dir).matches(memory_dir / name, MEMORY_PATTERN):
         return NOT_MARKDOWN
     if name.casefold() == INDEX_NAME.casefold():
         return "the index is rebuilt with reindex, never deleted"

@@ -17,7 +17,8 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from collections.abc import Iterable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
@@ -69,6 +70,7 @@ from toolchain import find_powershell
 from type_check_roots import mypy_path_folders
 from validation_support import (
     COMPUTED_NAME,
+    MODULE_SCOPE,
     REPOSITORY_ROOT,
     SKILL_GUIDE,
     SUITE_EXTENSIONS,
@@ -97,6 +99,7 @@ from validation_support import (
     qualified_name,
     relative,
     repository_files,
+    scoped_nodes,
     skill_script_directories,
 )
 
@@ -2152,6 +2155,36 @@ class _PytestRoots:
         )
 
 
+# The places that start pytest on a suite outside the repository, each as pytest_root_reading names it and once for each
+# start it holds, so a reader that stopped finding starts fails rather than passing the repository as having none.
+PYTEST_STARTS = (
+    "tests/test_conftest.py::run_child",
+    "tests/tools/test_python_diagnostics.py::BaseFolderTests."
+    "test_a_suite_keeps_its_temporary_folders_in_a_base_folder_of_its_own",
+    "tests/tools/test_python_diagnostics.py::CleanRunTests.test_a_run_whose_every_suite_passes_exits_0",
+    "tests/tools/test_python_diagnostics.py::FixtureFolderTests."
+    "test_a_fixture_suite_is_collected_from_its_own_folder_alone",
+    "tests/tools/test_python_diagnostics.py::FixtureRunTests.setUpClass",
+    "tests/tools/test_python_diagnostics.py::ProbeFailureRunTests."
+    "test_a_run_whose_probe_fails_runs_no_suite_and_exits_1",
+    "tests/tools/test_python_diagnostics.py::SuiteTimeTests.test_a_suite_that_runs_past_its_time_is_ended_and_fails",
+    "tests/validation/test_job_pool.py::NoteFixtures."
+    "test_a_suite_that_passes_keeps_the_report_of_a_test_volume_left_attached",
+    "tests/validation/test_suite_discovery.py::run_pytest",
+)
+
+
+def pinned_start_problems(pinned: Sequence[str], read: Sequence[str]) -> list[str]:
+    """Report each pinned start that pytest_root_reading read more or fewer times than `pinned` names it."""
+    found = Counter(read)
+    return [
+        f"{name}: {found[name]} pytest starts read, {count} pinned; name it in PYTEST_STARTS once for each start it "
+        "holds, or teach the reader the form it is written in"
+        for name, count in sorted(Counter(pinned).items())
+        if found[name] != count
+    ]
+
+
 def pytest_root_problems(root: Path) -> list[str]:
     """Report each pytest a Python regression suite starts from the repository on a suite outside it whose root it does
     not pin, and each such start this policy cannot read; see pytest_root_reading."""
@@ -2159,8 +2192,9 @@ def pytest_root_problems(root: Path) -> list[str]:
 
 
 def pytest_root_reading(root: Path) -> tuple[list[str], list[str]]:
-    """The problems pytest_root_problems reports, and each pytest start it read, as `<suite>:<line>`, so a check can
-    hold that the reader still finds the starts the repository holds.
+    """The problems pytest_root_problems reports, and each pytest start it read, as `<suite>::<scope>` with the
+    function that holds it by qualified name, or MODULE_SCOPE for a module's own statements, so a check can hold that
+    the reader still finds the starts the repository holds.
 
     With no configuration beside a suite, pytest roots a run at the path the suite and its working directory share. On
     Windows the repository and the temporary folder lie on different drives, so a suite written under the temporary
@@ -2219,10 +2253,14 @@ def pytest_root_reading(root: Path) -> tuple[list[str], list[str]]:
             continue
         name = path.relative_to(root).as_posix()
         tree = reader.reader(path).tree
-        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
-        for function in [None, *functions]:
+        functions = [
+            (node, scope)
+            for node, scope in scoped_nodes(tree.body)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        ]
+        for function, scope in [(None, MODULE_SCOPE), *functions]:
             for start in reader.starts(path, function):
-                read.append(f"{name}:{start.line}")
+                read.append(f"{name}::{scope}")
                 for verdict in reader.verdicts(path, function, start):
                     if verdict.kind == "temporary" and verdict.detail == "configured":
                         problems.append(
@@ -2508,22 +2546,7 @@ class SuiteDiscoveryPolicies(unittest.TestCase):
     def test_a_pytest_a_suite_starts_on_a_suite_outside_the_repository_pins_its_root(self) -> None:
         problems, read = pytest_root_reading(REPOSITORY_ROOT)
         self.assertEqual([], problems)
-        # The places that start pytest on a suite outside the repository, which a reader that stopped finding starts
-        # would pass as having none.
-        known = {
-            "tests/test_conftest.py:120",
-            "tests/validation/test_suite_discovery.py:77",
-            "tests/validation/test_job_pool.py:620",
-            "tests/tools/test_python_diagnostics.py:125",
-            "tests/tools/test_python_diagnostics.py:177",
-            "tests/tools/test_python_diagnostics.py:202",
-            "tests/tools/test_python_diagnostics.py:218",
-            "tests/tools/test_python_diagnostics.py:254",
-            "tests/tools/test_python_diagnostics.py:273",
-        }
-        # Each start by its line, so a start rewritten into a form the reader does not read fails here; a start that
-        # only moves to another line is named here by its new one.
-        self.assertEqual(known, known & set(read), read)
+        self.assertEqual([], pinned_start_problems(PYTEST_STARTS, read))
 
     def test_suite_discovery_rules_are_documented(self) -> None:
         self.assertEqual([], suite_discovery_documentation_problems(REPOSITORY_ROOT))

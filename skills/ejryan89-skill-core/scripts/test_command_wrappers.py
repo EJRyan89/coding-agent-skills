@@ -13,6 +13,7 @@ from command_wrappers import (
     COMMAND_WRAPPERS,
     FIND_COMMANDS,
     UNREAD_PROGRAM,
+    bash_program,
     find_actions,
     shell_script_index,
     split_line,
@@ -125,6 +126,32 @@ def test_the_catalogue_names_each_wrapper_and_find_s_actions() -> None:
 )
 def test_unwrapped_reads_past_a_wrapper_to_the_command_it_runs(words: list[str], program: list[str]) -> None:
     assert unwrapped(words) == program
+
+
+# Bash asks the folders of PATH for a program, and macOS's and Windows' ignore case, so a program's name is read in any
+# case on every machine. It looks a builtin up in its own table, as written, so a word that is a builtin's name in
+# another case is no builtin, and one no platform ships as a program stays as written.
+@pytest.mark.parametrize(
+    ("word", "program"),
+    [
+        ("git", "git"),
+        ("Git", "git"),
+        ("/usr/bin/GIT", "git"),
+        ("Git.EXE", "git"),
+        ("/opt/homebrew/bin/Gtimeout", "gtimeout"),
+        ("Command", "command"),
+        ("Echo", "echo"),
+        ("eval", "eval"),
+        ("Eval", "Eval"),
+        ("Trap", "Trap"),
+        ("Exec", "Exec"),
+        ("EXIT", "EXIT"),
+        ("Source", "Source"),
+        ("Builtin", "Builtin"),
+    ],
+)
+def test_bash_program_folds_a_program_s_name_and_keeps_a_builtin_s_as_written(word: str, program: str) -> None:
+    assert bash_program(word) == program
 
 
 @pytest.mark.parametrize(

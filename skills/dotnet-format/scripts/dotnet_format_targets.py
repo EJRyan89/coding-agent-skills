@@ -76,7 +76,6 @@ from console import run_main
 
 import argparse
 import errno
-import fnmatch
 import os
 import re
 import tempfile
@@ -546,8 +545,8 @@ def listed_files(root: Path, folder: Path, wanted: Callable[[str], bool]) -> lis
 
 
 def is_project_name(name: str) -> bool:
-    """Whether a name is a C# project's, as `glob("*.csproj")` matches one."""
-    return fnmatch.fnmatch(name, "*.csproj")
+    """Whether a name is a C# project's, in any case, as .NET compares a file's suffix."""
+    return has_suffix(name, ".csproj")
 
 
 def owning_projects(root: Path, file: Path) -> list[Path]:
