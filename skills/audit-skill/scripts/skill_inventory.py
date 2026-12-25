@@ -217,25 +217,24 @@ holding an emphatic word in capitals, such as MUST or NOT, but not a status valu
 sample prints RUNTIME_PROMPT_UNSAMPLED <file> <line> <reason> for each runtime prompt instead.
 
 Bash: scan reads a fence BASH_FENCES labels whole through ejryan89-skill-core's Bash grammar, as Bash reads it, each
-line as CommonMark gives it to the fence's content, and places the shell-file-command cue on the line each command
-that runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a
-command after a continuation is placed on its own line; a fence with no label, or one the audit does not know, is
-read so when the grammar reads it, and holds no Bash otherwise. Such a fence also gets the cue unknown-fence on its
-opening line, naming its label or `none`, since its lines may be commands: a grant one of them matches is not
-IDLE_ALLOWED, and no USED, MISSING_ALLOWED, UNGRANTED, or EXPANDS line comes from it. A fence of any other shell,
-console, fish, cmd, or PowerShell, places the shell-file-command cue on each line whose first word, after its prompt,
-names a file command, in any case in a cmd or PowerShell fence and as written in a console or fish fence, as it reads
-a Bash fence. A console fence that holds a prompt line is a session, which both the
-cue and the grant checks read on its prompted lines and the lines that continue them, after a backslash or with a `> `
-prompt, without the prompt, the rest being output. A prompt takes a form Pygments' console lexer reads, `$`, `%`, or
-U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a bracketed one, as `[root@host dir]#`, or
-`sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a space; a bare `# ` starts a comment, and
-markdown_sections' session_commands names where the two readings differ. A console fence
-with no prompt line is read whole, and another shell's fence on every line, after any `$ ` or `> ` prompt. A fence of
-any other language holds none. A Bash script given to scan is read whole the
-same way. BASH_UNREADABLE <file> <line> <reason> is such a labelled fence, opened at that line, or a script, at its
-first, that the grammar refuses, as Bash would, or a fence a here-document is still open at the end of, none of whose
-commands are read.
+line as CommonMark gives it to the fence's content, and places the shell-file-command cue on the line each command that
+runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a command
+after a continuation is placed on its own line; a fence with no label, or one the audit does not know, is read so when
+the grammar reads it, and holds no Bash otherwise. Such a fence also gets the cue unknown-fence on its opening line,
+naming its label or `none`. The command checks take a line of such a fence as a command the skill may show: it clears a
+grant it matches of IDLE_ALLOWED and UNUSED_ALLOWED, and draws no line of its own but GRANTED_REPOSITORY_CODE, which
+holds whether or not the line is a command. A fence of any other shell, console, fish, cmd, or PowerShell, places the
+shell-file-command cue on each line whose first word, after its prompt, names a file command, in any case in a cmd or
+PowerShell fence and as written in a console or fish fence, as it reads a Bash fence. A console fence that holds a
+prompt line is a session, which both the cue and the grant checks read on its prompted lines and the lines that continue
+them, after a backslash or with a `> ` prompt, without the prompt, the rest being output. A prompt takes a form
+Pygments' console lexer reads, `$`, `%`, or U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a
+bracketed one, as `[root@host dir]#`, or `sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a
+space; a bare `# ` starts a comment, and markdown_sections' session_commands names where the two readings differ. A
+console fence with no prompt line is read whole, and another shell's fence on every line, after any `$ ` or `> ` prompt.
+A fence of any other language holds none. A Bash script given to scan is read whole the same way. BASH_UNREADABLE <file>
+<line> <reason> is such a labelled fence, opened at that line, or a script, at its first, that the grammar refuses, as
+Bash would, or a fence a here-document is still open at the end of, none of whose commands are read.
 
 Deterministic prose: besides the cost cues, scan names prose a script should replace, each a CUE line:
 assembled-arguments (a flag chosen per printed line or value), parsed-output (output split, grouped, or renamed by a
@@ -391,6 +390,7 @@ from markdown_sections import (
     LINE_PROMPT,
     LIST_MARKER,
     POWERSHELL_FENCES,
+    SESSION_PROMPT,
     SHELL_FENCES,
     TEXT_FENCES,
     Fence,
@@ -1863,15 +1863,27 @@ def fence_kind(fence: Fence) -> str:
     return "text" if label in TEXT_FENCES else UNKNOWN_FENCE
 
 
-def unknown_fence_commands(body: list[str]) -> list[str]:
-    """Each line of the body's unknown fences as the command it would be, without its prompt and joined with the lines
-    a backslash continues it into: a command the skill may show, never one a finding may name."""
-    return [
-        command.strip()
-        for fence in find_fences(body)
-        if fence_kind(fence) == UNKNOWN_FENCE
-        for _, command in continued_commands(first_word_commands(fence, body))
-    ]
+def unknown_fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
+    """Each line of the body's unknown fences but a comment, as the command it may be, with its file line number:
+    without its prompt, a session's or LINE_PROMPT's, and joined with the lines a backslash continues it into. It may
+    be output or a template as well, so it clears a finding that the skill shows no such command and draws none of its
+    own, except one about a grant that is true whether or not the line is a command, as granted_repository_code
+    gives."""
+    commands: list[tuple[int, str]] = []
+    for fence in find_fences(body):
+        if fence_kind(fence) != UNKNOWN_FENCE:
+            continue
+        lines = [(index, fence.content(body[index])) for index in fence.body()]
+        bare = [
+            (index, (SESSION_PROMPT if SESSION_PROMPT.match(line) else LINE_PROMPT).sub("", line, count=1))
+            for index, line in lines
+        ]
+        commands += [
+            (start + index + 1, command.strip())
+            for index, command in continued_commands(bare)
+            if command.strip() and not command.lstrip().startswith("#")
+        ]
+    return commands
 
 
 def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
@@ -2101,10 +2113,7 @@ def grant_findings(
         for tool in SHELL_TOOLS:
             patterns = [pattern for name, pattern in shell if name == tool]
             for command in command_parts(line):
-                covered = any(
-                    pattern is None or pattern.strip() in UNSCOPED_PATTERNS or grants(pattern, command)
-                    for pattern in patterns
-                )
+                covered = any(covers(pattern, command) for pattern in patterns)
                 if command in repository_code:
                     output.append(
                         f"GRANTED_REPOSITORY_CODE {tool} {number} {command}"
@@ -2115,6 +2124,25 @@ def grant_findings(
                     output.append(f"UNGRANTED {tool} {number} {command}")
     output += [f"EXPANDS {number} {command}" for number, command in commands if SHELL_EXPANSION.search(command)]
     return output
+
+
+def covers(pattern: str | None, command: str) -> bool:
+    """Whether a shell grant pre-approves a command: one that scopes nothing covers every command."""
+    return pattern is None or pattern.strip() in UNSCOPED_PATTERNS or grants(pattern, command)
+
+
+def granted_repository_code(
+    entries: list[tuple[str, str | None]], commands: list[tuple[int, str]], repository_code: frozenset[str]
+) -> list[str]:
+    """A GRANTED_REPOSITORY_CODE line for each command of an unknown fence that runs code from the target repository
+    and that a grant covers: the grant pre-approves that code whether or not the line is a command."""
+    return [
+        f"GRANTED_REPOSITORY_CODE {tool} {number} {command}"
+        for number, line in commands
+        for tool in SHELL_TOOLS
+        for command in command_parts(line)
+        if command in repository_code and any(name == tool and covers(pattern, command) for name, pattern in entries)
+    ]
 
 
 def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) -> list[str]:
@@ -2134,7 +2162,7 @@ def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) ->
 def shown_commands(body: list[str], start: int) -> list[str]:
     """Every command the body shows or may show: each shell or PowerShell fence command, each line of a fence whose
     label is unknown, and each code span outside every code block."""
-    commands = [command for _, command in fence_commands(body, start)] + unknown_fence_commands(body)
+    commands = [command for _, command in fence_commands(body, start) + unknown_fence_commands(body, start)]
     return commands + [span.strip() for _, span in prose_code_spans(body)]
 
 
@@ -3151,14 +3179,22 @@ def tools(path: Path) -> list[str]:
     output += [f"ALLOWED {name}" for name in allowed] if allowed is not None else ["NO_ALLOWED_TOOLS"]
     used = sorted(first_use.items(), key=lambda item: (item[1], item[0]))
     output += [f"USED {name} {line}" for name, line in used]
+    unknown = unknown_fence_commands(body, start)
+    may_use = {
+        name
+        for name, pattern in entries
+        if name in SHELL_TOOLS and any(covers(pattern, part) for _, line in unknown for part in command_parts(line))
+    }
     if allowed is not None:
         implied = [name for name in allowed if name in first_implied and name not in first_use]
         output += [f"IMPLIED {name} {first_implied[name]}" for name in implied]
-        output += [f"UNUSED_ALLOWED {name}" for name in allowed if name not in first_use and name not in implied]
+        unused = [name for name in allowed if name not in first_use and name not in implied]
+        output += [f"UNUSED_ALLOWED {name}" for name in unused if name not in may_use]
         output += [f"MISSING_ALLOWED {name} {line}" for name, line in used if name not in allowed]
     # A command prompts or expands whether or not the skill grants anything, so its lines need no allowed-tools.
     commands = sorted(fence_commands(body, start) + span_commands(body, start))
     output += grant_findings(entries, commands, repository_code_commands(path.parent, commands))
+    output += granted_repository_code(entries, unknown, repository_code_commands(path.parent, unknown))
     if allowed is not None:
         if "INVOCATION hidden" in listed:
             output += ["HIDDEN_ALLOWED"] if allowed else []

@@ -6384,14 +6384,68 @@ def test_a_text_fence_and_an_indented_code_block_are_no_unknown_fence(tmp_path: 
     assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == []
 
 
-@pytest.mark.parametrize("label", ["posh", ""])
-def test_a_grant_a_command_of_an_unknown_fence_matches_is_not_called_idle(tmp_path: Path, label: str) -> None:
+# A line of an unknown fence may be a command, so it clears a finding that the skill shows no such command.
+@pytest.mark.parametrize("label", ["posh", "", "shell-session"])
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "python3 scripts/stamp.py",
+        "$ python3 scripts/stamp.py",
+        "user@host:~$ python3 scripts/stamp.py",
+        "% python3 scripts/stamp.py",
+        "(venv) $ python3 scripts/stamp.py\nstamped",
+        "[root@host dir]# python3 scripts/stamp.py",
+        "python3 \\\nscripts/stamp.py",
+        "user@host:~$ python3 \\\n> scripts/stamp.py",
+    ],
+)
+def test_a_grant_a_line_of_an_unknown_fence_matches_is_neither_idle_nor_unused(
+    tmp_path: Path, label: str, lines: str
+) -> None:
     allowed = ["Bash(python3 scripts/stamp.py)", "PowerShell(python3 scripts/stamp.py)"]
-    fence = f"```{label}\n$ python3 scripts/stamp.py\n```\n"
-    assert grant_lines(tmp_path, allowed, fence) == []
-    continued = f"```{label}\npython3 \\\nscripts/stamp.py\n```\n"
-    assert grant_lines(tmp_path, allowed, continued) == []
-    assert grant_lines(tmp_path, allowed, "Intro.\n") == [f"IDLE_ALLOWED {entry}" for entry in allowed]
+    assert grant_lines(tmp_path, allowed, f"```{label}\n{lines}\n```\n") == []
+
+
+def test_an_unknown_fence_clears_only_the_grants_its_lines_match(tmp_path: Path) -> None:
+    allowed = ["Bash(git status)", "PowerShell(git push)"]
+    idle, unused = "IDLE_ALLOWED PowerShell(git push)", "UNUSED_ALLOWED PowerShell"
+    assert grant_lines(tmp_path, allowed, "```\ngit status\n```\n") == [unused, idle]
+    # A grant of every command is matched by any line but a comment, which no shell runs.
+    assert grant_lines(tmp_path, ["Bash"], "```\ngit status\n```\n") == []
+    assert grant_lines(tmp_path, ["Bash"], "```\n# Heading\n\n```\n") == ["UNUSED_ALLOWED Bash"]
+    assert grant_lines(tmp_path, ["Bash", "WebFetch"], "```\ngit status\n```\n") == ["UNUSED_ALLOWED WebFetch"]
+
+
+@pytest.mark.parametrize("label", ["", "diff", "output", "shell-session"])
+@pytest.mark.parametrize("prompt", ["", "user@host:~$ "])
+def test_a_grant_of_a_repository_code_script_an_unknown_fence_shows_is_reported(
+    tmp_path: Path, label: str, prompt: str
+) -> None:
+    # The grant pre-approves repository code whether or not the line is a command, and the author picks the label.
+    write(tmp_path / "scripts" / "start.py", 'RUNS_REPOSITORY_CODE = "starts configured servers"\n')
+    command = 'python3 "${CLAUDE_SKILL_DIR}/scripts/start.py" go'
+    body = f"```{label}\nother\n{prompt}{command}\n```\n"
+
+    def reported(allowed: list[str]) -> list[str]:
+        skill = write(tmp_path / "SKILL.md", f"---\nallowed-tools: {json.dumps(allowed)}\n---\n{body}")
+        code, lines, error = run("tools", str(skill))
+        assert code == 0, error
+        judged = ("GRANTED_REPOSITORY_CODE", "REPOSITORY_CODE", "UNGRANTED", "EXPANDS", "USED", "MISSING", "IDLE")
+        return [line for line in lines if line.startswith(judged)]
+
+    pattern = 'python3 "${CLAUDE_SKILL_DIR}/scripts/start.py" *'
+    assert reported([f"Bash({pattern})"]) == [f"GRANTED_REPOSITORY_CODE Bash 6 {command}"]
+    assert reported(["Bash", "PowerShell"]) == [
+        f"GRANTED_REPOSITORY_CODE {tool} 6 {command}" for tool in ("Bash", "PowerShell")
+    ]
+    # No grant covers it, so it prompts, and the line itself draws nothing.
+    assert reported(["Bash(git status)"]) == ["IDLE_ALLOWED Bash(git status)"]
+    assert reported([]) == []
+
+
+def test_a_script_file_holding_a_fence_line_gets_no_unknown_fence_cue(tmp_path: Path) -> None:
+    script = write(tmp_path / "scripts" / "notes.py", 'TEXT = """\n```posh\ngit push\n```\n"""\n')
+    assert cued_lines(skill_inventory.scan([script]), "unknown-fence") == []
 
 
 @pytest.mark.parametrize("label", ["posh", ""])
@@ -6529,7 +6583,7 @@ def grant_lines(tmp_path: Path, allowed: list[str], body: str) -> list[str]:
     skill = write(tmp_path / "SKILL.md", f"---\nallowed-tools: {json.dumps(allowed)}\n---\n{body}")
     code, lines, error = run("tools", str(skill))
     assert code == 0, error
-    return [line for line in lines if line.startswith(("UNGRANTED", "EXPANDS", "IDLE_ALLOWED"))]
+    return [line for line in lines if line.startswith(("UNGRANTED", "EXPANDS", "IDLE_ALLOWED", "UNUSED_ALLOWED"))]
 
 
 def test_the_grant_checks_read_a_console_session_s_prompted_commands_without_their_prompt_or_output(
