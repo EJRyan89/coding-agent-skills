@@ -71,6 +71,7 @@ FILES: dict[str, str] = {
     ".claude/agents/qzvagent.md": "---\nname: qzvagent\n---\nqzvagenttext\n",
     ".claude/skills/qzvskill/SKILL.md": "---\nname: qzvskill\ndescription: qzvskilltext\n---\n# qzvskillheading\n",
     ".agents/skills/qzvshim/SKILL.md": "---\nname: qzvshim\n---\n",
+    ".copilot/skills/qzvcopilotskill/SKILL.md": "---\nname: qzvcopilotskill\n---\n",
     ".mcp.json": json.dumps({"mcpServers": {"qzvserver": {"command": "qzvservercommand"}}}),
     ".claude/settings.json": json.dumps(
         {
@@ -293,6 +294,7 @@ def test_no_planted_marker_reaches_the_preview_and_every_field_was_read(planted:
     assert set(profile["rule_sources"]) == set(context_probe.RULE_SOURCES)
     assert profile["rule_sources"]["CLAUDE.md"]["files"] == 2
     assert profile["rule_sources"]["claude-rules"]["unread"] == 1
+    assert profile["rule_sources"]["copilot-skills"]["files"] == 1
     assert profile["hooks"]["hook_events"] == {"PreToolUse": 1, "other": 1}
     assert profile["languages"]["other"] >= 1
     assert profile["build_systems"] == {"*.csproj": 1, "github-workflows": 1, "package.json": 1}
@@ -1188,6 +1190,7 @@ def folds_case(folder: Path) -> bool:
         (".Claude/Skills/qzvskill/SKILL.md", "claude-skills"),
         (".agents/skills/qzvshim/Skill.md", "agents-skills"),
         (".GitHub/skills/qzvgithubskill/SKILL.md", "github-skills"),
+        (".Copilot/Skills/qzvcopilotskill/skill.md", "copilot-skills"),
         (".CLAUDE/Settings.json", "claude-settings"),
         (".MCP.json", "mcp"),
         (".github/Copilot-Instructions.md", "copilot-instructions"),

@@ -8,10 +8,19 @@ name: Mutation
 # It runs once a pull request is ready, never on a push to one, so it does not hold runners the required Validation
 # check waits for on every push: when a pull request opens or reopens other than as a draft, and when a draft is marked
 # ready. The select job and the join skip a draft, and the reach jobs, the deal, and the legs, which wait on the select
-# job's success, skip with it; a draft's opening therefore starts no job. To run it again on a later head, mark the pull request a draft and ready again
+# job's success, skip with it; a draft's opening therefore starts no job. To run it again on a later head, mark the
+# pull request a draft and ready again
 # (`gh pr ready <number> --undo`, then `gh pr ready <number>`); re-running a run's jobs replays its event, and so tests
 # the commit that run tested. The summary ends by naming the pull request's head it tested, and GitHub shows the run's
 # checks on that head alone, so a later push leaves the new head without them rather than with a stale verdict.
+#
+# A run nobody can use holds no runners. Closing or merging a pull request starts a run whose concurrency group, the
+# pull request's, cancels the earlier one: the select job and the join skip a close, and its one job, the closed job,
+# does nothing and is not named as the gate, so it reports no verdict. A merge train's select job reads the train's
+# branch, and the repository the branch is in, from the event payload, never through an expression, and counts it a
+# train only when it is a branch of this repository whose name begins `chore/merge-train-`, since anyone can name a
+# fork's branch the same way. It selects nothing, since each of its members had its own gate and it adds no lines of
+# its own, and names it in its merge_train output, on which the deal and the join skip.
 #
 # Each leg step rewrites its record after each mutant and uploads it whatever the step did, its own time limit ending it
 # before the job's would, and the join reads a shard whose step stopped before its end, or left no record, as having
@@ -31,7 +40,7 @@ name: Mutation
 # that reaches them or the gate; the summary names the run the verdict came from.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, closed]
 
 permissions:
   contents: read
@@ -45,7 +54,7 @@ env:
 
 # A newer run of a pull request, as marking it ready again starts, cancels its older run, which tested an older head:
 # whether the newer one can carry a verdict is known only once its select job has run, and a run cancelled before its
-# join leaves none to carry.
+# join leaves none to carry. A close's run cancels the earlier run the same way.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -53,13 +62,14 @@ concurrency:
 jobs:
   select:
     name: Mutation gate mutants
-    # A draft opens and reopens without the gate, which runs once it is marked ready.
-    if: ${{ !github.event.pull_request.draft }}
+    # A draft opens and reopens without the gate, which runs once it is marked ready, and a close makes no mutants.
+    if: ${{ !github.event.pull_request.draft && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       linux_reach: ${{ steps.select.outputs.linux_reach }}
       windows_reach: ${{ steps.select.outputs.windows_reach }}
+      merge_train: ${{ steps.select.outputs.merge_train }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -272,8 +282,9 @@ jobs:
     name: Mutation gate deal
     needs: [select, reach-linux, reach-windows]
     # It runs whatever the reach shards did, since a shard that stopped leaves the suites it did not measure for the legs
-    # to name, but only once the select job made a selection, which a draft's skipped one did not.
-    if: ${{ !cancelled() && needs.select.result == 'success' }}
+    # to name, but only once the select job made a selection, which a draft's or a close's skipped one did not, and never
+    # for a merge train, whose selection is empty.
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.merge_train != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -520,8 +531,10 @@ jobs:
     name: Mutation gate
     needs: [select, deal, linux, windows]
     # It runs whatever the legs did, so a leg that failed or was skipped is named in its outcome rather than hidden, but
-    # never for a draft, whose select job and legs skipped.
-    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    # never for a draft or a close, whose select job and legs skipped, nor for a merge train, which has nothing to judge.
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft && github.event.action != 'closed'
+      && needs.select.outputs.merge_train != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -555,3 +568,14 @@ jobs:
         with:
           path: mutation/verdict
           key: ${{ steps.join.outputs.verdict }}
+
+  # A close's one job. Its run, in the pull request's concurrency group, cancels the earlier run, so it does nothing
+  # itself, and it is not named as the gate, so it reports no verdict.
+  closed:
+    name: Mutation run closed
+    if: ${{ github.event.action == 'closed' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel the earlier run
+        run: echo "This run's group cancels the pull request's earlier run."

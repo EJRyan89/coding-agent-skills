@@ -33,7 +33,13 @@ import untested_functions
 from git_client import GitClient
 from markdown_sections import markdown_section
 from review_run import Services
-from review_runtime import configured_exclusion, declared_reviewer_files, glob_matcher, validate_adapter_manifest
+from review_runtime import (
+    SUITE_CONDITIONS,
+    configured_exclusion,
+    declared_reviewer_files,
+    glob_matcher,
+    validate_adapter_manifest,
+)
 from review_specialists import INPUTS, route, split_unified_diff, uncovered
 
 # The repository's top, for the deployer's Bash lookup.
@@ -72,6 +78,12 @@ EXAMINING_SCRIPTS = (
     "skills/dotnet-dependencies/scripts/test_msbuild_evaluation.py",
     "skills/dotnet-dependencies/scripts/test_msbuild_reader.py",
     "skills/dotnet-dependencies/scripts/test_sdk_why.py",
+    "skills/dotnet-format/scripts/csharp_layout.py",
+    "skills/dotnet-format/scripts/dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/run_dotnet_format.py",
+    "skills/dotnet-format/scripts/test_csharp_layout.py",
+    "skills/dotnet-format/scripts/test_dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/test_run_dotnet_format.py",
 )
 # The scripts the trust-boundary route holds, written out here rather than read from the manifest or the brief,
 # which describes them by kind, so a script the route gains or loses is a choice this list records too.
@@ -128,6 +140,25 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{INSIGHTS_SCRIPTS}/review_synthesis.py",
     # The skills that read a repository they examine as data, and the one that starts what it configures.
     *EXAMINING_SCRIPTS,
+    # This skill's conditions, which run on the reviewer's machine over the author's diff and head and write the file
+    # a reviewer reads, and their suites.
+    f"{SKILL}/scripts/conditions.py",
+    f"{SKILL}/scripts/doc_passages.py",
+    f"{SKILL}/scripts/token_mentions.py",
+    f"{SKILL}/scripts/untested_functions.py",
+    f"{SKILL}/scripts/test_conditions.py",
+    f"{SKILL}/scripts/test_doc_passages.py",
+    f"{SKILL}/scripts/test_token_mentions.py",
+    f"{SKILL}/scripts/test_untested_functions.py",
+    # The publication scans: the release's scan of the commit to be tagged, the CI check beside it, the probe that
+    # never shows its profile unscanned, and their suites, the captured-output samples' among them.
+    "tools/context_probe.py",
+    "tools/private_scan.py",
+    "tests/validation/repository_hygiene.py",
+    "tests/tools/test_captured_samples.py",
+    "tests/tools/test_context_probe.py",
+    "tests/tools/test_private_scan.py",
+    "tests/validation/test_repository_hygiene.py",
     # The plugin build's installer of the reviewer guard's hook: the reading of an agent's hooks, and the build that
     # writes them into the plugin's hooks file, the guard's hook in the plugin.
     "tools/plugin_agents.py",
@@ -187,6 +218,9 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/file_lock.py",
     f"{SKILL_CORE}/file_presence.py",
     f"{SKILL_CORE}/flat_text.py",
+    # The rule by which the .NET skills judge a link on the way to a path they were given, without following it out.
+    f"{SKILL_CORE}/folder_walk.py",
+    f"{SKILL_CORE}/test_folder_walk.py",
     f"{SKILL_CORE}/folders_up.py",
     f"{SKILL_CORE}/gh_shorthands.py",
     f"{SKILL_CORE}/git_client.py",
@@ -250,7 +284,6 @@ OUTSIDE_THE_BOUNDARY = {
     f"{SKILL_CORE}/evaluation_results.py": (
         "reads the tables of docs/skill-evaluations.md from text it is given, opening and starting nothing"
     ),
-    f"{SKILL_CORE}/folder_walk.py": "dotnet_solution takes only its skipped folder names; the inventory walks none",
     f"{SKILL_CORE}/hidden_comments.py": (
         "reads where GitHub hides an HTML comment in text it is given, opening and starting nothing; audit-ai-config "
         "blanks those comments only to read CLAUDE.md's headings"
@@ -298,6 +331,10 @@ OUTSIDE_THE_BOUNDARY = {
     f"{SKILL_CORE}/pull_carried.py": "judges from commits alone whether a merged pull request carried a worktree's tip",
     f"{SKILL_CORE}/seconds_option.py": "reads the user's own time option as a positive finite number of seconds",
     f"{SKILL_CORE}/skill_roots.py": "finds a sibling skill's scripts folder in the checkout or the deployed home",
+    "tests/validation/validation_support.py": (
+        "lists the paths git lists for every policy, opening none; the release scan, not the CI check beside it, reads "
+        "the commit a tag publishes"
+    ),
     ".claude/skills/shepherd-pull-requests/scripts/premerge_review.py": (
         "reads the review archive for the heads the shepherd admitted and prints review-prs arguments, admitting none"
     ),
@@ -759,7 +796,7 @@ class ManifestTests(unittest.TestCase):
             "skills/repo-cleanup/scripts/repo_cleanup.py": skill_script,
             "skills/repo-cleanup/scripts/test_repo_cleanup.py": {"skill-audit", *script},
             "skills/repo-cleanup/references/cleanup-policy.json": {"skill-audit"},
-            f"{SKILL}/scripts/doc_passages.py": skill_script - {"skill-audit"},
+            f"{SKILL}/scripts/doc_passages.py": trusted - {"skill-audit"},
             "deploy-meta/review-prs.json": {"skill-contract", "skill-audit", "upgrade-notes"},
             "agents/code-review-reviewer.md": {"skill-contract", "trust-boundary"},
             "skills/ejryan89-code-review-core/references/generic-reviewer.md": {"trust-boundary", "skill-audit"},
@@ -777,6 +814,8 @@ class ManifestTests(unittest.TestCase):
                 if path.startswith("tools/")
                 else {"deployer", "trust-boundary", *script}
                 if path.startswith("deployer/")
+                else {"validation-policy", "trust-boundary", *script}
+                if path.startswith("tests/validation/")
                 else trusted | ({"reader-change"} if path in READER_SOURCES else set())
                 if path.startswith("skills/")
                 else trusted - {"skill-audit"}
@@ -931,6 +970,25 @@ class ManifestTests(unittest.TestCase):
             "trust-boundary",
             reached([f"{PIPELINE_SCRIPTS}/review_operation.py"])[f"{PIPELINE_SCRIPTS}/review_operation.py"],
         )
+
+    def test_every_script_a_condition_runs_reaches_the_trust_boundary_and_sibling_spellings_reviewers(self) -> None:
+        # A condition script runs on the reviewer's machine over the author's diff and head, and writes the file its
+        # reviewer reads, which the threat model holds as author-controlled data. So each script the manifest's
+        # conditions run, a suite condition's owner scripts included, is one the trust-boundary reviewer holds, and the
+        # sibling-spellings reviewer on a fix; the modules they import are held by the closure over the route's imports.
+        scripts: list[str] = []
+        for condition in MANIFEST["conditions"].values():
+            script = condition["script"]
+            if script.startswith("suite:"):
+                suite = SUITE_CONDITIONS[script.removeprefix("suite:")]
+                scripts.extend(f"skills/{suite.owner}/scripts/{name}" for name in suite.hashed)
+            else:
+                scripts.append(script)
+        self.assertIn(UNTESTED, scripts)
+        self.assertIn("skills/audit-skill/scripts/review_input.py", scripts)
+        self.assertEqual([], [path for path in scripts if "trust-boundary" not in reached([path])[path]])
+        on_a_fix = route(MANIFEST, scripts, lambda name: True, title="fix: refuse a spelling")
+        self.assertEqual(sorted(scripts), sorted(on_a_fix.get("sibling-spellings", [])))
 
     def test_every_script_that_stages_a_guarded_run_reaches_the_trust_boundary_reviewer(self) -> None:
         # A script that imports the guard's run contract or writes a run.json writes what the guard holds a reviewer
@@ -1644,9 +1702,9 @@ class SiblingSpellingsTests(unittest.TestCase):
             "**A quoted line:**",
             "Report it as a SUGGESTION whose title starts `Question:`",
             "Anchor each finding on the added line of the fix",
-            "`blocked` when you report a reproduction, otherwise `clear`",
+            "`reproduced` when you report a reproduction, otherwise `clear`",
             "Categories: `Missed sibling`",
-            "**MUST_FIX** for a reproduction. It blocks the merge",
+            "**MUST_FIX** for a reproduction, which the author answers by closing the form",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, brief)
@@ -2151,6 +2209,42 @@ def test_a_path_reaches_the_same_reviewers_however_its_folders_are_cased(
 )
 def test_every_pattern_matches_without_regard_to_case(pattern: str) -> None:
     assert pattern.startswith("(?i)")
+
+
+def repository_skills_section() -> str:
+    """The text of "The repository skills" in CONTRIBUTING, where the route table is kept for a reader."""
+    section = markdown_section(
+        (REPOSITORY / ".github" / "CONTRIBUTING.md").read_text(encoding="utf-8"), "## The repository skills"
+    )
+    assert section is not None, "CONTRIBUTING has no section The repository skills"
+    return section
+
+
+def test_the_route_table_names_each_specialist_once_in_contributing_and_skill_md_holds_none() -> None:
+    # No step of setting the reviewer up, checking it, or tuning it acts on the route table, so SKILL.md, which the
+    # agent reads on every run, leaves it to CONTRIBUTING, where it names every route the manifest declares.
+    rows = re.findall(r"^\| `([a-z-]+)` \|", repository_skills_section(), re.MULTILINE)
+    assert sorted(rows) == sorted(item["id"] for item in MANIFEST["specialists"])
+    assert "| Route |" not in (REPOSITORY / SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_no_reviewer_text_says_a_finding_blocks_the_merge_while_the_profile_names_no_blocking_kind() -> None:
+    # The implementation profile's review is report-only until a kind is promoted, so a brief or the route table that
+    # says a finding blocks the merge, or asks a reviewer to report one as blocking, promises what the shepherd, which
+    # arms auto-merge on the required check alone, never does.
+    profile = (REPOSITORY / "docs" / "implementing-changes.md").read_text(encoding="utf-8")
+    assert re.findall(r"^Blocking kinds: (.*)$", profile, re.MULTILINE) == ["none."]
+    claim = re.compile(r"\bblocks? (?:the|a) merge\b|`blocked`", re.IGNORECASE)
+    texts = {
+        "CONTRIBUTING.md": repository_skills_section(),
+        "SKILL.md": (REPOSITORY / SKILL / "SKILL.md").read_text(encoding="utf-8"),
+        **{
+            path.name: path.read_text(encoding="utf-8")
+            for path in sorted((REPOSITORY / SKILL / "references").glob("*.md"))
+        },
+    }
+    claims = {name: claim.findall(" ".join(text.split())) for name, text in texts.items()}
+    assert {name: found for name, found in claims.items() if found} == {}
 
 
 def test_skill_md_leaves_entry_validation_to_the_upgrade_notes_brief() -> None:

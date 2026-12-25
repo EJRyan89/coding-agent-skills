@@ -342,6 +342,30 @@ class FlagCliTests(unittest.TestCase):
         self.assertEqual([store.read_bytes()], winning_store)
         self.assertEqual("First", json.loads(store.read_bytes())["flags"][0]["resolution"])
 
+    def test_text_a_double_quoted_argument_does_not_keep_is_refused_by_add_edit_and_resolve(self) -> None:
+        # SKILL.md passes the category, rationale, and resolution inside double quotes, where Bash and PowerShell
+        # expand a dollar sign or a backtick and end the quotes at a straight or curly double quote, so what reaches
+        # the script may not be what the user said. A value still holding one, a backslash, or a control character
+        # such as a tab or a line break inside it, is refused before anything is stored.
+        self.assert_result(self.store_cli("add", "guideline", "Open"), 0, "ADDED RF-000001\n")
+        held = (
+            "quotes, backticks, dollar signs, backslashes, the line separators U+2028 and U+2029, or control "
+            "characters such as tabs and line breaks"
+        )
+        remedy = "which the shell expands or ends its double quotes at or a line cannot carry; restate it without them"
+        for text in ("Costs $5", "Runs `id`", 'Says "no"', "Says \u201cno\u201d", "C:\\path", "Two\tparts", "One\nTwo"):
+            for what, arguments in (
+                ("category", ("add", text, "Body")),
+                ("rationale", ("add", "guideline", text)),
+                ("category", ("edit", "RF-000001", f"--category={text}")),
+                ("rationale", ("edit", "RF-000001", f"--body={text}")),
+                ("resolution", ("resolve", "--", "RF-000001", text)),
+            ):
+                with self.subTest(text=text, arguments=arguments):
+                    self.assert_refusal_preserves_store_and_locks(
+                        f"A flag {what} must hold no {held}, {remedy}", *arguments
+                    )
+
     def test_resolve_requires_a_nonempty_resolution_even_when_already_resolved(self) -> None:
         self.store_cli("add", "guideline", "Body")
         for resolved in (False, True):
@@ -399,7 +423,10 @@ class FlagCliTests(unittest.TestCase):
         self.assertEqual((1, "FAILED The store cannot be written: disk full\n"), (code, stdout.getvalue()))
 
     def test_a_category_and_body_with_odd_whitespace_print_on_one_line_and_the_body_is_cut(self) -> None:
-        self.store_cli("add", "mis\n\tsed\u00a0bug", "Line one\x0bline\x1ftwo\u2003three " + "word " * 50)
+        # add refuses a control character, so the flag is stored as one written before it did, or through the store.
+        review_flags.add_flag(
+            Path(self.store), category="mis\n\tsed\u00a0bug", body="Line one\x0bline\x1ftwo\u2003three " + "word " * 50
+        )
         result = self.store_cli("list")
         self.assert_result(
             result,
@@ -411,7 +438,10 @@ class FlagCliTests(unittest.TestCase):
         long_body = "word " * 50
         self.store_cli("add", "noise", "No pull request")
         self.store_cli("add", "missed", "Pull only", "--repository", "example/one", "--pull", "7")
-        self.store_cli("add", "guideline", "Line one\n\n  line\ttwo", "--repository", "example/one")
+        # add refuses a line break or a tab, so this flag is stored as one written before it did, or through the store.
+        review_flags.add_flag(
+            Path(self.store), category="guideline", body="Line one\n\n  line\ttwo", repository="example/one"
+        )
         self.store_cli("add", "noise", long_body)
         self.store_cli("add", "noise", "Resolved later")
         self.store_cli("resolve", "RF-000005", "Done")

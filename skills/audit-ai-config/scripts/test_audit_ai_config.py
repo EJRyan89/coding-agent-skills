@@ -654,6 +654,13 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             (".github/agents/reviewer.agent.md", "---\ndescription: Reviews.\n---\nReview.\n"),
             (".github/skills/demo/SKILL.md", "---\nname: demo\ndescription: A demo.\n---\nDo it.\n"),
             (".github/instructions/python.instructions.md", '---\napplyTo: "**/*.py"\n---\nUse type hints.\n'),
+            # The project configuration Copilot CLI's pages say it loads besides.
+            (".github/hooks/a.json", '{"version": 1, "hooks": {}}\n'),
+            (".github/copilot/settings.json", "{}\n"),
+            (".copilot/skills/demo/SKILL.md", "---\nname: demo\ndescription: A demo.\n---\nDo it.\n"),
+            (".copilot/mcp-config.json", '{"mcpServers": {}}\n'),
+            (".github/lsp.json", '{"lspServers": {}}\n'),
+            (".github/extensions/e/extension.mjs", "export {};\n"),
         ):
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -665,10 +672,52 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             root = Path(folder)
             _write_fixture(root, {".github/workflows/ci.yml": "on: push\n", ".github/instructions/notes.md": "x\n"})
             self.assertFalse(audit.configures_copilot(root))
+            # A git hook kept in .github/hooks is no hook file of Copilot's, and a personal settings file, inventoried
+            # as CLAUDE.local.md is, shows no Copilot surface on its own, as CLAUDE.local.md shows no Claude Code.
+            for rel in (
+                ".github/hooks/pre-commit",
+                ".github/copilot/settings.local.json",
+                ".claude/settings.local.json",
+            ):
+                with self.subTest(rel=rel):
+                    _write_fixture(root, {rel: "{}\n"})
+                    self.assertFalse(audit.configures_copilot(root))
+                    (root / rel).unlink()
             self.assertEqual({}, audit.derive_file_scope(root, scheme=False))
             self.assertEqual(
                 {"runtimes": [], "surfaces": ["copilot_cli", "code_review"]}, audit.derive_file_scope(root)
             )
+
+    def test_a_repository_configuring_copilot_cli_only_by_its_other_project_files_is_audited_for_it(self) -> None:
+        # Each of these is project configuration Copilot CLI's pages say it loads, and none is one the generator
+        # scheme signals, so the authority stays unconfigured; the scope the files show is Copilot CLI's, where the
+        # audit had found nothing to check.
+        hook = '{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "./check.sh"}]}}\n'
+        result = self._audit(
+            {
+                ".github/hooks/a.json": hook,
+                ".github/copilot/settings.json": "{}\n",
+                ".copilot/skills/x/SKILL.md": "---\nname: x\ndescription: A demo.\n---\nDo it.\n",
+                ".github/lsp.json": '{"lspServers": {}}\n',
+                ".github/extensions/e/extension.mjs": "export {};\n",
+                "README.md": "# Demo\n",
+            }
+        )
+        self.assertEqual("unconfigured", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertEqual(
+            {"runtimes": [], "surfaces": ["copilot_cli"]}, audit.derive_file_scope(self.root, scheme=False)
+        )
+        self.assertEqual(
+            [
+                ".github/lsp.json",
+                ".github/copilot/settings.json",
+                ".copilot/skills",
+                ".github/hooks",
+                ".github/extensions",
+            ],
+            [f.path for f in result.findings if f.check == "inventory" and f.severity == "INFO"],
+        )
 
     def test_a_runtime_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
         skill = "---\nname: demo\ndescription: A demo skill.\n---\nDo it.\n"
@@ -2313,7 +2362,7 @@ class CopilotConfigurationTests(unittest.TestCase):
 
     def _name_findings(self, name: str) -> dict[str, list[tuple[str, str, str]]]:
         """The findings for a skill named `name` in a folder named review-helper, in each folder a runtime reads."""
-        folders = (".github/skills", ".claude/skills", ".agents/skills")
+        folders = (".github/skills", ".claude/skills", ".agents/skills", ".copilot/skills")
         for folder in folders:
             _write_fixture(self.root, {f"{folder}/review-helper/SKILL.md": f"---\nname: {name}\ndescription: d\n---\n"})
         found = audit.check_copilot_configuration(self.root, {})
@@ -2327,11 +2376,17 @@ class CopilotConfigurationTests(unittest.TestCase):
         # to the directory's name; the Agent Skills specification, which Codex's skills page builds on, requires it.
         codex = "Skill name must match its directory, as the Agent Skills specification Codex builds on requires"
         self.assertEqual(
-            {".github/skills": [], ".claude/skills": [], ".agents/skills": [("ERROR", "codex-skill", codex)]},
+            {
+                ".github/skills": [],
+                ".claude/skills": [],
+                ".agents/skills": [("ERROR", "codex-skill", codex)],
+                ".copilot/skills": [],
+            },
             self._name_findings("reviewer"),
         )
         self.assertEqual(
-            {".github/skills": [], ".claude/skills": [], ".agents/skills": []}, self._name_findings("review-helper")
+            {".github/skills": [], ".claude/skills": [], ".agents/skills": [], ".copilot/skills": []},
+            self._name_findings("review-helper"),
         )
 
     def test_a_name_copilot_cannot_read_is_an_error_in_every_folder_it_reads(self) -> None:
@@ -2341,6 +2396,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual([lowercase], found[".github/skills"])
         self.assertEqual([lowercase], found[".claude/skills"])
         self.assertIn(lowercase, found[".agents/skills"])
+        # Copilot CLI loads a trusted workspace's .copilot/skills as project skills (its changelog), by its own rules.
+        self.assertEqual([lowercase], found[".copilot/skills"])
 
     def _write_manifest(self, manifest: dict[str, object]) -> None:
         (self.root / ".github/ai-config-manifest.json").write_text(
@@ -5176,6 +5233,20 @@ INVENTORY_SCENARIOS: dict[str, dict[str, str | bytes]] = {
     "claude_rules_without_markdown": {".claude/rules/notes.txt": "x"},
     "claude_rules_is_a_file": {".claude/rules": "x"},
     "codex_agents_is_a_file": {".codex/agents": "x", ".codex/rules/default.rules": "x"},
+    # The project configuration Copilot CLI's pages say it loads; a file in .github/hooks that is not JSON, such as a
+    # git hook kept there, is no hook file of Copilot's.
+    "copilot_cli_files": {
+        ".github/hooks/a.json": "{}",
+        ".github/hooks/pre-commit": "x",
+        ".github/copilot/settings.json": "{}",
+        ".github/copilot/settings.local.json": "{}",
+        ".copilot/skills/x/SKILL.md": "x",
+        ".copilot/mcp-config.json": "{}",
+        ".github/lsp.json": "{}",
+        ".github/extensions/e/extension.mjs": "x",
+    },
+    "copilot_folders_are_files": {".github/hooks": "x", ".github/extensions": "x"},
+    "copilot_folder_is_a_file": {".copilot": "x"},
     "codex_files": {
         ".codex/hooks.json": "{}",
         ".codex/agents/reviewer.toml": "x",
@@ -5272,6 +5343,7 @@ INVENTORY_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
         ("INFO", "inventory", ".claude/CLAUDE.md", "Found .claude/CLAUDE.md"),
         ("INFO", "inventory", "CLAUDE.local.md", "Found CLAUDE.local.md"),
         ("INFO", "inventory", ".claude/settings.json", "Found .claude/settings.json"),
+        ("INFO", "inventory", ".claude/settings.local.json", "Found .claude/settings.local.json"),
         ("INFO", "inventory", ".claude/rules", "Rules found: frontend/ui.md, testing.md"),
     ],
     "claude_rules_without_markdown": [],
@@ -5286,6 +5358,22 @@ INVENTORY_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
         ("INFO", "inventory", ".codex/hooks.json", "Found .codex/hooks.json"),
         ("INFO", "inventory", ".codex/agents", "Custom agents found: explorer.toml, reviewer.toml"),
         ("INFO", "inventory", ".codex/rules", "Rules found: default.rules"),
+    ],
+    "copilot_cli_files": [
+        ("INFO", "inventory", ".copilot/mcp-config.json", "Found .copilot/mcp-config.json"),
+        ("INFO", "inventory", ".github/lsp.json", "Found .github/lsp.json"),
+        ("INFO", "inventory", ".github/copilot/settings.json", "Found .github/copilot/settings.json"),
+        ("INFO", "inventory", ".github/copilot/settings.local.json", "Found .github/copilot/settings.local.json"),
+        ("INFO", "inventory", ".copilot/skills", "Skills found: x"),
+        ("INFO", "inventory", ".github/hooks", "Copilot hook files found: a.json"),
+        ("INFO", "inventory", ".github/extensions", "Copilot extensions found: e"),
+    ],
+    "copilot_folders_are_files": [
+        ("ERROR", "inventory", ".github/hooks", f"{UNREAD} [Errno {errno.ENOTDIR}] not a directory: <path>"),
+        ("ERROR", "inventory", ".github/extensions", f"{UNREAD} [Errno {errno.ENOTDIR}] not a directory: <path>"),
+    ],
+    "copilot_folder_is_a_file": [
+        ("ERROR", "inventory", ".copilot", f"{UNREAD} [Errno {errno.ENOTDIR}] not a directory: <path>"),
     ],
     "recursive_files": [
         ("INFO", "inventory", "AGENTS.md", "Found AGENTS.md"),
@@ -7712,6 +7800,30 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ),
         )
 
+    def test_a_rule_whose_frontmatter_line_a_lone_cr_ends_is_not_checked_and_given_no_scope(self) -> None:
+        # The memory page states no line-ending rule, and loads a rule whose frontmatter it cannot parse as one with no
+        # paths, so whether Claude Code reads the paths here is unknown: no scope is claimed either way, and the
+        # Codex reason, which does not read .claude/rules, is not given.
+        self.assertEqual(
+            [
+                (
+                    "ERROR",
+                    "claude-memory",
+                    f".claude/rules/{name}.md",
+                    f"Frontmatter line {number} ends with a carriage return alone, and the memory page does not say "
+                    "how Claude Code reads one, so whether the rule loads at launch or by its paths was not checked; "
+                    "end the line with LF or CRLF",
+                )
+                for name, number in (("closing", 3), ("opening", 1))
+            ],
+            claude_code_rows(
+                {
+                    ".claude/rules/opening.md": b"---\rpaths:\n  - src/**\n---\n\nUse REST.\n",
+                    ".claude/rules/closing.md": b"---\npaths: [src/**]\n---\rUse REST.\n",
+                }
+            ),
+        )
+
     def test_a_dot_claude_md_is_the_one_the_behavioral_checks_read(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -8072,6 +8184,15 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ],
             [row for row in runtime_rows(files, SKILL_CHECKS) if row[1] == "claude-skill"],
         )
+
+    def test_a_claude_skill_whose_frontmatter_line_a_lone_cr_ends_is_not_judged_for_an_argument_hint(self) -> None:
+        # Its frontmatter is refused, so its argument-hint was never read: the skill is read as written, where
+        # universal newlines would hand the body check a frontmatter closed after the CR made a line feed.
+        files: dict[str, str | bytes] = {
+            ".claude/skills/lone/SKILL.md": b'---\nname: lone\rdescription: d\nargument-hint: "<pr>"\n---\n'
+            b"$ARGUMENTS\n",
+        }
+        self.assertEqual([], [row for row in runtime_rows(files, SKILL_CHECKS) if row[1] == "claude-skill"])
 
     def test_a_user_only_codex_skill_needs_the_policy_file_that_stops_implicit_invocation(self) -> None:
         warning = (
@@ -9775,9 +9896,11 @@ class PresenceAnswerTests(unittest.TestCase):
         outside.mkdir()
         _write_fixture(root, {"REVIEW.md": "x", ".mcp.json": "{}"})
         _link_directory(outside, root / ".claude")
-        # .claude/CLAUDE.md and .claude/settings.json lie behind the link, and the files after them are found.
+        # .claude/CLAUDE.md, .claude/settings.json, and .claude/settings.local.json lie behind the link, and the files
+        # after them are found.
         self.assertEqual(
             [
+                ("WARNING", "inventory", ".claude", audit.OUTSIDE_LINK),
                 ("WARNING", "inventory", ".claude", audit.OUTSIDE_LINK),
                 ("WARNING", "inventory", ".claude", audit.OUTSIDE_LINK),
                 ("INFO", "inventory", "REVIEW.md", "Found REVIEW.md"),
@@ -10976,6 +11099,25 @@ def test_an_expected_shim_reads_the_frontmatter_lines_yaml_reads(separator: str,
     assert shim.startswith(f"---\nname: demo\ndescription: d{separator}name: forged\n---\n\n")
 
 
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_no_shim_is_expected_from_a_canonical_skill_whose_frontmatter_line_a_lone_cr_ends(
+    number: int, tmp_path: Path
+) -> None:
+    # Codex finds no frontmatter in such a file, and its own check reports it, so no shim is built from what Claude Code
+    # alone reads; a lone CR in the body still leaves one.
+    lines = ["---", "name: demo", "description: d", "---", "Body."]
+    skill = tmp_path / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(
+        "".join(line + ("\r" if index == number else "\n") for index, line in enumerate(lines, 1)).encode()
+    )
+    assert audit._expected_skill_shim(tmp_path, "demo") is None
+    skill.write_bytes(b"---\nname: demo\ndescription: d\n---\nBody.\rMore.\r")
+    shim = audit._expected_skill_shim(tmp_path, "demo")
+    assert shim is not None
+    assert shim.startswith("---\nname: demo\ndescription: d\n---\n\n")
+
+
 @pytest.mark.parametrize("separator", TEXT_SEPARATORS)
 def test_an_instruction_files_length_counts_the_lines_commonmark_reads(separator: str, tmp_path: Path) -> None:
     sources = audit.InstructionSources(*([False] * 8))
@@ -11012,6 +11154,38 @@ def test_a_frontmatter_delimiter_is_judged_as_yaml_judges_a_document_marker(
     values, found = audit._frontmatter(tmp_path, skill)
     assert [(finding.line, finding.message) for finding in found] == expected
     assert values == ({} if expected else {"name": "demo", "description": "Demo."})
+
+
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_a_frontmatter_line_a_lone_carriage_return_ends_is_refused_as_codex_reads_no_frontmatter(
+    number: int, tmp_path: Path
+) -> None:
+    # Codex splits a SKILL.md at LF and CRLF alone, so the file is read as written, never with its CR made an LF.
+    lines = ["---", "name: demo", "description: Demo.", "---", "Body."]
+    skill = tmp_path / ".github" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(
+        "".join(line + ("\r" if index == number else "\n") for index, line in enumerate(lines, 1)).encode()
+    )
+    values, found = audit._frontmatter(tmp_path, skill)
+    assert (values, [(finding.line, finding.message) for finding in found]) == (
+        {},
+        [
+            (
+                None,
+                f"Invalid YAML frontmatter: frontmatter line {number} ends with a carriage return alone, which Codex "
+                "does not read as a line break; end the line with LF or CRLF",
+            )
+        ],
+    )
+
+
+def test_a_lone_carriage_return_in_a_skill_s_body_leaves_its_frontmatter_read(tmp_path: Path) -> None:
+    skill = tmp_path / ".github" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(b"---\r\nname: demo\r\ndescription: Demo.\n---\nBody.\rMore.\r")
+    values, found = audit._frontmatter(tmp_path, skill)
+    assert (sorted(values), found) == (["description", "name"], [])
 
 
 # The frontmatter entry pattern as it was written before it read a run of whitespace once, the oracle its new spelling

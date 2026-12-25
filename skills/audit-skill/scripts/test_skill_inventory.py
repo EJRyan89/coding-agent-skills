@@ -635,6 +635,48 @@ class ToolsTests(TemporaryTestCase):
         self.assertEqual(0, code, error)
         return lines
 
+    def test_a_frontmatter_line_a_lone_carriage_return_ends_fails_the_audit(self) -> None:
+        # Codex reads no frontmatter in such a file, so the audit fails rather than read it as Claude Code alone does.
+        lines = ["---", "name: a", "description: Run.", "---", "Body."]
+        for number in range(1, 5):
+            with self.subTest(line=number):
+                text = "".join(line + ("\r" if index == number else "\n") for index, line in enumerate(lines, 1))
+                skill = write(self.root / "SKILL.md", text)
+                code, printed, error = run("tools", str(skill))
+                self.assertEqual(
+                    (
+                        1,
+                        "",
+                        [
+                            f"FAILED {skill.as_posix()}: frontmatter line {number} ends with a carriage return "
+                            "alone, which Codex does not read as a line break; end the line with LF or CRLF"
+                        ],
+                    ),
+                    (code, error, printed[-1:]),
+                )
+
+    def test_a_lone_carriage_return_in_the_body_is_a_line_break(self) -> None:
+        lines = self.tools("---\r\nallowed-tools: Read\r\n---\nBody.\rUse Bash here.\r")
+        self.assertIn("ALLOWED Read", lines)
+
+    def test_each_other_frontmatter_reader_meets_a_lone_cr_ending_a_frontmatter_line_as_its_contract_says(self) -> None:
+        text = "---\nmodel: opus\rallowed-tools: Read\n---\nBody.\n"
+        # A profile's pins: a frontmatter the reader refuses sets nothing.
+        self.assertEqual(([], []), skill_inventory.markdown_settings(self.root / "profile.md", text))
+        # Lines already split find where the body starts, and only that: `tools` refuses the frontmatter.
+        self.assertEqual(4, skill_inventory.body_start(text_lines(text)))
+        # A skill's own needs read its frontmatter as written, so the refusal fails the derivation, naming the line.
+        folder = self.root / "lone skill"
+        folder.mkdir()
+        (folder / "SKILL.md").write_bytes(text.encode())
+        with self.assertRaises(skill_inventory.InputError) as raised:
+            skill_inventory.own_needs(folder)
+        self.assertEqual(
+            f"cannot read {(folder / 'SKILL.md').as_posix()}: frontmatter line 2 ends with a carriage return alone, "
+            "which Codex does not read as a line break; end the line with LF or CRLF",
+            str(raised.exception),
+        )
+
     def test_allowed_tools_formats_and_model(self) -> None:
         cases = {
             'allowed-tools: ["Bash", "Read"]\nmodel: "haiku"': ["MODEL haiku", "ALLOWED Bash", "ALLOWED Read"],
@@ -652,6 +694,13 @@ class ToolsTests(TemporaryTestCase):
             with self.subTest(frontmatter=frontmatter):
                 lines = self.tools(f"---\n{frontmatter}\n---\nBody.\n")
                 self.assertEqual(expected, [line for line in lines if line.startswith(("MODEL", "ALLOWED", "NO_"))])
+
+    def test_an_indented_code_block_names_no_tool_by_its_spans(self) -> None:
+        # CommonMark reads a line indented four columns after a blank line as code, as it reads a fence's.
+        lines = self.tools(
+            "---\nallowed-tools: Read\n---\nFor example:\n\n    Use `Grep -l` for the list.\n\nThen read it.\n"
+        )
+        self.assertEqual([], [line for line in lines if line.startswith(("USED", "MISSING_ALLOWED"))])
 
     def test_a_line_separator_inside_a_value_is_no_line_break(self) -> None:
         # YAML 1.2 breaks a line only at CR and LF, so text after U+0085, U+2028, or U+2029 is the quoted value's, not
@@ -1615,6 +1664,95 @@ class ScanTests(TemporaryTestCase):
             "a bounded reply is not flagged, and no earlier command names the writer",
         )
 
+    def test_a_subagent_told_to_read_and_follow_any_placeholder_s_file_reads_a_runtime_prompt(self) -> None:
+        # A script may write the file a subagent follows under any name, such as a BRIEF it prints; reading one only to
+        # judge it hands the subagent no prompt.
+        skill = write(
+            self.root / "SKILL.md",
+            "Start one read-only subagent per `BRIEF` line. Give each this prompt: `Read <file> and follow it.`\n"
+            "Start one subagent with this prompt: `Read <brief>, and follow it exactly.`\n"
+            "Read <notes> and summarize it for the user.\n",
+        )
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT {skill.as_posix()} 1 unknown", f"RUNTIME_PROMPT {skill.as_posix()} 2 unknown"],
+            [line for line in lines if line.startswith("RUNTIME_PROMPT ")],
+        )
+
+    def test_a_line_that_describes_subagents_cues_no_delegation(self) -> None:
+        # A line that names a subagent only as what something is, as what it owns or a compound noun's modifier, as the
+        # object of a clause that describes something else, under a negation, or in a status line's description starts
+        # none; a line that names one as the doer of a task does, whatever verb gives it the task.
+        skill = write(
+            self.root / "SKILL.md",
+            "- An agent in `.claude/agents` is a Claude Code subagent, read with the sub-agents page's fields.\n"  # 1
+            "| Claude Code | `.claude/agents/**/*.md` | Each subagent's `name` and `description` |\n"  # 2
+            "- `UNGUARDED_SUBAGENT`: the line starts a general-purpose subagent where a guarded type exists.\n"  # 3
+            "- When the change adds or removes an `Agent` grant, update the metadata.\n"  # 4
+            "- A skill that is usually run with `/name` and followed by work that starts subagents.\n"  # 5
+            "- Add `--inline` when this session cannot start subagents, and never start a subagent twice.\n"  # 6
+            "- State one start of the program for each subagent call; a name starting with `-` is skipped.\n"  # 7
+            "Start one fresh subagent of type `reviewer` for each role.\n"  # 8
+            "4. Check the runs, starting a fresh native subagent for each `RETRY`.\n"  # 9
+            "If the Workflow tool refuses the script, start every role as a native subagent.\n"  # 10
+            "Spawn a subagent to read it.\n"  # 11
+            "Use the `Agent` tool for the search.\n"  # 12
+            "- A subagent reads a prompt that the named script writes.\n",  # 13
+        )
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual([8, 9, 10, 11, 12, 13], cued_lines(lines, "agent"))
+        self.assertEqual([8], cued_lines(lines, "subagent-reply"))
+        describing = "".join(skill.read_text(encoding="utf-8").splitlines(True)[:7])
+        described = write(self.root / "described.md", describing)
+        described_lines = skill_inventory.scan([described])
+        self.assertEqual([], cued_lines(described_lines, "agent") + cued_lines(described_lines, "subagent-reply"))
+
+    def test_a_subagent_named_as_a_word_a_condition_a_participle_or_a_printed_line_s_subject_is_no_agent_cue(
+        self,
+    ) -> None:
+        # The forms a rubric uses to say what a subagent does elsewhere: the word quoted as itself, a subordinate
+        # clause's subject, the start event's participle, a status line with arguments, and a compound noun.
+        describing = [
+            'prose names the tool\'s action ("read", "search", "subagent") without naming the tool.',
+            "One start of the program for each call while the subagent runs.",
+            "Warn that every subagent started later in the turn inherits the model.",
+            "- Each `RUNTIME_PROMPT <file> <line>`: a subagent reads a prompt that the named script writes.",
+            "- `RUNTIME_PROMPT_SAMPLE <sample> <tokens>`, the estimate; each file it tells the subagent to read.",
+            "For each subagent invocation:",
+            "The same rules hold for each model and effort a subagent starts on, wherever the skill sets it.",
+            "Read as its configuration reference and its hooks, subagents, and rules pages describe.",
+            "A subagent on haiku is cheaper, the docs say.",
+            "Do not read the file, or hand it to a subagent.",
+        ]
+        skill = write(self.root / "SKILL.md", "".join(f"{line}\n" for line in describing))
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual([], cued_lines(lines, "agent"))
+
+    def test_a_line_that_names_a_subagent_as_the_doer_of_a_task_is_an_agent_cue(self) -> None:
+        # The verb that gives the task is open: a causative, a request, a hand-off, the tool's call, a noun subject, or
+        # a passive's agent all make the subagent the doer.
+        doing = [
+            "Have a general-purpose subagent review each file.",
+            "Ask a subagent to check the diff.",
+            "Send each file to a subagent.",
+            "Hand it to a general-purpose subagent.",
+            "Call the `Agent` tool for each file.",
+            "Invoke a subagent per role.",
+            "Create one subagent per file.",
+            "Fan out one subagent per file.",
+            "Let a subagent check it.",
+            "A general-purpose subagent reviews each file.",
+            "Each file is reviewed by a subagent.",
+            "Get the subagents to report back.",
+            # audit-repository's: "at once" is no subordinate clause.
+            "Start one reader per `BRIEF` line, all at once: in Claude Code a subagent that cannot edit.",
+            "Without it, start a general-purpose subagent.",
+            "Do not read the file, and hand it to a subagent.",
+        ]
+        skill = write(self.root / "SKILL.md", "".join(f"{line}\n" for line in doing))
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(list(range(1, len(doing) + 1)), cued_lines(lines, "agent"))
+
     def source_skill(self, name: str = "alpha") -> Path:
         """A skill in a source tree whose subagent reads a prompt its script writes at runtime."""
         write(self.root / "deploy-meta" / f"{name}.json", "{}")
@@ -1643,6 +1781,33 @@ class ScanTests(TemporaryTestCase):
         _, lines, _ = run("scan", str(loose))
         self.assertEqual(
             [f"RUNTIME_PROMPT_UNSAMPLED {loose.as_posix()} 4 not in a skill source tree"],
+            [line for line in lines if line.startswith("RUNTIME_PROMPT_")],
+        )
+
+    def test_a_repository_skill_of_a_source_tree_keeps_its_samples_in_that_tree(self) -> None:
+        # A skill under .claude/skills is the source tree's own, so its samples sit beside the shipped skills' samples;
+        # a .claude/skills folder in a checkout that is no skill source tree keeps none.
+        text = self.source_skill().read_text(encoding="utf-8")
+        skill = write(self.root / ".claude" / "skills" / "beta" / "SKILL.md", text)
+        write(self.root / "source.json", "{}")
+        samples = self.root / "docs" / "runtime-prompts" / "beta"
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT_UNSAMPLED {skill.as_posix()} 4 no sample under {samples.as_posix()}"],
+            [line for line in lines if line.startswith("RUNTIME_PROMPT_")],
+        )
+
+        brief = write(samples / "brief.txt", "Write the result to <temp>/result.json.\n")
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT_SAMPLE {brief.as_posix()} 10", f"REPLY_BOUNDED {brief.as_posix()} no"],
+            [line for line in lines if line.startswith(("RUNTIME_PROMPT_", "REPLY_BOUNDED"))],
+        )
+
+        other = write(self.root / "other" / ".claude" / "skills" / "beta" / "SKILL.md", text)
+        _, lines, _ = run("scan", str(other))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT_UNSAMPLED {other.as_posix()} 4 not in a skill source tree"],
             [line for line in lines if line.startswith("RUNTIME_PROMPT_")],
         )
 
@@ -1794,16 +1959,16 @@ class ScanTests(TemporaryTestCase):
         self.assertEqual((1, ""), (code, error))
         self.assertEqual([f"FAILED cannot read {legacy.as_posix()}: not UTF-8 text"], lines)
 
-    def test_a_prose_line_naming_a_subagent_is_an_agent_cue(self) -> None:
+    def test_a_prose_line_that_starts_a_subagent_is_an_agent_cue(self) -> None:
         skill = write(
             self.root / "SKILL.md",
             "Start one subagent per file, and reply with DONE.\n"  # 1
-            "Read the subagents' notes.\n"  # 2
+            "Read the subagents' notes.\n"  # 2: names subagents, starts none
             "```text\nsubagent in a fence\n```\n",
         )
         _, lines, _ = run("scan", str(skill))
         self.assertEqual(
-            [(1, "agent"), (2, "agent")],
+            [(1, "agent")],
             [(int(line.split()[2]), line.split()[3]) for line in lines if line.split()[3] == "agent"],
         )
 
@@ -1924,6 +2089,22 @@ class StatusLineTests(TemporaryTestCase):
             'import sys\n\ndef main() -> int:\n    print(f"READY {sys.argv}")\n    print("DONE")\n    return 0\n',
         )
         self.assertEqual([f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 4 GONE"], self.status(folder))
+
+    def test_a_status_word_or_exit_code_in_an_indented_code_block_is_no_statement(self) -> None:
+        folder = self.skill(
+            "It prints `READY`.\n\nFor example:\n\n    It prints `GONE <path>` and exits 3.\n\nThen stop.\n",
+            'print("READY")\n',
+        )
+        self.assertEqual([], self.status(folder))
+        main = folder / "SKILL.md"
+        main.write_text(
+            "---\nname: alpha\n---\nIt prints `READY`.\n\nIt prints `GONE <path>` and exits 3.\n", encoding="utf-8"
+        )
+        self.assertEqual(
+            [f"UNPRINTED {main.as_posix()} 6 GONE", f"EXIT_MISMATCH {main.as_posix()} 6 3"],
+            self.status(folder),
+            "the same line read as prose is a statement",
+        )
 
     def test_a_script_whose_output_cannot_be_measured_fails_the_scan_rather_than_printing_nothing(self) -> None:
         for name, content, reason in (
@@ -3432,6 +3613,11 @@ class AgentTests(SourceTreeTestCase):
             [f"AGENT_UNDEFINED {skill.as_posix()} 4 missing", f"AGENT_UNDECLARED {skill.as_posix()} 6 orphan"], lines
         )
 
+    def test_an_indented_code_block_names_no_type(self) -> None:
+        skill = self.skill("For example:\n\n    Start an `orphan` subagent, and one of type `missing`.\n\nThen stop.\n")
+        self.agent("orphan")
+        self.assertEqual([], self.lines("scan", skill.parent, ("AGENT", "UNGUARDED")))
+
     def test_the_built_in_types_are_the_sub_agents_pages(self) -> None:
         self.assertEqual(frozenset(BUILT_IN_AGENTS), skill_inventory.BUILTIN_AGENTS)
 
@@ -3440,6 +3626,35 @@ class AgentTests(SourceTreeTestCase):
         # AGENT_UNDEFINED, and then left out web-fetch, which the page's Other table lists too.
         skill = self.skill("".join(f"Start a `{name}` subagent to look.\n" for name in BUILT_IN_AGENTS))
         self.assertEqual([], self.lines("scan", skill.parent, ("AGENT_UNDEFINED", "AGENT_UNDECLARED")))
+
+    def test_a_definition_of_a_built_in_types_name_is_read_as_the_type_it_overrides(self) -> None:
+        # A user or project subagent overrides the built-in one of its name, so the skill starts its own definition,
+        # with that definition's grants, model, and hooks, and needs it installed.
+        skill = self.skill("Start an `Explore` subagent to look.\n")
+        definition = self.agent("Explore", "---\nname: Explore\ntools: Bash\nmodel: opus\n---\nBody.\n")
+        self.assertEqual(
+            [
+                f"AGENT_UNDECLARED {skill.as_posix()} 4 Explore",
+                f"AGENT Explore {definition.as_posix()}",
+                "AGENT_TOOLS Explore Bash",
+                "AGENT_MODEL Explore opus",
+                "AGENT_CLAUDE_MD Explore loaded",
+            ],
+            self.lines("scan", skill.parent, ("AGENT",)),
+        )
+        write(self.root / "deploy-meta" / "alpha.json", '{"agent_deps": ["Explore"]}')
+        self.assertNotIn(f"AGENT_UNDECLARED {skill.as_posix()} 4 Explore", self.lines("scan", skill.parent, ("AGENT",)))
+
+    def test_a_general_purpose_definition_of_the_skills_own_is_the_type_a_line_starts(self) -> None:
+        # A line that starts a general-purpose subagent starts the skill's own general-purpose definition when it
+        # ships one, so the line names that type and is not unguarded, while the built-in alone leaves it unguarded.
+        skill = self.skill("Start a `general-purpose` subagent with this prompt.\n", {"agent_deps": ["guarded"]})
+        self.agent("guarded")
+        self.assertEqual(
+            [f"UNGUARDED_SUBAGENT {skill.as_posix()} 4 guarded"], self.lines("scan", skill.parent, ("UNGUARDED",))
+        )
+        self.agent("general-purpose", GUARDED_AGENT.replace("name: guarded", "name: general-purpose"))
+        self.assertEqual([], self.lines("scan", skill.parent, ("UNGUARDED",)))
 
     def test_outside_a_source_tree_a_named_type_needs_only_its_definition(self) -> None:
         home = self.root / "home"
@@ -3472,6 +3687,23 @@ class AgentTests(SourceTreeTestCase):
         )
         self.agent("guarded", "---\nname: guarded\ndescription: No hooks.\n---\nBody.\n")
         self.assertEqual([], self.lines("scan", skill.parent, ("UNGUARDED",)), "a type with no hook guards nothing")
+
+    def test_a_line_that_describes_the_general_purpose_type_is_not_unguarded(self) -> None:
+        # The rubric's own lines before the change that added a guarded agent to audit-skill's closure: each says what
+        # the check reports for another skill, and none starts a subagent.
+        skill = self.skill(
+            "`scan` reads the definition of each subagent type the skill names; general-purpose has none.\n"  # 4
+            "- `AGENT_UNDEFINED`: every run takes the fallback, such as a general-purpose subagent.\n"  # 5
+            "- `UNGUARDED_SUBAGENT`: the line starts a general-purpose subagent where a guarded type exists.\n"  # 6
+            "Start one general-purpose subagent with this prompt.\n"  # 7
+            "Have a general-purpose subagent review each file.\n",  # 8
+            {"agent_deps": ["guarded"]},
+        )
+        self.agent("guarded")
+        self.assertEqual(
+            [f"UNGUARDED_SUBAGENT {skill.as_posix()} {line} guarded" for line in (7, 8)],
+            self.lines("scan", skill.parent, ("UNGUARDED",)),
+        )
 
 
 class SubagentSettingTests(SourceTreeTestCase):
@@ -3909,13 +4141,18 @@ class RuntimeSupportTests(SourceTreeTestCase):
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
-    def test_eval_reads_the_git_command_around_a_substitution_and_none_in_its_output(self) -> None:
-        # The substitution's output is no script the text settles, so it is one word and the rest is read.
+    def test_eval_reads_the_git_command_around_a_substitution_and_any_its_output_may_run(self) -> None:
+        # The substitution's output is no script the text settles, so it is one word and the rest is read; a script
+        # that is that word alone runs a program only running names, which may be git running any subcommand.
         skill = self.skill("Body.\n", self.full())
         text = 'eval "$(ssh-agent -s)"\neval "git push origin $(git branch --show-current)"\n'
         write(skill.parent / "scripts" / "update.sh", text)
         self.assertEqual(
-            ["RUNTIME_NEEDS sandbox-network git push scripts/update.sh", "RUNTIME_OVERCLAIMED codex sandbox-network"],
+            [
+                "RUNTIME_NEEDS sandbox-network git <value> scripts/update.sh",
+                "RUNTIME_NEEDS sandbox-network git push scripts/update.sh",
+                "RUNTIME_OVERCLAIMED codex sandbox-network",
+            ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
@@ -6416,6 +6653,30 @@ def test_an_indented_or_quoted_fence_is_read_as_commonmark_gives_its_content(tmp
     assert not [line for line in lines if line.startswith("BASH_UNREADABLE ")]
 
 
+def test_an_indented_code_block_s_spans_cue_no_delegation_or_shell_command(tmp_path: Path) -> None:
+    skill = write(
+        tmp_path / "SKILL.md",
+        "For example:\n"
+        "\n"
+        "    Start one `Agent` and run `cat notes.txt`.\n"  # 3: code, as CommonMark reads it
+        "\n"
+        "- A list item:\n"
+        "\n"
+        "    Start one `Agent` and run `cat notes.txt`.\n",  # 7: the item's paragraph, not code
+    )
+    lines = skill_inventory.scan([skill])
+    assert cued_lines(lines, "agent") == [7]
+    assert cued_lines(lines, "shell-file-command") == [7]
+
+
+def test_the_token_estimate_counts_an_indented_code_block_as_code() -> None:
+    # 7 characters of prose and 14 of code: ceil((3 * 7 + 4 * 14) / 12) = 7; read as prose, ceil(3 * 21 / 12) = 6.
+    assert skill_inventory.estimate_tokens("intro\n\n    code line\n", "doc") == 7
+    # Frontmatter is never Markdown's code, however far a value is indented.
+    # 20 characters of prose: ceil(3 * 20 / 12) = 5; read as Markdown, the indented line after the blank would be code.
+    assert skill_inventory.estimate_tokens("---\na: |\n\n    b\n---\n", "main") == 5
+
+
 def test_a_fence_that_ends_inside_a_here_document_is_named_unread(tmp_path: Path) -> None:
     skill = write(
         tmp_path / "SKILL.md",
@@ -7573,6 +7834,22 @@ def test_the_scan_s_fence_readers_read_a_session_s_unfinished_command_on_through
     reads = skill_inventory.fence_reads(lines, 0)
     assert reads[1] == Counter({"docs/a.md": 1, "docs/b.md": 1})
     assert reads[2] == Counter()
+
+
+def test_a_setting_is_read_only_in_a_sentence_that_names_a_subagent_as_the_doer_of_a_task() -> None:
+    # A sentence that names a subagent only as what owns the setting, or under a negation, starts none on it; one that
+    # gives a subagent a task does, whatever verb gives it.
+    path = Path("SKILL.md")
+    lines = [
+        "A subagent's model is the one its `MODEL` line names, on sonnet by default.",
+        "Never start a subagent on `MODEL` or on opus.",
+        "Have a subagent review each file on haiku at high effort, on the model its `MODEL` line names.",
+    ]
+    assert skill_inventory.stated_settings([(path, lines)]) == [
+        ("model", path, 3, "printed MODEL", False),
+        ("model", path, 3, "haiku", True),
+        ("effort", path, 3, "high", True),
+    ]
 
 
 def test_a_relayed_setting_is_a_code_span_whose_first_word_is_a_status_word_read_whole() -> None:

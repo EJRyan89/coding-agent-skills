@@ -68,7 +68,7 @@ alone, and so is a count of 0, written as 0 or, in a mapping of counts, by leavi
   `unexamined`, and `bounded`.
 - `rule_sources`: for each kind of instruction an agent runtime reads (`CLAUDE.md` and `AGENTS.md` at any depth,
   Copilot's repository and path instructions, Claude Code's rules, commands, agents, skills, and settings, the
-  `.agents` and `.github` skills and agents, and `.mcp.json`), its `files`, `bytes`, `lines`, and, for Markdown,
+  `.agents`, `.github`, and `.copilot` skills, the `.github` agents, and `.mcp.json`), its `files`, `bytes`, `lines`, and, for Markdown,
   `headings` and `fences`; `unread` counts a file that was a link or could not be read. Each fixed name a runtime
   opens, a file's or a folder's on the way to it, is matched as the runtime's open finds it: a spelling in another
   case, such as `skill.md` or `.Claude`, counts where its folder folds case, as APFS and NTFS do by default, and not

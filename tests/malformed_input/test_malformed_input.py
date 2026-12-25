@@ -428,6 +428,22 @@ def test_a_snapshot_refuses_a_folder_it_cannot_list_rather_than_read_it_as_empty
         tree(tmp_path)
 
 
+def test_the_scan_reads_each_validation_program_directly_under_tests(tmp_path: Path) -> None:
+    # A program directly under tests/, such as tests/run_validation.py, is code a reader's malformed forms reach as any
+    # module's do; a suite beside it, a conftest.py, and a suite's fixture below tests/ are not.
+    reading = "import json_reader\ndef read(path):\n    return json_reader.read_file(path)\n"
+    for name in (
+        "tests/program.py",
+        "tests/test_program.py",
+        "tests/conftest.py",
+        "tests/fixtures/sample/module.py",
+        "tests/validation/policy.py",
+    ):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(reading, encoding="utf-8")
+    assert reader_scan.repository_readers(tmp_path) == ["tests.program.read", "policy.read"]
+
+
 def test_code_files_leaves_out_every_suite_suite_names_names(tmp_path: Path) -> None:
     # A suite is told from a module by suite_names' rule, in every form it allows and any case, not by a test_ prefix.
     scripts = tmp_path / "skills" / "fixture" / "scripts"
