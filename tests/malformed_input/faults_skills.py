@@ -1440,7 +1440,7 @@ DRIVERS: list[Driver] = [
     Driver(
         FLAG_SCRIPT,
         "edit",
-        ("edit", "RF-000001", "--body", "A clearer boundary."),
+        ("edit", "--body", "--", "RF-000001", "A clearer boundary."),
         prepare=flag_store,
         inputs=(FLAG_STORE,),
         not_run={"missing": EMPTY_STORE + ", which holds no flag to edit"},

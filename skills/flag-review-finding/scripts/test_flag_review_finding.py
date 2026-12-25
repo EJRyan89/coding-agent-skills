@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -274,12 +275,12 @@ class FlagCliTests(unittest.TestCase):
         self.assert_result(self.flag_finding("3", "F002"), 0, "ADDED RF-000001\n")
         before = json.loads(Path(self.store).read_text(encoding="utf-8"))["flags"][0]
         self.assert_result(
-            self.store_cli("edit", "RF-000001", "--category", "noise", "--body", "Caller already guarantees it"),
+            self.store_cli("edit", "--category", "--body", "--", "RF-000001", "noise", "Caller already guarantees it"),
             0,
             "EDITED RF-000001\n",
         )
         self.assert_result(
-            self.store_cli("edit", "RF-000001", "--body", "Rationale with spaces"), 0, "EDITED RF-000001\n"
+            self.store_cli("edit", "--body", "--", "RF-000001", "Rationale with spaces"), 0, "EDITED RF-000001\n"
         )
         stored = json.loads(Path(self.store).read_text(encoding="utf-8"))["flags"][0]
         self.assertEqual({**before, "category": "noise", "body": "Rationale with spaces"}, stored)
@@ -293,8 +294,8 @@ class FlagCliTests(unittest.TestCase):
         self.assert_result(self.store_cli("resolve", "RF-000002", "Done"), 0, "RESOLVED RF-000002\n")
         # Refused under the store lock, which leaves the store as it was.
         for reason, arguments in (
-            ("Flag RF-000002 is resolved; only an open flag is edited", ("RF-000002", "--body", "New")),
-            ("Unknown flag ID: RF-000009", ("RF-000009", "--category", "noise")),
+            ("Flag RF-000002 is resolved; only an open flag is edited", ("--body", "--", "RF-000002", "New")),
+            ("Unknown flag ID: RF-000009", ("--category", "--", "RF-000009", "noise")),
         ):
             with self.subTest(arguments=arguments):
                 before = Path(self.store).read_bytes()
@@ -302,13 +303,33 @@ class FlagCliTests(unittest.TestCase):
                 self.assertEqual(before, Path(self.store).read_bytes())
         # Refused before the lock is taken, which leaves the lock folder as it was too.
         unlocked: tuple[tuple[str, tuple[str, ...]], ...] = (
-            ("Flag category must not be blank", ("RF-000001", "--category", " \t")),
-            ("Flag body must not be blank", ("RF-000001", "--body", "")),
+            ("Flag category must not be blank", ("--category", "--", "RF-000001", " \t")),
+            ("Flag body must not be blank", ("--body", "--", "RF-000001", "")),
             ("Name a new category, a new body, or both", ("RF-000001",)),
         )
         for reason, unlocked_arguments in unlocked:
             with self.subTest(arguments=unlocked_arguments):
                 self.assert_refusal_preserves_store_and_locks(reason, "edit", *unlocked_arguments)
+
+    def test_edit_takes_one_value_for_each_option_in_the_options_order(self) -> None:
+        self.assert_result(self.store_cli("add", "guideline", "Open"), 0, "ADDED RF-000001\n")
+        edited = self.store_cli("edit", "--body", "--category", "--", "RF-000001", "New body", "noise")
+        self.assert_result(edited, 0, "EDITED RF-000001\n")
+        stored = json.loads(Path(self.store).read_text(encoding="utf-8"))["flags"][0]
+        self.assertEqual(("noise", "New body"), (stored["category"], stored["body"]))
+        reason = (
+            "edit takes --category, --body, or both, once each, and after the flag ID one value for each, in the same "
+            "order"
+        )
+        for arguments in (
+            ("--body", "--", "RF-000001"),
+            ("--body", "--", "RF-000001", "One", "Two"),
+            ("--category", "--body", "--", "RF-000001", "One"),
+            ("--body", "--body", "--", "RF-000001", "One", "Two"),
+            ("--", "RF-000001", "One"),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assert_refusal_preserves_store_and_locks(reason, "edit", *arguments)
 
     def test_resolving_a_resolved_flag_keeps_its_resolution(self) -> None:
         self.store_cli("add", "guideline", "Body")
@@ -357,8 +378,8 @@ class FlagCliTests(unittest.TestCase):
             for what, arguments in (
                 ("category", ("add", text, "Body")),
                 ("rationale", ("add", "guideline", text)),
-                ("category", ("edit", "RF-000001", f"--category={text}")),
-                ("rationale", ("edit", "RF-000001", f"--body={text}")),
+                ("category", ("edit", "--category", "--", "RF-000001", text)),
+                ("rationale", ("edit", "--body", "--", "RF-000001", text)),
                 ("resolution", ("resolve", "--", "RF-000001", text)),
             ):
                 with self.subTest(text=text, arguments=arguments):
@@ -761,7 +782,9 @@ class FlagCliTests(unittest.TestCase):
     def test_a_category_or_body_past_its_limit_is_refused_before_the_lock(self) -> None:
         self.assert_result(self.store_cli("add", "c" * 120, "b" * 4000), 0, "ADDED RF-000001\n")
         self.assert_result(
-            self.store_cli("edit", "RF-000001", "--category", "d" * 120, "--body", "e" * 4000), 0, "EDITED RF-000001\n"
+            self.store_cli("edit", "--category", "--body", "--", "RF-000001", "d" * 120, "e" * 4000),
+            0,
+            "EDITED RF-000001\n",
         )
         stored = json.loads(Path(self.store).read_text(encoding="utf-8"))["flags"][0]
         self.assertEqual(("d" * 120, "e" * 4000), (stored["category"], stored["body"]))
@@ -770,8 +793,8 @@ class FlagCliTests(unittest.TestCase):
         for reason, arguments in (
             (category, ("add", "c" * 121, "Body")),
             (body, ("add", "guideline", "b" * 4001)),
-            (category, ("edit", "RF-000001", "--category", "c" * 121)),
-            (body, ("edit", "RF-000001", "--body", "b" * 4001)),
+            (category, ("edit", "--category", "--", "RF-000001", "c" * 121)),
+            (body, ("edit", "--body", "--", "RF-000001", "b" * 4001)),
         ):
             with self.subTest(reason=reason, command=arguments[0]):
                 self.assert_refusal_preserves_store_and_locks(reason, *arguments)
@@ -810,7 +833,7 @@ class FlagCliTests(unittest.TestCase):
     def test_a_change_that_takes_the_store_past_four_mebibytes_is_refused_and_the_store_still_reads(self) -> None:
         self.write_store_of_size(4194304 - 3)
         # Three more characters in a body make the store exactly as large as it may be.
-        self.assert_result(self.store_cli("edit", "RF-000001", "--body", "abcd"), 0, "EDITED RF-000001\n")
+        self.assert_result(self.store_cli("edit", "--body", "--", "RF-000001", "abcd"), 0, "EDITED RF-000001\n")
         self.assertEqual(4194304, Path(self.store).stat().st_size)
         self.assertEqual("abcd", json.loads(Path(self.store).read_text(encoding="utf-8"))["flags"][0]["body"])
         self.assertRegex(self.store_cli("list").stdout, r"\nCOUNT \d+\n\Z")
@@ -818,7 +841,7 @@ class FlagCliTests(unittest.TestCase):
         reason = "The flag store would exceed 4194304 bytes, the most a flag store is read at"
         before = Path(self.store).read_bytes()
         for arguments in (
-            ("edit", "RF-000001", "--body", "abcde"),
+            ("edit", "--body", "--", "RF-000001", "abcde"),
             ("add", "noise", "Body"),
             ("resolve", "RF-000001", "Done"),
         ):
@@ -857,6 +880,17 @@ class FlagCliTests(unittest.TestCase):
             arguments = [argument.replace(placeholder, value) for argument in arguments]
         return arguments
 
+    def test_the_skill_commands_give_every_value_a_word_of_its_own(self) -> None:
+        # Claude Code reads braces in a word that joins a quoted string to anything, such as --body="{0,4}", as brace
+        # expansion, and then refuses the command or asks about it, whatever is granted.
+        joined = {
+            command: [
+                word for word in self.skill_command(command, {}) if "<" in word and not re.fullmatch(r"<[^<>]+>", word)
+            ]
+            for command in ("findings", "add", "edit", "resolve")
+        }
+        self.assertEqual({"findings": [], "add": [], "edit": [], "resolve": []}, joined)
+
     def test_values_that_begin_with_a_dash_are_taken_in_the_skill_command_forms(self) -> None:
         review_fixture.commit_fixture(self.archive)
         target = {"<owner/repo>": "example/one", "<number>": "12", "<label>": "v3 F002"}
@@ -883,7 +917,7 @@ class FlagCliTests(unittest.TestCase):
     def test_refusing_a_flag_id_without_a_store_creates_nothing(self) -> None:
         folder = Path(self._temporary.name) / "new folder"
         store = str(folder / "flags.json")
-        for arguments in (("resolve", "RF-000001", "Done"), ("edit", "RF-000001", "--body", "x")):
+        for arguments in (("resolve", "RF-000001", "Done"), ("edit", "--body", "--", "RF-000001", "x")):
             with self.subTest(command=arguments[0]):
                 self.assert_result(self.run_cli("--store", store, *arguments), 1, "FAILED Unknown flag ID: RF-000001\n")
                 self.assertFalse(folder.exists())
@@ -893,6 +927,7 @@ class FlagCliTests(unittest.TestCase):
             ["add", "guideline"],
             ["add", "guideline", "Body", "--pull", "twelve"],
             ["remove"],
+            ["edit", "RF-000001", "--category=noise", "--body=Body"],
             ["findings", "--repository", "example/one"],
         ):
             with self.subTest(arguments=arguments):

@@ -8,7 +8,8 @@ Every command prints one fact per line:
             --review-version; a --review-version beside a label must be the version the label names.
             A category or body past its length limit is refused, naming the limit, and so is a write that would take
             the store past the size it is read at.
-  edit      EDITED <id>. Only an open flag is edited, and only its category and body change.
+  edit      EDITED <id>. Only an open flag is edited, and only its category and body change. --category and --body
+            take no value of their own: each says that a new one follows the flag ID, in the order the options stand.
   resolve   RESOLVED <id>, or ALREADY_RESOLVED <id> when the flag was resolved earlier; it keeps that resolution
   list      FLAG <id> <category> <target> <body> per open flag, then COUNT <n>. The target is <owner/repo>,
             followed by #<pull>, v<version>, and the finding as far as the flag names them, or - when it names no
@@ -16,7 +17,8 @@ Every command prints one fact per line:
   findings  FINDING v<version> <finding> <severity> <path>:<line> <headline> per open or unverified finding of a
             pull request, labelled as its review report labels it, then COUNT <n>. The headline is the finding's
             title, or its body cut like a flag's; the path is collapsed to one line.
-A value that begins with - follows -- after the options, or is joined to its option, as in --body=-x.
+A value that begins with - follows -- after the options. No command takes free text joined to an option, as in
+--body="<rationale>": Claude Code reads braces such as {0,4} there as brace expansion, whatever is granted.
 add, edit, and resolve refuse a category, body, or resolution holding a straight or curly double quote, a backtick, a
 dollar sign, a backslash, or a control character or line separator, which the shell changes inside the double quotes
 SKILL.md passes it in, before anything is read or stored.
@@ -106,9 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
     findings.add_argument("--repository", required=True)
     findings.add_argument("--pull", type=whole_number.argument(1), required=True)
     edit = commands.add_parser("edit")
+    edit.add_argument("--category", dest="fields", action="append_const", const="category", help="its value follows")
+    edit.add_argument("--body", dest="fields", action="append_const", const="body", help="its value follows")
     edit.add_argument("flag_id")
-    edit.add_argument("--category")
-    edit.add_argument("--body")
+    edit.add_argument("values", nargs="*", metavar="value", help="one for each option, in the options' order")
     resolve = commands.add_parser("resolve")
     resolve.add_argument("flag_id")
     resolve.add_argument("resolution")
@@ -194,8 +197,18 @@ def refuse_unkept(**values: str | None) -> None:
             )
 
 
+def edited_fields(fields: list[str], values: list[str]) -> dict[str, str]:
+    """The new value of each field edit's options name, taken in the options' order."""
+    if len(set(fields)) != len(fields) or len(values) != len(fields):
+        raise FlagError(
+            "edit takes --category, --body, or both, once each, and after the flag ID one value for each, in the same "
+            "order"
+        )
+    return dict(zip(fields, values, strict=True))
+
+
 def run(args: argparse.Namespace) -> list[str]:
-    if args.command in {"add", "edit"}:
+    if args.command == "add":
         refuse_unkept(category=args.category, rationale=args.body)
     if args.command == "resolve":
         refuse_unkept(resolution=args.resolution)
@@ -220,7 +233,10 @@ def run(args: argparse.Namespace) -> list[str]:
         )
         return [f"ADDED {flag['id']}"]
     if args.command == "edit":
-        flag = edit_flag(args.store, args.flag_id, category=args.category, body=args.body)
+        edited = edited_fields(args.fields or [], args.values)
+        category, body = edited.get("category"), edited.get("body")
+        refuse_unkept(category=category, rationale=body)
+        flag = edit_flag(args.store, args.flag_id, category=category, body=body)
         return [f"EDITED {flag['id']}"]
     if args.command == "resolve":
         try:
