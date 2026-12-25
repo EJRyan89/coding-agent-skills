@@ -936,7 +936,7 @@ GitHub keeps no base commit for a user's review, so the update records one: the 
 | --- | --- | --- | --- |
 | `user_review_sha` | string | yes | The commit the user's latest review was made on. |
 | `base_sha` | string | yes | The tip of the base branch the update collected when it first saw that review as the user's latest. |
-| `user_review_id` | string or null | when `schema_version` is `4` | GitHub's ID for that review (`PullRequestReview.id`); null when the update's input named none. A record that names none for a review the collection still finds at the same commit takes the ID collected then. |
+| `user_review_id` | string or null | when `schema_version` is `4` | GitHub's ID for that review (`PullRequestReview.id`); null when neither the update's input nor the record before it named one for it. For the same review, an update whose input names none keeps the ID the record holds, and a record that names none takes the ID collected then. |
 
 ### Legacy review index
 

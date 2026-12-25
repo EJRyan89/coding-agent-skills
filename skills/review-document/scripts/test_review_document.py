@@ -4242,6 +4242,11 @@ class ResolveTests(unittest.TestCase):
             self.resolve(),
         )
 
+    def test_a_folder_whose_name_would_not_print_as_it_is_and_holds_no_match_is_not_named(self) -> None:
+        # It was searched, so a line naming it would raise a doubt about the one match that nothing gives.
+        self.write("zero" + chr(0x200D) + "width/other.md", "docs/design.md")
+        self.assertEqual([f"FOUND {Path('docs/design.md')}"], self.resolve())
+
     def test_a_match_in_a_folder_whose_name_holds_an_invisible_character_is_named_unsearched_never_a_path(self) -> None:
         # The escaped path a FOUND line would print names another folder, which the agent would then review.
         self.write("zero" + chr(0x200D) + "width/design.md", "docs/design.md")
