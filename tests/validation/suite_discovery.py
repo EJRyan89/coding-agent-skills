@@ -105,9 +105,10 @@ CONFTEST = "conftest.py"
 # suite further, at the cost of one more process start and suite import each, about half a second on CI's Windows
 # runners, which at six tests a shard was more than many shards' tests took. A recorded test counts as its seconds,
 # and this stays below the least recorded test's seconds with room to grow, or recorded_shard_problems deals that test
-# beside others once its suite gains a test or two.
+# beside others once its suite gains a test or two. At the cap each shard grows with its suite, so job_selection's
+# policy refuses a suite whose slowest shard nears the time a job may run.
 TESTS_PER_SHARD = 8
-MAXIMUM_SHARDS = 9
+MAXIMUM_SHARDS = 18
 # The seconds a test takes run alone, recorded for a test that costs many times a typical one, by suite and then by
 # the test's name within the suite as pytest names it, `Class::test`, never a test `parametrize` expands, which pytest
 # collects only as its cases; any other test counts as one. The suite gets shards for its total, and conftest.py deals
@@ -2495,7 +2496,7 @@ class SuiteDiscoveryPolicies(unittest.TestCase):
         known = {
             "tests/test_conftest.py:120",
             "tests/validation/test_suite_discovery.py:75",
-            "tests/validation/test_job_pool.py:581",
+            "tests/validation/test_job_pool.py:599",
             "tests/tools/test_python_diagnostics.py:125",
             "tests/tools/test_python_diagnostics.py:177",
             "tests/tools/test_python_diagnostics.py:202",

@@ -1035,6 +1035,8 @@ class CrossSkillContractTests(unittest.TestCase):
         # wait-reviewers refuses an inline run, so review-document waits with it only for its subagents.
         document = (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
         check = document.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
+        # One check may print a RETRY for several documents, whose subagents start together, as step 3's do.
+        self.assertIn("all of them in one turn as parallel calls", check)
         self.assertNotIn("(or, inline, `next-role` until `INLINE_DONE`), wait for it with `wait-reviewers`", check)
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertIn(
@@ -1050,15 +1052,17 @@ class CrossSkillContractTests(unittest.TestCase):
         _, body = frontmatter_and_body(skill)
         self.assertIn(
             "Never end the turn, reply, or schedule a wakeup (ScheduleWakeup, CronCreate, `/loop`) while a "
-            "prepared run is not finalized",
+            "prepared run is not finalized.",
             body,
         )
+        # The prohibition is stated once, for every mode; the steps say which command waits.
+        self.assertEqual(1, body.lower().count("never end the turn"))
         workflow = body.split("## With the Workflow tool", 1)[1]
         self.assertNotIn(
             "Wait for it to finish", workflow, "the Workflow tool returns at once; there is nothing to wait on"
         )
         minutes = re.findall(
-            r"Never end the turn to wait for it: run `wait-reviewers` with the run list and a "
+            r"no other input; do not pass `scriptPath`\. Run `wait-reviewers` with the run list and a "
             r"command timeout of at least (\d+) minutes, again each time it prints a "
             r"`RUNNING <selector> <id> <seconds>s` line",
             workflow,
@@ -1101,10 +1105,10 @@ class CrossSkillContractTests(unittest.TestCase):
         review = grouped.split("3. **Review.**", 1)[1].split("4. **Check**", 1)[0]
         check = grouped.split("4. **Check**", 1)[1].split("5. **Finalize**", 1)[0]
         waits = re.findall(
-            r"Once the subagents are started, wait for them in this turn, never by ending it: run "
+            r"Once the subagents are started, run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
+            r"`RUNNING <selector> <id> <seconds>s` line\. ",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -1142,12 +1146,40 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         self.assertIn(
             f'Then run `wait-reviewers --runs "<run list>" --timeout {timeout}` with a command timeout of at least '
-            f"{command_minutes} minutes, again each time it prints `RUNNING`; never end the turn to wait for a "
-            "subagent.",
+            f"{command_minutes} minutes, again each time it prints `RUNNING`.",
             document,
         )
+        # The prohibition is stated once, for the whole run.
+        self.assertEqual(1, document.lower().count("never end the turn"))
+        self.assertIn("Never end the turn or schedule a wakeup while a prepared run is not finalized", document)
         for text in (body, document):
             self.assertNotIn("has returned", text)
+
+    def test_review_document_runs_unfinalized_only_after_finalize_and_report(self) -> None:
+        # finalize removes a recorded run's directory, so an unfinalized started while finalize still goes names a run
+        # about to be recorded as failed. Each is a line of one command, which runs them in order.
+        _, document = frontmatter_and_body(
+            (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
+        )
+        finalize, before_reporting = document.split("\n5. **Finalize**", 1)[1].split("\n6. **Before reporting**", 1)
+        fence = finalize.split("```bash\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(
+            ["finalize", "report"], re.findall(r'\.py" (\S+) --runs "<run list>"\n', fence), "one command, in order"
+        )
+        step = before_reporting.split("\n\n", 1)[0]
+        self.assertIn(
+            "run the pipeline's `unfinalized --runs \"<run list>\"`, as the last line of step 5's last command, the "
+            "one no `prepare` follows, or on its own when no step 5 command is left to run;",
+            step,
+        )
+        # Step 5 also stops preparing at a RUNS line that ends unwritten or unread, whose pending may be above 0.
+        self.assertNotIn("pending", step)
+        self.assertIn(
+            "a `FAILED <reason>` line, as after a `RUNS` line that ends `unread`, that every document without a "
+            "`RECORDED` line failed.",
+            step,
+        )
+        self.assertNotIn("parallel", step)
 
     def test_review_prs_runs_unfinalized_over_the_run_list_even_when_nothing_was_prepared(self) -> None:
         # unfinalized once needed a --run, so with no RUN line step 7 named a usage error, which the next sentence
@@ -1555,10 +1587,19 @@ class SkillAuditConditionTests(SuiteConditionFixture):
     def test_the_condition_closes_its_route_by_its_stated_line_when_nothing_it_measured_was_added(self) -> None:
         # Core refuses an exit 1 without the line CLOSED <reason> as a failed condition, so a close here is the
         # owner's stated one, and the route costs no reviewer.
+        # A file the skill does not read as text, which no measurement names.
+        clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
+        kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
+        ready = self.prepare_skill_change(files({"skills/demo/notes.txt": b"Notes.\n"}), kept=kept)
+        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+
+    def test_a_line_added_to_a_skill_s_markdown_alone_starts_the_skill_audit_reviewer(self) -> None:
+        # The reviewer judges added text from the text, so prose no measurement names still opens its route.
         clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
         kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
         ready = self.prepare_skill_change(files({"skills/demo/notes.md": b"Notes.\n"}), kept=kept)
-        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+        self.assertIn("skill-audit", [role["id"] for role in ready["roles"]])
+        self.assertEqual("SKILL skills/demo changed", self.given(ready)[0])
 
     def test_a_trigger_scenario_the_manifest_does_not_read_is_stated_unaudited_never_missing(self) -> None:
         kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}

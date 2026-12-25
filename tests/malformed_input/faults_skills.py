@@ -137,6 +137,7 @@ DEPENDENCY_GRAPH = "skills/dotnet-dependencies/scripts/dependency_graph.py"
 ASK_SDK = "skills/dotnet-dependencies/scripts/ask_sdk.py"
 CSHARP_LAYOUT = "skills/dotnet-format/scripts/csharp_layout.py"
 FORMAT_TARGETS = "skills/dotnet-format/scripts/dotnet_format_targets.py"
+MSBUILD_PACKAGES = "skills/dotnet-format/scripts/msbuild_packages.py"
 RUN_FORMAT = "skills/dotnet-format/scripts/run_dotnet_format.py"
 MEMORY_STORE = "{home}/.claude/projects/fixture-project/memory"
 INDEX = f"{MEMORY_STORE}/MEMORY.md"
@@ -277,7 +278,7 @@ def graph_output(fixture: Fixture) -> None:
 
 
 def empty_solution(fixture: Fixture) -> None:
-    """As `solution`, with a solution listing no project, so `config` evaluates none and starts no dotnet."""
+    """As `solution`, with a solution listing no project, so the package check evaluates none and starts no dotnet."""
     solution(fixture)
     (fixture.work / "App.sln").write_text(
         "Microsoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n", encoding="utf-8"
@@ -1217,20 +1218,29 @@ DRIVERS: list[Driver] = [
     Driver(
         CSHARP_LAYOUT,
         "config",
-        ("config", "--repo-root", "{work}", "--solution", "App.sln", "--file-list", FILE_LIST, "--apply"),
-        prepare=empty_solution,
+        ("config", "--repo-root", "{work}", "--file-list", FILE_LIST, "--apply"),
+        prepare=solution,
         inputs=(FILE_LIST,),
         not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         CSHARP_LAYOUT,
         "config",
-        ("config", "--repo-root", "{work}", "--solution", "App.sln", "--file-list", FILE_LIST, "--apply"),
-        prepare=empty_solution,
-        inputs=(SOLUTION, EDITORCONFIG),
+        ("config", "--repo-root", "{work}", "--file-list", FILE_LIST, "--apply"),
+        prepare=solution,
+        inputs=(EDITORCONFIG,),
         not_run={MISSING: "with no .editorconfig, --apply adds one at the repository root, as the docstring says"},
         changes=(EDITORCONFIG,),
         refused_alone=(READ_ONLY,),
+    ),
+    # The solution lists no project, so the package check evaluates none and starts no dotnet.
+    Driver(
+        MSBUILD_PACKAGES,
+        "package",
+        ("package", "--repo-root", "{work}", "--solution", "App.sln", "--file-list", FILE_LIST),
+        prepare=empty_solution,
+        inputs=(FILE_LIST, SOLUTION),
+        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         FORMAT_TARGETS,

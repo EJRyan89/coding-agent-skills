@@ -114,6 +114,7 @@ from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
 from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
+from remote_url import redacted
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
@@ -373,8 +374,10 @@ def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
     values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
     urls = [] if values is None else values.removesuffix("\0").split("\0")
     if len(urls) > 1:
+        # Each URL is redacted, then flattened, since the line reaches the agent's transcript.
+        named = " and ".join(flat_text(redacted(url)) for url in urls)
         raise PullRequestError(
-            f"{base.remote} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository "
+            f"{base.remote} has more than one URL, {named}, so which repository "
             f"it names cannot be told; keep one with git remote set-url {base.remote} <url>"
         )
     fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))
