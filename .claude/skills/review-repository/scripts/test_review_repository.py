@@ -248,6 +248,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/process_identity.py",
     f"{SKILL_CORE}/python_reader.py",
     f"{SKILL_CORE}/refusing_rename.py",
+    f"{SKILL_CORE}/remote_url.py",
     f"{SKILL_CORE}/search_boundary.py",
     f"{SKILL_CORE}/test_search_boundary.py",
     f"{SKILL_CORE}/skill_menu.py",

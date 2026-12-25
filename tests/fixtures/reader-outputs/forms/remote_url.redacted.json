@@ -1,0 +1,3 @@
+{
+  "#4545 a second origin URL holding a user and a token": "https://user:token@github.com/owner/repo"
+}

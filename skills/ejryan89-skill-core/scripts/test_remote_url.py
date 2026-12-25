@@ -1,0 +1,105 @@
+"""Regression tests for the one redaction of a git remote's URL for a message that prints it."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from flat_text import flat_text
+from remote_url import redacted
+
+PLANTED = "SECRETTOK"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # userinfo in every scheme git reaches a remote by, whatever it holds.
+        ("https://user:SECRETTOK@github.com/o/r", "https://<credentials>@github.com/o/r"),
+        ("http://user:SECRETTOK@host/o/r.git", "http://<credentials>@host/o/r.git"),
+        ("https://SECRETTOK@github.com/o/r", "https://<credentials>@github.com/o/r"),
+        ("https://user@github.com/o/r", "https://<credentials>@github.com/o/r"),
+        ("https://x-access-token:SECRETTOK@github.com/o/r.git", "https://<credentials>@github.com/o/r.git"),
+        ("ssh://git:SECRETTOK@host:22/o/r", "ssh://<credentials>@host:22/o/r"),
+        ("git+ssh://user:SECRETTOK@host/o/r", "git+ssh://<credentials>@host/o/r"),
+        ("ssh+git://user:SECRETTOK@host/o/r", "ssh+git://<credentials>@host/o/r"),
+        ("ftps://user:SECRETTOK@host/o/r", "ftps://<credentials>@host/o/r"),
+        ("HTTPS://user:SECRETTOK@GitHub.com/o/r", "HTTPS://<credentials>@GitHub.com/o/r"),
+        ("file://user:SECRETTOK@host/srv/r", "file://<credentials>@host/srv/r"),
+        # A remote helper's <transport>:: before the address.
+        ("persistent-https::https://user:SECRETTOK@host/x", "persistent-https::https://<credentials>@host/x"),
+        # No path after the host.
+        ("https://user:SECRETTOK@host", "https://<credentials>@host"),
+        # A password holding a raw character that ends an authority, or a second @: the last @ ends the userinfo.
+        ("https://user:SEC@RETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        ("https://user:SEC/RETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        ("https://user:SEC?RETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        ("https://user:SEC#RETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        # A line break or a control character inside the userinfo is gone with it, before any flattening.
+        ("https://user:SEC\nRETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        ("https://user:SEC\x1b[2JRETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        # A query and a fragment, in the URL form.
+        ("https://host/o/r.git?access_token=SECRETTOK", "https://host/o/r.git?<redacted>"),
+        ("https://host/o/r#SECRETTOK", "https://host/o/r#<redacted>"),
+        ("https://host/o/r?a=SECRETTOK#SECRETTOK", "https://host/o/r?<redacted>#<redacted>"),
+        ("https://host/o/r#frag?SECRETTOK", "https://host/o/r#<redacted>"),
+        ("https://u:SECRETTOK@host/o/r?t=SECRETTOK", "https://<credentials>@host/o/r?<redacted>"),
+        # The scp-like form, whose user may itself be a token, and whose ? is its path's own.
+        ("git@github.com:o/r.git", "<credentials>@github.com:o/r.git"),
+        ("SECRETTOK@host:o/r", "<credentials>@host:o/r"),
+        ("user:SECRETTOK@host:o/r", "<credentials>@host:o/r"),
+        ("git@host:o/r?SECRETTOK", "<credentials>@host:o/r?SECRETTOK"),
+        # Leading whitespace keeps the URL form.
+        ("  https://user:SECRETTOK@host/o/r", "  https://<credentials>@host/o/r"),
+    ],
+)
+def test_each_form_s_credentials_are_redacted(url: str, expected: str) -> None:
+    assert redacted(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/owner/repo",
+        "https://github.com/owner/repo.git",
+        "ssh://host:22/o/r",
+        "github.com:o/r",
+        "/srv/repo.git",
+        "/srv/a@b/repo",
+        "/srv/repo?x#y",
+        "file:///srv/repo",
+        "file:///srv/a@b/repo",
+        "../repo",
+        "",
+    ],
+)
+def test_a_url_or_path_with_nothing_to_redact_is_printed_as_it_is(url: str) -> None:
+    assert redacted(url) == url
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # Text before an @ that is no userinfo is lost, never a secret kept.
+        ("https://host/o/r@v", "https://<credentials>@v"),
+        ("C:\\a@b\\repo", "<credentials>@b\\repo"),
+        ("./a@b/repo", "<credentials>@b/repo"),
+        ("https://host?x@y/r", "https://<credentials>@y/r"),
+        # A raw ? in a URL's path starts what is printed as its query.
+        ("https://host/o/what?/r", "https://host/o/what?<redacted>"),
+    ],
+)
+def test_the_redaction_only_ever_removes_too_much(url: str, expected: str) -> None:
+    assert redacted(url) == expected
+
+
+def test_a_redacted_url_flattened_after_holds_no_part_of_a_secret_split_by_a_line_break() -> None:
+    url = "https://user:SEC\nRETTOK@host/o/r"
+    assert flat_text(redacted(url)) == "https://<credentials>@host/o/r"
+    assert "RETTOK" not in flat_text(redacted(url))
+    # Flattened first, the userinfo would be judged after its line break became a space; redacting first is the order.
+    assert PLANTED not in redacted(url)
