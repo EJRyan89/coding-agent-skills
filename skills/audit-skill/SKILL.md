@@ -71,12 +71,7 @@ Judge its lines by `judgment.md`'s Model, tools & listing section.
 
 `REPORT <path>` names the file to `Write` the report to, in a folder made for this run. In Claude Code, writing it is the one approval the run asks the user for: the skill grants no `Write`, since a grant would let any write go unasked in a skill that reads text it does not control. Say so before you write it.
 
-Group all findings into four buckets. Within each bucket, subdivide into MUST FIX and SUGGESTIONS; omit empty subsections. A bucket with zero findings renders as `No issues found. ✓` (omit the sub-headings). No `SHOULD FIX` tier — promote to MUST FIX.
-
-1. **Token footprint** — Step 4
-2. **Tool-call efficiency** — Step 5, including deterministic steps left to prose and status lines
-3. **Agent delegation cost** — Step 6
-4. **Model, tools & listing** — Step 7
+Group all findings into the four buckets of the template below; omit empty subsections. A bucket with zero findings renders as `No issues found. ✓` (omit the sub-headings). No `SHOULD FIX` tier — promote to MUST FIX.
 
 Write each finding as one bullet line, `- [<file>:<line>] <description> — <recommendation>`, where `<file>` is relative to `<SKILL_DIR>` in forward slashes and `<line>` the line the finding is about, or, for a finding about the skill as a whole, the line its fix would change, such as the frontmatter line it names. The description and the recommendation each read as a sentence a reviewer would leave on that line.
 
