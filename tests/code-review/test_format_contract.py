@@ -657,6 +657,7 @@ def record_fixtures() -> list[ReviewRecord]:
             ],
             patches={"src/file.cs": {"sha256": "c" * 64, "lines": 12}},
             dispatch="inline",
+            runtime="claude-code",
             snapshot={
                 "source": "checkout",
                 "files": 120,
@@ -720,6 +721,7 @@ def record_fixtures() -> list[ReviewRecord]:
             "lines_total": 40,
         },
         dispatch="copilot-host",
+        runtime="copilot-cli",
         ci=CI_UNREAD,
         snapshot={
             "source": "tarball",

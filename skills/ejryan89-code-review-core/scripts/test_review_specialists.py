@@ -173,6 +173,21 @@ class ManifestTests(unittest.TestCase):
                 f"Specialist profile db.md has frontmatter that cannot be read: {message}", str(raised.exception)
             )
 
+    def test_a_profile_whose_frontmatter_line_a_lone_cr_ends_is_refused_as_it_is_written(self) -> None:
+        # The profile is read as written: universal newlines would make the lone CR a line feed and read the model
+        # from a frontmatter Codex finds none in.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary, "Reviewer Root")
+            root.mkdir()
+            (root / "db.md").write_bytes(b"---\nmodel: opus\r---\nReview.\n")
+            with self.assertRaises(RuntimeContractError) as raised:
+                rs.specialist_model({"id": "db", "profile": "db.md"}, root)
+        self.assertEqual(
+            "Specialist profile db.md has frontmatter that cannot be read: frontmatter line 2 ends with a carriage "
+            "return alone, which Codex does not read as a line break; end the line with LF or CRLF",
+            str(raised.exception),
+        )
+
     def test_uncovered_is_optional_and_stays_absent_unless_given(self) -> None:
         self.assertNotIn("uncovered", validate_adapter_manifest(manifest()))
         for value in ("review", "ignore"):

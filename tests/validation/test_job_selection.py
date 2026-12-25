@@ -63,6 +63,7 @@ from job_selection import (
     suites_naming,
 )
 from suite_discovery import regression_suites
+from suite_names import is_suite_name
 from validation_support import REPOSITORY_ROOT, relative, repository_files
 
 from deployer import platform_support
@@ -1053,6 +1054,22 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
 
+    def test_every_validation_program_the_cross_skill_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's own globs, tests/*.py and tests/validation/*.py, from which its walk of what
+        # Validation runs, for a model it must never start, takes every module but the suites.
+        modules = [
+            relative(path)
+            for path in [
+                *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+                *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
+            ]
+            if not is_suite_name(path.name)
+        ]
+        self.assertIn("tests/known_failure_issues.py", modules)
+        for module in [*modules, "tests/new_program.py"]:
+            with self.subTest(module=module):
+                self.assertIn(CROSS_SKILL_SUITE, reached_suite_patterns([module]))
+
     def test_a_change_to_audit_skill_s_scripts_selects_the_cross_skill_suite_that_runs_its_review_input(self) -> None:
         # The cross-skill suite runs audit-skill's review_input.py, and through it skill_inventory.py, as core's suite
         # condition, a process it imports nothing of, so it reaches them by naming each, narrow and wide runs alike.
@@ -1078,6 +1095,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/scripts/new_reader.py",
             ".claude/skills/implement-change/scripts/new_reader.py",
             "tests/validation/new_policy.py",
+            "tests/new_program.py",
         ):
             with self.subTest(path=path):
                 self.assertLessEqual(scans, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
@@ -1278,20 +1296,24 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/scripts/new_mod.py",
             ".claude/skills/implement-change/scripts/new_mod.py",
             "tests/validation/new_policy.py",
+            "tests/new_program.py",
         ):
             with self.subTest(path=path):
                 self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(suite, {relative(found) for found in direct})
                 self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
-        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md", "tests/tools/new_helper.py"):
+        # A helper below tests/ reaches it too, since a pattern whose * crosses folders cannot tell a program directly
+        # under tests/ from one below it.
+        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md"):
             with self.subTest(path=path):
                 self.assertNotIn(suite, reached_suite_patterns([path]))
         # The gate's whole suite, which its row does not add, is left to what imports or names a change.
         self.assertNotIn("tests/tools/test_mutation_gate.py", reached_suite_patterns(["skills/a/scripts/new_mod.py"]))
 
     def test_every_module_the_sanction_table_suite_reads_reaches_it(self) -> None:
-        # The row is held to the suite's own walk of its four folders, and the policies' folder, read here as they are.
+        # The row is held to the suite's own walk of its folders, the programs' and the policies' among them, read here
+        # as they are.
         suite = "tests/tools/test_mutation_gate_sanctions.py"
         modules = [
             *(
@@ -1299,6 +1321,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 for folder in ("deployer", "tools", "skills", ".claude/skills")
                 for path in file_presence.matching(REPOSITORY_ROOT / folder, "**/*.py")
             ),
+            *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
             *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
         ]
         self.assertTrue(modules)

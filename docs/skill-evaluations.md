@@ -131,7 +131,7 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
 - **A defect with several fair anchors:** a `finding` may give `at`, two places or more on distinct paths, in place
   of `path` and `lines`, when a defect passes through several files and a reviewer may fairly anchor it at any of
   them, such as the statement that writes a new value and each reader that cannot read it. One finding at any place
-  meets it, held to the same severity, category, source, and cited code, and each place is held on its own to the
+  meets it, held to the same severity, category, source, cited code, and analyzer coverage, and each place is held on its own to the
   load's checks on scoped and added lines below.
 - **A reviewer that must not run:** a `not_run` expectation names a reviewer the review must not name among the
   reviewers that ran, for a scenario whose point is that a route gated by a `when` condition stayed closed. A
@@ -163,6 +163,12 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   whose manifest entry does not set `cites`, or, with no `source`, when no reviewer of the scenario sets it, and when
   its path is agent configuration the snapshot leaves out, a document held as extracted text, or no file of the
   fixture's head, or a line is past that file's end as the core's `cited_lines` counts it: no run could meet it.
+- **An expectation on analyzer coverage:** a `finding` that gives `analyzer`, one of the core's coverages
+  (`available`, `known`, or `custom-candidate`), holds only when the finding it matches by anchor, severity, category,
+  and source gives that coverage in its record's `analyzer`, so whether a reviewer saw that a diagnostic analyzer
+  could catch the defect, and whether the repository already has that analyzer, is judged by script. The tool and
+  rule are not judged: a model may name a sibling rule correctly, and the pipeline refuses an `available` tool the
+  repository's analyzer inventory does not list before the record is written.
 - **A `repeats` expectation** names a ledger entry and the lines it was raised on, and holds when every finding the
   re-review raises there is linked to that entry, so a still-present problem counts once. It considers only findings
   at the entry's severity: restating the entry at that severity without the link fails, since that is the double
@@ -278,9 +284,9 @@ session model and the judged one. A skill with no row has not been run since its
 | audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-22 |
 | audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-22 |
 | audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
-| audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-18 |
-| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-18 |
-| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-18 |
+| audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-23 |
+| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
+| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
@@ -290,6 +296,9 @@ session model and the judged one. A skill with no row has not been run since its
 | dotnet-format | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-23 |
 | dotnet-format | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
 | dotnet-format | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
+| flag-review-finding | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-22 |
+| flag-review-finding | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-22 |
+| flag-review-finding | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
 | github-activity-report | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.302 | 2026-10-22 |
@@ -304,7 +313,7 @@ session model and the judged one. A skill with no row has not been run since its
 | review-prs | opus | claude-opus-5-5 | high | none | 78/78 | 1 | base-guideline-rule 2/2, binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 5/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, upgrade-window-closed 4/4, upgrade-window-rename 2/2, walk-planted-defects 5/5 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 | review-repository | haiku | claude-haiku-5-5 | high | none | 21/22 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 0/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 | review-repository | sonnet | claude-sonnet-5-5 | high | none | 22/22 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
-| review-repository | opus | claude-opus-5-5 | high | none | 22/22 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
+| review-repository | opus | claude-opus-5-5 | high | none | 21/22 | 1 | branch-name-command 0/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 | update-pr-dashboard | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-23 |
 | update-pr-dashboard | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
 | update-pr-dashboard | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
@@ -348,10 +357,11 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
 | audit-ai-config | description | sonnet | 1 | 2026-12-22 | agrees |
-| audit-skill | description | sonnet | 1 | 2026-12-18 | agrees |
+| audit-skill | description | opus | 1 | 2026-12-23 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |
 | dotnet-format | description | sonnet | 1 | 2026-12-23 | agrees |
+| flag-review-finding | description | haiku | 1 | 2026-12-22 | agrees |
 | review-document | word-gaps | haiku | 1 | 2026-12-23 | agrees |
 | review-insights | description | sonnet | 1 | 2026-12-22 | agrees |
 | review-prs | design-clean | opus | 1 | 2026-12-23 | agrees |

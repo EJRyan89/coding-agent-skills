@@ -1183,3 +1183,75 @@ class FindingPhaseTests(unittest.TestCase):
         )
         phase = schema["properties"]["findings"]["items"]["properties"]["phase"]
         self.assertEqual(["spec", "walk", "trace", "tests"], phase["enum"])
+
+
+class DispatchAttestationTests(unittest.TestCase):
+    """What a record and its report say of who wrote each reviewer's result: the runtime that started the reviewers,
+    and, where no reviewer guard ran, that nothing in the run shows a reviewer rather than the orchestrating session
+    wrote it."""
+
+    @staticmethod
+    def record(**review: str) -> Any:
+        # A record to change by hand: the fields set here are read back through validate_record.
+        record: Any = build_record(
+            valid_request(),
+            validate_adapter_result(
+                valid_adapter_result(),
+                expected_repository="example/one",
+                expected_number=12,
+                expected_head_sha="b" * 40,
+            ),
+            version=1,
+            policy={},
+        )
+        record["review"].update(review)
+        return validate_record(record)
+
+    @staticmethod
+    def details(record: Any) -> list[str]:
+        """The report's Dispatch and Runtime rows, and its note on the dispatch, in their order."""
+        markdown = render_markdown(record, record_payload_hash="0" * 64)
+        return [
+            line
+            for line in markdown.splitlines()
+            if line.startswith(("| **Dispatch** |", "| **Runtime** |", "> **Dispatch not attested:**"))
+        ]
+
+    def test_the_record_copies_the_runtime_that_started_its_reviewers(self) -> None:
+        request = {**valid_request(), "dispatch": "subagents", "runtime": "codex"}
+        result = validate_adapter_result(
+            valid_adapter_result(), expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+        )
+        review = validate_record(build_record(request, result, version=1, policy={}))["review"]
+        self.assertEqual(("subagents", "codex"), (review["dispatch"], review.get("runtime")))
+
+    def test_a_dispatch_no_reviewer_guard_ran_on_is_reported_not_attested(self) -> None:
+        # Read from a record that holds the field, apart from the writer, so a revert of the writer leaves it passing.
+        # The note stands with the report's other notes, above the Review Details that hold the two rows.
+        for runtime, dispatch in (
+            ("codex", "subagents"),
+            ("copilot-cli", "copilot-host"),
+            ("copilot-cli", "subagents"),
+        ):
+            with self.subTest(runtime=runtime, dispatch=dispatch):
+                self.assertEqual(
+                    [
+                        f"> **Dispatch not attested:** no reviewer guard ran on {runtime}, so nothing in the run shows "
+                        "that a reviewer, rather than the orchestrating session, wrote each result.",
+                        f"| **Dispatch** | {dispatch}, not attested |",
+                        f"| **Runtime** | {runtime} |",
+                    ],
+                    self.details(self.record(dispatch=dispatch, runtime=runtime)),
+                )
+
+    def test_a_guarded_or_inline_dispatch_is_reported_as_recorded(self) -> None:
+        # A guard held each Claude Code subagent, and an inline record says the orchestrating session wrote each result.
+        for runtime, dispatch in (("claude-code", "subagents"), ("claude-code", "inline"), ("codex", "inline")):
+            with self.subTest(runtime=runtime, dispatch=dispatch):
+                self.assertEqual(
+                    [f"| **Dispatch** | {dispatch} |", f"| **Runtime** | {runtime} |"],
+                    self.details(self.record(dispatch=dispatch, runtime=runtime)),
+                )
+
+    def test_a_record_written_before_its_runtime_was_recorded_claims_nothing_of_its_dispatch(self) -> None:
+        self.assertEqual(["| **Dispatch** | subagents |"], self.details(self.record(dispatch="subagents")))

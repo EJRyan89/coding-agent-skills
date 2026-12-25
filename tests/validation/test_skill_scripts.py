@@ -3468,6 +3468,13 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "import subprocess\n\ndef run(lint, p):\n    subprocess.run([lint.binary, p])\n",
         UNREAD,
     ),
+    # The known-failure job's program, and any other program directly under tests/, runs in Validation as the runner
+    # does, so a checker it starts, or a program it names in a form the reader cannot read, is refused the same way.
+    "tests/known_failure_issues.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n",
+        f"starts ruff {STARTS_OUTSIDE}",
+    ),
+    "tests/new_program.py": ("import subprocess\n\ndef run(program):\n    subprocess.run([program])\n", UNREAD),
     "tools/environment_unpassed.py": (
         "from deployer import platform_support, render\n\n"
         "def run(p):\n    environment = render.SHELLCHECK_ENVIRONMENT\n    platform_support.run_tool(['git', p])\n",
@@ -3592,6 +3599,22 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
     ),
     "tests/validation/test_expected.py": (
         "import subprocess\n\ndef test_it():\n    subprocess.run(['shellcheck', 'x.sh'])\n",
+        None,
+    ),
+    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs.
+    "tests/test_program.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
+    "tests/support/helper.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
+    "tests/fixtures/sample/program.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
         None,
     ),
 }
