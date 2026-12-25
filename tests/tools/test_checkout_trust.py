@@ -157,10 +157,73 @@ class CheckoutTests(unittest.TestCase):
         _, _, step = (self.foreign() or "").partition("; keep one value: run ")
         command, _, _ = step.partition(", then set the one you mean")
         self.assertEqual("git config --unset-all branch.fix/a-b_c.1.remote", command)
-        # Run without the client, which refuses to change a setting that may name a transport's program.
-        program, *arguments = command.split()
-        self.assertEqual(0, subprocess_runner([program, "-C", str(self.root), *arguments], 60).returncode)
+        self.assertEqual(0, self.run_unguarded(*command.split()[1:]))
         self.assertIsNone(self.foreign())
+
+    def run_unguarded(self, *arguments: str) -> int:
+        """Run git without the client, which refuses to change a setting that may name a transport's program and to
+        start a rebase's commands, and return its exit code."""
+        return subprocess_runner(["git", "-C", str(self.root), *arguments], 60).returncode
+
+    def test_the_step_a_refused_upstream_names_clears_it_whichever_settings_the_branch_holds(self) -> None:
+        # git branch --unset-upstream exits 128 on a branch that holds one of the two settings alone, and crashes on an
+        # empty remote, so only a branch that holds a value for both is told to run it.
+        command = "run git branch --unset-upstream"
+        both = "remove branch.main.remote and branch.main.merge with git config --edit"
+        for remote, merge, step in (
+            ("someone", "refs/heads/topic", command),
+            ("origin", "refs/tags/v1", command),
+            ("someone", None, "remove branch.main.remote with git config --edit"),
+            (None, "refs/tags/v1", "remove branch.main.merge with git config --edit"),
+            ("", "refs/tags/v1", both),
+            ("someone", "", both),
+            ("origin", "", both),
+        ):
+            with self.subTest(remote=remote, merge=merge):
+                root = own_checkout(temporary_root(self), self.git)
+                self.root = root
+                for key, value in (("remote", remote), ("merge", merge)):
+                    if value is not None:
+                        self.git.output(["config", f"branch.main.{key}", value], directory=root)
+                _, _, printed = (self.foreign() or "").partition("; if the branch is your own, ")
+                printed = printed.removesuffix(", and push it to your fork without -u from then on")
+                if printed.startswith("run "):
+                    self.assertEqual(0, self.run_unguarded(*printed.split()[2:]), printed)
+                else:
+                    # The edit is made here as an editor would make it.
+                    for setting in printed.removeprefix("remove ").partition(" with ")[0].split(" and "):
+                        self.assertEqual(0, self.run_unguarded("config", "--unset-all", setting), printed)
+                self.assertIsNone(self.foreign())
+                self.assertEqual(step, printed)
+
+    def test_the_step_a_detached_head_names_works_in_a_rebase_once_it_is_finished(self) -> None:
+        # git refuses to switch branches while a rebase, which detaches HEAD, is under way.
+        self.assertNotEqual(0, self.run_unguarded(*AUTHOR, "rebase", "-q", "--exec", "exit 1", "HEAD~1"))
+        self.assertEqual(
+            "its HEAD is detached at a commit no branch of origin holds; if the commit is your own, finish what git has"
+            " under way there, such as a rebase, then run git switch -c <branch> to put it on a branch of your own, or"
+            " push it to a branch of origin",
+            self.foreign(),
+        )
+        self.assertEqual(128, self.run_unguarded("switch", "-q", "-c", "mine"))
+        self.assertEqual(0, self.run_unguarded("rebase", "--quit"))
+        self.assertEqual(0, self.run_unguarded("switch", "-q", "-c", "mine"))
+        self.assertIsNone(self.foreign())
+
+    def test_git_s_own_reason_is_printed_on_one_line(self) -> None:
+        # A timeout's reason holds the command git ran, and so the branch's name.
+        self.on_branch("a\u2028READY")
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            if "branch.a\u2028READY.remote" in command:
+                raise GitError(f"git {' '.join(command[-3:])} did not finish within 20 seconds", kind="timeout")
+            return subprocess_runner(command, timeout)
+
+        self.assertEqual(
+            "cannot read the checkout's branch: git -z --get-all branch.a READY.remote did not finish within 20"
+            f" seconds; {UNREADABLE_STEP}",
+            checkout_trust.refusal(functools.partial(checkout_trust.foreign_checkout, GitClient(run), self.root)),
+        )
 
     def test_a_branch_name_a_shell_may_read_otherwise_is_in_no_command_and_on_one_line(self) -> None:
         # A fork's author chooses the name gh pr checkout gives the branch. Bash runs what the first holds, and
@@ -401,12 +464,18 @@ class CheckoutTests(unittest.TestCase):
 
     def test_an_empty_or_valueless_merge_setting_is_refused_never_read_as_no_upstream(self) -> None:
         # git takes an empty merge value as an upstream named '', and refuses a valueless one; neither is unset.
+        reason = (
+            "its branch main follows an empty name, not a branch; if the branch is your own, remove branch.main.remote"
+            " and branch.main.merge with git config --edit"
+        )
         follow(self.root, self.git, "origin", "")
-        self.assertEqual(f"its branch main follows an empty name, not a branch; {UPSTREAM_STEP}", self.foreign())
+        self.assertEqual(reason, self.foreign())
         self.unset_upstream()
         with (self.root / ".git" / "config").open("a", encoding="utf-8") as config:
-            config.write('[branch "main"]\n\tmerge\n')
-        self.assertEqual(f"its branch main follows an empty name, not a branch; {UPSTREAM_STEP}", self.foreign())
+            config.write('[branch "main"]\n\tremote = origin\n\tmerge\n')
+        self.assertEqual(reason, self.foreign())
+        # The step names no git branch --unset-upstream, which git refuses beside a merge setting with no value.
+        self.assertEqual(128, self.run_unguarded("branch", "--unset-upstream"))
 
     def test_a_setting_holding_a_newline_is_read_as_the_one_value_git_reads(self) -> None:
         # One fetch refspec holding a newline is one refspec to git, which writes no ref from it, never two refspecs

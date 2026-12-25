@@ -91,7 +91,10 @@ def setting_step(setting: str, step: str) -> str:
     """The step a refusal gives for a setting that holds more than one value: `step`, whose command names `setting`,
     when Bash and PowerShell both read that name as it is written, or else the step to edit the setting by hand, on
     one line, in which no command names it. A name is never quoted into a command instead, since no one quoting serves
-    both: PowerShell ends a single-quoted string at a curly quote too, which git takes in a name."""
+    both: PowerShell ends a single-quoted string at a curly quote too, which git takes in a name.
+
+    Stated limit: a step changes the repository's shared configuration alone, so a value set in the global, the system,
+    or an included file, or in a worktree's `config.worktree`, stays, and the setting is refused again."""
     if PLAIN_SETTING.fullmatch(setting):
         return step
     return f"edit {flat_text(setting)} with git config --edit, keeping one value"
@@ -99,9 +102,8 @@ def setting_step(setting: str, step: str) -> str:
 
 def several_urls(remote: str, urls: Sequence[str]) -> str:
     """The reason a script gives for refusing `remote`, whose `urls` are more than one, on one line: each URL redacted,
-    and the step that keeps one, a command with `<url>` for the URL to keep where `setting_step` allows one. The step
-    changes the repository's shared configuration alone, so a URL set in the global, the system, or an included file,
-    or in a worktree's `config.worktree`, stays and the remote is refused again."""
+    and the step that keeps one, a command with `<url>` for the URL to keep where `setting_step` allows one, whose
+    limit it has."""
     named = " and ".join(flat_text(redacted(url)) for url in urls)
     setting = f"remote.{remote}.url"
     # `git remote set-url` exits 128 on a remote with more than one URL, and its `--delete` on one URL held twice.
