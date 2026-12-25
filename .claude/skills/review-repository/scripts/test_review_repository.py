@@ -80,9 +80,12 @@ EXAMINING_SCRIPTS = (
     "skills/dotnet-dependencies/scripts/test_sdk_why.py",
     "skills/dotnet-format/scripts/csharp_layout.py",
     "skills/dotnet-format/scripts/dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/dotnet_process.py",
+    "skills/dotnet-format/scripts/msbuild_packages.py",
     "skills/dotnet-format/scripts/run_dotnet_format.py",
     "skills/dotnet-format/scripts/test_csharp_layout.py",
     "skills/dotnet-format/scripts/test_dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/test_msbuild_packages.py",
     "skills/dotnet-format/scripts/test_run_dotnet_format.py",
 )
 # The scripts the trust-boundary route holds, written out here rather than read from the manifest or the brief,
