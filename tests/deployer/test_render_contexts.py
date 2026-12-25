@@ -358,7 +358,6 @@ class FenceTests(unittest.TestCase):
         for content, value, refusal in (
             (b"```bash\necho hi\r```\ncd '{{X}}'\n```\n", "/home/you/o'brien/repos", r"\(shell context\)"),
             (b"```powershell\nWrite-Output hi\r```\nWrite-Output '{{X}}'\n```\n", "a'b", r"\(powershell context\)"),
-            (b"---\nname: s\r---\rdescription: {{X}}\n---\nBody\n", "a #b", r"\(yaml context\)"),
             (b'```json\n{}\r```\n{"a": "{{X}}"}\n```\n', 'q"', "the two render it differently"),
         ):
             with self.subTest(content=content), self.assertRaisesRegex(DeployError, refusal):
@@ -381,14 +380,29 @@ class FenceTests(unittest.TestCase):
         self.assertEqual(["s/SKILL.md block 1", "s/SKILL.md block 2", "s/T.md block 1"], [u.origin for u in units])
         self.assertEqual(["echo hi\n", "echo hi\r```\necho done\n", "echo one\n"], bodies)
 
-    def test_frontmatter_closed_after_a_lone_cr_is_substituted_as_yaml(self) -> None:
-        with self.assertRaisesRegex(DeployError, r"\(yaml context\)"):
-            render.render_file("s/SKILL.md", b"---\rname: {{X}}\r---\rBody\r", {"X": "a#b"})
+    def test_frontmatter_a_lone_cr_breaks_is_refused_naming_its_line(self) -> None:
+        # YAML and Claude Code end a frontmatter line at a lone CR, but Codex reads no frontmatter there, so the file
+        # is refused whatever its values, rather than rendered as one runtime reads it.
+        for content, number in (
+            (b"---\rname: {{X}}\r---\rBody\r", 1),
+            (b"---\nname: s\r---\rdescription: {{X}}\n---\nBody\n", 2),
+            (b"---\nname: {{X}}\n---\rBody\n", 3),
+        ):
+            with self.subTest(content=content), self.assertRaises(DeployError) as refused:
+                render.render_file("s/SKILL.md", content, {"X": "plain"})
+            self.assertEqual(
+                (
+                    f"ERROR: s/SKILL.md cannot be read alike by every runtime: frontmatter line {number} ends with a "
+                    "carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF",
+                    "End each line of the source with LF or CRLF, not a lone CR, then retry.",
+                ),
+                tuple(refused.exception.lines),
+            )
 
     def test_each_rendered_line_keeps_the_break_it_was_written_with(self) -> None:
-        source = b"---\r\nname: s\r---\nA {{X}}\r\n```bash\recho {{X}}\n```\rlast {{X}}"
+        source = b"---\r\nname: s\n---\nA {{X}}\r\n```bash\recho {{X}}\n```\rlast {{X}}"
         rendered = render.render_file("s/SKILL.md", source, {"X": "plain"})
-        self.assertEqual(b"---\r\nname: s\r---\nA plain\r\n```bash\recho plain\n```\rlast plain", rendered)
+        self.assertEqual(b"---\r\nname: s\n---\nA plain\r\n```bash\recho plain\n```\rlast plain", rendered)
 
     def test_a_shell_fence_closed_only_after_a_lone_cr_is_refused_naming_the_lone_cr(self) -> None:
         # CommonMark closes the fence at the line after the lone CR; a reader ending lines at LF alone reads it open to

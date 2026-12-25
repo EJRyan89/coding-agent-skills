@@ -188,6 +188,10 @@ def _base_pull_request(path: Path) -> object:
     return pull_request_base.pull_request({"GITHUB_EVENT_PATH": str(path)})
 
 
+def _mutation_merge_train(path: Path) -> str:
+    return mutation_gate.merge_train({"GITHUB_EVENT_PATH": str(path)})
+
+
 def _mutation_selection(path: Path) -> None:
     path.with_name(mutation_gate.MUTANTS_FILE).write_text(json.dumps(MUTATION_SELECTION), encoding="utf-8")
 
@@ -768,6 +772,26 @@ READERS = [
         mutation_gate.read_selection,
         (mutation_gate.RecordError,),
         filename=mutation_gate.MUTANTS_FILE,
+    ),
+    Reader(
+        "tools.mutation_gate.merge_train",
+        "json",
+        json.dumps(
+            {
+                "action": "ready_for_review",
+                "pull_request": {
+                    "head": {"ref": "chore/merge-train-3", "repo": {"full_name": "example/project"}},
+                    "base": {"repo": {"full_name": "example/project"}},
+                },
+            }
+        ).encode(),
+        _mutation_merge_train,
+        (mutation_gate.RecordError,),
+        filename="event.json",
+        accepts={
+            "wrong_type:action": "the select step reads the head branch alone; the workflow's conditions read the "
+            "action, as GitHub names it"
+        },
     ),
     Reader(
         "tools.plugin_build.load_catalogue",

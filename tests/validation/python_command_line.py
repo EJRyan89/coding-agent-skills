@@ -1,8 +1,9 @@
 """Python's command line as its interpreter reads it, for the policies that read a command starting it.
 
 suite_discovery reads where a command that starts a repository script names the script past the interpreter's options,
-and skill_scripts reads the module a command starts with -m, so a checker started as `-mruff` or `-Im ruff` is held to
-its runner as `-m ruff` is.
+skill_scripts reads the module a command starts with -m, so a checker started as `-mruff` or `-Im ruff` is held to its
+runner as `-m ruff` is, and suite_discovery and toolchain read where pytest's and pip's operands start, so `-mpytest`
+and `-mpip` are read as `-m pytest` and `-m pip` are.
 """
 
 from __future__ import annotations
@@ -50,3 +51,16 @@ def started_packages(words: Sequence[str | None]) -> set[str]:
     """The top package of each module started_modules reads, the package Python imports first, so `-m pytest.__main__`
     starts pytest and `-m mypy.dmypy` mypy: the one reading by which a policy names what a -m starts."""
     return {module.split(".")[0] for module in started_modules(words)}
+
+
+def started_operands(words: Sequence[str | None], package: str) -> int | None:
+    """Where a command's words that start `package` through Python's -m, as started_packages reads -m, give it its
+    first operand: after the word -m is joined to the module in, as `-mpip` or `-Impip`, or after the module that
+    follows -m's word, as `-m pip` or `-m pip.__main__`; None when no word starts it."""
+    for index in range(len(words)):
+        if package in started_packages(words[index : index + 1]):
+            return index + 1
+        # The module a word's -m takes from the next word; one the next word starts by itself gives the same operand.
+        if package in started_packages(words[index : index + 2]):
+            return index + 2
+    return None
