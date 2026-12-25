@@ -133,6 +133,8 @@ from review_synthesis import FindingKey, Pair, review_key
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError
 
+# Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for the skill.
+WRITES_OUTSIDE_WORKSPACE = "each report, in the summary folder the code-review configuration names"
 # Version 2 adds each recommendation's decision_history and linked_flags. Version 3 links a flag only to the
 # finding in the review version it names; earlier reports linked it to whatever finding had its ID in the latest
 # review, so their links are dropped when read, and a decision on one resolves no flag until it is regenerated.

@@ -972,6 +972,15 @@ class SkillScriptsFixtures(unittest.TestCase):
                 encoding="utf-8",
             )
             (scripts / "test_tool.sh").write_text("exit 7\n", encoding="utf-8")
+            # Bash's own words decide what an exit is: a # inside a word opens no comment, a quoted or continued code is
+            # the code, and text an argument or a here-document holds runs nothing.
+            (scripts / "words.sh").write_text(
+                '[ "$#" -ge 2 ] || exit 64\necho "#"; exit 3\nexit "4"\ncommand exit 5\nexit \\\n  6\n'
+                'echo "would exit 7 now"\ncat <<\'TEXT\'\nthen exit 8 here\nTEXT\nexit "$CODE"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (scripts / "unread.sh").write_text("if then\n  exit 3\n", encoding="utf-8")
             doc = '"Script results" in docs/adding-a-skill.md'
             self.assertEqual(
                 [
@@ -986,7 +995,12 @@ class SkillScriptsFixtures(unittest.TestCase):
                         f"skills/alpha/scripts/tool.sh:{line} exits {code}; scripts exit only 0, 1, or 2; see {doc}"
                         for line, code in enumerate(unreadable, 4)
                     ),
+                    skill_scripts.refused_bash_problem("skills/alpha/scripts/unread.sh", "expected `fi`", doc),
                     "skills/alpha/scripts/vague.py: EXIT_CONTRACT_EXEMPT must be a non-empty string saying why",
+                    *(
+                        f"skills/alpha/scripts/words.sh:{line} exits {code}; scripts exit only 0, 1, or 2; see {doc}"
+                        for line, code in ((1, 64), (2, 3), (3, 4), (4, 5), (5, 6))
+                    ),
                 ],
                 script_contract_problems(mark_skills(root)),
             )

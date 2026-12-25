@@ -43,6 +43,7 @@ from bash_syntax import (
     parse,
     program_word,
     settled_text,
+    simple_commands,
     source_lines,
     unsettled_part,
     word_text,
@@ -137,9 +138,6 @@ from validation_support import (
 from deployer import platform_support, render
 
 LINE_SPLIT_ALLOWED = {
-    "script_contract_problems": (
-        "reads a Bash script, which Bash ends a line of at LF alone, reading a CR as part of it"
-    ),
     "_one_line_literal": (
         "reads a literal holding any character str.splitlines breaks at as more than one line, which is stricter "
         "than a terminal: such a string may break the line it prints on somewhere"
@@ -2041,7 +2039,8 @@ def _gh_filter_flags(tree: ast.Module) -> list[tuple[int, str]]:
 
 def _gh_shell_filter_flags(text: str, continuation: str) -> list[tuple[int, str]]:
     """The line and flag of each gh filter a shell script passes in a command that runs gh, read with the lines its
-    `continuation` mark continues it onto, by the command's first line."""
+    `continuation` mark continues it onto, by the command's first line. Stated limits, forms no script here writes: a
+    gh named by its path, as gh.exe, or in quotes, one in backquotes, and a quoted flag, as "--jq", are not read."""
     found: list[tuple[int, str]] = []
     for number, line in continued_lines(text, continuation):
         if GH_SHELL_CALL.search(line):
@@ -2517,7 +2516,6 @@ def console_setup_problems(root: Path) -> list[str]:
 RESULTS_DOC = '"Script results" in docs/adding-a-skill.md'
 CONTRACT_EXEMPTION = "EXIT_CONTRACT_EXEMPT"
 CONTRACT_EXIT_CODES = {0, 1, 2}
-SHELL_EXIT = re.compile(r"(?:^|[\s;&|(])exit\s+(\d+)\b")
 
 
 def _contract_exemption(tree: ast.Module) -> str | None:
@@ -4207,14 +4205,25 @@ def temporary_folder_problems(root: Path) -> list[str]:
     return problems
 
 
+def _shell_exits(script: str) -> Iterator[tuple[int, str]]:
+    """The line and digits of each exit a Bash script gives digits, as Bash reads its words, past a wrapper such as
+    `command`. Raises BashSyntaxError where the grammar refuses the script."""
+    for command in simple_commands(script):
+        words = reading_words(command)[0]
+        while words and words[0] != "exit":
+            words = unwrapped(words)
+        if words[1:] and words[1].isdecimal():
+            yield command.line, words[1]
+
+
 def script_contract_problems(root: Path) -> list[str]:
     """Report skill scripts that break "Script results": a failure through parser.error or on stderr, JSON output,
     or an exit code other than 0, 1, and 2, or 130 where an except clause that names KeyboardInterrupt gives it, a
     Python script's read as _ExitCodes reads it, with each module its imports name found as _ConstantsFinder finds
     it, and a Bash script's as the digits its exit is given. A module that must speak another protocol says why in
     EXIT_CONTRACT_EXEMPT. Stated limits, forms no repository code writes: a Bash script's exit given anything but
-    digits, as `exit "$CODE"`, and a PowerShell script's exit are not read, and neither are those _ExitCodes and
-    INTERRUPTED_EXIT_CODES state."""
+    digits, as `exit "$CODE"`, one in text eval, a trap, or a shell's -c runs, and a PowerShell script's exit are not
+    read, and neither are those _ExitCodes and INTERRUPTED_EXIT_CODES state."""
     problems: list[str] = []
     finder = _ConstantsFinder(root)
     for path in sorted(
@@ -4240,13 +4249,17 @@ def script_contract_problems(root: Path) -> list[str]:
                     f"{name}:{line} {breach}; see {RESULTS_DOC}" for line, breach in _contract_breaches(tree, locate)
                 ]
         elif path.suffix in {".sh", ".bash"}:
-            for number, line in enumerate(text.split("\n"), 1):
-                for code in SHELL_EXIT.findall(line.split("#", 1)[0]):
-                    # A code past the digit limit, or in digits other than ASCII, is outside the contract too.
-                    if whole_number.parse(code) not in CONTRACT_EXIT_CODES:
-                        problems.append(
-                            f"{name}:{number} exits {code}; scripts exit only 0, 1, or 2; see {RESULTS_DOC}"
-                        )
+            try:
+                exits = list(_shell_exits(text))
+            except BashSyntaxError as error:
+                problems.append(refused_bash_problem(name, str(error), RESULTS_DOC))
+                continue
+            # A code past the digit limit, or in digits other than ASCII, is outside the contract too.
+            problems += [
+                f"{name}:{line} exits {code}; scripts exit only 0, 1, or 2; see {RESULTS_DOC}"
+                for line, code in exits
+                if whole_number.parse(code) not in CONTRACT_EXIT_CODES
+            ]
     return problems
 
 

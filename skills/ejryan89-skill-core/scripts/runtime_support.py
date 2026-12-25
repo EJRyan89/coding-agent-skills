@@ -6,13 +6,14 @@ names the capabilities from CAPABILITIES the runtime lacks for it. Repository va
 from its frontmatter, with those of each skill it invokes, and holds the declaration to them;
 tools/skill_reference.py prints the matrix and tools/runtime_canary.py checks it against what each runtime ran. It
 lives in ejryan89-skill-core because audit-skill's script reads a declaration and derives the needs the same way,
-through frontmatter_needs, invoked_skills, and carried_needs, wherever the skill it audits comes from, and a skill's
-script imports nothing from the deployer.
+through frontmatter_needs, outside_writers, invoked_skills, and carried_needs, wherever the skill it audits comes
+from, and a skill's script imports nothing from the deployer.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
@@ -22,8 +23,9 @@ import python_reader
 from frontmatter import allowed_entries, entry_text
 from markdown_sections import prose_code_spans
 from memoized_walk import MemoizedWalk
+from module_assignments import stated_reason
 from powershell_commands import UNREAD_WORD
-from python_names import chosen_callables, chosen_callee
+from python_names import chosen_callables, chosen_callee, module_imports
 from text_lines import text_lines
 
 # The catalogue of runtimes: each one's id, and its title. audit-repository's script reads both from this file's source
@@ -45,6 +47,10 @@ CAPABILITIES = {
     "sandbox-network": (
         "network access for a skill's commands in the runtime's default sandbox, which gh and a git fetch need"
     ),
+    "write-outside-workspace": (
+        "a skill's command writing outside the working directory and the temporary folder, or in a repository's .git, "
+        "in the runtime's default sandbox"
+    ),
     "git-bash": (
         "running a command that starts bash by its bare name through Git Bash on Windows, as Claude Code's Bash tool "
         "does, where PowerShell may find WSL's bash or none"
@@ -64,11 +70,105 @@ BARE_BASH_GRANT = re.compile(r"(?:Bash|PowerShell)\(bash(?:\.exe)?(?:[\s:]|\))",
 NETWORK_TOOLS = frozenset({"gh", "copilot"})
 # The git subcommands that reach a remote. Every skill runs git, so git is never declared as a tool; a skill whose
 # script runs one of these, a Bash or PowerShell script by git_subcommands or a Python script by
-# python_git_subcommands, needs sandbox-network as a network tool's does.
-NETWORK_GIT_SUBCOMMANDS = frozenset({"clone", "fetch", "ls-remote", "pull", "push"})
+# python_git_subcommands, needs sandbox-network as a network tool's does. `remote` is left out: `git remote get-url` and
+# its like read the configuration alone, and a reader records the subcommand without the words after it.
+NETWORK_GIT_SUBCOMMANDS = frozenset(
+    {
+        "archive",
+        "backfill",
+        "clone",
+        "cvsimport",
+        "fetch",
+        "fetch-pack",
+        "http-fetch",
+        "http-push",
+        "imap-send",
+        "ls-remote",
+        "p4",
+        "pull",
+        "push",
+        "request-pull",
+        "send-email",
+        "send-pack",
+        "submodule",
+        "subtree",
+        "svn",
+    }
+)
+# The git subcommands that write the repository they run in, its refs, index, or objects, so a skill whose script runs
+# one needs write-outside-workspace. A subcommand that only reads in one form and writes in another, such as `branch`,
+# `config`, `notes`, `remote`, `stash`, `tag`, or `worktree`, is left out for the reason `remote` is above, and `clone`
+# and `init` make a new repository where the command names it, which a sandbox judges as it does any other folder.
+REPOSITORY_WRITE_SUBCOMMANDS = frozenset(
+    {
+        "add",
+        "am",
+        "archimport",
+        "backfill",
+        "checkout",
+        "cherry-pick",
+        "citool",
+        "commit",
+        "commit-tree",
+        "cvsimport",
+        "fast-import",
+        "fetch",
+        "fetch-pack",
+        "filter-branch",
+        "gc",
+        "history",
+        "http-fetch",
+        "index-pack",
+        "instaweb",
+        "merge",
+        "merge-octopus",
+        "merge-one-file",
+        "merge-recursive",
+        "merge-recursive-ours",
+        "merge-recursive-theirs",
+        "merge-resolve",
+        "merge-subtree",
+        "mergetool",
+        "mktag",
+        "mktree",
+        "mv",
+        "pack-refs",
+        "prune",
+        "prune-packed",
+        "pull",
+        "push",
+        "quiltimport",
+        "read-tree",
+        "rebase",
+        "receive-pack",
+        "repack",
+        "replay",
+        "reset",
+        "restore",
+        "revert",
+        "rm",
+        "stage",
+        "subtree",
+        "switch",
+        "unpack-objects",
+        "update-index",
+        "update-ref",
+        "update-server-info",
+        "write-tree",
+    }
+)
+# A shell grant whose command starts git, with the words after the program, which name the subcommand past git's own
+# options as a script's do. A legacy `:*` ends a word as a space does.
+GIT_GRANT = re.compile(r"(?:Bash|PowerShell)\(git(?:\.exe)?[\s:](.*)\)", re.IGNORECASE | re.DOTALL)
+# The module-level string by which a skill's module states what it writes outside the workspace, and where, so a skill
+# whose script runs with the module needs write-outside-workspace. The module that owns the store states it, and
+# repository validation holds each one that looks the home folder up to state it or to say why it only reads there.
+OUTSIDE_WRITE_DECLARATION = "WRITES_OUTSIDE_WORKSPACE"
+# A script of a sibling skill, as a grant names the command that runs it: the skill's name and the script's.
+SIBLING_SCRIPT_GRANT = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/\.\./([A-Za-z0-9._-]+)/scripts/([A-Za-z0-9._-]+)")
 # A git or gh subcommand as a literal names one, which audit-skill's grant reader reads too. A reader records a git
 # subcommand no literal names as the word that stands for it, such as Bash's `$sub` or PowerShell's UNREAD_WORD, which
-# may be any subcommand, one of NETWORK_GIT_SUBCOMMANDS included, so a script that runs one needs sandbox-network too.
+# may be any subcommand, so a script that runs one needs what each of the two lists above shows.
 SUBCOMMAND_NAME = re.compile(r"[a-z][a-z0-9-]*")
 # The GitClient methods that run git with the words their caller gives them, as their first argument, `arguments`. Its
 # other methods name their own subcommand, so a literal one is given, such as the ref in `commit_of("HEAD")`, is no
@@ -84,6 +184,10 @@ DEFAULT_REASONS = {
     ),
     "user-only-start": "A headless copilot -p session cannot start it; start it from an interactive session.",
     "sandbox-network": "Its network calls need network access, which this runtime's default sandbox turns off.",
+    "write-outside-workspace": (
+        "It writes outside the working directory and the temporary folder, or in a repository's .git, which this "
+        "runtime's default sandbox refuses."
+    ),
     "git-bash": (
         "On Windows this runtime runs its bash command in PowerShell, whose bash may be WSL's, which cannot run it, "
         "or none; run it from Git Bash there."
@@ -95,21 +199,38 @@ DEFAULT_REASONS = {
 # holds both the reasons and the heading.
 CAPABILITY_GUIDES = {
     ("codex", "sandbox-network"): ("docs/codex-support.md", "Network access", "the ways to open the network"),
+    ("codex", "write-outside-workspace"): (
+        "docs/codex-support.md",
+        "Writing outside the workspace",
+        "the ways to allow the write",
+    ),
 }
 # Copilot CLI starts subagents, but its `copilot -p` neither expands /<skill> for a user-only skill nor lets the model
 # start one (Copilot CLI 1.0.91; see docs/copilot-support.md). Workflow is Claude Code's alone. Codex and Copilot CLI
 # run hooks, but Codex lets a tool call through when a hook fails or times out, and Copilot CLI when one times out,
 # where Claude Code's agent definition blocks it, so a guard there holds only when it runs (the fail-closed decision in
 # docs/design.md). Codex's default
-# sandbox gives commands no network until a setting opens it ("Network access" in docs/codex-support.md). On Windows,
+# sandbox gives commands no network until a setting opens it ("Network access" in docs/codex-support.md), and lets them
+# write in the working directory and the temporary folder alone, its .git left out ("Writing outside the workspace"
+# there). Copilot CLI's local sandbox is off by default, so its commands write wherever the user can
+# (https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes,
+# "Local sandboxing"). On Windows,
 # Claude Code's Bash tool is Git Bash, while Codex runs every command through PowerShell ("PowerShell app execution
 # alias" in docs/codex-support.md) and Copilot CLI requires PowerShell there, and in PowerShell bash may be WSL's.
 RUNTIME_CAPABILITIES: RuntimeTable[frozenset[str]] = {
     "claude-code": frozenset(
-        {"agent-delegation", "workflow", "fail-closed-agent-hooks", "user-only-start", "sandbox-network", "git-bash"}
+        {
+            "agent-delegation",
+            "workflow",
+            "fail-closed-agent-hooks",
+            "user-only-start",
+            "sandbox-network",
+            "write-outside-workspace",
+            "git-bash",
+        }
     ),
     "codex": frozenset({"agent-delegation", "user-only-start"}),
-    "copilot-cli": frozenset({"agent-delegation", "sandbox-network"}),
+    "copilot-cli": frozenset({"agent-delegation", "sandbox-network", "write-outside-workspace"}),
 }
 FULL = "full"
 PARTIAL = "partial"
@@ -176,20 +297,28 @@ def frontmatter_needs(
     starts_hooked_agent: bool = False,
     tools: frozenset[str] = frozenset(),
     git_subcommands: frozenset[str] = frozenset(),
+    writes_outside: bool = False,
 ) -> set[str]:
     """The capabilities a skill's frontmatter, metadata, and scripts show it needs: its allowed-tools grants, a shell
     grant that starts bash by its bare name among them, user-only start, for a skill that grants Agent and starts an
-    agent whose definition declares hooks, those hooks, and, for a skill that declares a network tool among its
-    tools, required or optional, or whose scripts run a git subcommand that may reach a remote, as reaches_remote
-    reads it, network access."""
+    agent whose definition declares hooks, those hooks, for a skill that declares a network tool among its tools,
+    required or optional, or whose scripts or grants run a git subcommand that may reach a remote, as reaches_remote
+    reads it, network access, and, for a skill whose scripts or grants run one that may write the repository, as
+    writes_repository reads it, or a module outside_writers finds, as `writes_outside` says, a write outside the
+    workspace."""
     entries = allowed_entries(allowed_tools)
     needs = {CAPABILITY_GRANTS[name] for name, _ in entries if name in CAPABILITY_GRANTS}
     if any(BARE_BASH_GRANT.match(entry_text(name, pattern)) for name, pattern in entries):
         needs.add("git-bash")
     if starts_hooked_agent and "agent-delegation" in needs:
         needs.add("fail-closed-agent-hooks")
+    started = [GIT_GRANT.fullmatch(entry_text(name, pattern)) for name, pattern in entries]
+    granted = {git_client.subcommand(re.split(r"[\s:]+", grant[1].strip())) for grant in started if grant}
+    git_subcommands |= {subcommand for subcommand in granted if subcommand is not None}
     if tools & NETWORK_TOOLS or any(reaches_remote(subcommand) for subcommand in git_subcommands):
         needs.add("sandbox-network")
+    if writes_outside or any(writes_repository(subcommand) for subcommand in git_subcommands):
+        needs.add("write-outside-workspace")
     return needs | {"user-only-start"} if user_only else needs
 
 
@@ -197,6 +326,52 @@ def reaches_remote(subcommand: str) -> bool:
     """Whether a git subcommand a script runs may reach a remote: one of NETWORK_GIT_SUBCOMMANDS, or one no literal
     names, which may be any of them."""
     return subcommand in NETWORK_GIT_SUBCOMMANDS or not SUBCOMMAND_NAME.fullmatch(subcommand)
+
+
+def writes_repository(subcommand: str) -> bool:
+    """Whether a git subcommand a script runs may write the repository: one of REPOSITORY_WRITE_SUBCOMMANDS, or one no
+    literal names, which may be any of them."""
+    return subcommand in REPOSITORY_WRITE_SUBCOMMANDS or not SUBCOMMAND_NAME.fullmatch(subcommand)
+
+
+def granted_sibling_scripts(allowed_tools: list[str]) -> list[tuple[str, str]]:
+    """Each script of a sibling skill a skill's allowed-tools grants run, as the sibling's name and the script's, in
+    order: a skill that holds no script of its own, or drives its core's, runs these as it runs its own."""
+    return sorted({found for grant in allowed_tools for found in SIBLING_SCRIPT_GRANT.findall(grant)})
+
+
+@functools.cache
+def _outside_write_facts(source: str) -> tuple[bool, tuple[str, ...]]:
+    """Whether a module's source states OUTSIDE_WRITE_DECLARATION, and each module it imports, by its first name."""
+    tree = python_reader.parse(source)
+    imported = dict.fromkeys(found.module.partition(".")[0] for found in module_imports(tree))
+    return stated_reason(tree, OUTSIDE_WRITE_DECLARATION) is not None, tuple(imported)
+
+
+def outside_writers(source: str, name: str, module: Callable[[str], str | None]) -> list[str]:
+    """The modules a Python script runs with that state OUTSIDE_WRITE_DECLARATION, by name, in order: the script
+    itself, whose text is `source` and whose module name is `name`, and each module it imports, at any remove, whose
+    text `module` gives, or None for one no skill's folder holds, such as Python's own. A module that does not parse
+    raises python_reader's PythonRefused, its message naming the module's file."""
+    texts: dict[str, str | None] = {name: source}
+    pending = [name]
+    found: list[str] = []
+    while pending:
+        current = pending.pop()
+        text = texts[current]
+        if text is None:
+            continue
+        try:
+            states, imported = _outside_write_facts(text)
+        except python_reader.CONTENT_ERRORS as exc:
+            raise python_reader.PythonRefused(f"{current}.py: {exc}") from exc
+        if states:
+            found.append(current)
+        for other in imported:
+            if other not in texts:
+                texts[other] = module(other)
+                pending.append(other)
+    return sorted(found)
 
 
 def names_git(function: ast.expr) -> bool:

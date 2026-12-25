@@ -881,6 +881,10 @@ def read_configs(graph: Graph, project: Project) -> None:
             graph.refuse(error)
 
 
+# Why finding the home folder here is no write there.
+HOME_READS_ALLOWED = {"nuget_cache": "reads the package folders NuGet filled, and changes nothing in them"}
+
+
 def nuget_cache() -> list[Path]:
     """The folders the NuGet cache may be in: NUGET_PACKAGES where it names an absolute path, and ~/.nuget/packages,
     each that is a folder resolved with its links followed, so a cache named through a link is read where it lies and
