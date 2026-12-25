@@ -10564,6 +10564,11 @@ RESTRICTING_POLICIES = [
     pytest.param(python_checks.owner_only_problems, id="rule 2"),
     pytest.param(python_checks.policed_call_problems, id="rule 3"),
 ]
+RESTRICTING_POLICY_NAMES: dict[Callable[[Path, list[Path]], list[str]], str] = {
+    python_checks.indirection_problems: "indirection",
+    python_checks.owner_only_problems: "owner-only",
+    python_checks.policed_call_problems: "policed-call",
+}
 
 
 @pytest.mark.parametrize("policy", RESTRICTING_POLICIES)
@@ -10591,7 +10596,8 @@ def test_each_restricting_policy_refuses_a_listing_with_no_module_to_read(
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         assert policy(root, []) == [
-            f"{root.as_posix()}: the listing holds no module the claim policies read, so none was checked"
+            f"no non-test Python module under the claim roots was read, so the {RESTRICTING_POLICY_NAMES[policy]} "
+            "policy could not judge anything"
         ]
 
 
@@ -11413,7 +11419,7 @@ def test_walk_policy_passes_the_same_walk_with_a_memo_or_a_walk_allowed_entry() 
 def test_walk_policy_reports_a_listing_with_no_module_to_read() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         assert python_checks.walk_problems(Path(temporary), []) == [
-            f"{Path(temporary).as_posix()}: the listing holds no module the claim policies read, so none was checked"
+            "no non-test Python module under the claim roots was read, so the walk policy could not judge anything"
         ]
 
 
@@ -11708,6 +11714,33 @@ def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_t
             "no Python file under the format roots was read, so "
             "the issue-number comment policy could not judge anything",
             id="issue numbers in comments",
+        ),
+        pytest.param(
+            python_checks.indirection_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "indirection policy could not judge anything",
+            id="indirection through _policy_trees",
+        ),
+        pytest.param(
+            python_checks.owner_only_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "owner-only policy could not judge anything",
+            id="owner-only through _policy_trees",
+        ),
+        pytest.param(
+            python_checks.policed_call_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "policed-call policy could not judge anything",
+            id="policed-call through _policy_trees",
+        ),
+        pytest.param(
+            python_checks.walk_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the walk policy could not judge anything",
+            id="walk through _policy_trees",
         ),
     ],
 )

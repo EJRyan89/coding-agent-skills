@@ -7860,13 +7860,13 @@ def _reads_by_pattern(
     return reads
 
 
-def _policy_trees(root: Path, files: list[Path], problems: list[str]) -> Iterator[tuple[str, ast.Module]]:
+def _policy_trees(root: Path, files: list[Path], problems: list[str], policy: str) -> Iterator[tuple[str, ast.Module]]:
     """Each module the claim policies read, as its repository path and its tree. A module that is not valid Python or
-    not UTF-8 is reported by its name, and a listing that holds no module to read is reported too, since a policy
-    that read nothing has checked nothing."""
+    not UTF-8 is reported by its name, and a listing that holds no module to read is reported too, by the policy's
+    name, since a policy that read nothing has checked nothing."""
     claimed = claim_files(root, files)
     if not claimed:
-        problems.append(f"{root.as_posix()}: the listing holds no module the claim policies read, so none was checked")
+        problems.append(nothing_read("non-test Python module under the claim roots", policy))
     for _, name, tree in python_trees(claimed, root, problems):
         yield name, tree
 
@@ -7874,7 +7874,7 @@ def _policy_trees(root: Path, files: list[Path], problems: list[str]) -> Iterato
 def indirection_problems(root: Path, files: list[Path]) -> list[str]:
     """Each dynamic name lookup in a module the claim policies read that no INDIRECTION_ALLOWED entry sanctions."""
     problems: list[str] = []
-    for name, tree in _policy_trees(root, files, problems):
+    for name, tree in _policy_trees(root, files, problems, "indirection"):
         resolver = CallableResolver(tree)
         parents = _parents(tree)
         modules = _imported_modules(tree)
@@ -8146,7 +8146,7 @@ def owner_only_problems(root: Path, files: list[Path]) -> list[str]:
     """Each reference to an OWNER_ONLY_NAMES callable outside its owners, and each form only a ctypes owner may hold
     outside them, that no OWNER_ONLY_ALLOWED entry sanctions."""
     problems: list[str] = []
-    for name, tree in _policy_trees(root, files, problems):
+    for name, tree in _policy_trees(root, files, problems, "owner-only"):
         resolver = CallableResolver(tree)
         annotations = _annotation_ids(tree)
         aliases = import_aliases(tree)
@@ -8362,7 +8362,7 @@ def policed_call_problems(root: Path, files: list[Path]) -> list[str]:
     gives a policed argument anything but a literal or a module-bound name, and each add_argument read other than as
     the function of a call, that no POLICED_CALL_ALLOWED entry sanctions."""
     problems: list[str] = []
-    for name, tree in _policy_trees(root, files, problems):
+    for name, tree in _policy_trees(root, files, problems, "policed-call"):
         resolver = CallableResolver(tree)
         parents = _parents(tree)
         aliases = import_aliases(tree)
@@ -8634,7 +8634,7 @@ def walk_problems(root: Path, files: list[Path]) -> list[str]:
     """Each recursion in a module the claim policies read that carries its visited set per path, that no WALK_ALLOWED
     entry sanctions."""
     problems: list[str] = []
-    for name, tree in _policy_trees(root, files, problems):
+    for name, tree in _policy_trees(root, files, problems, "walk"):
         problems += sanctioned_problems(name, tree, WALK_ALLOWANCE, sorted(set(_walk_findings(tree))))
     return problems
 

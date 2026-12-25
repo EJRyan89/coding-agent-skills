@@ -1106,6 +1106,9 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
 # {function: (path, ...)}, which the probe copies from the checkout into the throwaway root. A table that is not a
 # dictionary, a reason that is not text, and a seed that is not a path or a tuple of paths are refused, never read as
 # empty.
+# Stated limit: the probe gives each policy the empty listing only, so a policy that refuses an empty listing before
+# its filter and passes one its filter empties is not seen here; that case is held by each policy's own filter row,
+# a row in its suite listing a file its filter leaves out, and a new policy over a listing adds one.
 # Stated limit: a policy that raises on the empty listing leaves this with a note naming it rather than giving a
 # line of its own, so the check fails at the first such policy and reads the ones after it once that is fixed.
 EMPTY_LISTING_ALLOWANCE = "EMPTY_LISTING_ALLOWED"
