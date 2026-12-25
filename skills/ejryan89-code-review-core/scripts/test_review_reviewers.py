@@ -19,6 +19,7 @@ import link_destinations
 import link_targets
 import markdown_sections
 import prose_paths
+import review_analyzers
 import review_reviewers
 import text_lines
 from git_client import GitResult
@@ -830,7 +831,7 @@ def test_inspecting_a_skill_takes_work_in_proportion_to_a_line_of_links_with_pat
     )
 
 
-def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
+def test_no_pattern_reads_a_run_of_a_reviewed_repository_s_text_again() -> None:
     known = {
         "review_reviewers.re.compile in _names_agent": (
             ["UNKNOWN"],
@@ -838,6 +839,7 @@ def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
         )
     }
     assert_known_shapes(known, review_reviewers)
+    assert_known_shapes({}, review_analyzers)
 
 
 def test_a_line_that_delegates_is_found_as_the_earlier_pattern_found_it() -> None:

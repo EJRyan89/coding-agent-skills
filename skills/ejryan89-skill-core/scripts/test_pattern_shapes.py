@@ -291,7 +291,8 @@ def _refused_before(items: Sequence[Item], first: frozenset[str] | None, flags: 
         if op == constants.AT and av == constants.AT_BOUNDARY and first is not None:
             refused |= word if first <= word else frozenset() if first & word else ALPHABET - word
         elif op in (constants.ASSERT, constants.ASSERT_NOT) and av[0] == -1 and len(av[1]) == 1:
-            held = _characters(*av[1][0], flags, whole=op == constants.ASSERT_NOT) or frozenset()
+            behind, value = av[1][0]
+            held = _characters(behind, value, flags, whole=op == constants.ASSERT_NOT) or frozenset()
             refused |= held if op == constants.ASSERT_NOT else ALPHABET - held
     return refused
 

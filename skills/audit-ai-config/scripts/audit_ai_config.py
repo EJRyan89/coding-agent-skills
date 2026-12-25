@@ -4290,7 +4290,7 @@ UNSURE_CUTS = 8
 # The front matter Claude Code's loader takes off a CLAUDE.md before it lexes the rest, whether or not it is YAML: from
 # a --- at the file's start, after any byte order mark, to the next ---, which may stand within a line. The loader
 # takes it only when a --- stands at or past the fourth character.
-FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
+FRONT_MATTER = re.compile(rf"---(?:(?!\n)[{JS_SPACE}])*+\n[\s\S]*?---[{JS_SPACE}]*")
 
 # What may stand at a line's start before the opener of a construct reaching past a blank line: indentation, the
 # characters of list markers, and a blockquote's > (`_crosses_blanks`).
