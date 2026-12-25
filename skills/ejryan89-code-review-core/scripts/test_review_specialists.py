@@ -42,7 +42,7 @@ from review_runtime import (
 )
 from review_shared_paths import SharedPathLead
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
-from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, status_of_one_byte
 from test_steps_in_proportion import reading_steps
 
 DIFF = (
@@ -6304,6 +6304,20 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
             f"output = os.environ['CODE_REVIEW_CONDITION_OUTPUT']\n{statement}\nsys.exit(1)\n"
         )
 
+    def test_a_closed_line_that_grows_past_its_bound_after_its_size_is_checked_states_no_close(self) -> None:
+        # The bound holds on the bytes read, not on a status taken before the read, which a writer can outgrow.
+        output = self.root / "closed.txt"
+        output.write_bytes(b"CLOSED why\n")
+        with mock.patch.object(rs, "CLOSED_LINE_BYTES", 11), status_of_one_byte(output):
+            self.assertTrue(rs._stated_close(output))
+            output.write_bytes(b"CLOSED why!\n")
+            self.assertFalse(rs._stated_close(output))
+        # Its line ends are read as newlines, as the text Python reads.
+        for content, stated in ((b"CLOSED why\r\n", True), (b"CLOSED a\rb\n", False)):
+            with self.subTest(content=content):
+                output.write_bytes(content)
+                self.assertIs(stated, rs._stated_close(output))
+
     def test_a_suite_condition_closes_only_when_it_states_why(self) -> None:
         # A crash before main, as an import that fails, or a lookup that ends the process, exits 1 as a deliberate
         # close does; only the CLOSED line its file holds tells them apart.
@@ -6417,15 +6431,15 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         diff = Path(self.request_args["diff_path"])
         diff.write_text("diff --git a/README.md b/README.md\n", encoding="utf-8")
         refused = PermissionError(13, "read refused by the fixture")
-        original = Path.read_text
+        original = Path.open
 
-        def read_text(path: Path, *arguments: Any, **options: Any) -> str:
+        def open_(path: Path, *arguments: Any, **options: Any) -> Any:
             if path == output:
                 raise refused
             return original(path, *arguments, **options)
 
         with (
-            mock.patch.object(Path, "read_text", read_text),
+            mock.patch.object(Path, "open", open_),
             self.assertRaisesRegex(
                 rs.SpecialistError,
                 f"^Condition output cannot be read: skill-audit.txt: {re.escape(refused.strerror or '')}$",

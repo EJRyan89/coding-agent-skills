@@ -2499,14 +2499,14 @@ class GuardTests(SynthesisFixture):
         # Recording cannot tell a read refused for a moment from a result the agent never finished, so it judges the
         # attempt either way, and a rerun claims the next one.
         result = self.claimed_result()
-        read = Path.read_text
+        real_open = Path.open
 
-        def refused(path: Path, *arguments: Any, **options: Any) -> str:  # a read another process refuses for a moment
+        def refused(path: Path, *arguments: Any, **options: Any) -> Any:  # a read another process refuses for a moment
             if path == result:
                 raise PermissionError(13, "in use", str(path))
-            return read(path, *arguments, **options)
+            return real_open(path, *arguments, **options)
 
-        with mock.patch.object(Path, "read_text", refused):
+        with mock.patch.object(Path, "open", refused):
             code, lines = self.record(result)
         self.assertEqual((1, True), (code, lines[0].startswith("FAILED Cannot read the synthesis result: ")), lines)
         self.assertEqual(1, self.attempt())
