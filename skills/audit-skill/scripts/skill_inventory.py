@@ -299,16 +299,8 @@ sibling skill's script is that skill's to explain. A skill with no script of its
 these. SCRIPT_MISSING <file> <line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository
 root, a script that does not exist, so nothing it would print is compared.
 
-Agents and settings: each value the AGENT, AGENT_HOOK, and PLUGIN_HOOK lines take from an agent definition or a hooks
-file is printed without its whitespace and control characters, so it stays one field of its line. Limits of the model
-and effort reading, forms no skill in this source writes, each of which sets nothing for its file or key and prints no
-line: in a reference's frontmatter, a quoted key such as "model": opus, or an explicit ? model key, which the
-frontmatter reader refuses with the whole block (in an agent definition the same form is AGENT_UNREADABLE), a value the
-reader refuses, such as model: [haiku] or an anchor in model: &a haiku, and a block it refuses whole; in a JSON data
-file, any other refusal (NaN, Infinity, a number too large for a float, an integer of too many digits, nesting too deep,
-a lone surrogate), a repeat after one of these included, since the reader stops at the first. In a script, an override
-outside one literal is not a repeat: {**a, "model": ...}, dict(a, model=...), and a | b print both values as pins with
-no PINNED_UNREADABLE, and a subscript assignment such as d["model"] = ..., or setdefault, is not read at all.
+Agents: each value the AGENT, AGENT_HOOK, and PLUGIN_HOOK lines take from an agent definition or a hooks file is
+printed without its whitespace and control characters, so it stays one field of its line.
 
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
@@ -6242,7 +6234,8 @@ def json_settings(path: Path, text: str) -> SettingsRead:
         data = json_reader.loads(text)
     except json_reader.JsonRefused as exc:
         return SettingsRead([], [(path, str(exc))] if exc.repeated_key is not None else [])
-    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes
+    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes. The reader stops at
+    # its first refusal, so a key repeated after one of these is not reported.
     except ValueError:
         return SettingsRead([], [])
     found: list[tuple[str, Path, int, str]] = []
@@ -6278,6 +6271,9 @@ def python_settings(path: Path, text: str) -> SettingsRead:
         tree = python_reader.parse(text)
     except python_reader.CONTENT_ERRORS:
         return SettingsRead([], [])
+    # A stated limit, since no script in this source writes either: an override outside one literal is no repeat, so
+    # {**a, "model": ...}, dict(a, model=...), and a | b leave every literal value a pin, and a value set by
+    # d["model"] = ... or setdefault is not read.
     pairs: list[tuple[str, ast.expr, int]] = []
     repeats: list[tuple[int, str]] = []
     for node in ast.walk(tree):
@@ -6372,6 +6368,7 @@ def markdown_settings(path: Path, text: str) -> SettingsRead:
         block = found[0] if found else []
         document = frontmatter.Frontmatter(block)
     except frontmatter.FrontmatterError:
+        # A quoted key, "model": opus, or an explicit ? model key lands here too, forms no file in this source writes.
         return SettingsRead([], [])
     # Each key read as a pin is on one line of the block, since a key written twice is a refusal instead; the opening
     # `---` is line 1, before the block. text_lines keeps no line break, so a line is matched as it is.
@@ -6630,7 +6627,7 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
     reviewer result, and name the commit measured and the file; or name why no file is written, when the folder's
     files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds. A
     report inside a skills directory is refused before anything is removed, so the findings file an earlier run left
-    beside it stays: the refusal guards that directory, which nothing here writes into or removes from."""
+    beside it stays."""
     holding = skills_directory_holding(report_path)
     if holding is not None:
         raise InputError(
