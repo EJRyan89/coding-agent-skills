@@ -373,7 +373,7 @@ def is_script(path: str) -> bool:
     parts = path.split("/")
     if parts[0] == METADATA or parts[-1].casefold().endswith(".md"):
         return False
-    return parts[3 if path.startswith(f"{REPOSITORY}/") else 2] == "scripts"
+    return parts[2 if parts[0] == SHIPPED else 3] == "scripts"
 
 
 def agent_of(path: str) -> str | None:
