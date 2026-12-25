@@ -1376,6 +1376,23 @@ or removed fails validation until its pattern follows it.
   no `timeout=` while the failed call had one, or run for a failure whose class it cannot change, such as a timeout.
 - **Examples:** #2031, #2087, #2092, #2132, #2184, #2462, #2853
 
+### Work that grows toward a fixed limit is measured against it
+
+- **Rule:** Work that grows with the repository and runs under a fixed limit has its largest unit recorded and refused
+  while it still fits, and no one unit takes on every item a folder gains.
+- **Why:** The limit is met on the slowest machine first, so the failure lands on whichever change runs next, whatever
+  it touches, and reads as that change's fault or as chance.
+- **Use:** `tests.validation.job_selection:shard_time_problems`
+- **Guard:** `tests/validation/job_selection.py::JobSelectionPolicies::test_no_suite_s_slowest_shard_nears_the_time_limit`,
+  `tests/validation/suite_discovery.py::SuiteDiscoveryPolicies::test_each_recorded_test_runs_on_a_shard_of_its_own`
+- **Search for:** a `MAXIMUM_` or `MAX_` constant that caps how far work is split, checked for what watches each part's
+  size once the cap is reached; a `for` loop over every scenario, fixture, or tracked file inside one test, where
+  `pytest.mark.parametrize` would let the suite's shards share its cases; one run of every scenario on every model where
+  one scenario of each kind proves the same thing; a `setUp` that loads every item of a folder to pick a few, which each
+  test of its class then repeats; a total, such as a suite's summed seconds, read where the limit holds
+  the largest part.
+- **Examples:** #4625
+
 ### A test's time-out is injected, never raced
 
 - **Rule:** A test that expects a step to run out of time makes it run out, by a stub that raises the time-out or a

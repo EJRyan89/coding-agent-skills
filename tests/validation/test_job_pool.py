@@ -495,6 +495,24 @@ class NoteFixtures(unittest.TestCase):
         self.assertFalse([line for line in lines if "quiet suite" in line], "a quiet job prints nothing unless verbose")
         self.assertFalse([line for line in lines if line.startswith("NOTE failing suite")])
 
+    def test_a_passing_job_that_nears_the_time_limit_is_noted_and_never_failed(self) -> None:
+        # Pinned against literals: 720 seconds is 60% of the 20 minutes a job's program may run.
+        self.assertEqual([], job_pool.near_limit_notes(720.0))
+        self.assertEqual(
+            ["took 721 of the 1200 seconds a job may run, past 720: a slower runner can end it"],
+            job_pool.near_limit_notes(720.6),
+        )
+        jobs = [
+            Job("slow suite [shard 1/2]", "slow suite", 1, lambda: None),
+            Job("failing suite", "failing suite", 1, lambda: self.fail("broken")),
+        ]
+        # Every job is past a limit below none, so the case times nothing.
+        with mock.patch.object(job_pool, "NEAR_LIMIT_SECONDS", -1), contextlib.redirect_stdout(io.StringIO()):
+            result = run_jobs(jobs, verbose=False, workers=1)
+        self.assertEqual(["slow suite [shard 1/2]"], list(result.notes))
+        self.assertIn("of the 1200 seconds a job may run", result.notes["slow suite [shard 1/2]"][0])
+        self.assertEqual(["failing suite"], [failure.job.label for failure in result.failures])
+
     def test_a_retried_job_keeps_only_its_last_attempt_s_notes_and_prints_each_once(self) -> None:
         # The first attempt passes one program with a note, then a program is ended before any output, so the job
         # starts once more and passes both: the note is its retry's, once.
