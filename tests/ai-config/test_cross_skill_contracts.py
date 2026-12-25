@@ -1168,8 +1168,15 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         step = before_reporting.split("\n\n", 1)[0]
         self.assertIn(
-            "run the pipeline's `unfinalized --runs \"<run list>\"`, as the last line of step 5's command once the "
-            "last `RUNS` line's `pending` is 0;",
+            "run the pipeline's `unfinalized --runs \"<run list>\"`, as the last line of step 5's last command, the "
+            "one no `prepare` follows, or on its own when no step 5 command is left to run;",
+            step,
+        )
+        # Step 5 also stops preparing at a RUNS line that ends unwritten or unread, whose pending may be above 0.
+        self.assertNotIn("pending", step)
+        self.assertIn(
+            "a `FAILED <reason>` line, as after a `RUNS` line that ends `unread`, that every document without a "
+            "`RECORDED` line failed.",
             step,
         )
         self.assertNotIn("parallel", step)
