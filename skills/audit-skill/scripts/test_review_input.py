@@ -1200,8 +1200,8 @@ class JudgmentTests(unittest.TestCase):
     COPIES = Path(__file__).resolve().parents[2] / "ejryan89-code-review-core" / "references" / "skill-audit"
 
     def test_no_rules_file_or_its_copy_opens_with_a_note_to_its_maintainer(self) -> None:
-        # Every audit and every skill-audit reviewer reads these files whole, so a note about the copy belongs in what
-        # checks it, tools/audit_rules.py, never in the copied bytes.
+        # Each audit or skill-audit reviewer that reads one of these files would read the note too, so a note about
+        # the copy belongs in what checks it, tools/audit_rules.py, never in the copied bytes.
         for folder in (self.REFERENCES, self.COPIES):
             for name in ("judgment.md", "delegation-and-model.md"):
                 with self.subTest(folder=folder.name, name=name):

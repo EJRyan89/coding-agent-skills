@@ -7,9 +7,9 @@ Usage:
 review-prs' skill-audit reviewer judges what audit-skill measured by audit-skill's own rules. The reviewer guard lets a
 reviewer read only its run and ejryan89-code-review-core's references folder, so core ships a copy of the rules, under
 references/skill-audit/, that its skill-audit profile points at. audit-skill's files are the source and the copies hold
-the same bytes, so no transform stands between them. Neither holds a note about the copy, since every audit and every
-skill-audit reviewer reads them whole: a STALE line names the source to edit instead. This is the one writer of those
-copies: validation compares each with its source and fails while one differs.
+the same bytes, so no transform stands between them. Neither holds a note about the copy, since each audit or
+skill-audit reviewer that reads the file would read the note too: a STALE line names the source to edit instead. This
+is the one writer of those copies: validation compares each with its source and fails while one differs.
 
 --root DIR works on another checkout of this repository, as the regression suite does. It refuses, as a usage error,
 a directory that does not hold source.json and .claude/skills, or that lies in a skills directory the deployer owns.
