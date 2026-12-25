@@ -10477,6 +10477,14 @@ class PresenceAnswerTests(unittest.TestCase):
         (checkout / ".git").symlink_to(checkout / "no-git")
         self.assertEqual(f"{checkout} is not a Git repository (no .git found)", audit.not_a_checkout(checkout))
 
+    def test_a_look_outside_is_recorded_in_any_case(self) -> None:
+        # macOS opens a folder by its name in another case, so a look spelled so is one the recorder must not miss.
+        outside = _outside_folder(self)
+        reach = str(outside.with_name("OUTSIDE") / "x.md")
+        with looked_at(outside) as looked, contextlib.suppress(OSError):
+            os.lstat(reach)
+        self.assertEqual([reach], looked)
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_git_that_is_a_link_out_of_the_root_is_no_checkout_whatever_it_leads_to(self) -> None:
         # The audit does not follow a link out of the root to learn what is there, so a .git leading out to a real
@@ -10581,12 +10589,12 @@ def looked_at(outside: Path) -> Iterator[list[str]]:
     """Every path at or below `outside`, in any spelling, that os.stat, os.lstat, os.scandir, or os.listdir is given
     while the context is open."""
     looked: list[str] = []
-    places = tuple({os.path.normcase(os.fspath(outside)), os.path.normcase(os.path.realpath(outside))})
+    places = tuple({os.path.normcase(place).casefold() for place in (outside, os.path.realpath(outside))})
     real = {name: getattr(os, name) for name in ("stat", "lstat", "scandir", "listdir")}
 
     def recorded(name: str) -> Callable[..., Any]:
         def call(path: Any = ".", *args: Any, **kwargs: Any) -> Any:
-            if isinstance(path, (str, os.PathLike)) and os.path.normcase(os.fspath(path)).startswith(places):
+            if isinstance(path, (str, os.PathLike)) and os.path.normcase(path).casefold().startswith(places):
                 looked.append(os.fspath(path))
             return real[name](path, *args, **kwargs)
 

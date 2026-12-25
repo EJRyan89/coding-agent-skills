@@ -1808,6 +1808,9 @@ def skill_command_problems(root: Path, known: set[str], standard: set[str]) -> l
     skill declares them too, so a skill that reaches ejryan89-skill-core's GitHub client declares gh. A file holding
     Bash the grammar refuses, a script, a fence, or the script a command it runs hands a shell, is reported by its
     path: Bash runs the lines before a syntax error, so none of the file's programs can be trusted as read.
+
+    A stated limit: a program whose own word spells it in another case than the catalogue, as `Curl`, or a shell a
+    Python list starts, as `Bash`, is refused as one a standard install lacks, never read as the tool it runs.
     """
     skills: list[tuple[str, set[str], list[Path], list[Path]]] = []
     listed: list[str] = []

@@ -541,11 +541,11 @@ class ReadTests(unittest.TestCase):
         link(outside, self.checkout / "leaving")
         looked: list[str] = []
         real_lstat, real_stat = os.lstat, os.stat
-        far = os.path.normcase(os.path.realpath(outside))
+        far = tuple({os.path.normcase(place).casefold() for place in (outside, os.path.realpath(outside))})
 
         def recorded(real: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
             def look(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-                if os.path.normcase(os.fspath(path)).startswith((far, os.path.normcase(os.fspath(outside)))):
+                if os.path.normcase(path).casefold().startswith(far):
                     looked.append(os.fspath(path))
                 return real(path, *args, **kwargs)
 

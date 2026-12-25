@@ -22,6 +22,7 @@ from contextlib import (
     nullcontext,
     redirect_stderr,
     redirect_stdout,
+    suppress,
 )
 from pathlib import Path
 from typing import Any, override
@@ -143,7 +144,8 @@ def looks_past(links: Sequence[Path], outside: Path) -> Iterator[list[str]]:
     link itself, which follows it. An os.lstat of a link reads only its own metadata and is not recorded."""
 
     def key(path: object) -> str:
-        return os.path.normcase(Path(os.fsdecode(path)).absolute())  # type: ignore[arg-type]  # a path-like the call took
+        text = os.path.normcase(Path(os.fsdecode(path)).absolute())  # type: ignore[arg-type]  # a path-like the call took
+        return text.casefold()
 
     linked = [key(link) for link in links]
     far = {key(outside), key(os.path.realpath(outside))}
@@ -5155,6 +5157,16 @@ def test_memory_entries_lists_the_memory_files_and_names_what_is_none(tmp_path: 
     files, others = memory_audit.memory_entries(store)
     assert [path.name for path in files] == ["alpha.md", "beta.md"]
     assert others == [("folder.md", "not a regular file")]
+
+
+def test_a_look_past_a_link_or_outside_is_recorded_in_any_case(tmp_path: Path) -> None:
+    # macOS opens a folder by its name in another case, so a look spelled so is one the recorder must not miss.
+    outside, link = tmp_path / "outside", tmp_path / "link"
+    with looks_past([link], outside) as looked:
+        for reach in (tmp_path / "OUTSIDE" / "x.md", tmp_path / "Link" / "x.md"):
+            with suppress(OSError):
+                os.lstat(reach)
+    assert looked == [f"lstat {tmp_path / 'OUTSIDE' / 'x.md'}", f"lstat {tmp_path / 'Link' / 'x.md'}"]
 
 
 def test_the_listing_the_index_and_delete_agree_on_a_memory_file_s_name_in_another_case(tmp_path: Path) -> None:

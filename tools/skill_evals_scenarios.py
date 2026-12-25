@@ -582,7 +582,7 @@ class Step:
 
 def _search_programs() -> frozenset[str]:
     """The programs that list files or search for them or their text, which the `resolved` kind fails before
-    `resolve`: each by its file name, in any case."""
+    `resolve`: each by its file name in lowercase, as bash_program names a program."""
     return frozenset(
         {
             "find",
@@ -598,7 +598,7 @@ def _search_programs() -> frozenset[str]:
             "locate",
             "mdfind",
             "gci",
-            "Get-ChildItem",
+            "get-childitem",
         }
     )
 

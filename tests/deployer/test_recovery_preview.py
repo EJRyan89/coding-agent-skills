@@ -563,6 +563,22 @@ class PreviewIOTests(unittest.TestCase):
             with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds):
                 self.assertEqual(both if folds else [], self.preview.matching(self.root, "*.old"))
 
+    def test_a_name_moved_into_a_folder_the_preview_made_matches_as_that_folder_compares_names(self) -> None:
+        # No such folder is on disk to list, so the folder itself is asked, and answers for the one name moved in.
+        made = self.root / "made"
+        moved_in = made / "moved.OLD"
+        self.laid_out()
+        self.preview.make_directories(made)
+        self.preview.relocate(self.alpha, moved_in)
+        for folds in (True, False):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.object(path_keys, "folds_case", return_value=folds),
+                mock.patch.object(platform_support, "name_matches", wraps=path_keys.name_matches) as asked,
+            ):
+                self.assertEqual([moved_in] if folds else [], self.preview.matching(made, "*.old"))
+                self.assertEqual([mock.call("moved.OLD", "*.old", made)], asked.call_args_list)
+
     def test_a_folder_the_preview_made_and_one_absent_are_listed_and_refused_as_the_disk_does(self) -> None:
         # A deletion finished in a folder the preview made lists what the preview moved into it, and stops where the
         # same deletion on disk stops, with the same warning; a folder that is not there, or that the preview removed,

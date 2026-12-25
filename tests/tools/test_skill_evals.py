@@ -8854,6 +8854,8 @@ def test_resolved_passes_over_a_search_after_resolve_in_the_same_command() -> No
         ("(find . -name draft.md)", "find"),
         ('echo "$(find . -name draft.md)"', "find"),
         (f"find . -name draft.md; {RESOLVE_COMMAND}", "find"),
+        ("Get-ChildItem -Recurse draft.md", "get-childitem"),
+        ("Find . -name draft.md", "find"),
     ],
     ids=[
         "if",
@@ -8867,6 +8869,8 @@ def test_resolved_passes_over_a_search_after_resolve_in_the_same_command() -> No
         "subshell",
         "substitution",
         "before-resolve-in-one-command",
+        "a-powershell-name-in-bash",
+        "another-case",
     ],
 )
 def test_resolved_fails_a_bash_search_wherever_bash_runs_it(command: str, program: str) -> None:

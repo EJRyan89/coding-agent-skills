@@ -3353,6 +3353,7 @@ def entry_points_with_a_main_block() -> list[tuple[Path, int]]:
         pytest.param("run.sh", "/usr/bin/find . -exec curl {} ';'\n", id="find named by a path"),
         pytest.param("run.sh", "/bin/Bash -c 'curl x'\n", id="a shell named in another case"),
         pytest.param("run.sh", "/usr/bin/Env curl x\n", id="a wrapper named in another case"),
+        pytest.param("run.sh", "/usr/bin/Find . -exec curl {} ';'\n", id="find named in another case"),
         pytest.param("run.ps1", "C:/Git/bin/bash.exe -c 'curl x'\n", id="a shell named by a path in PowerShell"),
         pytest.param("run.ps1", "BASH.EXE -c 'curl x'\n", id="a shell named in another case in PowerShell"),
     ],
@@ -3368,6 +3369,35 @@ def test_skill_command_policy_reads_the_tool_a_path_named_shell_wrapper_or_find_
     assert skill_command_problems(tmp_path, {"curl"}, {"bash", "bash.exe", "BASH", "env", "find"}) == [
         "skill beta runs curl without declaring it in tools"
     ]
+
+
+# A tool's own name, or the shell a Python list starts, in another case is in no catalogue, so it fails whether or not
+# the skill declares the tool; client_command_problems, which reads no `Git` as git, rests on that.
+@pytest.mark.parametrize("declared", ["{}", '{"tools": ["curl"]}'], ids=["undeclared", "declared"])
+@pytest.mark.parametrize(
+    ("script", "text", "spelled"),
+    [
+        pytest.param("run.sh", "Curl x\n", "Curl", id="a Bash script"),
+        pytest.param("run.sh", "xargs Curl\n", "Curl", id="a wrapper's program"),
+        pytest.param("run.ps1", "Curl x\n", "Curl", id="a PowerShell script"),
+        pytest.param("run.py", 'import subprocess\n\nsubprocess.run(["Curl", "x"])\n', "Curl", id="a Python runner"),
+        pytest.param(
+            "run.py",
+            'import subprocess\n\nsubprocess.run(["/bin/Bash", "-c", "curl x"])\n',
+            "Bash",
+            id="a shell a Python list starts",
+        ),
+    ],
+)
+def test_skill_command_policy_refuses_a_program_spelled_in_another_case_than_the_catalogue(
+    tmp_path: Path, script: str, text: str, spelled: str, declared: str
+) -> None:
+    write_fixture_tree(
+        tmp_path,
+        {"deploy-meta/beta.json": declared, "skills/beta/SKILL.md": "Beta\n", f"skills/beta/scripts/{script}": text},
+    )
+    refused = f"skill beta runs {spelled}, which a standard install lacks; see {COMMANDS_DOC}"
+    assert refused in skill_command_problems(tmp_path, {"curl"}, {"bash", "xargs"})
 
 
 # The FAILED line the probe's injected LookupError ends in: run_main's default, which carries the message, or the one

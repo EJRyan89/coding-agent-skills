@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import file_presence
-import path_keys
 from path_containment import within
 
 from . import fsops, hashing, platform_support
@@ -306,7 +305,7 @@ class PreviewIO:
         found = self._found(folder, follow=True)
         listed = [] if found.disk is None else file_presence.matching(found.disk, pattern)
         asked = folder if found.disk is None else found.disk
-        return self._after_changes(folder, listed, lambda name: path_keys.name_matches(name, pattern, asked))
+        return self._after_changes(folder, listed, lambda name: platform_support.name_matches(name, pattern, asked))
 
     def listing(self, folder: Path) -> list[Path]:
         """What DiskIO.listing gives for folder after the preview's changes."""
