@@ -900,6 +900,24 @@ or removed fails validation until its pattern follows it.
   nor a count of each whole text of many.
 - **Examples:** #3013, #3014, #3037
 
+### A pattern reads each run of its text once
+
+- **Rule:** A regular expression that reads text somebody else writes reads each run of characters once, whether or not
+  it matches: by a possessive repeat, `[ \t]*+`, where nothing after it needs a character back; by reading a value to
+  its last character that is no blank, `(?:.*[^ \t\n])?`, in place of a lazy `(.*?)[ \t]*`; or by a lookbehind that
+  refuses a start inside a run. None is built from such text: a wildcard's literal pieces are found in order instead.
+- **Why:** Where two repeats share a character, or a search starts again inside a run, the time grows with the square of
+  the run, and with several wildcards as a higher power, so one line of a pull request stalls the review of it.
+- **Use:** `test_pattern_shapes:shapes`, a pattern's repeated reading, read from its parsed form;
+  `test_pattern_shapes:whole_line_shapes`, the same for a pattern held to its whole text;
+  `test_pattern_shapes:assert_matched_alike`, which holds a pattern spelled again to the one it replaced over each text
+  given, as `test_pattern_shapes:short_texts` gives every short one of the characters that decide it.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_pattern_shapes.py::test_the_class_a_modules_hold_no_backtracking_shape_but_those_known`
+  and `skills/ejryan89-skill-core/scripts/test_pattern_shapes.py::test_a_pattern_that_must_reach_the_text_s_end_is_read_to_it`
+- **Search for:** `(.*?)\s*` or `(.*?)[ \t]*` before `$` or in a `fullmatch`; a repeat that opens a searched pattern, as
+  `\s*&&`; and `".*".join(` or an f-string handed to `re`.
+- **Examples:** #4016, #4018, #4024
+
 ### A path taken from input is judged inside its tree before anything opens it
 
 - **Rule:** A path taken from input is judged inside its tree lexically, then resolved, then probed for a link, before
