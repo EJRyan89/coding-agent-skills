@@ -798,6 +798,11 @@ class MeasureTests(SnapshotCase):
         self.assertEqual(range(1, 6), review_input.frontmatter_lines(self.root, "skills/demo"))
         self.skill("clean", CLEAN)
         self.assertEqual(range(1, 5), review_input.frontmatter_lines(self.root, "skills/clean"))
+        # Read as written, so a frontmatter line a lone CR ends is refused, naming the line, never measured as closed.
+        self.skill("lone", "---\nname: lone\r---\nBody.\n")
+        with self.assertRaises(frontmatter.LoneCarriageReturnError) as raised:
+            review_input.frontmatter_lines(self.root, "skills/lone")
+        self.assertEqual(2, raised.exception.line)
 
     def test_a_skill_reached_as_the_budget_ends_is_unaudited(self) -> None:
         path = self.skill("demo", DEMO)

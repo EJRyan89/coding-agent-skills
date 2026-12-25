@@ -1684,7 +1684,9 @@ def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
 def body_start(lines: list[str]) -> int:
     """The index of a Markdown file's first body line: 0 when it has no frontmatter, or one that is not closed."""
     try:
-        found = frontmatter.split(lines)
+        # The lines are split already, so rejoined at LF their frontmatter is where it was found. This only finds where
+        # the body starts: `tools` reads the skill's frontmatter from its text, refusing a line a lone CR ends.
+        found = frontmatter.split(frontmatter.document_lines("\n".join(lines)))
     except frontmatter.FrontmatterError:
         return 0
     return found[1] if found else 0
@@ -2950,8 +2952,9 @@ def affirmed(pattern: re.Pattern[str], line: str) -> bool:
 
 def tools(path: Path) -> list[str]:
     require_kind(path, "skill file", str(path), folder=False)
-    lines = text_lines(require_text(path, SnapshotReader(path.parent)))
+    text = require_text(path, SnapshotReader(path.parent))
     try:
+        lines = frontmatter.document_lines(text)
         found = frontmatter.split(lines)
         document = frontmatter.Frontmatter(found[0] if found else [])
         model = document.string("model")
@@ -6341,7 +6344,7 @@ def markdown_settings(path: Path, text: str) -> SettingsRead:
     reader's refusal, and one whose value the reader refuses otherwise sets nothing, and neither keeps the other key's
     pin from being read; a block the reader refuses whole sets nothing."""
     try:
-        found = frontmatter.split(text_lines(text))
+        found = frontmatter.split(frontmatter.document_lines(text))
         block = found[0] if found else []
         document = frontmatter.Frontmatter(block)
     except frontmatter.FrontmatterError:
@@ -6480,7 +6483,7 @@ def own_needs(folder: Path) -> set[str]:
     # Read through the folder's reader, a path it refuses or a file it does not read named as required_text names one.
     text = required_text(path, SnapshotReader(folder).contents)
     try:
-        found = frontmatter.split(text_lines(text))
+        found = frontmatter.split(frontmatter.document_lines(text))
         if found is None:
             raise frontmatter.FrontmatterError("no frontmatter")
         document = frontmatter.Frontmatter(found[0])

@@ -11154,6 +11154,83 @@ def test_line_split_policy_refuses_each_split_its_comment_names_and_passes_the_r
     assert [problem.split(" ", 1)[0] for problem in found] == [f"skills/alpha/scripts/alpha.py:{n}" for n in lines]
 
 
+FRONTMATTER_TEXT_FORMS = [
+    # Each line ending "# read" is refused: universal newlines would make a lone CR a line feed before the reader
+    # could refuse it.
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(encoding='utf-8'))"
+        "  # read\n",
+        id="parse of read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter as fm\n\n\ndef f(path):\n    return fm.document_lines(path.read_text().strip())  # read\n",
+        id="document_lines of read_text through an alias and a strip is refused",
+    ),
+    pytest.param(
+        "from frontmatter import document_lines as lines_of\n\n\ndef f(path):\n"
+        "    text = path.read_text(encoding='utf-8', newline=None)\n    return lines_of(text)  # read\n",
+        id="a name the scope binds to read_text, under an imported alias, is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text: str = path.read_text()\n"
+        "    return frontmatter.parse(text)  # read\n",
+        id="a name an annotated assignment binds to read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    if text := path.read_text():\n"
+        "        return frontmatter.document_lines(text)  # read\n    return None\n",
+        id="a name an assignment expression binds to read_text is refused",
+    ),
+    # Each passes: text read as written, or not traced to a file.
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(frontmatter.document_text(path))\n",
+        id="document_text passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_bytes().decode('utf-8'))\n",
+        id="read_bytes decoded passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(newline=''))\n",
+        id="read_text keeping every line end passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.read(path)\n", id="read of a path passes"
+    ),
+    pytest.param(
+        "import other\n\n\ndef f(path):\n    return other.parse(path.read_text())\n",
+        id="another module's parse passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text = path.read_text()\n    return text\n\n\ndef g(text):\n"
+        "    return frontmatter.parse(text)\n",
+        id="a name another scope binds passes",
+    ),
+]
+
+
+@pytest.mark.parametrize("source", FRONTMATTER_TEXT_FORMS)
+def test_frontmatter_text_policy_refuses_each_universal_read_and_passes_the_rest(source: str) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source}, newline="\n")
+        found = python_checks.frontmatter_text_problems(root, sorted(root.rglob("*.py")))
+    lines = [number for number, text in enumerate(source.split("\n"), 1) if text.endswith("# read")]
+    assert [problem.split(" ", 1)[0] for problem in found] == [f"skills/alpha/scripts/alpha.py:{n}" for n in lines]
+
+
+def test_frontmatter_text_policy_names_the_reader_and_the_remedy() -> None:
+    source = "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text())\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/alpha.py": source}, newline="\n")
+        found = python_checks.frontmatter_text_problems(root, sorted(root.rglob("*.py")))
+    assert found == [
+        "tools/alpha.py:5 hands frontmatter.parse text read_text() read with universal newlines, which turn a lone CR "
+        "into a line feed before the reader can refuse it; read the file with frontmatter.document_text"
+    ]
+
+
 def test_line_split_policy_names_each_remedy_and_skips_text_lines_itself() -> None:
     source = "def f(text, path):\n    return text.splitlines(), path.read_bytes().decode().split('\\n')\n"
     with tempfile.TemporaryDirectory() as temporary:

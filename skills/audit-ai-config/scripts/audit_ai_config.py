@@ -88,6 +88,8 @@ from frontmatter import (
     USER_ONLY_KEY,
     Frontmatter,
     FrontmatterError,
+    LoneCarriageReturnError,
+    document_lines,
     is_delimiter,
     user_only_value,
 )
@@ -362,6 +364,16 @@ def found_folder(root: Path, path: Path) -> bool:
         return folder_at(root, path)
     except OSError:
         return False
+
+
+def read_written_or_none(root: Path, path: Path) -> str | None:
+    """The file's text with each line break as written, decoded as read_text decodes it, or None when it cannot be read
+    or decoded: the text a frontmatter is read from, where read_text's normalized line endings would make a lone
+    carriage return, which ejryan89-skill-core's reader refuses, a line feed first."""
+    try:
+        return read_bytes(root, path).decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
 
 
 def read_text_or_none(root: Path, path: Path) -> str | None:
@@ -1126,11 +1138,14 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
     """
     rel = path.as_posix()
     try:
-        lines = text_lines(read_text(root, path))
+        # As written, without read_text's normalized line endings, so a lone carriage return reaches document_lines.
+        text = read_bytes(root, path).decode("utf-8-sig")
     except (OSError, UnicodeError) as error:
         return {}, [Finding("ERROR", "copilot-config", rel, message=f"Could not read: {error}")]
-    # A delimiter is judged as ejryan89-skill-core's reader and YAML judge one: `---` and spaces or tabs alone.
+    # A delimiter is judged as ejryan89-skill-core's reader and YAML judge one: `---` and spaces or tabs alone; and a
+    # frontmatter line a lone carriage return ends, which Codex reads as no break, is refused as that reader refuses it.
     try:
+        lines = document_lines(text)
         if not lines or not is_delimiter(lines[0], 1):
             return {}, [Finding("ERROR", "copilot-config", rel, message="Missing YAML frontmatter")]
         end = next((index for index in range(1, len(lines)) if is_delimiter(lines[index], index + 1)), None)
@@ -1588,7 +1603,7 @@ def _agent_skill_rules(path: Path, root: Path, skill_dir: str) -> list[Finding]:
 
 def _claude_skill_rules(root: Path, path: Path, rel: str, values: dict[str, FrontmatterValue]) -> list[Finding]:
     """A skill that reads $ARGUMENTS without the argument-hint Claude Code shows during autocomplete."""
-    text = read_text_or_none(root, path)  # _validate_skill reports a skill it cannot read
+    text = read_written_or_none(root, path)  # _validate_skill reports a skill it cannot read
     reads_arguments = text is not None and any("$ARGUMENTS" in line for line in _skill_body(text))
     if not reads_arguments or _text(values, "argument-hint").strip():
         return []
@@ -1606,8 +1621,8 @@ def _claude_skill_rules(root: Path, path: Path, rel: str, values: dict[str, Fron
 def _skill_body(text: str) -> list[str]:
     """The lines after a skill's frontmatter, as ejryan89-skill-core's reader finds where it closes: all of them when
     there is no frontmatter, and none when the frontmatter never closes, which _validate_skill reports."""
-    lines = text_lines(text)
     try:
+        lines = document_lines(text)
         parts = split_frontmatter(lines)
     except FrontmatterError:
         return []
@@ -2479,8 +2494,9 @@ def _expected_skill_shim(
     try:
         if not file_at(root, canonical):
             return None
-        lines = text_lines(read_text(root, canonical))
-    except (OSError, UnicodeError):
+        # As written, so a frontmatter line a lone CR ends, which Codex reads as no frontmatter, builds no shim.
+        lines = document_lines(read_bytes(root, canonical).decode("utf-8-sig"))
+    except (OSError, UnicodeError, FrontmatterError):
         return None  # the .claude/skills checks report a canonical skill they cannot read
     if not lines or lines[0] != "---":
         return None
@@ -4902,6 +4918,26 @@ def _claude_rules(root: Path) -> list[Finding]:
 
 
 def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
+    """Whether a rule loads at launch or by the globs its paths frontmatter lists. A frontmatter line a lone carriage
+    return ends is reported unchecked: the memory page states no line-ending rule and loads a rule whose frontmatter
+    it cannot parse as one with no paths, so whether Claude Code reads those paths is unknown, and Codex, whose
+    reading the frontmatter reader's refusal names, does not read .claude/rules."""
+    written = read_written_or_none(root, path)
+    try:
+        document_lines(written or "")
+    except LoneCarriageReturnError as error:
+        return [
+            Finding(
+                "ERROR",
+                "claude-memory",
+                rel,
+                message=f"Frontmatter line {error.line} ends with a carriage return alone, and the memory page does "
+                "not say how Claude Code reads one, so whether the rule loads at launch or by its paths was not "
+                "checked; end the line with LF or CRLF",
+            )
+        ]
+    except FrontmatterError:
+        pass  # _frontmatter reports it
     if not text.startswith("---"):
         values: dict[str, FrontmatterValue] = {}
         problems: list[Finding] = []

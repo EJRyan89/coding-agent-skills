@@ -4314,6 +4314,19 @@ class RunPieceTests(unittest.TestCase):
         plain = [*lines[:3], "          command: echo", "          async: true"]
         self.assertEqual(["matcher", "hooks", "type", "command", "async"], skill_evals_runs._hook_keys(plain))
 
+    def test_an_agent_whose_frontmatter_line_a_lone_cr_ends_is_refused_by_the_frontmatter_reader(self) -> None:
+        # Read as written: universal newlines would make the lone CR a line feed and the agent read as Claude Code reads
+        # it, where Codex finds no frontmatter.
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").replace("\n", "\r", 1)
+        fake_deploy(self.root, self.root)
+        (self.root / skill_evals_runs.REVIEWER_AGENT).write_bytes(source.encode())
+        with self.assertRaisesRegex(
+            skill_evals_runs.AgentError,
+            "^frontmatter line 1 ends with a carriage return alone, which Codex does not read as a line break; end the "
+            "line with LF or CRLF$",
+        ):
+            skill_evals_runs.reviewer_agents(self.root)
+
     def test_an_agent_the_definition_cannot_carry_is_refused(self) -> None:
         source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
         profile_guard = "'~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'"

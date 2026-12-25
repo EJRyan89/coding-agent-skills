@@ -896,3 +896,19 @@ def test_frontmatter_lines_break_only_where_yaml_breaks_one(separator: str) -> N
     assert change_skill.frontmatter_block(f"---\nname: a{separator}---\n") == ["---", f"name: a{separator}---"]
     expected = change_skill.UNREADABLE if separator in YAML_FORBIDDEN else None
     assert change_skill.frontmatter_value(text, "description") is expected
+
+
+def test_a_frontmatter_line_a_lone_cr_ends_is_unreadable_to_every_frontmatter_reader() -> None:
+    # Codex finds no frontmatter in such a file, so it is read as one that cannot be read: its whole text is its block,
+    # each value is UNREADABLE, and only the user starting it is never claimed.
+    text = "---\nname: a\rdescription: b\ndisable-model-invocation: true\n---\nBody.\n"
+    assert change_skill.frontmatter_block(text) == [
+        "---",
+        "name: a",
+        "description: b",
+        "disable-model-invocation: true",
+        "---",
+        "Body.",
+    ]
+    assert change_skill.frontmatter_value(text, "description") is change_skill.UNREADABLE
+    assert change_skill.user_only(text) is False
