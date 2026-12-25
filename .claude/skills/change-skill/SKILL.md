@@ -95,16 +95,16 @@ A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the ski
 
 ## 6. Audit the cost
 
-Not every changed skill owes an audit, which judges what an agent reads and runs:
+For each changed skill:
 
 - `GATE audit-skill <name>`: the change touches the skill's Markdown, references, grants, or metadata, or an agent it starts. Run it.
 - `GATE audit-skill <name> if-output`: the change touches only its scripts. Run it when a line they print, or a prompt they write for a subagent, changed. A line changed when its first word, its fields, or what it tells the agent to do did; another value in the same field is no change.
-- For a changed skill whose audit you do not run, one with no line included, say why in one line of the pull request body.
+- An audit you do not run, that of a skill with no line included: say why in one line of the pull request body.
 
 From the worktree, run `audit-skill <name>` for each audit owed, and check its `Scope`: `locate` reports `SCOPE source` for `skills/<name>` here and `SCOPE project-claude` for `.claude/skills/<name>`, never the deployed copy.
 
-`audit-skill` is a shipped skill, so it runs from your deployment under `~/.claude/skills`, not from this checkout. If it is not deployed, or reports another scope because the deployed copy predates this behavior, deploy from the hub on an up-to-date `main` and rerun it, or skip the audit and say why in the pull request. Resolve every MUST FIX before opening the pull request and rerun validation if that changed anything. A SUGGESTION may stay, but the pull request body names each one left and why.
+`audit-skill` is a shipped skill, so it runs from your deployment under `~/.claude/skills`, not from this checkout. If it is not deployed, or reports another scope because the deployed copy predates this behavior, deploy from the hub on an up-to-date `main` and rerun it, or skip the audit. Resolve every MUST FIX before opening the pull request and rerun validation if that changed anything. A SUGGESTION may stay, but the pull request body names each one left and why.
 
 ## 7. Open the pull request
 
-Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, any SUGGESTION left from an audit, and why a changed skill had none in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).
+Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `evaluate-skill` run with its table in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).
