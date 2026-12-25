@@ -206,7 +206,7 @@ class EveryJobTests(unittest.TestCase):
                 self.assertIsNone(self.folders(text))
 
     def test_the_mypy_path_folders_are_each_entry_from_the_folder_holding_the_file(self) -> None:
-        # The one reader of [tool.mypy] mypy_path, which imported_folders and suite_discovery both take it from.
+        # The one reader of [tool.mypy] mypy_path, which imported_folders, suite_discovery and python_checks call.
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "settings.toml"
             path.write_text(

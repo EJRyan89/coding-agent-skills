@@ -63,9 +63,12 @@ from runtime_support import names_git
 from text_lines import text_lines
 from toolchain import find_mypy, find_ruff, mypy_job, ruff_job
 from type_check_roots import (
+    MYPY_PATH_PREFIX,
     PLATFORM_VARIABLE,
     PYPROJECT,
     TYPE_CHECK_ROOTS,
+    MypyPathRefused,
+    mypy_path_folders,
     shared_job_name,
     skill_job_name,
     strict_job_name,
@@ -436,10 +439,11 @@ def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:
     scripts/ whose modules import a module beside them by its bare name, as the deployer suites import harness. A
     skill's scripts/ is checked from inside it, where such imports already resolve.
     """
-    configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    configured = configuration.get("tool", {}).get("mypy", {}).get("mypy_path", [])
-    if not isinstance(configured, list):
-        return ["pyproject.toml: [tool.mypy] mypy_path must be a list"]
+    try:
+        folders = mypy_path_folders(root / PYPROJECT)
+    except MypyPathRefused as refused:
+        return [f"{PYPROJECT}: {refused}"]
+    configured = [f"{MYPY_PATH_PREFIX}{folder}" for folder in folders or []]
     expected: dict[str, str] = {}
     unreadable: list[str] = []
     skill_scripts = set(skill_script_directories(root))

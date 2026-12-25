@@ -406,6 +406,25 @@ def test_git_s_failure_to_list_the_files_ends_with_failed(tmp_path: Path, capsys
     assert capsys.readouterr().out == "FAILED\tgit cannot list the repository's files: not a git repository\n"
 
 
+def test_a_sentence_after_a_comment_over_several_lines_keeps_its_line_and_nothing_inside_the_comment_is_listed(
+    tmp_path: Path,
+) -> None:
+    # The comment is kept as the line ends it holds, so a fact after it names the line the file has.
+    guide = (
+        "# Guide\n\n<!--\nFor Linux, read /sys/ where Windows has none.\n-->\n\n"
+        "For Linux, read /proc/ where Windows has none.\n"
+    )
+    assert facts(tmp_path, {"guide.md": guide}) == [
+        (
+            "LINUX_ONLY",
+            "guide.md:7",
+            "sentence",
+            "For Linux, /proc/",
+            "For Linux, read /proc/ where Windows has none.",
+        ),
+    ]
+
+
 def test_a_comment_opener_and_closer_that_code_spans_show_hide_nothing_between_them(tmp_path: Path) -> None:
     # GitHub shows a `<!--` in a code span as text, so the sentence after it is read, as hidden_comments reads one.
     guide = "Open a comment with `<!--`.\n\nFor Linux, read /proc/ where Windows has none.\n\nClose it with `-->`.\n"
