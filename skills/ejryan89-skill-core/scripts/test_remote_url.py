@@ -152,7 +152,7 @@ def test_a_url_that_keys_a_setting_is_redacted_in_the_setting_s_name(key: str, e
         # A name or a path holding an @, which is no URL.
         "remote.me@work.url",
         "branch.me@topic.merge",
-        "includeif.gitdir:/home/a@b/.path",
+        "includeif.gitdir:/srv/a@b/.path",
         "includeif.onbranch:me@topic.path",
         "nodot",
         "",
