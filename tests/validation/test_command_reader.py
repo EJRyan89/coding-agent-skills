@@ -29,6 +29,8 @@ LINKS = {
     "a lookup": "x{i} = shutil.which(x{p})",
     "a list's first item": "x{i} = [x{p}]",
     "the left side of a +": "x{i} = x{p} + ['status']",
+    "the right side of a + after an empty list": "x{i} = [] + x{p}",
+    "the right side of a + after an empty tuple": "x{i} = () + x{p}",
     "an unpacking": "x{i} = [*x{p}]",
     "a walrus": "x{i} = (y{i} := x{p})",
     "a path method": "x{i} = pathlib.Path(x{p}).resolve()",
