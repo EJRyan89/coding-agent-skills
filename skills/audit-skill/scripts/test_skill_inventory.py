@@ -6443,6 +6443,12 @@ def test_a_grant_of_a_repository_code_script_an_unknown_fence_shows_is_reported(
     assert reported([]) == []
 
 
+def test_a_fence_in_the_frontmatter_gets_no_unknown_fence_cue(tmp_path: Path) -> None:
+    frontmatter = "---\nname: x\ndescription: |\n  Runs:\n\n  ```\n  git push\n  ```\n---\n"
+    skill = write(tmp_path / "SKILL.md", frontmatter + "```\ngit push\n```\n")
+    assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == [10]
+
+
 def test_a_script_file_holding_a_fence_line_gets_no_unknown_fence_cue(tmp_path: Path) -> None:
     script = write(tmp_path / "scripts" / "notes.py", 'TEXT = """\n```posh\ngit push\n```\n"""\n')
     assert cued_lines(skill_inventory.scan([script]), "unknown-fence") == []

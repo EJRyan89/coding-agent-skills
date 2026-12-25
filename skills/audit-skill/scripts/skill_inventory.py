@@ -3405,7 +3405,7 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
             languages, _ = parse_fences(lines)
         else:
             start, languages = 0, [path.suffix.casefold().lstrip(".") or "text"] * len(lines)
-        unknown = unknown_fences(lines, start) if path.suffix.casefold() == ".md" else {}
+        unknown = unknown_fences(lines) if path.suffix.casefold() == ".md" else {}
         file_commands, unread = shell_file_commands(path, text, lines, start)
         for index in range(start, len(lines)):
             line, language = lines[index], languages[index]
@@ -3462,13 +3462,10 @@ def compared_status(folder: Path) -> list[str]:
         return [withheld_line("status-lines", refused.stated)]
 
 
-def unknown_fences(lines: list[str], start: int) -> dict[int, str]:
-    """The label as written, or `none`, of each fence below the frontmatter whose label is unknown, by the index of its
-    opening line."""
+def unknown_fences(lines: list[str]) -> dict[int, str]:
+    """The label as written, or `none`, of each fence whose label is unknown, by the index of its opening line."""
     return {
-        fence.opener: fence.language or "none"
-        for fence in find_fences(lines)
-        if fence.opener >= start and fence_kind(fence) == UNKNOWN_FENCE
+        fence.opener: fence.language or "none" for fence in find_fences(lines) if fence_kind(fence) == UNKNOWN_FENCE
     }
 
 
@@ -5733,7 +5730,8 @@ def command_script_names(
 ) -> list[tuple[Path, int, str, int, str, Path]]:
     """Each script the Markdown's commands name, through the skill-directory variable or from the repository root, as
     a repository skill runs a tool, by a suffix SCRIPT_FILE knows. Each is given by the Markdown file, its line, the
-    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not."""
+    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not.
+    A script only an unknown fence names is not found."""
     found: list[tuple[Path, int, str, int, str, Path]] = []
     for path, lines in markdown:
         start = body_start(lines)
