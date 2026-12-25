@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
+from link_probe import UnreadableLink, is_link_or_junction, is_plain_directory, is_plain_file, link_text
 
 # The value Windows gives a reparse point's attribute, written out so the rule is held to it, not to the constant.
 REPARSE_POINT = 0x400
@@ -100,3 +100,30 @@ class LinkProbeTests(unittest.TestCase):
                 is_link_or_junction(self.folder)
             self.assertFalse(is_plain_directory(self.folder))
             self.assertFalse(is_plain_file(self.file))
+
+
+class LinkTextTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_s_text_is_returned_as_written_with_repeated_separators_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            link = Path(temporary) / "link"
+            link.symlink_to("a//b")
+            self.assertEqual("a//b", link_text(link))
+
+    def test_a_reparse_point_windows_cannot_read_raises_an_oserror_that_gives_the_reason(self) -> None:
+        # Windows's os.readlink raises ValueError for a reparse point other than a symbolic link or a junction.
+        with (
+            mock.patch.object(os, "readlink", side_effect=ValueError("not a symbolic link")),
+            self.assertRaises(UnreadableLink) as raised,
+        ):
+            link_text("alias")
+        self.assertIsInstance(raised.exception, OSError)
+        self.assertEqual("not a symbolic link", str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, ValueError)
+
+    def test_any_other_oserror_is_raised_as_it_is(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            (Path(temporary) / "file").write_text("", encoding="utf-8")
+            with self.assertRaises(OSError) as raised:
+                link_text(Path(temporary) / "file")
+        self.assertNotIsInstance(raised.exception, UnreadableLink)

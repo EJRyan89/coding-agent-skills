@@ -535,8 +535,9 @@ TEXT_WORKFLOW = "pull-request-text.yml"
 # runtime-changelogs.yml Thursday's, the day after that, and python-diagnostics.yml Friday's, the day after that.
 # mutation.yml runs on pull requests only, also without pull_request_target, and its job is not the required check;
 # mutation_job_problems holds it to running once a pull request is ready, never on a push to one. TEXT_WORKFLOW runs
-# on pull requests only, also without pull_request_target, TOKEN_STEPS names none of its steps, and its one job, which
-# text_workflow_problems holds, is the second required check.
+# on pull requests only, also without pull_request_target; TOKEN_STEPS names its base job's one step, and its
+# title-and-body job, which needs that job and which text_workflow_problems holds with it, is the second required
+# check.
 WORKFLOW_GUARDS: dict[str, tuple[list[str], set[str], tuple[str, ...]]] = {
     "deployable.yml": (
         ["workflow_dispatch", "schedule"],
@@ -585,9 +586,11 @@ CHANGELOG_WATCH = 'python3 tools/runtime_changelogs.py --summary "$GITHUB_STEP_S
 
 # Each step, by its job and its name, that is given the token, with the one command it runs: validate.yml's open-issue
 # query, which asks GitHub whether each issue a malformed-input known failure names is open, from a program that
-# imports none of the policy checks and starts no suite; and runtime-changelogs.yml's watch, which sends it to
+# imports none of the policy checks and starts no suite; runtime-changelogs.yml's watch, which sends it to
 # api.github.com alone, so the releases API answers under the token's limit rather than a hosted runner address's
-# shared one. No other step of any workflow is given it, and no other step of its job runs a command.
+# shared one; and TEXT_WORKFLOW's base check, which asks GitHub whether the pull request's base changed after its newest
+# Validation run started, from a program that imports ejryan89-skill-core alone. No other step of any workflow is given
+# it, and no other step of its job runs a command.
 TOKEN_STEPS: dict[str, dict[tuple[str, str], str]] = {
     "validate.yml": {
         ("known-failures", "Ask whether each known failure's issue is open"): "python -B tests/known_failure_issues.py",
@@ -595,10 +598,17 @@ TOKEN_STEPS: dict[str, dict[tuple[str, str], str]] = {
     "runtime-changelogs.yml": {
         ("changelogs", "Watch the changelogs and the guidance pages"): CHANGELOG_WATCH,
     },
+    TEXT_WORKFLOW: {
+        ("base", "Ask whether the base changed since Validation started"): "python -B tests/pull_request_base.py",
+    },
 }
 # A token step's job permissions where they are not TOKEN_JOB_PERMISSIONS: the watch reads the checkout and GitHub's
-# public releases, and no issue, so its job reads `contents` alone.
-TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {"runtime-changelogs.yml": {"contents": "read"}}
+# public releases, and no issue, so its job reads `contents` alone; the base check reads the pull request's timeline,
+# which `issues` grants, and validate.yml's runs on its head, which `actions` grants.
+TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {
+    "runtime-changelogs.yml": {"contents": "read"},
+    TEXT_WORKFLOW: {"contents": "read", "issues": "read", "actions": "read"},
+}
 
 
 # What a token step's job runs when the workflow runs on a pull request and the job's checkout takes no input but
@@ -1260,12 +1270,29 @@ def _values(node: Node, key: str) -> list[str]:
 # run, whose text it replaces.
 TEXT_TRIGGERS = ["opened", "synchronize", "reopened", "edited"]
 TEXT_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}
-# The one step's script but its comments: a base change, which does not rerun Validation, fails the check until a
-# push or a reopening runs both again; then the title and the body go from the payload to files, never through an
-# expression, and the runner runs the checks that judge them alone.
+# The title-and-body job's first step's script: it fails unless the base job succeeded. The job runs whatever the base
+# job did, since a required check skipped with it would count as passing.
+TEXT_BASE_GATE = [
+    'if [ "$BASE" != success ]; then',
+    'echo "::error::The base check did not pass: $BASE."',
+    # The runner's rule and FAILED line, from which the shepherd names a failing check, so its DEFECT line names this.
+    'echo "======================================================================"',
+    'echo "FAILED Pull request base"',
+    "exit 1",
+    "fi",
+]
+# The base job's one command, which TOKEN_STEPS gives the token: tests/pull_request_base.py fails while the newest
+# Validation run on the head started before the pull request's newest base change.
+TEXT_BASE_CHECK = "python -B tests/pull_request_base.py"
+# The title-and-body job's checking step's script but its comments: a base change, which does not rerun Validation,
+# fails the check at once on the event that made it; then the title and the body go from the payload to files, never
+# through an expression, and the runner runs the checks that judge them alone.
 TEXT_SCRIPT = [
     'if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then',
     'echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull request."',
+    # The runner's rule and FAILED line, as TEXT_BASE_GATE prints them, so the shepherd's DEFECT line names the check.
+    'echo "======================================================================"',
+    'echo "FAILED Pull request base"',
     "exit 1",
     "fi",
     'jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"',
@@ -1274,30 +1301,54 @@ TEXT_SCRIPT = [
     '"$RUNNER_TEMP/pull-request-body.md"',
 ]
 TEXT_JOBS: dict[str, dict[str, object]] = {
-    "title-and-body": {
-        "name": TEXT_CHECK,
+    "base": {
+        "name": "Pull request base",
         "needs": None,
         "if": None,
+        "runs-on": "ubuntu-latest",
+        "strategy": None,
+        "timeout-minutes": "5",
+        "checkout": dict(NO_STORED_CREDENTIAL),
+        "python": {"python-version": "3.12"},
+        "scripts": [[TEXT_BASE_CHECK]],
+        "shells": [None],
+        "envs": [{"GH_TOKEN": "${{ github.token }}"}],
+        "ids": [],
+        "order": ["checkout", "setup-python", "run"],
+        "artifacts": [],
+        "caches": [],
+    },
+    "title-and-body": {
+        "name": TEXT_CHECK,
+        "needs": "base",
+        "if": "${{ !cancelled() }}",
         "runs-on": "ubuntu-latest",
         "strategy": None,
         "timeout-minutes": "10",
         "checkout": {"fetch-depth": "0", **NO_STORED_CREDENTIAL},
         "python": {"python-version": "3.12"},
-        "scripts": [TEXT_SCRIPT],
-        "shells": [None],
-        "envs": [None],
+        "scripts": [TEXT_BASE_GATE, TEXT_SCRIPT],
+        "shells": [None, None],
+        "envs": [{"BASE": "${{ needs.base.result }}"}, None],
         "ids": [],
-        "order": ["checkout", "setup-python", "run"],
+        "order": ["run", "checkout", "setup-python", "run"],
         "artifacts": [],
         "caches": [],
-    }
+    },
+}
+# Each job's permissions: the base job's are its token step's, and the title-and-body job reads `contents` alone.
+TEXT_PERMISSIONS: dict[str, dict[str, str]] = {
+    "base": {"contents": "read", "issues": "read", "actions": "read"},
+    "title-and-body": {"contents": "read"},
 }
 
 
 def text_workflow_problems(workflow: str) -> list[str]:
-    """Report how TEXT_WORKFLOW departs from judging each event's title and body: named TEXT_CHECK, on TEXT_TRIGGERS,
-    one run per pull request at a time as TEXT_CONCURRENCY says, and the one job TEXT_JOBS gives, reading `contents`
-    alone, never told to go on after an error."""
+    """Report how TEXT_WORKFLOW departs from judging each event's title and body and the pull request's base: named
+    TEXT_CHECK, on TEXT_TRIGGERS, one run per pull request at a time as TEXT_CONCURRENCY says, and the jobs TEXT_JOBS
+    gives, the base job asking whether the base changed after the newest Validation run started and the title-and-body
+    job, the required check, needing it and failing unless it succeeded, each with the permissions TEXT_PERMISSIONS
+    gives it, never told to go on after an error."""
     tree = read_workflow(workflow)
     problems: list[str] = []
     if not isinstance(tree, dict) or tree.get("name") != TEXT_CHECK:
@@ -1318,8 +1369,8 @@ def text_workflow_problems(workflow: str) -> list[str]:
             for key, value in expected.items()
             if found[key] != value
         ]
-        if job.get("permissions") != {"contents": "read"}:
-            problems.append(f"the {name} job's permissions are {job.get('permissions')}, not exactly `contents: read`")
+        if job.get("permissions") != TEXT_PERMISSIONS[name]:
+            problems.append(f"the {name} job's permissions are {job.get('permissions')}, not {TEXT_PERMISSIONS[name]}")
         if "continue-on-error" in job or any("continue-on-error" in step or "if" in step for step in _steps(job)):
             problems.append(f"the {name} job skips a step or goes on after an error")
     return problems

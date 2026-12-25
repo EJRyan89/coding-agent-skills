@@ -240,7 +240,8 @@ def _plugin_release_build(folder: Path) -> object:
 def _skill_evals(folder: Path) -> object:
     results = folder / "results.md"
     results.write_text("results\n", encoding="utf-8")
-    outcome = ended(lambda: skill_evals.record_reading("alpha", "agrees", results))
+    seams = skill_evals.Seams(results_root=folder, results_path=Path(results.name))
+    outcome = ended(lambda: skill_evals.record_reading("alpha", "agrees", seams))
     return outcome, results.read_text(encoding="utf-8")
 
 
@@ -416,7 +417,7 @@ def _remove_briefs(folder: Path) -> object:
 
 def _write_json(folder: Path) -> object:
     path = folder / "record.json"
-    return raised(OSError, lambda: audit_repository.write_json(path, {})), path.exists()
+    return raised(OSError, lambda: audit_repository.write_json(folder, path.name, {})), path.exists()
 
 
 REFUSALS: tuple[Row, ...] = (
