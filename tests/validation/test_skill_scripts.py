@@ -978,6 +978,7 @@ class SkillScriptsFixtures(unittest.TestCase):
                 '[ "$#" -ge 2 ] || exit 64\necho "#"; exit 3\nexit "4"\ncommand exit 5\nexit \\\n  6\n'
                 'echo "would exit 7 now"\ncat <<\'TEXT\'\nthen exit 8 here\nTEXT\nexit "$CODE"\n',
                 encoding="utf-8",
+                newline="\n",
             )
             (scripts / "unread.sh").write_text("if then\n  exit 3\n", encoding="utf-8")
             doc = '"Script results" in docs/adding-a-skill.md'
