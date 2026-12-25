@@ -114,6 +114,13 @@ def test_the_catalogue_names_each_wrapper_and_find_s_actions() -> None:
         (["strace", "-f", "-o", "log", "-e", "trace=all", "-s", "80", "git"], ["git"]),
         (["strace", "--output=log", "--quiet", "git"], ["git"]),
         (["ltrace", "-f", "-o", "log", "-l", "lib", "git"], ["git"]),
+        # A wrapper is read by its file name, as Bash finds it, so a path or .exe runs the same wrapper.
+        (["/usr/bin/env", "A=1", "git", "push"], ["git", "push"]),
+        (["/usr/bin/sudo", "-u", "me", "git"], ["git"]),
+        (["env.exe", "-i", "git"], ["git"]),
+        (["/opt/homebrew/bin/gtimeout", "5", "git"], ["git"]),
+        (["/usr/bin/command", "-v", "git"], []),
+        (["/usr/bin/jobs", "-x", "git", "status"], ["git", "status"]),
     ],
 )
 def test_unwrapped_reads_past_a_wrapper_to_the_command_it_runs(words: list[str], program: list[str]) -> None:
@@ -137,6 +144,13 @@ def test_unwrapped_reads_past_a_wrapper_to_the_command_it_runs(words: list[str],
         (["sudo", "--us", "me", "git"], "sudo --us"),
         (["doas", "--user", "me", "git"], "doas --user"),
         (["chronic", "-x", "git"], "chronic -x"),
+        # A wrapper by its path is named as written.
+        (["/usr/bin/timeout", "--sig", "TERM", "5", "git"], "/usr/bin/timeout --sig"),
+        (["/usr/bin/fc", "-s"], "/usr/bin/fc runs commands again from the history"),
+        (["/usr/bin/jobs", "-q", "git", "status"], "/usr/bin/jobs -q"),
+        (["jobs", "-q", "git", "status"], "jobs -q"),
+        (["/usr/bin/env", "-S", "-W git"], "/usr/bin/env -W"),
+        (["genv", "-S", "-W git"], "genv -W"),
     ],
 )
 def test_an_option_the_table_does_not_settle_leaves_the_program_unread(words: list[str], unread: str) -> None:

@@ -51,7 +51,9 @@ Each check is judged from the session's stream, never from what the model report
                                                       each line above from VALIDATED to UNGUARDED
   FAILED "<reason>"                                   the checkout is refused, before HOME, or the home cannot be
                                                       made a git repository of its own, a plugin cannot be built,
-                                                      or a file of the home cannot be written
+                                                      or a file of the home cannot be written, or run_main's line
+                                                      for an error the script does not classify ("Script
+                                                      results" in docs/adding-a-skill.md)
   REMOVED "<dir>" or HOME_KEPT "<dir>" "<reason>"     as tools/runtime_canary.py ends
 
 A check fails on a FAILED or *_FAILED line, an UNDISCOVERED line, a RUNTIME line that did not run, a main-session

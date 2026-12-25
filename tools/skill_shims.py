@@ -2,7 +2,8 @@
 
 Usage:
   python tools/skill_shims.py           report every missing, stale, or stray shim file, each on a STALE <file> line
-  python tools/skill_shims.py --write   write each missing or stale shim file from its skill's frontmatter
+  python tools/skill_shims.py --write   write each missing or stale shim file from its skill's frontmatter,
+                                        each on a WROTE <file> line, then report as above
 
 Codex and Copilot CLI find this repository's own skills through .agents/skills/<name>/. A shim folder holds SKILL.md,
 which carries the skill's frontmatter unchanged, the part of SKILL.md a runtime reads before choosing the skill (Codex,

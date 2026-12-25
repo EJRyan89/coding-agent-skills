@@ -19,14 +19,9 @@ A skill whose subagent reads a prompt file a script writes at runtime shows the 
 files. This tool renders the prompts of the roles it samples from the repository's fixtures, the way a fixture canary
 does, with no model and no network, in a throwaway folder under the system temporary directory, and keeps each as
 docs/runtime-prompts/<skill>/<role>.txt, where `skill_inventory.py scan` measures it. RENDERERS names the skills and
-each renderer the roles it samples: every role a review-prs or review-document fixture run writes a prompt for, with
-review-prs' skill-audit specialist, from the scenario whose new skill its condition measures, its generic reviewer's
-prompt for a change that adds a binary the review cannot read, as generic-review-binary, and its prompt for the
-bounded Copilot CLI host, review-insights' synthesis, of review-repository the
-sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says, and of
-audit-repository the brief of each audit, from fixed inputs, as `audit_repository` says. The
-throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the
-same everywhere; its paths are therefore shorter than a real run's, and its estimate slightly low.
+each renderer the roles it samples, from fixed inputs. The throwaway folder reads as <temp> and this checkout as
+<source>, so a sample names no machine's paths and renders the same everywhere; its paths are therefore shorter than a
+real run's, and its estimate slightly low.
 The entrypoint sample replaces the fixture's generated commit IDs with <base-commit> and <head-commit>.
 """
 

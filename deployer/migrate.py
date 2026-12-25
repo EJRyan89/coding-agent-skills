@@ -55,7 +55,7 @@ def _migration_candidates(context: Context, old_entry: SourceEntry, kind: ItemKi
             # link to nothing is missing, since nothing can be read through it.
             state = f"is not {kind.type_name}" if file_presence.is_there(destination) else "is missing"
             raise DeployError(f"ERROR: Cannot migrate {subject}: destination {state}.", *restore)
-        if hashing.hash_path(destination) != expected:
+        if not hashing.matches_recorded(destination, hashing.hash_path(destination), expected):
             raise DeployError(f"ERROR: Cannot migrate {subject}: destination differs from the old manifest.", *restore)
         candidates.append(name)
     return candidates

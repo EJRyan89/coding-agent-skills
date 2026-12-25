@@ -170,10 +170,11 @@ naming one of its files, quoted, before any *: no path is normalized, so it matc
 every .. path out of it. OPEN_PATH_ALLOWED <entry> is any other pattern whose first * does not follow a space
 outside quotes, such as scripts/* or tool.py*: the * continues the path before it, so the pattern matches every file
 that path starts and every .. path out of it; a pattern ends a script's path at its closing quote, or at a space
-when unquoted, before any *. NO_SCRIPT_ALLOWED <entry> is any other pattern with a * whose text before it names no
-script: after the program, and capital-letter switches that take no value such as -B, no path ending in a script's
-suffix, nor, for git or gh, a subcommand right after the program; so python *, bash -c *, or git * pre-approves any
-code or subcommand the * supplies. A command is a fence command, each line of a shell or PowerShell fence that is
+when unquoted, before any *. NO_SCRIPT_ALLOWED <entry> is any other pattern with a * whose text before it runs no
+script: no path ending in a script's suffix as the program, or after an interpreter and the options its table reads,
+such as Python's -B, -u, or -X utf8, nor, for git or gh, a subcommand right after the program; so python *,
+bash -c *, or git * pre-approves any code or subcommand the * supplies, and cp before a script's path lets the skill
+overwrite any file with it. A command is a fence command, each line of a shell or PowerShell fence that is
 no comment, a console session's commands alone, as the Bash paragraph below reads them, and in a POSIX shell's, fish's,
 or console fence a line a backslash continues joined with the next, as Bash joins them, on its first line; or a code
 span outside a fence that runs a script: a program and a script's path as that rule reads them.
@@ -341,7 +342,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from itertools import dropwhile, pairwise
+from itertools import dropwhile, pairwise, takewhile
 from types import MappingProxyType
 from typing import Any, NamedTuple, TypeVar, override
 
@@ -538,10 +539,6 @@ COMMAND_WORD = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s\"']+")
 SCRIPT_FILE = re.compile(
     rf"[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})", re.IGNORECASE
 )
-# The switches an interpreter may take before the script it runs: capital-letter flags that take no value, such as
-# Python's -B and -I. A lowercase switch such as -c, -e, or -m, a word such as -Command, or one that takes a value,
-# such as -X, runs code, a module, or an option's value rather than the script.
-SCRIPT_SWITCH = re.compile(r"-[BEIOPRS]+")
 # The programs a grant may name by a subcommand, which must follow the program directly.
 SUBCOMMAND_PROGRAMS = frozenset({"git", "gh"})
 # The programs that read or list files, which a skill's own tools do instead.
@@ -587,6 +584,10 @@ INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
 # selectors, such as -3 or -3.11-64, which come before Python's own options.
 PYTHON_VALUE_OPTIONS = frozenset({"X", "W"})
 PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
+# Python's options that take no value and still run the script after them, alone or in a group such as -Bu. -h and
+# -V print and exit, and -c and -m run code or a module, so none of them is here; script_index reads an option outside
+# these tables as running no script.
+PYTHON_FLAG_OPTIONS = frozenset("bBdEiIOPqRsSuvx")
 LAUNCHER_VERSION = re.compile(r"-(?:\d[\w.-]*|V:\S+)")
 # Node's options that run code from the command line, and those that take the next word as a value.
 NODE_INLINE_OPTIONS = frozenset({"--eval", "--print"})
@@ -1821,8 +1822,9 @@ def runs_repository_code(script: Path, skill: Path | None = None) -> bool:
 
 
 def repository_code_commands(skill_dir: Path, commands: list[tuple[int, str]]) -> frozenset[str]:
-    """The commands, each part of a joined line on its own, that run a script, through the skill's directory, that
-    declares it starts repository code."""
+    """The commands, each part of a joined line on its own, that name a script, through the skill's directory, that
+    declares it starts repository code. A command is read as running such a script whatever its program, so one that
+    only copies or reads it, as cp does, keeps prompting too: it errs toward prompting, never toward a grant."""
     return frozenset(
         command
         for _, line in commands
@@ -1873,14 +1875,94 @@ def continued_commands(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 
 def runs_a_script(words: list[str]) -> bool:
-    """Whether a command's words run a script by its path: as the program, or after the program and the switches
-    SCRIPT_SWITCH allows."""
+    """Whether a command's words run a script by its path: as the program, or as the file an interpreter runs, where
+    script_index finds it. Any other program, such as cp or cat, takes the path as a file it reads or writes."""
     if not words:
         return False
     if SCRIPT_FILE.fullmatch(words[0]):
         return True
-    rest = list(dropwhile(SCRIPT_SWITCH.fullmatch, words[1:]))
-    return bool(rest) and SCRIPT_FILE.fullmatch(rest[0]) is not None
+    index = script_index(words[0], words[1:])
+    return index is not None and index < len(words) - 1 and SCRIPT_FILE.fullmatch(words[1 + index]) is not None
+
+
+def script_index(program: str, arguments: list[str]) -> int | None:
+    """Where, among an interpreter's arguments, the file it runs as its script stands, read by its program's options:
+    Python's and the Windows launcher's (python_script_index), Node's (node_script_index), and a POSIX shell's, as
+    command_wrappers' SCRIPT_SHELLS names one, or PowerShell's, each read as running the word right after it. None for
+    a program that is no interpreter, which runs no script it is given. Two stated limits, each reading a grant as
+    running no script, which reports it rather than passing it, and neither a form any skill here writes: a shell's or
+    PowerShell's option before the script, as in `bash -e` or `pwsh -File`, and a runtime outside these, such as Bun
+    or Deno."""
+    if command_wrappers.bash_program(program) in command_wrappers.SCRIPT_SHELLS:
+        return 0
+    interpreter = INTERPRETER.fullmatch(program)
+    if interpreter is None:
+        return None
+    name = interpreter.group(1).casefold()
+    if name in POWERSHELL_PROGRAMS:
+        return 0
+    if name == "node":
+        return node_script_index(arguments)
+    versions = sum(1 for _ in takewhile(LAUNCHER_VERSION.fullmatch, arguments)) if name == "py" else 0
+    index = python_script_index(arguments[versions:])
+    return None if index is None else versions + index
+
+
+def python_script_index(arguments: list[str]) -> int | None:
+    """Where Python's script stands among its arguments: the first word that is no option, or the word after `--`,
+    past each option PYTHON_FLAG_OPTIONS holds, alone or grouped, and the value each of PYTHON_VALUE_OPTIONS and
+    PYTHON_LONG_VALUE_OPTIONS takes, as the rest of its group or as the next word. None when an option runs code, a
+    module, or standard input, or is one these tables do not hold, which reads as running no script."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            return index + 1
+        if not word.startswith("-"):
+            return index
+        if word in PYTHON_LONG_VALUE_OPTIONS:
+            index += 2
+            continue
+        if word.startswith("--") or word == "-":
+            return None
+        spanned = python_group_words(word[1:])
+        if spanned is None:
+            return None
+        index += spanned
+    return None
+
+
+def python_group_words(letters: str) -> int | None:
+    """How many words a group of Python's one-letter options spans: one, or two when it ends at an option that takes
+    the next word as its value, as -X does in `-X utf8` and `-uX utf8`; a value written in the group, as -Wignore,
+    ends it. None for a letter neither table holds."""
+    for position, letter in enumerate(letters):
+        if letter in PYTHON_VALUE_OPTIONS:
+            return 2 if position == len(letters) - 1 else 1
+        if letter not in PYTHON_FLAG_OPTIONS:
+            return None
+    return 1
+
+
+def node_script_index(arguments: list[str]) -> int | None:
+    """Where Node's script stands among its arguments: the first word that is no option, or the word after `--`, past
+    each option of NODE_VALUE_OPTIONS and its value, as the next word or, for a long option, after `=`. None for any
+    other option, which reads as running no script: Node has more options than a table here holds, and -e and -p run
+    code."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            return index + 1
+        if not word.startswith("-"):
+            return index
+        if word in NODE_VALUE_OPTIONS:
+            index += 2
+        elif word.startswith("--") and word.partition("=")[0] in NODE_VALUE_OPTIONS and "=" in word:
+            index += 1
+        else:
+            return None
+    return None
 
 
 def command_words(text: str) -> list[str]:
