@@ -36,6 +36,8 @@ READ = FieldReader(StateFieldError)
 
 # What a refused state lock tells the user to keep on a local disk.
 STATE_LOCK_PLACE = "the review state"
+# Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for each skill that runs it.
+WRITES_OUTSIDE_WORKSPACE = "the review state and its lock, in .coding-agent-skills/code-review of the home folder"
 
 
 def default_state_path() -> Path:

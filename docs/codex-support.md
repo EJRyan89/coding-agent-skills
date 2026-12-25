@@ -24,7 +24,7 @@ On Linux and macOS, Codex looks for personal skills under `HOME` ([Agent Skills]
 
 ## Running skill scripts
 
-The skills' scripts run in Codex's sandbox. On Windows, Codex CLI cannot run them until the two machine-level settings below are in place, and on every platform a skill that reaches the network needs the [network access](#network-access) setting. On Linux and macOS neither applies, since both are Windows settings, and the skills' commands name Python `python3`, as Linux distributions and macOS installs do. Codex's sandbox on Linux and WSL2 is bubblewrap, which [On Linux](installation.md#on-linux) installs, with the AppArmor note [Codex's sandboxing guide](https://learn.chatgpt.com/docs/sandboxing) gives for Ubuntu releases that restrict user namespaces; on macOS it is the system's Seatbelt, which needs no setup. The runtime canary has run the skills in Codex on macOS and on Linux in WSL2 Ubuntu, so a script Codex refuses there is worth reporting. Claude Code and Copilot CLI need neither. The Codex desktop app sets up its own sandbox, which the CLI does not inherit, so a skill that works in the app can still fail in `codex` or `codex exec`.
+The skills' scripts run in Codex's sandbox. On Windows, Codex CLI cannot run them until that machine has the settings "[Windows sandbox mode](#windows-sandbox-mode)" and "[Python app execution aliases](#python-app-execution-aliases)" give, which Linux and macOS have no use for. On every platform a skill that reaches the network needs the [network access](#network-access) setting, and one that keeps a store in your home folder or changes a repository's `.git` needs that [write allowed](#writing-outside-the-workspace). On Linux and macOS the skills' commands name Python `python3`, as Linux distributions and macOS installs do. Codex's sandbox on Linux and WSL2 is bubblewrap, which [On Linux](installation.md#on-linux) installs, with the AppArmor note [Codex's sandboxing guide](https://learn.chatgpt.com/docs/sandboxing) gives for Ubuntu releases that restrict user namespaces; on macOS it is the system's Seatbelt, which needs no setup. The runtime canary has run the skills in Codex on macOS and on Linux in WSL2 Ubuntu, so a script Codex refuses there is worth reporting. Claude Code and Copilot CLI need none of these settings. The Codex desktop app sets up its own sandbox, which the CLI does not inherit, so a skill that works in the app can still fail in `codex` or `codex exec`.
 
 ## Windows sandbox mode
 
@@ -86,7 +86,7 @@ extends = ":workspace"
 enabled = true
 ```
 
-`extends = ":workspace"` keeps the built-in `:workspace` profile's file rules, which let a command write in the workspace and the temporary directories, and `network.enabled` opens the network to every command under the profile. Without the `network_proxy` feature, Codex applies no domain rules to that network ([configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)). `codex debug prompt-input` says `Network access is enabled` once the profile is read. To confirm that `gh` reaches GitHub from the sandbox, without starting a model:
+`extends = ":workspace"` keeps the built-in `:workspace` profile's file rules, which let a command write in the workspace and the temporary directories but not in a repository's `.git`, so a `git fetch` reaches its remote and still cannot store what it fetched until [the write is allowed too](#writing-outside-the-workspace), and `network.enabled` opens the network to every command under the profile. Without the `network_proxy` feature, Codex applies no domain rules to that network ([configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)). `codex debug prompt-input` says `Network access is enabled` once the profile is read. To confirm that `gh` reaches GitHub from the sandbox, without starting a model:
 
 ```powershell
 codex sandbox --permission-profile skills-network -- gh api rate_limit --jq .rate.limit
@@ -122,6 +122,41 @@ codex execpolicy check --pretty --rules "$HOME/.codex/rules/default.rules" -- py
 ```
 
 It prints `"decision": "allow"` and the prefix that matched, and no matched rule when the pattern and the command differ. The runtime canary runs Codex with `--ignore-rules`, so it does not exercise this route.
+
+## Writing outside the workspace
+
+Codex's default sandbox lets a command write in the working directory and the temporary directories, and refuses every other write. Inside the working directory it also keeps `.git` read-only, and for a linked worktree the git folder its `.git` file names ([Approvals and security](https://learn.chatgpt.com/docs/agent-approvals-security)). So from the sandbox a skill cannot change a store in your home folder, such as the code-review state, the flag store, or a Claude Code memory store, nor a file your configuration puts elsewhere, nor a branch, a ref, or what a `git fetch` brings back. In an interactive session Codex asks you to approve the command to run outside the sandbox, and `codex exec`, which asks for no approval, fails it. The [Runtime support](skills.md#runtime-support) table marks these skills partial on Codex, lacking `write-outside-workspace`. These routes let them write, as with the network.
+
+To run one skill's commands outside the sandbox, add a prefix rule for its script, as [Network access](#network-access) shows. Codex then runs that script as you, outside the sandbox and without asking, whatever arguments follow ([Rules](https://learn.chatgpt.com/docs/agent-configuration/rules)): it can write anywhere you can, not only in the store it keeps, and it reaches the network too. It is the one route here that also covers a skill that changes many repositories, such as `repo-cleanup`, or your installed skills, such as `update-coding-agent-skills`.
+
+To keep every command in the sandbox and open the folders you name to all of them, list each one with `"write"` in the `filesystem` table of a [permission profile](https://learn.chatgpt.com/docs/permissions), such as the one that opens the network:
+
+```toml
+default_permissions = "skills-write"
+[permissions.skills-write]
+extends = ":workspace"
+[permissions.skills-write.filesystem]
+"~/.coding-agent-skills/code-review" = "write"
+[permissions.skills-write.filesystem.":workspace_roots"]
+".git" = "write"
+```
+
+Add the folders your code-review configuration names, and for `curate-agent-memory` the project's memory folder. The last table opens the `.git` folder of the repository you start Codex in. For a linked worktree, name the `.git` folder of the main checkout by its path in the first table instead, since the worktree's own `.git` is a file that points there. Leave the `.git` lines out unless a skill needs them: whatever may write a repository's `.git` can add a hook or a setting that runs a program the next time you use git there, outside the sandbox.
+
+With the older sandbox settings, which do not combine with a profile, name the same folders, `.git` included, by their full paths in `writable_roots`:
+
+```toml
+[sandbox_workspace_write]
+writable_roots = ["/home/<user>/.coding-agent-skills/code-review"]
+```
+
+To confirm a folder is open, without starting a model, make a file there from the sandbox and delete it afterwards:
+
+```bash
+codex sandbox --permission-profile skills-write -- touch "$HOME/.coding-agent-skills/code-review/probe"
+```
+
+It prints nothing when the write is allowed, and `Operation not permitted` or `Permission denied` when it is not. With the older settings, pass `-c sandbox_mode=workspace-write` in place of the profile.
 
 ## Python app execution aliases
 

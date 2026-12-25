@@ -307,10 +307,11 @@ printed without its whitespace and control characters, so it stays one field of 
 
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
-<tool>, user-only, agent <name>, tool <name>, git <subcommand> <script>, or skill <name> for a skill it invokes that
-needs it, without that skill's user-only start. It reads a Bash script through ejryan89-skill-core's Bash grammar, and
-fails on one the grammar refuses, as on a Python script that does not parse, since the git commands of a script Bash
-would refuse cannot be read.
+<tool>, user-only, agent <name>, tool <name>, git <subcommand> <script>, module <file> for a module a script runs with
+that states a write outside the workspace, or skill <name> for a skill it invokes that needs it, without that skill's
+user-only start. It reads a Bash script through ejryan89-skill-core's Bash grammar, and fails on one the grammar
+refuses, as on a Python script that does not parse, since the git commands of a script Bash would refuse cannot be
+read.
 
 Report and findings: report makes a folder under the temporary directory, owner only, through ejryan89-skill-core's
 private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report, or FAILED cannot
@@ -406,7 +407,7 @@ from markdown_sections import (
     prose_code_spans,
     session_commands,
 )
-from module_assignments import assigned_names, sole_assignment
+from module_assignments import stated_reason
 from name_lists import listed_names
 from path_containment import relative_within, resolved_path, within, written_refusal
 from path_keys import name_matches, opens_as, path_key
@@ -1183,13 +1184,13 @@ TREE_READ_ALLOWED = {
             "linked_target",
             "module_path",
             "named_scripts.by_name",
-            "needs_evidence",
             "nested_flags",
             "outside_lines",
             "outside_scripts",
             "passed_over",
             "python_trees",
             "repository_root",
+            "run_scripts",
             "runs_repository_code",
             "scripts_beside",
             "shown_path",
@@ -1210,8 +1211,9 @@ TREE_READ_ALLOWED = {
     ),
     "script_is_present": (
         "whether a script a command names is there, as the runtime running the command finds it, its links followed; "
-        "one leading out of the skill folder is a script outside it, which the status lines read by design",
-        ("command_scripts", "errexit_starts", "runs_repository_code"),
+        "one leading out of the skill folder is a script outside it, which the status lines and runtime needs read by "
+        "design",
+        ("command_scripts", "errexit_starts", "outside_write_modules.module", "run_scripts", "runs_repository_code"),
     ),
     "listed_entries": (
         "asks a folder outside the examined one how it compares names: the source tree's runtime prompt samples, or "
@@ -1794,12 +1796,27 @@ def grants(pattern: str, command: str) -> bool:
 
 
 def grants_one(pattern: str, command: str) -> bool:
-    """Whether a pattern matches one command, which joins no other."""
+    """Whether a pattern matches one command, which joins no other.
+
+    The text between the pattern's wildcards is found in order, each piece at its first place after the one before,
+    never through a regular expression, which tries every place of each piece: a pull request's author writes both the
+    grant and the command."""
     pattern = trailing_wildcard(pattern)
     if pattern.endswith(" *") and pattern.count("*") == 1 and command == pattern[:-2]:
         return True
-    expression = ".*".join(re.escape(part) for part in pattern.split("*"))
-    return re.fullmatch(expression, command, re.DOTALL) is not None
+    first, *pieces = pattern.split("*")
+    if not pieces:
+        return command == pattern
+    last = pieces.pop()
+    position, end = len(first), len(command) - len(last)
+    if position > end or not command.startswith(first) or not command.endswith(last):
+        return False
+    for piece in pieces:
+        found = command.find(piece, position, end)
+        if found < 0:
+            return False
+        position = found + len(piece)
+    return True
 
 
 def trailing_wildcard(pattern: str) -> str:
@@ -1809,10 +1826,9 @@ def trailing_wildcard(pattern: str) -> str:
 
 def runs_repository_code(script: Path, skill: Path | None = None) -> bool:
     """Whether a Python script a command of the skill folder `skill` runs declares, as a module-level non-empty string,
-    that it starts repository code: one statement at its top level binds the name, and module_assignments'
-    sole_assignment reads it as that name alone, so a chained, unpacking, augmented, or repeated assignment declares
-    nothing, which validation refuses. The script is read where the runtime opens it (`named_bytes`), of the skill
-    folder holding it when no skill is given."""
+    that it starts repository code, as module_assignments' stated_reason reads one, so an assignment of any other form
+    declares nothing, which validation refuses. The script is read where the runtime opens it (`named_bytes`), of the
+    skill folder holding it when no skill is given."""
     folder = skill if skill is not None else script.parent
     present = not passed_over(folder, script) and script_is_present(script)
     text = utf8_text(named_bytes(folder, opened_path(script))) if present else None
@@ -1820,11 +1836,7 @@ def runs_repository_code(script: Path, skill: Path | None = None) -> bool:
         tree = python_reader.parse(text or "")
     except python_reader.CONTENT_ERRORS:
         return False
-    binding = [node for node in tree.body if REPOSITORY_CODE_DECLARATION in assigned_names(node)]
-    if len(binding) != 1 or (assignment := sole_assignment(binding[0])) is None:
-        return False
-    value = assignment[1]
-    return isinstance(value, ast.Constant) and isinstance(value.value, str) and bool(value.value.strip())
+    return stated_reason(tree, REPOSITORY_CODE_DECLARATION) is not None
 
 
 def repository_code_commands(skill_dir: Path, commands: list[tuple[int, str]]) -> frozenset[str]:
@@ -6698,9 +6710,46 @@ def script_git_subcommands(script: Path, text: str | None = None) -> set[str]:
         raise InputError(f"cannot read {posix(script)}: {python_refusal(exc)}") from exc
 
 
+def run_scripts(folder: Path, granted: list[str]) -> list[tuple[Path, str, str]]:
+    """The scripts whose commands show what the skill needs, each with the skill holding it and its path from the skill
+    folder: the skill's own, and each script of a sibling skill a grant runs, outside the examined folder by design, as
+    TREE_READ_ALLOWED states."""
+    own = opened_path(folder)
+    found = [
+        (script, folder.name, posix(script.relative_to(own))) for script in skill_scripts(folder, folder / "scripts")
+    ]
+    for skill, name in runtime_support.granted_sibling_scripts(granted):
+        script = folder.parent / skill / "scripts" / name
+        if script_is_present(script):
+            found.append((script, skill, f"../{skill}/scripts/{name}"))
+    return found
+
+
+def outside_write_modules(folder: Path, script: Path, skill: str, shown: str) -> list[str]:
+    """The modules a Python script the skill runs, held by the skill named `skill`, runs with that state a write outside
+    the workspace, by ejryan89-skill-core's runtime_support, the derivation repository validation shares: each found
+    in the script's own folder, ejryan89-skill-core's scripts, or those of a skill its own depends on, as Python finds
+    it."""
+    if script.suffix.casefold() != ".py":
+        return []
+    skills = folder.parent
+    holders = [skills / name / "scripts" for name in (SKILL_CORE, *skill_closure(skills.parent, skill)[1:])]
+
+    def module(name: str) -> str | None:
+        paths = [place / f"{name}.py" for place in (script.parent, *holders)]
+        found = next((path for path in paths if script_is_present(path)), None)
+        return None if found is None else script_text(folder, found)
+
+    try:
+        return runtime_support.outside_writers(script_text(folder, script), script.stem, module)
+    except python_reader.CONTENT_ERRORS as exc:
+        raise InputError(f"cannot read a module {shown} runs with: {exc}") from exc
+
+
 def needs_evidence(folder: Path, granted: list[str], user_only: bool, tools: list[str]) -> list[tuple[str, str]]:
     """Each runtime capability the skill needs, by the shared derivation, with what shows it: a grant, user-only
-    start, a hooked agent it starts, a network tool it declares, or a git subcommand that reaches a remote."""
+    start, a hooked agent it starts, a network tool it declares, a git subcommand that reaches a remote or writes the
+    repository, or a module that states a write outside the workspace."""
     evidence = [
         (need, f"grant {grant}") for grant in granted for need in runtime_support.frontmatter_needs([grant], False)
     ]
@@ -6713,10 +6762,13 @@ def needs_evidence(folder: Path, granted: list[str], user_only: bool, tools: lis
         evidence += [
             (need, f"tool {tool}") for need in runtime_support.frontmatter_needs([], False, tools=frozenset({tool}))
         ]
-    for script in skill_scripts(folder, folder / "scripts"):
+    for script, skill, shown in run_scripts(folder, granted):
         for subcommand in sorted(script_git_subcommands(script, script_text(folder, script))):
             needs = runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({subcommand}))
-            evidence += [(need, f"git {subcommand} {posix(script.relative_to(opened_path(folder)))}") for need in needs]
+            evidence += [(need, f"git {subcommand} {shown}") for need in runtime_support.CAPABILITIES if need in needs]
+        for name in outside_write_modules(folder, script, skill, shown):
+            needs = runtime_support.frontmatter_needs([], False, writes_outside=True)
+            evidence += [(need, f"module {name}.py") for need in needs]
     return list(dict.fromkeys(evidence))
 
 
@@ -6918,6 +6970,10 @@ def anchored_line(reader: TreeReader, directory: Path, finding: audit_findings.R
     if finding.line > len(lines):
         raise InputError(f"{anchor}, past the file's {len(lines)} lines")
     return flat_text(lines[finding.line - 1]).strip()
+
+
+# Why finding the home folder here is no write there.
+HOME_READS_ALLOWED = {"user_home": "where locate looks for an installed skill, which the audit reads and never changes"}
 
 
 def user_home() -> Path:

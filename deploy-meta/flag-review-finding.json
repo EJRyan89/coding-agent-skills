@@ -2,5 +2,5 @@
     "required_vars": ["PYTHON"],
     "shared_deps": ["runtime-compatibility.md"],
     "skill_deps": ["ejryan89-code-review-core", "ejryan89-skill-core"],
-    "runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}
+    "runtime_support": {"claude-code": "full", "codex": {"level": "partial", "needs": ["write-outside-workspace"], "reason": "The flag store lies in the home folder, which Codex's default sandbox refuses to write, so adding, editing, or resolving a flag asks to run outside the sandbox and codex exec fails it; listing flags works. See \"Writing outside the workspace\" in docs/codex-support.md for the ways to allow the write."}, "copilot-cli": "full"}
 }

@@ -109,6 +109,10 @@ from update_pr_dashboard import (
     validate_tracker_record,
 )
 
+# Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for the skill.
+WRITES_OUTSIDE_WORKSPACE = (
+    "the code-review configuration, in the home folder, and the dashboard file and its record, where it names them"
+)
 # One query per page of 50 open pull requests. A pull request with more than 100 review requests has that connection
 # read again, whole, by `CONNECTION_QUERIES`, so no item is tracked from partial data. The user's latest review is read
 # with its body and whether its first comments reply to review threads, since GitHub records a reply to a thread as a
