@@ -6249,3 +6249,125 @@ class WalkTests(SpecialistFixture, unittest.TestCase):
         ):
             rs.verify_generic_instructions({"suite:walk-review": "0" * 64}, [rs.WALK_ROLE])
         self.assertEqual({}, rs.generic_instructions_hashes(["db-review"]))
+
+    def test_a_walk_refuses_a_run_whose_prepare_recorded_no_hash_of_its_profile(self) -> None:
+        with self.assertRaisesRegex(
+            rs.SpecialistError, "^Prepare recorded no hash of the walk reviewer's profile: .*walk-reviewer.md$"
+        ):
+            rs.verify_generic_instructions({}, [rs.WALK_ROLE])
+
+    def test_a_merged_walk_finding_keeps_the_phase_of_the_wording_it_keeps_or_the_one_phase_given(self) -> None:
+        # One role's two findings at one site merge when one body contains the other; the longer body is kept on
+        # equal severity, and the phase goes with it, or comes from the other finding when the kept one has none.
+        short, long = "Odd.", "Odd. The second class shadows the first."
+        cases = {
+            "the duplicate is replaced": ((short, "walk"), (long, "trace"), "trace"),
+            "the first is kept": ((long, "walk"), (short, "trace"), "walk"),
+            "only the replacing one gives a phase": ((short, None), (long, "tests"), "tests"),
+            "only the kept one gives a phase": ((long, "spec"), (short, None), "spec"),
+            "only the replaced one gives a phase": ((short, "spec"), (long, None), "spec"),
+            "only the dropped one gives a phase": ((long, None), (short, "walk"), "walk"),
+        }
+        plan = self.walk_plan(walk_threshold=0)
+        request = json.loads(self.request_path.read_text(encoding="utf-8"))
+        for name, (first, second, phase) in cases.items():
+            with self.subTest(name):
+                self.write(
+                    plan,
+                    rs.WALK_ROLE,
+                    [
+                        {
+                            "path": "src/A.cs",
+                            "line": 2,
+                            "severity": "SHOULD_FIX",
+                            "category": "C#",
+                            "body": body,
+                            **({"phase": given} if given else {}),
+                        }
+                        for body, given in (first, second)
+                    ],
+                )
+                result = rs.assemble(plan, request)
+                self.assertEqual("complete", result["status"], result["summary"])
+                self.assertEqual([(long, phase)], [(f["body"], f.get("phase")) for f in result["findings"]])
+
+
+class WalkReReviewTests(SpecialistFixture, unittest.TestCase):
+    """An incremental re-review that walks: the walk role reviews the files it is given in full, names a checklist
+    only for those files, and gives every prior finding and GitHub comment a disposition."""
+
+    HEAD_EXTRA: ClassVar[dict[str, str]] = {"src/New.cs": "class N {}\n"}
+    PRIOR: ClassVar[list[dict[str, Any]]] = [
+        {"id": "F001", "path": "db/Procs.sql", "line": 2},
+        {"id": "F002", "path": "src/A.cs", "line": 2},
+    ]
+    COMMENTS: ClassVar[list[dict[str, Any]]] = [
+        {
+            "id": "C1",
+            "author": "dev",
+            "path": "db/Procs.sql",
+            "line": 2,
+            "outdated": False,
+            "body": "Needs a WHERE clause",
+            "url": "https://example.invalid/1",
+        }
+    ]
+
+    def walk_plan(self, review_files: set[str], name: str) -> dict[str, Any]:
+        write_adapter_request(
+            self.request_path,
+            build_adapter_request(
+                mode="re-review",
+                prior_findings=cast("list[CarriedFinding]", self.PRIOR),
+                github_comments=cast("list[Comment]", self.COMMENTS),
+                **self.request_args,
+            ),
+        )
+        reviewer = self.root / "reviewer-design"
+        if not reviewer.exists():
+            given = manifest(design_pass={"include": [r"\.cs$"], "exclude": []})
+            materialize_reviewer(self.checkout, self.trusted, validate_adapter_manifest(given), reviewer)
+        return rs.build_plan(
+            self.request_path, reviewer, self.root / f"work-{name}", review_files=review_files, walk_threshold=0
+        )
+
+    def test_the_walk_role_reviews_the_files_given_in_full_with_their_design_files_and_every_disposition(
+        self,
+    ) -> None:
+        cases = {
+            "an added file": ({"src/New.cs"}, ["src/New.cs"], False, ["src/New.cs"]),
+            "a modified file": ({"db/Procs.sql", "src/A.cs"}, ["db/Procs.sql", "src/A.cs"], False, None),
+            "no file": (set(), ["db/Procs.sql", "src/A.cs", "src/New.cs"], True, None),
+        }
+        for name, (review_files, files, dispositions_only, design) in cases.items():
+            with self.subTest(name):
+                plan = self.walk_plan(review_files, name.replace(" ", "-"))
+                self.assertEqual([rs.WALK_ROLE], [role["id"] for role in plan["roles"]])
+                role = plan["roles"][0]
+                self.assertEqual(
+                    (files, dispositions_only, design, ["F001", "F002"], ["C1"]),
+                    (
+                        role["files"],
+                        role["dispositions_only"],
+                        role.get("design_files"),
+                        role["prior_ids"],
+                        role["comment_ids"],
+                    ),
+                )
+
+    def test_a_re_review_walk_names_a_checklist_only_for_the_files_it_reviews_in_full(self) -> None:
+        database = "- db-review (Database): TRUSTED_ROOT/agents/db.md, for "
+        csharp = "- csharp-review (C#): TRUSTED_ROOT/agents/cs.md, for "
+        cases = {
+            "one specialist's file": ({"src/New.cs"}, [csharp + '"src/New.cs"']),
+            "a file of each": ({"db/Procs.sql", "src/A.cs"}, [database + '"db/Procs.sql"', csharp + '"src/A.cs"']),
+            "dispositions only": (set(), []),
+        }
+        for name, (review_files, checklists) in cases.items():
+            with self.subTest(name):
+                role = self.walk_plan(review_files, f"checklist-{name.replace(' ', '-')}")["roles"][0]
+                prompt = Path(role["prompt_file"]).read_text(encoding="utf-8")
+                # The block alone: the prompt also names the other changed files and the prior findings' files.
+                block = prompt.partition("Specialist checklists")[2].partition("\n\n")[0]
+                self.assertEqual(checklists, block.splitlines()[1:])
+                self.assertEqual(bool(checklists), "Specialist checklists" in prompt)
