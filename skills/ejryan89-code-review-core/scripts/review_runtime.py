@@ -83,6 +83,7 @@ from review_vocabularies import DispatchMode
 from snapshot_manifest import (
     CONFIGURED_EXCLUSION,
     SOURCE_SNAPSHOT_SCHEMA_VERSION,
+    UNSAFE_PATH_EXCLUSION,
     _read_snapshot_metadata,
     _snapshot_maps,
 )
@@ -153,7 +154,7 @@ SNAPSHOT_EXCLUSION_REASONS = {
     CONFIGURED_EXCLUSION,
     "file-size-limit",
     NAME_COLLISION,
-    "unsafe-path",
+    UNSAFE_PATH_EXCLUSION,
     "symbolic-link",
     "non-regular",
     "unextractable",
@@ -1988,7 +1989,7 @@ def _validate_snapshot_exclusion(relative: Any, reason: Any, hashes: dict[str, A
     """One exclusion: an unsafe name the snapshot does not also hold, or a safe path it does not hold, excluded for a
     known reason."""
     path = f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths"
-    if reason == "unsafe-path":
+    if reason == UNSAFE_PATH_EXCLUSION:
         # Recorded, never written: the name itself is what could not be represented safely.
         if READ.string(relative, f"a key of {path}", empty=True) in hashes or not relative:
             raise RuntimeContractError(f"Source snapshot exclusion is invalid: {relative!r}")
@@ -2076,7 +2077,7 @@ def _entry_exclusion(
     if name.startswith("/") or any(segment in {"", ".", ".."} for segment in _segments(name)):
         raise RuntimeContractError(f"source snapshot member is unsafe: {name!r}")
     if unsafe_path_reason(name, room) is not None:
-        return replace_undecodable(name)[0], "unsafe-path"
+        return replace_undecodable(name)[0], UNSAFE_PATH_EXCLUSION
     relative = _safe_relative_path(name, "source snapshot member")
     if _is_reserved_snapshot_path(relative):
         raise RuntimeContractError(f"Repository contains reserved snapshot path: {relative}")
@@ -3661,7 +3662,14 @@ def build_adapter_request(
     }
 
 
-COVERAGE_GAP_REASONS = {"binary", "configured", "file-size-limit", NAME_COLLISION, "unsafe-path", "unextractable"}
+COVERAGE_GAP_REASONS = {
+    "binary",
+    "configured",
+    "file-size-limit",
+    NAME_COLLISION,
+    UNSAFE_PATH_EXCLUSION,
+    "unextractable",
+}
 # The file-name suffixes of the binary file types the review knows it does not read: archives, installers and
 # packages, images, fonts, compiled binaries and symbol files, and media. A changed file the snapshot finds binary
 # whose name ends in one, ignoring case, is an unreviewed file rather than a coverage gap; a repository's

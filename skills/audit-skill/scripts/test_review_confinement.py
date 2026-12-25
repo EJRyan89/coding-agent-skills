@@ -1029,6 +1029,30 @@ class JudgeTests(SnapshotTestCase):
         with confined(self.root, {"docs/sub/deeper/big.md": "binary"}):
             skill_inventory.confine_listing(docs, ["sub"])
 
+    def test_an_unsafe_path_is_never_matched_to_the_file_windows_reads_its_name_as(self) -> None:
+        # Each path the snapshot leaves out, and the held file Windows would open by that name.
+        for unread, held in (
+            ("docs/a\\b.md", "docs/a/b.md"),
+            ("skills\\alpha\\SKILL.md", "skills/alpha/SKILL.md"),
+            ("x\\y/z.md", "x/y/z.md"),
+            ("docs/n.md:s", "docs/n.md"),
+            ("docs/n.md::$DATA", "docs/n.md"),
+            ("C:n.md", "n.md"),
+        ):
+            with self.subTest(unread=unread), confined(self.root, {unread: "unsafe-path"}) as confinement:
+                path = self.root / held
+                self.assertEqual(held, confinement.judge(path))
+                if "\\" in unread:
+                    skill_inventory.confine_listing(path.parent, [path.name])
+                    confinement.judge_search(path.parent, lambda _: True, frozenset())
+                # A listing and a walk that miss it withhold it by its own name.
+                with self.assertRaises(Withheld) as listing:
+                    skill_inventory.confine_listing(self.root, [])
+                with self.assertRaises(Withheld) as walk:
+                    confinement.judge_search(self.root, lambda _: True, frozenset())
+                stated = f"{unread} unsafe-path"
+                self.assertEqual((stated, stated), (listing.exception.stated, walk.exception.stated))
+
     def test_a_walk_skips_only_the_folders_below_its_top(self) -> None:
         top = self.root / "node_modules" / "pkg"
         with confined(self.root, {"node_modules/pkg/big.md": "binary"}) as confinement:
