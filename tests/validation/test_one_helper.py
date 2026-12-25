@@ -514,6 +514,8 @@ REFUSED_CLOSING: dict[str, tuple[str, str]] = {
         OWN_PATTERN,
     ),
     "a pattern re.escape reads": ('import re\nP = re.escape("Closes #")\n', OWN_PATTERN),
+    # A Kelvin sign folds to an ASCII letter when case is ignored, and is no part of the keyword all the same.
+    "a keyword beside a Kelvin sign": ('import re\nP = re.compile(r"closes\u212a? #(\\d+)")\n', OWN_PATTERN),
     "a str method": ('def f(line):\n    return line.startswith("Closes #")\n', COMPARED),
     "an in comparison": ('def f(text):\n    return "fixes #" in text.lower()\n', COMPARED),
     "an equality": ('def f(text):\n    return text == "Resolves #1"\n', COMPARED),

@@ -726,6 +726,8 @@ class PythonChecksFixtures(unittest.TestCase):
                         f"def both():  {marker}: c901 plr0915 - lower case still counts",
                         f"import sys  {marker}: F401 - imported for its effect",
                         f'TEXT = "{marker}: C901 - in a string"',
+                        # A long s names no code, so the codes end before it.
+                        f"def odd():  {marker}: \u017f1 C901 - no code",
                         "",
                     ]
                 ),

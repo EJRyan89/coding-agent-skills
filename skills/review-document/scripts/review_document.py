@@ -184,7 +184,7 @@ from tree_reader import TreeReader, TreeRefused
 DESIGN_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc"})
 ROUTED_KINDS = "a Markdown, plain-text, Word, or PDF document"
 # A pull request's URL, as GitHub shows it; anything after its number, such as /files, is refused.
-PULL_URL = re.compile(r"(?i:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
+PULL_URL = re.compile(r"(?ai:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
 PULL_URL_FORM = "https://github.com/<owner>/<repo>/pull/<number>"
 # Where the fixture keeps its specialists manifest, in both trees, so the manifest is never part of the change.
 MANIFEST_PATH = ".review-document/specialists.json"
