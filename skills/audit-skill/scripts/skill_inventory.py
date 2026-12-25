@@ -596,9 +596,31 @@ PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
 # these tables as running no script.
 PYTHON_FLAG_OPTIONS = frozenset("bBdEiIOPqRsSuvx")
 LAUNCHER_VERSION = re.compile(r"-(?:\d[\w.-]*|V:\S+)")
-# Node's options that run code from the command line, and those that take the next word as a value.
+# Node's options that run code from the command line, and those that take the next word as a value. Node has more of the
+# second kind, and each reader says what it does with one that is not here. An option whose value may be a script file
+# belongs here, since node_inline_code would read that file as the script Node runs.
 NODE_INLINE_OPTIONS = frozenset({"--eval", "--print"})
-NODE_VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--input-type"})
+NODE_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "-r",
+        "--allow-fs-read",
+        "--allow-fs-write",
+        "--bench-reporter",
+        "--conditions",
+        "--env-file",
+        "--env-file-if-exists",
+        "--experimental-loader",
+        "--import",
+        "--input-type",
+        "--loader",
+        "--require",
+        "--test-coverage-exclude",
+        "--test-coverage-include",
+        "--test-global-setup",
+        "--test-reporter",
+    }
+)
 CUES = (
     ("wide-glob", re.compile(r"\*\*/\*|\*\*[\\/]")),
     (
@@ -1912,6 +1934,12 @@ def python_group_words(letters: str) -> int | None:
     return 1
 
 
+def node_option_name(word: str) -> str:
+    """The name of the option `word` is to Node, which reads each underscore of a long option's name as a dash: a long
+    one's without the `=` and value after it, and a short one as it stands."""
+    return word.partition("=")[0].replace("_", "-") if word.startswith("--") else word
+
+
 def node_script_index(arguments: list[str]) -> int | None:
     """Where Node's script stands among its arguments: the first word that is no option, or the word after `--`, past
     each option of NODE_VALUE_OPTIONS and its value, as the next word or, for a long option, after `=`. None for any
@@ -1924,12 +1952,9 @@ def node_script_index(arguments: list[str]) -> int | None:
             return index + 1
         if not word.startswith("-"):
             return index
-        if word in NODE_VALUE_OPTIONS:
-            index += 2
-        elif word.startswith("--") and word.partition("=")[0] in NODE_VALUE_OPTIONS and "=" in word:
-            index += 1
-        else:
+        if node_option_name(word) not in NODE_VALUE_OPTIONS:
             return None
+        index += 1 if "=" in word else 2
     return None
 
 
@@ -3179,17 +3204,28 @@ def python_inline_code(words: list[str]) -> bool:
 
 def node_inline_code(words: list[str]) -> bool:
     """Whether Node's arguments run code they hold, by -e or -p, alone or in a group, or their long forms, or - for
-    the program on standard input, before any script."""
+    the program on standard input, before any script. The word after an option NODE_VALUE_OPTIONS does not hold may be
+    its value or the script, so it is read as the script only when it has a script's suffix. `node --no-warnings serve
+    -p` is so read as running code, a cue too many rather than one missed."""
     rest = iter(words)
+    may_be_value = False
     for word in rest:
-        if word == "-" or word.split("=", 1)[0] in NODE_INLINE_OPTIONS:
+        name = node_option_name(word)
+        if word == "-" or name in NODE_INLINE_OPTIONS:
             return True
-        if not word.startswith("-") or word == "--":
+        if word == "--":
             return False
-        if word in NODE_VALUE_OPTIONS:
+        if not word.startswith("-"):
+            if not may_be_value or SCRIPT_FILE.fullmatch(word):
+                return False
+            may_be_value = False
+        elif name in NODE_VALUE_OPTIONS and "=" not in word:
             next(rest, None)
+            may_be_value = False
         elif not word.startswith("--") and ("e" in word or "p" in word):
             return True
+        else:
+            may_be_value = "=" not in word
     return False
 
 
