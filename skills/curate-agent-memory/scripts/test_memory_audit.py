@@ -1129,14 +1129,14 @@ class MemoryAuditTests(unittest.TestCase):
         # point, such as an app execution alias or a WSL link: where it leads cannot be told, so the path is not
         # looked up, and the audit goes on.
         directory_link(self.root / "alias", self.root)
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == self.root / "alias":
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == self.root / "alias":
                 raise ValueError("not a symbolic link")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        with mock.patch.object(Path, "readlink", autospec=True, side_effect=readlink):
+        with mock.patch.object(os, "readlink", side_effect=readlink):
             [entry] = self.cited_entries([f"{self.root.as_posix()}/alias/x.md"]).values()
         self.assertIsNone(entry["exists"])
         self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
@@ -1155,15 +1155,15 @@ class MemoryAuditTests(unittest.TestCase):
         directory_link(self.root / "above", self.root)
         (self.root / "dim").mkdir()
         cited = [f"{self.root.as_posix()}/above/repo/x.md", f"{self.root.as_posix()}/dim/x.md"]
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == self.root / "above":
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == self.root / "above":
                 raise PermissionError(errno.EACCES, "Permission denied", str(path))
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
         with (
-            mock.patch.object(Path, "readlink", autospec=True, side_effect=readlink),
+            mock.patch.object(os, "readlink", side_effect=readlink),
             stat_failing_at(self.root / "dim"),
         ):
             entries = self.cited_entries(cited)

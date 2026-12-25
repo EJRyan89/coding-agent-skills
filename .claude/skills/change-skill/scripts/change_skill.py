@@ -65,7 +65,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 
 import file_presence
 import frontmatter
-import git_worktrees
 import json_reader
 from console import run_main
 from file_presence import NotAFile, is_directory, is_present, matching
@@ -76,6 +75,7 @@ from path_containment import resolved_path, within
 from skill_menu import closure, is_metadata_file, name_list, read_source_file
 from text_lines import text_lines
 from type_check_roots import REPOSITORY_SKILLS as REPOSITORY
+from working_tree_changes import changed_since
 
 # The paths and commands validation and the tools also name: this script runs from the checkout without the
 # deployer, which tests/validation and tools/skill_shims.py import.
@@ -511,10 +511,7 @@ def owed(tree: Tree, changed: Iterable[str]) -> Owed:
 
 def print_gates(root: Path, base: str, client: GitClient) -> int:
     commit = output_line(client.output(["merge-base", base, "HEAD"], directory=root))
-    tracked = client.output(["diff", "--name-only", "--no-renames", "-z", commit, "--"], directory=root)
-    # An untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change.
-    untracked = git_worktrees.untracked_files(client, root)
-    changed = sorted({path for path in tracked.split("\0") if path} | set(untracked))
+    changed = [change.path for change in changed_since(client, root, commit)]
     print(single_line(f"BASE {flat_text(base)} {commit}"))
     print(single_line(f"CHANGED {len(changed)}"))
     lines = owed(Tree(root, commit, client), changed).lines()
