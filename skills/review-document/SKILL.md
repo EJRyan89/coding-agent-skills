@@ -7,7 +7,7 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/review_documen
 
 # Review a document
 
-Review one document from its file path: a draft on disk, or a document in a git checkout with uncommitted edits. Or review the documents a pull request changes, named as `owner/repo#number` or by its URL, open or merged: each Markdown, plain-text, Word, or PDF document it changes is read from GitHub, with no checkout, and reviewed on its own, or only the one `--document` names.
+A pull request is named as `owner/repo#number` or by its URL, open or merged: each Markdown, plain-text, Word, or PDF document it changes is read from GitHub, with no checkout, and reviewed on its own, or only the one `--document` names.
 
 Every step is one command, run exactly as shown, in the turn that invoked the skill; do not import the core modules or read the core scripts. Commands print one fact per line; act on the lines, not the exit code, and report a `FAILED <reason>` line as the result rather than improvising. Never end the turn or schedule a wakeup while a prepared run is not finalized.
 
