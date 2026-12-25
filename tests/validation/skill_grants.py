@@ -20,7 +20,14 @@ from exit_tables import runs_the_runner
 from module_closure import imported_names
 from skill_layout import embedded_program_problems, output_placeholder_problems
 from skill_roots import sibling_scripts
-from skill_scripts import RESULTS_DOC, command_reader, import_folders, shell_program_names
+from skill_scripts import (
+    RESULTS_DOC,
+    command_reader,
+    import_folders,
+    powershell_program_names,
+    prime,
+    shell_program_names,
+)
 from validation_support import (
     REPOSITORY_ROOT,
     REPOSITORY_SKILLS,
@@ -459,7 +466,7 @@ def _tool_option_problems(
         problem = pattern_problem(where, kind, detail)
         if problem is not None:
             problems.append(problem)
-    return problems + started_tool_problems(where, skill_inventory.allowed_entries(grants))
+    return problems + prime(lambda: started_tool_problems(where, skill_inventory.allowed_entries(grants)))
 
 
 def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
@@ -629,16 +636,14 @@ def started_tool_problems(
     where: str, entries: list[tuple[str, str | None]], marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS
 ) -> list[str]:
     """Report each shell grant given at `where` whose command starts a tool `marked` holds, by its name or a path."""
-    problems: list[str] = []
-    for shell, pattern in entries:
-        if shell not in skill_inventory.SHELL_TOOLS or pattern is None:
-            continue
-        problems += [
-            f"{where} grants {shell}({pattern}), which starts {tool}, whose start runs code the target repository"
-            f" names ({marked[tool]}); leave the command to prompt; see {GRANTS_DOC}"
-            for tool in sorted(shell_program_names(pattern) & set(marked))
-        ]
-    return problems
+    readers = {"Bash": shell_program_names, "PowerShell": powershell_program_names}
+    grants = [(shell, pattern) for shell, pattern in entries if shell in readers and pattern is not None]
+    return [
+        f"{where} grants {shell}({pattern}), which starts {tool}, whose start runs code the target repository"
+        f" names ({marked[tool]}); leave the command to prompt; see {GRANTS_DOC}"
+        for shell, pattern in grants
+        for tool in sorted(readers[shell](pattern) & set(marked))
+    ]
 
 
 def repository_tool_grant_problems(
@@ -649,18 +654,20 @@ def repository_tool_grant_problems(
     A stated limit: a granted `.sh` or `.ps1` script that starts such a tool is not read, since only a Python script
     can state RUNS_REPOSITORY_CODE; no skill holds a shell script that starts one."""
     problems: list[str] = []
+    grants: list[tuple[str, list[tuple[str, str | None]]]] = []
     for skill_md in skill_files:
         name = skill_md.relative_to(root).as_posix()
         try:
             found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
+            allowed = frontmatter.Frontmatter(found[0] if found else []).value("allowed-tools")
         except frontmatter.FrontmatterError as error:
             problems.append(f"{name}: its frontmatter cannot be read: {error}")
             continue
-        entries = skill_inventory.allowed_entries(
-            frontmatter.Frontmatter(found[0] if found else []).value("allowed-tools")
-        )
-        problems += started_tool_problems(name, entries, marked)
-    return problems
+        grants.append((name, skill_inventory.allowed_entries(allowed)))
+    # Every skill's PowerShell grants are read in one pwsh start.
+    return problems + prime(
+        lambda: [problem for name, entries in grants for problem in started_tool_problems(name, entries, marked)]
+    )
 
 
 def repository_skill_problems(root: Path) -> list[str]:

@@ -11,7 +11,7 @@ import itertools
 import re
 import unittest
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
@@ -393,11 +393,29 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
     return found - functions
 
 
+def _program_names(commands: Iterable[Sequence[str]]) -> set[str]:
+    """The program of each command, by its name in lower case: a path's base name, without .exe."""
+    return {platform_support.program_name(PureWindowsPath(words[0]).name).casefold() for words in commands if words}
+
+
 def shell_program_names(script: str) -> set[str]:
-    """The program of each command a Bash script starts, by its name in lower case: a path's base name, without .exe."""
+    """The program of each command a Bash script starts, as _program_names names it."""
     commands: list[list[str]] = []
-    named = shell_commands(script, commands) | {words[0] for words in commands if words}
-    return {platform_support.program_name(PureWindowsPath(name).name).casefold() for name in named}
+    shell_commands(script, commands)
+    return _program_names(commands)
+
+
+def powershell_program_names(script: str) -> set[str]:
+    """The program of each command a PowerShell script starts, as _program_names names it."""
+    return _program_names(_powershell_script_reading(script).commands)
+
+
+def _command_program_names(words: list[str]) -> set[str]:
+    """The program a command's words start, and each one a wrapper, a shell's -c, or a PowerShell start-up among them
+    runs, as _program_names names it. UNREAD_WORD stands for a word that is no literal."""
+    commands = [words]
+    _wrapped_programs(words, commands, UNREAD_WORD)
+    return _program_names(commands)
 
 
 def _shell_programs(
@@ -1518,7 +1536,8 @@ class CommandReader:
 
     def named(self, tools: Collection[str]) -> set[str]:
         """Which of `tools` the module names as a command's program, wherever the command is started: what a runner
-        here starts, what each list, tuple, and shlex.split begins with, and what each lookup finds.
+        here starts, what each list and tuple begins with or runs through a wrapper or a shell, what each shlex.split
+        begins with, and what each lookup finds.
 
         A lookup whose result is only tested asks whether the tool is installed and names no command; one kept in a
         name counts, though the module may only test the name later. A program the reader cannot read is not named
@@ -1533,41 +1552,29 @@ class CommandReader:
         tested = _only_tested(self.tree)
         found = {name for call in self.calls for _, name in self.started(call)}
         for node in ast.walk(self.tree):
-            if isinstance(node, ast.List | ast.Tuple):
-                names_a_program = bool(node.elts)
-            elif isinstance(node, ast.Call):
-                names_a_program = self.resolver.name(node.func) == COMMAND_SPLIT or (
-                    id(node) not in tested and _is_lookup(node, self.resolver.aliases(node.func))
-                )
-            else:
+            if isinstance(node, ast.List | ast.Tuple) and node.elts:
+                texts = [_text_constant(item).value if isinstance(item, ast.Constant) else None for item in node.elts]
+                found |= _command_program_names([text if isinstance(text, str) else UNREAD_WORD for text in texts])
+            elif not isinstance(node, ast.Call) or not (
+                self.resolver.name(node.func) == COMMAND_SPLIT
+                or (id(node) not in tested and _is_lookup(node, self.resolver.aliases(node.func)))
+            ):
                 continue
-            if names_a_program:
-                found |= {name for _, name in self._named(_read_literals(self.program_literals(node)))}
-        return {platform_support.program_name(name) for name in found}
+            found |= {name for _, name in self._named(_read_literals(self.program_literals(node)))}
+        return _program_names([name] for name in found)
 
 
 def _only_tested(tree: ast.Module) -> set[int]:
-    """The expressions whose value a module only tests, by `not`, a condition, or a comparison with None, or drops."""
-    pending: list[ast.expr] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.If | ast.While | ast.IfExp | ast.Assert):
-            pending.append(node.test)
-        elif isinstance(node, ast.comprehension):
-            pending += node.ifs
-        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            pending.append(node.operand)
-        elif isinstance(node, ast.Expr):
-            pending.append(node.value)
-        elif isinstance(node, ast.Compare) and any(
-            isinstance(side, ast.Constant) and side.value is None for side in node.comparators
-        ):
-            pending.append(node.left)
+    """The expressions a module only tests: an if statement's condition, what `not` negates, and what is compared with
+    None. A lookup tested in another form counts as naming its program, which errs towards refusing."""
     found: set[int] = set()
-    while pending:
-        node = pending.pop()
-        found.add(id(node))
-        if isinstance(node, ast.BoolOp):
-            pending += node.values
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If):
+            found.add(id(node.test))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            found.add(id(node.operand))
+        elif isinstance(node, ast.Compare) and ast.unparse(node.comparators[0]) == "None":
+            found.add(id(node.left))
     return found
 
 

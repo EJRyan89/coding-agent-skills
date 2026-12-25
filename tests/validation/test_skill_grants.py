@@ -1180,6 +1180,9 @@ def test_an_entry_point_that_names_a_marked_tool_and_starts_a_program_through_an
         pytest.param('import shlex\nCOMMAND = shlex.split("dotnet msbuild")\n', id="split"),
         pytest.param('COMMAND = ["dotnet.exe", "msbuild"]\n', id="exe"),
         pytest.param('COMMAND = ["/usr/share/dotnet/dotnet", "msbuild"]\n', id="path"),
+        pytest.param('COMMAND = ["DotNet.exe", "msbuild"]\n', id="mixed case"),
+        pytest.param('COMMAND = ["env", "CI=1", "dotnet", "msbuild"]\n', id="wrapper"),
+        pytest.param('COMMAND = ["bash", "-c", "/usr/share/dotnet/dotnet msbuild"]\n', id="path in a shell's script"),
         pytest.param('import subprocess\nsubprocess.run("dotnet msbuild", shell=True)\n', id="shell"),
     ],
 )
@@ -1203,6 +1206,7 @@ def test_each_form_that_names_a_marked_tool_as_a_program_holds_the_entry_point_t
     [
         "dotnet build",
         "dotnet.exe build",
+        "DotNet build",
         "/usr/share/dotnet/dotnet build",
         "env CI=1 dotnet build",
     ],
@@ -1233,12 +1237,46 @@ def test_a_grant_whose_command_starts_a_marked_tool_is_refused_wherever_it_is_gi
     assert tool_grant_problems(tmp_path) == refused("tools/start.py:4", REPOSITORY_CODE_TOOLS["dotnet"])
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Start-Process dotnet build",
+        r"C:\dotnet\dotnet.exe build",
+        r"& 'C:\Program Files\dotnet\DotNet.exe' build",
+        "bash -c '/usr/share/dotnet/dotnet build'",
+    ],
+)
+def test_a_powershell_grant_is_read_as_powershell_reads_its_command(tmp_path: Path, command: str) -> None:
+    grant = f"PowerShell({command})"
+    skill = f"---\nname: a\nallowed-tools: {json.dumps([grant])}\n---\n\nText.\n"
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill})
+    assert repository_tool_grant_problems(tmp_path, [tmp_path / "skills/a/SKILL.md"], MARKED) == [
+        f"skills/a/SKILL.md grants {grant}, which starts dotnet, whose start runs code the target repository names"
+        f" ({MARKED['dotnet']}); leave the command to prompt; see {GRANTS_DOC}"
+    ]
+
+
+def test_a_skill_whose_frontmatter_cannot_be_read_is_reported_with_the_grants_of_the_rest(tmp_path: Path) -> None:
+    write_fixture_tree(
+        tmp_path,
+        {
+            "skills/a/SKILL.md": "---\nname: a\x0b\n---\n\nText.\n",
+            "skills/b/SKILL.md": '---\nname: b\nallowed-tools: ["Bash(dotnet build)"]\n---\n\nText.\n',
+        },
+    )
+    unread, started = repository_tool_grant_problems(
+        tmp_path, [tmp_path / "skills/a/SKILL.md", tmp_path / "skills/b/SKILL.md"], MARKED
+    )
+    assert unread.startswith("skills/a/SKILL.md: its frontmatter cannot be read: "), unread
+    assert started.startswith("skills/b/SKILL.md grants Bash(dotnet build), which starts dotnet, "), started
+
+
 def test_a_grant_that_starts_no_marked_tool_passes(tmp_path: Path) -> None:
     script = 'python -B "${CLAUDE_SKILL_DIR}/scripts/dotnet.py" *'
     grants = [
         f"{shell}({command})" for command in (script, "git diff *", "echo dotnet") for shell in ("Bash", "PowerShell")
     ]
-    skill = f"---\nname: a\nallowed-tools: {json.dumps([*grants, 'Read'])}\n---\n\nText.\n"
+    skill = f"---\nname: a\nallowed-tools: {json.dumps([*grants, 'Read', 'Read(dotnet/**)'])}\n---\n\nText.\n"
     write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill})
     assert repository_tool_grant_problems(tmp_path, [tmp_path / "skills/a/SKILL.md"], MARKED) == []
 
@@ -1267,16 +1305,6 @@ def test_a_grant_that_starts_no_marked_tool_passes(tmp_path: Path) -> None:
             id="starts a program that is not marked",
         ),
         pytest.param(
-            {
-                "skills/a/scripts/check.py": "import runner\nimport shutil\nready = True\n"
-                'if ready and not shutil.which("dotnet"):\n    print("no dotnet")\n'
-                'found = shutil.which("dotnet") is not None\n'
-                f"{ENTRY_HEAD}{ENTRY_TAIL}",
-                "skills/a/scripts/runner.py": STARTER,
-            },
-            id="a lookup that is only tested names no command",
-        ),
-        pytest.param(
             {"skills/a/scripts/runner.py": STARTER + 'run(["dotnet", "build"])\n'},
             id="a module that is no entry point",
         ),
@@ -1285,6 +1313,23 @@ def test_a_grant_that_starts_no_marked_tool_passes(tmp_path: Path) -> None:
 def test_an_entry_point_that_cannot_start_a_marked_tool_or_declares_it_passes(
     tmp_path: Path, files: dict[str, str]
 ) -> None:
+    assert tool_problems(tmp_path, files) == []
+
+
+@pytest.mark.parametrize(
+    "tested",
+    [
+        'if shutil.which("dotnet"):\n    print("dotnet")\n',
+        'missing = not shutil.which("dotnet")\n',
+        'found = shutil.which("dotnet") is not None\n',
+    ],
+    ids=["a condition", "not", "a comparison with None"],
+)
+def test_a_lookup_that_is_only_tested_names_no_command(tmp_path: Path, tested: str) -> None:
+    files = {
+        "skills/a/scripts/check.py": f"import runner\nimport shutil\n{tested}{ENTRY_HEAD}{ENTRY_TAIL}",
+        "skills/a/scripts/runner.py": STARTER,
+    }
     assert tool_problems(tmp_path, files) == []
 
 
@@ -1344,12 +1389,14 @@ def test_a_program_no_reader_can_read_is_refused_where_it_is_started_until_the_m
 
 
 def test_a_declaration_is_current_when_a_module_the_script_runs_with_starts_the_process(tmp_path: Path) -> None:
-    # msbuild_packages.py declares and starts dotnet through dotnet_process.py, a module it imports.
+    # msbuild_packages.py declares and starts dotnet through dotnet_process.py, a module it imports. An import the
+    # script never uses keeps a declaration current too: a stale one only withholds a grant.
     write_fixture_tree(
         tmp_path,
         {
             "skills/a/scripts/package.py": f'import runner\n\n{DECLARED}runner.run(["dotnet", "msbuild"])\n',
             "skills/a/scripts/runner.py": STARTER,
+            "skills/a/scripts/unused.py": f"import runner\n\n{DECLARED}",
             "skills/a/scripts/stale.py": f"import json\n\n{DECLARED}",
         },
     )
