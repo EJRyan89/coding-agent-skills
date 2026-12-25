@@ -393,6 +393,13 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
     return found - functions
 
 
+def shell_program_names(script: str) -> set[str]:
+    """The program of each command a Bash script starts, by its name in lower case: a path's base name, without .exe."""
+    commands: list[list[str]] = []
+    named = shell_commands(script, commands) | {words[0] for words in commands if words}
+    return {platform_support.program_name(PureWindowsPath(name).name).casefold() for name in named}
+
+
 def _shell_programs(
     read: list[Command],
     functions: set[str],

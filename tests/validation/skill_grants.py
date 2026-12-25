@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
@@ -20,7 +20,7 @@ from exit_tables import runs_the_runner
 from module_closure import imported_names
 from skill_layout import embedded_program_problems, output_placeholder_problems
 from skill_roots import sibling_scripts
-from skill_scripts import RESULTS_DOC, command_reader, import_folders, shell_commands
+from skill_scripts import RESULTS_DOC, command_reader, import_folders, shell_program_names
 from validation_support import (
     REPOSITORY_ROOT,
     REPOSITORY_SKILLS,
@@ -34,7 +34,7 @@ from validation_support import (
     skills_by_name,
 )
 
-from deployer import platform_support, render, tools
+from deployer import render, tools
 
 # The audit-skill inventory owns the grant rules, so the audit and this policy cannot disagree. It stays in that
 # skill rather than ejryan89-skill-core because it is the audit program the deployed skill runs, and the rules are its
@@ -633,13 +633,10 @@ def started_tool_problems(
     for shell, pattern in entries:
         if shell not in skill_inventory.SHELL_TOOLS or pattern is None:
             continue
-        commands: list[list[str]] = []
-        named = shell_commands(pattern, commands) | {words[0] for words in commands if words}
-        started = {platform_support.program_name(PureWindowsPath(name).name).casefold() for name in named}
         problems += [
             f"{where} grants {shell}({pattern}), which starts {tool}, whose start runs code the target repository"
             f" names ({marked[tool]}); leave the command to prompt; see {GRANTS_DOC}"
-            for tool in sorted(started & set(marked))
+            for tool in sorted(shell_program_names(pattern) & set(marked))
         ]
     return problems
 
