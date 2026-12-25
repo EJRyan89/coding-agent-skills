@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from analyzer_config import (
     PROPERTY_LINE,
+    SECTION_LINE,
     ConfigLine,
     analyzer_config_lines,
     is_section_header,
@@ -81,6 +83,28 @@ def test_a_property_line_is_matched_as_roslyn_s_pattern_matches_it() -> None:
 def test_a_property_line_s_blanks_are_read_once() -> None:
     assert whole_line_shapes(ROSLYN_PROPERTY_LINE) == ["ADJACENT"]
     assert whole_line_shapes(PROPERTY_LINE) == []
+
+
+# SECTION_LINE as Roslyn spells it, but for its inner group, which nothing reads: the oracle the new spelling is held
+# to.
+ROSLYN_SECTION_LINE = re.compile(r"^\s*\[((?:[^#;]|\\#|\\;)+)\]\s*([#;].*)?$", re.ASCII)
+
+
+def test_a_section_header_is_matched_as_roslyn_s_pattern_matches_it() -> None:
+    assert_matched_alike(ROSLYN_SECTION_LINE, SECTION_LINE, "match", short_texts("[]\\#; a", 5, ("", "[", "[a]")))
+
+
+def test_a_section_header_is_read_without_keeping_a_step_for_each_character() -> None:
+    # Roslyn's spelling keeps a place to go back to for each character of the name, over a hundred bytes apiece.
+    for name in ("a" * 100_000, "\\#" * 50_000, "]" * 100_000, "] " * 50_000 + "a"):
+        line = f"[{name}]"
+        tracemalloc.start()
+        try:
+            assert SECTION_LINE.match(line) is not None
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < len(line), name[:4]
 
 
 class RoslynLowerTests(unittest.TestCase):

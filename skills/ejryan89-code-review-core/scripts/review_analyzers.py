@@ -47,6 +47,9 @@ from xml_reader import read_xml
 
 INVENTORY_SCHEMA_VERSION = 1
 MAX_SETTINGS = 400
+# The most of a section's name each setting under it is listed with: the head's author writes the name, and a long one
+# would be cleaned and listed again for every setting.
+SECTION_NAME_CHARACTERS = 200
 # The configured rule IDs the coverage check keeps: past it, a head's settings could make a plan too large to read back.
 MAX_RULES = 5000
 MAX_FILES_PER_TOOL = 10
@@ -285,9 +288,10 @@ def _editorconfig(found: _Inventory, path: str, text: str) -> None:
         elif line.kind == "other":
             raise _Unparsed("a line that is neither a section nor a setting")
     for section, values in sections.items():
+        shown = section if len(section) <= SECTION_NAME_CHARACTERS else section[:SECTION_NAME_CHARACTERS] + "..."
         for lowered, (key, value) in values.items():
             if DIAGNOSTIC_KEY.fullmatch(lowered) or lowered in GLOBAL_KEYS:
-                prefix = "" if section == TOP_SECTION else f"[{section}] "
+                prefix = "" if section == TOP_SECTION else f"[{shown}] "
                 found.setting(path, f"{prefix}{key} = {value}")
             if rule := RULE_KEY.fullmatch(lowered):
                 # `roslyn_lower` lowers one character for one, so the ID keeps its span in the key as written.
