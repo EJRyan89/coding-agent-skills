@@ -55,7 +55,7 @@ Write the failing test and see it fail, then make it pass. A documentation-only 
 - A script's regression suite lives beside it under `scripts/`, named `test_*` or one of the other patterns in "Validation".
 - A `{{TOKEN}}` in Bash or PowerShell needs a rendered execution fixture in `tests/deployer/` whose values contain spaces and other allowed punctuation.
 - A contract between skills, such as one skill invoking another, belongs in `tests/ai-config/test_cross_skill_contracts.py`.
-- A shipped skill the model may start has a trigger scenario, `tests/fixtures/skill-evals/<name>/description/scenario.json`, in the shape `docs/skill-evaluations.md` describes: requests a user would type, drawn from its "Use it when" sentence, and near misses from its neighbours' sentences and from a request no skill serves. Validation fails without one.
+- A shipped skill the model may start has a trigger scenario, `tests/fixtures/skill-evals/<name>/description/scenario.json`, in the shape `docs/skill-evaluations.md` describes: requests a user would type, drawn from its "Use it when" sentence, and near misses from its neighbours' sentences and from a request no skill serves.
 
 Keep `SKILL.md` to orchestration: the commands to run, what their output means, and what to ask the user.
 
@@ -67,11 +67,11 @@ Once the change is in place, name what it owes. This reads the files changed sin
 python -B .claude/skills/change-skill/scripts/change_skill.py gates
 ```
 
-- Run the command of each `REGENERATE` line: `python tools/skill_reference.py --write`, then `python tools/skill_reference.py` without `--write`, which prints a `STALE <part>` line for each part still missing: write the hand-written part it names (below); `python tools/skill_shims.py --write`, which prints `WROTE <path>` for each shim file it writes and a `STALE <file>` line for a stray shim or file it leaves, which you delete as the line says; `python tools/runtime_prompts.py --write`, which prints a `STALE <sample>` line for each sample it could not bring current; `python tools/audit_rules.py --write`, which prints `WROTE <copy>` for each copy of audit-skill's rules it writes and a `STALE <problem>` line for each copy still not current; or `python tools/reader_outputs.py --write`, which prints `MOVED <summary>` for each record it wrote again, which the pull request body explains on a `Reader output` line as `implement-change` says, and a `STALE <problem>` line for each record still not current; a `REFUSED` line is a record's content, a refusal the reader is recorded making, never a line the tool prints to act on. Validation fails while a reference, shim, sample, copy, or record is stale.
+- Run the command of each `REGENERATE` line: `python tools/skill_reference.py --write`, then `python tools/skill_reference.py` without `--write`, which prints a `STALE <part>` line for each part still missing: write the hand-written part it names (below); `python tools/skill_shims.py --write`, which prints `WROTE <path>` for each shim file it writes and a `STALE <file>` line for a stray shim or file it leaves, which you delete as the line says; `python tools/runtime_prompts.py --write`, which prints a `STALE <sample>` line for each sample it could not bring current; `python tools/audit_rules.py --write`, which prints `WROTE <copy>` for each copy of audit-skill's rules it writes and a `STALE <problem>` line for each copy still not current; or `python tools/reader_outputs.py --write`, which prints `MOVED <summary>` for each record it wrote again, which the pull request body explains on a `Reader output` line as `implement-change` says, and a `STALE <problem>` line for each record still not current; a `REFUSED` line is a record's content, a refusal the reader is recorded making, never a line the tool prints to act on.
 - Update the hand-written part of the skill's section in `docs/skills.md` to match what shipped: what each argument means, what it does without them, and an example.
 - A new skill, or bundle, gets a row in the "Included skills" table in `README.md`, linking its section in `docs/skills.md`.
 - A code-review skill's configuration or records belong in `docs/code-review-operations.md`.
-- When the change sets or clears `disable-model-invocation`, or adds or removes an `Agent` or `Workflow` grant, update the shipped skill's `runtime_support` in `deploy-meta/<name>.json` as "Metadata" describes; validation fails while it disagrees with the frontmatter.
+- When the change sets or clears `disable-model-invocation`, or adds or removes an `Agent` or `Workflow` grant, update the shipped skill's `runtime_support` in `deploy-meta/<name>.json` as "Metadata" describes.
 
 ## 5. Verify
 
@@ -87,9 +87,9 @@ Never skip, weaken, or suppress a check to get there.
 
 Then read the whole diff once more for personal paths, organization names, and generated artifacts, and leave no scratch file in the worktree and no background command running.
 
-Validation never starts a runtime. For a `GATE runtime-canary` line, also run the `runtime-canary` repository skill for the skills it names and record its result in the pull request.
+For a `GATE runtime-canary` line, run the `runtime-canary` repository skill for the skills it names and record its result in the pull request.
 
-For a `GATE evaluate-skill <name> if-prompt` line, decide whether the change touches that skill's prompt, model guidance, or reviewer instructions; when it does, also run the `evaluate-skill` repository skill for it, and commit the result it writes to `docs/skill-evaluations.md`. It calls models, so validation never runs it. A gap the change makes, such as a line a script newly prints that the `SKILL.md` does not name, is fixed in this pull request even when fixing it owes this run or an audit; never file it as a follow-up to spare a gate ("Pull requests" in `docs/implementing-changes.md`).
+For a `GATE evaluate-skill <name> if-prompt` line, decide whether the change touches that skill's prompt, model guidance, or reviewer instructions; when it does, also run the `evaluate-skill` repository skill for it, and commit the result it writes to `docs/skill-evaluations.md`. A gap the change makes, such as a line a script newly prints that the `SKILL.md` does not name, is fixed in this pull request even when fixing it owes this run or an audit; never file it as a follow-up to spare a gate ("Pull requests" in `docs/implementing-changes.md`).
 
 A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the skill's description, all the model reads when deciding whether to start it, is new or changed. Before the pull request, run the `evaluate-skill` repository skill for that skill, which runs its trigger scenario, and commit and cite its result the same way.
 
