@@ -227,6 +227,8 @@ def _tree_state(root: Path, walked: set[Path], unreadable: Mapping[Path, str]) -
                                 for key, value in _tree_state(target, walked, unreadable).items()
                             }
                         )
+                    elif not stat.S_ISREG(mode := target.stat().st_mode):
+                        state[relative] += f" special {stat.S_IFMT(mode):o}"
                     else:
                         state[relative] += f" file {hashlib.sha256(_READ_BYTES(target)).hexdigest()}"
             elif name in files and not stat.S_ISREG(mode := os.lstat(path).st_mode):
