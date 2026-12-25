@@ -69,14 +69,14 @@ from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
 from console import run_main
 from double_quotes import QUOTE_BREAKS
-from flat_text import prints_as_is, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
 from github_client import Runner as GhRunner
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
-from name_lists import listed_name, quoted
+from name_lists import COUNT_START, listed_name, quoted
 from path_containment import refused_in, relative_within, within
 from path_keys import name_key, path_key
 from skill_roots import skills_directory_holding
@@ -1464,10 +1464,15 @@ def tracked_below(services: Services, worktree: str, directory: str) -> bool:
 
 
 def shown(name: str) -> str:
-    """`name` as a list in a printed line gives it, as skill-core's `listed_name` gives it as it is: in double quotes
-    with JSON's escapes when it holds a comma, a semicolon, or a double quote, or begins with "and ", so no name reads
-    as two, as the end of its clause, or as the count `named` gives of the rest, and otherwise as it is, for `one_line`
-    keeps its spaces. Each byte Git gave that is not UTF-8 is U+FFFD in either form, as `one_line` prints it."""
+    """`name` as a list in a printed line gives it, as skill-core's `listed_name` gives it as it is, for `one_line`
+    keeps its spaces: in double quotes with JSON's escapes when it holds a comma, a semicolon, or a double quote, or
+    when `flat_text` gives it beginning with "and ", as a line break, a tab, or a leading blank may make it read, so no
+    name reads as two, as the end of its clause, or as the count `named` gives of the rest, and otherwise as it is.
+    Each byte Git gave that is not UTF-8 is U+FFFD in either form, as `one_line` prints it."""
+    # `listed_name` judges the count's start on the name as `str` shows it; `one_line` makes a tab or a line break a
+    # space, and a reader collapses leading blanks, so the start is judged on the name as `flat_text` shows it.
+    if flat_text(name).startswith(COUNT_START):
+        return quoted(name)
     return listed_name(name, str)
 
 
