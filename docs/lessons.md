@@ -1884,7 +1884,7 @@ or removed fails validation until its pattern follows it.
   alone, sent as an unredirected header.
 - **Guard:** `tests/tools/test_runtime_changelogs.py::test_the_token_goes_to_github_s_api_over_https_alone`,
   `tests/tools/test_runtime_changelogs.py::test_a_fetch_sends_the_token_to_the_api_and_never_on_to_a_redirect`,
-  `tests/validation/test_workflows.py::test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_query`
+  `tests/validation/test_workflows.py::test_the_steps_given_the_token_are_the_open_issue_query_the_changelog_watch_and_the_base_check`
 - **Search for:** `api.github.com` in a module under `tools/`, `deployer/`, or a skill's `scripts/` that a workflow
   runs and that reads it through `urllib.request` rather than `gh`; a workflow step that runs such a module with no
   `GH_TOKEN` in its `env`; `add_header("Authorization"` or `headers={"Authorization"`, which a redirect carries to
