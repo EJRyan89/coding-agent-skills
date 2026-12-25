@@ -3,7 +3,6 @@ that prints it, and for the one sentence that refuses a remote with more than on
 
 from __future__ import annotations
 
-import shlex
 import sys
 from pathlib import Path
 
@@ -12,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flat_text import flat_text
-from remote_url import redacted, redacted_key, several_urls
+from remote_url import redacted, redacted_key, setting_step, several_urls
 
 PLANTED = "SECRETTOK"
 
@@ -170,27 +169,32 @@ def test_a_remote_with_several_urls_is_refused_with_each_redacted_on_one_line_an
     )
 
 
-@pytest.mark.parametrize(
-    ("remote", "setting"),
-    [
-        ("up-stream", "remote.up-stream.url"),
-        ("a;b", "'remote.a;b.url'"),
-        ("a$(id)", "'remote.a$(id).url'"),
-        ("a`id`", "'remote.a`id`.url'"),
-        ("a'b", """'remote.a'"'"'b.url'"""),
-    ],
-)
-def test_the_command_that_keeps_one_url_quotes_a_remote_s_name_a_shell_would_read_otherwise(
-    remote: str, setting: str
-) -> None:
-    # git takes each of these as a remote's name.
-    sentence = several_urls(remote, ["one", "two"])
-    assert sentence.endswith(f"; keep one with git config --replace-all {setting} <url>")
-    assert shlex.split(setting) == [f"remote.{remote}.url"]
+# A remote's or a branch's name git takes, and the setting it keys as a refusal shows it, where a shell reads the name
+# as more than text: Bash the first two, and PowerShell the third, since it ends a quoted string at a curly quote too.
+# The last two split or reorder the line that prints them.
+UNSAFE_NAMES = [
+    ("a;b", "remote.a;b.url"),
+    ("a$(id)", "remote.a$(id).url"),
+    ("x\u2019;calc;\u2019", "remote.x\u2019;calc;\u2019.url"),
+    ("a\u2028READY", "remote.a READY.url"),
+    ("a\u202eb", "remote.a\\u202eb.url"),
+]
 
 
-def test_a_remote_s_name_holding_a_control_character_is_printed_on_one_line_as_the_urls_are() -> None:
-    assert several_urls("a\tb", ["one", "two"]) == (
-        "a b has more than one URL, one and two, so which repository it names cannot be told; "
-        "keep one with git config --replace-all 'remote.a b.url' <url>"
+@pytest.mark.parametrize(("remote", "shown"), UNSAFE_NAMES)
+def test_a_remote_s_name_a_shell_may_read_otherwise_is_in_no_command(remote: str, shown: str) -> None:
+    named = shown.removeprefix("remote.").removesuffix(".url")
+    assert several_urls(remote, ["one", "two"]) == (
+        f"{named} has more than one URL, one and two, so which repository it names cannot be told; "
+        f"edit {shown} with git config --edit, keeping one value"
     )
+
+
+def test_a_step_names_a_setting_in_a_command_only_when_both_shells_read_each_character_as_written() -> None:
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    plain = {*letters, *letters.upper(), *"0123456789", ".", "_", "/", "-"}
+    for character in [*map(chr, range(0x180)), *"\u2018\u2019\u201a\u201b\u2028\u202e\u212a\uff41"]:
+        setting = f"branch.a{character}b.remote"
+        kept = setting_step(setting, "run it") == "run it"
+        assert kept == (character in plain), repr(character)
+    assert setting_step("branch.a.remote\n", "run it") != "run it"

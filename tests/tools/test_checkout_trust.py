@@ -146,16 +146,60 @@ class CheckoutTests(unittest.TestCase):
                 self.foreign(),
             )
 
-    def test_the_command_a_repeated_setting_names_quotes_a_branch_name_a_shell_would_read_otherwise(self) -> None:
-        # git takes the name, and a fork's author chooses the one gh pr checkout gives the branch.
-        self.git.output(["switch", "-q", "-c", "a;b$(id)"], directory=self.root)
+    def on_branch(self, name: str) -> None:
+        self.git.output(["switch", "-q", "-c", name], directory=self.root)
+
+    def test_the_command_a_repeated_setting_names_clears_it(self) -> None:
+        # The command is run as printed.
+        self.on_branch("fix/a-b_c.1")
         for remote in ("origin", "someone"):
-            self.add("branch.a;b$(id).remote", remote)
+            self.add("branch.fix/a-b_c.1.remote", remote)
+        _, _, step = (self.foreign() or "").partition("; keep one value: run ")
+        command, _, _ = step.partition(", then set the one you mean")
+        self.assertEqual("git config --unset-all branch.fix/a-b_c.1.remote", command)
+        # Run without the client, which refuses to change a setting that may name a transport's program.
+        program, *arguments = command.split()
+        self.assertEqual(0, subprocess_runner([program, "-C", str(self.root), *arguments], 60).returncode)
+        self.assertIsNone(self.foreign())
+
+    def test_a_branch_name_a_shell_may_read_otherwise_is_in_no_command_and_on_one_line(self) -> None:
+        # A fork's author chooses the name gh pr checkout gives the branch. Bash runs what the first holds, and
+        # PowerShell what the second does, since it ends a quoted string at a curly quote too; the others would split
+        # or reorder the FAILED line.
+        for name, shown in (
+            ("a;b$(id)", "a;b$(id)"),
+            ("x\u2019;calc;\u2019", "x\u2019;calc;\u2019"),
+            ("a\u2028READY", "a READY"),
+            ("a\u202eb", "a\\u202eb"),
+        ):
+            with self.subTest(name=name):
+                self.on_branch(name)
+                for remote in ("origin", "someone"):
+                    self.add(f"branch.{name}.remote", remote)
+                self.assertEqual(
+                    f"its branch {shown} sets branch.{shown}.remote more than once: origin, someone; edit"
+                    f" branch.{shown}.remote with git config --edit, keeping one value",
+                    self.foreign(),
+                )
+
+    def test_every_ref_a_refusal_names_is_printed_on_one_line(self) -> None:
+        self.on_branch("a\u2028b")
+        for merge, reason in (
+            ("refs/pull/7/head\u2028READY", f"refs/pull/7/head READY, a pull request's ref; {PULL_REQUEST_STEP}"),
+            ("refs/tags/a\u2028READY", f"refs/tags/a READY, not a branch; {UPSTREAM_STEP}"),
+        ):
+            with self.subTest(merge=merge):
+                self.git.output(["config", "branch.a\u2028b.remote", "origin"], directory=self.root)
+                self.git.output(["config", "branch.a\u2028b.merge", merge], directory=self.root)
+                self.assertEqual(f"its branch a b follows {reason}", self.foreign())
+        self.add("branch.a\u2028b.merge", "refs/heads/c\u202ed")
         self.assertEqual(
-            "its branch a;b$(id) sets branch.a;b$(id).remote more than once: origin, someone; keep one value: run"
-            " git config --unset-all 'branch.a;b$(id).remote', then set the one you mean",
+            "its branch a b sets branch.a b.merge more than once: refs/tags/a READY, refs/heads/c\\u202ed; edit"
+            " branch.a b.merge with git config --edit, keeping one value",
             self.foreign(),
         )
+        self.git.output(["symbolic-ref", "HEAD", "refs/other/a\u2028READY"], directory=self.root)
+        self.assertEqual(f"its HEAD names refs/other/a READY, not a branch; {NOT_A_BRANCH_STEP}", self.foreign())
 
     def test_a_branch_pushed_to_the_user_s_own_fork_with_u_is_refused_until_its_upstream_is_unset(self) -> None:
         push_to_own_fork(self.root, self.git, "-u")
@@ -181,12 +225,13 @@ class CheckoutTests(unittest.TestCase):
                 self.assertEqual(reason, make_foreign(root, self.git, case))
                 self.assertEqual(reason, checkout_trust.foreign_checkout(self.git, root))
 
-    def test_a_branch_whose_name_ends_in_a_character_strip_drops_is_named_whole(self) -> None:
+    def test_a_branch_whose_name_ends_in_a_character_strip_drops_is_read_whole(self) -> None:
+        # A name read without its last character would find none of the branch's settings, and so refuse nothing.
         name = "topic\u00a0"
         self.git.output(["checkout", "-q", "-b", name], directory=self.root)
         self.git.output(["config", f"branch.{name}.remote", "someone"], directory=self.root)
         self.git.output(["config", f"branch.{name}.merge", "refs/heads/topic"], directory=self.root)
-        self.assertEqual(another_remote(name, "someone"), self.foreign())
+        self.assertEqual(another_remote("topic", "someone"), self.foreign())
 
     def test_a_tag_named_like_the_branch_never_renames_the_branch_whose_settings_are_read(self) -> None:
         # git symbolic-ref --short names the branch heads/main beside a tag main, whose settings are none.

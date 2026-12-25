@@ -21,7 +21,6 @@ branch that sets either more than once is refused rather than read as one value.
 from __future__ import annotations
 
 import functools
-import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -30,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
-from remote_url import redacted
+from remote_url import redacted, setting_step
 
 # The upstreams of a branch that is the user's own: none, a local branch, or this repository's origin.
 OWN_REMOTES = frozenset({"", ".", "origin"})
@@ -127,29 +126,31 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
         return f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}"
     ref = output_line(head)
     if not ref.startswith(BRANCH_PREFIX):
-        return f"its HEAD names {ref}, not a branch; {NOT_A_BRANCH_STEP}"
+        return f"its HEAD names {flat_text(ref)}, not a branch; {NOT_A_BRANCH_STEP}"
     name = ref.removeprefix(BRANCH_PREFIX)
     settings = {key: config_values(git, directory, f"branch.{name}.{key}") for key in ("remote", "merge")}
+    # A fork's author chooses the names gh pr checkout gives the branch and its merge ref, so each is flattened.
+    shown = flat_text(name)
     pull_request = next((merge for merge in settings["merge"] if merge.startswith("refs/pull/")), None)
     if pull_request is not None:
-        return f"its branch {name} follows {pull_request}, a pull request's ref; {PULL_REQUEST_STEP}"
+        return f"its branch {shown} follows {flat_text(pull_request)}, a pull request's ref; {PULL_REQUEST_STEP}"
     for key, values in settings.items():
         if len(values) > 1:
-            listed = ", ".join(flat_text(redacted(value)) if key == "remote" else value for value in values)
-            setting = shlex.quote(f"branch.{name}.{key}")  # a fork's branch name may hold a shell's operators
-            return (
-                f"its branch {name} sets branch.{name}.{key} more than once: {listed}; keep one value: run"
-                f" git config --unset-all {setting}, then set the one you mean"
+            listed = ", ".join(flat_text(redacted(value) if key == "remote" else value) for value in values)
+            setting = f"branch.{name}.{key}"
+            step = setting_step(
+                setting, f"keep one value: run git config --unset-all {setting}, then set the one you mean"
             )
+            return f"its branch {shown} sets {flat_text(setting)} more than once: {listed}; {step}"
     remote = next(iter(settings["remote"]), "")
     merge = next(iter(settings["merge"]), None)
     if remote not in OWN_REMOTES:
         return (
-            f"its branch {name} follows {flat_text(redacted(remote))}, a remote other than origin, as gh pr checkout"
+            f"its branch {shown} follows {flat_text(redacted(remote))}, a remote other than origin, as gh pr checkout"
             f" sets for a fork's pull request; {OWN_FORK_STEP}"
         )
     if merge is not None and not merge.startswith(BRANCH_PREFIX):
-        return f"its branch {name} follows {merge or 'an empty name'}, not a branch; {UPSTREAM_STEP}"
+        return f"its branch {shown} follows {flat_text(merge) or 'an empty name'}, not a branch; {UPSTREAM_STEP}"
     return None
 
 
