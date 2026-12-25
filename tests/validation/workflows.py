@@ -2315,35 +2315,43 @@ def diagnostics_job_problems(workflow: str) -> list[str]:
     return problems
 
 
-# A minor version in a workflow's `python-version`, quoted in an expression or not.
-PYTHON_MINOR = re.compile(r"\d+\.(?:\d+|x)")
+# What a `python-version` may be beside the floor's minor version: in a step, the matrix's own; in a matrix, the latest
+# stable release, or the choice that adds it to the floor on the schedule alone.
+MATRIX_PYTHON = "${{ matrix.python-version }}"
 LATEST_PYTHON = "3.x"
+SCHEDULED_PYTHON = (
+    "${{{{ github.event_name == 'schedule' && fromJSON('[\"{floor}\", \"3.x\"]') || fromJSON('[\"{floor}\"]') }}}}"
+)
 
 
 def workflow_python_problems(workflow: str, floor: tuple[int, ...]) -> list[str]:
-    """Report each step that sets up Python without naming a version, and each `python-version` that names one other
-    than the floor's minor version, or, in a matrix alone, the latest stable release beside it."""
+    """Report a workflow that holds no job, each job that sets up Python without naming a version or from a matrix that
+    names none, each matrix that names a Python but never the floor's minor version, and each `python-version` that is
+    anything but that version, the matrix's, or, in a matrix, the latest stable release or the scheduled choice."""
     tree = read_workflow(workflow)
-    problems = [
-        f"the {name} job sets up Python without naming its version"
-        for name, job in _mapping(tree, "jobs").items()
-        for step in _steps(_mapping(job))
-        if _uses(step, "setup-python") and "python-version" not in _mapping(step, "with")
-    ]
+    jobs = _mapping(tree, "jobs")
+    if not jobs:
+        return ["the workflow holds no job, so no Python was read"]
     minor = ".".join(map(str, floor[:2]))
-    for name, job in _mapping(tree, "jobs").items():
+    scheduled = SCHEDULED_PYTHON.format(floor=minor)
+    problems: list[str] = []
+    for name, job in jobs.items():
         matrix = _mapping(job, "strategy", "matrix")
-        texts = [text for _, text, is_key in _strings(matrix.get("python-version")) if not is_key]
-        if "python-version" in matrix and minor not in PYTHON_MINOR.findall(" ".join(texts)):
+        for step in _steps(_mapping(job)):
+            version = _mapping(step, "with").get("python-version")
+            if _uses(step, "setup-python") and version is None:
+                problems.append(f"the {name} job sets up Python without naming its version")
+            elif version == MATRIX_PYTHON and "python-version" not in matrix:
+                problems.append(f"the {name} job sets up the Python of a matrix that names none")
+        named = {text for _, text, is_key in _strings(matrix.get("python-version")) if not is_key}
+        if "python-version" in matrix and not named & {minor, scheduled}:
             problems.append(f"the {name} job's matrix never names the floor {minor}")
     for path, text, is_key in _strings(tree):
         if is_key or not re.search(r"\.python-version(?:\[\d+\])?$", path):
             continue
-        named = PYTHON_MINOR.findall(text)
-        allowed = {minor, LATEST_PYTHON} if ".matrix." in path else {minor}
-        problems += [
-            f"{path} names Python {version}, not the floor {minor}" for version in named if version not in allowed
-        ]
+        beside = {LATEST_PYTHON, scheduled} if ".strategy.matrix." in path else {MATRIX_PYTHON}
+        if text not in {minor, *beside}:
+            problems.append(f"{path} is {text!r}, not the floor {minor}")
     return problems
 
 

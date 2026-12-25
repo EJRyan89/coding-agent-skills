@@ -2129,6 +2129,7 @@ SETUP_STEP = "    steps:\n      - uses: actions/setup-python@x\n        with:\n 
 MATRIX_JOB = "jobs:\n  suite:\n    strategy:\n      matrix:\n        python-version: {}\n" + SETUP_STEP.format(
     "${{ matrix.python-version }}"
 )
+OFF_SCHEDULE = SCHEDULED_LATEST.replace("|| fromJSON('[\"3.14\"]')", "|| fromJSON('[\"3.12\"]')")
 
 
 @pytest.mark.parametrize(
@@ -2149,12 +2150,12 @@ def test_a_workflow_that_sets_up_the_floor_passes(workflow: str) -> None:
     [
         pytest.param(
             "jobs:\n  one:\n" + SETUP_STEP.format("'3.12'"),
-            ["jobs.one.steps[0].with.python-version names Python 3.12, not the floor 3.14"],
+            ["jobs.one.steps[0].with.python-version is '3.12', not the floor 3.14"],
             id="an older version",
         ),
         pytest.param(
             "jobs:\n  one:\n" + SETUP_STEP.format("'3.x'"),
-            ["jobs.one.steps[0].with.python-version names Python 3.x, not the floor 3.14"],
+            ["jobs.one.steps[0].with.python-version is '3.x', not the floor 3.14"],
             id="the latest release alone",
         ),
         pytest.param(
@@ -2166,7 +2167,7 @@ def test_a_workflow_that_sets_up_the_floor_passes(workflow: str) -> None:
             MATRIX_JOB.replace("{}", "['3.13', '3.x']"),
             [
                 "the suite job's matrix never names the floor 3.14",
-                "jobs.suite.strategy.matrix.python-version[0] names Python 3.13, not the floor 3.14",
+                "jobs.suite.strategy.matrix.python-version[0] is '3.13', not the floor 3.14",
             ],
             id="a matrix below the floor",
         ),
@@ -2176,12 +2177,54 @@ def test_a_workflow_that_sets_up_the_floor_passes(workflow: str) -> None:
             id="a matrix without the floor",
         ),
         pytest.param(
-            MATRIX_JOB.replace(
-                "{}", SCHEDULED_LATEST.replace("|| fromJSON('[\"3.14\"]')", "|| fromJSON('[\"3.12\"]')")
-            ),
-            ["jobs.suite.strategy.matrix.python-version names Python 3.12, not the floor 3.14"],
+            MATRIX_JOB.replace("{}", OFF_SCHEDULE),
+            [
+                "the suite job's matrix never names the floor 3.14",
+                f"jobs.suite.strategy.matrix.python-version is {OFF_SCHEDULE!r}, not the floor 3.14",
+            ],
             id="another version off the schedule",
         ),
+        # Each value setup-python takes that holds no minor version, which a search for one passes over.
+        pytest.param(
+            "jobs:\n  one:\n" + SETUP_STEP.format("'3'"),
+            ["jobs.one.steps[0].with.python-version is '3', not the floor 3.14"],
+            id="a major version alone",
+        ),
+        pytest.param(
+            "env:\n  PYTHON: '3.12'\njobs:\n  one:\n" + SETUP_STEP.format("${{ env.PYTHON }}"),
+            ["jobs.one.steps[0].with.python-version is '${{ env.PYTHON }}', not the floor 3.14"],
+            id="a version an env holds",
+        ),
+        pytest.param(
+            MATRIX_JOB.replace("python-version: {}", "python: ['3.12']").replace(
+                "${{ matrix.python-version }}", "${{ matrix.python }}"
+            ),
+            ["jobs.suite.steps[0].with.python-version is '${{ matrix.python }}', not the floor 3.14"],
+            id="a version another matrix key holds",
+        ),
+        pytest.param(
+            MATRIX_JOB.replace("python-version: {}", "shard: ['1/2']"),
+            ["the suite job sets up the Python of a matrix that names none"],
+            id="a matrix without a Python",
+        ),
+        pytest.param(
+            "jobs:\n  one:\n" + SETUP_STEP.format("''"),
+            ["jobs.one.steps[0].with.python-version is '', not the floor 3.14"],
+            id="an empty version",
+        ),
+        pytest.param(
+            "jobs:\n  one:\n" + SETUP_STEP.format(""),
+            ["the one job sets up Python without naming its version"],
+            id="a version left out",
+        ),
+        pytest.param(
+            MATRIX_JOB.replace("{}", "['3.14']\n        include:\n          - python-version: '3.12'"),
+            ["jobs.suite.strategy.matrix.include[0].python-version is '3.12', not the floor 3.14"],
+            id="another version a matrix includes",
+        ),
+        # A workflow that shows no job was not read as one, so it is never a pass.
+        pytest.param("on: push\n", ["the workflow holds no job, so no Python was read"], id="no jobs"),
+        pytest.param("on: push\njobs:\n", ["the workflow holds no job, so no Python was read"], id="empty jobs"),
     ],
 )
 def test_a_workflow_that_sets_up_another_python_fails(workflow: str, problems: list[str]) -> None:
