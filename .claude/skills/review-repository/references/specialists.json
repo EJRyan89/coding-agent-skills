@@ -16,6 +16,7 @@
     "skills/ejryan89-skill-core/scripts/console.py",
     "skills/ejryan89-skill-core/scripts/device_names.py",
     "skills/ejryan89-skill-core/scripts/diff_paths.py",
+    "skills/ejryan89-skill-core/scripts/ds_store.py",
     "skills/ejryan89-skill-core/scripts/exit_status_table.py",
     "skills/ejryan89-skill-core/scripts/file_presence.py",
     "skills/ejryan89-skill-core/scripts/flat_text.py",
