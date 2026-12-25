@@ -23,8 +23,9 @@ from folded_ranges import folded_range_problems, unread_python
 
 # Pinned here as a literal, not read back from the policy.
 REFUSAL = (
-    "gives re a range of ASCII letters that ignores case and so also takes U+017F, U+212A, U+0131, or U+0130, which "
-    "fold to one; read the class in ASCII with (?a:...), spell both cases in (?-i:...), pass re.ASCII, or take any "
+    "gives re a class with a range of ASCII letters that ignores case, so U+017F, U+212A, U+0131, and U+0130 are "
+    "judged as the letters they fold to; read the class in ASCII with (?a:...), spell both cases in (?-i:...), pass "
+    "re.ASCII, or take any "
     r"letter with [^\W\d], or state why in FOLDED_RANGE_ALLOWED"
 )
 
@@ -46,6 +47,10 @@ REFUSED = {
     "both cases": compiled("[A-Za-z0-9_.-]"),
     "a range holding only s": compiled("[p-t]"),
     "a negated class": compiled("[^a-z]"),
+    "a range over the letters that ends at none": compiled("[!-~]"),
+    "a range that ends at a letter": compiled("[0-z]"),
+    "a range from a control character": compiled(r"[\x00-\x7f]"),
+    "a negated range over ASCII": compiled(r"[^\x00-\x7f]"),
     "the short flag": compiled("[a-z]", "re.I"),
     "the flag beside another": compiled("[a-z]", "re.MULTILINE | re.I"),
     "the flag by keyword": "import re\nP = re.compile('[a-z]', flags=re.I)\n",
@@ -62,6 +67,7 @@ REFUSED = {
     "a lookbehind": compiled("(?<=[a-z])x"),
     "an alternation": compiled("x|y[a-z]"),
     "a conditional group": compiled("(x)?(?(1)y|[a-z])"),
+    "a conditional group with no other branch": compiled("(x)?(?(1)[a-z])"),
     "a match": "import re\nre.match('[a-z]', t, re.I)\n",
     "a search": "import re\nre.search('[a-z]', t, re.I)\n",
     "a fullmatch": "import re\nre.fullmatch('[a-z]', t, re.I)\n",
@@ -81,6 +87,46 @@ REFUSED = {
         "import re\nfrom names import OTHER\nP = re.compile(rf'{OTHER}+[a-z]', re.I)\n"
     ),
     "a concatenation holding one": "import re\nfrom names import OTHER\nP = re.compile(OTHER + '[a-z]', re.I)\n",
+    "a concatenation with an escaped value": (
+        "import re\n\n\ndef f(x):\n    return re.compile(re.escape(x) + '[a-z]', re.I)\n"
+    ),
+    "a percent format given one": (
+        "import re\nfrom names import OTHER\nP = re.compile('%s[a-z]%s' % (OTHER, 'x'), re.I)\n"
+    ),
+    "a percent format of the range beside one": (
+        "import re\nfrom names import OTHER\nP = re.compile('%s%s' % (OTHER, '[a-z]'), re.I)\n"
+    ),
+    "a percent format of a number": ("import re\nfrom names import OTHER\nP = re.compile('[a-z]{%d}' % OTHER, re.I)\n"),
+    "a percent format given a mapping": (
+        "import re\nfrom names import OTHER\nP = re.compile('[a-z]%(x)s' % OTHER, re.I)\n"
+    ),
+    "a percent format with a percent sign": (
+        "import re\nfrom names import OTHER\nP = re.compile('%%%d[a-z]' % OTHER, re.I)\n"
+    ),
+    "a format call given one": (
+        "import re\nfrom names import OTHER\nP = re.compile('{}[a-z]{x}'.format(OTHER, x='x'), re.I)\n"
+    ),
+    "a format call of the range beside one": (
+        "import re\nfrom names import OTHER\nP = re.compile('{}{x}'.format(OTHER, x='[a-z]'), re.I)\n"
+    ),
+    "a format call of a number": (
+        "import re\nfrom names import OTHER\nP = re.compile('[a-z]{{{:d}}}'.format(OTHER), re.I)\n"
+    ),
+    "a format call given an unpacking": (
+        "import re\nfrom names import OTHER\nP = re.compile('[a-z]{x}'.format(**OTHER), re.I)\n"
+    ),
+    "a percent format of the range beside a number": (
+        "import re\nfrom names import OTHER\nP = re.compile('%s{%d}' % ('[a-z]', OTHER), re.I)\n"
+    ),
+    "a format call of the range beside a number": (
+        "import re\nfrom names import OTHER\nP = re.compile('{}{{{:d}}}'.format('[a-z]', OTHER), re.I)\n"
+    ),
+    "a format call of the range by its place": (
+        "import re\nfrom names import OTHER\nP = re.compile('{1}{0:d}'.format(OTHER, '[a-z]'), re.I)\n"
+    ),
+    "a format call of the range beside an unpacking": (
+        "import re\nfrom names import OTHER\nP = re.compile('{x}{y}'.format(x='[a-z]', **OTHER), re.I)\n"
+    ),
     "a tuple joined with one": (
         "import re\nfrom names import OTHER\nP = re.compile('|'.join((rf'{OTHER}', '[a-z]')), re.I)\n"
     ),
@@ -108,6 +154,15 @@ PASSED = {
     "a pattern that counts case": "import re\nP = re.compile('[A-Za-z]')\n",
     "a range no letter folds into": compiled("[a-f0-9]"),
     "digits": compiled("[0-9]"),
+    "a range over the letters read in ASCII": compiled("(?a:[!-~])"),
+    "a negated range over ASCII read in ASCII": compiled(r"(?a:[^\x00-\x7f])"),
+    "a range that takes the letters whatever their case": compiled(r"[\x00-\uffff]"),
+    "a class in ASCII in a percent format given one": (
+        "import re\nfrom names import OTHER\nP = re.compile('(?a:[a-z]%s)' % OTHER, re.I)\n"
+    ),
+    "a class in ASCII in a format call given one": (
+        "import re\nfrom names import OTHER\nP = re.compile('(?a:[a-z]{})'.format(OTHER), re.I)\n"
+    ),
     "a class that takes every letter": compiled(r"[\wa-z]"),
     "a class that names the folded letters": compiled("[a-z\u017f\u212a\u0131\u0130]"),
     # The stated limits.
@@ -174,31 +229,31 @@ def test_a_python_release_without_the_private_reader_fails_naming_it(tmp_path: P
     assert PRIVATE_READER in found[0], found
 
 
+def parser_of(*items: tuple[str, object]) -> SimpleNamespace:
+    """A private reader that parses every pattern to these items."""
+    return SimpleNamespace(
+        parse=lambda pattern, flags: SimpleNamespace(data=list(items), state=SimpleNamespace(flags=flags))
+    )
+
+
 @pytest.mark.parametrize(
-    "parsed",
+    ("parser", "change"),
     [
-        pytest.param(SimpleNamespace(), id="no parse function"),
-        pytest.param(SimpleNamespace(parse=lambda pattern, flags: SimpleNamespace()), id="a result of another shape"),
-        pytest.param(
-            SimpleNamespace(
-                parse=lambda pattern, flags: SimpleNamespace(
-                    data=[("NEW_FORM", None)], state=SimpleNamespace(flags=flags)
-                )
-            ),
-            id="an item it has no name for",
-        ),
-        pytest.param(
-            SimpleNamespace(parse=lambda pattern, flags: SimpleNamespace(data=[], state=SimpleNamespace(flags=flags))),
-            id="a reading that finds no range",
-        ),
+        pytest.param(SimpleNamespace(), "parse", id="no parse function"),
+        pytest.param(SimpleNamespace(parse=lambda pattern, flags: SimpleNamespace()), "data", id="another shape"),
+        pytest.param(parser_of(("NEW_FORM", None)), "NEW_FORM", id="an item it has no name for"),
+        pytest.param(parser_of(("IN", [("NEW_MEMBER", None)])), "NEW_MEMBER", id="a class's item it has no name for"),
+        pytest.param(parser_of(("IN", [("CATEGORY", "CATEGORY_NEW")])), "CATEGORY_NEW", id="a new category"),
+        pytest.param(parser_of(), "[a-z]", id="a reading that finds no range"),
     ],
 )
 def test_a_python_release_that_changes_the_private_reader_fails_naming_it(
-    tmp_path: Path, parsed: SimpleNamespace
+    tmp_path: Path, parser: SimpleNamespace, change: str
 ) -> None:
     # Given a conforming module, so that a change read silently would pass it.
-    with mock.patch.object(importlib, "import_module", return_value=parsed):
+    with mock.patch.object(importlib, "import_module", return_value=parser):
         found = problems(tmp_path, compiled("(?a:[a-z])"))
     assert len(found) == 1, found
     assert "re._parser" in found[0], found
     assert PRIVATE_READER in found[0], found
+    assert change in found[0], found

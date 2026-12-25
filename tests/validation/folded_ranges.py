@@ -3,17 +3,17 @@ r"""The folded range policy: in a pattern that ignores case, a range of ASCII le
 Four letters outside ASCII fold to one inside it: U+017F to `s`, U+212A to `k`, and U+0131 and U+0130 to `i`. So under
 `re.IGNORECASE` without `re.ASCII`, `[a-z]` takes them too, and a boundary, a name, or a host reads a letter the
 program it stands for does not. In each non-test module ruff formats outside `tests/fixtures`, the policy reads the
-pattern each `re` call is given, through `ast`, and refuses a class holding a range of ASCII letters that takes one of
-the four only because it ignores case. A class read in ASCII, by `re.ASCII` or in a `(?a:...)` group, one whose case
-counts, one whose range holds no `i`, `k`, or `s`, and one that takes the letter anyway, as `[\wa-z]` does, pass. A
-scope that must take them states why in a module-level FOLDED_RANGE_ALLOWED = {scope: reason}, and an entry that
-sanctions nothing is reported.
+pattern each `re` call is given, through `ast`, and refuses a class holding a range that covers an ASCII letter,
+whatever the range's ends are, when it takes one of the four, or negated misses one, only because it ignores case. A
+class read in ASCII, by `re.ASCII` or in a `(?a:...)` group, one whose case counts, one whose range covers no `i`,
+`k`, or `s`, and one that takes the letter anyway, as `[\wa-z]` does, pass. A scope that must take them states why in
+a module-level FOLDED_RANGE_ALLOWED = {scope: reason}, and an entry that sanctions nothing is reported.
 
 A part of a pattern the policy cannot tell, such as a name imported from another module, reads as an empty group, and
-the rest is still judged; a pattern `re` refuses as so read is reported, and flags it cannot tell count as ignoring
-case. Its stated limits, each a passing row of the fixture suite: a range in a part it cannot tell; a letter written
-outside a range, as in `github` or `[sz]`; and a pattern of bytes, which folds no letter outside ASCII. PowerShell and
-Bash are not read.
+the rest is still judged, a value beside it in an f-string, a `%` format, or a `.format` call included. A pattern `re`
+refuses as so read is reported, and flags it cannot tell count as ignoring case. Its stated limits, each a passing row
+of the fixture suite: a range in a part it cannot tell; a letter written outside a range, as in `github` or `[sz]`;
+and a pattern of bytes, which folds no letter outside ASCII. PowerShell and Bash are not read.
 
 Which flags hold at a class is known only from the parsed pattern, which the standard library gives through
 `re._parser` alone, a private module. A Python release that moves it, or changes what it gives, fails the policy with a
@@ -27,6 +27,7 @@ import ast
 import importlib
 import platform
 import re
+import string
 import unittest
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -55,6 +56,10 @@ ALLOWANCE = "FOLDED_RANGE_ALLOWED"
 FOLDED_LETTERS = "\u017f\u212a\u0131\u0130"
 # What stands in a pattern for a part the policy cannot tell: a group, so a quantifier after it still has an item.
 UNTOLD = "(?:)"
+# A field of a `%` format: `%`, a mapping's key, flags, a width, a precision, and the conversion.
+PERCENT_FIELD = re.compile(r"%(?:\([^)]*\))?[-#0 +]*[0-9*]*(?:\.[0-9*]*)?(.)", re.DOTALL)
+# A field of a `str.format` template, by its value's name or place, or a brace it writes doubled.
+FORMAT_FIELD = re.compile(r"\{\{|\}\}|\{(?P<name>\w*)(?:[^{}]|\{[^{}]*\})*\}")
 # Where each function of `re` takes its flags.
 FLAGS_POSITION = {
     "re.compile": 1,
@@ -89,9 +94,9 @@ KNOWN = {
     "[a-f0-9]": False,
 }
 REFUSAL = (
-    "gives re a range of ASCII letters that ignores case and so also takes U+017F, U+212A, U+0131, or U+0130, which "
-    "fold to one; read the class in ASCII with (?a:...), spell both cases in (?-i:...), pass re.ASCII, or take any "
-    rf"letter with [^\W\d], or state why in {ALLOWANCE}"
+    "gives re a class with a range of ASCII letters that ignores case, so U+017F, U+212A, U+0131, and U+0130 are "
+    "judged as the letters they fold to; read the class in ASCII with (?a:...), spell both cases in (?-i:...), pass "
+    rf"re.ASCII, or take any letter with [^\W\d], or state why in {ALLOWANCE}"
 )
 
 
@@ -150,9 +155,13 @@ def class_text(members: list[tuple[Any, Any]]) -> str:
 
 
 def holds_letter_range(members: list[tuple[Any, Any]]) -> bool:
-    """Whether a class holds a range that starts or ends with an ASCII letter."""
-    ends = [chr(end) for form, value in members if str(form) == "RANGE" for end in value]
-    return any(end.isascii() and end.isalpha() for end in ends)
+    """Whether a class holds a range that covers an ASCII letter, whatever its ends are."""
+    return any(
+        value[0] <= ord(letter) <= value[1]
+        for form, value in members
+        if str(form) == "RANGE"
+        for letter in string.ascii_letters
+    )
 
 
 def takes_folded_letter(members: list[tuple[Any, Any]], flags: int) -> bool:
@@ -172,7 +181,7 @@ def breaks_rule(pattern: str, flags: int) -> bool:
     try:
         parsed = importlib.import_module("re._parser").parse(pattern, flags)
         return any(
-            holds_letter_range(members) and takes_folded_letter(members, held)
+            takes_folded_letter(members, held) and holds_letter_range(members)
             for members, held in classes(parsed.data, flags | parsed.state.flags)
         )
     except (ImportError, AttributeError, TypeError, ValueError, LookupError) as error:
@@ -184,6 +193,27 @@ def check_reader() -> None:
     for pattern, expected in KNOWN.items():
         if breaks_rule(pattern, re.IGNORECASE) != expected:
             raise PrivateReaderChanged(f"no longer reads {pattern} as it did")
+
+
+def percent_text(template: str, values: list[str]) -> str:
+    """A `%` format's text, each field given its value's text whatever its conversion, and UNTOLD where it has none."""
+    left = iter(values)
+    return PERCENT_FIELD.sub(lambda field: "%" if field[1] == "%" else next(left, UNTOLD), template)
+
+
+def format_text(template: str, values: list[str], named: dict[str | None, str]) -> str:
+    """A `str.format` template's text, each field given its value's text whatever its specification, and UNTOLD where
+    it has none."""
+    left = iter(values)
+    given = {str(place): text for place, text in enumerate(values)} | named
+
+    def value(field: re.Match[str]) -> str:
+        name = field["name"]
+        if name is None:
+            return field[0][0]  # a doubled brace
+        return given.get(name, UNTOLD) if name else next(left, UNTOLD)
+
+    return FORMAT_FIELD.sub(value, template)
 
 
 def pattern_text(node: ast.expr, resolver: CallableResolver) -> str:
@@ -202,6 +232,12 @@ def pattern_text(node: ast.expr, resolver: CallableResolver) -> str:
         if isinstance(part, ast.Name):
             return _bound_text(part, resolver, walk) or UNTOLD
         match part:
+            case ast.BinOp(left=template, op=ast.Mod(), right=given):
+                values = given.elts if isinstance(given, ast.Tuple) else [given]
+                return percent_text(read(template, walk), [read(value, walk) for value in values])
+            case ast.Call(func=ast.Attribute(value=template, attr="format"), args=values, keywords=keywords):
+                named = {keyword.arg: read(keyword.value, walk) for keyword in keywords}
+                return format_text(read(template, walk), [read(value, walk) for value in values], named)
             case ast.Call(func=ast.Attribute(value=ast.Constant(value=str(between)), attr="join"), args=[joined]) if (
                 isinstance(joined, (ast.Tuple, ast.List))
             ):
