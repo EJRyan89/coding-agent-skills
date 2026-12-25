@@ -8402,7 +8402,11 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ("tools:\n  ~\n", inherited),
             ("tools:\n  null\n", inherited),
             ("tools: ~\n", inherited),
-            ("tools: null\n", inherited),
+            ("tools: null # none given\n", inherited),
+            ("tools:\n  # none given\n  NULL # here\n", inherited),
+            ('tools: "null"\n', "null"),
+            ("tools:\n  '~'\n", "~"),
+            ("tools: null\n  and void\n", "null and void"),
             ("tools: []\n", "none"),
             ('tools: ""\n', "none"),
             ('tools: [""]\n', "none"),
@@ -8430,6 +8434,9 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ("hooks:\n", "no hooks of its own"),
             ("hooks: {}\n", "no hooks of its own"),
             ("hooks: ~\n", "no hooks of its own"),
+            ("hooks: { }\n", "no hooks of its own"),
+            ("hooks: []\n", "no hooks of its own"),
+            ("hooks: [ ]\n", "no hooks of its own"),
             ("hooks:\n  PreToolUse:\n    - matcher: Bash\n", "its own hooks"),
             ("hooks: {PreToolUse: [{matcher: Bash}]}\n", "its own hooks"),
         ):
@@ -8439,6 +8446,20 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
                     [f"Claude Code agent 'demo': tools every tool (inherited); the default model; {hooks}"],
                     [row[3] for row in runtime_rows({".claude/agents/demo.md": agent}, ("claude-agent",))],
                 )
+
+    def test_a_yaml_null_is_no_value_whichever_field_holds_it(self) -> None:
+        for key, path, checks in (
+            ("model", ".claude/agents/demo.md", ("claude-agent",)),
+            ("tools", ".github/agents/demo.agent.md", ("copilot-agent",)),
+            ("allowed-tools", ".github/skills/demo/SKILL.md", ("copilot-skill",)),
+        ):
+            blank, *nulls = (
+                runtime_rows({path: f"---\nname: demo\ndescription: Does it.\n{key}:{value}\n---\n"}, checks)
+                for value in ("", " ~", " null")
+            )
+            with self.subTest(key=key):
+                self.assertTrue(blank)
+                self.assertEqual([blank, blank], nulls)
 
     def test_copilot_cli_judges_a_claude_code_agent_by_its_custom_agent_fields(self) -> None:
         # Copilot CLI's command reference reads custom agents from .claude/agents after .github/agents, each by the
@@ -8567,6 +8588,10 @@ class CopilotHookTests(unittest.TestCase):
         for version in ({}, {"version": 2}):
             with self.subTest(version=version):
                 self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({**version, "hooks": {}})}))
+        self.assertEqual(
+            [("ERROR", "copilot-hook", COPILOT_SETTINGS_FILE, "Top-level value must be an object")],
+            copilot_hook_rows({COPILOT_SETTINGS_FILE: "[]"}),
+        )
         (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: b'{"hooks": "\xff"}'})
         self.assertEqual("ERROR", row[0])
         self.assertTrue(row[3].startswith("Could not read:"), row)
@@ -8692,6 +8717,11 @@ class CopilotHookTests(unittest.TestCase):
             ({"timeoutSec": 0}, "timeoutSec"),
             ({"timeoutSec": "30"}, "timeoutSec"),
             ({"timeoutSec": True, "timeout": 5}, "timeoutSec"),
+            # The page gives the field the type number, which null is not, and reads timeout only without a timeoutSec.
+            ({"timeoutSec": None}, "timeoutSec"),
+            ({"timeoutSec": None, "timeout": 5}, "timeoutSec"),
+            ({"timeout": None}, "timeout"),
+            ({"timeoutSec": 5, "timeout": None}, None),
             ({"timeout": -1}, "timeout"),
         ):
             with self.subTest(fields=fields):
@@ -8794,10 +8824,12 @@ class CopilotHookTests(unittest.TestCase):
                     ],
                     copilot_file_problems({event: [{**COPILOT_COMMAND, "matcher": ""}]}),
                 )
-        self.assertEqual(
-            [("ERROR", "Hook on 'preToolUse': a matcher must be text")],
-            copilot_file_problems({"preToolUse": [{**COPILOT_COMMAND, "matcher": ["bash"]}]}),
-        )
+        for not_text in (["bash"], None):
+            with self.subTest(matcher=not_text):
+                self.assertEqual(
+                    [("ERROR", "Hook on 'preToolUse': a matcher must be text")],
+                    copilot_file_problems({"preToolUse": [{**COPILOT_COMMAND, "matcher": not_text}]}),
+                )
 
     def test_a_hook_file_s_command_the_cloud_agent_does_not_run_is_a_warning(self) -> None:
         for handler, runs in (

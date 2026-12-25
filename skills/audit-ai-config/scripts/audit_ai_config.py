@@ -1118,11 +1118,12 @@ NESTED = Nested()
 
 
 class Unset(str):
-    """The empty text of a key with no value, which YAML reads as unset, told apart from one written as `""`."""
+    """The empty text of a key with no value or YAML's null, which YAML reads as unset, told apart from one written as
+    `""`."""
 
 
 UNSET = Unset()
-# YAML's spellings of no value, which the frontmatter reader returns as the text they are written as.
+# YAML's spellings of no value when unquoted, which the frontmatter reader returns as the text they are written as.
 YAML_NULLS = ("~", "null", "Null", "NULL")
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
@@ -1234,7 +1235,8 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
         for offset, line in enumerate(body, start=1)
         if line.strip(BLANKS) and not line.lstrip(BLANKS).startswith("#")
     ]
-    if not content and not inline:
+    written = [text for text in (inline, *(line for _, line in content)) if text]
+    if not written or (len(written) == 1 and _without_comment(written[0].strip(BLANKS)) in YAML_NULLS):
         return UNSET, None
     if not content and inline[0] not in "\"'[":
         return inline, None
@@ -1879,14 +1881,17 @@ def _claude_agent_fields(rel: str, values: dict[str, FrontmatterValue], findings
     if findings:
         return findings
     granted = _claude_agent_tools(values.get("tools", UNSET))
-    hooks = "no hooks of its own" if values.get("hooks", "") in ("", "{}", *YAML_NULLS) else "its own hooks"
+    hooks = values.get("hooks", "")
+    # An empty mapping on the key's line is the text it is written as, blanks included.
+    no_hooks = not hooks or (isinstance(hooks, str) and "".join(hooks.split()) == "{}")
     model = _text(values, "model") or "the default model"
     return [
         Finding(
             "INFO",
             "claude-agent",
             rel,
-            message=f"Claude Code agent '{name}': tools {granted}; {model}; {hooks}",
+            message=f"Claude Code agent '{name}': tools {granted}; {model}; "
+            f"{'no hooks of its own' if no_hooks else 'its own hooks'}",
         )
     ]
 
@@ -1895,7 +1900,7 @@ def _claude_agent_tools(tools: FrontmatterValue) -> str:
     """The tools a Claude Code agent's `tools` gives it, as its INFO names them."""
     # An agent with no tools key inherits every tool; one whose list is empty has none, as Claude Code's errors page
     # says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
-    if isinstance(tools, Unset) or tools in YAML_NULLS:
+    if isinstance(tools, Unset):
         return "every tool (inherited)"
     if isinstance(tools, Nested):
         return "unknown, since the value is neither text nor a list of names"
@@ -5508,7 +5513,14 @@ def _copilot_entry_problems(rules: HookRules, event: str, entry: Any) -> list[tu
                 "prompt hook may not fire there",
             )
         )
-    return [*problems, *_copilot_matcher_problems(rules, event, entry.get("matcher"))]
+    # The page gives a timeout the type number, which JSON's null is not, and reads the alias only where the first
+    # field is absent.
+    limit = next((name for name in rules.timeout_fields if name in entry), None)
+    if limit and entry[limit] is None:
+        problems.append(("ERROR", f"Hook on '{event}': {limit} must be a positive number of seconds"))
+    if "matcher" in entry:
+        problems.extend(_copilot_matcher_problems(rules, event, entry["matcher"]))
+    return problems
 
 
 def _copilot_command_problems(rules: HookRules, event: str, entry: dict[str, Any]) -> list[tuple[str, str]]:
@@ -5571,8 +5583,6 @@ def _is_this_machine(host: str) -> bool:
 
 
 def _copilot_matcher_problems(rules: HookRules, event: str, matcher: object) -> list[tuple[str, str]]:
-    if matcher is None:
-        return []
     if not isinstance(matcher, str):
         return [("ERROR", f"Hook on '{event}': a matcher must be text")]
     if event in rules.matcher_unstated_events:
