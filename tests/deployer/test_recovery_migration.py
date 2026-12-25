@@ -1835,9 +1835,9 @@ class RecoveryBranchTests(RecoveryTestCase):
         alpha = self.skills_dir / "alpha"
         read = journal._hash_existing
 
-        def appearing(recovery: RecoveryIO, path: Path) -> str | None:
+        def appearing(recovery: RecoveryIO, path: Path, journaled: str) -> str | None:
             # Absent when hashed, present when checked: something wrote it between the two reads.
-            return None if path == alpha else read(recovery, path)
+            return None if path == alpha else read(recovery, path, journaled)
 
         with mock.patch("deployer.journal._hash_existing", side_effect=appearing):
             self.assert_rollback_stopped(
