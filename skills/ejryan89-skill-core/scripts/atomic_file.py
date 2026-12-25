@@ -200,9 +200,9 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
         raise ReadOnlyTargetError(path)
     if is_occupied(path) and stat.S_ISDIR(path.lstat().st_mode):
         raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
-    while not is_occupied(path.parent):
-        path = path.parent
-    refuse_uncreatable(path)
+    places = (relative, *relative.parents)
+    nearest = next((place for place in places if is_occupied((root / place).parent)), relative)
+    refuse_uncreatable(root / nearest)
 
 
 def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:

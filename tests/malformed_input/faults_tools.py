@@ -457,6 +457,14 @@ DRIVERS: list[Driver] = [
         "",
         ("--write",),
         inputs=("{checkout}/.claude/skills/change-skill/SKILL.md",),
+        from_checkout=True,
+        outputs=("{checkout}/.agents",),
+    ),
+    # Apart from the driver above, whose missing skill is its own shim's problem, reported once the others are written.
+    Driver(
+        "tools/skill_shims.py",
+        "",
+        ("--write",),
         prepare=stale(*STALE_SHIMS),
         from_checkout=True,
         outputs=("{checkout}/.agents",),
