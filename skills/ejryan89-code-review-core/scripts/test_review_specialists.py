@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -1104,14 +1105,18 @@ TWO_DEFECTS_AT_ONE_LINE = (
 
 
 def assembled_at_one_line(roles: Sequence[tuple[str, str, str, str]]) -> dict[str, Any]:
-    """What `assemble` makes of one finding from each role, all at Sources/Q.cs:134: (role, severity, title, body)."""
+    """What `assemble` makes of findings all at Sources/Q.cs:134, each (role, severity, title, body), the roles run in
+    the order they first appear in."""
+    given: dict[str, list[dict[str, Any]]] = {}
+    for identity, severity, title, body in roles:
+        finding = {"path": "Sources/Q.cs", "line": 134, "severity": severity, "title": title, "body": body}
+        given.setdefault(identity, []).append(finding)
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         plan: dict[str, Any] = {"reviewer": "fixture", "added_lines": {"Sources/Q.cs": {"134": "x"}}, "roles": []}
-        for identity, severity, title, body in roles:
+        for identity, findings in given.items():
             result_file = root / f"{identity}.json"
-            finding = {"path": "Sources/Q.cs", "line": 134, "severity": severity, "title": title, "body": body}
-            result = {"model": "fixture-model", "summary": "s", "findings": [finding], "prior_dispositions": []}
+            result = {"model": "fixture-model", "summary": "s", "findings": findings, "prior_dispositions": []}
             result_file.write_text(json.dumps(result), encoding="utf-8")
             plan["roles"].append(
                 {
@@ -1125,6 +1130,11 @@ def assembled_at_one_line(roles: Sequence[tuple[str, str, str, str]]) -> dict[st
             )
         request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
         return rs.assemble(plan, request)
+
+
+def told(result: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Each finding's severity, title, and body, in an order that says nothing of the roles'."""
+    return sorted((finding["severity"], finding["title"], finding["body"]) for finding in result["findings"])
 
 
 def located(body: str, source: str, line: int = 134, title: str = "") -> dict[str, Any]:
@@ -3035,8 +3045,158 @@ class DedupeTests(unittest.TestCase):
         self.assertEqual("qualifier-review: s\n\ncsharp-review: s", result["summary"])
         merged = result["findings"][0]
         self.assertEqual(
-            ("MUST_FIX", "C#", "qualifier-review + csharp-review", "C# headline", CSHARP_134),
+            (
+                "MUST_FIX",
+                "C#",
+                "qualifier-review + csharp-review",
+                "C# headline",
+                f"{CSHARP_134}\n\nAlso reported by qualifier-review (SHOULD_FIX, Qualifier): Qualifier headline\n\n"
+                f"{QUALIFIER_134}",
+            ),
             (merged["severity"], merged["category"], merged["source"], merged["title"], merged["body"]),
+        )
+
+    def test_a_merge_on_parallel_titles_keeps_both_defects_whatever_order_the_roles_ran_in(self) -> None:
+        retry = (
+            "reviewer-a",
+            "SHOULD_FIX",
+            "Retry count is never validated in parse_config",
+            "A minus loops for ever.",
+        )
+        timeout = ("reviewer-b", "SHOULD_FIX", "Timeout is never validated in parse_config", "Zero never waits.")
+        for roles in itertools.permutations((retry, timeout)):
+            with self.subTest(first=roles[0][0]):
+                self.assertEqual(
+                    [
+                        (
+                            "SHOULD_FIX",
+                            "Retry count is never validated in parse_config",
+                            "A minus loops for ever.\n\nAlso reported by reviewer-b (SHOULD_FIX, reviewer-b): "
+                            "Timeout is never validated in parse_config\n\nZero never waits.",
+                        )
+                    ],
+                    told(assembled_at_one_line(roles)),
+                )
+
+    def test_a_merge_by_the_code_named_keeps_both_accounts(self) -> None:
+        missing_test = ("reviewer-a", "SHOULD_FIX", "No test", "Nothing covers read_links, list_marker, or _content.")
+        regression = (
+            "reviewer-b",
+            "MUST_FIX",
+            "Lists dropped",
+            "read_links calls _content; list_marker is unread now.",
+        )
+        (merged,) = assembled_at_one_line((missing_test, regression))["findings"]
+        self.assertEqual("Lists dropped", merged["title"])
+        self.assertEqual(
+            "read_links calls _content; list_marker is unread now.\n\nAlso reported by reviewer-a (SHOULD_FIX, "
+            "reviewer-a): No test\n\nNothing covers read_links, list_marker, or _content.",
+            merged["body"],
+        )
+
+    def test_a_merge_by_containment_keeps_a_title_the_kept_finding_does_not_hold_and_repeats_nothing_it_does(
+        self,
+    ) -> None:
+        kept = ("reviewer-a", "MUST_FIX", "Retry count unchecked", "No check. It loops.")
+        for title, body, expected in (
+            (
+                "Timeout unchecked",
+                "No check.",
+                "No check. It loops.\n\nAlso reported by reviewer-b (SUGGESTION, reviewer-b): Timeout unchecked",
+            ),
+            ("Retry count unchecked", "No  check.\nIt loops.", "No check. It loops."),
+            # The same words by the containment rule, but not the same text, which may be the defect.
+            (
+                "Retry count unchecked",
+                "No check? It loops.",
+                "No check. It loops.\n\nAlso reported by reviewer-b (SUGGESTION, reviewer-b): Retry count unchecked"
+                "\n\nNo check? It loops.",
+            ),
+        ):
+            with self.subTest(title=title, body=body):
+                roles = (("reviewer-b", "SUGGESTION", title, body), kept)
+                self.assertEqual([("MUST_FIX", "Retry count unchecked", expected)], told(assembled_at_one_line(roles)))
+
+    def test_three_reviewers_findings_give_the_same_findings_in_every_order(self) -> None:
+        findings = (
+            ("reviewer-a", "SUGGESTION", "alpha bravo charlie delta", "One account."),
+            ("reviewer-b", "MUST_FIX", "zulu yankee xray", "One account. More."),
+            ("reviewer-c", "SUGGESTION", "alpha bravo charlie delta", "Another account."),
+        )
+        for roles in itertools.permutations(findings):
+            with self.subTest(order=[role[0] for role in roles]):
+                self.assertEqual(
+                    [
+                        (
+                            "MUST_FIX",
+                            "zulu yankee xray",
+                            "One account. More.\n\nAlso reported by reviewer-a (SUGGESTION, reviewer-a): "
+                            "alpha bravo charlie delta",
+                        ),
+                        ("SUGGESTION", "alpha bravo charlie delta", "Another account."),
+                    ],
+                    told(assembled_at_one_line(roles)),
+                )
+
+    def test_a_chain_merges_only_the_findings_like_the_one_it_keeps(self) -> None:
+        # The middle title is like each outer one, and the outer ones share two words of six.
+        outer, middle, other = "alpha bravo charlie delta", "bravo charlie delta echo", "charlie delta echo foxtrot"
+        for lead, count in ((middle, 1), (outer, 2), (other, 2)):
+            findings = [
+                (f"reviewer-{index}", "MUST_FIX" if title == lead else "SUGGESTION", title, f"Account {index}.")
+                for index, title in enumerate((outer, middle, other))
+            ]
+            for roles in itertools.permutations(findings):
+                with self.subTest(lead=lead, order=[role[0] for role in roles]):
+                    result = told(assembled_at_one_line(roles))
+                    self.assertEqual((count, ("MUST_FIX", lead)), (len(result), result[0][:2]))
+                    self.assertEqual(sorted(told(assembled_at_one_line(findings))), result)
+
+    def test_a_reviewer_s_second_finding_joins_no_finding_its_first_did_but_by_containment(self) -> None:
+        kept = ("reviewer-a", "MUST_FIX", "alpha bravo charlie delta echo foxtrot", "The kept account, in full.")
+        first = ("reviewer-b", "SHOULD_FIX", "alpha bravo charlie golf", "The first.")
+        second = ("reviewer-b", "SUGGESTION", "delta echo foxtrot hotel", "Second.")
+        for roles in ((kept, first, second), (first, second, kept), (second, first, kept)):
+            with self.subTest(order=[role[2] for role in roles]):
+                self.assertEqual(
+                    [
+                        (
+                            "MUST_FIX",
+                            "alpha bravo charlie delta echo foxtrot",
+                            "The kept account, in full.\n\nAlso reported by reviewer-b (SHOULD_FIX, reviewer-b): "
+                            "alpha bravo charlie golf\n\nThe first.",
+                        ),
+                        ("SUGGESTION", "delta echo foxtrot hotel", "Second."),
+                    ],
+                    told(assembled_at_one_line(roles)),
+                )
+        contained = ("reviewer-b", "SUGGESTION", "Second", "the kept account")
+        self.assertEqual(1, len(assembled_at_one_line((kept, first, contained))["findings"]))
+
+    def test_a_merged_finding_names_its_reviewers_in_the_order_they_ran(self) -> None:
+        findings = [
+            (role, severity, "alpha bravo charlie", f"Account {role}.")
+            for role, severity in zip(
+                ("reviewer-c", "reviewer-a", "reviewer-b"), ("SUGGESTION", "MUST_FIX", "SHOULD_FIX"), strict=True
+            )
+        ]
+        (merged,) = assembled_at_one_line(findings)["findings"]
+        self.assertEqual("reviewer-c + reviewer-a + reviewer-b", merged["source"])
+
+    def test_two_bodies_that_share_no_text_stay_two_whatever_letters_they_are_written_in(self) -> None:
+        for first, second in (
+            ("再試行回数が検証されていない。", "ログに秘密の値が書かれる。"),
+            ("Число повторов не проверено.", "The secret is logged."),
+            ("?!", "The secret is logged."),
+        ):
+            with self.subTest(first=first):
+                self.assertFalse(rs.same_issue(located(first, "reviewer-a"), located(second, "reviewer-b")))
+                self.assertFalse(rs.same_issue(located(second, "reviewer-b"), located(first, "reviewer-a")))
+        self.assertTrue(
+            rs.same_issue(
+                located("再試行回数が検証されていない。", "reviewer-a"),
+                located("再試行回数が検証されていない。上限もない。", "reviewer-b"),
+            )
         )
 
     def test_merged_findings_keep_analyzer_coverage(self) -> None:
@@ -3249,6 +3409,19 @@ class RepeatLinkTests(unittest.TestCase):
             prior={},
         )
         self.assertEqual([None, "csharp-review-1"], [finding.get("repeats") for finding in result["findings"]])
+
+    def test_a_merged_finding_s_link_and_analyzer_are_the_kept_finding_s_whatever_order_the_roles_ran_in(self) -> None:
+        kept, other = ({"coverage": "custom-candidate", "tool": "Roslyn", "rule": rule} for rule in ("kept", "other"))
+        qualifier = [self.finding(134, body=QUALIFIER_134, repeats="v1:F001", analyzer=other)]
+        csharp = [self.finding(134, "MUST_FIX", CSHARP_134, repeats=1, analyzer=kept), self.finding(135, "MUST_FIX")]
+        roles: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = [
+            ("qualifier-review", qualifier, self.STILL),
+            ("csharp-review", csharp, []),
+        ]
+        for order in (roles, roles[::-1]):
+            with self.subTest(first=order[0][0]):
+                merged, linked = self.assemble(order, prior={"v1:F001": "MUST_FIX"})["findings"]
+                self.assertEqual((linked["candidate_key"], kept), (merged["repeats"], merged["analyzer"]))
 
 
 # A specialist result of the kinds its output contract states, which each wrong-kind case below changes in one field.
@@ -5173,44 +5346,45 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
 
     def test_a_merged_finding_keeps_the_cite_one_of_its_findings_gives_whatever_order_the_roles_ran_in(self) -> None:
         # db-review, which does not cite, and csharp-review, which cites the line db-review anchors on, report one
-        # issue at one site, so they merge; the merged finding names the code csharp-review cites in either order,
-        # though its anchor stays the first finding's. Its evidence quotes what the cite names beside that anchor:
-        # with db-review first, a one-line cite is the anchor's own added line, whose evidence it keeps.
+        # issue at one site, so they merge; the merged finding keeps the longer body's anchor and names the code
+        # csharp-review cites, in either order. Its evidence quotes what the cite names beside that anchor: with
+        # db-review's kept, a one-line cite is the anchor's own added line, whose evidence it keeps.
         plan = self.plan()
         for role in plan["roles"]:
             role["files"] = sorted({*role["files"], "src/A.cs"})
-        for anchor, cited, order, expected in (
-            (3, {"path": "src/A.cs", "line": 3}, ["db-review", "csharp-review"], (3, "src/A.cs:3 adds: class B {}")),
-            (3, {"path": "src/A.cs", "line": 3}, ["csharp-review", "db-review"], (2, "src/A.cs:3 holds: class B {}")),
+        one_line = {"path": "src/A.cs", "line": 3}
+        for anchor, body, cited, expected in (
+            (3, "Reset leaves count stale, for ever", one_line, (3, "src/A.cs:3 adds: class B {}")),
+            (3, "Reset leaves count", one_line, (2, "src/A.cs:3 holds: class B {}")),
             (
                 2,
+                "Reset leaves count stale, for ever",
                 {"path": "src/A.cs", "line": 2, "end_line": 3},
-                ["db-review", "csharp-review"],
                 (2, "src/A.cs:2-3 holds: // Arrange"),
             ),
         ):
-            with self.subTest(cited=cited, order=order):
-                db = {"path": "src/A.cs", "line": anchor, "severity": "SUGGESTION", "body": "Reset leaves count stale"}
-                self.write(plan, "db-review", [db])
-                self.write(plan, "csharp-review", [self.cites(cited)])
-                merged = self.merged(plan, order)
-                self.assertEqual(" + ".join(order), merged["source"])
-                self.assertEqual((*expected, cited), (merged["line"], merged["evidence"], merged.get("cited")))
+            for order in (["db-review", "csharp-review"], ["csharp-review", "db-review"]):
+                with self.subTest(body=body, cited=cited, order=order):
+                    db = {"path": "src/A.cs", "line": anchor, "severity": "SUGGESTION", "body": body}
+                    self.write(plan, "db-review", [db])
+                    self.write(plan, "csharp-review", [{**self.cites(cited), "severity": "SUGGESTION"}])
+                    merged = self.merged(plan, order)
+                    self.assertEqual(" + ".join(order), merged["source"])
+                    self.assertEqual((*expected, cited), (merged["line"], merged["evidence"], merged.get("cited")))
 
-    def test_a_merged_finding_whose_findings_cite_apart_keeps_the_first_cite(self) -> None:
-        # Two cites that start at one site merge, and the first one's range and evidence stay.
+    def test_a_merged_finding_whose_findings_cite_apart_keeps_the_cite_of_the_one_it_keeps(self) -> None:
         plan = self.plan()
         for role in plan["roles"]:
             role["files"] = sorted({*role["files"], "src/A.cs"})
             role["cites"] = True
-        self.write(plan, "db-review", [self.cites({"path": "src/Other.cs", "line": 3}, line=3)])
-        self.write(plan, "csharp-review", [self.cites({"path": "src/Other.cs", "line": 3, "end_line": 4})])
-        for order, cited in (
-            (["db-review", "csharp-review"], {"path": "src/Other.cs", "line": 3}),
-            (["csharp-review", "db-review"], {"path": "src/Other.cs", "line": 3, "end_line": 4}),
-        ):
+        longer = {"path": "src/Other.cs", "line": 3, "end_line": 4}
+        self.write(plan, "db-review", [self.cites({"path": "src/Other.cs", "line": 3}, line=3, body="Reset is stale")])
+        self.write(plan, "csharp-review", [self.cites(longer, body="Reset is stale, for ever")])
+        for order in (["db-review", "csharp-review"], ["csharp-review", "db-review"]):
             with self.subTest(order=order):
-                self.assertEqual(cited, self.merged(plan, order)["cited"])
+                merged = self.merged(plan, order)
+                self.assertEqual((2, longer), (merged["line"], merged["cited"]))
+                self.assertEqual("src/Other.cs:3-4 holds:   void Reset() { count = 0; }", merged["evidence"])
 
     def test_a_finding_citing_its_own_added_line_keeps_that_line_as_its_evidence(self) -> None:
         result = self.assembled(self.cites({"path": "src/A.cs", "line": 2}))
@@ -5352,7 +5526,7 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
             rs.check(plan, self.source())
         self.assertIn("hash mismatch: src/Other.cs", str(raised.exception.__cause__), "the cause is kept, not quoted")
 
-    def test_findings_citing_one_site_merge_keeping_the_first_s_anchor_cited_and_evidence(self) -> None:
+    def test_findings_citing_one_site_merge_keeping_the_longer_one_s_anchor_cited_and_evidence(self) -> None:
         result = self.assembled(
             self.cites({"path": "src/Other.cs", "line": 3, "end_line": 4}, line=3, body="Reset leaves count stale"),
             self.cites({"path": "src/Other.cs", "line": 3}, line=2, body="Reset leaves count stale, as before"),
@@ -5360,9 +5534,9 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
         (merged,) = [finding for finding in result["findings"] if finding["category"] == "C#"]
         self.assertEqual(
             (
-                3,
-                {"path": "src/Other.cs", "line": 3, "end_line": 4},
-                "src/Other.cs:3-4 holds:   void Reset() { count = 0; }",
+                2,
+                {"path": "src/Other.cs", "line": 3},
+                "src/Other.cs:3 holds:   void Reset() { count = 0; }",
             ),
             (merged["line"], merged["cited"], merged["evidence"]),
         )
