@@ -338,7 +338,7 @@ def _tarball(folder: Path) -> object:
 
 
 def _source_main(folder: Path) -> object:
-    return ended(lambda: review_source.main(["source-file", "--run", str(folder), "--role", "r", "--path", "a"]))
+    return ended(lambda: review_source.main(["source-file", "--run", str(folder), "--role", "r", "--", "a"]))
 
 
 def _write_fixture(folder: Path) -> object:

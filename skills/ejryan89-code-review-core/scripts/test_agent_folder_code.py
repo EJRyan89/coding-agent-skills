@@ -168,7 +168,7 @@ class AgentFolderCodeTests(AdversarialFixture):
                 role = ready["roles"][0]["id"]
                 with contextlib.redirect_stdout(out):
                     code = review_source.main(
-                        ["source-search", "--run", str(ready["run"]), "--role", role, "--pattern=total = 1"]
+                        ["source-search", "--run", str(ready["run"]), "--role", role, "--", "total = 1"]
                     )
                 shown = changed if checkout else held[changed]
                 self.assertEqual((0, [f"MATCH {shown}:1: total = 1", "MATCHES 1"]), (code, out.getvalue().splitlines()))

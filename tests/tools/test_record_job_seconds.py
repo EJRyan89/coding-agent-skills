@@ -789,6 +789,7 @@ class MainTests(unittest.TestCase):
         before_tagging = markdown_section(text, "## Before tagging")
         assert before_tagging is not None
         self.assertIn("python -B tools/record_job_seconds.py", before_tagging)
+        self.assertIn("python -B tools/record_job_seconds.py --legs", before_tagging)
 
 
 @pytest.mark.parametrize(
@@ -863,3 +864,152 @@ def test_a_run_that_did_not_pass_or_is_another_workflow_is_refused_and_the_table
     assert "record from completed, successful Validation runs" in errors
     assert not table.exists()
     assert not any("--log" in command for command in stub.commands)
+
+
+def api_job(name: str, waited: int, ran: int, start: int = 0) -> dict[str, object]:
+    """One job as GitHub's jobs endpoint lists it: created `start` minutes into an hour, then started and completed
+    after `waited` and `ran` minutes more."""
+    created, started = start, start + waited
+    minutes = {"created_at": created, "started_at": started, "completed_at": started + ran}
+    return {"name": name, **{key: f"2026-12-25T10:{minute:02}:00Z" for key, minute in minutes.items()}}
+
+
+def legs_of(linux: tuple[int, int], windows: tuple[int, int], macos: tuple[int, int]) -> list[dict[str, object]]:
+    """A run's jobs: one Linux leg, two Windows legs, the second a minute shorter, and one macOS leg, each at its
+    platform's minutes waited and ran, beside the job that requires them."""
+    waited, ran = windows
+    return [
+        api_job("Linux shard 1/1, Python 3.12", *linux),
+        api_job("Windows shard 1/2, Python 3.12", waited, ran),
+        api_job("Windows shard 2/2, Python 3.12", waited, ran - 1),
+        api_job("macOS shard 1/1, Python 3.12", *macos),
+        api_job("Validation", 0, 1, start=58),
+    ]
+
+
+LISTING = "gh run list --workflow validate.yml --status success --json databaseId,attempt,headBranch"
+MAIN_LISTING = f"{LISTING} --branch main --event push --limit"
+PULL_LISTING = f"{LISTING} --event pull_request --limit"
+CLOSING = "Pull requests' own runs are left out: they start no macOS leg, and their legs wait for runners too."
+
+
+def listed(run: int, branch: str = "main", attempt: int = 1) -> dict[str, object]:
+    return {"databaseId": run, "attempt": attempt, "headBranch": branch}
+
+
+def legs_stub(
+    main: Sequence[dict[str, object]], pulls: Sequence[dict[str, object]], jobs: dict[int, list[dict[str, object]]]
+) -> Stub:
+    """gh's two listings, and each run's jobs on two pages, as `--slurp` gives them."""
+    answers: dict[str, str | int] = {MAIN_LISTING: json.dumps(main), PULL_LISTING: json.dumps(pulls)}
+    for run, listing in jobs.items():
+        command = f"gh api --paginate --slurp repos/{{owner}}/{{repo}}/actions/runs/{run}/jobs?per_page=100"
+        answers[command] = json.dumps([{"jobs": listing[:2]}, {"jobs": listing[2:]}])
+    return Stub(answers)
+
+
+def test_the_legs_report_gives_each_platform_s_wait_run_time_and_last_finishes_for_trains_and_main(
+    tmp_path: Path,
+) -> None:
+    train = "chore/merge-train-"
+    stub = legs_stub(
+        [listed(20)],
+        # A pull request's own run lies between the trains.
+        [listed(12, f"{train}3"), listed(99, "fix/one"), listed(11, f"{train}2"), listed(10, f"{train}1")],
+        {
+            20: legs_of((0, 10), (0, 20), (1, 19)),
+            # Its Windows legs end last at 22 minutes.
+            12: legs_of((0, 15), (2, 20), (0, 18)),
+            # Its macOS leg ends last at 32.
+            11: legs_of((1, 16), (0, 24), (12, 20)),
+            # A Windows and a macOS leg both end at 22, so each platform finished last.
+            10: legs_of((4, 17), (0, 22), (3, 19)),
+        },
+    )
+    code, output, errors, table = run_record(["--legs"], stub, tmp_path)
+    assert (code, errors) == (0, "")
+    assert output.splitlines() == [
+        "merge trains, 3 runs",
+        "  Linux: waited 1.0 minutes at the median, 4.0 at most; ran 16.0, 17.0 at most; finished last in 0",
+        "  Windows: waited 0.0 minutes at the median, 2.0 at most; ran 21.5, 24.0 at most; finished last in 2",
+        "  macOS: waited 3.0 minutes at the median, 12.0 at most; ran 19.0, 20.0 at most; finished last in 2",
+        "main, 1 run",
+        "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0, 10.0 at most; finished last in 0",
+        "  Windows: waited 0.0 minutes at the median, 0.0 at most; ran 19.5, 20.0 at most; finished last in 1",
+        "  macOS: waited 1.0 minutes at the median, 1.0 at most; ran 19.0, 19.0 at most; finished last in 1",
+        CLOSING,
+    ]
+    assert not table.exists()
+
+
+def test_the_legs_report_names_each_run_it_leaves_out_and_reads_no_jobs_of_a_rerun(tmp_path: Path) -> None:
+    whole = legs_of((0, 10), (0, 20), (0, 15))
+    stub = legs_stub([listed(22), listed(21, attempt=2), listed(20)], [], {22: whole, 20: whole[:3]})
+    code, output, _, _ = run_record(["--legs"], stub, tmp_path)
+    assert code == 0
+    assert output.splitlines() == [
+        "merge trains, 0 runs",
+        "main, 1 run",
+        "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0, 10.0 at most; finished last in 0",
+        "  Windows: waited 0.0 minutes at the median, 0.0 at most; ran 19.5, 20.0 at most; finished last in 1",
+        "  macOS: waited 0.0 minutes at the median, 0.0 at most; ran 15.0, 15.0 at most; finished last in 0",
+        "  left out run 21, which passed on attempt 2",
+        "  left out run 20, whose job list names no one set of macOS legs",
+        CLOSING,
+    ]
+
+
+def test_the_legs_report_reads_the_newest_ten_runs_of_each_kind_or_count(tmp_path: Path) -> None:
+    trains = [listed(run, f"chore/merge-train-{run}") for run in range(130, 100, -1)]
+    mains = [listed(run) for run in range(230, 200, -1)]
+    jobs = {run: legs_of((0, 1), (0, 2), (0, 3)) for run in (*range(101, 131), *range(201, 231))}
+    for arguments, count in (([], 10), (["--count", "2"], 2)):
+        stub = legs_stub(mains, trains, jobs)
+        code, output, _, _ = run_record(["--legs", *arguments], stub, tmp_path)
+        assert code == 0
+        assert [line for line in output.splitlines() if line.endswith(" runs")] == [
+            f"merge trains, {count} runs",
+            f"main, {count} runs",
+        ]
+        read = [int(command[-1].split("/runs/")[1].split("/")[0]) for command in stub.commands if command[1] == "api"]
+        assert read == [*range(130, 130 - count, -1), *range(230, 230 - count, -1)]
+        # Trains are found among the pull requests' newest runs, since GitHub lists no branch by its start.
+        listings = [" ".join(command) for command in stub.commands if command[1] == "run"]
+        assert listings == [f"{PULL_LISTING} 301", f"{MAIN_LISTING} {count + 1}"]
+
+
+def test_a_leg_github_says_started_before_it_was_created_waited_for_nothing(tmp_path: Path) -> None:
+    jobs = legs_of((0, 10), (0, 20), (0, 15))
+    jobs[0]["created_at"] = "2026-12-25T10:01:00Z"
+    _, output, _, _ = run_record(["--legs"], legs_stub([listed(20)], [], {20: jobs}), tmp_path)
+    assert "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0" in output
+
+
+@pytest.mark.parametrize(
+    ("job", "reason"),
+    [
+        ({"created_at": None}, "created_at"),
+        ({"started_at": "2026-12-25"}, "started_at"),
+        ({"completed_at": "2026-12-25T10:61:00Z"}, "completed_at"),
+        ({"name": 3}, "name"),
+    ],
+)
+def test_a_job_of_another_shape_ends_the_legs_report_as_runs_it_could_not_read(
+    job: dict[str, object], reason: str, tmp_path: Path
+) -> None:
+    jobs = legs_of((0, 10), (0, 20), (0, 15))
+    jobs[0].update(job)
+    code, output, errors, _ = run_record(["--legs"], legs_stub([listed(20)], [], {20: jobs}), tmp_path)
+    assert (code, output) == (2, "")
+    assert errors.startswith("ERROR: cannot read the validate runs: ")
+    assert reason in errors
+
+
+def test_the_legs_report_takes_no_run_ids() -> None:
+    stub = Stub({})
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors), pytest.raises(SystemExit) as raised:
+        record_job_seconds.main(["--legs", "7"], client=GitHubClient(runner=stub))
+    assert raised.value.code == 2
+    assert "--legs reads the newest runs, so it takes no run IDs" in errors.getvalue()
+    assert stub.commands == []

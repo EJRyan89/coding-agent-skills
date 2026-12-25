@@ -438,7 +438,7 @@ def exclusion_counts(excluded: dict[str, str]) -> dict[str, int]:
 # headless reviewer could not name such a path to review_source.py's `source-file`. Claude Code asks before it runs a
 # granted command in which a `$` stands before a letter, even inside single quotes, and which other forms it asks about
 # is not established; and the reviewer guard denies every source command whose value holds one of its VALUE_BREAKS,
-# such as PowerShell's typographic single quotes.
+# such as a single quote.
 UPFRONT_CHARACTERS = frozenset("$") | VALUE_BREAKS
 
 

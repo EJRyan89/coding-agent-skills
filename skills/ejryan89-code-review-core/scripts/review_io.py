@@ -152,6 +152,18 @@ def record_present(path: Path, *, replaced: bool = False) -> bool:
         raise FileUnreadable(f"Cannot read valid JSON from {path}: {exc}") from exc
 
 
+def read_text_at_most(path: Path, maximum_bytes: int, *, encoding: str = "utf-8") -> str | None:
+    """The text of the file at `path` as `Path.read_text` reads it in `encoding`, its line ends read as newlines, from
+    at most `maximum_bytes` of it and one more, or None when it holds more than `maximum_bytes`. A size checked by the
+    file's status beforehand does not bound the read, since the file can grow before it is opened. It raises OSError as
+    the open and the read do, and UnicodeDecodeError for bytes `encoding` cannot decode."""
+    with path.open("rb") as stream:
+        data = stream.read(maximum_bytes + 1)
+    if len(data) > maximum_bytes:
+        return None
+    return data.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_json(
     path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: bool = False, reviewer_written: bool = False
 ) -> Any:
@@ -163,7 +175,8 @@ def read_json(
     a read that meets another process's replace of the file through `atomic_file`, such as a concurrent run's write of
     the batch state or the dashboard's tracker record, may be refused while the replace runs, or, for a file the caller
     says another process `replaced`, find its name absent for a moment. A file not marked `replaced` that is absent is
-    unreadable at once. Every try reads the whole file.
+    unreadable at once. Every try reads at most `maximum_bytes` and one byte more, and refuses a file that has grown
+    past the bound since its stat as too large.
 
     The refusal of content not valid JSON gives the parser's own words, a repeated key's name included, which the
     maintainer needs to find it in a file of their own. For a file the caller says a reviewer wrote, `reviewer_written`,
@@ -174,9 +187,13 @@ def read_json(
         status = path.stat()
         if not stat.S_ISREG(status.st_mode):  # judged before anything opens it, as a FIFO's open waits for a writer
             raise file_presence.NotAFile(path, directory=stat.S_ISDIR(status.st_mode))
+        too_large = PersistenceError(f"JSON file exceeds {maximum_bytes} bytes: {path}")
         if status.st_size > maximum_bytes:
-            raise PersistenceError(f"JSON file exceeds {maximum_bytes} bytes: {path}")
-        return path.read_text(encoding="utf-8-sig")
+            raise too_large
+        text = read_text_at_most(path, maximum_bytes, encoding="utf-8-sig")
+        if text is None:  # it grew past the bound after the size check
+            raise too_large
+        return text
 
     try:
         return parse_json(while_refused(read, read_refusals(replaced=replaced)))

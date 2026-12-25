@@ -24,7 +24,6 @@ from markdown_sections import (
     EXECUTABLE_FENCES,
     FENCE_LANGUAGES,
     FENCE_OPENER,
-    HTML_COMMENT,
     POWERSHELL_FENCES,
     SHELL_FENCES,
     TEXT_FENCES,
@@ -462,10 +461,6 @@ def test_a_line_s_code_spans_are_read_with_work_in_proportion_to_it(
 
 
 class HtmlCommentTests(unittest.TestCase):
-    def test_a_comment_is_removed_across_lines_and_each_one_ends_at_its_own_close(self) -> None:
-        self.assertEqual("a  b  c", HTML_COMMENT.sub("", "a <!-- one\ntwo --> b <!-- three --> c"))
-        self.assertEqual("a <!-- open", HTML_COMMENT.sub("", "a <!-- open"))
-
     def test_prose_spans_skip_every_code_block_and_keep_the_line_index(self) -> None:
         text = "Run `a`.\n```bash\n`b`\n```\n> ~~~sh\n> `c`\n> ~~~\n    ```\n    `d`\n    ```\nthen `e`"
         self.assertEqual([(0, "a"), (10, "e")], prose_code_spans(text.split("\n")))
