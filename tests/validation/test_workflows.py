@@ -1993,7 +1993,7 @@ CONFIGURE_JOBS = (
     "  deployable-linux:\n    runs-on: ubuntu-latest\n    steps:\n"
     "      - name: Configure\n        run: |\n"
     '          repositories="$HOME/GitHub"\n'
-    "          printf '%s\\n' \"$repositories\" '' '' | python3 deploy.py configure 2>&1 | tee configure.log\n"
+    "          printf '%s\\n' \"$repositories\" '' \"\" | python3 deploy.py configure 2>&1 | tee configure.log\n"
     "  deployable-macos:\n    runs-on: macos-latest\n    steps:\n"
     "      - name: Configure\n        run: |\n"
     '          repositories="$HOME/GitHub"\n'
@@ -2039,6 +2039,28 @@ class ConfigureAnswerFixtures(unittest.TestCase):
                     "REPOS_ROOT, UPDATE_CHANNEL, EXTRA",
                     "deployable: the first answer, to REPOS_ROOT, must be $repositories",
                 ],
+            ),
+            # Each shell takes a single-quoted '$repositories' as that text, and Bash splits an unquoted one into words.
+            (
+                CONFIGURE_JOBS.replace("$repositories, ''", "'$repositories', ''"),
+                ["deployable: the first answer, to REPOS_ROOT, must be $repositories"],
+            ),
+            (
+                CONFIGURE_JOBS[:linux] + CONFIGURE_JOBS[linux:].replace('"$repositories"', "'$repositories'", 1),
+                ['deployable-linux: the first answer, to REPOS_ROOT, must be "$repositories"'],
+            ),
+            (
+                CONFIGURE_JOBS[:linux] + CONFIGURE_JOBS[linux:].replace('"$repositories"', "$repositories", 1),
+                ['deployable-linux: the first answer, to REPOS_ROOT, must be "$repositories"'],
+            ),
+            # Bash refuses an answer whose quote never closes, and one may run a command of its own.
+            (
+                CONFIGURE_JOBS[:linux] + CONFIGURE_JOBS[linux:].replace('"$repositories"', '"$repositories', 1),
+                [missing],
+            ),
+            (
+                CONFIGURE_JOBS[:linux] + CONFIGURE_JOBS[linux:].replace('"$repositories"', '"$(pwd)"', 1),
+                [missing],
             ),
             (CONFIGURE_JOBS[:linux] + CONFIGURE_JOBS[linux:].replace("name: Configure", "name: Setup", 1), [missing]),
             (CONFIGURE_JOBS[:linux] + CONFIGURE_JOBS[linux:].replace("printf '%s\\n' ", "echo ", 1), [missing]),

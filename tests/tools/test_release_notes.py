@@ -28,6 +28,7 @@ from fixture_template import FixtureTemplate, remove_tree, repository_shape
 from github_client import CommandResult, GitHubClient
 from markdown_sections import markdown_section
 from test_git_client import signed_commit
+from test_pattern_shapes import assert_matched_alike, short_texts, whole_line_shapes
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
@@ -1846,3 +1847,18 @@ class CountsTests(unittest.TestCase):
                     self.assertRegex(
                         err.getvalue(), r"error: --counts reads the milestone, not a range: drop --from and --to\n\Z"
                     )
+
+
+# NOTES_FIELD as it was written before it read a run of blanks once, the oracle the new spelling is held to: its lazy
+# value, tried one character longer at a time, read the rest of a run inside it again at each step.
+QUADRATIC_NOTES_FIELD = re.compile(r"- (Level|Contract|User action|Pull request):[ \t]*(.*?)[ \t]*")
+
+
+def test_a_field_line_is_matched_as_the_lazy_pattern_matched_it() -> None:
+    texts = short_texts("a: \t\r\n", 6, ("- Level:", "- User action: x", "- Other:", "-"))
+    assert_matched_alike(QUADRATIC_NOTES_FIELD, release_notes.NOTES_FIELD, "fullmatch", texts)
+
+
+def test_a_field_line_s_blanks_are_read_once() -> None:
+    assert whole_line_shapes(QUADRATIC_NOTES_FIELD) == ["ADJACENT"]
+    assert whole_line_shapes(release_notes.NOTES_FIELD) == []

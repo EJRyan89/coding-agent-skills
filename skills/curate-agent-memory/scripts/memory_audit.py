@@ -207,6 +207,8 @@ from text_lines import text_lines
 from tree_reader import TreeReader, TreeRefused
 
 INDEX_NAME = "MEMORY.md"
+# Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for the skill.
+WRITES_OUTSIDE_WORKSPACE = "a memory store's MEMORY.md and the memories delete removes, in the home folder's .claude"
 # The deployer's ownership manifest beside the skills it deploys, and where a source checkout keeps a skill.
 MANIFEST_NAME = ".deploy-manifest.json"
 SETTINGS_NOTE = (

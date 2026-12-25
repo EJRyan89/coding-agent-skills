@@ -42,7 +42,8 @@ import importlib
 import inspect
 import re
 import types
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from itertools import product
 from typing import Any
 
 import closing_references
@@ -434,6 +435,27 @@ def class_a_shapes() -> dict[str, list[str]]:
     return found
 
 
+def short_texts(alphabet: Sequence[str], longest: int, prefixes: Sequence[str] = ("",)) -> Iterator[str]:
+    """Each prefix followed by each join of up to `longest` of the alphabet's pieces."""
+    for prefix in prefixes:
+        for size in range(longest + 1):
+            yield from (prefix + "".join(rest) for rest in product(alphabet, repeat=size))
+
+
+def assert_matched_alike(old: re.Pattern[str], new: re.Pattern[str], method: str, texts: Iterable[str]) -> None:
+    """Holds a pattern written again to the spelling it replaced: the same span, groups, and group spans on each text,
+    by the method its callers call."""
+    for text in texts:
+        before, after = getattr(old, method)(text), getattr(new, method)(text)
+        assert (after and (after.regs, after.groups())) == (before and (before.regs, before.groups())), text
+
+
+def whole_line_shapes(pattern: re.Pattern[str]) -> list[str]:
+    """The shapes a pattern holds as `fullmatch` reads it, from its text's start to its end, which `shapes` cannot see
+    in the pattern itself: its last run is then followed by something that can fail."""
+    return shapes(rf"\A(?:{pattern.pattern})\Z", pattern.flags)
+
+
 def test_the_class_a_modules_hold_no_backtracking_shape_but_those_known() -> None:
     found = class_a_shapes()
     assert {name: held for name, held in found.items() if KNOWN.get(name, ([], ""))[0] != held} == {}
@@ -495,6 +517,12 @@ def test_a_pattern_whose_runs_cannot_share_a_character_holds_no_shape(pattern: s
 )
 def test_a_form_the_check_cannot_clear_is_flagged(pattern: str, held: list[str]) -> None:
     assert shapes(pattern) == held
+
+
+def test_a_pattern_that_must_reach_the_text_s_end_is_read_to_it() -> None:
+    row = re.compile(r"-+[ \t]*(?:\|[ \t]*-+)*[ \t]*")
+    assert (shapes(row.pattern), whole_line_shapes(row)) == ([], ["ADJACENT"])
+    assert whole_line_shapes(re.compile(r"-++[ \t]*+(?:\|[ \t]*+-++)*+[ \t]*+")) == []
 
 
 def test_a_pattern_passed_to_re_in_any_form_but_a_literal_or_module_string_is_unknown(

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import file_presence
 import whole_number
+from bash_syntax import simple_commands
 from flat_text import invisible
 from markdown_sections import blocks, find_fences
 from python_checks import MYPY_CACHE_VARIABLE
@@ -2135,20 +2136,31 @@ CONFIGURE_PIPES = {
     "deployable-linux": re.compile(r"printf '%s\\n' (?P<answers>.+?)\s*\|\s*python3 deploy\.py configure(?:\s|$)"),
     "deployable-macos": re.compile(r"printf '%s\\n' (?P<answers>.+?)\s*\|\s*python3 deploy\.py configure(?:\s|$)"),
 }
-REPOSITORIES_ANSWER = "$repositories"
+# The first answer as each job's shell must write it: a single-quoted one is the text $repositories in either shell, and
+# Bash splits an unquoted one into words.
+REPOSITORIES_ANSWER = {
+    "deployable": "$repositories",
+    "deployable-linux": '"$repositories"',
+    "deployable-macos": '"$repositories"',
+}
+EMPTY_ANSWERS = frozenset({"''", '""'})
 
 
 def _configure_answers(job: str, line: str) -> list[str] | None:
-    """The answers a line pipes into configure, unquoted, or None when it pipes none in its job's form."""
+    """The answers a line pipes into configure, each as written, quotes included, or None when it pipes none in its
+    job's form, or, in a Bash job, when the Bash grammar refuses them or they run a command of their own."""
     match = CONFIGURE_PIPES[job].match(line)
     if match is None:
         return None
-    answers = match["answers"]
     if job == "deployable":
-        # A PowerShell array of a variable and single-quoted strings.
-        items = [item.strip() for item in answers.split(",")]
-        return [item[1:-1] if len(item) >= 2 and item[0] == item[-1] == "'" else item for item in items]
-    return shlex.split(answers)
+        return [item.strip() for item in match["answers"].split(",")]
+    try:
+        # Read as printf's words, so none is taken for an assignment. The grammar's refusal is a ValueError, as is the
+        # unpacking's of answers that run a command of their own.
+        (command,) = simple_commands(f"printf {match['answers']}")
+    except ValueError:
+        return None
+    return [word.raw for word in command.words[1:]]
 
 
 def configure_answer_problems(workflow: str, prompts: Collection[str], defaulted: Collection[str]) -> list[str]:
@@ -2174,12 +2186,12 @@ def configure_answer_problems(workflow: str, prompts: Collection[str], defaulted
                 f"{job}: the {CONFIGURE_STEP!r} step pipes {len(answers)} answers, but configure asks for "
                 f"{len(keys)}: {', '.join(keys)}"
             )
-        if answers[:1] != [REPOSITORIES_ANSWER]:
-            problems.append(f"{job}: the first answer, to {keys[0]}, must be {REPOSITORIES_ANSWER}")
+        if answers[:1] != [REPOSITORIES_ANSWER[job]]:
+            problems.append(f"{job}: the first answer, to {keys[0]}, must be {REPOSITORIES_ANSWER[job]}")
         problems.extend(
             f"{job}: the {CONFIGURE_STEP!r} step answers {key} with an empty line, but {key} has no default"
             for key, answer in zip(keys[1:], answers[1:], strict=False)
-            if answer == "" and key not in defaulted
+            if answer in EMPTY_ANSWERS and key not in defaulted
         )
     return problems
 

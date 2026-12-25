@@ -480,8 +480,8 @@ FENCE_RUN = re.compile(r"(?P<marker>`{3,}|~{3,})(?P<info>.*)")
 # the item, which is never negative.
 QUOTE_CONTAINER = -1
 # A table's delimiter row, under its header row: cells of dashes, each with an optional `:` at either end, between
-# pipes.
-DELIMITER_ROW = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
+# pipes. Each repeat keeps what it read, so a run of blanks is read once, however the row ends.
+DELIMITER_ROW = re.compile(r"\|?[ \t]*+:?-++:?[ \t]*+(?:\|[ \t]*+:?-++:?[ \t]*+)*+\|?[ \t]*+")
 
 
 def _cells(row: str) -> int:

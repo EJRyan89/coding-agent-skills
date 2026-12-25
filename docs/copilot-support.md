@@ -44,6 +44,10 @@ A `COPILOT_HOME` that is not an absolute path is refused by every command of `de
 
 The deployer cannot see `--config-dir`, an argument of one session, so a session started with it finds none of the adapters without a warning. To use the deployed skills in Copilot CLI, leave `COPILOT_HOME` unset, or set it to the `.copilot` folder of your home spelled as the warning prints it, and start Copilot without `--config-dir`. A `--canary-home` deployment ignores an absolute `COPILOT_HOME`, since its runtimes read the throwaway home.
 
+## Writing outside the workspace
+
+Copilot CLI's local sandbox is off until you turn it on, so a command you approve writes wherever your account can, the home folder and a repository's `.git` included ([About cloud and local sandboxes](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes)). The [Runtime support](skills.md#runtime-support) table counts `write-outside-workspace` as offered for that reason. With `/sandbox enable`, a skill that keeps a store in your home folder needs that folder added to the sandbox's policy; this repository has not tested its skills under that sandbox.
+
 ## Headless sessions
 
 The generated adapter sends Copilot to the authoritative skill under `~/.claude/skills`, which is outside the working directory. An interactive session asks for access to it. A headless `copilot -p` session cannot ask, so every read of the skill is denied and the skill cannot run. Grant the directory up front:

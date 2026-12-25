@@ -182,8 +182,8 @@ class SourceRemedyTests(RemedyTestCase):
             "runtime_support, where present, must name each of claude-code, codex, and copilot-cli once: either "
             '"full", or an object {"level": "partial" or "none", "needs": [capabilities], "reason": "<one line>"}, '
             "where a partial names at least one need. Known capabilities: agent-delegation, workflow, "
-            'fail-closed-agent-hooks, user-only-start, sandbox-network, git-bash. See "Metadata" in '
-            "docs/adding-a-skill.md.",
+            "fail-closed-agent-hooks, user-only-start, sandbox-network, write-outside-workspace, git-bash. See "
+            '"Metadata" in docs/adding-a-skill.md.',
         )
 
 

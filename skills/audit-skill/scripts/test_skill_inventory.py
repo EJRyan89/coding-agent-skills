@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from functools import partial
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from unittest import mock
 
 import pytest
@@ -41,6 +41,7 @@ from file_presence import NotAFile
 from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
+from test_pattern_shapes import short_texts
 from test_powershell_commands import unhurried
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
@@ -3296,6 +3297,40 @@ def test_a_joined_command_is_granted_only_when_the_pattern_matches_each_command(
     assert expected == skill_inventory.grants(pattern, command)
 
 
+def test_a_grant_covers_what_a_pattern_with_any_text_for_each_wildcard_matches() -> None:
+    # The reading a grant had before it was read piece by piece, whose every `*` tried each length of text in turn.
+    commands = [*short_texts("ab ", 5), "a\nb", "a:b", "a.b", "ab*"]
+    for pattern in [*short_texts("ab *", 5), "a:*", "a*:*", "*:*", "a.*b", "a*b*:*"]:
+        written = pattern[:-2] + " *" if pattern.endswith(":*") else pattern
+        expression = re.compile(".*".join(re.escape(part) for part in written.split("*")), re.DOTALL)
+        bare = written[:-2] if written.endswith(" *") and written.count("*") == 1 else None
+        for command in commands:
+            expected = command == bare or expression.fullmatch(command) is not None
+            assert skill_inventory.grants_one(pattern, command) == expected, (pattern, command)
+
+
+class CountedCommand(str):
+    """A command that counts the searches made of it."""
+
+    __slots__ = ("searches",)
+
+    @override
+    def find(self, *arguments: Any) -> int:
+        self.searches = getattr(self, "searches", 0) + 1
+        return super().find(*arguments)
+
+
+def test_a_grant_searches_a_command_once_for_each_piece_between_its_wildcards() -> None:
+    command = CountedCommand("a" * 100 + "c")
+    assert not skill_inventory.grants_one("a*a*a*a*b", command)
+    assert not hasattr(command, "searches"), "a command that lacks the grant's last piece is not searched"
+    assert not skill_inventory.grants_one("a*a*b*a*c", command)
+    assert command.searches == 2
+    covered = CountedCommand("a" * 100 + "c")
+    assert skill_inventory.grants_one("a*a*a*a*c", covered)
+    assert covered.searches == 3
+
+
 def test_a_command_is_split_at_each_operator_outside_quotes_and_escapes() -> None:
     assert skill_inventory.command_parts("a && b || c; d | e 'f; g' \"h | i\" | j \\&& k") == [
         "a",
@@ -4312,7 +4347,11 @@ class RuntimeSupportTests(SourceTreeTestCase):
             'if ! OUT=$(git -C "$CLONE" fetch --tags origin 2>&1); then\n  exit 1\nfi\n',
         )
         self.assertEqual(
-            ["RUNTIME_NEEDS sandbox-network git fetch scripts/update.sh", "RUNTIME_OVERCLAIMED codex sandbox-network"],
+            [
+                "RUNTIME_NEEDS sandbox-network git fetch scripts/update.sh",
+                "RUNTIME_NEEDS write-outside-workspace git fetch scripts/update.sh",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
+            ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
@@ -4325,8 +4364,10 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual(
             [
                 "RUNTIME_NEEDS sandbox-network git <value> scripts/update.sh",
+                "RUNTIME_NEEDS write-outside-workspace git <value> scripts/update.sh",
                 "RUNTIME_NEEDS sandbox-network git push scripts/update.sh",
-                "RUNTIME_OVERCLAIMED codex sandbox-network",
+                "RUNTIME_NEEDS write-outside-workspace git push scripts/update.sh",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
             ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
@@ -4337,7 +4378,8 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual(
             [
                 "RUNTIME_NEEDS sandbox-network git fetch scripts/update.BASH",
-                "RUNTIME_OVERCLAIMED codex sandbox-network",
+                "RUNTIME_NEEDS write-outside-workspace git fetch scripts/update.BASH",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
             ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
@@ -4349,7 +4391,11 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual([], [line for line in self.runtime(skill) if line.startswith("RUNTIME_OVERCLAIMED")])
         write(skill.parent / "scripts" / "update.ps1", "Start-Process git -ArgumentList 'push', 'origin'\n")
         self.assertEqual(
-            ["RUNTIME_NEEDS sandbox-network git push scripts/update.ps1", "RUNTIME_OVERCLAIMED codex sandbox-network"],
+            [
+                "RUNTIME_NEEDS sandbox-network git push scripts/update.ps1",
+                "RUNTIME_NEEDS write-outside-workspace git push scripts/update.ps1",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
+            ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
@@ -4357,7 +4403,11 @@ class RuntimeSupportTests(SourceTreeTestCase):
         skill = self.skill("Body.\n", self.full())
         write(skill.parent / "scripts" / "update.sh", 'git -C "$CLONE" "$sub"\n')
         self.assertEqual(
-            ["RUNTIME_NEEDS sandbox-network git $sub scripts/update.sh", "RUNTIME_OVERCLAIMED codex sandbox-network"],
+            [
+                "RUNTIME_NEEDS sandbox-network git $sub scripts/update.sh",
+                "RUNTIME_NEEDS write-outside-workspace git $sub scripts/update.sh",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
+            ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
@@ -4383,7 +4433,8 @@ class RuntimeSupportTests(SourceTreeTestCase):
                 self.assertEqual(
                     [
                         "RUNTIME_NEEDS sandbox-network git <value> scripts/update.sh",
-                        "RUNTIME_OVERCLAIMED codex sandbox-network",
+                        "RUNTIME_NEEDS write-outside-workspace git <value> scripts/update.sh",
+                        "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
                     ],
                     [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
                 )
@@ -4416,7 +4467,11 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual([], [line for line in self.runtime(skill) if line.startswith("RUNTIME_OVERCLAIMED")])
         write(skill.parent / "scripts" / "update.py", 'services.git.run(["fetch", "origin"])\n')
         self.assertEqual(
-            ["RUNTIME_NEEDS sandbox-network git fetch scripts/update.py", "RUNTIME_OVERCLAIMED codex sandbox-network"],
+            [
+                "RUNTIME_NEEDS sandbox-network git fetch scripts/update.py",
+                "RUNTIME_NEEDS write-outside-workspace git fetch scripts/update.py",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
+            ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
@@ -4429,7 +4484,60 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual(
             [
                 f"RUNTIME_NEEDS sandbox-network git {unread} scripts/update.py",
-                "RUNTIME_OVERCLAIMED codex sandbox-network",
+                f"RUNTIME_NEEDS write-outside-workspace git {unread} scripts/update.py",
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace",
+            ],
+            [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
+        )
+
+    def test_full_on_codex_for_a_module_that_writes_outside_the_workspace_is_overclaimed(self) -> None:
+        skill = self.skill("Body.\n", self.full(skill_deps=["store"]))
+        write(skill.parent / "scripts" / "run.py", "import state\n")
+        store = write(self.root / "skills" / "store" / "scripts" / "state.py", "def default_path(): ...\n")
+        self.assertEqual([], [line for line in self.runtime(skill) if line.startswith("RUNTIME_OVERCLAIMED")])
+        write(store, 'WRITES_OUTSIDE_WORKSPACE = "the store, in the home folder"\n')
+        self.assertEqual(
+            [
+                "RUNTIME_NEEDS write-outside-workspace module state.py",
+                "RUNTIME_OVERCLAIMED codex write-outside-workspace",
+            ],
+            [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
+        )
+        write(store, "def (\n")
+        with self.assertRaises(skill_inventory.InputError) as raised:
+            skill_inventory.own_needs(skill.parent)
+        self.assertEqual(
+            "cannot read a module scripts/run.py runs with: state.py: invalid syntax at line 1", str(raised.exception)
+        )
+
+    def test_a_sibling_script_a_grant_runs_shows_its_needs(self) -> None:
+        grant = 'Bash(python "${CLAUDE_SKILL_DIR}/../store/scripts/save.py" *)'
+        skill = self.skill("Body.\n", self.full(), frontmatter=f"allowed-tools: [{grant!r}]\n")
+        write(self.root / "skills" / "store" / "scripts" / "save.py", 'import state\n\ngit(root, "commit")\n')
+        write(self.root / "skills" / "store" / "scripts" / "state.py", 'WRITES_OUTSIDE_WORKSPACE = "the store"\n')
+        self.assertEqual(
+            [
+                "RUNTIME_NEEDS write-outside-workspace git commit ../store/scripts/save.py",
+                "RUNTIME_NEEDS write-outside-workspace module state.py",
+                "RUNTIME_OVERCLAIMED codex write-outside-workspace",
+            ],
+            [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
+        )
+
+    def test_a_sibling_script_a_grant_names_that_is_not_there_shows_no_needs(self) -> None:
+        grant = 'Bash(python "${CLAUDE_SKILL_DIR}/../store/scripts/gone.py" *)'
+        skill = self.skill("Body.\n", self.full(), frontmatter=f"allowed-tools: [{grant!r}]\n")
+        write(self.root / "skills" / "store" / "scripts" / "save.py", 'git(root, "commit")\n')
+        self.assertEqual(
+            [], [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))]
+        )
+
+    def test_a_git_command_only_a_grant_names_shows_its_need(self) -> None:
+        skill = self.skill("Body.\n", self.full(), frontmatter="allowed-tools: ['Bash(git commit *)']\n")
+        self.assertEqual(
+            [
+                "RUNTIME_NEEDS write-outside-workspace grant Bash(git commit *)",
+                "RUNTIME_OVERCLAIMED codex write-outside-workspace",
             ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
