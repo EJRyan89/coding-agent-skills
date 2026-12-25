@@ -3673,6 +3673,21 @@ class ChangedSkillsTests(RuntimeCanaryTestCase):
         (scripts / "._alone.py").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02")
         self.assertEqual((0, [f"SINCE HEAD {head}", 'CHANGED alpha "skills/alpha/scripts/._alone.py"']), listed())
 
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        source = self.make_changing_source()
+        for arguments in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
+            runtime_canary.GIT.output(arguments, directory=source)
+        tool = source / "skills" / "alpha" / "scripts" / "tool.py"
+        moved = tool.stat().st_mtime + 7
+        os.utime(tool, (moved, moved))
+        index = source / ".git" / "index"
+        before = index.read_bytes()
+        _, paths = runtime_canary.changed_paths(source, "HEAD")
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+        self.assertEqual([], paths)
+
     def test_changed_since_defaults_to_the_last_release_not_a_nearer_tag_of_another_name(self) -> None:
         source = self.make_changing_source()
 

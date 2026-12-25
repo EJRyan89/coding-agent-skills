@@ -109,7 +109,7 @@ from console import run_main
 from file_presence import NotADirectory, is_directory, is_present
 from flat_text import flat_text, prints_as_is, single_line
 from forms_considered import forms_fault, forms_section, is_fix_title
-from git_client import GitClient, GitError, command_name, output_line
+from git_client import GitClient, GitError, command_name, nul_fields, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
@@ -125,6 +125,7 @@ from type_check_roots import (
     strict_type_check_areas,
 )
 from typed_text import read_typed
+from working_tree_changes import changed_since
 
 TEMPLATE_NAME = "pull_request_template.md"
 # The folders GitHub reads a pull request template from, relative to the top of the repository.
@@ -422,18 +423,17 @@ def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
     the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
-    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `git_worktrees.untracked_files`
-    reads them."""
-    names: set[str] = set()
-    for arguments in (
-        ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"],
-        ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-    ):
-        names.update(name for name in git_output(git, top, arguments).split("\0") if name)
+    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads them. A
+    PullRequestError when a listing is cut short, its last name with no NUL after it."""
+    committed = git_output(git, top, ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"])
     try:
-        names.update(git_worktrees.untracked_files(git, top))
+        names = {name for name in nul_fields(committed, "git diff") if name}
     except GitError as exc:
-        raise PullRequestError(f"{command_name(git_worktrees.UNTRACKED_ARGUMENTS)}: {flat_text(str(exc))}") from exc
+        raise PullRequestError(f"git diff: {flat_text(str(exc))}") from exc
+    try:
+        names.update(change.path for change in changed_since(git, top, "HEAD"))
+    except GitError as exc:
+        raise PullRequestError(f"listing the working tree's changes: {flat_text(str(exc))}") from exc
     return sorted(names)
 
 
