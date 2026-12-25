@@ -69,6 +69,8 @@ LINKED_RUN_STEP = (
 # The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
 # held to the bytes macOS writes, not to the constant it uses.
 SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+# The first bytes of a .DS_Store Finder wrote, written out for the same reason.
+FINDER_BYTES = b"\x00\x00\x00\x01Bud1\x00\x00\x10\x00\x00\x00\x08\x00"
 # The warning a rollback stops at for an installed copy holding what its hash leaves out, written out here so a changed
 # line fails a test.
 HOLDS_LEFT_OUT = "  WARNING: Cannot rollback install of alpha: it holds {}, which the deployer's comparison leaves out"
@@ -2785,6 +2787,54 @@ class MigrationTests(DeployerTestCase):
         self.assertNotIn("test/old", self.manifest()["sources"])
         deployed = self.report_groups(self.deploy_ok("--all").output, "DEPLOYED")
         self.assertEqual(["alpha", "reviewer.md (agent)"], deployed["UNCHANGED"])
+
+    def old_source_that_shipped_finders_ds_store(self) -> Path:
+        """Deploy alpha from test/old as a deployer that read Finder's .DS_Store as the skill's own did, shipping the
+        file and recording a hash counting it, then make this source define alpha. The deployed copy's .DS_Store."""
+        self.make_source_json("test/old")
+        self.make_skill("alpha", "Alpha")
+        stored = self.source / "skills" / "alpha" / ".DS_Store"
+        stored.write_bytes(FINDER_BYTES)
+        self.make_config("test/old")
+        with mock.patch("ds_store.is_ds_store", return_value=False):
+            self.deploy_from(self.snapshot_source("old"), "--all")
+        stored.unlink()
+        self.make_source_json()
+        self.make_config()
+        return self.skills_dir / "alpha" / ".DS_Store"
+
+    def test_a_copy_deployed_with_finders_ds_store_before_it_was_left_out_is_migrated(self) -> None:
+        deployed = self.old_source_that_shipped_finders_ds_store()
+        self.assertEqual(FINDER_BYTES, deployed.read_bytes())
+        recorded = self.owned("skills", "test/old")["alpha"]["hash"]
+        self.assertNotEqual(hashing.hash_path(deployed.parent), recorded)
+        result = self.deploy_ok("--migrate-from", "test/old")
+        self.assertEqual(["alpha"], self.report_groups(result.output, "MIGRATED")["MIGRATED"])
+        self.assertNotIn("test/old", self.manifest()["sources"])
+        # The migration moves the entry as it was recorded, and the next deployment, which judges the copy unmodified
+        # too, records the hash leaving the file out.
+        self.assertEqual(recorded, self.owned("skills")["alpha"]["hash"])
+        groups = self.report_groups(self.deploy_ok("--all").output, "DEPLOYED")
+        self.assertEqual(["alpha"], groups["UNCHANGED"])
+        self.assertEqual(hashing.hash_path(deployed.parent), self.owned("skills")["alpha"]["hash"])
+
+    def test_a_copy_holding_finders_ds_store_that_its_user_edited_is_not_migrated(self) -> None:
+        deployed = self.old_source_that_shipped_finders_ds_store()
+        self.append(deployed.parent / "SKILL.md", "edited by the user\n")
+        self.assertEqual(FINDER_BYTES, deployed.read_bytes())
+        before = self.manifest_file.read_bytes()
+        self.deploy_fails("--migrate-from", "test/old", pattern="'alpha': destination differs from the old manifest")
+        self.assertEqual(before, self.manifest_file.read_bytes())
+
+    def test_migrating_a_copy_holding_no_finders_ds_store_never_computes_the_hash_counting_one(self) -> None:
+        self.old_source_with_agent()
+        notes = self.skills_dir / "alpha" / ".DS_Store"
+        with mock.patch.object(hashing, "hash_counting_ds_store", side_effect=AssertionError("computed")):
+            # A file of that name Finder did not write is the user's own, and an edit like any other.
+            notes.write_bytes(b"my own notes\n")
+            self.deploy_fails("--migrate-from", "test/old", pattern="destination differs from the old manifest")
+            notes.unlink()
+            self.deploy_ok("--migrate-from", "test/old")
 
     def test_a_migration_from_an_entry_with_a_malformed_hash_or_an_unsafe_shared_name_is_refused_on_load(self) -> None:
         self.old_source_with_agent()
