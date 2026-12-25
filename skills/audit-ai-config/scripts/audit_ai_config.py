@@ -4993,7 +4993,10 @@ CODEX_HOOKS = HookRules(
     ),
     types={"command": ("command",), "mcp_tool": ("server", "tool"), "prompt": (), "agent": ()},
     skipped_types=frozenset({"prompt", "agent"}),
-    event_types={},
+    # "SessionEnd doesn't support MCP tool hooks", under MCP tool hooks; prompt and agent, skipped everywhere, are named
+    # before an event's types are read.
+    event_types={"SessionEnd": frozenset({"command"})},
+    # The page does not say whether Codex skips an mcp_tool hook on SessionEnd or refuses the configuration.
     unsupported_outcomes={},
     short_timeout_events=frozenset({"SessionEnd", "Interrupt"}),
     # "SessionEnd and Interrupt use 1 second by default and support up to 3 seconds."
