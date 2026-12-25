@@ -11684,6 +11684,31 @@ def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_t
             "anything",
             id="type check skipped",
         ),
+        pytest.param(
+            python_checks.noqa_without_reason,
+            "README.md",
+            "no Python file was read, so the noqa reason policy could not judge anything",
+            id="noqa without reason",
+        ),
+        pytest.param(
+            python_checks.ceiling_noqa,
+            "README.md",
+            "no Python file was read, so the ceiling noqa policy could not judge anything",
+            id="ceiling noqa",
+        ),
+        pytest.param(
+            python_checks.type_ignore_without_reason,
+            "README.md",
+            "no Python file was read, so the type-ignore reason policy could not judge anything",
+            id="type ignore without reason",
+        ),
+        pytest.param(
+            python_checks.issue_numbers_in_comments,
+            "docs/notes.py",
+            "no Python file under the format roots was read, so "
+            "the issue-number comment policy could not judge anything",
+            id="issue numbers in comments",
+        ),
     ],
 )
 def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(

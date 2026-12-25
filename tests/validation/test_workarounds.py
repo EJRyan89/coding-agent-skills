@@ -1783,6 +1783,10 @@ def _words(root: Path, words: list[str]) -> list[str]:
     return []
 
 
+def _selector(root: Path, files: list[Path]) -> list[Path]:
+    return []
+
+
 def _iterable(root: Path, files: Iterable[Path] | None = None, *, limit: int = 1) -> list[str]:
     return []
 
@@ -1842,10 +1846,43 @@ def _iterable(root: Path, files: Iterable[Path] | None = None, *, limit: int = 1
                 "b_problems": _named,
                 "c_problems": _root_only,
                 "d_problems": _words,
-                "listing": _passes,
+                "kept": _selector,
             },
             [],
             id="functions that are no policy over a listing",
+        ),
+        pytest.param(
+            {"listing": _passes},
+            ["fixture.listing answers an empty listing with no problem"],
+            id="a policy by its signature whatever its name",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_SEEDS": {"a_problems": (1,)}},
+            ["fixture: EMPTY_LISTING_SEEDS names 1 for a_problems, which is no repository path"],
+            id="a seed that is not a path",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_SEEDS": {"a_problems": "pyproject.toml"}},
+            ["fixture: EMPTY_LISTING_SEEDS gives a_problems 'pyproject.toml', which is no tuple of paths"],
+            id="a seed entry that is no tuple",
+        ),
+        pytest.param(
+            {"a_problems": _passes, "EMPTY_LISTING_ALLOWED": ["a_problems"]},
+            [
+                "fixture: EMPTY_LISTING_ALLOWED is not a dictionary keyed by function name, so none of it is read",
+                "fixture.a_problems answers an empty listing with no problem",
+            ],
+            id="an allowance that is no dictionary",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_SEEDS": [("pyproject.toml",)]},
+            ["fixture: EMPTY_LISTING_SEEDS is not a dictionary keyed by function name, so none of it is read"],
+            id="seeds that are no dictionary",
+        ),
+        pytest.param(
+            {"a_problems": _passes, "EMPTY_LISTING_ALLOWED": {"a_problems": " "}},
+            ["fixture: EMPTY_LISTING_ALLOWED gives a_problems no reason, so it sanctions nothing"],
+            id="an allowance with no reason",
         ),
     ],
 )

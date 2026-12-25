@@ -174,6 +174,8 @@ def unread_python(root: Path, files: list[Path]) -> list[str]:
     repository's Python is all to be formatted, so a file outside FORMAT_ROOTS, or of a suffix the policy passes over,
     is reported."""
     names = [path.relative_to(root).as_posix() for path in files if path.suffix in FORMATTED_SUFFIXES]
+    if not names:
+        return [nothing_read("file of a suffix ruff formats", "literal scope")]
     read = [path.relative_to(root).as_posix() for path in escape_files(root, files)]
     return scope_problems("the literal policy", names, read, {})
 

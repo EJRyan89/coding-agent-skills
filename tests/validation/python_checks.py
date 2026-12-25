@@ -211,6 +211,8 @@ def file_comments(root: Path, path: Path, found: list[str]) -> list[tokenize.Tok
 
 def noqa_without_reason(root: Path, files: list[Path]) -> list[str]:
     """Each `# noqa` comment that does not name its codes and state its reason after ` - `, as path:line."""
+    if not any(path.suffix == ".py" for path in files):
+        return [nothing_read("Python file", "noqa reason")]
     found: list[str] = []
     for path in sorted(files):
         if path.suffix != ".py":
@@ -225,6 +227,8 @@ def noqa_without_reason(root: Path, files: list[Path]) -> list[str]:
 
 def ceiling_noqa(root: Path, files: list[Path]) -> list[str]:
     """Each noqa comment that suppresses the complexity or length ceiling, as path:line and the codes it names."""
+    if not any(path.suffix == ".py" for path in files):
+        return [nothing_read("Python file", "ceiling noqa")]
     found: list[str] = []
     for path in sorted(files):
         if path.suffix != ".py":
@@ -347,6 +351,8 @@ def python_suppression_problems(root: Path, files: list[Path]) -> list[str]:
 
 def type_ignore_without_reason(root: Path, files: list[Path]) -> list[str]:
     """Each `# type: ignore` comment that does not name its codes and state its reason after them, as path:line."""
+    if not any(path.suffix == ".py" for path in files):
+        return [nothing_read("Python file", "type-ignore reason")]
     found: list[str] = []
     for path in sorted(files):
         if path.suffix != ".py":
@@ -374,6 +380,17 @@ def docstring_lines(source: str) -> list[tuple[int, str]]:
 
 def issue_numbers_in_comments(root: Path, files: list[Path]) -> list[str]:
     """Each comment or docstring line under the checked roots that cites an issue number, as path:line."""
+    read = [
+        path
+        for path in sorted(files)
+        if path.suffix == ".py"
+        and any(posix_within(path.relative_to(root).as_posix(), prefix) for prefix in FORMAT_ROOTS)
+        and not any(
+            posix_within(path.relative_to(root).as_posix(), prefix, strict=True) for prefix in ISSUE_REFERENCE_EXCLUDED
+        )
+    ]
+    if not read:
+        return [nothing_read("Python file under the format roots", "issue-number comment")]
     found: list[str] = []
     for path in sorted(files):
         name = path.relative_to(root).as_posix()
@@ -438,6 +455,13 @@ def imports_a_sibling(path: Path, tree: ast.Module) -> bool:
 
 # mypy_path_problems reads pyproject.toml by its name before its listing, so the empty-listing probe gives it a copy.
 EMPTY_LISTING_SEEDS = {"mypy_path_problems": ("pyproject.toml",)}
+# Readings over a listing whose empty answer is right, each because what reads them refuses it.
+EMPTY_LISTING_ALLOWED = {
+    "blind_except_noqa": "gives each kept blind-except noqa's place, which ratchet_problems counts against "
+    "BLIND_EXCEPT_CEILING, so an empty reading is refused there as a count below the ratchet",
+    "formatted_modules": "selects the modules ruff formats by their names for the policies that read them, each of "
+    "which refuses when it selects none",
+}
 
 
 def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:

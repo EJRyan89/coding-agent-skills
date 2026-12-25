@@ -1096,18 +1096,21 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
 
 
 # A policy over a listing of files reads what its own filter keeps of it, and one whose filter kept nothing found
-# nothing, so it says so in place of the pass a clean listing gets. Each module-level function of a policy module
-# whose name ends _problems, whose first parameter is root, whose second is a list, Sequence, or Iterable of Path, and
-# whose every later parameter has a default is called with an empty listing in a throwaway root. A policy that takes
-# only root walks the repository itself and is not called, nor one whose listing names no Path in its annotation.
+# nothing, so it says so in place of the pass a clean listing gets. Each function a policy module defines whose first
+# parameter is root, whose second is a list, Sequence, or Iterable of Path, whose every later parameter has a default,
+# and which returns list[str], the lines a verdict gives, is called with an empty listing in a throwaway root, whatever
+# its name. A function that takes only root walks the repository itself and is not called, nor one whose listing names
+# no Path in its annotation, nor a selector that returns the paths it keeps.
 # A module states an empty answer that is right beside the code, as EMPTY_LISTING_ALLOWED = {function: reason}, and
 # each repository file a policy reads by its fixed name before its listing as EMPTY_LISTING_SEEDS =
-# {function: (path, ...)}, which the probe copies from the checkout into the throwaway root.
+# {function: (path, ...)}, which the probe copies from the checkout into the throwaway root. A table that is not a
+# dictionary, a reason that is not text, and a seed that is not a path or a tuple of paths are refused, never read as
+# empty.
 # Stated limit: a policy that raises on the empty listing leaves this with a note naming it rather than giving a
 # line of its own, so the check fails at the first such policy and reads the ones after it once that is fixed.
 EMPTY_LISTING_ALLOWANCE = "EMPTY_LISTING_ALLOWED"
-EMPTY_LISTING_SEEDS = "EMPTY_LISTING_SEEDS"
-POLICY_SUFFIX = "_problems"
+EMPTY_LISTING_SEEDS_TABLE = "EMPTY_LISTING_SEEDS"
+VERDICT = "list[str]"
 PATH_LISTING = re.compile(
     r"(?:list|(?:collections\.abc\.|typing\.)?(?:Sequence|Iterable))\[(?:pathlib\.)?Path\](?: \| None)?"
 )
@@ -1127,11 +1130,13 @@ def listing_policies(module: ModuleType) -> list[tuple[str, Callable[..., object
     """Each policy over a listing of files that a module defines, by its name, in the module's order."""
     found: list[tuple[str, Callable[..., object]]] = []
     for name, value in vars(module).items():
-        if not (name.endswith(POLICY_SUFFIX) and inspect.isfunction(value) and value.__module__ == module.__name__):
+        if not (inspect.isfunction(value) and value.__module__ == module.__name__):
             continue
-        parameters = list(inspect.signature(value).parameters.values())
+        signature = inspect.signature(value)
+        parameters = list(signature.parameters.values())
         if (
-            len(parameters) >= 2
+            _annotation(signature.return_annotation) == VERDICT
+            and len(parameters) >= 2
             and parameters[0].name == "root"
             and PATH_LISTING.fullmatch(_annotation(parameters[1].annotation))
             and all(parameter.default is not inspect.Parameter.empty for parameter in parameters[2:])
@@ -1150,9 +1155,14 @@ def _empty_listing_answer(root: Path, policy: Callable[..., object], seeds: Iter
         return policy(probe, [])
 
 
-def _module_table(module: ModuleType, table: str) -> dict[str, object]:
+def _module_table(module: ModuleType, table: str, problems: list[str]) -> dict[str, object]:
+    """A module's table by its name, empty when the module has none; one that is not a dictionary keyed by text is
+    refused in problems and read as empty."""
     value = vars(module).get(table, {})
-    return value if isinstance(value, dict) else {}
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return value
+    problems.append(f"{module.__name__}: {table} is not a dictionary keyed by function name, so none of it is read")
+    return {}
 
 
 def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = None) -> list[str]:
@@ -1162,13 +1172,23 @@ def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = No
     there raises out of this, with a note naming it, so the check fails rather than passes."""
     problems: list[str] = []
     for module in policy_modules(root) if modules is None else modules:
-        allowed = _module_table(module, EMPTY_LISTING_ALLOWANCE)
-        seeds = _module_table(module, EMPTY_LISTING_SEEDS)
+        allowed = _module_table(module, EMPTY_LISTING_ALLOWANCE, problems)
+        seeds = _module_table(module, EMPTY_LISTING_SEEDS_TABLE, problems)
         policies = dict(listing_policies(module))
         where = module.__name__
+        problems += [
+            f"{where}: {EMPTY_LISTING_ALLOWANCE} gives {name} no reason, so it sanctions nothing"
+            for name, reason in allowed.items()
+            if not isinstance(reason, str) or not reason.strip()
+        ]
         for name, policy in policies.items():
             named = seeds.get(name, ())
-            files = [named] if isinstance(named, str) else list(named) if isinstance(named, tuple | list) else []
+            if not isinstance(named, tuple):
+                problems.append(
+                    f"{where}: {EMPTY_LISTING_SEEDS_TABLE} gives {name} {named!r}, which is no tuple of paths"
+                )
+                continue
+            files = list(named)
             refusals = [
                 (
                     seed,
@@ -1178,7 +1198,9 @@ def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = No
             ]
             refused = next(((seed, reason) for seed, reason in refusals if reason is not None), None)
             if refused is not None:
-                problems.append(f"{where}: {EMPTY_LISTING_SEEDS} names {refused[0]!r} for {name}, which {refused[1]}")
+                problems.append(
+                    f"{where}: {EMPTY_LISTING_SEEDS_TABLE} names {refused[0]!r} for {name}, which {refused[1]}"
+                )
                 continue
             try:
                 answer = _empty_listing_answer(root, policy, files)
@@ -1186,7 +1208,7 @@ def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = No
                 # A raise is no answer; it fails the check, naming the policy, rather than passing for one.
                 error.add_note(
                     f"{where}.{name} raised on an empty listing in a throwaway root; name each repository file it "
-                    f"reads by a fixed name in {EMPTY_LISTING_SEEDS}"
+                    f"reads by a fixed name in {EMPTY_LISTING_SEEDS_TABLE}"
                 )
                 raise
             if answer == [] and name not in allowed:
@@ -1202,7 +1224,7 @@ def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = No
                 )
         problems += [
             f"{where}: {table} names {name}, which is no policy over a listing of files"
-            for table, entries in ((EMPTY_LISTING_ALLOWANCE, allowed), (EMPTY_LISTING_SEEDS, seeds))
+            for table, entries in ((EMPTY_LISTING_ALLOWANCE, allowed), (EMPTY_LISTING_SEEDS_TABLE, seeds))
             for name in entries
             if name not in policies
         ]
