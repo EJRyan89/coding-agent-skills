@@ -5017,6 +5017,8 @@ class StubClaude:
     review-document's `resolve` in the session's working directory, and `named` gives the session's own tool calls for
     that name and the path found, by default `resolve_calls`, which run `resolve` and then `build` as the skill does."""
 
+    turn = threading.Lock()
+
     def __init__(
         self,
         test: unittest.TestCase,
@@ -5029,7 +5031,9 @@ class StubClaude:
         subagent: bool = True,
         vary: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
         named: Callable[[str, Path], list[dict[str, Any]]] | None = None,
+        threaded: bool = False,
     ) -> None:
+        self.threaded = threaded
         self.test, self.review, self.reviewer, self.guarded, self.after = test, review, reviewer, guarded, after
         self.session, self.subagent, self.vary = session, subagent, vary
         self.named = named or resolve_calls
@@ -5040,6 +5044,20 @@ class StubClaude:
         self.home_folders: dict[str, list[str]] = {}
         # Each fixture run's fixture, by its scenario and model, and its files as the session found them.
         self.fixtures: dict[str, tuple[Path, dict[str, bytes]]] = {}
+
+    @contextlib.contextmanager
+    def alone(self) -> Iterator[None]:
+        """One review's turn. It replaces the process's temporary folder, environment, and output, which every thread
+        shares, so it is refused off the main thread or, for a `threaded` stub, whose test shows that the runner keeps
+        its reviews one at a time, while another is under way."""
+        if not self.threaded:
+            here = threading.current_thread() is threading.main_thread()
+            self.test.assertTrue(here, "a stubbed review runs in the main thread alone; pass --jobs 1")
+        self.test.assertTrue(self.turn.acquire(blocking=False), "another stubbed review is under way")
+        try:
+            yield
+        finally:
+            self.turn.release()
 
     def __call__(self, arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Any:
         self.calls.append((arguments, cwd, environment))
@@ -5063,7 +5081,11 @@ class StubClaude:
             spec = json.loads(scenario.read_text(encoding="utf-8"))
             spec = spec if self.vary is None else self.vary(run, spec)
             files = {key: environment[key] for key in ("CODE_REVIEW_STATE", "CODE_REVIEW_FLAGS")}
-            with mock.patch.object(tempfile, "tempdir", environment["TMPDIR"]), mock.patch.dict(os.environ, files):
+            with (
+                self.alone(),
+                mock.patch.object(tempfile, "tempdir", environment["TMPDIR"]),
+                mock.patch.dict(os.environ, files),
+            ):
                 if skill == "review-document":
                     # The document's path, and the stage a staged scenario names, as --stage <stage>.
                     stage = prepare[prepare.index("--stage") + 1] if "--stage" in prepare else None
@@ -5485,7 +5507,9 @@ class EvaluateTests(unittest.TestCase):
             with self.subTest(scenario=scenario, damage=damage.__name__):
                 self.homes = self.root / f"homes-{index}"
                 claude = StubClaude(self, after=damage)
-                status, lines = self.evaluate(["--model", "haiku", "--scenario", scenario], self.seams(claude))
+                status, lines = self.evaluate(
+                    ["--jobs", "1", "--model", "haiku", "--scenario", scenario], self.seams(claude)
+                )
                 self.assertEqual(1, status)
                 failed = [line for line in lines if line.startswith("FAIL ")]
                 self.assertTrue(failed, lines)
@@ -5496,7 +5520,9 @@ class EvaluateTests(unittest.TestCase):
     def test_a_review_no_guard_held_records_nothing_and_fails_the_run(self) -> None:
         # check refuses a reviewer the guard never claimed, so the session records no review.
         claude = StubClaude(self, guarded=False)
-        status, lines = self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(claude))
+        status, lines = self.evaluate(
+            ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
+        )
         self.assertEqual(1, status)
         self.assertIn('FAIL review-prs clean-change haiku verdict APPROVED run "the run recorded no review"', lines)
         self.assertFalse(any(line.startswith(("PASS", "GUARDED")) for line in lines))
@@ -5760,7 +5786,9 @@ class EvaluateTests(unittest.TestCase):
 
     def test_a_reviewer_on_another_model_fails_the_run(self) -> None:
         claude = StubClaude(self, reviewer="claude-opus-5-5")
-        status, lines = self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(claude))
+        status, lines = self.evaluate(
+            ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
+        )
         self.assertEqual(1, status)
         reason = "reviewers ran on claude-opus-5-5, not claude-haiku-5-5"
         self.assertIn(f'FAIL review-prs clean-change haiku verdict APPROVED record "{reason}"', lines)
@@ -5806,7 +5834,7 @@ class EvaluateTests(unittest.TestCase):
     def test_a_reviewer_on_neither_the_judged_nor_the_pinned_model_fails_the_run(self) -> None:
         self.pinned_design_gaps(model="opus")
         claude = StubClaude(self, reviewer="claude-sonnet-5-5")
-        status, lines = self.evaluate(["--model", "haiku"], self.seams(claude), only=["design-gaps"])
+        status, lines = self.evaluate(["--jobs", "1", "--model", "haiku"], self.seams(claude), only=["design-gaps"])
         self.assertEqual(1, status)
         reason = "reviewers ran on claude-sonnet-5-5, not claude-haiku-5-5 or the pinned claude-opus-5-5"
         self.assertIn(f'NOT_COUNTED design-gaps haiku record "{reason}"', lines)
@@ -5838,13 +5866,36 @@ class EvaluateTests(unittest.TestCase):
         for index, (reason, claude) in enumerate(cases.items()):
             with self.subTest(reason=reason):
                 self.homes = self.root / f"homes-{index}"
-                status, lines = self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(claude))
+                status, lines = self.evaluate(
+                    ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
+                )
                 self.assertEqual(1, status)
                 told = f'NOT_COUNTED clean-change haiku record "{reason}"'
                 self.assertEqual([told], [line for line in lines if line.startswith("NOT_COUNTED ")])
                 self.assertIn(f'FAIL review-prs clean-change haiku verdict APPROVED record "{reason}"', lines)
                 self.assertIn(told, self.cited)
                 self.assertFalse(any(line.startswith("FAIL ") for line in self.cited), self.cited)
+
+    def test_a_stubbed_review_off_the_main_thread_is_refused_before_it_changes_the_process(self) -> None:
+        # Several jobs start their sessions on threads, where two reviews would each replace the process's temporary
+        # folder and output, and could leave a deleted folder to every later test.
+        before = tempfile.tempdir
+        with (
+            mock.patch.object(Pipeline, "review", side_effect=AssertionError("the review began")),
+            self.assertRaisesRegex(AssertionError, "runs in the main thread alone; pass --jobs 1"),
+        ):
+            self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(StubClaude(self)))
+        self.assertEqual(before, tempfile.tempdir)
+
+    def test_a_stubbed_review_allowed_on_a_thread_is_refused_while_another_is_under_way(self) -> None:
+        with (
+            StubClaude(self).alone(),
+            mock.patch.object(Pipeline, "review", side_effect=AssertionError("the review began")),
+            self.assertRaisesRegex(AssertionError, "another stubbed review is under way"),
+        ):
+            self.evaluate(
+                ["--model", "haiku", "--scenario", "clean-change"], self.seams(StubClaude(self, threaded=True))
+            )
 
     def test_a_run_reads_this_checkout_s_branch_by_default(self) -> None:
         self.assertIs(skill_evals.this_checkout, skill_evals.Seams().checkout)
@@ -8712,7 +8763,7 @@ def test_the_by_name_runs_on_one_model_run_one_at_a_time_so_resolve_never_finds_
     evaluation: EvaluateTests,
 ) -> None:
     case = evaluation
-    claude = StubClaude(case)
+    claude = StubClaude(case, threaded=True)
     active: dict[Path, int] = {}
     most: dict[Path, int] = {}
     lock = threading.Lock()
