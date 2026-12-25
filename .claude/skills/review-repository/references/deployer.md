@@ -15,7 +15,7 @@ Ask of each change:
 
 The audit found this drift here: a preserved skill that kept its shared assets but lost its agent; refusal tests that asserted only the message; option errors that exited 1 where the document says 2; an unreadable file reported as malformed; a hand-ordered table beside the kinds table; a no-replace rename outside the seam.
 
-A finding question 7 or 8 found opens its title with `Successive runs:` or `Installed copy:`, so later audits can count them.
+A finding question 7 or 8 found opens its title with `Successive runs:` or `Installed copy:`.
 
 Categories: `Unheld invariant` for an invariant the change breaks or leaves without a test that fails when it breaks; `Code-document drift` where code and a document disagree; `Correctness`; `Test coverage`.
 

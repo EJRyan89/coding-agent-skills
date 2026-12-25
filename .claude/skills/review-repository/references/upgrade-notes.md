@@ -11,7 +11,7 @@ The change's upgrade note is the `## Upgrade note` section of PULL_REQUEST_BODY_
 
 When the prompt says the description file is empty or cut, or it has no `## Upgrade note`, say so in your summary and judge each contract change from the diff alone.
 
-Anchor each finding on the added line of the contract change it is about; the description is not in the diff.
+Anchor each finding on the added line of the contract change it is about.
 
 Categories: `Missing upgrade note` for a contract change no entry names; `Misstated upgrade note` for an entry whose level or user action does not match its change; `Code-document drift` when a document the diff changes misdescribes the contract change.
 

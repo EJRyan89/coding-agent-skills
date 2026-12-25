@@ -11,7 +11,7 @@ allowed-tools: ["Bash(python -B skills/ejryan89-code-review-core/scripts/review_
 
 # This repository's reviewer
 
-`review-prs` reviews a pull request of this repository with the specialists manifest `.claude/skills/review-repository/references/specialists.json`, read at the pull request's base as every repository reviewer is. This skill does not review: it sets the reviewer up, checks it, and tunes it. "Specialist reviewers" in `docs/code-review-operations.md` describes the mechanism. "The repository skills" in `.github/CONTRIBUTING.md` lists each route, the files it reads, and what it holds.
+`review-prs` reviews a pull request of this repository with the specialists manifest `.claude/skills/review-repository/references/specialists.json`, read at the pull request's base as every repository reviewer is. This skill does not review. "Specialist reviewers" in `docs/code-review-operations.md` describes the mechanism. "The repository skills" in `.github/CONTRIBUTING.md` lists each route, the files it reads, and what it holds.
 
 ## 1. Configure
 
@@ -27,8 +27,6 @@ The configuration stays on each machine and never in the repository. Add this en
                        "tests/fixtures/runtime-canary/**", "tests/fixtures/skill-evals/**"]
 }
 ```
-
-"The repository skills" in `.github/CONTRIBUTING.md` says why `snapshot_exclude` leaves out each folder it names and leaves in the option catalogues, and what the snapshot leaves out whatever the configuration says.
 
 ## 2. Check
 
