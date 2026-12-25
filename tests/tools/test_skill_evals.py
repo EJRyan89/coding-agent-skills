@@ -12,6 +12,7 @@ import functools
 import hashlib
 import io
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -3122,7 +3123,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         shutil.copytree(skill_evals_scenarios.REPOSITORY_ROOT / REVIEWER_FOLDER, checkout / REVIEWER_FOLDER)
         write_reviewer_scenario(self.root, reviewer_spec())
         self.assertEqual(
-            "case: review-repository declares docs/design.md, which the checkout lacks",
+            "case: review-repository declares docs/adding-a-skill.md, which the checkout lacks",
             self.refusal(checkout=checkout),
         )
 
@@ -3137,10 +3138,11 @@ class ReviewerScenarioTests(unittest.TestCase):
     def test_a_declared_file_of_the_wrong_kind_is_named_so_never_as_lacking(self) -> None:
         checkout = self.root / "checkout"
         shutil.copytree(skill_evals_scenarios.REPOSITORY_ROOT / REVIEWER_FOLDER, checkout / REVIEWER_FOLDER)
-        (checkout / "docs" / "design.md").mkdir(parents=True)
+        (checkout / "docs" / "adding-a-skill.md").mkdir(parents=True)
         write_reviewer_scenario(self.root, reviewer_spec())
         self.assertEqual(
-            "case: review-repository declares docs/design.md, and the checkout's docs/design.md is not a file",
+            "case: review-repository declares docs/adding-a-skill.md, and the checkout's docs/adding-a-skill.md is not "
+            "a file",
             self.refusal(checkout=checkout),
         )
 
@@ -3604,6 +3606,17 @@ class ReviewerScenarioTests(unittest.TestCase):
             [("base", "tools/a.py.fixture"), ("head", "tools/._b.py.fixture")],
             skill_evals_scenarios.held_files(directory),
         )
+
+    def test_a_held_file_s_ending_is_read_as_written_on_every_platform(self) -> None:
+        # Restoring one takes the ending off as written, so a name in another case would be placed unchanged. Windows'
+        # path case, which fnmatch.fnmatch folds through, stands in for this machine's.
+        directory = self.root / "fixture"
+        for name in ("a.py.fixture", "b.py.FIXTURE"):
+            (directory / "head").mkdir(parents=True, exist_ok=True)
+            (directory / "head" / name).write_bytes(b"")
+        for normcase in (os.path.normcase, ntpath.normcase):
+            with self.subTest(normcase=normcase.__module__), mock.patch.object(os.path, "normcase", normcase):
+                self.assertEqual([("head", "a.py.fixture")], skill_evals_scenarios.held_files(directory))
 
     def test_a_reviewer_folder_or_file_it_cannot_list_or_examine_is_refused_never_left_unplaced(self) -> None:
         write_reviewer_scenario(self.root, reviewer_spec())
@@ -8842,6 +8855,8 @@ def test_resolved_passes_over_a_search_after_resolve_in_the_same_command() -> No
         ("(find . -name draft.md)", "find"),
         ('echo "$(find . -name draft.md)"', "find"),
         (f"find . -name draft.md; {RESOLVE_COMMAND}", "find"),
+        ("Get-ChildItem -Recurse draft.md", "get-childitem"),
+        ("Find . -name draft.md", "find"),
     ],
     ids=[
         "if",
@@ -8855,6 +8870,8 @@ def test_resolved_passes_over_a_search_after_resolve_in_the_same_command() -> No
         "subshell",
         "substitution",
         "before-resolve-in-one-command",
+        "a-powershell-name-in-bash",
+        "another-case",
     ],
 )
 def test_resolved_fails_a_bash_search_wherever_bash_runs_it(command: str, program: str) -> None:

@@ -14,7 +14,6 @@ A read it cannot answer as the disk would, it records, so the dry run says it ca
 from __future__ import annotations
 
 import errno
-import fnmatch
 import os
 import posixpath
 import sys
@@ -305,7 +304,8 @@ class PreviewIO:
             raise ValueError(f"the preview matches a pattern of one name, not {pattern!r}")
         found = self._found(folder, follow=True)
         listed = [] if found.disk is None else file_presence.matching(found.disk, pattern)
-        return self._after_changes(folder, listed, lambda name: fnmatch.fnmatch(name, pattern))
+        asked = folder if found.disk is None else found.disk
+        return self._after_changes(folder, listed, lambda name: platform_support.name_matches(name, pattern, asked))
 
     def listing(self, folder: Path) -> list[Path]:
         """What DiskIO.listing gives for folder after the preview's changes."""
