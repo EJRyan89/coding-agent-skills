@@ -121,6 +121,9 @@ It reads only the claim, through `_load_claim`, and never makes one or prunes an
 of OTHER_CHANGES_FILE, which a reviewer reads only in the part it needs, count nothing. What it counts is what Claude
 Code returned to the reviewer, not what stayed in its context, which compaction may later clear.
 
+Started by a Python older than the floor, the agent's hook commands answer as for a guard that cannot load: a call is
+denied, and `post` and `stop` print nothing and exit 0.
+
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse
 than a failed one that check reports and retries.
@@ -145,7 +148,11 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
-from console import read_utf8_input, run_main
+
+try:
+    from console import read_utf8_input, run_main
+except SystemExit as refusal:
+    raise RuntimeError("the Python floor refused this interpreter") from refusal
 
 import contextlib
 import enum
@@ -371,6 +378,12 @@ ANOTHER_REVIEWER = (
     "file, read it again"
 )
 
+
+# Why the console import above makes the floor's refusal an exception.
+FLOOR_ALLOWED = {
+    "SystemExit": "the reviewer agent's hook commands deny the call, or end quietly after it, through sys.excepthook, "
+    "which Python calls for an exception and never for the SystemExit the floor refuses with",
+}
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.

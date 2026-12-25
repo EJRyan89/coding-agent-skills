@@ -11,7 +11,10 @@ naming the floor and the interpreter's version, and console imports it first, so
   Anything else there runs on the older Python before the check: a standard-library import, which may name what that
   Python lacks, as `from typing import override` does; an ejryan89-skill-core module, whose body and imports run with
   it, as `from skill_roots import sibling_scripts` does; any other path statement or assignment. Each is named by its
-  line, and an entry point with no module-level `from console import run_main` fails;
+  line, and an entry point with no module-level `from console import run_main` fails. One whose caller answers
+  exceptions alone may make the floor's refusal one, with that import alone in a `try` whose one handler is `except
+  SystemExit as <name>: raise RuntimeError(...) from <name>`, and says why beside it, as `FLOOR_ALLOWED =
+  {"SystemExit": reason}`; a table no such `try` uses fails;
 - each entry point, console.py, and python_floor.py to OLDEST_GRAMMAR's grammar, since Python compiles a whole file
   before it runs its first line, so a newer construct anywhere in one fails on an older Python before the check. The
   parse accepts an f-string only Python 3.12 parses, so its tokens are read for one: inside a replacement field, a
@@ -49,7 +52,7 @@ from pathlib import Path
 import python_reader
 from exit_tables import SKILL_CORE_SCRIPTS, entry_points
 from skill_roots import SKILL_CORE
-from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, python_source
+from validation_support import REPOSITORY_ROOT, UnreadablePython, module_allowance, parse_python, python_source
 
 CONSOLE = SKILL_CORE_SCRIPTS / "console.py"
 FLOOR = SKILL_CORE_SCRIPTS / "python_floor.py"
@@ -62,6 +65,9 @@ FIELD_DEPTH = 2
 # The one import that checks the floor, and what may run before it.
 CHECK_MODULE, CHECK_NAME = "console", "run_main"
 CHECK = f"from {CHECK_MODULE} import {CHECK_NAME}"
+# The table that sanctions a `try` turning the floor's refusal into an exception, and its one key.
+FLOOR_ALLOWANCE = "FLOOR_ALLOWED"
+REFUSAL = "SystemExit"
 PATH_CALLS = frozenset({"str", "Path"})
 PATH_ATTRIBUTES = frozenset({"resolve", "parent", "parents"})
 PATH_NAMES = frozenset({"__file__", "Path", "str"})
@@ -236,13 +242,53 @@ def _is_check(node: ast.stmt) -> bool:
     )
 
 
+def _raises_the_refusal(node: ast.stmt) -> bool:
+    """Whether a statement is the one `try` that makes the floor's refusal an exception, as the module docstring
+    gives it."""
+    match node:
+        case ast.Try(
+            body=[check],
+            handlers=[
+                ast.ExceptHandler(
+                    type=ast.Name(id=caught),
+                    name=str(refusal),
+                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="RuntimeError")), cause=ast.Name(id=cause))],
+                )
+            ],
+            orelse=[],
+            finalbody=[],
+        ):
+            return _is_check(check) and caught == REFUSAL and cause == refusal
+        case _:
+            return False
+
+
+def _sanction_problems(name: str, tree: ast.Module, line: int | None) -> list[tuple[str, int, str]]:
+    """A `try` at `line` that makes the floor's refusal an exception unsanctioned, or a sanction with no such `try`."""
+    allowance = module_allowance(tree, FLOOR_ALLOWANCE)
+    if line is not None and (allowance is None or set(allowance) != {REFUSAL}):
+        return [
+            (
+                name,
+                line,
+                f"makes the Python floor's refusal an exception without a reason in {FLOOR_ALLOWANCE} under {REFUSAL}",
+            )
+        ]
+    if line is None and allowance != {}:
+        return [
+            (name, 0, f"{FLOOR_ALLOWANCE} sanctions nothing: the console import stands in no try, so delete it"),
+        ]
+    return []
+
+
 def _order_problems(name: str, tree: ast.Module) -> list[tuple[str, int, str]]:
     """What an entry point runs before its console import, beyond the statements allowed there."""
     problems: list[tuple[str, int, str]] = []
     path_statements = 0
     for index, node in enumerate(tree.body):
-        if _is_check(node):
-            return problems
+        raises = _raises_the_refusal(node)
+        if raises or _is_check(node):
+            return [*problems, *_sanction_problems(name, tree, node.lineno if raises else None)]
         if _allowed_before_check(node, index):
             continue
         if _is_core_path_statement(node) and path_statements == 0:

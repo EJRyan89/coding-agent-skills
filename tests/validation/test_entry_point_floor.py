@@ -388,6 +388,50 @@ class EntryPointFloorFixtures(unittest.TestCase):
                 self.assertEqual(1, len(problems), problems)
                 self.assertTrue(problems[0].startswith(expected), problems[0])
 
+    def test_the_floor_s_refusal_is_made_an_exception_only_in_the_one_shape_with_a_reasoned_sanction(self) -> None:
+        name = "skills/alpha/scripts/alpha.py"
+        head = "import sys\nfrom pathlib import Path\n\n" + CORE_LINE
+        shape = (
+            "\ntry:\n    from console import run_main\nexcept SystemExit as refusal:\n"
+            '    raise RuntimeError("refused") from refusal\n'
+        )
+        sanction = '\nFLOOR_ALLOWED = {"SystemExit": "a hook\'s wrapper answers exceptions alone"}\n'
+        self.assertEqual([], self.problems({name: script(head + shape + sanction)}))
+
+        needs_reason = (
+            f"{name}:15: makes the Python floor's refusal an exception without a reason in FLOOR_ALLOWED under "
+            "SystemExit"
+        )
+        for unreasoned in ("", '\nFLOOR_ALLOWED = {"SystemExit": ""}\n', '\nFLOOR_ALLOWED = {"Exit": "why"}\n'):
+            with self.subTest(unreasoned=unreasoned):
+                self.assertIn(needs_reason, self.problems({name: script(head + shape + unreasoned)}))
+
+        self.assertEqual(
+            [f"{name}: FLOOR_ALLOWED sanctions nothing: the console import stands in no try, so delete it"],
+            self.problems({name: script(head + "\nfrom console import run_main\n" + sanction)}),
+        )
+
+        others = {
+            "another import in the try": shape.replace("run_main\n", "run_main\n    import json_reader\n"),
+            "a wider catch": shape.replace("SystemExit", "BaseException"),
+            "a bare catch": shape.replace("SystemExit as refusal", "")
+            .replace("except ", "except")
+            .replace(" from refusal", ""),
+            "a second handler": shape + "except ImportError:\n    raise\n",
+            "a refusal let through": shape.replace('raise RuntimeError("refused") from refusal', "pass"),
+            "another exception": shape.replace("RuntimeError", "SystemExit"),
+            "a refusal dropped": shape.replace(" from refusal", ""),
+            "an else": shape + "else:\n    pass\n",
+            "a finally": shape + "finally:\n    pass\n",
+        }
+        for form, other in others.items():
+            with self.subTest(form=form):
+                self.assertIn(
+                    f"{name}: imports no run_main from console at module level, so nothing checks the Python floor "
+                    'before it runs; start it as docs/adding-a-skill.md\'s "Script results" says',
+                    self.problems({name: script(head + other + sanction)}),
+                )
+
     def test_a_missing_console_or_floor_module_fails(self) -> None:
         problems = self.problems({"skills/alpha/scripts/alpha.py": good_script()}, core=False)
         self.assertEqual(
@@ -409,6 +453,7 @@ sys.version_info = (3, 9, 6, "final", 0)
 sys.argv[0] = path
 runpy.run_path(path, run_name="__main__")
 """
+REVIEW_GUARD = "skills/ejryan89-code-review-core/scripts/review_guard.py"
 REFUSAL = (
     "\nERROR: Python 3.12.0 or newer is required; this is Python 3.9.6.\n"
     'See "Installing the tools" in docs/installation.md.\n\n'
@@ -419,6 +464,7 @@ class OlderPythonTests(unittest.TestCase):
     def test_every_entry_point_refuses_an_older_python_before_it_runs_anything(self) -> None:
         found = entry_points()
         self.assertGreater(len(found), 1)
+        self.assertIn(REVIEW_GUARD, [entry.name for entry in found])
         environment = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
         with tempfile.TemporaryDirectory() as temporary:
             for entry in found:
@@ -434,4 +480,12 @@ class OlderPythonTests(unittest.TestCase):
                         timeout=60,
                         check=False,
                     )
-                    self.assertEqual((1, "", REFUSAL), (result.returncode, result.stdout, result.stderr))
+                    refused, left = result.stderr[: len(REFUSAL)], result.stderr[len(REFUSAL) :]
+                    self.assertEqual((1, "", REFUSAL), (result.returncode, result.stdout, refused))
+                    # The one entry point that makes the refusal an exception, for the wrapper its hooks run it under.
+                    if entry.name == REVIEW_GUARD:
+                        self.assertTrue(
+                            left.endswith("\nRuntimeError: the Python floor refused this interpreter\n"), left
+                        )
+                    else:
+                        self.assertEqual("", left)
