@@ -224,13 +224,13 @@ def create_bytes(path: Path, data: bytes, *, mode: int = 0o600, allow_empty_rese
     making its folder first.
 
     A file, a folder, or a link already at `path`, one that leads nowhere included, raises FileExistsError and is left
-    as it was. A failure before the link that puts the copy in place leaves nothing at `path`, removes the copy, and
-    is raised as it was. Once the link is made, `path` holds `data` whatever follows: removing the copy's own name is
-    tried again after each OSError, after each of _remove_copy_name's waits and then once more at once, so a reader
-    or a file system that refuses the removal for a moment keeps no create from finishing, and
-    an OSError a later try overcomes is no failure, so the create returns; an interrupt or a defect there, in a wait
-    included, is raised as it was, the copy removed; and a copy whose name no try can remove raises
-    UnfinishedCopyError with `made` set, whose message says `path` is made and names the copy.
+    as it was. A failure before the link that puts the copy in place leaves nothing at `path`, removes the copy, and is
+    raised as it was, but for a copy whose removal fails too, which raises UnfinishedCopyError. Once the link is made,
+    `path` holds `data` whatever follows: removing the copy's own name is tried again after each OSError, after each of
+    _remove_copy_name's waits and then once more at once, so a reader or a file system that refuses the removal for a
+    moment keeps no create from finishing, and an OSError a later try overcomes is no failure, so the create returns; an
+    interrupt or a defect there, in a wait included, is raised as it was, the copy removed; and a copy whose name no try
+    can remove raises UnfinishedCopyError with `made` set, whose message says `path` is made and names the copy.
 
     The copy is put in place by a hard link, so a folder whose file system has none, such as FAT or exFAT, or a
     network share that refuses them, cannot hold a file this creates unless the caller allows an empty reservation.

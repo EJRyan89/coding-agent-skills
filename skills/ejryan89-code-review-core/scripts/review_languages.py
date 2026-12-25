@@ -88,7 +88,7 @@ class Language:
 
 @dataclass(frozen=True)
 class Guidance:
-    """A language's guidance as prepare read it: the text a prompt embeds, which is the bytes read decoded as UTF-8
+    """A language's guidance as prepare read it: its text, which is the bytes read decoded as UTF-8
     with a leading byte-order mark left out, the hash of those bytes, and their
     number."""
 
@@ -299,8 +299,8 @@ GUIDANCE_INTRO = (
 
 
 def guidance_block(guidance: Sequence[Guidance]) -> str:
-    """The prompt's language guidance: an introduction naming exactly the references embedded, then each file's text
-    between markers naming its reference; nothing for none."""
+    """The prompt's language guidance: an introduction naming exactly the references embedded, then each file's text,
+    its leading and trailing newlines left out, between markers naming its reference; nothing for none."""
     if not guidance:
         return ""
     parts = [GUIDANCE_INTRO.format(references=", ".join(given.language.reference for given in guidance)), ""]

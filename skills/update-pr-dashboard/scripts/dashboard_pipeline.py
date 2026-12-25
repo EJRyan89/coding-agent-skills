@@ -4,9 +4,9 @@
              (by default in a new temporary directory), and, for a repository set, name each repository outside it in
              which the configured user authors, is asked to review, or has reviewed an open pull request
     update   render the owned dashboard section from that file, with every other argument taken from the configuration,
-             name each review that went stale since the last update and each status override key that pins no row, and
-             record the pull requests the tracker holds and their
-             reviews beside the configuration
+             name each review that went stale since the last update and each status override key that pins no row
+             because its repository is no identity or another key differs from it only in letter case, and record the
+             pull requests the tracker holds and their reviews beside the configuration
     override list, set, or clear the configuration's `dashboard.status_overrides`, validating the whole configuration
              before it is written; a set must name a pull request that record holds, and the listing marks each override
              it does not hold or that pins no row, but it reads nothing from GitHub, so a closed pull request's override
