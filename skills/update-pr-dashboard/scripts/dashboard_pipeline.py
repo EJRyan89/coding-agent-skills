@@ -4,13 +4,13 @@
              (by default in a new temporary directory), and, for a repository set, name each repository outside it in
              which the configured user authors, is asked to review, or has reviewed an open pull request
     update   render the owned dashboard section from that file, with every other argument taken from the configuration,
-             name each review that went stale since the last update and each status override key whose repository is
-             no identity, so it matches no pull request, and record the pull requests the tracker holds and their
-             reviews beside the configuration
+             name each review that went stale since the last update and each status override key that pins no row
+             because its repository is no identity or another key differs from it only in letter case, and record the
+             pull requests the tracker holds and their reviews beside the configuration
     override list, set, or clear the configuration's `dashboard.status_overrides`, validating the whole configuration
-             before it is written; a set must name a pull request that record holds, and the listing marks each
-             override it does not, but it reads nothing from GitHub, so a closed pull request's override clears like
-             any other, as does any key the configuration loads
+             before it is written; a set must name a pull request that record holds, and the listing marks each override
+             it does not hold or that pins no row, but it reads nothing from GitHub, so a closed pull request's override
+             clears like any other, as does any key the configuration loads
     repository
              add a repository to the configuration and to a repository set, by default the one `collect` reads, or
              mute or unmute a repository or pattern `collect` names as untracked, validating the whole configuration
@@ -445,7 +445,7 @@ def tracker_item(
     # A legacy review has no records to read a ledger from, so its row shows only its counts.
     if reviewed and reviewed["source"] == "record":
         ledger = ledger_history(records)[reviewed["version"]]
-        # The entries the verdict counts, open and unverified alike, as the Findings cell shows them.
+        # The open and unverified entries, COUNTED_STATES, as the Findings cell shows them.
         counted = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] in COUNTED_STATES}
         # A flag counts against the finding of the review its hash names, as the verdict reads it, so one left from an
         # archive that started again, whose finding IDs now name other findings, counts for nothing.
@@ -507,9 +507,9 @@ def _moment(value: Any) -> datetime | None:
 
 
 def _since_review(ledger: list[LedgerEntry], baseline: int) -> dict[str, int]:
-    """What moved after the baseline version: entries raised since that the verdict still counts, open or unverified,
-    since an entry no review could verify is still work the user has not seen; and entries raised by then that a later
-    review addressed. The two never share an entry."""
+    """What moved after the baseline version: entries raised since that are open or unverified, COUNTED_STATES, whatever
+    the record's version, since an entry no review could verify is still work the user has not seen; and entries raised
+    by then that a later review addressed. The two never share an entry."""
     new = sum(entry["state"] in COUNTED_STATES and entry["version"] > baseline for entry in ledger)
     addressed = sum(
         entry["version"] <= baseline

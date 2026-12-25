@@ -38,8 +38,9 @@ class RecoveryIO(Protocol):
     def is_directory(self, path: Path, *, other_is_absent: bool = False) -> bool: ...
     def is_link_or_junction(self, path: Path) -> bool: ...
     def kind_of(self, path: Path) -> Kind: ...
-    def hash_present(self, path: Path) -> str | None: ...
-    def digests_present(self, path: Path) -> dict[str, str] | None: ...
+    # Each takes the hash the run's journal holds for the copy, if any, as hashing.matches_recorded judges it.
+    def hash_present(self, path: Path, journaled: str | None = None) -> str | None: ...
+    def digests_present(self, path: Path, journaled: str | None = None) -> dict[str, str] | None: ...
     def left_out(self, path: Path) -> tuple[str, ...]: ...
     def matching(self, folder: Path, pattern: str) -> list[Path]: ...
     def listing(self, folder: Path) -> list[Path]: ...
@@ -68,19 +69,21 @@ def kind_on_disk(path: Path) -> Kind:
         return "something else"
 
 
-def hash_on_disk(path: Path) -> str | None:
-    """The hash of what is at `path`, or None when nothing is. A path whose metadata cannot be read raises its OSError
-    rather than reading as absent, and content hashing refuses, such as a link inside it, raises its DeployError."""
+def hash_on_disk(path: Path, journaled: str | None = None) -> str | None:
+    """The hash of what is at `path`, or None when nothing is: `journaled` when hashing.matches_recorded finds the copy
+    unchanged by it. A path whose metadata cannot be read raises its OSError rather than reading as absent, and content
+    hashing refuses, such as a link inside it, raises its DeployError."""
     if not file_presence.is_occupied(path):
         return None
-    return hashing.hash_path(path)
+    existing = hashing.hash_path(path)
+    return journaled if journaled is not None and hashing.matches_recorded(path, existing, journaled) else existing
 
 
-def digests_on_disk(path: Path) -> dict[str, str] | None:
-    """hashing.file_digests of what is at `path`, or None when nothing is, read as hash_on_disk reads it."""
+def digests_on_disk(path: Path, journaled: str | None = None) -> dict[str, str] | None:
+    """hashing.journaled_digests of what is at `path`, or None when nothing is, refused as hash_on_disk refuses it."""
     if not file_presence.is_occupied(path):
         return None
-    return hashing.file_digests(path)
+    return hashing.journaled_digests(path, journaled)
 
 
 def complete_lines(text: str) -> list[str]:
@@ -104,11 +107,11 @@ class DiskIO:
     def kind_of(self, path: Path) -> Kind:
         return kind_on_disk(path)
 
-    def hash_present(self, path: Path) -> str | None:
-        return hash_on_disk(path)
+    def hash_present(self, path: Path, journaled: str | None = None) -> str | None:
+        return hash_on_disk(path, journaled)
 
-    def digests_present(self, path: Path) -> dict[str, str] | None:
-        return digests_on_disk(path)
+    def digests_present(self, path: Path, journaled: str | None = None) -> dict[str, str] | None:
+        return digests_on_disk(path, journaled)
 
     def left_out(self, path: Path) -> tuple[str, ...]:
         return hashing.left_out(path)
@@ -274,20 +277,20 @@ class PreviewIO:
             return "a folder" if found.made else "nothing"
         return kind_on_disk(found.disk)
 
-    def hash_present(self, path: Path) -> str | None:
+    def hash_present(self, path: Path, journaled: str | None = None) -> str | None:
         # Hashing refuses a link at the path without following it, so a moved link hashes as it did where it stood.
         found = self._found(path, follow=False)
         if found.disk is None:
             return hashing.tree_hash({}) if found.made else None  # a made folder holds no file
         self._refuse_changed_inside(path)
-        return hash_on_disk(found.disk)
+        return hash_on_disk(found.disk, journaled)
 
-    def digests_present(self, path: Path) -> dict[str, str] | None:
+    def digests_present(self, path: Path, journaled: str | None = None) -> dict[str, str] | None:
         found = self._found(path, follow=False)
         if found.disk is None:
             return {} if found.made else None
         self._refuse_changed_inside(path)
-        return digests_on_disk(found.disk)
+        return digests_on_disk(found.disk, journaled)
 
     def left_out(self, path: Path) -> tuple[str, ...]:
         found = self._found(path, follow=False)

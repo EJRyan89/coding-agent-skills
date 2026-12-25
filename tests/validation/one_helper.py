@@ -550,7 +550,8 @@ HELPER_MODULE = closing_references.__name__
 # A closing keyword standing as a word, read with the helper's own table: after no letter or digit, or after a pattern's
 # escape such as `\b`, and before none.
 KEYWORD = re.compile(
-    rf"(?:(?<![A-Za-z0-9])|(?<=\\[A-Za-z])){closing_references.CLOSING_KEYWORDS}(?![A-Za-z0-9])", re.IGNORECASE
+    rf"(?:(?<!(?-i:[A-Za-z0-9]))|(?<=\\(?-i:[A-Za-z]))){closing_references.CLOSING_KEYWORDS}(?!(?-i:[A-Za-z0-9]))",
+    re.IGNORECASE,
 )
 # A reference in each form the helper reads, an issue's or a pull request's, which a closing keyword before it closes.
 SAMPLE_REFERENCES = ("#1", "o/r#1", "GH-1", "https://github.com/o/r/issues/1", "https://github.com/o/r/pull/1")
