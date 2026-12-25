@@ -476,6 +476,16 @@ def test_a_term_outside_ascii_is_read_since_the_probe_matches_its_other_case_its
     assert context_probe.term_pattern(terms).search("CAF\u00c9")
 
 
+def test_a_term_of_two_words_is_found_across_any_whitespace_and_only_as_whole_words() -> None:
+    pattern = context_probe.term_pattern(["alpha  beta", "gamma"])
+
+    assert pattern.search("one ALPHA\r\n  beta.")
+    assert pattern.search("alpha\tbeta")
+    assert not pattern.search("alphabeta")
+    assert not pattern.search("alpha beta2")
+    assert not pattern.search("alpha.beta")
+
+
 # A list holding no term is a scan that checks nothing, so it stops the run as a missing list does, and the profile is
 # never shown as though it had passed.
 @pytest.mark.parametrize("text", ["", "\n  \n\t\n"], ids=["empty", "blank lines"])

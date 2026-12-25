@@ -1,12 +1,12 @@
-"""Regression suite for tools/private_scan.py, the release procedure's private-name scan.
+"""Regression suite for tools/private_scan.py, the private-name scan of a commit and of a text file.
 
-Each scan runs real git in a throwaway repository, every fixture committed since the scan reads the commit HEAD names,
-against fixture term lists only; no real private-term list is read. A recording client shows git never starts for a
-list the scan refuses, and a stub client gives git's failures.
+Each scan of a commit runs real git in a throwaway repository. Every list is made here; no real private-term list is
+read.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import uuid
 from collections.abc import Sequence
@@ -29,11 +29,11 @@ RELEASING = REPOSITORY_ROOT / "docs" / "releasing.md"
 MARK = b"\xef\xbb\xbf"
 # Fixture terms only: the tracked files hold the first and the third, and no list here is a real one.
 TRACKED = {"f.txt": "alpha beta\ngamma\n", "dir name/g.txt": "nothing here\n-dash term\n"}
-ALPHA = "HIT f.txt:1 alpha beta"
-# The empty blob's name, which every repository of SHA-1 names knows without holding it.
+ALPHA = "HIT f.txt:1 term 1"
+# The empty blob's name, for an entry git is given to print.
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 # What a refusal says the scan leaves undone, written out rather than read from the module, so its wording is pinned.
-UNSCANNED = "the tree is never scanned without its terms"
+UNSCANNED = "nothing is scanned without its terms"
 BYTE_ORDER_MARK = (
     "starts with a byte-order mark, which the scan would read as part of its first term; save it without one"
 )
@@ -41,8 +41,8 @@ LATER_MARK = (
     "holds a byte-order mark on line {line}, which the scan would read as part of that line's term; save it without one"
 )
 OUTSIDE_ASCII = (
-    "holds a term with a character outside ASCII on line {line}, which git finds in its other case only under some"
-    " locales; list the whole ASCII part beside that character instead"
+    "holds a term with a character outside ASCII on line {line}, which a text can write as one character or as two;"
+    " list the whole ASCII part beside that character instead"
 )
 
 
@@ -69,7 +69,7 @@ class RecordingClient(GitClient):
 
 class StageClient(GitClient):
     """A client whose git answers each subcommand `answers` names, read past git's own options, with its result, or
-    raises its error, and runs any other. An answer's text may name `{commit}`, the commit HEAD names."""
+    raises its error, and runs any other. An answer's text may name `{f.txt}`, the blob HEAD holds there."""
 
     def __init__(self, answers: dict[str, GitResult | GitError]) -> None:
         super().__init__()
@@ -89,8 +89,11 @@ class StageClient(GitClient):
         if isinstance(answer, GitError):
             raise answer
         if answer is not None:
-            commit = head(Path(directory or "."))
-            return GitResult(answer.returncode, answer.stdout.replace("{commit}", commit), answer.stderr)
+            stdout = answer.stdout
+            if "{f.txt}" in stdout:
+                blob = GitClient().output(["rev-parse", "HEAD:f.txt"], directory=directory).strip()
+                stdout = stdout.replace("{f.txt}", blob)
+            return GitResult(answer.returncode, stdout, answer.stderr)
         return super().run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
 
 
@@ -145,13 +148,162 @@ def write_list(folder: Path, content: bytes) -> Path:
 def run(
     listed: Path, repository: Path, capsys: pytest.CaptureFixture[str], client: GitClient | None = None
 ) -> tuple[int, list[str]]:
-    """The scan's exit status and its lines, the first left out when it is the COMMIT line naming the commit HEAD
-    names, which `test_a_finished_scan_names_the_commit_it_read_first` holds; any other first line is kept."""
+    """The scan's exit status and its lines, the first two left out when they are the COMMIT line naming the commit
+    HEAD names and a SCANNED line, which `test_a_finished_scan_names_the_commit_and_what_it_read_first` holds; any
+    other lines are kept."""
     code = private_scan.main(["--terms", str(listed)], repository, client or GitClient())
     lines = capsys.readouterr().out.splitlines()
-    if lines[:1] == [f"COMMIT {head(repository)}"]:
-        return code, lines[1:]
+    if lines[:1] == [f"COMMIT {head(repository)}"] and lines[1].startswith("SCANNED "):
+        return code, lines[2:]
     return code, lines
+
+
+def test_a_term_a_line_break_splits_is_a_hit_at_the_line_it_starts_on(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Prose wraps, so a term of two words is found across any whitespace, and still only as those whole words.
+    (repository / "wrapped.md").write_bytes(b"one\nqzvfirst\r\n  second\nqzvfirst\tsecond\nqzvfirstsecond\n")
+    commit_all(repository)
+    found = run(write_list(tmp_path, b"qzvfirst second\n"), repository, capsys)
+    assert found == (1, ["HIT wrapped.md:2 term 1", "HIT wrapped.md:4 term 1", "MATCHED"])
+
+
+def test_each_term_a_line_holds_is_a_hit_once_and_named_by_its_line_of_the_list(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "both.txt").write_text("qzvone qzvtwo qzvone\n", encoding="utf-8")
+    commit_all(repository)
+    found = run(write_list(tmp_path, b"qzvtwo\n\nqzvone\nqzvone qzvtwo\n"), repository, capsys)
+    hits = ["HIT both.txt:1 term 1", "HIT both.txt:1 term 3", "HIT both.txt:1 term 4"]
+    assert found == (1, [*hits, "MATCHED"])
+
+
+def test_a_blob_at_two_paths_is_a_hit_at_each(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "g.txt").write_bytes((repository / "f.txt").read_bytes())
+    commit_all(repository)
+    found = run(write_list(tmp_path, b"alpha\n"), repository, capsys)
+    assert found == (1, [ALPHA, "HIT g.txt:1 term 1", "MATCHED"])
+
+
+def test_no_line_prints_a_term(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A path holding two overlapping terms, a term that is a word of the mask, and git's own words naming a term.
+    (repository / "qzvone qzvtwo qzvsix").mkdir()
+    (repository / "qzvone qzvtwo qzvsix" / "TERM.txt").write_text("QZVONE\n", encoding="utf-8")
+    commit_all(repository)
+    listed = write_list(tmp_path, b"qzvone qzvtwo\nqzvtwo qzvsix\nterm\nqzvone\n")
+    code, found = run(listed, repository, capsys)
+    assert (code, found) == (
+        1,
+        [
+            "HIT dir name/g.txt:2 term 3",
+            "HIT [term 1]/[term 3].txt:1 term 4",
+            "HIT [term 1]/[term 3].txt name term 1",
+            "HIT [term 1]/[term 3].txt name term 2",
+            "HIT [term 1]/[term 3].txt name term 3",
+            "HIT [term 1]/[term 3].txt name term 4",
+            "MATCHED",
+        ],
+    )
+    client = StageClient({"ls-tree": GitResult(128, "", "fatal: cannot read qzvone\n")})
+    refused = run(listed, repository, capsys, client)
+    assert refused == (1, ["FAILED not scanned: git ls-tree failed: fatal: cannot read [term 4]"])
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("a\x01qzvone\x01qzvtwo", "a [term 2]"),
+        ("\u202eqzvone qzvtwo", "\\u202e[term 2]"),
+        ("[term 2] qzvone\nqzvtwo", "[term 2] [term 2]"),
+        ("TERM qzvone", "TERM qzvone"),
+    ],
+    ids=["control-character", "invisible-character", "a-mask-of-its-own", "no-term"],
+)
+def test_a_text_is_shown_without_a_term_its_one_line_would_hold(tmp_path: Path, text: str, shown: str) -> None:
+    matcher = private_scan.read_matcher(write_list(tmp_path, b"\nqzvone qzvtwo\n"))
+    assert matcher.shown(text) == shown
+
+
+def scan_files(listed: Path, capsys: pytest.CaptureFixture[str], *files: Path) -> tuple[int, list[str]]:
+    """The exit status and lines of a scan of `files`, whose client fails the test if git starts."""
+    client = RecordingClient()
+    given = [argument for file in files for argument in ("--file", str(file))]
+    code = private_scan.main(["--terms", str(listed), *given], REPOSITORY_ROOT, client)
+    assert client.calls == []
+    return code, capsys.readouterr().out.splitlines()
+
+
+def test_a_file_anywhere_is_scanned_and_no_other(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    body, title = tmp_path / "body.md", tmp_path / "title.txt"
+    body.write_bytes("\ufeffQzvone here\nand a wrapped qzvtwo\nqzvsix.\n".encode())
+    title.write_text("fix: a title\n", encoding="utf-8")
+    listed = write_list(tmp_path, b"qzvone\nqzvtwo qzvsix\n")
+    hits = [f"HIT {body}:1 term 1", f"HIT {body}:2 term 2"]
+    assert scan_files(listed, capsys, title, body) == (1, ["SCANNED 2 files", *hits, "MATCHED"])
+    assert scan_files(listed, capsys, title) == (0, ["SCANNED 1 files", "CLEAN"])
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "there is no file at {file}"),
+        (b"", "{file} holds no text to scan"),
+        (b" \r\n\t\n", "{file} holds no text to scan"),
+        (MARK, "{file} holds no text to scan"),
+        (b"caf\xe9 qzvone\n", "{file} cannot be read: UnicodeDecodeError"),
+        ("qzvone\n".encode("utf-16-le"), "{file} holds a NUL, as a text saved as UTF-16 does; save it as UTF-8"),
+        ("qzvone\n".encode("utf-16"), "{file} cannot be read: UnicodeDecodeError"),
+    ],
+    ids=["missing", "empty", "blank", "mark-alone", "not-utf8", "utf-16-without-mark", "utf-16"],
+)
+def test_a_file_the_scan_would_not_read_whole_is_no_answer_for_any(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes | None, reason: str
+) -> None:
+    held, refused = tmp_path / "held.md", tmp_path / "refused.md"
+    held.write_text("qzvone\n", encoding="utf-8")
+    if content is not None:
+        refused.write_bytes(content)
+    found = scan_files(write_list(tmp_path, b"qzvone\n"), capsys, held, refused)
+    assert found == (1, [f"FAILED not scanned: {reason.format(file=refused)}"])
+
+
+def test_a_folder_in_the_files_place_is_no_answer(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    found = scan_files(write_list(tmp_path, b"qzvone\n"), capsys, tmp_path)
+    assert found == (1, [f"FAILED not scanned: {tmp_path} is not a file"])
+
+
+@pytest.mark.parametrize("content", [None, b"", MARK + b"qzvone\n", b"caf\xc3\xa9\n"])
+def test_a_file_scan_refuses_each_list_the_commit_scan_refuses(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], content: bytes | None
+) -> None:
+    body, listed = tmp_path / "body.md", tmp_path / "terms.txt"
+    body.write_text("qzvone\n", encoding="utf-8")
+    if content is not None:
+        listed.write_bytes(content)
+    found = scan_files(listed, capsys, body)
+    assert found == run(listed, repository, capsys)
+    assert found[1][0].startswith("FAILED not scanned: ")
+
+
+# Each document that asks for a text to be scanned before it is posted, with a phrase of the paragraph that asks.
+FILE_SCANS = {
+    "docs/context-probe.md": "Before the issue is filed",
+    "docs/implementing-changes.md": "never posted on the pull request by the shepherd",
+    "docs/parallel-sessions.md": "It posts nothing on the",
+    "docs/releasing.md": "Then, from a worktree on `origin/main`, run `python tools/release_notes.py",
+}
+
+
+@pytest.mark.parametrize(("document", "phrase"), FILE_SCANS.items())
+def test_each_document_that_asks_for_a_text_scan_names_its_command(document: str, phrase: str) -> None:
+    text = (REPOSITORY_ROOT / document).read_text(encoding="utf-8")
+    found = [" ".join(paragraph.split()) for paragraph in text.split("\n\n") if phrase in paragraph]
+    assert len(found) == 1
+    assert "`python -B tools/private_scan.py --terms '<list>' --file '<file>'`" in found[0]
+    arguments = private_scan.parser().parse_args(["--terms", "<list>", "--file", "<file>"])
+    assert arguments.file == [Path("<file>")]
 
 
 @pytest.mark.parametrize(
@@ -162,19 +314,20 @@ def run(
 def test_a_list_read_whole_finds_its_term(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], content: bytes
 ) -> None:
-    assert run(write_list(tmp_path, content), repository, capsys) == (1, [ALPHA, "MATCHED"])
+    number = 2 if content.startswith(b"\n") else 1
+    assert run(write_list(tmp_path, content), repository, capsys) == (1, [f"HIT f.txt:1 term {number}", "MATCHED"])
 
 
 def test_a_cr_only_list_reads_each_term(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, found = run(write_list(tmp_path, b"alpha\rgamma\r"), repository, capsys)
-    assert (code, found) == (1, [ALPHA, "HIT f.txt:2 gamma", "MATCHED"])
+    assert (code, found) == (1, [ALPHA, "HIT f.txt:2 term 2", "MATCHED"])
 
 
 def test_a_term_is_matched_as_a_whole_word_ignoring_case_in_every_tracked_file(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code, found = run(write_list(tmp_path, b"ALPH\nALPHA\n-dash\n"), repository, capsys)
-    assert (code, sorted(found)) == (1, sorted([ALPHA, "HIT dir name/g.txt:2 -dash term", "MATCHED"]))
+    assert (code, sorted(found)) == (1, sorted(["HIT f.txt:1 term 2", "HIT dir name/g.txt:2 term 3", "MATCHED"]))
 
 
 def test_a_term_in_a_tracked_binary_file_is_a_hit(
@@ -182,7 +335,10 @@ def test_a_term_in_a_tracked_binary_file_is_a_hit(
 ) -> None:
     (repository / "image.bin").write_bytes(b"\x00\x01private-word\x00")
     commit_all(repository)
-    assert run(write_list(tmp_path, b"private-word\n"), repository, capsys) == (1, ["HIT image.bin binary", "MATCHED"])
+    assert run(write_list(tmp_path, b"private-word\n"), repository, capsys) == (
+        1,
+        ["HIT image.bin binary term 1", "MATCHED"],
+    )
 
 
 def test_an_untracked_file_is_not_scanned(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -190,23 +346,20 @@ def test_an_untracked_file_is_not_scanned(tmp_path: Path, repository: Path, caps
     assert run(write_list(tmp_path, b"delta\n"), repository, capsys) == (0, ["CLEAN"])
 
 
-def test_the_terms_reach_git_on_its_stdin_and_never_its_command_line(
-    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_no_term_reaches_git(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
     track_link(repository, "link", b"elsewhere")
     client = RecordingClient()
     assert run(write_list(tmp_path, b" alpha \r\nzeta\n"), repository, capsys, client)[0] == 1
     commit = head(repository)
-    link = GitClient().output(["rev-parse", "HEAD:link"], directory=repository).strip()
-    resolve, (arguments, stdin), *rest = client.calls
-    assert resolve == (["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"], None)
-    assert arguments == [*private_scan.GREP, commit, "--", "."]
-    assert stdin == b"alpha\nzeta\n"
-    assert [each[0] for each in rest] == [
-        ["--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit],
-        ["--no-replace-objects", "cat-file", "blob", link],
+    names = GitClient().output(["ls-tree", "-r", "--object-only", "HEAD"], directory=repository).split()
+    assert client.calls == [
+        (["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"], None),
+        (["--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit], None),
+        (
+            ["--no-replace-objects", "cat-file", "--batch"],
+            "".join(f"{name}\n" for name in names).encode("ascii"),
+        ),
     ]
-    assert all(stdin is None and not {"alpha", "zeta"} & set(arguments) for arguments, stdin in rest)
 
 
 def test_a_term_in_a_tracked_folders_name_is_a_hit(
@@ -216,7 +369,7 @@ def test_a_term_in_a_tracked_folders_name_is_a_hit(
     (repository / "notes" / "qzvfixture" / "readme.txt").write_text("nothing here\n", encoding="utf-8")
     commit_all(repository)
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
-    assert found == (1, ["HIT notes/qzvfixture/readme.txt name", "MATCHED"])
+    assert found == (1, ["HIT notes/[term 1]/readme.txt name term 1", "MATCHED"])
 
 
 def test_a_term_in_a_tracked_files_name_is_a_hit_beside_its_contents(
@@ -227,7 +380,7 @@ def test_a_term_in_a_tracked_files_name_is_a_hit_beside_its_contents(
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
     assert found == (
         1,
-        ["HIT QZVFIXTURE-notes.txt:1 a qzvfixture here", "HIT QZVFIXTURE-notes.txt name", "MATCHED"],
+        ["HIT [term 1]-notes.txt:1 term 1", "HIT [term 1]-notes.txt name term 1", "MATCHED"],
     )
 
 
@@ -237,7 +390,7 @@ def test_a_term_in_a_tracked_links_target_is_a_hit(
     track_link(repository, "link", b"qzvfixture-target")
     track_link(repository, "other", b"f.txt")
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
-    assert found == (1, ["HIT link link qzvfixture-target", "MATCHED"])
+    assert found == (1, ["HIT link link term 1", "MATCHED"])
 
 
 def test_a_link_named_for_a_term_is_a_name_hit_and_its_target_one_of_its_own(
@@ -245,23 +398,19 @@ def test_a_link_named_for_a_term_is_a_name_hit_and_its_target_one_of_its_own(
 ) -> None:
     track_link(repository, "qzvfixture", b"../qzvfixture\nnext")
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
-    assert found == (1, ["HIT qzvfixture name", "HIT qzvfixture link ../qzvfixture next", "MATCHED"])
+    assert found == (1, ["HIT [term 1] name term 1", "HIT [term 1] link term 1", "MATCHED"])
 
 
 @pytest.mark.parametrize(
-    ("target", "line"),
-    [
-        (b"first line\nthen qzvfixture", "HIT link link first line then qzvfixture"),
-        (b"before\x00qzvfixture\x00after", "HIT link link before qzvfixture after"),
-        (b"\n\nqzvfixture\n", "HIT link link qzvfixture"),
-    ],
+    "target",
+    [b"first line\nthen qzvfixture", b"before\x00qzvfixture\x00after", b"\n\nqzvfixture\n"],
     ids=["later-line", "nul", "blank-lines-first"],
 )
 def test_a_link_target_is_read_whole(
-    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], target: bytes, line: str
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], target: bytes
 ) -> None:
     track_link(repository, "link", target)
-    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (1, [line, "MATCHED"])
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (1, ["HIT link link term 1", "MATCHED"])
 
 
 def test_the_scan_reads_the_commit_not_the_index_or_the_working_tree(
@@ -273,17 +422,22 @@ def test_the_scan_reads_the_commit_not_the_index_or_the_working_tree(
     GitClient().output(["update-index", "--add", "--cacheinfo", f"120000,{name.strip()},link"], directory=repository)
     (repository / "staged.txt").write_text("qzvfixture\n", encoding="utf-8")
     GitClient().output(["add", "--", "staged.txt"], directory=repository)
-    assert run(write_list(tmp_path, b"qzvfixture\nalpha\n"), repository, capsys) == (1, [ALPHA, "MATCHED"])
+    assert run(write_list(tmp_path, b"qzvfixture\nalpha\n"), repository, capsys) == (
+        1,
+        ["HIT f.txt:1 term 2", "MATCHED"],
+    )
 
 
-def test_a_finished_scan_names_the_commit_it_read_first(
+def test_a_finished_scan_names_the_commit_and_what_it_read_first(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    commit = head(repository)
+    track_link(repository, "link", b"elsewhere")
+    track(repository, "160000", "1" * 40, "vendor")
+    first = [f"COMMIT {head(repository)}", "SCANNED 2 files, 4 paths, 1 link targets"]
     assert private_scan.main(["--terms", str(write_list(tmp_path, b"zeta\n"))], repository, GitClient()) == 0
-    assert capsys.readouterr().out.splitlines() == [f"COMMIT {commit}", "CLEAN"]
+    assert capsys.readouterr().out.splitlines() == [*first, "CLEAN"]
     assert private_scan.main(["--terms", str(write_list(tmp_path, b"alpha\n"))], repository, GitClient()) == 1
-    assert capsys.readouterr().out.splitlines() == [f"COMMIT {commit}", ALPHA, "MATCHED"]
+    assert capsys.readouterr().out.splitlines() == [*first, ALPHA, "MATCHED"]
 
 
 def test_a_skip_worktree_file_is_read_as_committed(
@@ -307,7 +461,7 @@ def test_a_repository_whose_index_is_gone_is_read_as_committed(
     track_link(repository, "link", b"qzvfixture")
     (repository / ".git" / "index").unlink()
     found = run(write_list(tmp_path, b"alpha\nqzvfixture\n"), repository, capsys)
-    assert found == (1, [ALPHA, "HIT link link qzvfixture", "MATCHED"])
+    assert found == (1, [ALPHA, "HIT link link term 2", "MATCHED"])
 
 
 def test_a_sparse_checkout_with_a_sparse_index_is_read_as_committed(
@@ -330,9 +484,9 @@ def test_a_sparse_checkout_with_a_sparse_index_is_read_as_committed(
     assert found == (
         1,
         [
-            "HIT away/qzvname/a.txt:1 a qzvfixture here",
-            "HIT away/qzvname/a.txt name",
-            "HIT away/link link qzvtarget",
+            "HIT away/[term 2]/a.txt:1 term 1",
+            "HIT away/[term 2]/a.txt name term 2",
+            "HIT away/link link term 3",
             "MATCHED",
         ],
     )
@@ -343,7 +497,7 @@ def test_a_term_in_a_tracked_submodules_path_is_a_hit(
 ) -> None:
     track(repository, "160000", "1" * 40, "vendor/qzvfixture")
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
-    assert found == (1, ["HIT vendor/qzvfixture name", "MATCHED"])
+    assert found == (1, ["HIT vendor/[term 1] name term 1", "MATCHED"])
 
 
 def test_a_path_holding_a_newline_is_read_whole_and_printed_on_one_line(
@@ -351,10 +505,10 @@ def test_a_path_holding_a_newline_is_read_whole_and_printed_on_one_line(
 ) -> None:
     # git for Windows refuses to stage such a path, so its tree entry is given as git lists it elsewhere.
     answers: dict[str, GitResult | GitError] = {
-        "ls-tree": GitResult(0, f"100644 blob {EMPTY_BLOB}\tfirst\nqzvfixture\0", "")
+        "ls-tree": GitResult(0, f"160000 commit {'1' * 40}\tfirst\nqzvfixture\0", "")
     }
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys, StageClient(answers))
-    assert found == (1, ["HIT first qzvfixture name", "MATCHED"])
+    assert found == (1, ["HIT first [term 1] name term 1", "MATCHED"])
 
 
 def test_a_name_is_matched_as_a_whole_word(
@@ -372,8 +526,8 @@ def test_an_untracked_name_is_not_scanned(tmp_path: Path, repository: Path, caps
     assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (0, ["CLEAN"])
 
 
-# Each spelling of a term, with each text around it, which the name match must read exactly as git grep -i -w -F
-# reads it in a file, so a path or a link target is matched as a tracked line is.
+# Each spelling of a term, with each text around it, which the scan must read exactly as git grep -i -w -F reads it on
+# one line, the match a person checking a hit by hand runs.
 # U+017F, U+212A, U+0131, and U+0130 fold to an ASCII letter, which git reads as no word's character all the same.
 SURROUNDS = [
     "",
@@ -397,14 +551,14 @@ SPELLINGS = ["qzvterm", "QZVTERM", "QzvTerm", "-dash", "-DASH", "a.b", "A.B", "a
 MATCHED_TERMS = ["qzvterm", "-dash", "a.b", "a+b", "\u00e9t\u00e9"]
 
 
-def test_the_name_match_reads_a_word_as_git_grep_does(
+def test_the_match_reads_a_word_as_git_grep_does(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lines = [f"{before}{word}{after}" for word in SPELLINGS for before in SURROUNDS for after in SURROUNDS]
     (repository / "corpus.txt").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     commit_all(repository)
     patterns = "".join(f"{term}\n" for term in MATCHED_TERMS).encode("utf-8")
-    grep = [*private_scan.GREP, head(repository), "--", "corpus.txt"]
+    grep = ["grep", "--no-color", "--no-column", "-z", "-n", "-i", "-w", "-F", "-f", "-", "HEAD", "--", "corpus.txt"]
     output = GitClient().quiet_output(grep, directory=repository, input_bytes=patterns)
     by_git = {int(record.split("\0")[1]) for record in (output or "").split("\n") if record}
     pattern = context_probe.term_pattern(MATCHED_TERMS)
@@ -418,47 +572,72 @@ def test_the_name_match_reads_a_word_as_git_grep_does(
     [
         (
             {"ls-tree": GitResult(128, "", "fatal: not a tree object\n")},
-            "FAILED git ls-tree failed: fatal: not a tree object",
+            "FAILED not scanned: git ls-tree failed: fatal: not a tree object",
         ),
         (
             {"ls-tree": GitError("git did not finish within 30 seconds", kind="timeout")},
-            "FAILED git ls-tree failed: git did not finish within 30 seconds",
+            "FAILED not scanned: git ls-tree failed: git did not finish within 30 seconds",
         ),
         (
             {"ls-tree": GitResult(0, f"100644 {EMPTY_BLOB}\tf.txt\0", "")},
-            f"FAILED git ls-tree printed an entry this cannot read: 100644 {EMPTY_BLOB} f.txt",
+            f"FAILED not scanned: git ls-tree printed an entry this cannot read: 100644 {EMPTY_BLOB} f.txt",
         ),
         (
             {"ls-tree": GitResult(0, f"100644 blob {EMPTY_BLOB.upper()}\tf.txt\0", "")},
-            f"FAILED git ls-tree printed an entry this cannot read: 100644 blob {EMPTY_BLOB.upper()} f.txt",
+            "FAILED not scanned: git ls-tree printed an entry this cannot read: "
+            f"100644 blob {EMPTY_BLOB.upper()} f.txt",
         ),
         (
             {"ls-tree": GitResult(0, f"100644 blob {EMPTY_BLOB}\t\0", "")},
-            f"FAILED git ls-tree printed an entry this cannot read: 100644 blob {EMPTY_BLOB}",
+            f"FAILED not scanned: git ls-tree printed an entry this cannot read: 100644 blob {EMPTY_BLOB}",
         ),
         (
             {"ls-tree": GitResult(0, f"040000 tree {EMPTY_BLOB}\tdir\0", "")},
-            f"FAILED git ls-tree printed an entry this cannot read: 040000 tree {EMPTY_BLOB} dir",
+            f"FAILED not scanned: git ls-tree printed an entry this cannot read: 040000 tree {EMPTY_BLOB} dir",
         ),
         (
             {"ls-tree": GitResult(0, f"100644 tag {EMPTY_BLOB}\tf.txt\0", "")},
-            f"FAILED git ls-tree printed an entry this cannot read: 100644 tag {EMPTY_BLOB} f.txt",
+            f"FAILED not scanned: git ls-tree printed an entry this cannot read: 100644 tag {EMPTY_BLOB} f.txt",
         ),
         (
             {"ls-tree": GitResult(0, "f.txt\0", "")},
-            "FAILED git ls-tree printed an entry this cannot read: f.txt",
+            "FAILED not scanned: git ls-tree printed an entry this cannot read: f.txt",
         ),
         (
             {"ls-tree": GitResult(0, "x" * 300 + "\0", "")},
-            "FAILED git ls-tree printed an entry this cannot read: " + "x" * 200,
+            "FAILED not scanned: git ls-tree printed an entry this cannot read: " + "x" * 200,
         ),
         (
             {"cat-file": GitResult(128, "", "fatal: Not a valid object name\n")},
-            "FAILED git cat-file failed for link: fatal: Not a valid object name",
+            "FAILED not scanned: git cat-file failed: fatal: Not a valid object name",
         ),
         (
             {"cat-file": GitError("git did not finish within 30 seconds", kind="timeout")},
-            "FAILED git cat-file failed for link: git did not finish within 30 seconds",
+            "FAILED not scanned: git cat-file failed: git did not finish within 30 seconds",
+        ),
+        (
+            {"cat-file": GitResult(0, "", "")},
+            "FAILED not scanned: git cat-file printed no blob for f.txt that this can read",
+        ),
+        (
+            {"cat-file": GitResult(0, f"{'2' * 40} missing\n", "")},
+            "FAILED not scanned: git cat-file printed no blob for f.txt that this can read",
+        ),
+        (
+            {"cat-file": GitResult(0, f"{'2' * 40} blob 1\nx\n", "")},
+            "FAILED not scanned: git cat-file printed no blob for f.txt that this can read",
+        ),
+        (
+            {"cat-file": GitResult(0, "{f.txt} blob 99\nalpha\n", "")},
+            "FAILED not scanned: git cat-file printed no blob for f.txt that this can read",
+        ),
+        (
+            {"cat-file": GitResult(0, "{f.txt} blob 2\nalpha\n", "")},
+            "FAILED not scanned: git cat-file printed no blob for f.txt that this can read",
+        ),
+        (
+            {"cat-file": GitResult(0, "{f.txt} blob 5\nalpha\nmore", "")},
+            "FAILED not scanned: git cat-file printed more than it was asked for",
         ),
     ],
     ids=[
@@ -473,6 +652,12 @@ def test_the_name_match_reads_a_word_as_git_grep_does(
         "entry-long-record-cut",
         "cat-file-exit-128",
         "cat-file-timeout",
+        "blob-unanswered",
+        "blob-missing",
+        "blob-of-another-name",
+        "blob-cut-short",
+        "blob-longer-than-its-size",
+        "answers-after-the-last",
     ],
 )
 def test_an_entry_scan_that_cannot_finish_is_no_answer(
@@ -482,7 +667,9 @@ def test_an_entry_scan_that_cannot_finish_is_no_answer(
     answers: dict[str, GitResult | GitError],
     line: str,
 ) -> None:
-    track_link(repository, "link", b"elsewhere")
+    # One file, so a stubbed answer to its blob is the whole answer.
+    GitClient().output(["rm", "-q", "--", "dir name/g.txt"], directory=repository)
+    commit_index(repository)
     assert run(write_list(tmp_path, b"alpha\n"), repository, capsys, StageClient(answers)) == (1, [line])
 
 
@@ -491,10 +678,10 @@ def test_an_entry_of_a_sha256_repository_is_read(
 ) -> None:
     answers: dict[str, GitResult | GitError] = {
         "ls-tree": GitResult(0, f"120000 blob {'a' * 64}\tqzvfixture\0", ""),
-        "cat-file": GitResult(0, "qzvfixture", ""),
+        "cat-file": GitResult(0, f"{'a' * 64} blob 10\nqzvfixture\n", ""),
     }
     found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys, StageClient(answers))
-    assert found == (1, ["HIT qzvfixture name", "HIT qzvfixture link qzvfixture", "MATCHED"])
+    assert found == (1, ["HIT [term 1] name term 1", "HIT [term 1] link term 1", "MATCHED"])
 
 
 @pytest.mark.parametrize(
@@ -531,7 +718,10 @@ def test_a_list_the_scan_would_not_read_whole_is_refused_before_git_starts(
 ) -> None:
     listed = write_list(tmp_path, content)
     client = RecordingClient()
-    assert run(listed, repository, capsys, client) == (1, [f"FAILED the private-term list at {listed} {reason}"])
+    assert run(listed, repository, capsys, client) == (
+        1,
+        [f"FAILED not scanned: the private-term list at {listed} {reason}"],
+    )
     assert client.calls == []
 
 
@@ -550,7 +740,7 @@ def test_a_term_outside_ascii_is_refused_by_its_line_before_git_starts(
 ) -> None:
     listed = write_list(tmp_path, content)
     client = RecordingClient()
-    refusal = f"FAILED the private-term list at {listed} {OUTSIDE_ASCII.format(line=line)}"
+    refusal = f"FAILED not scanned: the private-term list at {listed} {OUTSIDE_ASCII.format(line=line)}"
     assert run(listed, repository, capsys, client) == (1, [refusal])
     assert client.calls == []
 
@@ -583,7 +773,10 @@ def test_a_missing_list_is_refused_before_git_starts(
 ) -> None:
     listed = tmp_path / "missing.txt"
     client = RecordingClient()
-    assert run(listed, repository, capsys, client) == (1, [f"FAILED no private-term list at {listed}; {UNSCANNED}"])
+    assert run(listed, repository, capsys, client) == (
+        1,
+        [f"FAILED not scanned: no private-term list at {listed}; {UNSCANNED}"],
+    )
     assert client.calls == []
 
 
@@ -593,7 +786,10 @@ def test_a_folder_in_the_lists_place_is_refused_before_git_starts(
     listed = tmp_path / "folder"
     listed.mkdir()
     client = RecordingClient()
-    assert run(listed, repository, capsys, client) == (1, [f"FAILED the private-term list at {listed} is not a file"])
+    assert run(listed, repository, capsys, client) == (
+        1,
+        [f"FAILED not scanned: the private-term list at {listed} is not a file"],
+    )
     assert client.calls == []
 
 
@@ -607,7 +803,10 @@ def test_a_list_that_cannot_be_read_names_its_path_and_the_class_alone(
 
     monkeypatch.setattr(Path, "read_text", failing)
     code, found = run(listed, repository, capsys)
-    assert (code, found) == (1, [f"FAILED the private-term list at {listed} cannot be read: PermissionError"])
+    assert (code, found) == (
+        1,
+        [f"FAILED not scanned: the private-term list at {listed} cannot be read: PermissionError"],
+    )
 
 
 def test_the_default_list_is_the_probes(
@@ -615,7 +814,7 @@ def test_the_default_list_is_the_probes(
 ) -> None:
     monkeypatch.setattr(context_probe, "DEFAULT_TERMS", write_list(tmp_path, b"gamma\n"))
     assert private_scan.main([], repository, GitClient()) == 1
-    assert capsys.readouterr().out.splitlines() == [f"COMMIT {head(repository)}", "HIT f.txt:2 gamma", "MATCHED"]
+    assert capsys.readouterr().out.splitlines()[2:] == ["HIT f.txt:2 term 1", "MATCHED"]
 
 
 def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscanned(tmp_path: Path) -> None:
@@ -629,76 +828,6 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
         assert refusals[0] == refusals[1]
 
 
-@pytest.mark.parametrize(
-    ("answer", "line"),
-    [
-        (GitResult(128, "", "fatal: not a git repository\n"), "FAILED git grep failed: fatal: not a git repository"),
-        (GitResult(2, "", ""), "FAILED git grep failed: git grep failed with exit code 2"),
-        (
-            GitResult(1, "", "warning: unable to read a pattern\n"),
-            "FAILED git grep failed: warning: unable to read a pattern",
-        ),
-        (
-            GitError("git did not finish within 30 seconds", kind="timeout"),
-            "FAILED git grep failed: git did not finish within 30 seconds",
-        ),
-        (
-            GitResult(0, "{commit}:a path\nwith a break\x001\x00alpha\n", ""),
-            "FAILED git grep printed a line this cannot read: {commit}:a path",
-        ),
-        (
-            GitResult(0, "{commit}:f.txt\x00one\x00alpha\n", ""),
-            "FAILED git grep printed a line this cannot read: {commit}:f.txt one alpha",
-        ),
-        (
-            GitResult(0, "f.txt\x001\x00alpha\n", ""),
-            "FAILED git grep printed a line this cannot read: f.txt 1 alpha",
-        ),
-        (
-            GitResult(0, "HEAD:f.txt\x001\x00alpha\n", ""),
-            "FAILED git grep printed a line this cannot read: HEAD:f.txt 1 alpha",
-        ),
-        (
-            GitResult(0, "a record that matches\n", ""),
-            "FAILED git grep printed a line this cannot read: a record that matches",
-        ),
-        (
-            GitResult(0, "Binary file {commit}:f.bin matched\n", ""),
-            "FAILED git grep printed a line this cannot read: Binary file {commit}:f.bin matched",
-        ),
-        (
-            GitResult(0, "Binary file f.bin matches\n", ""),
-            "FAILED git grep printed a line this cannot read: Binary file f.bin matches",
-        ),
-        (GitResult(0, "x" * 300 + "\n", ""), "FAILED git grep printed a line this cannot read: " + "x" * 200),
-    ],
-    ids=[
-        "exit-128",
-        "exit-2-silent",
-        "exit-1-with-stderr",
-        "timeout",
-        "path-with-break",
-        "unread-line-number",
-        "path-without-the-commit",
-        "path-under-another-name-for-it",
-        "matches-without-binary-file",
-        "binary-file-without-matches",
-        "binary-file-without-the-commit",
-        "long-record-cut",
-    ],
-)
-def test_a_scan_that_cannot_finish_is_no_answer(
-    tmp_path: Path,
-    repository: Path,
-    capsys: pytest.CaptureFixture[str],
-    answer: GitResult | GitError,
-    line: str,
-) -> None:
-    client = StageClient({"grep": answer})
-    found = run(write_list(tmp_path, b"alpha\n"), repository, capsys, client)
-    assert found == (1, [line.replace("{commit}", head(repository))])
-
-
 def test_a_head_that_names_no_commit_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     unborn = tmp_path / "unborn"
     unborn.mkdir()
@@ -706,7 +835,7 @@ def test_a_head_that_names_no_commit_is_refused(tmp_path: Path, capsys: pytest.C
     GitClient().output(["init", "-q", "."], directory=unborn)
     GitClient().output(["add", "--", "f.txt"], directory=unborn)
     code = private_scan.main(["--terms", str(write_list(tmp_path, b"alpha\n"))], unborn, GitClient())
-    assert (code, capsys.readouterr().out.splitlines()) == (1, ["FAILED HEAD names no commit to scan"])
+    assert (code, capsys.readouterr().out.splitlines()) == (1, ["FAILED not scanned: HEAD names no commit to scan"])
 
 
 @pytest.mark.parametrize(
@@ -714,16 +843,16 @@ def test_a_head_that_names_no_commit_is_refused(tmp_path: Path, capsys: pytest.C
     [
         (
             GitResult(128, "", "fatal: bad object HEAD\n"),
-            "FAILED git rev-parse failed: fatal: bad object HEAD",
+            "FAILED not scanned: git rev-parse failed: fatal: bad object HEAD",
         ),
         (
             GitError("git did not finish within 30 seconds", kind="timeout"),
-            "FAILED git rev-parse failed: git did not finish within 30 seconds",
+            "FAILED not scanned: git rev-parse failed: git did not finish within 30 seconds",
         ),
         (
             GitResult(0, "HEAD\n", ""),
-            "FAILED git rev-parse failed: git rev-parse --verify answered 'HEAD' for HEAD^{commit}, not one "
-            "object name",
+            "FAILED not scanned: git rev-parse failed: git rev-parse --verify answered 'HEAD' for HEAD^{commit}, not"
+            " one object name",
         ),
     ],
     ids=["exit-128", "timeout", "not-an-object-name"],
@@ -746,7 +875,7 @@ def test_a_commit_that_holds_no_file_is_refused(tmp_path: Path, capsys: pytest.C
     commit_index(empty)
     code = private_scan.main(["--terms", str(write_list(tmp_path, b"alpha\n"))], empty, GitClient())
     found = capsys.readouterr().out.splitlines()
-    assert (code, found) == (1, [f"FAILED the commit {head(empty)} holds no file to scan"])
+    assert (code, found) == (1, [f"FAILED not scanned: the commit {head(empty)} holds no file to scan"])
 
 
 def test_a_replace_ref_never_stands_in_for_an_object_the_commit_holds(
@@ -764,7 +893,7 @@ def test_a_replace_ref_never_stands_in_for_an_object_the_commit_holds(
     empty_tree = client.output(["mktree"], directory=repository, input_bytes=b"").strip()
     client.output(["replace", "-f", tree, empty_tree], directory=repository)
     found = run(write_list(tmp_path, b"alpha\n"), repository, capsys)
-    assert found == (1, [ALPHA, "HIT link link alpha-target", "MATCHED"])
+    assert found == (1, [ALPHA, "HIT link link term 1", "MATCHED"])
 
 
 def test_the_scan_reads_the_checkout_it_lies_in_unless_told_otherwise() -> None:
@@ -785,7 +914,9 @@ def test_the_entry_point_scans_its_own_checkout(tmp_path: Path) -> None:
         [sys.executable, "-B", str(REPOSITORY_ROOT / "tools" / "private_scan.py"), "--terms", str(listed)],
         timeout=120,
     )
-    assert (result.returncode, result.output.splitlines()) == (0, [f"COMMIT {head(REPOSITORY_ROOT)}", "CLEAN"])
+    commit, scanned, verdict = result.output.splitlines()
+    assert (result.returncode, commit, verdict) == (0, f"COMMIT {head(REPOSITORY_ROOT)}", "CLEAN")
+    assert re.fullmatch(r"SCANNED [1-9]\d* files, [1-9]\d* paths, \d+ link targets", scanned)
 
 
 def test_the_release_procedure_runs_the_scan_as_one_command_line() -> None:
@@ -799,7 +930,7 @@ def test_the_release_procedure_runs_the_scan_as_one_command_line() -> None:
     assert [line.strip() for line in lines[fence.opener + 1 : fence.closer]] == [
         "python -B tools/private_scan.py --terms '<list>'"
     ]
-    for word in ("`COMMIT`", "`CLEAN`", "`HIT`", "`MATCHED`", "`FAILED`", "context_probe.py"):
+    for word in ("`COMMIT`", "`SCANNED`", "`CLEAN`", "`HIT`", "`MATCHED`", "`FAILED not scanned:`", "context_probe.py"):
         assert word in step
 
 

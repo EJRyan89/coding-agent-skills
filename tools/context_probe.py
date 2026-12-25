@@ -18,8 +18,9 @@ folder name the repository chose, a path, a repository, organization, branch, or
 review's text, or a finding category the repository configured. docs/context-probe.md says what each field holds.
 
 The private-term list, `~/.coding-agent-skills/private-terms.txt` unless `--terms` names another, holds one term per
-line, kept outside every repository. Each field's key and value is matched against every term as the release
-procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word. A list that is missing,
+line, kept outside every repository. Each field's key and value is matched against every term as tools/private_scan.py
+matches a commit or a file: ignoring case, as whole words, and across any whitespace where the term holds a space. A
+list that is missing,
 cannot be read, or holds no term stops the run, since the scan never runs without a term to check, and so do one that
 holds a byte-order mark at its start or anywhere after it, which would leave the term it sits in unmatched, and
 anything but a regular file there, such as a folder or a FIFO, refused by its kind before anything opens it. A match
@@ -389,8 +390,7 @@ def numbered_terms(path: Path, unscanned: str) -> list[tuple[int, str]]:
     """The private terms, one a line at LF, CRLF, or CR, each without the whitespace around it and with its line's
     number, blank lines aside. A list that is missing or unreadable stops the run, and so do a list holding no term,
     whose scan would check nothing; one that starts with a byte-order mark, which `str.strip` keeps, so the mark
-    would be read as part of the first term, or as a term of its own, and match nothing, as `git grep -f` would read
-    it too; and anything but a regular file at `path`, such as a folder or a FIFO, whose read would block until a
+    would be read as part of the first term, or as a term of its own, and match nothing; and anything but a regular file at `path`, such as a folder or a FIFO, whose read would block until a
     writer came, refused by its kind before anything opens it. A missing list's refusal and one with no term's end
     with `unscanned`, what the caller leaves undone without the scan, such as PROFILE_UNSCANNED. A mark anywhere
     else, as one a list joined from files that each start with one holds at the start of a later line, is refused
@@ -421,17 +421,17 @@ def numbered_terms(path: Path, unscanned: str) -> list[tuple[int, str]]:
 
 
 def term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
-    """One pattern that finds any of `terms` as `git grep -i -w -F` finds it, or wider, which the probe's profile
-    scan and tools/private_scan.py's scan of tracked paths and link targets both match with: the term's own
-    characters, ignoring case as Python's Unicode matching does, which takes every case git folds and more, with no
-    ASCII letter, digit, or underscore beside it, the characters git reads as a word's. The characters beside a term
-    are read with case kept, since a class of ASCII letters ignoring case also takes the letters that fold to one, as
-    U+017F, U+212A, and U+0131 do, which git reads as no word's, so a term beside one would be missed. An empty list
-    raises ValueError: its pattern would be an empty alternative between the boundaries, which finds no term, so a
-    scan with it would pass everything it read as clean."""
+    """One pattern that finds any of `terms`, ignoring case, wherever no ASCII letter, digit, or underscore stands
+    beside it, and with any run of whitespace, a line break included, where the term holds whitespace. On one line it
+    finds all that `git grep -i -w -F` does. An empty list raises ValueError, since its pattern would find nothing and
+    pass every scan as clean."""
     if not terms:
         raise ValueError("no term to match; a pattern of none would find nothing and pass every scan as clean")
-    alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
+    alternatives = "|".join(
+        r"\s+".join(re.escape(word) for word in term.split()) for term in sorted(terms, key=len, reverse=True)
+    )
+    # The characters beside a term are read with case kept: a class of ASCII letters ignoring case also takes the
+    # letters that fold to one, as U+017F, U+212A, and U+0131 do, so a term beside one would be missed.
     return re.compile(rf"(?<!(?-i:{WORD_CHARACTER}))(?:{alternatives})(?!(?-i:{WORD_CHARACTER}))", re.IGNORECASE)
 
 

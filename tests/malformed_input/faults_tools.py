@@ -109,9 +109,11 @@ def probed_repository(fixture: Fixture) -> None:
 
 
 def private_terms(fixture: Fixture) -> None:
-    """A private-term list naming a term no tracked file of the checkout copy holds, which private_scan scans: one
-    made here, so this source names only its prefix, and the run with no fault ends CLEAN."""
+    """A private-term list naming a term no tracked file of the checkout copy holds, and a body to post, which
+    private_scan scans: the term is made here, so this source names only its prefix, and each run with no fault ends
+    CLEAN."""
     (fixture.work / "terms.txt").write_text(f"qzv{uuid.uuid4().hex}\n", encoding="utf-8")
+    (fixture.work / "body.md").write_text("A body to post.\n", encoding="utf-8")
 
 
 def hub(fixture: Fixture) -> None:
@@ -295,7 +297,7 @@ DRIVERS: list[Driver] = [
         git=True,
         from_checkout=True,
     ),
-    # The scan reads the list, then runs git grep over the commit HEAD names in the checkout copy it lies in.
+    # The scan reads the list, then the commit HEAD names in the checkout copy it lies in.
     Driver(
         "tools/private_scan.py",
         "",
@@ -304,6 +306,13 @@ DRIVERS: list[Driver] = [
         inputs=("{work}/terms.txt",),
         git=True,
         from_checkout=True,
+    ),
+    Driver(
+        "tools/private_scan.py",
+        "--file",
+        ("--terms", "{work}/terms.txt", "--file", "{work}/body.md"),
+        prepare=private_terms,
+        inputs=("{work}/terms.txt", "{work}/body.md"),
     ),
     Driver("tools/project_release_sync.py", "", ("--check",), gh=True),
     Driver(
