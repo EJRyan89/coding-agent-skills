@@ -248,14 +248,14 @@ class UnreadableReparsePointTests(TreeReaderCase):
         # execution alias or a WSL link; a real folder link whose readlink raises it stands in on every platform.
         alias = self.link(self.root / "Lib", "Alias")
         reason = f"{alias.as_posix()} is a link whose target cannot be read: not a symbolic link"
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == alias:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == alias:
                 raise ValueError("not a symbolic link")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        with mock.patch.object(Path, "readlink", readlink):
+        with mock.patch.object(os, "readlink", side_effect=readlink):
             self.assertEqual(reason, self.reader.refusal(alias / "Lib.csproj"))
             self.assertFalse(self.reader.leads_out(alias / "Lib.csproj"))
             with self.assertRaises(TreeRefused) as raised:
