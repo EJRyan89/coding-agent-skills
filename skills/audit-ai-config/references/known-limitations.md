@@ -17,7 +17,6 @@ The engine reports each limitation below that applies to the audited repository 
 - Copilot projections are only provenance-checked
 - MCP validation gaps
 - Git repository check is CLI-only
-- Read-only contract
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
 - CLAUDE.md imports outside the forms the audit reads are named as unknown
@@ -25,33 +24,20 @@ The engine reports each limitation below that applies to the audited repository 
 
 ## Scope integrity is conditional
 
-The audit now parses literal `TARGET_RUNTIMES`, `TARGET_SURFACES`, and
-`TARGET_FEATURES` assignments from a recognized repository generator using Python
-AST only; it never imports or executes the generator. A mismatch with the editable
-manifest is an error.
+Check 3 of `audit-policy.md` cannot compare a manifest's scope when there is no recognized generator, its assignments
+are dynamic, parsing fails, or its target declarations are incomplete. The report is then `manifest-declared-only`, and
+a structurally valid but narrowed manifest can still suppress checks.
 
-This hardening is unavailable when there is no recognized generator, assignments
-are dynamic, parsing fails, or target declarations are incomplete. In that case the
-report is explicitly `manifest-declared-only` and emits a warning naming the reason:
-a structurally valid but narrowed manifest can still suppress checks. When no manifest exists either,
-no editable scope exists to narrow, and the report is `file-derived`: the layering checks cover the
-runtimes and surfaces the repository's files show it serves, which an informational finding names.
-That reading is a heuristic: in a conforming repository a `.github` folder stands for Copilot's CLI,
-app, and code review, though a repository on GitHub may not use them; in any other repository Copilot's
-CLI and app are covered only when one of Copilot's own files shows them, and code review never is; and
-JetBrains and VS Code, which only settings and Copilot's own files show, are never covered without a
-manifest. When no file shows a runtime or surface, the
-report is `no-declared-scope`.
+The `file-derived` scope of that check is a heuristic: in a conforming repository a `.github` folder stands for
+Copilot's CLI, app, and code review, though a repository on GitHub may not use them.
 
 ## Malformed manifests can produce conforming classification
 
-Malformed JSON and non-object manifests produce only WARNING findings and do not count as a conforming signal. With two independent authority signals (e.g., `CLAUDE.md` + maintaining section, or `CLAUDE.md` + generator script), the repository classifies as conforming with empty manifest scope. Because the warnings are not ERRORs, the audit can report `RESULT COMPLIANT` (exit code 0), unless a recognized generator declares the scope: that scope cannot be compared with a manifest the audit cannot read, which is one `scope` ERROR.
-
-Separately, structurally valid JSON objects that fail schema validation (e.g., missing required fields, wrong types) produce ERROR findings and force `RESULT ERRORS` (exit code 1), though the conforming classification may still appear if other signals are present.
+With two independent authority signals (e.g., `CLAUDE.md` + maintaining section, or `CLAUDE.md` + generator script), a repository classifies as conforming even when its manifest fails its schema, is malformed, or is not an object. In the last two cases the manifest scope is empty and the finding is only a `WARNING` (check 2 of `audit-policy.md`), so the audit can report `RESULT COMPLIANT`, unless a recognized generator declares the scope, which check 3 then reports as not compared.
 
 ## Older manifests use default Copilot sections
 
-Current generator manifests record `copilot_sections`, which the audit uses to reconstruct Copilot instruction parity without importing or executing the repository generator. Older schema-version-1 manifests without this optional field fall back to the original four default section names (`Overview`, `Build and Test Commands`, `Formatting Rules`, `CI / Quality Gates`). A customized older generator should regenerate its manifest before relying on this parity check.
+An older schema-version-1 manifest without `copilot_sections` is compared with the four default sections `generated-layout.md` names. A customized older generator should regenerate its manifest before relying on this parity check.
 
 ## Codex TOML and workflow YAML use marker-only parity
 
@@ -66,9 +52,8 @@ Surface resolvers exist for Codex, Copilot CLI/app, JetBrains, cloud agent, code
 Codex writes its rules in Starlark, a Python dialect. The audit reads each `.codex/rules/*.rules` file
 with Python's parser, which never runs it, so a construct Starlark accepts and Python does not is
 reported as a file that does not parse, and a `prefix_rule` whose `pattern` or `decision` is computed
-rather than written as a literal is reported as lacking a literal pattern. A rule that passes a field other than its
-pattern without a keyword, and `prefix_rule` reached through another name or a list, are reported as rules the audit
-does not read, even where Codex makes the rule they name.
+rather than written as a literal is reported as lacking a literal pattern. Codex may still
+make a rule that check 13 of `audit-policy.md` reports as not read.
 
 ## A Codex policy file is read for one key
 
@@ -87,9 +72,8 @@ code-review session.
 
 Repository settings, organization and enterprise policies, authentication, model
 availability, runtime enablement, custom-instruction enablement, MCP allowlists,
-and actual skill or agent selection remain manual verification items. Copilot code
-review's documented PR-head loading is reported as a trust warning, but the audit
-cannot determine what a particular historical review actually loaded.
+and actual skill or agent selection remain manual verification items. The audit
+cannot determine what a particular historical code review actually loaded.
 
 What check 14 of `audit-policy.md`, on Copilot CLI's repository hooks, does not judge: whether a
 matcher other than `*` or `**` is a valid regular expression, since the page does not name the
@@ -120,34 +104,24 @@ reported as unreadable.
 
 ## Copilot projections are only provenance-checked
 
-For manifest-owned or marker-bearing `.github/skills` and `.github/agents`
-projections, the audit verifies ownership marker and manifest relationship. It
-does not reconstruct a generator-specific projection byte-for-byte because the
-generated layout (`generated-layout.md`) defines no Copilot skill/agent
-projection template or manifest schema for canonical-source mapping. Such projections remain derived
-artifacts rather than authority sources.
+The audit does not reconstruct a generator-specific `.github/skills` or `.github/agents` projection byte-for-byte,
+because the generated layout (`generated-layout.md`) defines no Copilot skill/agent projection template or manifest
+schema for canonical-source mapping.
 
 ## MCP validation gaps
 
-- A missing `mcpServers` wrapper in `.mcp.json` or `.github/mcp.json`, non-object server entries, and non-table
-  `.codex/config.toml` server entries produce warnings, not errors; a missing `servers` wrapper in `.vscode/mcp.json`
-  is an error.
+- A `.codex/config.toml` server entry that is not a table is a `WARNING`, not an `ERROR`.
 - VS Code and Codex server definitions receive minimal structural validation beyond container type checks.
 - Ancestor-chain `.mcp.json` discovery is not implemented; nested `.mcp.json` files are reported as a limitation but not validated.
 - Cross-runtime parity does not cover `env_vars`, HTTP headers, or authentication fields.
-- `check_mcp` does not re-guard MCP server fields after schema validation (relies on schema having caught type issues).
 
 ## Git repository check is CLI-only
 
 The CLI checks that something is at `.git` in the root, `--root` or each folder its search reaches, through that folder's tree reader (not equivalent to `git rev-parse --show-toplevel`). Only a folder with no `.git` passes the search to the folder above, and none up to the file system's root ends the run with `FAILED <folder> is in no Git repository (no .git in it or a folder above it)`, naming the folder it started in. Each `.git` is judged the same way: a `.git` that is a link to nothing is refused as no Git repository, since nothing can be read through it, while a `.git` that is a link leading out of the repository is refused as one the audit does not follow, naming it, and a root whose `.git` cannot be examined is refused naming the reason; either refusal stops the search where it is, never passing to a repository above. The `audit()` library function does not enforce repository identity.
 
-## Read-only contract
-
-Beyond the safety model in `audit-policy.md`, the engine starts no subprocess and makes no temporary file. It reads, stats, lists, and walks every path below the repository through ejryan89-skill-core's `tree_reader`, bound to the repository, which reads a regular file only, within its bound, and judges each path by its text and its links before it touches it, never following a link out of the repository; its walk is `folder_walk`'s, which lists folders with `os.scandir()`, given the repository as its tree. It resolves the root it is given with `resolve()` before the reader is bound, reads its own `references/provenance.json`, and asks a folder how its file system compares names through `path_keys`, as `path_containment.within` and a runtime opening `SKILL.md` do. It parses what it reads with `tomllib.loads()` and ejryan89-skill-core's `json_reader.loads()`, `python_reader`, `frontmatter`, and `check_provenance`.
-
 ## Behavioral checks are heuristics
 
-The engine checks suppression language, workaround rules, and quality-gate statements (a coverage threshold, a lint severity level, or a rule that every check must pass). Quality-gate detection is a text heuristic and can miss gates phrased in other ways.
+Check 9 of `audit-policy.md` can miss a quality gate phrased in other ways than those it looks for.
 
 ## The MCP handshake covers stdio servers only
 

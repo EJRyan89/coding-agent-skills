@@ -15,20 +15,15 @@ Finding format, severities, and output modes for the audit engine.
 ## Report Envelope
 
 The Markdown, relay, and JSON reports include repository `authority` plus `scopeStatus`. The JSON report also names the repository's folder, `repository`, and its absolute path as the engine resolved it, `root`.
-`scopeStatus` is one of these values:
+`scopeStatus` is one of these values, which check 3 and "Order of Checks" of `audit-policy.md` explain:
 
-- `independently-derived` when literal generator target declarations were read and statically compared to the
-  manifest, one `scope` `ERROR` per field that differs; when the manifest is missing, or is not a valid `ai_config.py`
-  manifest, nothing is compared and one `scope` `ERROR` says so instead;
-- `manifest-declared-only` when a manifest exists but that safe derivation was unavailable, with a `scope` `WARNING`
-  whose message ends with the reason in parentheses: `manifest-declared-only` (no recognized generator),
-  `generator-scope-unreadable`, `generator-scope-not-literal`, `generator-scope-invalid`, or
-  `generator-scope-incomplete`;
-- `file-derived` when there is neither a manifest nor a recognized generator, and the repository's files show the
-  runtimes and surfaces the layering checks cover, which a `scope` `INFO` names (check 3 of `audit-policy.md`);
-- `no-declared-scope` when there is neither a manifest nor a recognized generator, and no file shows a runtime or
-  surface;
-- `not-applicable` when the inventory found nothing to check, so no check after authority classification ran.
+- `independently-derived`
+- `manifest-declared-only`, with a `scope` `WARNING` whose message ends with the reason in parentheses:
+  `manifest-declared-only` (no recognized generator), `generator-scope-unreadable`, `generator-scope-not-literal`,
+  `generator-scope-invalid`, or `generator-scope-incomplete`
+- `file-derived`
+- `no-declared-scope`
+- `not-applicable`
 
 ## Finding Structure
 
@@ -52,19 +47,13 @@ Each finding contains:
 
 ## Exit Codes
 
-The Markdown and relay reports name the result on one `RESULT` line, before the `SUMMARY` lines. Key on that line, not on
-the exit code, which `ERRORS` and `INCONCLUSIVE` share:
-
-| Result line | Code | Meaning |
-|---|---|---|
-| `RESULT COMPLIANT` | `0` | Compliant within statically verifiable scope |
-| `RESULT ERRORS` | `1` | One or more `ERROR`-level findings |
-| `RESULT INCONCLUSIVE` | `1` | No `ERROR` finding, but nothing to audit (`not-applicable`), no runtime or surface the files show outside the generator scheme (`no-declared-scope`), or an alternative canonical source whose generated files the audit cannot check; cannot confirm compliance or non-compliance |
-| `FAILED <reason>` | `1` | No report; the line names why |
-| (usage text on stderr) | `2` | A usage error: arguments the engine rejects |
-
-A run that leaves something unjudged must not return `0`. `ERROR` findings take precedence over `INCONCLUSIVE`, since
-the checks that found them ran.
+| Last line or result | Code |
+|---|---|
+| `RESULT COMPLIANT` | `0` |
+| `RESULT ERRORS` | `1` |
+| `RESULT INCONCLUSIVE` | `1` |
+| `FAILED <reason>` | `1` |
+| (usage text on stderr: arguments the engine rejects) | `2` |
 
 ## Ordering
 
@@ -113,12 +102,12 @@ tab characters where the table says so, in this order.
 
 | Key | Fields |
 |---|---|
-| `REPOSITORY` | The repository's folder name, tab-separated |
-| `AUTHORITY` | The authority, as the JSON `authority`, tab-separated |
-| `SCOPE` | The scope status, as the JSON `scopeStatus`, tab-separated |
+| `REPOSITORY` | Tab-separated |
+| `AUTHORITY` | Tab-separated, as the JSON `authority` |
+| `SCOPE` | Tab-separated, as the JSON `scopeStatus` |
 | `RESULT` | The result, space-separated, as the Markdown report's |
 | `SUMMARY` | The counts, space-separated, as the Markdown report's, every one printed |
-| `FINDING` | Severity, check, path, line, and message, tab-separated, for every `ERROR` and `WARNING` finding and every `limitation` and `layering` finding, the `layering` ones naming each surface's effective sources, in the report's order; the other `INFO` findings are counted by the `SUMMARY` lines alone |
+| `FINDING` | The findings step 1 of `SKILL.md` names, in the report's order; the other `INFO` findings are counted by the `SUMMARY` lines alone |
 | `REVIEW` | The path of a file the skill's step 2 reads, tab-separated, as check 7 of `audit-policy.md` lists them, sorted by path |
 | `UNREVIEWED` | The path and the reason, tab-separated, for each such source that step 2 must not open: one behind a link that leads out of the repository, which the runtime loads but the audit does not follow, one with a step on its path that cannot be examined, one the engine's own read refuses, as one that is not a regular file or is past the reader's bound, or one whose path would not print as it is, in the same order as the `REVIEW` lines |
 | `SOURCE` | With `--provenance`, the check, its page or `decision`, and the passage, tab-separated, a line per source of each check the findings name |
@@ -187,14 +176,10 @@ every check; when that file cannot be read, or leaves a check out, the run print
 
 ## Manual-Verification Warnings
 
-These are emitted per surface when static validation is insufficient:
+Beside those `audit-policy.md` gives, these are emitted when static validation is insufficient:
 
 | Surface condition | Warning |
 |---|---|
-| `copilot_repository` targeted | Repository MCP settings cannot be validated statically |
 | Code review targeted | Custom-instructions enablement is unverifiable |
 | VS Code targeted | `chat.useClaudeMdFile`, `chat.useAgentsMdFile`, `useInstructionFiles`, `includeApplyingInstructions` settings are unverifiable |
 | Copilot CLI or app targeted | Folder trust status cannot be determined statically |
-| Copilot CLI/app, cloud agent, or code review targeted | Repository settings, organization policy, authentication, model availability, runtime enablement, and actual use cannot be verified statically |
-| Code review targeted | Instructions, agents, and skills come from the PR head; this is not a trusted-base or trusted-ref review contract |
-| Generator scope is not safely derivable | Editable manifest scope can suppress checks; report is `manifest-declared-only` |
