@@ -172,6 +172,7 @@ def _prompt(paths: dict[str, Path]) -> str:
         reviewer_root=paths["trusted"],
         entrypoint="SKILL.md",
         result_file=paths["staging"],
+        analyzers=paths["run"] / "work" / "analyzers.json",
         self_check="",
         links={},
     ) + (

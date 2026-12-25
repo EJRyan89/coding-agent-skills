@@ -547,7 +547,7 @@ class RepeatTests(unittest.TestCase):
         target = "v1" + "0" * 5000 + ":F001"
         with self.assertRaises(RecordError) as raised:
             build_record(record_request(), adapter_result([finding("a", repeats=target)]), version=2, policy=POLICY)
-        self.assertEqual(f"Finding a repeats an unknown finding: {target}", str(raised.exception))
+        self.assertEqual("Finding F001 repeats an unknown finding", str(raised.exception))
 
     def test_the_verdict_counts_open_ledger_entries(self) -> None:
         should = [entry(1, f"F00{n}", "SHOULD_FIX", "open", 1) for n in (1, 2)]

@@ -4015,8 +4015,7 @@ class RepositoryReviewerTests(PipelineFixture):
         claim(ready["roles"][0])
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
         reason = (
-            "Finding outside at never/changed.py:999999 is not on a file the pull request changes; "
-            "take the path from a `diff --git` header in DIFF_FILE"
+            "Finding 0 is not on a file the pull request changes; take its path from a `diff --git` header in DIFF_FILE"
         )
         self.assertEqual(reason, review_dispatch.validate_result(Path(ready["run"]), "fixture-review"))
         code, out, err = self.run_main("check", "--run", str(ready["run"]))
@@ -5407,6 +5406,95 @@ class CitedPipelineTests(PipelineFixture):
         self.assertTrue(out.rstrip("\n").endswith(f" finalize{self.UNREADABLE}"), out)
         self.assertFalse(self.archive.exists(), "nothing is recorded")
 
+    def analyzed_entrypoint_result(self, ready: dict[str, Any], analyzer: dict[str, str]) -> None:
+        """A complete entrypoint result whose one finding, on a changed line, gives `analyzer`."""
+        self.entrypoint_result(ready, self.head)
+        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
+        result["findings"] = [
+            {
+                "candidate_key": "wide",
+                "severity": "SUGGESTION",
+                "category": "Style",
+                "path": "app/service.py",
+                "line": 2,
+                "body": "The line is longer than the repository's limit.",
+                "evidence": "app/service.py:2 adds: if not items:",
+                "source": "fixture-review",
+                "analyzer": analyzer,
+            }
+        ]
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+
+    def test_an_entrypoint_reviewer_is_given_the_repository_s_analyzers(self) -> None:
+        self.push({"pyproject.toml": "[tool.ruff]\nline-length = 100\n"})
+        self.head = self.github.pulls[12]["head"]["sha"]
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        analyzers = Path(ready["run"]) / "work" / "analyzers.json"
+        prompt = Path(ready["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
+        self.assertIn(f"\nANALYZERS_FILE={analyzers}\n", prompt)
+        self.assertEqual(["ruff"], [entry["tool"] for entry in json.loads(analyzers.read_text("utf-8"))["tools"]])
+
+    def test_an_entrypoint_finding_s_analyzer_coverage_is_held_to_the_repository_s_analyzers(self) -> None:
+        self.push({"pyproject.toml": "[tool.ruff]\nline-length = 100\n"})
+        self.head = self.github.pulls[12]["head"]["sha"]
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        refused = {
+            "known": (
+                {"coverage": "known", "tool": "ruff", "rule": "E501"},
+                "Finding 0 analyzer names a tool ANALYZERS_FILE lists; use available",
+            ),
+            "unlisted": (
+                {"coverage": "available", "tool": "pylint", "rule": "C0301"},
+                "Finding 0 analyzer names a tool ANALYZERS_FILE does not list; an available tool is named as it "
+                "lists one, otherwise use known",
+            ),
+        }
+        for name, (analyzer, reason) in refused.items():
+            with self.subTest(name):
+                self.analyzed_entrypoint_result(ready, analyzer)
+                self.assertEqual(reason, review_dispatch.validate_result(run, "fixture-review"))
+        self.analyzed_entrypoint_result(ready, {"coverage": "available", "tool": "ruff", "rule": "E501"})
+        self.assertIsNone(review_dispatch.validate_result(run, "fixture-review"))
+
+    def test_an_entrypoint_finding_on_a_dotnet_file_is_held_to_the_rules_the_settings_configure(self) -> None:
+        self.push(
+            {
+                ".editorconfig": "[*.cs]\ndotnet_diagnostic.SA1600.severity = warning\n",
+                "src/A.cs": "class A {}\n",
+            }
+        )
+        self.head = self.github.pulls[12]["head"]["sha"]
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        listing = json.loads((Path(ready["run"]) / "work" / "analyzer-listing.json").read_text("utf-8"))
+        self.assertEqual({"analyzer_tools": [], "analyzer_rules": ["SA1600"]}, listing)
+        self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "SA1600"})
+        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
+        result["findings"][0].update(path="src/A.cs", line=1, evidence="src/A.cs:1 adds: class A {}")
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        self.assertEqual(
+            "Finding 0 analyzer names a rule the repository's .editorconfig or .globalconfig configures, so the "
+            "repository has its analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or "
+            "leave analyzer out if none does",
+            review_dispatch.validate_result(Path(ready["run"]), "fixture-review"),
+        )
+
+    def test_an_entrypoint_run_whose_analyzer_listing_is_gone_fails_the_step_rather_than_skip_the_check(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        (run / "work" / "analyzer-listing.json").unlink()
+        self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "ruff", "rule": "E501"})
+        with self.assertRaisesRegex(
+            review_run.PipelineError,
+            r"\Avalidate-result could not read the run's analyzer listing: .*analyzer-listing.*"
+            r"; prepare the review again\Z",
+        ):
+            review_dispatch.validate_result(run, "fixture-review")
+
     def test_an_entrypoint_result_giving_cited_is_refused(self) -> None:
         self.configure(self.repository_reviewer("review/entrypoint.json"))
         ready = self.prepare()
@@ -5429,7 +5517,7 @@ class CitedPipelineTests(PipelineFixture):
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code, out)
         self.assertIn(
-            "Finding cited gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
+            "Finding 0 gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
             "in the finding's body",
             out,
         )
