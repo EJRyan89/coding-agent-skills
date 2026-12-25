@@ -2664,9 +2664,6 @@ def build_plan(
 
 SAME_ISSUE_JACCARD = 0.5
 SAME_ISSUE_MIN_SHARED = 3
-# Two titles name one issue when they share at least this many content words and this share of the content words
-# either holds: two reviewers' titles for one defect state that defect, while titles for two defects at one line state
-# two, however much code their bodies both name.
 SAME_ISSUE_TITLE_JACCARD = 0.4
 SAME_ISSUE_TITLE_MIN_SHARED = 3
 
@@ -2695,14 +2692,9 @@ def finding_site(finding: Mapping[str, Any]) -> tuple[str, int]:
 
 
 def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    """Two findings at one site (`finding_site`) describe the same issue, wherever each is anchored.
+    """Whether two findings are one issue, by the merge rule the record contract's `source` field states.
 
-    Either description contains the other, or findings from different specialists name mostly the same code
-    (identifier Jaccard >= SAME_ISSUE_JACCARD with at least SAME_ISSUE_MIN_SHARED in common), or their titles state
-    the same defect (`content_words` Jaccard >= SAME_ISSUE_TITLE_JACCARD with at least SAME_ISSUE_TITLE_MIN_SHARED in
-    common). Findings from one specialist are only merged by containment: it listed them separately on purpose. Two
-    findings of different specialists that describe one defect in different words stay two: keeping two defects apart
-    matters more than counting one once.
+    Findings from one specialist are only merged by containment: it listed them separately on purpose.
     """
     if finding_site(first) != finding_site(second):
         return False
