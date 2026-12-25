@@ -465,9 +465,10 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
     opened; its name is judged before anything looks for it, so a deleted file so named is refused too, and a STOP ends
     the run when every changed file is so named or deleted. Raises Failed for one it cannot examine, a link leading
     outside the repository included, or that is something other than a file, which it cannot tell from a deleted one."""
-    names = set(
-        git_paths(services, root, "diff", "-z", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.cs")
-    )
+    # Every status but a deletion counts: a type change, a copy, and a letter git adds later included. A renamed or
+    # copied file is named by its new path.
+    committed = ("diff", "-z", "--name-only", "--diff-filter=d", f"{base}...HEAD", "--", "*.cs")
+    names = set(git_paths(services, root, *committed))
     names |= set(git_paths(services, root, "diff", "-z", "--name-only", "HEAD", "--", "*.cs"))
     untracked = git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs")
     # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume is no changed file.

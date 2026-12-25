@@ -182,7 +182,7 @@ class Repository:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def git(self, *arguments: str) -> str:
+    def git(self, *arguments: str, input_text: str | None = None) -> str:
         result = subprocess.run(
             [
                 "git",
@@ -197,6 +197,7 @@ class Repository:
                 *arguments,
             ],
             cwd=self.root,
+            input=input_text,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -397,6 +398,43 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["Pages/Index.cs", "Root.csproj"]], self.values(lines, "SKIPPED_ASPNET"))
         self.assertEqual([["Pages/Index.cs"]], self.values(lines, "FILE"))
         self.assertEqual([["Root.sln", "1"]], self.values(lines, "SOLUTION"))
+
+    def base_holding(self, *names: str) -> None:
+        """Commit an SDK project and its solution with `names` beside them, and make that commit origin/main."""
+        repo = self.repository
+        repo.write("App/App.csproj", SDK_PROJECT)
+        repo.write("App.sln", solution("App\\App.csproj"))
+        for name in names:
+            repo.write(name, "".join(f"// line {number}\n" for number in range(40)) + "class C { }\n")
+        repo.commit("app")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_a_file_the_branch_turned_from_a_link_into_a_file_is_changed(self) -> None:
+        repo = self.repository
+        self.base_holding()
+        # The base commits App/Linked.cs as a link, written into the index alone, so no platform need make one.
+        target = repo.git("hash-object", "-w", "--stdin", input_text="Program.cs").strip()
+        repo.git("update-index", "--add", "--cacheinfo", f"120000,{target},App/Linked.cs")
+        repo.git("commit", "--quiet", "--no-verify", "-m", "link")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        repo.git("rm", "--cached", "--quiet", "App/Linked.cs")
+        repo.write("App/Linked.cs")
+        repo.commit("a file now")
+        self.assertEqual("T\tApp/Linked.cs\n", repo.git("diff", "--name-status", "origin/main...HEAD"))
+        self.assertEqual([["App/Linked.cs"]], self.values(self.resolve(), "FILE"))
+
+    def test_a_file_the_branch_copied_is_changed_when_git_is_set_to_find_copies(self) -> None:
+        repo = self.repository
+        self.base_holding("App/Original.cs")
+        original = (repo.root / "App/Original.cs").read_text(encoding="utf-8")
+        repo.write("App/Original.cs", original + "// changed\n")
+        repo.write("App/Copy.cs", original.replace("class C", "class D"))
+        repo.commit("copy")
+        repo.git("config", "diff.renames", "copies")
+        self.assertRegex(
+            repo.git("diff", "--name-status", "origin/main...HEAD"), r"(?m)^C\d+\tApp/Original\.cs\tApp/Copy\.cs$"
+        )
+        self.assertEqual([["App/Copy.cs"], ["App/Original.cs"]], self.values(self.resolve(), "FILE"))
 
     def test_a_changed_file_project_or_solution_it_cannot_examine_or_list_fails_never_reads_as_none(self) -> None:
         # A changed file it cannot stat would read as deleted, and the run as one with no C# change; a project or
@@ -1295,6 +1333,20 @@ class ResolveTests(unittest.TestCase):
             [["no C# file changed vs origin/main is left to format: each is REFUSED by its name or deleted"]],
             self.values(lines, "STOP"),
         )
+
+    @unittest.skipIf(sys.platform == "win32", "Windows creates no file or folder under a name it reserves as a device")
+    def test_a_file_a_commit_on_the_branch_deleted_is_not_listed_so_its_name_is_never_judged(self) -> None:
+        # Holds on Linux and macOS, where Con.cs can be committed. The base holds it and a commit on the branch
+        # deletes it, so the committed listing leaves it out, and nothing is REFUSED: no C# file changed.
+        repo = self.repository
+        repo.write("App/Con.cs")
+        repo.commit("device")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        repo.git("rm", "--quiet", "App/Con.cs")
+        repo.commit("deleted")
+        lines = self.resolve()
+        self.assertEqual([], self.values(lines, "REFUSED"))
+        self.assertEqual([["no C# files changed vs origin/main"]], self.values(lines, "STOP"))
 
     @unittest.skipIf(sys.platform == "win32", "Windows creates no file or folder under a name it reserves as a device")
     def test_stops_when_every_solution_found_is_refused(self) -> None:
