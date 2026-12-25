@@ -1277,6 +1277,28 @@ class StreamTests(unittest.TestCase):
                 pass
         self.assertEqual([20, 5], bounds)
 
+    def test_a_stream_that_matches_bytes_starts_git_in_the_c_locale_and_changes_nothing_else(self) -> None:
+        environments: list[object] = []
+
+        @contextlib.contextmanager
+        def recording(
+            command: Sequence[str], *, idle_timeout: float, env: object, tree: object
+        ) -> Iterator[bounded_process.Streaming]:
+            environments.append(env)
+            with bounded_process.streaming([sys.executable, "-c", "pass"], idle_timeout=idle_timeout) as running:
+                running.stdin.close()
+                yield running
+
+        with (
+            mock.patch.dict(os.environ, {"LC_ALL": "en_US.UTF-8", "LC_CTYPE": "en_US.UTF-8"}),
+            mock.patch.object(git_client, "streaming", recording),
+        ):
+            for isolated in (False, True):
+                with GitClient(isolated=isolated).stream(["grep"], pattern="x", match_bytes=True):
+                    pass
+            plain, alone = bounded_process.non_interactive_environment(), bounded_process.isolated_git_environment()
+        self.assertEqual([{**plain, "LC_ALL": "C"}, {**alone, "LC_ALL": "C"}], environments)
+
     def test_a_program_git_left_running_is_ended_once_the_stream_closes(self) -> None:
         program = (
             "import os, subprocess, sys\n"

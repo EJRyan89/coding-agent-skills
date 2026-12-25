@@ -466,6 +466,16 @@ def test_a_term_list_holding_a_byte_order_mark_after_its_start_stops_the_run(
     assert (code, stdout, stderr) == (1, expected, "")
 
 
+def test_a_term_outside_ascii_is_read_since_the_probe_matches_its_other_case_itself(tmp_path: Path) -> None:
+    listed = tmp_path / "terms.txt"
+    listed.write_bytes(b"\ncaf\xc3\xa9\n")
+
+    terms = context_probe.read_terms(listed, context_probe.PROFILE_UNSCANNED)
+
+    assert terms == ["caf\u00e9"]
+    assert context_probe.term_pattern(terms).search("CAF\u00c9")
+
+
 # A list holding no term is a scan that checks nothing, so it stops the run as a missing list does, and the profile is
 # never shown as though it had passed.
 @pytest.mark.parametrize("text", ["", "\n  \n\t\n"], ids=["empty", "blank lines"])

@@ -2207,11 +2207,11 @@ class BashTests(GuardFixture):
         # character, and the way to reach the file or the text without it.
         self.claim()
         fetch, search = source_commands(self.run_directory, "csharp-review")
-        remedies = {
-            "path": "read it from the snapshot, which holds from the start every file whose path holds one",
-            "pattern": "write . in place of each, or of the whole bracket expression or escape that holds it, since "
-            "source-search reads an extended regular expression, one line at a time",
-        }
+        snapshot = "read it from the snapshot, which holds from the start every file whose path holds one"
+        advised = (
+            "in place of each, or of the whole bracket expression or escape that holds it, since source-search matches "
+            "the bytes of one line at a time to an extended regular expression"
+        )
         names = {
             "\r": "a line break",
             "\n": "a line break",
@@ -2225,10 +2225,13 @@ class BashTests(GuardFixture):
         cases.append(("one\ntwo\u2019s\0", "a NUL and a line break and a typographic single quote"))
         for command, option in ((fetch, "path"), (search, "pattern")):
             for value, named in cases:
+                # A . matches one byte, and a typographic quote is three.
+                form = "(.{1,4})" if "typographic" in named else "."
+                remedy = snapshot if option == "path" else f"write {form} {advised}"
                 with self.subTest(option=option, value=value):
                     self.assertEqual(
                         f"Code-review reviewer boundary: the {option} holds {named}, which no source command can "
-                        f"carry; {remedies[option]}.",
+                        f"carry; {remedy}.",
                         self.decide("Bash", command=filled(command, value)),
                     )
         self.assertEqual(
