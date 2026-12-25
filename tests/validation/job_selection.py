@@ -416,16 +416,22 @@ def pre_push_wide_reason(
 
 
 def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], files: list[str]) -> list[Path]:
-    """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one that
-    names a changed file, by path or by an end of its path no other path in `files` ends with, and each suite
-    CHANGE_REACHES adds
-    for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A suite that reaches a change only through another
-    module, through the skill it shares, or through a PRE_PUSH_LEFT_OUT pattern is left out."""
+    """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one in a
+    changed module's skill `scripts/` that imports it through other modules of that folder, as `importers` follows them
+    over that folder's files alone, one that names a changed file, by path or by an end of its path no other path in
+    `files` ends with, and each suite CHANGE_REACHES adds for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A
+    suite that reaches a change only through another skill's modules, a module outside a skill, the skill it shares, or
+    a PRE_PUSH_LEFT_OUT pattern is left out, and so, a stated limit, is one that runs an importer of a changed module by
+    its path without importing it."""
     changed = {module_name(path) for path in paths if path.endswith(".py")}
     labels = {suite: suite.relative_to(root).as_posix() for suite in suites}
     imports = python_imports(root, labels.values())
     named = suites_naming(paths, suites, shared_suffixes(files))
     kept = reached_suite_patterns(paths) - set(PRE_PUSH_LEFT_OUT)
+    within_skill: set[str] = set()
+    for folder in {folder for path in paths if path.endswith(".py") and (folder := skill_scripts_folder(path))}:
+        inside = python_imports(root, [name for name in files if posix_within(name, folder, strict=True)])
+        within_skill |= importers([path for path in paths if posix_within(path, folder, strict=True)], inside)
     return [
         suite
         for suite in suites
@@ -433,6 +439,7 @@ def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], fil
         or any(fnmatch.fnmatchcase(labels[suite], pattern) for pattern in kept)
         or suite in named
         or imports.get(labels[suite], set()) & changed
+        or labels[suite] in within_skill
     ]
 
 
