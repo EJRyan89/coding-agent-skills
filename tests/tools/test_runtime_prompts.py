@@ -206,6 +206,44 @@ class RuntimePromptsTestCase(unittest.TestCase):
                     self.assertFalse(folders[-1].exists(), "the throwaway folder goes even when rendering fails")
         self.assertFalse((self.root / "docs").exists())
 
+    def test_an_audit_repository_script_no_import_spec_loads_fails_naming_the_script_and_the_skill(self) -> None:
+        # importlib gives no spec, or one with no loader, for a file it cannot load as a module, such as one moved.
+        for spec in (None, mock.Mock(loader=None)):
+            with self.subTest(spec=spec), mock.patch("importlib.util.spec_from_file_location", return_value=spec):
+                with self.assertRaises(runtime_prompts.RenderError) as raised:
+                    runtime_prompts.audit_repository(self.root)
+                self.assertEqual(
+                    f"cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}", str(raised.exception)
+                )
+                code, stdout, stderr = self.run_main({"audit-repository": runtime_prompts.audit_repository})
+                self.assertEqual(
+                    (2, "", f"FAILED cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}\n"),
+                    (code, stdout, stderr),
+                )
+
+    def test_the_audit_repository_script_is_registered_under_its_own_name_while_it_runs(self) -> None:
+        # Python 3.12's dataclass looks a class's module up in sys.modules when an annotation is a string, so a script
+        # run before it is registered fails at its first such dataclass there; later Pythons do not look. What the
+        # script sees in sys.modules while it runs shows the order on every Python.
+        script = self.root / "audit_repository.py"
+        script.write_text(
+            "from __future__ import annotations\n"
+            "import sys\n"
+            "from dataclasses import dataclass\n"
+            "REGISTERED = sys.modules.get(__name__)\n"
+            "@dataclass(frozen=True)\n"
+            "class Change:\n"
+            "    status: str\n",
+            encoding="utf-8",
+        )
+        name = "_runtime_prompts_audit_repository"
+        self.addCleanup(sys.modules.pop, name, None)
+        with mock.patch.object(runtime_prompts, "AUDIT_REPOSITORY_SCRIPT", script):
+            module = runtime_prompts._audit_repository_module()
+        self.assertEqual(name, module.__name__)
+        self.assertIs(module, module.REGISTERED)
+        self.assertEqual("M", module.Change("M").status)
+
     def test_each_missing_stale_or_extra_sample_prints_a_stale_line_and_exits_1(self) -> None:
         # The bare problem printed alone, where its sibling tools print STALE lines change-skill reads.
         renderers = {"alpha": renderer({"reviewer": "Review it.", "synthesis": "Sum it up."})}
@@ -420,6 +458,10 @@ class RuntimePromptsTestCase(unittest.TestCase):
         )
         self.assertEqual(
             [
+                "audit-repository/guidance.txt",
+                "audit-repository/release.txt",
+                "audit-repository/rotation.txt",
+                "audit-repository/twins.txt",
                 "review-document/design-review.txt",
                 "review-insights/synthesis.txt",
                 "review-prs/copilot-entrypoint.txt",
@@ -434,7 +476,13 @@ class RuntimePromptsTestCase(unittest.TestCase):
         )
         for sample in samples:
             text = (self.root / "docs" / "runtime-prompts" / sample).read_text(encoding="utf-8")
-            self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
+            if sample.startswith("audit-repository/"):
+                # An audit's reader reports its findings to the agent, which files them, so the brief bounds what it
+                # does and the sections it reports rather than a line it replies with.
+                self.assertRegex(text, r"read-only[^:\n]*: do not edit, commit, deploy, or open issues", sample)
+                self.assertIn("\n## Report\n", text, sample)
+            else:
+                self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
             self.assertNotIn(str(runtime_prompts.REPOSITORY_ROOT), text, sample)
         # The role held to reading each file it reviews is told which, at the path the snapshot holds it.
         reader = (self.root / "docs" / "runtime-prompts" / "review-repository" / "reader-change.txt").read_text(

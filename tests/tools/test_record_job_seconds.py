@@ -663,6 +663,15 @@ class MainTests(unittest.TestCase):
         self.assertEqual((2, False), (code, table.exists()))
         self.assertIn("run 7's log names no one set of Linux legs", errors)
 
+    def test_a_pull_requests_own_run_whose_macos_legs_skipped_is_refused(self) -> None:
+        # A pull request's own run skips the macOS legs, so its log has none of them, only the scope job that said so,
+        # which is no leg; the record is taken from main's push runs, where they run.
+        log = log_of({"tests/a.py": 1.0}, macos_legs=())
+        stub = runs_stub({7: f"Legs to run\tSay whether the macOS legs run\tmacos=false\n{log}"})
+        code, _, errors, table = self.run_main(["7"], stub)
+        self.assertEqual((2, False), (code, table.exists()))
+        self.assertIn("run 7's log names no one set of macOS legs", errors)
+
     def test_a_run_whose_log_gh_no_longer_holds_refuses_the_record_and_names_the_run(self) -> None:
         stub = runs_stub({1: LOG})
         stub.answers["gh run view 2 --json"] = SUCCESS

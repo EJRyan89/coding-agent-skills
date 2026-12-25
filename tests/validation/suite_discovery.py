@@ -61,7 +61,7 @@ from python_command_line import (
     INTERPRETER_SHORT_FLAGS,
     INTERPRETER_VALUE_OPTIONS,
     interpreter_flag,
-    started_packages,
+    started_operands,
 )
 from shell_targets import run_bash_suite
 from skill_scripts import INTERPRETER, PATH_METHODS, STANDARD_STREAMS
@@ -1665,21 +1665,6 @@ def script_parser(tree: ast.Module) -> tuple[frozenset[str], bool]:
     return frozenset(options), positional
 
 
-def _pytest_operands(words: list[str | None]) -> int | None:
-    """Where a command list that starts pytest through Python's -m gives pytest its first operand: after the word -m
-    is joined to pytest in, as `-mpytest`, or after the pytest that follows -m's word, as `-m pytest` or `-Bm pytest`,
-    as started_packages reads -m, by the module's top package, as `-m pytest.__main__`; None when no word starts
-    pytest."""
-    for index in range(len(words)):
-        alone = started_packages(words[index : index + 1])
-        if PYTEST_MODULE in alone:
-            return index + 1
-        # The module a word's -m takes from the next word, leaving out one the next word starts by itself.
-        if PYTEST_MODULE in started_packages(words[index : index + 2]) - started_packages(words[index + 1 : index + 2]):
-            return index + 2
-    return None
-
-
 def _script_positions(items: list[ast.expr]) -> tuple[list[int], str]:
     """Where a command list that opens with the interpreter may name its script, and an option before it that this
     policy does not know: the first item after the interpreter's options, the value an option of
@@ -1902,8 +1887,9 @@ class _PytestRoots:
 
     def _list_start(self, reader: _ModuleReader, display: ast.List | ast.Tuple) -> list[_PytestStart]:
         items = display.elts
-        found = _pytest_operands(
-            [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None for item in items]
+        found = started_operands(
+            [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None for item in items],
+            PYTEST_MODULE,
         )
         if found is None:
             return []

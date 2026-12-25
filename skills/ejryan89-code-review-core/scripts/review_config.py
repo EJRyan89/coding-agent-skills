@@ -35,7 +35,7 @@ from github_remote import REPOSITORY_CHARACTERS
 from path_containment import refused_in, resolved_path, within
 from path_keys import path_key
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, read_json
-from review_vocabularies import SEVERITIES, Severity
+from review_vocabularies import RUNTIMES, SEVERITIES, Severity
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
@@ -70,7 +70,7 @@ PULL_NUMBER = r"[1-9][0-9]{0,9}"
 # update-pr-dashboard reads. That skill lists and clears a key by this rule, so every key that loads can be removed,
 # matches a pull request only by a key whose repository is an identity, and sets only such a key.
 STATUS_OVERRIDE_KEY_PATTERN = re.compile(rf"[{REPOSITORY_CHARACTERS}]+/[{REPOSITORY_CHARACTERS}]+#{PULL_NUMBER}")
-RUNTIME_HOSTS = {"auto", "claude-code", "codex", "copilot-cli"}
+RUNTIME_HOSTS = {"auto", *RUNTIMES}
 # Pi (https://github.com/earendil-works/pi) reads the runtime adapters under ~/.agents/skills too, but code review does
 # not run there yet: a Pi session cannot start the subagents a review's roles need, nor ask before a command runs, and a
 # review records the runtime that runs it. `--host pi` is refused as support in progress until that support lands, and

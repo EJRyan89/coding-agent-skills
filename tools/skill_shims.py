@@ -42,7 +42,6 @@ import atomic_file
 import frontmatter
 from console import run_main
 from file_presence import is_directory, is_present, listed
-from text_lines import text_lines
 from type_check_roots import REPOSITORY_SKILLS
 
 from deployer.render import CODEX_METADATA, CODEX_USER_ONLY
@@ -90,9 +89,11 @@ def shim_path(name: str) -> Path:
 
 def shim_text(name: str, skill_text: str) -> str | None:
     """The shim's SKILL.md for the repository skill whose SKILL.md is skill_text, or None when it has no closed
-    frontmatter."""
+    frontmatter. Raises FrontmatterError for a frontmatter line a lone carriage return ends, which Codex reading the
+    shim would find no frontmatter in."""
+    lines = frontmatter.document_lines(skill_text)
     try:
-        found = frontmatter.split(text_lines(skill_text))
+        found = frontmatter.split(lines)
     except frontmatter.FrontmatterError:
         return None
     if not found or not found[0]:

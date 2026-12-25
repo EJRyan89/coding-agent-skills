@@ -172,6 +172,32 @@ class SkillGrantsFixtures(unittest.TestCase):
             found,
         )
 
+    def test_root_option_policy_names_a_skill_whose_frontmatter_line_a_lone_cr_ends(self) -> None:
+        # Read as written, so the lone CR universal newlines would make a line feed reaches the frontmatter reader,
+        # which refuses it; the policy names that refusal rather than ending in a traceback or reading the grant.
+        grants = json.dumps(["Bash(python tools/path.py *)", "PowerShell(python tools/path.py *)"])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "tools/path.py": (
+                        'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
+                    )
+                },
+            )
+            skill = root / ".claude" / "skills" / "lone" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(f"---\nname: lone\rallowed-tools: {grants}\n---\n".encode())
+            found = root_option_problems(root, repository_skill_files(root))
+        self.assertEqual(
+            [
+                ".claude/skills/lone/SKILL.md: its frontmatter cannot be read: frontmatter line 2 ends with a carriage "
+                "return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+            ],
+            found,
+        )
+
     def test_tool_grant_policy_holds_a_sessions_grants_to_the_skill_grant_rules(self) -> None:
         # A grant a tool passes with --allowedTools pre-approves its commands for the whole session, so a * that
         # continues a script's path matches any file named like it there too; a quoted path ends before the *. The

@@ -199,12 +199,19 @@ def render(logical: str, content: bytes, variables: list[str]) -> bytes:
     def answered(part: str, values: Mapping[str, str]) -> str:
         return TOKEN.sub(lambda match: values[match.group(1)] if match.group(1) in variables else match.group(0), part)
 
-    # Lines end where YAML ends one, at CR, LF, and CRLF, so a delimiter after a lone CR closes the frontmatter.
+    # Lines end where YAML ends one, at CR, LF, and CRLF. A frontmatter line a lone CR ends is refused, since Codex
+    # reads no frontmatter there, rather than given the body's answers as a file without one.
     lines, breaks = lines_and_breaks(text)
-    try:
-        head = frontmatter.split(lines) if suffix == ".md" else None
-    except frontmatter.FrontmatterError:
-        head = None
+    head = None
+    if suffix == ".md":
+        try:
+            document = frontmatter.document_lines(text)
+        except frontmatter.FrontmatterError as exc:
+            raise BuildError(f"{logical} cannot be read alike by every runtime: {exc}") from exc
+        try:
+            head = frontmatter.split(document)
+        except frontmatter.FrontmatterError:
+            head = None
     if head is None:
         return answered(text, PLUGIN_VALUES).encode("utf-8")
     end = sum(map(len, lines[: head[1]])) + sum(map(len, breaks[: head[1]]))

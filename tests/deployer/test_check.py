@@ -1763,6 +1763,7 @@ class VersionTests(unittest.TestCase):
         if specification is None or specification.loader is None:
             self.fail("deploy.py loads as a module")
         entry = importlib.util.module_from_spec(specification)
+        sys.modules[specification.name] = entry
         specification.loader.exec_module(entry)
         self.assertEqual((3, 12, 0), entry.MINIMUM_PYTHON)
         self.assertEqual((3, 12, 0), tools.MINIMUM_PYTHON)
