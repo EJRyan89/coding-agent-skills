@@ -213,10 +213,18 @@ def hash_counting_ds_store(path: Path) -> str:
     `.DS_Store` Finder wrote among them, but what read_tree leaves out besides.
 
     It serves the transition `docs/design.md` records for Finder's `.DS_Store`: a deployment from a source whose skill
-    folder held one shipped it and recorded a hash counting it, so only this hash can tell that copy unchanged. The
-    plan computes it only for a copy that holds one, and accepts it only as an exact match of the recorded hash.
+    folder held one shipped it and recorded a hash counting it, so only this hash can tell that copy unchanged.
     """
     return tree_hash(_read(path, counting_ds_store=True)[0])
+
+
+def matches_recorded(path: Path, existing: str, recorded: str) -> bool:
+    """Whether the installed copy at `path`, whose hash_path is `existing`, is unchanged since the deployment that
+    recorded `recorded` for it in the manifest, with the transition `docs/design.md` records for Finder's `.DS_Store`
+    applied."""
+    if existing == recorded:
+        return True
+    return holds_ds_store(path) and hash_counting_ds_store(path) == recorded
 
 
 def _read(

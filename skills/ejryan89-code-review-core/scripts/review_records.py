@@ -20,6 +20,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line as _text
 from markdown_literal import markdown_literal as _literal
 from markdown_literal import navigation_url as _navigation_url
+from name_lists import listed_names
 from review_config import (
     REVIEWER_EFFORTS,
     VerdictPolicy,
@@ -143,9 +144,14 @@ READ_COUNTS_LEGEND = (
 # fetching the head, materializing the snapshot, and writing the request and every role's prompt.
 SNAPSHOT_SOURCES = ("checkout", "checkout-lazy", "tarball")
 SNAPSHOT_FIELDS = frozenset({"source", "files", "bytes", "seconds"})
-# How many head paths the snapshot left out, by the reason its manifest records, and, when GitHub's diff endpoint
-# refused the change over one of its limits, where the diff came from instead; each absent from older records.
-OPTIONAL_SNAPSHOT_FIELDS = frozenset({"excluded", "diff"})
+# How many head paths the snapshot left out, by the reason its manifest records, when GitHub's diff endpoint refused
+# the change over one of its limits, where the diff came from instead, and, in a repository holding the suite's own
+# copies of what a suite condition measured with, which copy measured and which of the snapshot's copies differ; each
+# absent from older records.
+OPTIONAL_SNAPSHOT_FIELDS = frozenset({"excluded", "diff", "measured_with"})
+# The copy of audit-skill and the core modules it imports a suite condition measured with, and the fields that say so.
+MEASURED_COPIES = ("deployed",)
+MEASURED_WITH_FIELDS = frozenset({"copy", "differs"})
 EXCLUSION_REASON = re.compile(r"[a-z][a-z-]{0,39}")
 # Where prepare takes a diff GitHub's diff endpoint refuses, in words: git in the configured checkout, else GitHub's
 # files API.
@@ -418,6 +424,14 @@ class DiffFallback(TypedDict):
     limit: str
 
 
+class MeasuredWith(TypedDict):
+    """The copy a suite condition measured with, one of MEASURED_COPIES, and the source path of each copy the
+    snapshot holds of what it measured with that differs from it, sorted."""
+
+    copy: str
+    differs: list[str]
+
+
 class Snapshot(TypedDict):
     source: str
     files: int
@@ -425,6 +439,7 @@ class Snapshot(TypedDict):
     seconds: dict[str, float]
     excluded: NotRequired[dict[str, int]]
     diff: NotRequired[DiffFallback]
+    measured_with: NotRequired[MeasuredWith]
 
 
 class Patch(TypedDict):
@@ -1583,6 +1598,17 @@ def describe_snapshot(snapshot: Snapshot) -> str:
     return f"{snapshot['source']}: {snapshot['files']:,} files, {_size(snapshot['bytes'])}{left_out}; {seconds}"
 
 
+def describe_measured_with(measured: MeasuredWith) -> str:
+    """Which copy of audit-skill and the core modules it imports a suite condition measured with, and whether the
+    snapshot's own copies match it, naming each that differs; a match is said, never left to silence."""
+    if not measured["differs"]:
+        return f"the {measured['copy']} audit-skill and the core modules it imports, which match the snapshot's copies"
+    return (
+        f"the {measured['copy']} audit-skill and the core modules it imports; the snapshot's copies differ: "
+        + listed_names(measured["differs"])
+    )
+
+
 def describe_reviewer_source(adapter: Adapter) -> str:
     """Where the reviewer that ran came from, in one line, from a record's adapter that names its source."""
     commit = code_span(str(adapter["source_commit"])[:12])
@@ -1752,7 +1778,8 @@ def _validate_read_counts(reviewer: dict[str, Any], path: str) -> None:
 
 def _validate_snapshot(value: object) -> None:
     """The source snapshot's origin, file count, byte total, exclusions by reason, the seconds of each phase of
-    prepare, and where the diff came from when GitHub's diff endpoint refused it."""
+    prepare, where the diff came from when GitHub's diff endpoint refused it, and which copy a suite condition
+    measured with."""
     path = "record.review.snapshot"
     snapshot = READ.json_object(value, path, required=SNAPSHOT_FIELDS, optional=OPTIONAL_SNAPSHOT_FIELDS)
     excluded = READ.json_object(snapshot.get("excluded", {}), f"{path}.excluded")
@@ -1767,6 +1794,12 @@ def _validate_snapshot(value: object) -> None:
         READ.one_of(diff["source"], f"{path}.diff.source", tuple(DIFF_SOURCES))
         if not DIFF_LIMIT.fullmatch(READ.string(diff["limit"], f"{path}.diff.limit")):
             raise RecordError("Review snapshot diff limit must be a count and what it counts, as in 300 files")
+    if "measured_with" in snapshot:
+        measured = READ.json_object(snapshot["measured_with"], f"{path}.measured_with", required=MEASURED_WITH_FIELDS)
+        READ.one_of(measured["copy"], f"{path}.measured_with.copy", MEASURED_COPIES)
+        differs = READ.array(measured["differs"], f"{path}.measured_with.differs", READ.repository_path)
+        if differs != sorted(set(differs)):
+            raise RecordError(f"{path}.measured_with.differs must name each path once, in order")
     READ.integer(snapshot["files"], f"{path}.files", minimum=0)
     READ.integer(snapshot["bytes"], f"{path}.bytes", minimum=0)
     seconds = READ.json_object(snapshot["seconds"], f"{path}.seconds", required=SNAPSHOT_PHASES)
@@ -2949,6 +2982,11 @@ def render_markdown(
             ),
             *([f"| **Runtime** | {review['runtime']} |"] if "runtime" in review else []),
             *([f"| **Snapshot** | {describe_snapshot(review['snapshot'])} |"] if "snapshot" in review else []),
+            *(
+                [f"| **Skill audit measured with** | {_cell(describe_measured_with(measured))} |"]
+                if "snapshot" in review and (measured := review["snapshot"].get("measured_with")) is not None
+                else []
+            ),
             f"| **Adapter** | {_code_cell(adapter['name'])} ({adapter['scope']}) |",
             *([f"| **Reviewer source** | {_cell(describe_reviewer_source(adapter))} |"] if "source" in adapter else []),
             f"| **Reviewer** | {_text(adapter['reviewer'])} ({adapter['status']}) |",

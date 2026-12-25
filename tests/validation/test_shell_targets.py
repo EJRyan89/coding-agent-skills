@@ -919,6 +919,72 @@ class ShellPresenceFixtures(unittest.TestCase):
     def test_a_presence_function_and_a_test_reaching_no_failed_line_pass(self) -> None:
         self.assertEqual([], self.problems({"skills/alpha/scripts/update.sh": PRESENCE_PASSED}))
 
+    def test_a_presence_test_however_its_program_is_reached_is_refused(self) -> None:
+        # Bash runs the same test through each wrapper, by a path, and after assignments, so each is read as the test.
+        for command in (
+            "builtin test -f x",
+            "builtin -- test -f x",
+            "builtin [ -f x ]",
+            "command test -f x",
+            "command -p test -f x",
+            "/bin/test -f x",
+            "/usr/bin/[ -f x ]",
+            "test.exe -f x",
+            "env test -f x",
+            "env -i FOO=1 test -f x",
+            "FOO=1 test -f x",
+            "exec test -f x",
+            "nice -n 5 timeout 5 test -f x",
+            "sudo -u someone test -d x",
+            "test ! ! -f x",
+            "/usr/bin/env test -f x",
+            "/usr/bin/sudo test -f x",
+            "env.exe FOO=1 test -f x",
+        ):
+            with self.subTest(command=command):
+                found = self.problems({"skills/alpha/scripts/run.sh": f"{command} || echo FAILED missing\n"})
+                self.assertEqual(
+                    [f"skills/alpha/scripts/run.sh:1 reads a {'-d' if '-d' in command else '-f'} test's False"],
+                    [problem.split(" as missing")[0] for problem in found],
+                )
+
+    def test_a_presence_test_whose_program_cannot_be_read_is_refused_never_passed(self) -> None:
+        # Each `!` before the operator, and the pipeline's own, turns which of `&&` and `||` the test's False reaches.
+        for command, why in (
+            ('"$t" -f x ||', "its program is no literal"),
+            ("$(command -v test) -f x ] ||", "its program is no literal"),
+            ("t*st -f x ||", "its program is no literal"),
+            ("env --frobnicate test -f x ||", "env --frobnicate"),
+            ("env --frobnicate test ! -f x &&", "env --frobnicate"),
+            ('! "$t" -f x &&', "its program is no literal"),
+            ("eval test -f x ||", "eval runs its words as a script"),
+        ):
+            with self.subTest(command=command):
+                found = self.problems({"skills/alpha/scripts/run.sh": f"{command} echo FAILED missing\n"})
+                self.assertEqual(1, len(found), found)
+                self.assertTrue(
+                    found[0].startswith(
+                        "skills/alpha/scripts/run.sh:1 runs what may be a -f test through a program "
+                        "validation cannot read"
+                    ),
+                    found[0],
+                )
+                self.assertIn(why, found[0])
+
+    def test_a_command_that_is_no_presence_test_however_it_is_spelled_passes(self) -> None:
+        for command in (
+            "command -v test",
+            "env FOO=1 git status",
+            '"$t" --version',
+            "env --frobnicate git status",
+            "xtest -f x",
+            "builtin printf -f x",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    [], self.problems({"skills/alpha/scripts/run.sh": f"{command} || echo FAILED missing\n"})
+                )
+
     def test_only_a_skill_s_shipped_scripts_are_read(self) -> None:
         self.assertEqual(
             [".claude/skills/local/scripts/run.sh:2", "skills/alpha/scripts/run.bash:2"],
@@ -1014,6 +1080,9 @@ env LC_ALL=C sed -i 's/a/b/' file
 xargs sed -i 's/a/b/'
 find . -name '*.txt' -exec sed -i 's/a/b/' {} +
 xargs -I {} sed -i s/a/b/
+sed.exe -i 's/a/b/' file
+/usr/bin/env LC_ALL=C sed -i 's/a/b/' file
+/usr/bin/sudo -u someone sed -i 's/a/b/' file
 """
 
 # The same words where Bash reads them as text, and the forms macOS's tools read.
@@ -1121,6 +1190,9 @@ class ShellPortabilityFixtures(unittest.TestCase):
                         "mv --no-clobber",
                         "find -printf",
                         "find -fprintf",
+                        "sed -i",
+                        "sed -i",
+                        "sed -i",
                         "sed -i",
                         "sed -i",
                         "sed -i",
