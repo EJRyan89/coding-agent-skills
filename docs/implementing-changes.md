@@ -161,8 +161,8 @@ skill and agent behavior, not documentation. `DOCUMENTATION_FILES` and `DOCUMENT
 `tests/run_validation.py` name only files no suite executes.
 
 A guard, gate, verdict, count, or measurement has a test in which its evidence never existed, as item 5 of
-[Validation](adding-a-skill.md#validation) in the skill contract states, and a validation policy over a listing of files
-refuses an empty one, which `empty_listing_problems` holds.
+[Validation](adding-a-skill.md#validation) in the skill contract states, and a validation policy refuses an empty listing
+of files, or an empty repository it walks itself, which `empty_listing_problems` holds.
 
 A defect or drift found after its change merged is an instance of a pattern in the [lessons catalogue](lessons.md).
 The pull request that fixes it cites the pattern it violated and runs that pattern's **Search for** forms across the

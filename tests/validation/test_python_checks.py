@@ -10674,7 +10674,8 @@ def crossed_rows(body: str, path: str) -> dict[str, tuple[list[str], list[str]]]
     found: dict[str, tuple[list[str], list[str]]] = {}
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        write_fixture_tree(root, {path: source})
+        # The console policy reads a script only of a skill, which its SKILL.md makes the folder.
+        write_fixture_tree(root, {path: source, "skills/alpha/SKILL.md": "# alpha\n"})
         files = sorted(root.rglob("*.py"))
         for label, policy in CROSSED_POLICIES.items():
             refused = sorted({problem.split(" ", 1)[0].rpartition(":")[2] for problem in policy(root, files)})
@@ -10874,12 +10875,13 @@ SUPERSEDED_RESOLVER_ROWS = [
         id="an attrgetter of a parser",
     ),
     pytest.param(
-        "def f():\n    object.__getattribute__(sys.stdout, 'reconfigure')(encoding='utf-8')  # refused: indirection\n",
+        "def f():\n"
+        "    object.__getattribute__(sys.stdout, 'reconfigure')(encoding='utf-8')  # refused: indirection, console\n",
         SCRIPT,
         id="a stream reconfigured through __getattribute__",
     ),
     pytest.param(
-        "def f(name):\n    operator.attrgetter(name)(sys.stdout)(encoding='utf-8')  # refused: indirection\n",
+        "def f(name):\n    operator.attrgetter(name)(sys.stdout)(encoding='utf-8')  # refused: indirection, console\n",
         SCRIPT,
         id="a stream reconfigured through a computed attrgetter",
     ),

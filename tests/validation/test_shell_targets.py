@@ -186,6 +186,29 @@ class ShellTargetsFixtures(unittest.TestCase):
             markdown_shell_check(REPOSITORY_ROOT, [])
         self.assertIn("ShellCheck was not found: winget install --id koalaman.shellcheck", str(raised.exception))
 
+    def test_each_shell_check_that_finds_nothing_to_check_fails(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(shell_targets, "find_psscriptanalyzer", return_value="PSScriptAnalyzer.psd1"),
+            mock.patch.object(shell_targets, "find_shellcheck", return_value="shellcheck"),
+        ):
+            root = Path(directory)
+            write_fixture_tree(root, {"docs/guide.md": "No fence.\n"})
+            for check, line in (
+                (
+                    script_analyzer_check,
+                    "no PowerShell script or fence was read, so the PSScriptAnalyzer policy could not judge anything",
+                ),
+                (
+                    markdown_shell_check,
+                    "no Bash fence in Markdown was read, so the Markdown ShellCheck policy could not judge anything",
+                ),
+            ):
+                for files in ([], [root / "docs" / "guide.md"]):
+                    with self.subTest(line=line, files=files), self.assertRaises(AssertionError) as raised:
+                        check(root, files)
+                    self.assertEqual(line, str(raised.exception))
+
     def test_a_token_that_may_render_empty_joins_its_option_rather_than_standing_as_an_argument(self) -> None:
         # Windows PowerShell 5.1 drops an empty argument, so --protected "" lets --protected take the next word.
         lone = '--protected "{{REPO_CLEANUP_PROTECTED}}" "t"'

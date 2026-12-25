@@ -44,6 +44,7 @@ from validation_support import (
     literal_lookups,
     module_allowance,
     module_lookup,
+    nothing_read,
     python_trees,
     qualified_name,
     scoped_nodes,
@@ -465,6 +466,8 @@ def platform_code_problems(root: Path) -> list[str]:
     found: set[tuple[str, int, str]] = set()
     problems: list[str] = []
     ordered = sorted(_platform_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    if not ordered:
+        return [nothing_read("module this policy reads", "platform code")]
     for _, name, tree in python_trees(ordered, root, problems):
         allowed = module_allowance(tree, PLATFORM_ALLOWANCE)
         if allowed is None:
@@ -1231,6 +1234,8 @@ def filesystem_write_problems(root: Path) -> list[str]:
     found: set[tuple[str, int, str]] = set()
     problems: list[str] = []
     ordered = sorted(_writes_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    if not ordered:
+        return [nothing_read("module this policy reads", "filesystem write")]
     for _, name, tree in python_trees(ordered, root, problems):
         allowed = module_allowance(tree, FSOPS_ALLOWANCE)
         if allowed is None:

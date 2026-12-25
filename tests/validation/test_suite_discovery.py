@@ -140,24 +140,6 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
                 root,
                 {
                     "skills/alpha/SKILL.md": "---\nname: alpha\n---\n",
-                    "skills/alpha/scripts/test_alpha.sh": (
-                        f"{pipefail}"
-                        'printf \'%s\\n\' "$OUTPUT" | grep -q "^UPDATED " || fail\n'
-                        "if tr -d '\\r' <err | grep -qxF -e \"$REFUSAL\"; then :; fi\n"
-                        "printf x |\n  grep --quiet x\n"
-                        "printf x \\\n  | grep -m 1 x\n"
-                        "printf x | LC_ALL=C grep -Eq x # a comment\n"
-                        # An ANSI-C string's escaped quote does not end it, and a string's lines count.
-                        "LINE=$'it\\'s'\nTEXT='one\ntwo'\nprintf x |& egrep --max-count=1 x\n"
-                        # The lesson's Search for names head in every form that sets a count, and alone.
-                        "seq 1 1000000 | head -n 1 >/dev/null\n"
-                        "seq 1 1000000 | head -n1\n"
-                        "seq 1 1000000 | head -1\n"
-                        "seq 1 1000000 | head -c 5\n"
-                        "seq 1 1000000 | head --lines=1\n"
-                        "seq 1 1000000 | head\n"
-                        'first="$(printf \'%s\\n\' "$OUTPUT" | head -n 1)"\n'
-                    ),
                     "tests/test_beta.sh": (
                         f"{pipefail}"
                         # A here-string, a file, a grep that reads to the end, a -q that is a pattern, a comment that
@@ -186,6 +168,26 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
                     "tests/test_unread.sh": f"{pipefail}echo 'open\n",
                 },
             )
+            # Bash continues a line only where the backslash stands before a LF.
+            racing_suite = (
+                f"{pipefail}"
+                'printf \'%s\\n\' "$OUTPUT" | grep -q "^UPDATED " || fail\n'
+                "if tr -d '\\r' <err | grep -qxF -e \"$REFUSAL\"; then :; fi\n"
+                "printf x |\n  grep --quiet x\n"
+                "printf x \\\n  | grep -m 1 x\n"
+                "printf x | LC_ALL=C grep -Eq x # a comment\n"
+                # An ANSI-C string's escaped quote does not end it, and a string's lines count.
+                "LINE=$'it\\'s'\nTEXT='one\ntwo'\nprintf x |& egrep --max-count=1 x\n"
+                # The lesson's Search for names head in every form that sets a count, and alone.
+                "seq 1 1000000 | head -n 1 >/dev/null\n"
+                "seq 1 1000000 | head -n1\n"
+                "seq 1 1000000 | head -1\n"
+                "seq 1 1000000 | head -c 5\n"
+                "seq 1 1000000 | head --lines=1\n"
+                "seq 1 1000000 | head\n"
+                'first="$(printf \'%s\\n\' "$OUTPUT" | head -n 1)"\n'
+            )
+            write_fixture_tree(root, {"skills/alpha/scripts/test_alpha.sh": racing_suite}, newline="\n")
             race = (
                 "under pipefail, which fails the check when the writer dies of SIGPIPE after the reader ends; give it "
                 "its text in a here-string or a file, or take a line by parameter expansion"
@@ -1445,8 +1447,12 @@ class TestedModulePolicy(unittest.TestCase):
         )
 
     def test_package_initializers_need_no_test(self) -> None:
+        initializers = {"deployer/__init__.py": "", "tools/__init__.py": "", "skills/s/scripts/__init__.py": ""}
+        tested = {"deployer/run.py": "", "tests/deployer/test_run.py": "from deployer import run\n"}
+        self.assertEqual([], self.problems({**initializers, **tested}))
         self.assertEqual(
-            [], self.problems({"deployer/__init__.py": "", "tools/__init__.py": "", "skills/s/scripts/__init__.py": ""})
+            ["no module that needs a test was read, so the untested module policy could not judge anything"],
+            self.problems(initializers),
         )
 
 

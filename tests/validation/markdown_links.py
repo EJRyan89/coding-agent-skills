@@ -11,6 +11,7 @@ import re
 import unittest
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from operator import itemgetter
 from pathlib import Path
 
 import file_presence
@@ -26,6 +27,7 @@ from validation_support import (
     collected_classes,
     listed,
     markdown_section,
+    nothing_read,
     python_trees,
     repository_files,
 )
@@ -72,6 +74,11 @@ def heading_slugs(text: str) -> set[str]:
     return slugs
 
 
+def _named_files(root: Path) -> list[tuple[Path, str]]:
+    """Each repository file with its repository path, in the order of those paths."""
+    return sorted(((path, path.relative_to(root).as_posix()) for path in repository_files(root)), key=itemgetter(1))
+
+
 def markdown_link_problems(root: Path) -> list[str]:
     """Report each relative link in the repository's Markdown to a missing file, or to a heading its target lacks.
 
@@ -86,10 +93,14 @@ def markdown_link_problems(root: Path) -> list[str]:
     that climbs out. No document in the repository writes one.
     """
     problems: list[str] = []
-    for path in sorted(repository_files(root), key=lambda path: path.relative_to(root).as_posix()):
-        name = path.relative_to(root).as_posix()
-        if path.suffix.casefold() != ".md" or name.startswith(".claude/worktrees/"):
-            continue
+    documents = [
+        (path, name)
+        for path, name in _named_files(root)
+        if path.suffix.casefold() == ".md" and not name.startswith(".claude/worktrees/")
+    ]
+    if not documents:
+        return [nothing_read("document this policy reads", "Markdown link")]
+    for path, name in documents:
         for link in link_destinations(text_lines(path.read_text(encoding="utf-8"))):
             if link.is_url:
                 continue
@@ -286,14 +297,16 @@ def cited_test_problems(root: Path) -> list[str]:
     ignores, and the session worktrees are not read."""
     problems: list[str] = []
     index = _TestIndex(root, problems)
-    for path in sorted(repository_files(root), key=lambda path: path.relative_to(root).as_posix()):
-        document = path.relative_to(root).as_posix()
-        if (
-            path.suffix.casefold() != ".md"
-            or document.startswith(CITATIONS_UNREAD)
-            or document in CITATIONS_UNREAD_FILES
-        ):
-            continue
+    documents = [
+        (path, name)
+        for path, name in _named_files(root)
+        if path.suffix.casefold() == ".md"
+        and not name.startswith(CITATIONS_UNREAD)
+        and name not in CITATIONS_UNREAD_FILES
+    ]
+    if not documents:
+        return [nothing_read("document this policy reads", "cited test")]
+    for path, document in documents:
         for number, line in enumerate(outside_fences(text_lines(path.read_text(encoding="utf-8"))), start=1):
             for spans in _sentences(line):
                 files = [span for span in spans if CITED_FILE.fullmatch(span)]
@@ -616,12 +629,16 @@ def moved_path_problems(root: Path) -> list[str]:
     markdown_link_problems checks no URL. No document writes the first or links a moved file by URL.
     """
     problems: list[str] = []
-    for path in sorted(repository_files(root), key=lambda path: path.relative_to(root).as_posix()):
-        name = path.relative_to(root).as_posix()
-        if name in MOVED_PATHS_UNREAD_FILES or name.startswith(MOVED_PATHS_UNREAD):
-            continue
-        if path.suffix.casefold() != ".md" and not name.startswith(".github/"):
-            continue
+    documents = [
+        (path, name)
+        for path, name in _named_files(root)
+        if name not in MOVED_PATHS_UNREAD_FILES
+        and not name.startswith(MOVED_PATHS_UNREAD)
+        and (path.suffix.casefold() == ".md" or name.startswith(".github/"))
+    ]
+    if not documents:
+        return [nothing_read("document this policy reads", "moved path")]
+    for path, name in documents:
         lines = text_lines(path.read_text(encoding="utf-8"))
         # A Markdown link's destination, in every form CommonMark reads one, as link_destinations reads it, and only in
         # Markdown, the files markdown_link_problems checks the destination of; in any other file a link's path is

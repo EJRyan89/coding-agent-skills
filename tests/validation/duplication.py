@@ -1135,6 +1135,8 @@ def duplicated_definition_problems(root: Path) -> list[str]:
         if not is_test_script(path)
     ]
     ordered = sorted(files, key=lambda path: path.relative_to(root).as_posix())
+    if not ordered:
+        return [nothing_read("module under the duplication roots", "duplicated definition")]
     trees: list[tuple[str, ast.Module]] = []
     found: list[str] = []
     for path, name, tree in python_trees(ordered, root, problems):
@@ -1204,18 +1206,16 @@ def skill_core_copy_problems(root: Path) -> list[str]:
     """
     shared = skill_core_modules(root)
     problems: list[str] = []
-    for top in DUPLICATION_ROOTS:
-        for path in file_presence.matching(root / top, "**/*.py"):
-            name = path.relative_to(root).as_posix()
-            if (
-                path.stem in shared
-                and not is_test_script(path)
-                and not posix_within(name, SKILL_CORE_SCRIPTS, strict=True)
-            ):
-                problems.append(
-                    f"{name} has the name of {SKILL_CORE_SCRIPTS}/{path.stem}.py; import {path.stem} from "
-                    f"{SKILL_CORE} instead of keeping another copy; see {SKILL_CORE_DOC}"
-                )
+    paths = [path for top in DUPLICATION_ROOTS for path in file_presence.matching(root / top, "**/*.py")]
+    if not paths:
+        return [nothing_read("module under the duplication roots", "shared module copy")]
+    for path in paths:
+        name = path.relative_to(root).as_posix()
+        if path.stem in shared and not is_test_script(path) and not posix_within(name, SKILL_CORE_SCRIPTS, strict=True):
+            problems.append(
+                f"{name} has the name of {SKILL_CORE_SCRIPTS}/{path.stem}.py; import {path.stem} from "
+                f"{SKILL_CORE} instead of keeping another copy; see {SKILL_CORE_DOC}"
+            )
     return sorted(problems)
 
 
@@ -1328,11 +1328,14 @@ def skill_script_import_problems(root: Path) -> list[str]:
     allowed = set(sys.stdlib_module_names) | skill_core_modules(root)
     problems: list[str] = []
     skills = root / "skills"
-    for scripts in sorted(
+    folders = sorted(
         path
         for path in file_presence.matching(skills, "*/scripts")
         if file_presence.is_present(path.parent / "SKILL.md", other_is_absent=True)
-    ):
+    )
+    if not folders:
+        return [nothing_read("shipped skill's scripts folder", "skill script import")]
+    for scripts in folders:
         skill = scripts.parent.name
         if skill == SKILL_CORE:
             continue

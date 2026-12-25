@@ -1903,6 +1903,8 @@ def skill_command_problems(root: Path, known: set[str], standard: set[str]) -> l
         )
         own = _skill_files(directories[metadata.stem]) if metadata.stem in directories else []
         skills.append((metadata.stem, declared, own, _reached_dependency_scripts(root, metadata.stem, own)))
+    if not skills:
+        return [nothing_read("deploy-meta file", "skill command")]
     # PowerShell reads every source in one start, which costs far more than reading one.
     sources = sorted(
         {source for *_, own, deps in skills for path in own + deps for source in _powershell_sources(path)}
@@ -2067,10 +2069,11 @@ def gh_filter_problems(root: Path) -> list[str]:
         path
         for skills in ("skills", REPOSITORY_SKILLS)
         for path in file_presence.matching(root / skills, "**/scripts/*")
+        if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
     ]
+    if not paths:
+        return [nothing_read("skill script", "gh filter")]
     for path in sorted(paths, key=lambda path: path.relative_to(root).as_posix()):
-        if not file_presence.is_present(path, other_is_absent=True) or is_test_script(path):
-            continue
         name = path.relative_to(root).as_posix()
         # The bytes as written, since Bash ends a line at LF alone and read_text would make a lone CR one.
         text = path.read_bytes().decode("utf-8", "replace")
@@ -2496,7 +2499,10 @@ def console_setup_problems(root: Path) -> list[str]:
     """
     problems: list[str] = []
     held_to_streams = set(console_entry_points(root))
-    for path, name, tree in python_trees(program_modules(root), root, problems):
+    programs = program_modules(root)
+    if not programs:
+        return [nothing_read("program", "console setup")]
+    for path, name, tree in python_trees(programs, root, problems):
         aliases = import_aliases(tree)
         if path in held_to_streams:
             problems += [
@@ -3406,6 +3412,8 @@ def print_choke_point_problems(root: Path) -> list[str]:
         for path in file_presence.matching(scripts, "*.py")
         if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
     )
+    if not paths:
+        return [nothing_read("skill script", "print choke point")]
     modules = [(name, tree, CallableResolver(tree)) for _, name, tree in python_trees(paths, root, problems)]
     passed = _passed_prints(root, modules)
     for name, tree, resolver in modules:
@@ -3447,6 +3455,8 @@ def secret_named_function_problems(root: Path) -> list[str]:
         (path for path in files if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)),
         key=lambda p: p.as_posix(),
     )
+    if not ordered:
+        return [nothing_read("module this policy reads", "secret-named function")]
     for _, name, tree in python_trees(ordered, root, problems):
         problems.extend(
             f"{name}:{node.lineno}: function {node.name} is named so CodeQL treats its result as a secret "
@@ -4166,6 +4176,9 @@ def _script_text(path: Path, name: str, problems: list[str]) -> str | None:
     return None
 
 
+SHELL_TEMPORARY_READERS = (("**/*.sh", _bash_temporary_problems), ("**/*.ps1", _powershell_temporary_problems))
+
+
 def temporary_folder_problems(root: Path) -> list[str]:
     """Each place in a shipped or repository skill's scripts, the deployer, or the repository tools, tests aside, that
     makes a temporary folder or file where no check ran that no other account can rename a folder above it and swap
@@ -4194,14 +4207,17 @@ def temporary_folder_problems(root: Path) -> list[str]:
             key=lambda path: path.relative_to(root).as_posix(),
         )
 
-    for _, name, tree in python_trees(matching("**/*.py"), root, problems):
+    modules = matching("**/*.py")
+    shells = [(path, reader) for pattern, reader in SHELL_TEMPORARY_READERS for path in matching(pattern)]
+    if not modules and not shells:
+        return [nothing_read("script or module this policy reads", "temporary folder")]
+    for _, name, tree in python_trees(modules, root, problems):
         problems.extend(_python_temporary_problems(name, tree))
-    for pattern, reader in (("**/*.sh", _bash_temporary_problems), ("**/*.ps1", _powershell_temporary_problems)):
-        for path in matching(pattern):
-            name = path.relative_to(root).as_posix()
-            text = _script_text(path, name, problems)
-            if text is not None:
-                problems.extend(reader(name, text))
+    for path, reader in shells:
+        name = path.relative_to(root).as_posix()
+        text = _script_text(path, name, problems)
+        if text is not None:
+            problems.extend(reader(name, text))
     return problems
 
 
@@ -4226,11 +4242,15 @@ def script_contract_problems(root: Path) -> list[str]:
     read, and neither are those _ExitCodes and INTERRUPTED_EXIT_CODES state."""
     problems: list[str] = []
     finder = _ConstantsFinder(root)
-    for path in sorted(
-        path for scripts in skill_script_directories(root) for path in file_presence.matching(scripts, "*")
-    ):
-        if not file_presence.is_present(path, other_is_absent=True) or is_test_script(path):
-            continue
+    paths = sorted(
+        path
+        for scripts in skill_script_directories(root)
+        for path in file_presence.matching(scripts, "*")
+        if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
+    )
+    if not paths:
+        return [nothing_read("skill script", "script contract")]
+    for path in paths:
         name = path.relative_to(root).as_posix()
         # The bytes as written, since Bash ends a line at LF alone and read_text would make a lone CR one.
         text = path.read_bytes().decode("utf-8", "replace")
@@ -4296,12 +4316,17 @@ def client_command_problems(root: Path) -> list[str]:
     """
     problems: list[str] = []
     clients = skill_client_classes(root)
-    for path in sorted(
-        path for scripts in skill_script_directories(root) for path in file_presence.matching(scripts, "**/*.py")
-    ):
+    paths = sorted(
+        path
+        for scripts in skill_script_directories(root)
+        for path in file_presence.matching(scripts, "**/*.py")
+        if not is_test_script(path)
+        and not posix_within(path.relative_to(root).as_posix(), SKILL_CORE_SCRIPTS, strict=True)
+    )
+    if not paths:
+        return [nothing_read("skill script", "client command")]
+    for path in paths:
         name = path.relative_to(root).as_posix()
-        if is_test_script(path) or posix_within(name, SKILL_CORE_SCRIPTS, strict=True):
-            continue
         try:
             reader = command_reader(path, clients)
         except UnreadablePython as error:

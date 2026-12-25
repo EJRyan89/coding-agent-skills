@@ -24,7 +24,7 @@ import catalogue_tests
 import python_reader
 import test_catalogue_tests
 from suite_discovery import PYTEST_ENVIRONMENT, PYTEST_INI, pytest_base, pytest_command
-from validation_support import nothing_read, write_fixture_tree
+from validation_support import nothing_read, repository_files, write_fixture_tree
 from workarounds import (
     catalogue_test_problems,
     clock_problems,
@@ -1779,6 +1779,34 @@ def _root_only(root: Path) -> list[str]:
     return []
 
 
+def _root_lists(root: Path, tree: str = "skills") -> list[str]:
+    return [] if repository_files(root) else [nothing_read("file", "fixture")]
+
+
+def _root_lists_and_passes(root: Path) -> list[str]:
+    return [f"{path} is wrong" for path in repository_files(root)]
+
+
+def _root_reads(root: Path) -> list[str]:
+    return [(root / "pyproject.toml").read_text(encoding="utf-8")]
+
+
+def _root_and_more(root: Path, words: list[str]) -> list[str]:
+    return []
+
+
+def _root_selector(root: Path) -> list[Path]:
+    return []
+
+
+def _place_only(place: Path) -> list[str]:
+    return []
+
+
+def _nothing_given() -> list[str]:
+    return []
+
+
 def _words(root: Path, words: list[str]) -> list[str]:
     return []
 
@@ -1822,7 +1850,7 @@ def _iterable(root: Path, files: Iterable[Path] | None = None, *, limit: int = 1
         ),
         pytest.param(
             {"a_problems": _refuses, "EMPTY_LISTING_ALLOWED": {"b_problems": "stale"}},
-            ["fixture: EMPTY_LISTING_ALLOWED names b_problems, which is no policy over a listing of files"],
+            ["fixture: EMPTY_LISTING_ALLOWED names b_problems, which is no policy this check calls"],
             id="an allowance of no policy",
         ),
         pytest.param(
@@ -1844,12 +1872,48 @@ def _iterable(root: Path, files: Iterable[Path] | None = None, *, limit: int = 1
             {
                 "a_problems": _three,
                 "b_problems": _named,
-                "c_problems": _root_only,
+                "c_problems": _root_and_more,
                 "d_problems": _words,
+                "e_problems": _root_selector,
+                "f_problems": _place_only,
+                "g_problems": _nothing_given,
                 "kept": _selector,
+                "names": _root_only,
             },
             [],
-            id="functions that are no policy over a listing",
+            id="functions that are no policy this check calls",
+        ),
+        pytest.param(
+            {"a_problems": _root_only},
+            ["fixture.a_problems answers an empty repository with no problem"],
+            id="an empty success of a policy that walks the repository",
+        ),
+        pytest.param(
+            {"a_problems": _root_lists_and_passes},
+            ["fixture.a_problems answers an empty repository with no problem"],
+            id="an empty success of a policy that lists the repository through git",
+        ),
+        pytest.param(
+            {"a_problems": _root_and_more, "EMPTY_LISTING_ALLOWED": {"a_problems": "stale"}},
+            ["fixture: EMPTY_LISTING_ALLOWED names a_problems, which is no policy this check calls"],
+            id="an allowance of a policy that needs another argument",
+        ),
+        pytest.param({"a_problems": _root_lists}, [], id="a refusal of an empty repository"),
+        pytest.param({"a_problems": _root_reads}, [], id="a fixed file an empty repository lacks"),
+        pytest.param(
+            {"a_problems": _root_only, "EMPTY_LISTING_ALLOWED": {"a_problems": "an empty repository is right"}},
+            [],
+            id="an empty success of an empty repository sanctioned",
+        ),
+        pytest.param(
+            {"a_problems": _root_reads, "EMPTY_LISTING_ALLOWED": {"a_problems": "stale"}},
+            ["fixture: EMPTY_LISTING_ALLOWED names a_problems, which refuses an empty repository"],
+            id="a stale allowance of a policy that walks the repository",
+        ),
+        pytest.param(
+            {"a_problems": _root_lists, "EMPTY_LISTING_SEEDS": {"a_problems": ("pyproject.toml",)}},
+            ["fixture: EMPTY_LISTING_SEEDS names a_problems, which is no policy over a listing of files"],
+            id="a seed of a policy that walks the repository",
         ),
         pytest.param(
             {"listing": _passes},
@@ -1912,6 +1976,18 @@ def test_a_policy_that_raises_on_an_empty_listing_fails_the_check_by_its_name(
         "fixture.a_problems raised on an empty listing in a throwaway root; name each repository file it reads by a "
         "fixed name in EMPTY_LISTING_SEEDS"
     ]
+
+
+def _root_raises(root: Path) -> list[str]:
+    raise ValueError("no repository")
+
+
+def test_a_policy_that_raises_anything_but_a_missing_file_on_an_empty_repository_fails_the_check_by_its_name(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="no repository") as raised:
+        empty_listing_problems(tmp_path, [_module("fixture", a_problems=_root_raises)])
+    assert raised.value.__notes__ == ["fixture.a_problems raised on an empty repository in a throwaway root"]
 
 
 def test_a_policy_another_module_defines_is_not_called_as_this_one_s() -> None:

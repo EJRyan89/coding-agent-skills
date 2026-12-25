@@ -156,8 +156,8 @@ or removed fails validation until its pattern follows it.
   nothing found.
 - **Use:** `conditions:MissingEvidence`, `deployer.discovery:ListingError`, `tools.skill_evals_results:kept_models`,
   the models whose committed results row a write keeps because no record of theirs counted,
-  `tests.validation.validation_support:nothing_read`, the line a validation policy whose filter kept nothing of its
-  listing returns, and `tests.validation.workarounds:empty_listing_problems`, which holds each such policy to it
+  `tests.validation.validation_support:nothing_read`, the line a validation policy whose filter kept none of the files
+  it reads returns, and `tests.validation.workarounds:empty_listing_problems`, which holds each such policy to it
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::test_finalize_refuses_a_result_the_guard_never_claimed_with_nothing_recorded`,
   `tests/validation/test_workarounds.py::test_a_policy_that_passes_an_empty_listing_is_refused`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_keeps_the_committed_row_of_a_model_no_record_of_which_counted`,
