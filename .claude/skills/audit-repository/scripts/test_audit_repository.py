@@ -2648,16 +2648,16 @@ class TrainTests(Fixture):
         return clone
 
     @contextlib.contextmanager
-    def fetching(self) -> Iterator[list[str]]:
+    def fetching(self) -> Iterator[list[list[str]]]:
         """Runs git with `pulls` in TRAIN_REMOTE's place for each command that reads it over the network, and yields
-        those commands' names."""
+        those commands as the script gave them."""
         real_run = GitClient.run
-        asked: list[str] = []
+        asked: list[list[str]] = []
 
         def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
             if arguments[0] in {"fetch", "ls-remote"}:
                 self.assertIn(TRAIN_REMOTE, arguments)
-                asked.append(arguments[0])
+                asked.append(list(arguments))
                 arguments = ["pulls" if argument == TRAIN_REMOTE else argument for argument in arguments]
             return real_run(client, arguments, **options)
 
@@ -2712,7 +2712,11 @@ class TrainTests(Fixture):
         self.assertEqual(0, code, lines)
         self.assertIn(f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"', lines)
         # The feature's head is asked for by nothing, so one pull request is fetched, once.
-        self.assertEqual(["ls-remote", "fetch"], asked)
+        fetch = [
+            *("fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--refmap=", "--no-write-commit-graph"),
+            *("--no-recurse-submodules", "--no-auto-maintenance", TRAIN_REMOTE, "refs/pull/21/head"),
+        ]
+        self.assertEqual([["ls-remote", TRAIN_REMOTE, "refs/pull/21/head"], fetch], asked)
         after = git(clone, "for-each-ref"), sorted(path.name for path in (clone / ".git").iterdir())
         self.assertEqual(before, after)
         self.assertFalse((clone / ".git" / "objects" / "info" / "commit-graphs").exists())
@@ -2745,6 +2749,39 @@ class TrainTests(Fixture):
                 f"#21's head {self.member[:8]} names 0 commits here, and {TRAIN_REMOTE} holds no refs/pull/21/head",
                 self.run_main("twins", repository=clone),
             )
+
+    def test_a_ref_that_only_ends_in_the_pull_request_s_is_not_its_head(self) -> None:
+        clone = self.fresh_clone()
+        # ls-remote lists every ref whose last parts are the ones it is given.
+        git(self.root, "update-ref", "refs/x/refs/pull/21/head", self.member)
+        git(self.root, "update-ref", "-d", "refs/pull/21/head")
+        with self.fetching() as asked:
+            self.assert_refused(
+                f"#21's head {self.member[:8]} names 0 commits here, and {TRAIN_REMOTE} holds no refs/pull/21/head",
+                self.run_main("twins", repository=clone),
+            )
+        self.assertEqual(["ls-remote"], [arguments[0] for arguments in asked])
+
+    def test_a_remote_names_its_repository_in_any_case(self) -> None:
+        git(self.root, "remote", "set-url", TRAIN_REMOTE, f"https://github.com/{TRAIN_REPOSITORY.title()}.git")
+        self.assertNotEqual(TRAIN_REPOSITORY, TRAIN_REPOSITORY.title())
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertIn(f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"', lines)
+
+    def test_a_merge_base_git_cannot_find_ends_the_run_with_git_s_reason(self) -> None:
+        real_run = GitClient.run
+
+        def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
+            if arguments[0] == "merge-base":
+                return GitResult(128, "", "fatal: a commit is unreadable\n")
+            return real_run(client, arguments, **options)
+
+        with mock.patch.object(GitClient, "run", run):
+            code, lines = self.run_main("twins")
+        self.assertEqual((1, 1), (code, len(lines)), lines)
+        self.assertTrue(lines[0].startswith(f"FAILED merge train {self.train[:7]}: git merge-base: "), lines)
+        self.assertIn("a commit is unreadable", lines[0])
 
     def test_an_abbreviation_several_commits_share_is_read_in_its_pull_request_s_history(self) -> None:
         # Two commits share eight digits too rarely to build, so git's answer is given here.
@@ -2933,6 +2970,12 @@ def test_a_train_s_message_of_another_shape_is_refused(title: str, body: str, re
     with pytest.raises(audit.AuditError) as raised:
         audit.train_members(title, body)
     assert str(raised.value) == reason
+
+
+def test_a_train_s_title_with_a_number_past_the_readers_limit_is_refused() -> None:
+    title = f"chore: merge train 1: land #{'7' * 5000} (#9)"
+    with pytest.raises(audit.AuditError, match=r"^its title names a pull request number this cannot read: chore: "):
+        audit.train_members(title, train_body(GOOD_ENTRY))
 
 
 # A twin brief's whole text, written here rather than read from the script: part 1 of 2, a fix with a hit and more,
@@ -3560,8 +3603,8 @@ def test_the_filing_step_labels_each_bug_by_origin_as_the_bug_template_asks() ->
 
 
 def test_the_failed_line_is_said_to_name_its_own_reason_without_a_list_of_reasons() -> None:
-    # Every FAILED reason leads to the same step, diagnose and then remove the folder, so a list of them in SKILL.md
-    # only restates what the line already says, and goes stale as the script gains a reason.
+    # The line says what failed, so a list of its reasons in SKILL.md only restates it, and goes stale as the script
+    # gains one. SKILL.md says only which step each kind of reason leads to.
     skill = (REPOSITORY / ".claude" / "skills" / "audit-repository" / "SKILL.md").read_text(encoding="utf-8")
     [paragraph] = [line for line in skill.splitlines() if line.startswith("A `FAILED` line is the last line")]
     assert "names its own reason" in paragraph
