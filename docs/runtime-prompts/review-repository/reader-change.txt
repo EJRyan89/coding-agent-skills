@@ -55,19 +55,20 @@ Input contract (this replaces any instruction above about how to obtain the diff
 - Wherever your instructions read a source file, read that repository-relative path under
   SOURCE_ROOT, and use SOURCE_ROOT for any path-existence check.
 - SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose
-  path holds a $, so a file missing there may still be in the head commit. It holds a code file
-  kept in an agent folder in source-snapshot-text, with each agent folder's dot spelled dot-:
+  path holds a $ or a single quote, so a file missing there may still be in the head commit. It
+  holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's
+  dot spelled dot-:
   .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,
   run this command with its repository-relative path in place of <path>, then Read the file it
   prints:
-  python -B "<source>/skills/ejryan89-code-review-core/scripts/review_source.py" source-file --run "<temp>/run" --role "reader-change" --path='<path>'
+  python -B "<source>/skills/ejryan89-code-review-core/scripts/review_source.py" source-file --run "<temp>/run" --role "reader-change" -- '<path>'
   It prints SOURCE_FILE <file>, EXCLUDED <path> <reason> for a file left out of the review
   (judge it from the diff), or FAILED when the commit has no such file. To search the code,
   run this command with an extended regular expression in place of <pattern>, rather than
   Grep or Glob over SOURCE_ROOT:
-  python -B "<source>/skills/ejryan89-code-review-core/scripts/review_source.py" source-search --run "<temp>/run" --role "reader-change" --pattern='<pattern>'
-  Put the path or pattern between the single quotes as it is, on one line, writing each
-  single quote in it as '"'"'. Claude Code asks before running a command in which a $
+  python -B "<source>/skills/ejryan89-code-review-core/scripts/review_source.py" source-search --run "<temp>/run" --role "reader-change" -- '<pattern>'
+  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write
+  each single quote as . instead. Claude Code asks before running a command in which a $
   stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$].
 - Your instructions read in full, under SOURCE_ROOT, each changed file in your scope, so read
   there each of these, at the path SOURCE_ROOT holds it, each path a JSON string:

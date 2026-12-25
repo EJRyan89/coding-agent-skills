@@ -2233,10 +2233,22 @@ class BashTests(GuardFixture):
                     )
         self.assertEqual(
             "Code-review reviewer boundary: give the path on one line between the command's single quotes, as the "
-            """prompt gives it, as the command's last word, writing each single quote in it as '"'"'.""",
-            self.decide("Bash", command=fetch.replace("'<path>'", "'app/it's.cs'")),
-            "any other value the guard cannot read keeps the advice on its spelling",
+            "prompt gives it, as the command's last word, with no single quote in it; read it from the snapshot, which "
+            "holds from the start every file whose path holds one.",
+            self.decide("Bash", command=filled(fetch, "app/it's.cs")),
         )
+
+    def test_a_value_holding_a_single_quote_is_denied_however_it_is_spelled(self) -> None:
+        # PowerShell splits the pieces of a quoted string that starts an argument, so no spelling is one word to both
+        # shells.
+        self.claim()
+        fetch, search = source_commands(self.run_directory, "csharp-review")
+        for command, step in ((fetch, "read it from the snapshot"), (search, "write . in place of each")):
+            for value in ("it's", "'", "''", "it'\"'\"'s", "it'\\''s"):
+                written = filled(command, value)
+                with self.subTest(command=written):
+                    self.assert_denied(self.decide("Bash", command=written), f"with no single quote in it; {step}")
+                    self.assertIsNone(guard.source_value(written))
 
     def test_a_smart_single_quote_in_the_run_or_script_path_keeps_every_source_command_prepare_gives(self) -> None:
         # Inside the double quotes of the run and the script, both shells read a smart single quote as text, and
@@ -2256,7 +2268,7 @@ class BashTests(GuardFixture):
                 for command, option in zip(commands, ("path", "pattern"), strict=True):
                     written = filled(command, values[option])
                     with self.subTest(quote=quote, command=written):
-                        self.assertEqual(values[option], guard.source_value(written, option))
+                        self.assertEqual(values[option], guard.source_value(written))
             for command in source_commands(run, "csharp-review", script=script):
                 with self.subTest(quote=quote, command=command):
                     written = filled(command, values["path" if "<path>" in command else "pattern"])
@@ -2292,13 +2304,13 @@ class BashTests(GuardFixture):
         fetch, _ = source_commands(self.run_directory, "csharp-review")
         written = filled(fetch, "app/Service.cs")
         in_script = written.replace(f'"{guard.SOURCE_SCRIPT}"', f'"{guard.SOURCE_SCRIPT}\0x"')
-        self.assertIsNone(guard.source_value(in_script, "path"))
+        self.assertIsNone(guard.source_value(in_script))
         for bad in (
             written.replace(f'"{self.run_directory}"', f'"{self.run_directory}\0x"'),
             filled(fetch, "app/Service.cs\0x"),
         ):
             with self.subTest(command=bad):
-                self.assertIsNone(guard.source_value(bad, "path"))
+                self.assertIsNone(guard.source_value(bad))
                 self.assert_denied(self.decide("Bash", command=bad))
 
     def test_bash_runs_only_the_self_check_of_its_own_role_and_run_with_every_value_kept_in_quotes(self) -> None:
@@ -2515,9 +2527,7 @@ class BashTests(GuardFixture):
             # The run or the script ending in a backslash, which would shift every quote after it.
             file_command.replace(f'--run "{self.run_directory}"', f'--run "{self.run_directory}\\"'),
             file_command.replace(f'"{script}"', f'"{script}\\"'),
-            # The wrong option for the command, another script, another run or role.
-            file_command.replace("source-file", "source-search"),
-            search_command.replace("source-search", "source-file"),
+            # Another script, another run or role.
             file_command.replace(script, str(self.root / "review_source.py")),
             file_command.replace(script, str(Path(rp.__file__).resolve())),
             other_fetch.replace("<path>", "app/Service.cs"),
@@ -2536,22 +2546,17 @@ class BashTests(GuardFixture):
         "a\\",
         "a\\.b",
         "print[ ]*[$]",
-        '${x} `id` "q" \\ it\'s [$]',
-        "'",
-        "''",
-        "it's",
+        '${x} `id` "q" \\ its [$]',
     )
 
     def test_a_path_or_pattern_holding_any_shell_character_is_allowed_as_the_literal_it_spells(self) -> None:
         self.claim()
-        for command, option in zip(
-            source_commands(self.run_directory, "csharp-review"), ("path", "pattern"), strict=True
-        ):
+        for command in source_commands(self.run_directory, "csharp-review"):
             for value in self.LITERALS:
                 written = filled(command, value)
                 with self.subTest(command=written):
                     self.assertIsNone(self.decide("Bash", command=written))
-                    self.assertEqual(value, guard.source_value(written, option))
+                    self.assertEqual(value, guard.source_value(written))
 
     def test_a_value_spelled_any_other_way_is_denied(self) -> None:
         self.claim()
@@ -2589,6 +2594,66 @@ class BashTests(GuardFixture):
                 bad = command.replace(placeholder, spelled)
                 with self.subTest(command=bad):
                     self.assert_denied(self.decide("Bash", command=bad))
+
+    # Patterns recorded reviews searched for, each refused by Claude Code while the command joined it to an option, and
+    # a path with the same braces.
+    BRACED: ClassVar[tuple[str, ...]] = (
+        'gh.{0,10}api|"--input"|--input ',
+        'gh.{0,4}api|--input|-X[A-Z]|"-X"|--method|"-f"|"-F"|--field',
+        '--method|-X[A-Za-z]|"-X"|--raw-field|--field|--input|gh.{0,20}api',
+        "[Ii]mport.{0,40}(exist|missing|absent)|(exist|missing|absent).{0,40}[Ii]mport",
+        "CLAUDE[.]md import.{0,80}(exist|resolve|present)|import.{0,30}(does not|doesn.t) exist",
+        "dir/a{b,c}.txt",
+    )
+
+    def test_a_value_holding_braces_or_starting_like_an_option_is_allowed_as_a_word_of_its_own(self) -> None:
+        self.claim()
+        for command in source_commands(self.run_directory, "csharp-review"):
+            for value in self.BRACED:
+                written = f"{command.rpartition(' -- ')[0]} -- '{value}'"
+                with self.subTest(command=written):
+                    self.assertIsNone(self.decide("Bash", command=written))
+                    self.assertEqual(value, guard.source_value(written))
+
+    def test_a_value_not_given_as_the_one_word_after_the_dashes_is_denied(self) -> None:
+        self.claim()
+        for command in source_commands(self.run_directory, "csharp-review"):
+            start = command.rpartition(" -- ")[0]
+            for end in (
+                "'a'",
+                "-- -- 'a'",
+                "-- 'a' -- 'b'",
+                "-- 'a' --",
+                "--",
+                "--'a'",
+                "--  'a'",
+                "'--' 'a'",
+                '-- "a"',
+                "-- a",
+                "-- a{b,c}",
+                "-- --role 'sql-review'",
+                "-- --role='sql-review'",
+                "--role 'sql-review' -- 'a'",
+            ):
+                bad = f"{start} {end}"
+                with self.subTest(command=bad):
+                    self.assert_denied(self.decide("Bash", command=bad))
+                    self.assertIsNone(guard.source_value(bad))
+
+    def test_a_command_of_a_run_prepared_before_the_dashes_is_denied_with_the_step_to_prepare_it_again(self) -> None:
+        self.claim()
+        fetch, search = source_commands(self.run_directory, "csharp-review")
+        for command, name in ((fetch, "path"), (search, "pattern")):
+            for given in (f"--{name}='a'", f"--{name}='x{{0,4}}'", f"--{name} 'a'", f'--{name}="a"'):
+                old = f"{command.rpartition(' -- ')[0]} {given}"
+                with self.subTest(command=old):
+                    self.assertEqual(
+                        f"Code-review reviewer boundary: give the {name} as a word of its own after --, as in -- "
+                        f"'<{name}>'; a prompt that gives --{name}= is of a run an earlier release prepared, which has "
+                        "to be prepared again.",
+                        self.decide("Bash", command=old),
+                    )
+                    self.assertIsNone(guard.source_value(old))
 
     def test_a_word_after_the_value_is_denied_so_argparse_never_reads_another_run_or_role(self) -> None:
         # argparse takes the last --run, --role, and option it reads, and an abbreviation of each, so any word after

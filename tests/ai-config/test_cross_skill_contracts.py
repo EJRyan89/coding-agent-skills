@@ -696,12 +696,12 @@ class CrossSkillContractTests(unittest.TestCase):
             script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
             run = root / "code-review-run-spaced"
             role = "generic-review"
-            # A path or pattern goes between single quotes, each of its own written as '"'"'; a PowerShell smart
-            # single quote, which ends a single-quoted string there, is one the guard refuses. This test hands the
+            # A path or pattern goes between single quotes, and the guard refuses one holding a single quote, a
+            # PowerShell smart one included. This test hands the
             # command to each shell as an argument, so an ASCII double quote in a value passes Windows' command-line
             # quoting too; test_review_source.py's ShellValueTests run one through both shells from stdin.
-            value = "src/O'Neil \u201cservice\u201d [new] (old) & newer;|.cs"
-            pattern = "class [A-Z]+Service;|GetAssignments( |[(])|it's `x` $(y) \\d"
+            value = "src/ONeil \u201cservice\u201d [new] (old) & newer;|.cs"
+            pattern = "class [A-Z]+Service;|GetAssignments( |[(])|it.s `x` $(y) \\d"
             commands = [
                 (
                     review_run.SELF_CHECK_COMMAND.format(script=script.as_posix(), run=run.as_posix(), role=role),
@@ -713,24 +713,22 @@ class CrossSkillContractTests(unittest.TestCase):
                     (
                         test_review_source.filled(command, chosen),
                         review_guard.SOURCE_COMMAND,
-                        (option, chosen),
-                        [name, "--run", str(run), "--role", role, f"--{option}={chosen}"],
+                        chosen,
+                        [name, "--run", str(run), "--role", role, "--", chosen],
                     )
-                    for command, chosen, name, option in zip(
+                    for command, chosen, name in zip(
                         review_source.source_commands(run, role, script=script.as_posix()),
                         (value, pattern),
                         ("source-file", "source-search"),
-                        ("path", "pattern"),
                         strict=True,
                     )
                 ],
             ]
-            for command, validator, chosen_value, expected in commands:
+            for command, validator, chosen, expected in commands:
                 self.assertIsNotNone(validator.fullmatch(command))
-                if chosen_value is not None:
+                if chosen is not None:
                     # The guard reads the whole command, and the value it reads is the one the script receives.
-                    option, chosen = chosen_value
-                    self.assertEqual(chosen, review_guard.source_value(command, option))
+                    self.assertEqual(chosen, review_guard.source_value(command))
                 for shell, (executable, arguments) in self.reviewer_hook_shells(command).items():
                     with self.subTest(command=command, shell=shell):
                         if executable is None:
@@ -782,10 +780,10 @@ class CrossSkillContractTests(unittest.TestCase):
                 statements = json.loads(result.stdout)[0]
                 if breaks_out:
                     self.assertLess(1, statements, "PowerShell runs what follows the quote")
-                    self.assertIsNone(review_guard.source_value(command, "path"))
+                    self.assertIsNone(review_guard.source_value(command))
                 else:
                     self.assertEqual(1, statements)
-                    self.assertEqual(value, review_guard.source_value(command, "path"))
+                    self.assertEqual(value, review_guard.source_value(command))
 
     def test_the_reviewer_hook_blocks_the_call_when_the_guard_is_missing_or_broken(self) -> None:
         # onFailure: block covers a guard that cannot load. The hook exits 0 with a denial so Claude Code can

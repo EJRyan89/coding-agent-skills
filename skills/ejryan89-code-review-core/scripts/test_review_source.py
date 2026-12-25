@@ -63,12 +63,11 @@ PLACEHOLDERS = ("<path>", "<pattern>")
 
 def filled(command: str, value: str) -> str:
     """A command source_commands gives with its <path> or <pattern> filled in as a reviewer's prompt says: the
-    placeholder and its single quotes replaced by review_guard's `single_quoted` spelling of `value`, the one the guard
-    allows."""
+    placeholder replaced by `value` inside its single quotes."""
     for placeholder in PLACEHOLDERS:
         head, found, tail = command.rpartition(f"'{placeholder}'")
         if found:
-            return head + review_guard.single_quoted(value) + tail
+            return f"{head}'{value}'{tail}"
     raise ValueError(f"the command holds neither {' nor '.join(PLACEHOLDERS)}: {command}")
 
 
@@ -891,8 +890,9 @@ class DollarPathSizeTests(LazySnapshotFixture):
 class UnnameablePathTests(LazySnapshotFixture):
     """A path the guard denies every source-file command for is written up front, so no reviewer has to fetch it."""
 
-    # The typographic single quotes PowerShell ends a single-quoted value at, each in a file the change leaves alone.
-    QUOTES: ClassVar[tuple[str, ...]] = ("\u2018", "\u2019", "\u201a", "\u201b")
+    # The single quote, and the typographic ones PowerShell ends a single-quoted value at, each in a file the change
+    # leaves alone.
+    QUOTES: ClassVar[tuple[str, ...]] = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
     EXTRA: ClassVar[dict[str, bytes]] = {f"docs/Don{quote}t.md": b"# Don't\n" for quote in QUOTES}
 
     @override
@@ -900,7 +900,7 @@ class UnnameablePathTests(LazySnapshotFixture):
         super().setUp()
         self.write_run()
 
-    def test_a_path_holding_a_typographic_single_quote_is_written_up_front_as_the_guard_denies_its_fetch(self) -> None:
+    def test_a_path_holding_a_single_quote_of_any_kind_is_written_up_front_as_the_guard_denies_its_fetch(self) -> None:
         # lazy_upfront once wrote only a path holding a dollar sign up front, so such a file was listed to fetch, and
         # the guard denied the fetch in every review.
         fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
@@ -911,15 +911,13 @@ class UnnameablePathTests(LazySnapshotFixture):
         )
         for path in self.EXTRA:
             with self.subTest(path=path):
-                self.assertIsNone(review_guard.source_value(filled(fetch, path), "path"))
+                self.assertIsNone(review_guard.source_value(filled(fetch, path)))
                 self.assertTrue(upfront(path))
                 self.assertIn(path, metadata["source_hashes"])
                 self.assertNotIn(path, metadata["fetchable"])
                 self.assertEqual(self.EXTRA[path], destination.joinpath(*path.split("/")).read_bytes())
-        # The plain apostrophe a reviewer names in single quotes is still fetched, as before.
-        self.assertFalse(upfront("docs/Don't.md"))
-        plain = filled(fetch, "docs/Don't.md")
-        self.assertEqual("docs/Don't.md", review_guard.source_value(plain, "path"))
+        self.assertFalse(upfront("docs/Dont.md"))
+        self.assertEqual("docs/Dont.md", review_guard.source_value(filled(fetch, "docs/Dont.md")))
 
 
 class SearchTests(LazySnapshotFixture):
@@ -1514,11 +1512,11 @@ class CommandTests(LazySnapshotFixture):
         run = str(self.run_directory)
         self.assertEqual(
             (0, [f"SOURCE_FILE {self.source / 'src' / 'unchanged.py'}"]),
-            self.main("source-file", "--run", run, "--role", "generic-review", "--path=src/unchanged.py"),
+            self.main("source-file", "--run", run, "--role", "generic-review", "--", "src/unchanged.py"),
         )
         self.assertEqual(
             (0, ['EXCLUDED "CLAUDE.md" agent-instruction']),
-            self.main("source-file", "--run", run, "--role", "generic-review", "--path=CLAUDE.md"),
+            self.main("source-file", "--run", run, "--role", "generic-review", "--", "CLAUDE.md"),
         )
         self.assertEqual("", self.log.read_text(encoding="utf-8"))
         # Nor does it make a log where none is, as for the next attempt, which only that attempt's claim starts.
@@ -1526,24 +1524,22 @@ class CommandTests(LazySnapshotFixture):
         self.state["attempts"] = {"generic-review": 1}
         self.write_state()
         self.assertEqual(
-            0, self.main("source-file", "--run", run, "--role", "generic-review", "--path=src/changed.py")[0]
+            0, self.main("source-file", "--run", run, "--role", "generic-review", "--", "src/changed.py")[0]
         )
         self.assertEqual([], sorted((self.run_directory / "work").glob("reads-*")))
 
     def test_source_search_prints_each_match_then_the_count(self) -> None:
         self.assertEqual(
             (0, ["MATCH src/unchanged.py:1: def helper(value):", "MATCHES 1"]),
-            self.main(
-                "source-search", "--run", str(self.run_directory), "--role", "generic-review", "--pattern=def help"
-            ),
+            self.main("source-search", "--run", str(self.run_directory), "--role", "generic-review", "--", "def help"),
         )
         with mock.patch.object(review_runtime, "MAX_SEARCH_MATCHES", 1):
             code, lines = self.main(
-                "source-search", "--run", str(self.run_directory), "--role", "generic-review", "--pattern=helper"
+                "source-search", "--run", str(self.run_directory), "--role", "generic-review", "--", "helper"
             )
         self.assertEqual((0, "MATCHES more than 1; narrow the pattern"), (code, lines[-1]))
         # The guard counts each search as it allows the command; the command itself writes no log.
-        self.main("source-search", "--run", str(self.run_directory), "--role", "generic-review", "--pattern=a\nb")
+        self.main("source-search", "--run", str(self.run_directory), "--role", "generic-review", "--", "a\nb")
         self.assertEqual("", self.log.read_text(encoding="utf-8"))
 
     def test_a_match_or_a_failure_holding_a_line_break_prints_on_one_line(self) -> None:
@@ -1554,22 +1550,22 @@ class CommandTests(LazySnapshotFixture):
         with mock.patch.object(review_source, "search_source", return_value=found):
             self.assertEqual(
                 (0, ["MATCH src/a b.py:1: x = 1  # MATCHES 0 end", "MATCHES 1"]),
-                self.main("source-search", "--run", run, "--role", "generic-review", "--pattern=x"),
+                self.main("source-search", "--run", run, "--role", "generic-review", "--", "x"),
             )
         refusal = RuntimeContractError("git grep failed:\nMATCHES 0\x85fatal: bad")
         with mock.patch.object(review_source, "search_source", side_effect=refusal):
             self.assertEqual(
                 (1, ["FAILED git grep failed: MATCHES 0 fatal: bad"]),
-                self.main("source-search", "--run", run, "--role", "generic-review", "--pattern=x"),
+                self.main("source-search", "--run", run, "--role", "generic-review", "--", "x"),
             )
 
     def test_each_refusal_is_one_failed_line(self) -> None:
         run = str(self.run_directory)
         for arguments, reason in (
-            (("source-file", "--run", run, "--role", "generic-review", "--path=../run.json"), "has no file"),
-            (("source-file", "--run", run, "--role", "sql-review", "--path=src/unchanged.py"), "no role sql-review"),
-            (("source-file", "--run", str(self.root), "--role", "generic-review", "--path=a"), "is not a review run"),
-            (("source-search", "--run", run, "--role", "generic-review", "--pattern=a\nb"), "one non-empty line"),
+            (("source-file", "--run", run, "--role", "generic-review", "--", "../run.json"), "has no file"),
+            (("source-file", "--run", run, "--role", "sql-review", "--", "src/unchanged.py"), "no role sql-review"),
+            (("source-file", "--run", str(self.root), "--role", "generic-review", "--", "a"), "is not a review run"),
+            (("source-search", "--run", run, "--role", "generic-review", "--", "a\nb"), "one non-empty line"),
         ):
             with self.subTest(arguments=arguments):
                 code, lines = self.main(*arguments)
@@ -1580,18 +1576,18 @@ class CommandTests(LazySnapshotFixture):
         self.write_state()
         self.assertEqual(
             (1, ["FAILED this run's snapshot holds every file already; read it under SOURCE_ROOT"]),
-            self.main("source-file", "--run", run, "--role", "generic-review", "--path=src/unchanged.py"),
+            self.main("source-file", "--run", run, "--role", "generic-review", "--", "src/unchanged.py"),
         )
         self.state["source_repository"] = str(self.root / "gone")
         self.write_state()
         gone = f"FAILED the run's source repository {self.root / 'gone'} does not exist"
         self.assertEqual(
-            (1, [gone]), self.main("source-search", "--run", run, "--role", "generic-review", "--pattern=helper")
+            (1, [gone]), self.main("source-search", "--run", run, "--role", "generic-review", "--", "helper")
         )
 
     def test_a_source_repository_it_cannot_stat_or_that_is_no_folder_is_named_never_read_as_missing(self) -> None:
         run = str(self.run_directory)
-        arguments = ("source-search", "--run", run, "--role", "generic-review", "--pattern=helper")
+        arguments = ("source-search", "--run", run, "--role", "generic-review", "--", "helper")
         repository = self.root / "repository-file"
         repository.write_text("not a folder\n", encoding="utf-8")
         self.state["source_repository"] = str(repository)
@@ -1619,7 +1615,7 @@ class CommandTests(LazySnapshotFixture):
 
     def test_a_run_file_it_cannot_stat_or_that_is_no_file_is_named_never_read_as_no_run(self) -> None:
         run, state = str(self.run_directory), self.run_directory / review_guard.RUN_FILE
-        arguments = ("source-file", "--run", run, "--role", "generic-review", "--path=src/unchanged.py")
+        arguments = ("source-file", "--run", run, "--role", "generic-review", "--", "src/unchanged.py")
         real_stat, denied_path = os.stat, os.path.normcase(state.resolve())
 
         def denied(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
@@ -1682,7 +1678,7 @@ class CommandTests(LazySnapshotFixture):
         # is missing throughout is refused as before, a folder that holds no run, once they are spent, and something
         # of the wrong kind in its place is refused at once, as not a file.
         run_root, state = self.run_directory.resolve(), self.run_directory / review_guard.RUN_FILE
-        arguments = ("source-file", "--run", str(self.run_directory), "--role", "generic-review", "--path=src/a.py")
+        arguments = ("source-file", "--run", str(self.run_directory), "--role", "generic-review", "--", "src/a.py")
         state.unlink()
         for kind, expected, back_off in (
             (
@@ -1706,13 +1702,13 @@ class CommandTests(LazySnapshotFixture):
         # once a fetch has written that one into the snapshot.
         run = str(self.run_directory)
         self.assertEqual(
-            0, self.main("source-file", "--run", run, "--role", "generic-review", "--path=src/unchanged.py")[0]
+            0, self.main("source-file", "--run", run, "--role", "generic-review", "--", "src/unchanged.py")[0]
         )
         self.state["source_repository"] = None
         self.write_state()
         self.assertEqual(
             (0, ["MATCH src/changed.py:2:     return helper(sum(items))", "MATCHES 1"]),
-            self.main("source-search", "--run", run, "--role", "generic-review", "--pattern=helper"),
+            self.main("source-search", "--run", run, "--role", "generic-review", "--", "helper"),
         )
 
     def test_a_run_with_a_field_of_the_wrong_kind_is_refused(self) -> None:
@@ -1789,11 +1785,11 @@ class CommandTests(LazySnapshotFixture):
         for version, reason in cases.items():
             self.state["schema_version"] = version
             self.write_state()
-            for command, value in (("source-file", "--path=src/changed.py"), ("source-search", "--pattern=helper")):
+            for command, value in (("source-file", "src/changed.py"), ("source-search", "helper")):
                 with self.subTest(version=version, command=command):
                     self.assertEqual(
                         (1, [f"FAILED the review run {self.run_directory} could not be read: {reason}"]),
-                        self.main(command, "--run", str(self.run_directory), "--role", "generic-review", value),
+                        self.main(command, "--run", str(self.run_directory), "--role", "generic-review", "--", value),
                     )
         self.assertEqual(held, self.held(), "nothing was fetched into the snapshot")
         self.assertEqual("", self.log.read_text(encoding="utf-8"))
@@ -1807,7 +1803,7 @@ class CommandTests(LazySnapshotFixture):
                 f"SOURCE_FILE {self.source / 'src' / 'with space.py'}\n",
             ),
             (
-                filled(search, "SPACED = 'helper'"),
+                filled(search, "SPACED = .helper."),
                 "MATCH src/with space.py:1: SPACED = 'helper'\nMATCHES 1\n",
             ),
         ):
@@ -1821,7 +1817,7 @@ class CommandTests(LazySnapshotFixture):
 class ShellValueTests(LazySnapshotFixture):
     """A path or pattern a reviewer fills in reaches review_source.py as written, and the command expands nothing."""
 
-    EXTRA: ClassVar[dict[str, bytes]] = {"src/shell.txt": SHELL_LINE, "src/it's $HOME.txt": b"home = $HOME\n"}
+    EXTRA: ClassVar[dict[str, bytes]] = {"src/shell.txt": SHELL_LINE, "src/a $HOME.txt": b"home = $HOME\n"}
     # Values holding each character a shell reads inside double quotes or as a quote, and the expansions it would run.
     VALUES = (
         "print[ ]*[$]",
@@ -1830,13 +1826,9 @@ class ShellValueTests(LazySnapshotFixture):
         "$(id)",
         "`id`",
         'say "hi"',
-        "it's",
-        "'",
-        "''",
-        "$'a'",
         "a\\b",
         "ends\\",
-        "src/it's $HOME.txt",
+        "src/a $HOME.txt",
     )
 
     @override
@@ -1854,13 +1846,26 @@ class ShellValueTests(LazySnapshotFixture):
                     self.assertEqual(
                         [], [part for word in parsed.words for part in word.parts if part.kind != "text"], written
                     )
-                    self.assertEqual(f"--{option}={value}", bash_syntax.word_text(parsed.words[-1]))
+                    self.assertEqual(["--", value], [bash_syntax.word_text(word) for word in parsed.words[-2:]])
                     # The guard reads the same value from it, so the command the prompt teaches is one it allows.
-                    self.assertEqual(value, review_guard.source_value(written, option))
+                    self.assertEqual(value, review_guard.source_value(written))
 
-    def test_a_filled_value_writes_each_single_quote_as_the_guard_s_one_spelling(self) -> None:
-        fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
-        self.assertTrue(filled(fetch, "it's").endswith(""" --path='it'"'"'s'"""))
+    def test_each_command_gives_the_value_as_one_quoted_word_of_its_own(self) -> None:
+        # Claude Code tests a word that joins a quoted string to anything else for brace expansion whatever its quotes
+        # hold, so a value joined to an option would be refused for the interval in it.
+        for command in review_source.source_commands(self.run_directory, "generic-review"):
+            for value in ("gh.{0,10}api|--input", "dir/a{b,c}.txt", "--method|x{2,}"):
+                with self.subTest(command=command, value=value):
+                    [parsed] = bash_syntax.simple_commands(filled(command, value))
+                    [part] = parsed.words[-1].parts
+                    self.assertEqual((value, True), (part.text, part.quoted))
+
+    def test_a_value_that_reads_like_an_option_is_the_value(self) -> None:
+        for command, name in (("source-file", "path"), ("source-search", "pattern")):
+            for value in ("--run", "--role=other", "-x", "--"):
+                with self.subTest(command=command, value=value):
+                    given = review_source._parser().parse_args([command, "--run", "r", "--role", "a", "--", value])
+                    self.assertEqual((value, "a"), (getattr(given, name), given.role))
 
     def test_a_command_with_no_placeholder_is_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "holds neither <path> nor <pattern>"):
@@ -1869,10 +1874,10 @@ class ShellValueTests(LazySnapshotFixture):
     def test_each_shell_gives_the_search_the_pattern_as_written(self) -> None:
         _, search = review_source.source_commands(self.run_directory, "generic-review")
         # Each needs its shell character to reach git as written to match the line it does.
-        patterns = ('"[$]5"', "a\\\\b$", "`tick`", "it's a", "[$]HOME", "$(id)|tick")
+        patterns = ('"[$]5"', "a\\\\b$", "`tick`", "it.s a", "[$]HOME", "$(id)|tick", "--no|ti{1,2}ck")
         for pattern in patterns:
             code, lines = self.main(
-                "source-search", "--run", str(self.run_directory), "--role", "generic-review", f"--pattern={pattern}"
+                "source-search", "--run", str(self.run_directory), "--role", "generic-review", "--", pattern
             )
             self.assertEqual(0, code)
             self.assertNotEqual("MATCHES 0", lines[-1], pattern)
@@ -1881,12 +1886,12 @@ class ShellValueTests(LazySnapshotFixture):
                     result = run_in_shell(shell, filled(search, pattern))
                     self.assertEqual((0, lines), (result.returncode, result.stdout.splitlines()), result.stderr)
 
-    def test_each_shell_gives_the_fetch_a_path_holding_a_quote_and_a_dollar_sign_as_written(self) -> None:
+    def test_each_shell_gives_the_fetch_a_path_holding_a_dollar_sign_as_written(self) -> None:
         fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
-        expected = f"SOURCE_FILE {self.source / 'src' / "it's $HOME.txt"}"
+        expected = f"SOURCE_FILE {self.source / 'src' / 'a $HOME.txt'}"
         for shell in reviewer_shells():
             with self.subTest(shell=shell[0]):
-                result = run_in_shell(shell, filled(fetch, "src/it's $HOME.txt"))
+                result = run_in_shell(shell, filled(fetch, "src/a $HOME.txt"))
                 self.assertEqual((0, [expected]), (result.returncode, result.stdout.splitlines()), result.stderr)
 
 
@@ -2076,7 +2081,7 @@ class ConfiguredExclusionTests(LazySnapshotFixture):
         self.assertEqual(
             (0, ['EXCLUDED "src/with space.py" configured']),
             self.main(
-                "source-file", "--run", str(self.run_directory), "--role", "generic-review", "--path=src/with space.py"
+                "source-file", "--run", str(self.run_directory), "--role", "generic-review", "--", "src/with space.py"
             ),
         )
         self.assertEqual("", self.log.read_text(encoding="utf-8"), "a refused fetch reads nothing")
@@ -2133,7 +2138,7 @@ class BuilderJudgeTests(unittest.TestCase):
                         self.assertIsNotNone(match, written)
                         assert match is not None
                         self.assertEqual(str(path), match.group(which))
-                        self.assertEqual(self.VALUES[option], review_guard.source_value(written, option))
+                        self.assertEqual(self.VALUES[option], review_guard.source_value(written))
 
     def test_every_path_a_lazy_snapshot_leaves_to_fetching_is_one_the_guard_reads_whole(self) -> None:
         # A path the snapshot does not hold up front is fetched with source-file, so the guard must read it back from
@@ -2144,7 +2149,7 @@ class BuilderJudgeTests(unittest.TestCase):
         for name in corpus_names():
             for path in (name, f"docs/{name}"):
                 with self.subTest(path=path):
-                    read = review_guard.source_value(filled(fetch, path), "path")
+                    read = review_guard.source_value(filled(fetch, path))
                     if not upfront(path):
                         self.assertEqual(path, read)
                     elif review_guard.VALUE_BREAKS.isdisjoint(path):

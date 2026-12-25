@@ -1029,8 +1029,9 @@ SourceCommands = tuple[str | None, str]
 
 SOURCE_RULE = """
 - SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose
-  path holds a $, so a file missing there may still be in the head commit. It holds a code file
-  kept in an agent folder in source-snapshot-text, with each agent folder's dot spelled dot-:
+  path holds a $ or a single quote, so a file missing there may still be in the head commit. It
+  holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's
+  dot spelled dot-:
   .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,
   run this command with its repository-relative path in place of <path>, then Read the file it
   prints:
@@ -1040,8 +1041,8 @@ SOURCE_RULE = """
   run this command with an extended regular expression in place of <pattern>, rather than
   Grep or Glob over SOURCE_ROOT:
   {search}
-  Put the path or pattern between the single quotes as it is, on one line, writing each
-  single quote in it as '"'"'. Claude Code asks before running a command in which a $
+  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write
+  each single quote as . instead. Claude Code asks before running a command in which a $
   stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$]."""
 
 # The rule a role its reviewer manifest holds to a source read (`reads_source`) is given, and no other role: check and
@@ -1790,8 +1791,8 @@ def _source_rule(source_commands: SourceCommands | None) -> str:
 - To search the code, run this command with an extended regular expression in place of
   <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:
   {search}
-  Put the pattern between the single quotes as it is, on one line, writing each single
-  quote in it as '"'"'. Claude Code asks before running a command in which a $ stands
+  Put the pattern between the single quotes as it is, on one line, but write each single
+  quote in it as . instead. Claude Code asks before running a command in which a $ stands
   before a letter, even in single quotes, so write a dollar sign in a pattern as [$]."""
 
 

@@ -4820,9 +4820,7 @@ class GuardClaimTests(PipelineFixture):
         self.claim_by_guard(retry, "a73176509870d6114")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = review_source.main(
-                ["source-file", "--run", str(run), "--role", role["id"], "--path=review/rules.md"]
-            )
+            code = review_source.main(["source-file", "--run", str(run), "--role", role["id"], "--", "review/rules.md"])
         fetched = run / "source" / "review" / "rules.md"
         self.assertEqual((0, f"SOURCE_FILE {fetched}\n"), (code, out.getvalue()))
         event = {
@@ -9206,16 +9204,13 @@ class FixtureCanaryTests(PipelineFixture):
         arguments = guard.SOURCE_COMMAND.fullmatch(command)
         if arguments is None:
             raise AssertionError(f"not a source command: {command}")
-        option = arguments.group("option")
-        value = guard.source_value(command, option)
+        value = guard.source_value(command)
         if value is None:
             raise AssertionError(f"not a value the guard reads: {command}")
         run, identity = arguments.group("run"), arguments.group("role")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = review_source.main(
-                [arguments.group("command"), "--run", run, "--role", identity, f"--{option}={value}"]
-            )
+            code = review_source.main([arguments.group("command"), "--run", run, "--role", identity, "--", value])
         return code, out.getvalue().splitlines()
 
     def test_a_fixture_canary_records_its_snapshot_and_reads_and_prints_them_on_stats_lines(self) -> None:
