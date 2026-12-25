@@ -1005,7 +1005,8 @@ SENTENCE_START = re.compile(r"(?<=[.!?;])\s+(?=[A-Z`*(])")
 # Where a clause starts within a sentence, for a relative clause's reach.
 CLAUSE_START = re.compile(r"[,;:\u2014]")
 # A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
-# prints: the real prompt is written at runtime and the audit cannot see it.
+# prints: the real prompt is written at runtime and the audit cannot see it. A stated limit, since no skill here writes
+# either: a placeholder in backticks, as in read `<brief>`, and "then follow it" for "and follow it" are not matched.
 RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
 SCRIPT_PATH = re.compile(r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
@@ -6627,7 +6628,9 @@ def report() -> list[str]:
 def findings(report_path: Path, directory: Path, git: GitClient | None = None) -> list[str]:
     """Write the findings of the report at `report_path`, an audit of the skill folder `directory`, beside it as a
     reviewer result, and name the commit measured and the file; or name why no file is written, when the folder's
-    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds."""
+    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds. A
+    report inside a skills directory is refused before anything is removed, so the findings file an earlier run left
+    beside it stays: the refusal guards that directory, which nothing here writes into or removes from."""
     holding = skills_directory_holding(report_path)
     if holding is not None:
         raise InputError(
