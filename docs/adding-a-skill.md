@@ -250,10 +250,11 @@ word it holds; a quoted value holding neither, as the regex `local re='(^|/)x$'`
 subscript is a glob or a brace expansion's word, read with its text, so `read a['$(x)']` is refused too. Every builtin Bash's `compgen -b` lists is decided there. So is a use of `tar`,
 `sort`, or `awk` that may start a program, as `command_wrappers.started_program` reads each: `tar -I zstd`,
 `--use-compress-program`, or `--to-command`; `sort --compress-program`; and an `awk` program that calls `system()`,
-pipes to or from a command, or is in a file or a variable. Declare the program and run it as a command of its own, as
+pipes to or from a command, or is in a file or a variable; for the last, audit-skill reports the runtime need and
+names no program. Declare the program and run it as a command of its own, as
 `zstd -dc a.tar.zst | tar -xf -`, or move the work to a tested script. These go unread, stated limits, and no script
 here writes one: an option word of `tar` or `sort` a variable holds, as `tar "$option"`; an option GNU tar takes from
-`TAR_OPTIONS`; a compressor `tar` starts for a flag of its own, as `-J` starts `xz`; sed's `e`, which GNU's build alone
+`TAR_OPTIONS`; an `awk` program `xargs` or find's `-exec` fills in from what it reads; a compressor `tar` starts for a flag of its own, as `-J` starts `xz`; sed's `e`, which GNU's build alone
 has; and a program git starts, as `git bisect run` or a `!` alias does. The policy does not see, and no script here
 writes: an ANSI-C `$'...'` word whose escape spells such a substitution, or an ANSI-C `$'...'` value whose escape
 spells a compound assignment's `(` or its substitution, as `declare -a a=$'\x28$(x))'`; a declaration's value a

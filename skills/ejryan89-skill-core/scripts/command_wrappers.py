@@ -13,8 +13,9 @@ cannot read. So is a use of tar, sort, or awk that may start a program (started_
 from it.
 
 Limits, each a form no repository script writes: sed's `e`, which GNU's build alone has, a compressor tar starts for a
-flag of its own, as -J starts xz, an option GNU tar takes from TAR_OPTIONS, and a program git itself starts, as `git
-bisect run` or a `!` alias does, are not read as starting one.
+flag of its own, as -J starts xz, an option GNU tar takes from TAR_OPTIONS, an awk program xargs or find's -exec fills
+in from what it reads, and a program git itself starts, as `git bisect run` or a `!` alias does, are not read as
+starting one.
 """
 
 from __future__ import annotations
@@ -269,9 +270,9 @@ STARTING_OPTIONS = {
 }
 WHOLE_OPTIONS = frozenset({"--checkpoint"})
 # tar's letters that start a program, -I and -F, and those that take a value, so the rest of a dashed bundle is no
-# letter.
+# letter. -H and -L take one in GNU's build alone, so the letters after either are read, which may refuse a GNU value.
 TAR_STARTING_LETTERS = frozenset("IF")
-TAR_VALUED_LETTERS = frozenset("bCfgHKLNTVX")
+TAR_VALUED_LETTERS = frozenset("bCfgKNTVX")
 AWKS = frozenset({"awk", "mawk", "nawk"})
 # The parts of an awk program: what ends no operand, a blank, a continued line, or a comment; a string; a name; and a
 # number, an operator `|` must be told from, or any other character.
@@ -393,8 +394,10 @@ def started_program(name: str, rest: list[str]) -> str | None:
     """Why a use of tar, sort, or awk, given its words after its name, may start a program no reader reads, or None:
     tar or sort given an option that starts one, in tar's old spelling of letters with no dash too, or awk given a
     program that may (awk_start), or one no reader reads, a file's or one only running settles, or an option but -F
-    and -v. Each is read under a BUILD_PREFIXES prefix too, and tar as bsdtar. A stated limit, since no script here
-    writes one: an option word of tar or sort only running settles is read as the literal its text is."""
+    and -v. Each is read under a BUILD_PREFIXES prefix too, and tar as bsdtar. A parameter in `rest` is the text it is
+    given as: the command policy and git_subcommands read a command again with each UNREAD_PART, so `awk "$prog"` is
+    refused, and audit-skill's program reader does not, so its git reader reports the need. A stated limit, since no
+    script here writes one: an option word of tar or sort only running settles is read as the literal its text is."""
     names = {*STARTING_OPTIONS, *AWKS}
     if name == "bsdtar":
         name = "tar"

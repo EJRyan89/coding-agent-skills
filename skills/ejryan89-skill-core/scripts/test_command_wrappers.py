@@ -186,6 +186,9 @@ UNSETTLED = "awk may start a program in text whose reading is in doubt"
         (["tar", "-W", "use-compress-program=x", "-xf", "a"], "tar --use-compress-program"),
         (["bsdtar", "-xWuse-comp=x", "-f", "a"], "bsdtar --use-comp"),
         (["tar", "-xWF", "x"], "tar -F"),
+        # bsdtar's -L and -H take no value, so the letters after either are read.
+        (["tar", "-cLWuse-compress-program=x", "-f", "a", "b"], "tar --use-compress-program"),
+        (["tar", "-cHWuse-compress-program=x", "-f", "a", "b"], "tar --use-compress-program"),
         (["sort", "-S", "1", "--compress-program=git push"], "sort --compress-program"),
         (["sort", "f", "--comp", "x"], "sort --comp"),
         (["awk", 'BEGIN{system("git push")}'], SYSTEM),
@@ -250,6 +253,8 @@ def test_a_use_of_tar_sort_or_awk_that_may_start_a_program_leaves_it_unread(word
         ["awk"],
         ["awk", "-F"],
         ["awk", "--"],
+        # A lone - ends awk's options and is its program.
+        ["awk", "-", "-f", "f"],
         ["awk", "-F", "\\t", '$2 != "deploy.py"'],
         ["awk", "-F|", "-v", "x=1", '$1 ~ /a|b/ || $2 { print "x|y" } # a | b'],
         ["awk", 'BEGIN { for (n in ENVIRON) if (n ~ /^GIT_(TRACE|DIR)[|"]/) print n }'],

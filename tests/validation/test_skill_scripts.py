@@ -22,12 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import command_wrappers
 import skill_scripts
+from bash_syntax import simple_commands
 from call_tables import EVENT_LOOP
 from command_wrappers import UNREAD_PROGRAM
 from skill_scripts import (
     CLIENT_CLASSES,
     COMMAND_RUNNERS,
     CommandReader,
+    _parameter_awk_programs,
     client_command_problems,
     command_reader,
     console_entry_points,
@@ -35,6 +37,7 @@ from skill_scripts import (
     gh_filter_problems,
     main_blocks,
     optional_tool_placement_problems,
+    reading_words,
     script_contract_problems,
     secret_named_function_problems,
     shell_commands,
@@ -1918,8 +1921,17 @@ class SkillScriptsFixtures(unittest.TestCase):
         self.assertEqual(
             {"sort", f"{UNREAD_PROGRAM}sort --compress-program"}, shell_commands("sort --compress-program=x")
         )
-        started = f"{UNREAD_PROGRAM}awk may start a program through system()"
-        self.assertEqual({"awk", started}, shell_commands("awk 'BEGIN { system(\"x\") }'"))
+        for script, program, why in (
+            ("tar --use-compress-program=x -xf a", "tar", "--use-compress-program"),
+            ("tar -xf a --to-command=x", "tar", "--to-command"),
+            ("awk 'BEGIN { system(\"x\") }'", "awk", "may start a program through system()"),
+            ("awk '{ print | \"x\" }'", "awk", "may start a program through a pipe"),
+            ("awk -f run.awk f", "awk", "-f"),
+            # A program already refused is not read again with its parameter unsettled.
+            ('awk "BEGIN { system(1); $body }"', "awk", "may start a program through system()"),
+        ):
+            with self.subTest(script=script):
+                self.assertEqual({program, f"{UNREAD_PROGRAM}{program} {why}"}, shell_commands(script))
 
     def test_an_awk_program_a_parameter_holds_is_one_no_reader_reads(self) -> None:
         # Bash hands awk the parameter's value, which may call system(), so the reader takes no literal from its name.
@@ -1948,6 +1960,9 @@ class SkillScriptsFixtures(unittest.TestCase):
         ):
             with self.subTest(script=script):
                 self.assertEqual(programs, shell_commands(script))
+        # The second reading adds awk's refusal alone, never another program the first reading already judged.
+        (command,) = simple_commands('xargs "$tool" awk')
+        self.assertEqual(set(), _parameter_awk_programs(command, reading_words(command)[0]))
 
     def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
         # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
