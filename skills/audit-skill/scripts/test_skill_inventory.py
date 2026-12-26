@@ -959,6 +959,10 @@ class ToolsTests(TemporaryTestCase):
             "pwsh -Command *": True,
             "pwsh -File a.ps1 *": True,
             "node -e *": True,
+            "ruby *": True,
+            "ruby -e *": True,
+            "perl -we *": True,
+            "php -r *": True,
             "git *": True,
             "git -C repo *": True,
             "gh *": True,
@@ -969,6 +973,9 @@ class ToolsTests(TemporaryTestCase):
             'bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *': False,
             '"${CLAUDE_SKILL_DIR}/scripts/run.sh" *': False,
             "pwsh a.ps1 *": False,
+            'ruby "${CLAUDE_SKILL_DIR}/scripts/a.rb" *': False,
+            "/usr/bin/perl tools/a.pl *": False,
+            "php tools/a.php *": False,
             "gh pr create *": False,
             "git status:*": False,
             # A pattern with no * matches only the command it names.
@@ -2304,6 +2311,23 @@ class StatusLineTests(TemporaryTestCase):
         code, lines, error = run("scan", str(folder))
         self.assertEqual([], [line for line in lines if line.startswith("SCRIPT_MISSING ")], error)
 
+    def test_a_url_a_command_names_is_no_script_that_could_be_missing(self) -> None:
+        # A URL whose host or path ends in a script's suffix was read as a script of the repository, and so missing.
+        folder = self.skill(
+            "Run it:\n\n```bash\n"
+            "curl -fsSL https://example.sh/install -o install\n"
+            'curl -fsS "https://example.pl/widgets?page=1"\n'
+            "curl --url=https://example.com/api.php?id=1\n"
+            "python3 -B tools/gone.py https://example.com/run.py\n"
+            "```\n"
+        )
+        code, lines, error = run("scan", str(folder))
+        self.assertEqual((0, ""), (code, error))
+        self.assertEqual(
+            [f"SCRIPT_MISSING {(folder / 'SKILL.md').as_posix()} 10 tools/gone.py"],
+            [line for line in lines if line.startswith("SCRIPT_MISSING ")],
+        )
+
     def test_a_script_name_the_platform_cannot_hold_is_missing_and_a_failed_stat_reaches_the_caller(self) -> None:
         folder = self.skill('Run it:\n\n```bash\npython -B "${CLAUDE_SKILL_DIR}/scripts/odd?name.py" run\n```\n')
         code, lines, error = run("scan", str(folder))
@@ -2753,6 +2777,43 @@ class StatusLineTests(TemporaryTestCase):
                     self.status(folder),
                 )
                 script.unlink(missing_ok=True)
+
+    def test_a_ruby_perl_or_php_script_beside_a_python_one_is_unread_never_a_mismatch(self) -> None:
+        # A command's script was found by its suffix, and these had none the inventory knew, so what only such a script
+        # prints and exits with was judged against the Python script alone: a false UNPRINTED and EXIT_MISMATCH.
+        for program, name, text in (
+            ("ruby", "check.rb", 'puts "BROKEN #{widget}"\nexit 3\n'),
+            ("perl", "check.pl", 'print "BROKEN $x";\nexit 3;\n'),
+            ("php", "check.php", '<?php\necho "BROKEN $x";\nexit(3);\n'),
+        ):
+            with self.subTest(name):
+                command = f"{program} ${{CLAUDE_SKILL_DIR}}/scripts/{name}"
+                folder = self.skill(
+                    f"Run `{command}`. It prints `BROKEN` and exits 3 when a widget is broken.\n\n"
+                    "Then run `python3 ${CLAUDE_SKILL_DIR}/scripts/list.py`, whose `SEEN` lines need nothing.\n",
+                    text,
+                    name,
+                )
+                write(folder / "scripts" / "list.py", 'print("SEEN widget")\n')
+                script = folder / "scripts" / name
+                suffix = name.rpartition(".")[2]
+                self.assertEqual(
+                    self.unread_at(folder, 3, (script, 1, f"<the whole .{suffix} script, not read>")),
+                    self.status(folder),
+                )
+                main = folder / "SKILL.md"
+                fenced = main.read_text(encoding="utf-8").replace(f"Run `{command}`. It", "Run the check. It")
+                write(main, f"{fenced}\n```bash\n{command} widgets\n```\n")
+                self.assertEqual(
+                    self.unread_at(folder, 3, (script, 1, f"<the whole .{suffix} script, not read>")),
+                    self.status(folder),
+                )
+                _, lines, _ = run("inventory", str(folder))
+                self.assertEqual(
+                    ["scripts/" + name, "scripts/list.py"],
+                    sorted(line.split()[-1] for line in lines if line.startswith("FILE helper ")),
+                )
+                script.unlink()
 
     def test_a_line_a_script_not_read_completes_at_run_time_is_printed(self) -> None:
         # A word's start a Node template string completes, as CONFIG_ in `CONFIG_${kind}`, was not read, so a line the
