@@ -199,8 +199,8 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
         self.assertEqual(
             '{\n    "required_vars": [],\n    "shared_deps": ["runtime-compatibility.md"],\n    "tools": ["gh"],\n'
             '    "opt_in": true,\n    "runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": '
-            '{"level": "partial", "needs": ["user-only-start"], "reason": "A headless copilot -p session cannot start '
-            'it; start it from an interactive session."}}\n}\n',
+            '{"level": "partial", "needs": ["user-only-start"], "reason": "A headless session of this runtime cannot '
+            'start it; start it from an interactive session."}}\n}\n',
             (self.root / "deploy-meta" / "tidy.json").read_text(encoding="utf-8"),
         )
         self.assertIn(

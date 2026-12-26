@@ -56,7 +56,7 @@ from skill_layout import (
 from skill_scripts import WORKING_FILES_DOC, skill_command_problems
 from validation_support import REPOSITORY_SKILLS, SKILL_GUIDE, write_fixture_tree
 
-from deployer import platform_support
+from deployer import platform_support, verify
 
 # The AppleDouble header macOS opens each `._<name>` sidecar with on a FAT, exFAT, or SMB volume, written out
 # independently of apple_double.HEADER, and a sidecar's first bytes, planted so a test holds on every platform.
@@ -2318,6 +2318,11 @@ def test_a_table_row_and_a_sentence_whose_subject_is_the_deployer_are_left_unrea
             write_fixture_tree(root, {GUIDANCE: SOURCES_RECORD, name: page})
             problems = runtime_statement_source_problems(root)
             assert [problem.split(" ", 1)[0] for problem in problems] == ([f"{name}:3"] if read else []), problems
+
+
+def test_each_runtimes_support_page_is_the_one_verify_names() -> None:
+    # A reader who follows verify's line and the policy that holds a page to the metadata read the same page.
+    assert skill_layout.RUNTIME_PAGES is verify.SUPPORT
 
 
 def test_the_runtime_page_policy_reads_no_skill_support_in_the_installation_guide(tmp_path: Path) -> None:
