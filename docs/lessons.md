@@ -151,9 +151,12 @@ or removed fails validation until its pattern follows it.
   `rg -n '(\[\[?|test) +! +-[a-zA-Z] ' skills --glob '*.sh'` before a FAILED line, a folder, a link to nothing, or a
   path a stat cannot examine named as missing; `read_text(`, `read_bytes(`, or `open(` of a path the user, the
   repository, or an earlier step gives, where nothing first says the path is a regular file, which waits for as long as
-  nothing writes to a FIFO in the file's place, and where `read_regular` should read.
+  nothing writes to a FIFO in the file's place, and where `read_regular` should read;
+  `rg -nU "except FieldError:\n\s+return None" -g '*.py' .`, or another
+  error of a field or a shape, where the caller maps the None to a verdict, as a malformed answer once made a reviewed
+  pull request stale, but not where None is the safe answer, such as a lock that may still be held.
 - **Examples:** #1320, #1365, #1599, #1601, #1887, #1888, #2090, #2091, #2131, #2133, #2182, #2185, #2205, #2218, #2236,
-  #2245, #2727, #2301, #3185
+  #2245, #2727, #2301, #3185, #3380
 
 ### Evidence that was never produced is never a pass
 
@@ -287,9 +290,10 @@ or removed fails validation until its pattern follows it.
   not be measured, or a file a reader skips where its docstring says the command fails on one;
   an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program
   missing, where a temporary file the runner cannot make or a working folder that does not exist raises it too, and
-  only `executable_locator:located_command` decides that a program is missing.
+  only `executable_locator:located_command` decides that a program is missing; a test's comment that concedes the output
+  it pins names the wrong thing, such as `even when only the base moved` above a message that names the head.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
-  #2766, #2794, #2805, #2824, #2754, #3186, #3373, #4205
+  #2766, #2794, #2805, #2824, #2754, #3186, #3373, #3379, #4205
 
 ### A refusal ends with the step to take
 
@@ -1082,6 +1086,22 @@ or removed fails validation until its pattern follows it.
   baseline taken after a check that already decided from the same state.
 - **Examples:** #4424
 
+### A decision another process acts on is made again where it acts
+
+- **Rule:** When one process reads a state and another acts on what it read, the one that acts reads the state again
+  under its own lock and refuses when the decision no longer holds, and the first passes it the decision to check, never
+  an instruction to skip the check.
+- **Why:** Another session can change the state between the read and the act, as a user's pin made after the update read
+  its own was replaced without being named.
+- **Use:** `deployer.pipeline:_refuse_unpinning`, which decides whose the pin is from the manifest read under the lock,
+  through `deployer.source_ref:replaceable_release_pin`, when update-coding-agent-skills passes the option that lets it
+  move only its own pin, rather than the one that replaces any.
+- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`
+- **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
+  passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
+  program started later refuses a state that the option passed to it lets through.
+- **Examples:** #3375
+
 ### A bound on a file's size holds on the bytes read
 
 - **Rule:** A reader that refuses a file past a size reads at most that size and one byte more, and refuses on what it
@@ -1329,7 +1349,9 @@ or removed fails validation until its pattern follows it.
   `validate_repository_identity(` but are kept as written, while lookups use the lowercase form it returns; two
   names whose `(st_dev, st_ino)`, `os.path.samestat`, or `samefile` agree taken for one name, which two hard links
   also give; `name_key` compared with a fixed name a program opens, such as `SKILL.md` or `AGENTS.md`, which merges
-  names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a URL's user or
+  names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a walked entry's
+  name compared with such a name by `==`, `!=`, or `in`, which misses the `skill.md` a runtime opens where the folder
+  folds case; a URL's user or
   host matched by a character class such as `[^@/]` that lets a `?` or `#` through, which ends the authority where git
   and `urllib.parse.urlsplit` read it; `sorted(` of a list of paths bound earlier, with no `key=`.
 - **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753, #4710
@@ -1818,13 +1840,16 @@ or removed fails validation until its pattern follows it.
   `review_insights:refuse_absent_archive`, which a report made from an archive runs before it is written again.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   whose "manifest missing beside a pending run" row holds the deployment and the dry run to one refusal,
-  `tests/deployer/test_recovery_migration.py::ManifestStateTests`, and
-  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`
+  `tests/deployer/test_recovery_migration.py::ManifestStateTests`,
+  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`, and, for a code-review run list,
+  `skills/ejryan89-code-review-core/scripts/test_review_pipeline_main.py::PrepareTests::test_a_call_stopped_while_preparing_leaves_its_group_pending_and_each_recorded_run_listed`
 - **Search for:** `manifest.load(` or another loader that returns a default for a missing file, read to decide
   something a journal, a lock, or a staging folder written after that file still depends on; `.get("last_run_id", "")`
   read where the file may be missing; a file that holds what a user recorded, written again from sources whose reader
-  answers an empty list for a missing folder.
-- **Examples:** #2312, #4769
+  answers an empty list for a missing folder; a list of work saved with items taken out of it, such as
+  `runs["pending"] = rest` before `atomic_write_json(path, runs)`, ahead of the write that records what became of them,
+  so a run stopped between the two leaves items no record holds and a reader of the list answers that all is done.
+- **Examples:** #2312, #3381, #4769
 
 ### A link to nothing is missing to a reader and taken to a writer
 
