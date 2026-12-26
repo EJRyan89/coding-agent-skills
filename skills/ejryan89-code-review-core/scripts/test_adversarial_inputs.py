@@ -3434,9 +3434,14 @@ class ClosingIssueTests(AdversarialFixture):
             self.assertIsNone(guard.decide({**other, "tool_input": {"file_path": str(run / "pull-request-body.md")}}))
             refused = guard.decide({**other, "tool_input": {"file_path": str(run / "closing-issues.json")}})
             self.assertIn("holds one it does not", refused or "")
-            # Nor does it read the result of the specialist given them, wherever the run says that result can lie.
+            # Nor does it read the result of the specialist given them, wherever the run says that result can lie, or
+            # the one finalize assembles from every role's.
             results = [Path(role["result_file"]), *(Path(files["result_file"]) for files in role["retries"])]
-            for result in [*results, *(review_run.accepted_result({"result_file": str(name)}) for name in results)]:
+            for result in [
+                *results,
+                *(review_run.accepted_result({"result_file": str(name)}) for name in results),
+                Path(review_run.load_run(run)["result_path"]),
+            ]:
                 with self.subTest(result=result.name):
                     refused = guard.decide({**other, "tool_input": {"file_path": str(result)}})
                     self.assertIn("is or holds another reviewer's result", refused or "")

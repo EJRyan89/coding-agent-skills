@@ -174,6 +174,11 @@ def test_the_inline_seal_refuses_a_folder_it_cannot_list_rather_than_leave_its_f
     assert str(work) == raised.value.filename
 
 
+def test_the_copy_check_accepts_lies_beside_the_result_under_its_name(tmp_path: Path) -> None:
+    role = {"result_file": str(tmp_path / "work" / "sql-review.retry-1.result.json")}
+    assert review_run.accepted_result(role) == tmp_path / "work" / "sql-review.retry-1.result.json.accepted"
+
+
 @pytest.mark.parametrize("name", ["source", review_run.SOURCE_REPOSITORY])
 def test_the_inline_seal_never_lists_the_snapshot_or_the_fixture_repository(tmp_path: Path, name: str) -> None:
     # Their own manifest and blob ids hold them, so the seal prunes them unlisted and a refused listing there is moot.

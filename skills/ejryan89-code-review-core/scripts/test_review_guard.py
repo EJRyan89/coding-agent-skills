@@ -539,6 +539,30 @@ class WithheldInputTests(GuardFixture):
             with self.subTest(name=name):
                 self.assertIsNone(self.decide("Read", file_path=str(work / name)))
 
+    def test_the_assembled_result_is_refused_to_every_role_of_a_run_of_several(self) -> None:
+        # finalize writes every role's findings there, through a copy named with a dot before it.
+        for name in ("result.json", ".result.json.x1y2.tmp", "RESULT.json"):
+            (self.run_directory / name).write_text("{}", encoding="utf-8")
+        for agent, role in ((AGENT, "csharp-review"), ("b" * 17, "sql-review")):
+            self.claim(role, agent=agent)
+            for name in ("result.json", ".result.json.x1y2.tmp", "RESULT.json"):
+                with self.subTest(role=role, name=name):
+                    self.assert_denied(self.decide("Read", agent=agent, file_path=str(self.run_directory / name)))
+        reason = self.decide("Read", file_path=str(self.run_directory / "result.json"))
+        self.assert_denied(reason, "is or holds another reviewer's result")
+
+    def test_a_run_s_one_role_reads_the_assembled_result(self) -> None:
+        # It holds no other role's findings, and an entrypoint's role writes it as its own.
+        entrypoint = make_run(self.root / "code-review-run-ent", ["repository-review"], entrypoint=True)
+        for number, (run, prompt) in enumerate(
+            ((self.other_run, self.prompt(run=self.other_run)), (entrypoint, str(entrypoint / "reviewer.prompt.md")))
+        ):
+            with self.subTest(run=run.name):
+                agent = f"{number}" * 17
+                (run / "result.json").write_text("{}", encoding="utf-8")
+                self.assertIsNone(self.decide("Read", agent=agent, file_path=prompt))
+                self.assertIsNone(self.decide("Read", agent=agent, file_path=str(run / "result.json")))
+
     def test_the_one_role_of_a_run_searches_its_work_folder(self) -> None:
         self.claim(run=self.other_run)
         self.assertIsNone(self.decide("Grep", pattern="x", path=str(self.other_run / "work")))

@@ -464,6 +464,11 @@ def attempt_files(folder: Path, name: str, attempt: int) -> dict[str, str]:
     return {"prompt_file": str(folder / f"{stem}.prompt.md"), "result_file": str(folder / f"{stem}.result.json")}
 
 
+def assembled_result(run: Path) -> Path:
+    """The run's own result, which finalize assembles from every role's, or an entrypoint's one role writes."""
+    return run / "result.json"
+
+
 def beside_result(result: Path, ending: str) -> Path:
     """The file a run keeps beside a role's `result` for `ending`, such as the copy check judged or a result it set
     aside. Its name begins with the result's, which is what keeps it from the run's other roles (`holds_result`), so
@@ -1195,21 +1200,26 @@ def _check_in_run(tool: str, path: Path, run: Path, reads: list[str] | None = No
 
 def _check_results(tool: str, path: Path, claim: Claim) -> None:
     """Refuse `path` where it may be, or be a folder holding, the result of another role of the run, which may quote a
-    text the claimed role is withheld: each attempt's, and every file kept beside it. Every one lies in the run's work
-    folder, so a path apart from that folder is judged by it alone."""
+    text the claimed role is withheld: each attempt's, every file kept beside it, and the result finalize assembles
+    from every role's. Each role's own lie in the run's work folder, so a path apart from that folder is judged by it
+    alone."""
     run, role = claim
-    work = resolved_path(run / "work")
-    if not role["others"] or not (may_lie_in(path, work) or may_lie_in(work, path)):
+    if not role["others"]:
         return
-    for other in role["others"]:
-        for attempt in range(max(other["attempt"], len(other.get("retries", []))) + 1):
-            result = Path(attempt_files(work, other["id"], attempt)["result_file"])
-            if holds_result(path, result) or may_lie_in(result, path):
-                raise Denied(
-                    f"{tool} may only look at the inputs your prompt names; {path} is or holds another reviewer's "
-                    "result. Search the source with the source-search command your prompt gives, and read each "
-                    "input at the path your prompt gives"
-                )
+    results = [assembled_result(resolved_path(run))]
+    work = resolved_path(run / "work")
+    if may_lie_in(path, work) or may_lie_in(work, path):
+        results += [
+            Path(attempt_files(work, other["id"], attempt)["result_file"])
+            for other in role["others"]
+            for attempt in range(max(other["attempt"], len(other.get("retries", []))) + 1)
+        ]
+    if any(holds_result(path, result) or may_lie_in(result, path) for result in results):
+        raise Denied(
+            f"{tool} may only look at the inputs your prompt names; {path} is or holds another reviewer's result. "
+            "Search the source with the source-search command your prompt gives, and read each input at the path your "
+            "prompt gives"
+        )
 
 
 def _restricted(run: Path) -> dict[str, list[str]]:

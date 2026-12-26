@@ -116,7 +116,7 @@ from review_dispatch import (
 )
 from review_flags import default_flags_path, load_store
 from review_github import GitHubClient
-from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION, attempt_files
+from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION, assembled_result, attempt_files
 from review_io import (
     PersistenceError,
     TooLargeToRead,
@@ -1169,7 +1169,7 @@ def _prepare_run(
         )
         write_request()
         fixture = _run_fixture(review, run)
-        result_path = run / "result.json"
+        result_path = assembled_result(run)
         roles, uncovered_files, restricted, guidance, measured = _write_roles(
             kind,
             run,

@@ -225,8 +225,8 @@ under the system temporary directory, the run `prepare` made, and a run folder i
 so no `run.json` from a pull request's tree can name a role or a result file. Within its run, a reviewer opens no other
 role's result, since that result may quote a pull-request text the run withholds from it: every attempt's result file,
 and whatever is kept beside one under its name and more, such as the `.accepted` copy or a result `check` set aside, is
-refused, and so is a search of a folder holding one, such as `work`, with a reason that sends the search to the
-`source-search` command. Before the guard resolves any path a
+refused, as is the run's own `result.json`, which `finalize` assembles from every role's, and so is a search of a folder
+holding one, such as `work`, with a reason that sends the search to the `source-search` command. Before the guard resolves any path a
 call names, it holds the path's text to the temporary directory and `ejryan89-code-review-core`'s own folder, and denies a
 network or device path (`\\host\share`, `//host/share`, `\\?\`, `\\.\`) or any other path unresolved: resolving a
 path to a host that does not answer can outlast the hook's timeout, and Claude Code lets a call through when its
