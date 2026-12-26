@@ -6721,22 +6721,27 @@ FIXTURE_SHELL_SUITES = sorted(
 # Each Python suite a scenario's trees hold under its HELD name, which keeps it out of validation's own suites.
 HELD_PYTHON_SUITES = sorted(
     path.relative_to(skill_evals_scenarios.SCENARIO_ROOT).as_posix()
-    for path in skill_evals_scenarios.SCENARIO_ROOT.glob(f"*/*/*/**/*.py{skill_evals_scenarios.HELD}")
+    for path in file_presence.matching(
+        skill_evals_scenarios.SCENARIO_ROOT, f"*/*/*/**/*.py{skill_evals_scenarios.HELD}"
+    )
     if is_suite_name(path.name.removesuffix(skill_evals_scenarios.HELD))
 )
 
 
 def held_suite_run(suite: str, scenario: Scenario) -> platform_support.ToolResult:
     """The run of a held Python suite, by its path from the scenarios' root, in its tree as a run of its scenario
-    restores it, under pytest alone: no option, plugin, or cache of this run's, and no configuration, since the copy
-    lies outside the checkout."""
-    tree, path = PurePosixPath(suite.removesuffix(skill_evals_scenarios.HELD)).parts[2], suite.split("/", 3)[3]
-    with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+    restores it, under pytest rooted there: no option, plugin, cache, or configuration of this run's."""
+    _skill, _name, side, path = suite.removesuffix(skill_evals_scenarios.HELD).split("/", 3)
+    with tempfile.TemporaryDirectory() as temporary:
+        tree = Path(temporary) / "tree"
+        with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+            shutil.copytree(fixture / side, tree)
+        command = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tree)]
         return platform_support.run_tool(
-            [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", path.removesuffix(".fixture")],
+            [*command, str(tree / path)],
             {"PYTEST_ADDOPTS": "", "PYTEST_PLUGINS": "", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
             timeout=120,
-            cwd=fixture / tree,
+            cwd=tree,
         )
 
 
