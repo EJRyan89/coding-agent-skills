@@ -1457,10 +1457,27 @@ class FlaggedVerdictTests(unittest.TestCase):
         self.assertIn("| **Verdict** | APPROVED WITH FLAGGED, 2 open since v1 (1 flagged), 1 addressed |\n", report)
         self.assertIn(
             "> **Set aside:** the verdict does not count these open or unverified findings, which a flag says are a "
-            "false positive or an incorrect claim; each is still listed below: v1 F001 (RF&#45;000001).\n",
+            "false positive or an incorrect claim; each is still listed below: v1 F001 (RF&#45;000001; repeated here "
+            "as v3 F001).\n",
             report,
         )
         self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive): The context manager<br>", report)
+
+    def test_the_set_aside_note_names_only_the_repeats_an_entry_gained_in_the_review_reported(self) -> None:
+        flags = [flag(1, 1, "F001", category="false-positive"), flag(2, 1, "F002", category="incorrect-claim")]
+        reviews = ArchiveFixture(self.root)
+        reviews.commit([finding("lock", "MUST_FIX"), finding("leak", "MUST_FIX", line=20)], mode="initial")
+        judged = [disposition("v1:F001", "still_present"), disposition("v1:F002", "still_present")]
+        # v2 repeats the first entry twice and the second not at all; v3 repeats neither, so v2's repeats go unnamed.
+        again = [finding(key, line=30, repeats="v1:F001") for key in ("again", "once more")]
+        reviews.commit([finding("other", line=5), *again], judged, flags=flags)
+        reviews.commit([], [*judged, disposition("v2:F001", "still_present")], flags=flags)
+        for version, first in ((2, "RF&#45;000001; repeated here as v2 F002, v2 F003"), (3, "RF&#45;000001")):
+            with self.subTest(version=version):
+                self.assertIn(
+                    f"each is still listed below: v1 F001 ({first}), v1 F002 (RF&#45;000002).\n",
+                    report_text(self.archive, version),
+                )
 
     def test_a_flag_on_a_repeat_sets_aside_the_entry_holding_it_from_the_next_review_on(self) -> None:
         # v3 F001 repeats v1 F001; a flag on the repeat sets the entry aside in v4.
