@@ -1418,7 +1418,8 @@ def create_report(
     is unchanged; a changed input supersedes it. It is refused while the archive lacks the folder of a repository the
     earlier report was made from (see refuse_absent_archive).
     `checkouts` gives each repository's checkout, lowercase, from which its guidance text is read; `notices` gains the
-    `GAP` line of `period_gap`, then a fact line for each guidance file whose working-tree copy could not be read; and
+    `GAP` line of `period_gap`, `RECORDS_MISSING <count>` when the archive no longer holds reviews an earlier run of the
+    report analyzed, then a fact line for each guidance file whose working-tree copy could not be read; and
     `synthesis_notices` the `NO_PREVIOUS_PERIOD` line of `no_previous_period` when the synthesis is staged without an
     earlier period to compare."""
     services = services or Services()
@@ -1473,6 +1474,8 @@ def create_report(
         budget = review_guidance.CANDIDATE_BUDGET
         if notices is not None:
             notices += period_gap(periods, start)
+            if report["missing_records"]:
+                notices.append(f"RECORDS_MISSING {len(report['missing_records'])}")
             notices += guidance.unreadable
             notices += [f"GUIDANCE_SEARCH_STOPPED {repository} pairs={budget}" for repository in guidance.stopped]
         analyzed = synthesis_stage.Analyzed(
