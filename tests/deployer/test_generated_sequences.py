@@ -2,14 +2,17 @@
 
 Each run builds a fresh source and home in a temporary folder with the harness's deployment(), then takes a sequence of
 actions Hypothesis chooses: deploy, deploy forcing everything or one skill, include the opt-in skill, uninstall, edit
-an installed skill, change, remove, or restore a source template, a deployment the deployer must refuse, and a
-deployment killed partway through writing its journal. After each action it holds the home to a small model kept here,
+an installed skill, change, remove, or restore a source template, a deployment the deployer must refuse, by its command
+line or by what it renders, one that meets a folder the user made at a skill's name, and a deployment killed partway
+through writing its journal. After each action it holds the home to a small model kept here,
 apart from the deployer, of what the actions so far should have left:
 
 - the harness compares the source around every run, so no run changes it, and the home around every refusal, so a
   refusal changes nothing;
 - each skill the source owns is the render of the template it was last deployed from, or, once the user edited it, the
   user's bytes, which no later run replaces unless it forces that skill;
+- a deployment recovers a killed run before it refuses what it renders, and the refusal itself changes nothing;
+- a folder the user made at a skill's name is skipped and kept as it was, with that skill neither installed nor owned;
 - a forced replacement leaves the user's bytes in a permanent backup, and no backup any run made is ever removed or
   changed, the uninstall included;
 - the skills the manifest owns are the ones selected, with each edited skill the selection dropped, which is preserved,
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -64,6 +68,8 @@ GENERATED = settings(
 # gamma is opt-in, deployed only once a run includes it.
 ALWAYS, PLAIN, OPT_IN = "alpha", "beta", "gamma"
 SKILLS = (ALWAYS, PLAIN, OPT_IN)
+# The skill the source holds only while a folder of the user's stands in its place.
+ADDED = "delta"
 SHARED, AGENT = "guide.md", "reviewer"
 BACKUPS = ".backups"
 
@@ -323,6 +329,39 @@ class DeploymentSequences(RuleBasedStateMachine):
         # The harness holds the home unchanged around the refusal, a pending recovery included.
         self.deployed.deploy_fails("--all", refusal, "no-such-skill", pattern="no-such-skill", code=2, probe=dead)
 
+    @rule()
+    def a_deployment_refused_for_what_it_renders(self) -> None:
+        d = self.deployed
+        template = d.source / "skills" / ALWAYS / "SKILL.md"
+        original = template.read_bytes()
+        template.write_bytes(original + b"{{NO_SUCH_VARIABLE}}\n")
+        refused = "Unexpanded tokens found in staged output"
+        if self.pending:
+            journaled = self.journaled()
+            result = d.deploy_fails(
+                "--all", pattern=refused, probe=dead, changes_home="it recovers the killed run first"
+            )
+            assert ("Recovery complete." in result.output) == journaled, result.output
+            self.pending = False
+        # With nothing left to recover, the harness holds the home unchanged around the refusal.
+        d.deploy_fails("--all", pattern=refused, probe=dead)
+        template.write_bytes(original)
+
+    @rule()
+    def deploy_beside_a_folder_of_the_users(self) -> None:
+        # The source adds a skill for this one run, so its place is free of any copy a run before it installed.
+        d = self.deployed
+        d.make_skill(ADDED, f"{ADDED} {{{{HOME}}}}", ["HOME"])
+        folder = d.skills_dir / ADDED
+        d.write(folder / "SKILL.md", "the user's own\n")
+        before = tree_state(folder)
+        self.deploy_all(set())
+        assert tree_state(folder) == before, "the deployment changed a folder it does not own"
+        assert ADDED not in d.owned("skills")
+        assert not (d.agents_dir / ADDED).exists()
+        shutil.rmtree(folder)
+        d.remove_skill(ADDED)
+
     # Invariants.
 
     @invariant()
@@ -420,3 +459,24 @@ def test_a_forced_run_killed_after_it_committed_is_completed_and_keeps_the_edit_
         assert [name for name, _ in machine.expected_backups] == [ALWAYS]
     finally:
         machine.teardown()
+
+
+@pytest.mark.parametrize("line", [1, 3], ids=["killed before its first change", "killed after it"])
+def test_a_killed_run_is_recovered_before_a_refused_render_and_before_a_users_folder_is_skipped(line: int) -> None:
+    """Both rules beside a killed run, which the generated sequences reach only now and then."""
+    for act in (
+        DeploymentSequences.a_deployment_refused_for_what_it_renders,
+        DeploymentSequences.deploy_beside_a_folder_of_the_users,
+    ):
+        machine = DeploymentSequences()
+        try:
+            machine.first_deployment()
+            machine.deploy_killed_partway(line, False)
+            assert machine.pending
+            assert machine.journaled() == (line > 1)
+            act(machine)
+            assert not machine.pending
+            machine.a_pending_recovery_is_announced_and_a_completed_run_leaves_nothing_behind()
+            machine.each_owned_skill_holds_its_last_render_or_the_users_edit()
+        finally:
+            machine.teardown()

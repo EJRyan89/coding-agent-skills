@@ -140,8 +140,10 @@ RECORDED_TEST_SECONDS: dict[str, dict[str, float]] = {
     "tests/deployer/test_installed_update.py": {
         # Each clones this repository twice, deploys the latest release with its configure and deployer, and runs that
         # installed update.sh, which checks and redeploys every skill with this checkout's deployer. Measured on
-        # 2026-10-24 on the same kind of machine.
+        # 2026-10-24 on the same kind of machine, but for the main channel's, which does the first one's work and takes
+        # as long beside it, so it is given that one's seconds.
         "test_an_update_with_no_later_release_redeploys_the_release": 43,
+        "test_an_update_on_the_main_channel_replaces_the_release_channels_own_pin": 43,
         "test_a_patch_release_updates_to_it": 43,
         "test_a_breaking_release_stops_until_crossed_then_deploys_moving_renamed_skills": 50,
         "test_the_update_fails_when_a_commit_moves_a_path_the_release_reads": 26,
