@@ -157,6 +157,19 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeContractError, "invalid or duplicated"):
             validate_adapter_manifest(reserved)
 
+    def test_a_specialist_id_that_holds_a_dot_is_refused(self) -> None:
+        # The guard keeps every name that begins with a role's result name from the other roles, so an ID that spells
+        # one, as `db-review.result.json` does, would put its own files among them.
+        first, second = manifest()["specialists"][:2]
+        for identity in (f"{first['id']}.result.json", "db.review", ".db-review", "db-review."):
+            with self.subTest(identity=identity):
+                dotted = manifest(specialists=[first, {**second, "id": identity}])
+                with self.assertRaises(RuntimeContractError) as raised:
+                    validate_adapter_manifest(dotted)
+                self.assertEqual(
+                    "specialists-manifest.specialists[1].id is invalid or duplicated", str(raised.exception)
+                )
+
     def test_profile_model_reads_frontmatter_with_the_shared_reader(self) -> None:
         self.assertEqual(("opus", None), rs.profile_model("db.md", "---\nmodel: opus # strong\n---\nReview.\n"))
         self.assertEqual(("opus", None), rs.profile_model("db.md", "---\nModel: 'sonnet'\nmodel: opus\n---\nReview.\n"))

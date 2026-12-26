@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import path_containment
 import path_keys
 from path_containment import (
+    may_begin_as,
     may_lie_in,
     named_path,
     overlaps,
@@ -286,6 +287,47 @@ class RefusedInTests(unittest.TestCase):
         self.assertTrue(overlaps(self.tree, self.tree))
         self.assertFalse(overlaps(self.root / ".claude" / "skills-old", self.tree))
         self.assertFalse(overlaps(self.root / "elsewhere", self.tree))
+
+
+class MayBeginAsTests(unittest.TestCase):
+    """`may_begin_as` takes a file, and each entry of its folder whose name begins with the file's in any spelling a
+    file system may merge, so a check refuses whatever is kept beside the file without naming each ending."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def test_the_file_what_begins_with_its_name_and_what_lies_below_either_match_in_any_spelling(self) -> None:
+        file = self.root / "work" / "sql.result.json"
+        for name in (
+            "sql.result.json",
+            "sql.result.json.accepted",
+            "sql.result.jsonx",
+            "SQL.Result.json.kept",
+            "sql.re\N{LATIN SMALL LETTER LONG S}ult.json.kept",
+            "sql.result.json.kept/..namedfork/data",
+            "other/../sql.result.json.kept",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(may_begin_as(self.root / "work" / name, file))
+        self.assertTrue(may_begin_as(self.root / "WORK" / "sql.result.json.kept", file))
+
+    def test_another_name_another_folder_and_a_folder_on_the_way_do_not_match(self) -> None:
+        file = self.root / "work" / "sql.result.json"
+        for name in (
+            "sql.result.jso",
+            "sql.prompt.md",
+            "my-sql.result.json",
+            ".sql.result.json",
+            "kept/sql.result.json",
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(may_begin_as(self.root / "work" / name, file))
+        for path in (file.parent, self.root, self.root / "work2" / file.name, self.root / file.name):
+            with self.subTest(path=path):
+                self.assertFalse(may_begin_as(path, file))
 
 
 class MayLieInTests(unittest.TestCase):

@@ -152,6 +152,10 @@ def test_the_inline_seal_passes_over_only_folders_so_a_file_it_cannot_stat_is_st
         path.write_text(path.name, encoding="utf-8")
     role = {"id": "generic-review", "prompt_file": str(work / "generic.md"), "result_file": str(work / "generic.json")}
     state: Any = prepared_state(roles=[role], result_path=str(run / "result.json"))
+    # A role's result and the run's own, with whatever is kept beside one, are the reviewers' and check's to write.
+    for path in (work / "generic.json", run / "result.json"):
+        for name in (path.name, f"{path.name}.accepted", f"{path.name}.rejected-1"):
+            path.with_name(name).write_text(name, encoding="utf-8")
     with unstatable(work / "plan.json"):
         sealed = review_run.sealed_files(run, state)
     digest = hashlib.sha256(b"plan.json").hexdigest()
@@ -168,6 +172,11 @@ def test_the_inline_seal_refuses_a_folder_it_cannot_list_rather_than_leave_its_f
     with unlistable(work), pytest.raises(PermissionError) as raised:
         review_run.sealed_files(run, state)
     assert str(work) == raised.value.filename
+
+
+def test_the_copy_check_accepts_lies_beside_the_result_under_its_name(tmp_path: Path) -> None:
+    role = {"result_file": str(tmp_path / "work" / "sql-review.retry-1.result.json")}
+    assert review_run.accepted_result(role) == tmp_path / "work" / "sql-review.retry-1.result.json.accepted"
 
 
 @pytest.mark.parametrize("name", ["source", review_run.SOURCE_REPOSITORY])
