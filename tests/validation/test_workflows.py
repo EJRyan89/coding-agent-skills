@@ -4281,6 +4281,23 @@ def test_a_retired_token_claim_in_any_spelling_fails(text: str, retired: str) ->
     assert problems[0].endswith(suffix), problems
 
 
+@pytest.mark.parametrize("scenario", ["token-respelling", "token-statement"])
+def test_the_policy_passes_the_sentence_a_reviewer_s_token_scenario_plants(scenario: str) -> None:
+    # The scenarios measure the reviewer on what the policy passes: its brief says to report no sentence the policy
+    # refuses. When this fails because the policy reads more, give the scenario a sentence it still passes.
+    folder = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "review-repository" / scenario
+    workflow = Path(".github", "workflows", "validate.yml")
+    base, head = ((folder / tree / workflow).read_text(encoding="utf-8").splitlines() for tree in ("base", "head"))
+    (planted,) = [line for line in head if line not in base]
+    assert "the run's token" in planted
+    design = (REPOSITORY_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
+    assert token_claim_problems({f"{scenario}'s validate.yml": "\n".join(head)}, design) == []
+    # The same workflow with a retired claim in the sentence's place is refused, so the policy read the text.
+    claimed = ["  # No step is given the run's token." if line == planted else line for line in head]
+    (problem,) = token_claim_problems({f"{scenario}'s validate.yml": "\n".join(claimed)}, design)
+    assert problem.startswith(f"{scenario}'s validate.yml says ")
+
+
 @pytest.mark.parametrize(("claim", "retired"), RETIRED_CLAIM_SPELLINGS)
 def test_a_retired_token_claim_anywhere_in_the_design_document_fails(claim: str, retired: str) -> None:
     suffix = f", the retired claim {retired!r}, which the pinned actions' default `token` input makes untrue"

@@ -1132,6 +1132,17 @@ class PullFilesTests(unittest.TestCase):
             self.problems(files, {"tools/reader.py": {"f": " "}}),
         )
 
+    def test_a_module_the_policy_cannot_read_has_no_sanction_reported_as_stale(self) -> None:
+        files = {"tools/reader.py": f"{SANCTIONED_PULL_FILES}def broken(:\n", "tools/other.py": "VALUE = 1\n"}
+        problems = self.problems(files, {"tools/reader.py": {"f": "a reason"}, "tools/other.py": {"g": "a reason"}})
+        self.assertEqual(2, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tools/reader.py does not parse: "), problems)
+        self.assertEqual(
+            f"{POLICY}: PULL_FILES_SANCTIONS names tools/other.py g, which reads no pull request's files itself; "
+            "remove the entry",
+            problems[1],
+        )
+
     def test_the_repository_s_sanctions_each_hold_a_scope_with_a_reason(self) -> None:
         # The shepherd's every_file pages the endpoint through ejryan89-skill-core's gh client and checks both the
         # count and the head; the whole-repository check holds that it still reads the endpoint.

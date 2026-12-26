@@ -7230,6 +7230,23 @@ def test_output_split_policy_refuses_a_stale_or_unreasoned_output_source(declara
     assert found == [problem]
 
 
+def test_output_split_policy_reports_no_source_as_unread_beside_a_module_it_cannot_read() -> None:
+    source = 'OUTPUT_SOURCES = {"talk_to": "a reason"}\n\n\ndef talk_to(command):\n    return queued(command)\n'
+    caller = (
+        "import source\nfrom text_lines import program_lines\n\n\n"
+        "def f(command):\n    return program_lines(source.talk_to(command))\n"
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/source.py": source, "tools/caller.py": caller})
+        paths = sorted(root.rglob("*.py"))
+        assert python_checks.output_split_problems(root, paths) == []
+        write_fixture_tree(root, {"tools/caller.py": f"{caller}def broken(:\n"})
+        found = python_checks.output_split_problems(root, paths)
+    assert len(found) == 1, found
+    assert found[0].startswith("tools/caller.py does not parse: ")
+
+
 # Each name listing GIT_NAME_LISTINGS adds is also a command whose output the output split check names as git's, -z or
 # not.
 @pytest.mark.parametrize("command", ["diff-tree", "diff-index", "diff-files", "check-ignore", "check-attr"])

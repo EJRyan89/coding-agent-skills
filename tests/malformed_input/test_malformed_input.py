@@ -441,7 +441,12 @@ def test_the_scan_reads_each_validation_program_directly_under_tests(tmp_path: P
     ):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(reading, encoding="utf-8")
-    assert reader_scan.repository_readers(tmp_path) == ["tests.program.read", "policy.read"]
+    found = [
+        name
+        for module, path in reader_scan.code_files(tmp_path)
+        for name in reader_scan.reading_functions(module, path.read_text(encoding="utf-8"))
+    ]
+    assert found == ["tests.program.read", "policy.read"]
 
 
 def test_code_files_leaves_out_every_suite_suite_names_names(tmp_path: Path) -> None:

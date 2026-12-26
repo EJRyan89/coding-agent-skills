@@ -172,7 +172,7 @@ or removed fails validation until its pattern follows it.
   once per level of nesting, as `for _ in range(2)` over a child does; in `update.sh`, a `git_quiet` lookup whose
   quiet no (status 1) skips a list of commits rather than printing an `UNLISTED` line, and a `log_lines` range whose
   start is a stand-in that makes it empty, such as origin's own tip.
-- **Examples:** #1443, #1462, #1603, #1805, #1821, #1824, #1854, #2432, #2203, #2735
+- **Examples:** #1443, #1462, #1603, #1805, #1821, #1824, #1854, #2432, #2203, #2735, #3687
 
 ### Evidence a store records leaving out is withheld, not missing
 
@@ -960,11 +960,13 @@ or removed fails validation until its pattern follows it.
   containment test calls on paths it has made absolute or resolved; `path_containment:relative_within`, the path
   relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:refused_in` and `path_containment:overlaps`, the form such a check takes, which judge a path as given and as resolved, so a refusal by containment calls one of them, never the spelling comparison `path_containment:within`; `path_containment:posix_within` for a repository
   path a listing gives; `diff_paths:snapshot_path` and `diff_paths:unsafe_snapshot_name`, which hold a snapshot's
-  readers and its writer to the same written rules; `dotnet_solution:refusal` and
+  readers and its writer to the same written rules; `path_containment:named_path`, which reads a parent
+  segment in a path the user names as the system opens it, before a tree is chosen from it; `dotnet_solution:refusal` and
   `dotnet_format_targets:listed_refusal`, which compare through it a
   path a solution or a file list names; `link_probe:is_plain_file`, `tools.checkout:checkout_root`,
   `memory_audit:bare_name`.
 - **Guard:** `tests/validation/duplication.py::DuplicationPolicies::test_path_containment_is_the_one_containment_test`,
+  `skills/ejryan89-skill-core/scripts/test_path_containment.py::NamedPathTests`,
   `skills/ejryan89-skill-core/scripts/test_path_containment.py::RefusalTests`,
   `skills/ejryan89-skill-core/scripts/test_path_containment.py::RefusedInTests`,
   `skills/ejryan89-skill-core/scripts/test_path_containment.py::ExtendedPrefixTests`,

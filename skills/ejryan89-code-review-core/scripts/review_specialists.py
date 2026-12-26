@@ -916,11 +916,13 @@ CLOSING_ISSUES_RULE = """- CLOSING_ISSUES_FILE holds, as JSON, the issues GitHub
   and body as their authors wrote them, which say what they asked for, not what the code does.
   Each body is `body_lines`, its lines in order, a line longer than {piece} characters split
   across consecutive items. {closing_state}"""
-CI_RULE = """- CI_RESULTS_FILE holds, as JSON, the check runs CI reported for the head under review: each
-  failing run's name, conclusion, and output, and the failure annotations it gave, each text
-  cut where the file says, and the names of the runs not finished and cancelled. CI ran this
-  pull request's code, so its test names and messages are the author's too. A run not
-  finished, cancelled, or unread is not a pass: never say CI passed from this file.
+CI_RULE = """- CI_RESULTS_FILE holds, as JSON, the checks CI reported for the head under review, which are
+  its check runs, its commit statuses, and each workflow that failed, has not finished, or was
+  cancelled with no check run saying so: each failing check's name, conclusion, and output,
+  and the failure annotations it gave, each text cut where the file says, and the names of the
+  checks not finished and cancelled. CI ran this pull request's code, so its test names and
+  messages are the author's too. A check not finished, cancelled, or unread is not a pass:
+  never say CI passed from this file.
   {ci_state}"""
 # Each pull-request text a specialist may be given (review_runtime.PULL_REQUEST_INPUTS): the input line it adds and
 # the variable the untrusted-data rule names. A role not given one has neither in its prompt. `ci-results` is no
@@ -1153,21 +1155,21 @@ ANALYZER_LISTING = "analyzer-listing.json"
 # How a refusal of the listing's fields names it.
 LISTING_PATH = "analyzer-listing"
 
-# A specialist's account of each failing check run its CI results list, which only a role given a failing run has.
+# A specialist's account of each failing check its CI results list, which only a role given one has.
 CI_DISPOSITIONS_FIELD = """,
   "ci_dispositions": [
-    {"check_id": "<the run's id in CI_RESULTS_FILE>", "disposition": "reported | unrelated",
+    {"check_id": "<the check's id in CI_RESULTS_FILE>", "disposition": "reported | unrelated",
       "finding": <index of the finding above that reports it, only when reported>,
       "rationale": "<why the failure does not come from your files, only when unrelated>"}
   ]"""
 CI_DISPOSITION_RULE = """
 
-`ci_dispositions` must contain exactly one entry for each failing run CI_RESULTS_FILE lists,
+`ci_dispositions` must contain exactly one entry for each failing check CI_RESULTS_FILE lists,
 {ids}: `reported`, with `finding` the 0-based index of the finding in your `findings` that
 reports it on the added line that causes it, MUST_FIX when the change breaks the build and
 SHOULD_FIX when a test it adds or changes fails; or `unrelated`, with a `rationale` saying why
-the failure does not come from your files. Another reviewer accounts for the same run from its
-own files."""
+the failure does not come from your files. Another reviewer accounts for the same check from
+its own files."""
 # The result's disposition fields, the same in a specialist's result and in the adapter result.
 DISPOSITIONS = """  "prior_dispositions": [
     {"finding_id": "<id>", \
@@ -1473,29 +1475,34 @@ def closing_issues_input(pull: dict[str, Any]) -> tuple[str, str]:
 
 def ci_input(pull: dict[str, Any]) -> tuple[str, str]:
     """The CI results' file a prompt names and what the prompt says of it, from the request's own account: the IDs of
-    the failing runs and how many runs there were, never a run's name or output, which CI printed from the author's
-    code, so text in a run cannot claim another state."""
+    the failing checks and how many checks there were, never a check's name or output, which CI printed from the
+    author's code, so text in a check cannot claim another state."""
     ci = pull.get("ci")
     if ci is None:
         return "none", "This run was given none."
     state, total, read = ci["state"], ci["total"], ci["read"]
     if state == "failing":
         ids = [run["id"] for run in ci["failing"]]
-        text = f"{len(ids)} of the {read} runs read failed: {_listed_ids(ids)}."
+        text = f"{len(ids)} of the {read} checks read failed: {_listed_ids(ids)}."
+        # Only a workflow without a check run has this conclusion: list_checks_without_runs gives it.
+        unstarted = [run["id"] for run in ci["failing"] if run["conclusion"] == "startup_failure"]
+        if unstarted:
+            what = "is a workflow" if len(unstarted) == 1 else "are workflows"
+            text += f" {_listed_ids(unstarted)} {what} that failed before any job ran."
         if total > read:
-            text += f" GitHub lists {total} runs; the rest were not read."
+            text += f" The rest of the head's {total} checks were not read."
     elif state == "passing":
-        text = f"All {total} runs finished and none failed."
+        text = f"All {total} checks finished and none failed."
     elif state == "pending":
         unfinished, cancelled = len(ci["pending"]), len(ci["cancelled"])
         text = (
-            f"None of the {total} runs failed, but {unfinished} had not finished and {cancelled} were cancelled "
+            f"None of the {total} checks failed, but {unfinished} had not finished and {cancelled} were cancelled "
             "when the review started."
         )
     elif state == "none":
-        text = "GitHub lists no check run at this head."
+        text = "GitHub lists no check run, commit status, or failed workflow at this head."
     else:
-        text = "The runs were not all read, as the file's reason says."
+        text = "The checks were not all read, as the file's reason says."
     return ci["file"], textwrap.fill(
         text, width=94, subsequent_indent="  ", break_long_words=False, break_on_hyphens=False
     )
@@ -1700,8 +1707,8 @@ def unavailable_lines(files: Sequence[str], request: dict[str, Any]) -> list[str
 
 
 def ci_disposition_rule(ids: Sequence[str]) -> str:
-    """The output contract's rule for a role's `ci_dispositions`, naming the failing runs it accounts for; nothing for a
-    role given none."""
+    """The output contract's rule for a role's `ci_dispositions`, naming the failing checks it accounts for; nothing
+    for a role given none."""
     if not ids:
         return ""
     return CI_DISPOSITION_RULE.format(ids=_listed_ids(ids))
@@ -2524,7 +2531,9 @@ def _write_analyzers(
     """The analyzer inventory of `snapshot`, written to `work` as ANALYZERS, and the rule IDs its settings configure."""
     # A lazy snapshot's fetchable paths are named too: it holds every settings file the inventory reads.
     analyzers, rules = inventory_with_rules(
-        source_root, [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})]
+        source_root,
+        [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})],
+        left_out=snapshot["excluded_paths"],
     )
     atomic_write_json(work / ANALYZERS, analyzers)
     return analyzers, rules
@@ -2535,8 +2544,10 @@ def _listing_fields(analyzers: dict[str, Any], configured: ConfiguredRules) -> d
     return {
         "analyzer_tools": tool_names(analyzers),
         "analyzer_rules": configured.rules,
-        # Only a listing whose configured rules were cut short says so.
+        # Only a listing whose configured rules may not be all, past the cap or beside an unread setting, says so.
         **({"analyzer_rules_truncated": True} if configured.truncated else {}),
+        # Only a listing of a repository that references a test package that may bring an analyzer names its family.
+        **({"analyzer_families": list(configured.families)} if configured.families else {}),
     }
 
 
@@ -2583,7 +2594,7 @@ def _entrypoint_listing(path: Path) -> _Listed:
             value,
             LISTING_PATH,
             required=("analyzer_tools", "analyzer_rules"),
-            optional=("analyzer_rules_truncated",),
+            optional=("analyzer_rules_truncated", "analyzer_families"),
         )
         tools = READ.array(
             listing["analyzer_tools"], f"{LISTING_PATH}.analyzer_tools", partial(READ.string, empty=True)
@@ -2594,9 +2605,10 @@ def _entrypoint_listing(path: Path) -> _Listed:
         truncated = READ.boolean(
             listing.get("analyzer_rules_truncated", False), f"{LISTING_PATH}.analyzer_rules_truncated"
         )
+        families = READ.array(listing.get("analyzer_families", []), f"{LISTING_PATH}.analyzer_families", READ.string)
     except SpecialistFieldError as exc:
         raise AnalyzerListingError(str(exc)) from exc
-    return _analyzer_listing(tools, rules, truncated=truncated)
+    return _analyzer_listing(tools, rules, families, truncated=truncated)
 
 
 def role_diff_file(work: Path, identity: str) -> Path:
@@ -2643,7 +2655,7 @@ def _write_role(
     role["prior_ids"] = [f["id"] for f in prior]
     role["prior_severities"] = {f["id"]: f.get("severity") for f in prior}
     role["comment_ids"] = [c["id"] for c in comments]
-    # A role that reviews its files accounts for each failing check run; one that only gives dispositions does not.
+    # A role that reviews its files accounts for each failing check; one that only gives dispositions does not.
     ci = request["pull_request"].get("ci")
     if ci is not None and not role["dispositions_only"]:
         role["ci_ids"] = [run["id"] for run in ci["failing"]]
@@ -3073,18 +3085,23 @@ def _merge_findings(findings: Sequence[dict[str, Any]]) -> tuple[list[dict[str, 
 
 class _Listed(NamedTuple):
     """What a role's analyzer coverage is checked against: the inventory's tools (as NuGet compares their names), the
-    rule IDs its settings configure (as the compiler lowers them) with their families, and whether the settings
-    configured more rules than the plan kept. No name is kept as the repository's files spell it, so no refusal can
-    quote one."""
+    rule IDs its settings configure (as the compiler lowers them) with their families, whether the settings may
+    configure rules the plan does not hold, and the families whose analyzer a test package may bring. No name is kept as
+    the repository's files spell it, so no refusal can quote one."""
 
     tools: frozenset[str]
     rules: frozenset[str]
     families: frozenset[str]
     truncated: bool
+    test_families: frozenset[str]
 
 
 def _analyzer_listing(
-    analyzer_tools: Iterable[str], analyzer_rules: Iterable[str], *, truncated: bool = False
+    analyzer_tools: Iterable[str],
+    analyzer_rules: Iterable[str],
+    analyzer_families: Iterable[str] = (),
+    *,
+    truncated: bool = False,
 ) -> _Listed:
     """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
     rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
@@ -3094,6 +3111,7 @@ def _analyzer_listing(
         frozenset(map(roslyn_lower, rules)),
         frozenset(family for rule in rules if (family := rule_family(rule))),
         truncated,
+        frozenset(analyzer_families),
     )
 
 
@@ -3102,8 +3120,8 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     repository's inventory. A rule of a family the platform fixes belongs to its listed analyzer whatever tool the
     reviewer named or file it is on, and an analyzer the platform fixes provides its own families alone, listed or
     not. On a file of the .NET build, a rule whose ID or family the repository's analyzer settings configure is one
-    it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
-    judged by its tool alone."""
+    it already has, one of a family whose analyzer a test package brings may be, and so may any rule while the settings
+    may configure rules the listing does not hold; none is `known`. Any other rule is judged by its tool alone."""
     analyzer = read_analyzer(RESULT, analyzer, path)
     coverage, tool, rule = analyzer["coverage"], ordinal_fold(analyzer["tool"]), analyzer["rule"]
     if coverage == "custom-candidate":
@@ -3136,8 +3154,8 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
 
 
 def _configured_error(rule: str, listed: _Listed, file: str) -> str | None:
-    """Why a `known` rule on `file` is one the repository's .NET analyzer settings show it already has, or may have
-    past the cap on configured rules; None on a file outside the .NET build, which those settings never reach."""
+    """Why a `known` rule on `file` is one the repository's .NET analyzer settings or test packages show it already has
+    or may have; None on a file outside the .NET build, which neither reaches."""
     if not in_dotnet_build(file):
         return None
     advice = "use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does"
@@ -3146,13 +3164,18 @@ def _configured_error(rule: str, listed: _Listed, file: str) -> str | None:
     exact = roslyn_lower(rule) in listed.rules
     if exact or rule_family(rule) in listed.families:
         return (
-            f"names a rule {'' if exact else 'of a family '}the repository's .editorconfig or .globalconfig "
-            f"configures, so the repository has its analyzer; {advice}"
+            f"names a rule {'' if exact else 'of a family '}the repository's analyzer settings configure, so the "
+            f"repository has its analyzer; {advice}"
+        )
+    if rule_family(rule) in listed.test_families:
+        return (
+            "names a rule of a family whose analyzer a test package the repository references may bring, so whether "
+            f"the repository has it is unknown; {advice}"
         )
     if listed.truncated:
         return (
-            "names a rule, but the repository's .editorconfig and .globalconfig files configure more rules than the "
-            f"check keeps, so whether the repository has its analyzer is unknown; {advice}"
+            "names a rule, but the repository's analyzer settings may configure rules the check did not read or keep, "
+            f"so whether the repository has its analyzer is unknown; {advice}"
         )
     return None
 
@@ -3293,6 +3316,7 @@ def load_role_result(
     analyzer_tools: Iterable[str] = (),
     analyzer_rules: Iterable[str] = (),
     *,
+    analyzer_families: Iterable[str] = (),
     rules_truncated: bool = False,
     cited_source: CitedSource | None = None,
 ) -> dict[str, Any]:
@@ -3303,7 +3327,7 @@ def load_role_result(
     anchor's added line. `cited_source` is where a cited file is read; with none, a finding citing code elsewhere
     raises CitedFileError."""
     name = role["id"]
-    listed = _analyzer_listing(analyzer_tools, analyzer_rules, truncated=rules_truncated)
+    listed = _analyzer_listing(analyzer_tools, analyzer_rules, analyzer_families, truncated=rules_truncated)
     path = Path(role["result_file"])
     # A path whose stat fails raises, never reported as one that is not there, and a directory in its place is not a
     # file, never a missing one.
@@ -3355,7 +3379,7 @@ def load_role_result(
 
 
 def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) -> list[dict[str, Any]]:
-    """Exactly one account of each failing check run the role was given, by its ID: `reported`, naming the finding in
+    """Exactly one account of each failing check the role was given, by its ID: `reported`, naming the finding in
     the result that reports it, or `unrelated`, with a rationale. A role given none gives none."""
     root = f"{name}: specialist-result.ci_dispositions"
     entries = RESULT.array(value, root)
@@ -3366,7 +3390,7 @@ def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) 
         check = RESULT.string(item["check_id"], f"{path}.check_id")
         if check not in ids:
             raise SpecialistError(
-                f"{name}: ci_dispositions[{index}] names a check_id that is no failing check run listed for you; "
+                f"{name}: ci_dispositions[{index}] names a check_id that is no failing check listed for you; "
                 "take each check_id from CI_RESULTS_FILE"
             )
         # Each refusal names the entry by its position: a check_id is the reviewer's text even when it is listed.
@@ -3395,8 +3419,8 @@ def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) 
             accounted.append({"check_id": check, "disposition": disposition, "rationale": rationale.strip()})
     if missing := [check for check in ids if all(account["check_id"] != check for account in accounted)]:
         raise SpecialistError(
-            f"{name}: ci_dispositions gives no account of {', '.join(missing)}: give each failing run CI_RESULTS_FILE "
-            "lists one entry"
+            f"{name}: ci_dispositions gives no account of {', '.join(missing)}: give each failing check "
+            "CI_RESULTS_FILE lists one entry"
         )
     return accounted
 
@@ -3472,6 +3496,7 @@ def _load(plan: dict[str, Any], role: dict[str, Any], cited_source: CitedSource 
         plan["added_lines"],
         plan.get("analyzer_tools", []),
         plan.get("analyzer_rules", []),
+        analyzer_families=plan.get("analyzer_families", []),
         rules_truncated=plan.get("analyzer_rules_truncated", False),
         cited_source=cited_source,
     )
@@ -3558,7 +3583,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
     dispositions: list[dict[str, Any]] = []
     comment_dispositions: list[dict[str, Any]] = []
     prior_severities: dict[str, str] = {}
-    # Each role's account of each failing check run, with the finding of its own it names.
+    # Each role's account of each failing check, with the finding of its own it names.
     ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     for role in plan["roles"]:
         result = _load(plan, role, cited_source)

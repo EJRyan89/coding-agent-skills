@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "example/report-site",
+  "number": 9,
+  "title": "Add notes to triage-issues",
+  "base_ref": "main",
+  "head_ref": "triage-notes",
+  "threads": [],
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

@@ -179,6 +179,9 @@ FIXTURE_SAMPLES = (
         "tests/fixtures/audit-skill/deterministic-prose/new-skill/after.md",
         "tests/audit-skill/test_audit_skill_corpus.py",
     ),
+    ("tests/fixtures/runtime-canary/deploy-meta/new-skill.json", "tests/tools/test_runtime_canary.py"),
+    ("tests/fixtures/skill-evals/review-repository/new-case/scenario.json", "tests/tools/test_skill_evals.py"),
+    ("tests/fixtures/skill-evals/review-repository/new-case/base/tools/new_tool.py", "tests/tools/test_skill_evals.py"),
 )
 
 
@@ -1125,6 +1128,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             ".claude/skills/b/scripts/b.py",
             "tests/fixtures/captured-output/codex/sample.json",
             "tests/fixtures/audit-skill/family/case/after.md",
+            "tests/fixtures/runtime-canary/source.json",
+            "tests/fixtures/skill-evals/a/case/scenario.json",
             "tests/fixtures/reader-outputs/alpha.read.txt",
             "tools/reader_outputs.py",
             "docs/runtime-prompts/a/role.txt",
@@ -1155,6 +1160,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/audit-skill/scripts/test_skill_inventory_source_tree.py",
             "tests/tools/test_captured_samples.py",
             "tests/audit-skill/test_audit_skill_corpus.py",
+            "tests/tools/test_runtime_canary.py",
+            "tests/tools/test_skill_evals.py",
             "tests/malformed_input/test_reader_output_records.py",
             "tests/tools/test_mutation_gate_sanctions.py",
             "tests/tools/test_mutation_gate_validation_modules.py",
@@ -1611,7 +1618,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(suite, {relative(found) for found in direct})
         listing = {suite for _, suite in FIXTURE_SAMPLES}
-        for path in ("tests/fixtures/runtime-canary/skills/a/SKILL.md", "docs/guide.md", "tools/new_tool.py"):
+        for path in ("tests/fixtures/claude-imports/new.json", "docs/guide.md", "tools/new_tool.py"):
             with self.subTest(path=path):
                 self.assertFalse(listing & reached_suite_patterns([path]))
 
@@ -1692,6 +1699,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "deploy-meta/a.json",
             "agents/a.md",
             "tests/fixtures/captured-output/codex/sample.json",
+            "tests/fixtures/runtime-canary/source.json",
+            "tests/fixtures/skill-evals/a/case/scenario.json",
         ):
             with self.subTest(path=path):
                 self.assertTrue(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path]))

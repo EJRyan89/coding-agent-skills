@@ -13,11 +13,8 @@ Usage:
 Without --root, the root is the nearest of the working directory and the folders above it that holds a .git, as
 enclosing_checkout finds it; with none, the run fails naming the working directory.
 
-A --root holding `..` is taken by its text, each `..` dropping the name before it, before the repository's reader is
-bound to it. An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the
-process's working directory, which can differ from a shell's cd when the shell reached its directory through a link:
-there the operating system's working directory has followed the link, so `../x` names the `x` beside where the link
-leads, not the `x` beside the link that cd reaches. A stated limit; give an absolute path there.
+A --root holding `..` is read as the system opens it: on Linux and macOS a `..` after a link steps back from where the
+link leads.
 
 With --relay the report is the plain lines the skill relays as printed: REPOSITORY, AUTHORITY, and SCOPE lines, the
 RESULT and SUMMARY lines, and a tab-separated FINDING line for every ERROR and WARNING finding and every limitation
@@ -78,7 +75,7 @@ from agent_skills import (
     XML_TAG_PATTERN,
 )
 from check_provenance import Source
-from dotnet_solution import FileRefused, lexical_absolute
+from dotnet_solution import FileRefused
 from file_presence import NotAFile
 from flat_text import LINE_UNSAFE, fact_line, flat_text, prints_as_is, single_line
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMINED, UNLISTABLE
@@ -124,7 +121,7 @@ TREE_READ_ALLOWED = {
     "examined_root": (
         "resolves, its links followed, the repository the user names, before a reader is bound to it, since it chooses "
         "the tree the reader is bound to",
-        ("audit",),
+        ("audit", "main"),
     ),
     "reported_sources": (
         "reads references/provenance.json, the skill's own file, or the file a caller names: no file of the repository",
@@ -6165,9 +6162,9 @@ def main() -> int:
     if args.root is None:
         root, refusal = enclosing_checkout(Path.cwd())
     else:
-        # A root holding `..` is made absolute with each `..` taken as text before a reader is bound to it, since the
-        # reader refuses a `..` that climbs above its tree; any other spelling is kept as given.
-        root = lexical_absolute(args.root) if ".." in args.root.parts else args.root
+        # A root holding `..` is resolved as the system opens it before a reader is bound to it, since the reader takes
+        # a `..` in its tree's own path as text; any other spelling is kept as given.
+        root = examined_root(args.root) if ".." in args.root.parts else args.root
         refusal = not_a_checkout(root)
     if refusal is not None:
         print(single_line(f"FAILED {refusal}"))

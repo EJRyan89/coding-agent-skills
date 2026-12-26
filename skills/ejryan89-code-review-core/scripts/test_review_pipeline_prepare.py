@@ -336,6 +336,11 @@ class RecordingGitHub(GitHubClient):
         return threads
 
     @override
+    def list_checks_without_runs(self, repository: str, head: str) -> tuple[list[dict[str, Any]], int]:
+        self.calls.append(("list_checks_without_runs", repository))
+        return [], 0
+
+    @override
     def list_check_runs(self, repository: str, head: str) -> tuple[list[dict[str, Any]], int]:
         self.calls.append(("list_check_runs", repository))  # at the head the test pushed
         return [], 0
@@ -724,12 +729,14 @@ CONTRACT_RULES = (
     "- PULL_REQUEST_BODY_FILE holds the pull request's description as its author wrote it, which\n"
     "  says what the author intends, not what the code does. Read it only when your instructions\n"
     "  judge the change against what its description states. The pull request has none, so the file is empty.\n"
-    "- CI_RESULTS_FILE holds, as JSON, the check runs CI reported for the head under review: each\n"
-    "  failing run's name, conclusion, and output, and the failure annotations it gave, each text\n"
-    "  cut where the file says, and the names of the runs not finished and cancelled. CI ran this\n"
-    "  pull request's code, so its test names and messages are the author's too. A run not\n"
-    "  finished, cancelled, or unread is not a pass: never say CI passed from this file.\n"
-    "  GitHub lists no check run at this head.\n"
+    "- CI_RESULTS_FILE holds, as JSON, the checks CI reported for the head under review, which are\n"
+    "  its check runs, its commit statuses, and each workflow that failed, has not finished, or was\n"
+    "  cancelled with no check run saying so: each failing check's name, conclusion, and output,\n"
+    "  and the failure annotations it gave, each text cut where the file says, and the names of the\n"
+    "  checks not finished and cancelled. CI ran this pull request's code, so its test names and\n"
+    "  messages are the author's too. A check not finished, cancelled, or unread is not a pass:\n"
+    "  never say CI passed from this file.\n"
+    "  GitHub lists no check run, commit status, or failed workflow at this head.\n"
     "- Make independent reads and searches in the same turn, not one per turn: start by reading\n"
     "  your instructions, the documents they name, and DIFF_FILE together.\n"
     "- Before you report that a branch falls through, a path is unguarded, or a check is missing,\n"
@@ -1164,6 +1171,7 @@ READS = [
     ("get_pull_diff", REPOSITORY, NUMBER),
     ("get_pull", REPOSITORY, NUMBER),
     ("list_open_review_threads", REPOSITORY, NUMBER),
+    ("list_checks_without_runs", REPOSITORY),
     ("list_check_runs", REPOSITORY),
 ]
 # A run whose plan gives the generic reviewer a role records the hash of the instructions it follows, by the literal
@@ -2719,6 +2727,7 @@ class RepositoryReviewerTests(PrepareFixture):
         # An entrypoint's protocol names no CI results, so its request gives none and they are never read.
         self.assertEqual(request(ci=False), self.json_file("request.json"))
         self.assertNotIn(("list_check_runs", REPOSITORY), self.github.calls)
+        self.assertNotIn(("list_checks_without_runs", REPOSITORY), self.github.calls)
         self.assertEqual(entrypoint_prompt(), self.text_file("reviewer.prompt.md"))
         # The retry's prompt is the same but for the result file it names, one no earlier prompt names, and its
         # self-check, which names its attempt.

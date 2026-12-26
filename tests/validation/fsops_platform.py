@@ -1512,7 +1512,9 @@ def core_reads(core: Path, siblings: tuple[Path, ...] = ()) -> frozenset[str]:
 def core_table_problems(core: Path, siblings: tuple[Path, ...] = ()) -> list[str]:
     """Each TREE_JUDGES or OTHER_PLACE_READS entry naming a function neither the ejryan89-skill-core modules in `core`
     nor the sibling skills' scripts in `siblings` define, so a renamed function is never left exempt by its old
-    name."""
+    name. A module that cannot be read is named, and none of its entries is."""
+    problems: list[str] = []
+    unread: set[str] = set()
     defined: set[str] = set()
     paths = [
         (folder, path)
@@ -1521,17 +1523,21 @@ def core_table_problems(core: Path, siblings: tuple[Path, ...] = ()) -> list[str
         if not is_suite_name(path.name)
     ]
     for folder, path in paths:
-        for _, _, tree in python_trees([path], folder, []):
+        trees = list(python_trees([path], folder.parents[1], problems))
+        if not trees:
+            unread.add(path.stem)
+        for _, _, tree in trees:
             defined |= {
                 f"{path.stem}.{node.name}"
                 for node in tree.body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             }
-    return [
+    return problems + [
         f"{PLATFORM_POLICY_MODULE}: {table} names {name}, which neither ejryan89-skill-core nor a sibling skill's "
         "scripts a policed module loads define; rename or remove the entry"
         for table, entries in (("TREE_JUDGES", TREE_JUDGES), ("OTHER_PLACE_READS", OTHER_PLACE_READS))
         for name in sorted(entries.keys() - defined)
+        if name.partition(".")[0] not in unread
     ]
 
 
@@ -1721,9 +1727,10 @@ def _sanction_calls(modules: list[PolicedModule]) -> dict[tuple[str, str], list[
     return found
 
 
-def _caller_problems(modules: list[PolicedModule]) -> dict[str, list[str]]:
+def _caller_problems(modules: list[PolicedModule], unread: set[tuple[str, str]]) -> dict[str, list[str]]:
     """Each call of a sanctioned scope from a scope its entry does not name, by the caller's path, and each named
-    caller that does not call it, by the sanctioned module's path."""
+    caller that does not call it, by the sanctioned module's path, but one in a module `unread` names by its folder
+    and its module name, whose calls are not known."""
     calls = _sanction_calls(modules)
     problems: dict[str, list[str]] = {}
     for module in modules:
@@ -1747,6 +1754,7 @@ def _caller_problems(modules: list[PolicedModule]) -> dict[str, list[str]]:
                 f"{module.name}: {TREE_READ_ALLOWANCE} names {named} among the callers of {scope}, but it does not "
                 "call it; remove it from the entry"
                 for named in sorted(sanction.callers - {named for _, _, _, named in made})
+                if (Path(module.name).parent.as_posix(), named.rpartition(CALLER_MODULE_SEPARATOR)[0]) not in unread
             )
     return problems
 
@@ -1817,7 +1825,9 @@ def tree_read_problems(root: Path) -> list[str]:
     ]
     helpers = core_reads(core, siblings)
     problems += core_table_problems(core, repository_siblings())
-    callers = _caller_problems(modules)
+    unread = {(path.relative_to(root).parent.as_posix(), path.stem) for path in ordered}
+    unread -= {(Path(module.name).parent.as_posix(), module.module) for module in modules}
+    callers = _caller_problems(modules, unread)
     for module in modules:
         problems += _policed_problems(module, helpers) + callers.get(module.name, [])
     return problems
