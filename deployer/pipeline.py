@@ -431,7 +431,7 @@ def _execute(
         except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - any failure while recovering ends in the one stopped-recovery report
             return _stopped_recovery(exc, debug, paths)
         if not recovered:
-            _report_failed_recovery()
+            report.report_failed_recovery()
             return 1
         try:
             run_id = journal.new_run_id(paths)
@@ -520,17 +520,6 @@ def _claim(
     else:
         source.reject_linked_worktree(paths)
     return values, lock.acquire(paths, probe)
-
-
-def _report_failed_recovery() -> None:
-    # Whether each run was committed is printed above, with the run, since an earlier run's changes may be installed.
-    print("", file=sys.stderr)
-    print("ERROR: Recovery failed, so this deployment stopped before deploying anything.", file=sys.stderr)
-    print(
-        f"Reconcile the run named above by hand, then rerun with --dry-run. {see_recovery(RECOVERY_FAILED)}",
-        file=sys.stderr,
-    )
-    print("", file=sys.stderr)
 
 
 def _run_states(paths: Paths) -> list[str]:
