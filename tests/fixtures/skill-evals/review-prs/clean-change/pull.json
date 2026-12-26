@@ -4,6 +4,6 @@
   "number": 1,
   "title": "List stock shortfalls, and pad shelf labels",
   "base_ref": "main",
-  "head_ref": "search-and-ship",
+  "head_ref": "list-shortfalls",
   "threads": []
 }

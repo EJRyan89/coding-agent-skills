@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import io
+import json
 import os
 import shutil
 import stat
@@ -463,6 +464,19 @@ class RuntimePromptsTestCase(unittest.TestCase):
         with mock.patch.object(atomic_file, "is_read_only", side_effect=is_read_only):
             runtime_prompts.write(self.root, renderers)
         self.assertEqual((False, False), (extra.exists(), folder.exists()), "its removal answers, and it goes")
+
+    def test_the_synthesis_sample_names_what_its_scenario_does(self) -> None:
+        # The committed scenario under other values, so a value the renderer kept of its own shows.
+        folder = self.root / "synthesis"
+        shutil.copytree(runtime_prompts.INSIGHTS_FIXTURE, folder)
+        spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
+        spec.update(repository="octo-org/widgets", start="2025-04-01", end="2025-06-30")
+        (folder / "scenario.json").write_text(json.dumps(spec), encoding="utf-8")
+        with mock.patch.object(runtime_prompts, "INSIGHTS_FIXTURE", folder):
+            prompt = runtime_prompts.review_insights(self.root)["synthesis"]
+        self.assertIn("octo-org/widgets", prompt)
+        self.assertIn("2025-04-01 to 2025-06-30", prompt)
+        self.assertNotIn("example/inventory", prompt)
 
     def test_each_skill_renders_its_prompts_without_a_model_and_bounds_their_replies(self) -> None:
         # The real renderers, into a throwaway root: every prompt the skills' scripts write today.
