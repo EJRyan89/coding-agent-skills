@@ -1462,11 +1462,17 @@ def test_a_part_of_a_suite_starts_by_its_share_of_the_suites_recorded_seconds() 
         started.append(suite)
         return "failed unmutated with exit code 1"
 
-    recorded = {"tests/test_split.py": 90.0, "tests/test_longer.py": 60.0, "tests/test_shorter.py": 10.0}
-    suites = ["tests/test_shorter.py", "tests/test_split.py [shard 2/3]", "tests/test_longer.py"]
+    # A suite with no recorded seconds starts after one that took half a second.
+    recorded = {"tests/test_split.py": 90.0, "tests/test_longer.py": 50.0, "tests/test_shorter.py": 0.5}
+    suites = ["tests/test_new.py", "tests/test_shorter.py", "tests/test_split.py [shard 2/3]", "tests/test_longer.py"]
     with mock.patch.object(mutation_gate, "host_job_seconds", return_value=recorded):
         mutation_gate.measure_reach(Workers([Path("tree")], lambda: 0.0), suites, ["tools/calc.py"], 100.0, reach)
-    assert started == ["tests/test_longer.py", "tests/test_split.py [shard 2/3]", "tests/test_shorter.py"]
+    assert started == [
+        "tests/test_longer.py",
+        "tests/test_split.py [shard 2/3]",
+        "tests/test_shorter.py",
+        "tests/test_new.py",
+    ]
 
 
 def test_an_errored_run_whose_output_is_not_utf_8_logs_it_with_the_bytes_replaced(
@@ -2892,6 +2898,18 @@ class SummaryFixtures(unittest.TestCase):
         self.assertIn("Fix what the log shows each suite failed on, then rerun the gate, or ", line)
         self.assertIn(", or run the gate's `unrun` step on each such leg's platform", line)
         self.assertIn(", or run the `unrun` step again to resume the local run", line)
+
+    def test_two_legs_the_same_run_left_open_share_one_sentence_and_its_advice(self) -> None:
+        report = two_legs([Outcome(TEXTUAL, SURVIVED, ("t",))], [Outcome(TEXTUAL, SURVIVED, ("t",))])
+        for leg in report.legs:
+            leg.unmeasured_suites[:] = ["tests/late.py"]
+        left = "the reach of 1 suite was not measured on {}, which leaves 1 mutant that survived or no measured suite "
+        self.assertEqual(
+            f"**Unfinished, so not a verdict:** {left.format(LINUX_LEG)}reached open there; "
+            f"{left.format(WINDOWS_LEG)}reached open there. Run the gate's `unrun` step on each such leg's platform, "
+            "which measures them there.",
+            unfinished_line(report),
+        )
 
     def test_a_reach_the_cap_left_unmeasured_beside_only_killed_mutants_leaves_the_run_finished(self) -> None:
         report = self.report([Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), TIMED_OUT, ("t",))])
@@ -5875,7 +5893,7 @@ def test_a_suite_expected_past_a_quarter_of_the_hour_is_dealt_as_the_shards_vali
         asked.append(suite)
         return 3
 
-    seconds = {"long": recorded_for(WINDOWS_LEG, 901.0), "short": recorded_for(WINDOWS_LEG, 899.0)}
+    seconds = {"long": recorded_for(WINDOWS_LEG, 901.0), "short": recorded_for(WINDOWS_LEG, 900.0)}
     shards, unmeasurable = mutation_gate.dealt_reach(WINDOWS_LEG, ["long", "short"], seconds, three)
     assert shards == (("long [shard 1/3]", "long [shard 2/3]", "long [shard 3/3]", "short"),)
     assert (unmeasurable, asked) == ((), ["long"])
@@ -5906,6 +5924,15 @@ def test_validations_own_shard_count_deals_a_suite() -> None:
     ]
 
 
+def test_a_suites_recorded_test_seconds_count_toward_the_shards_it_is_dealt_in(tmp_path: Path) -> None:
+    suite = "tests/test_slow.py"
+    (tmp_path / "tests").mkdir()
+    (tmp_path / suite).write_text("".join(f"def test_{name}():\n    pass\n\n\n" for name in "abcd"), encoding="utf-8")
+    assert mutation_gate.validation_shards(tmp_path, suite) == 1
+    with mock.patch.dict(mutation_gate.RECORDED_TEST_SECONDS, {suite: {"test_a": 1000.0}}):
+        assert mutation_gate.validation_shards(tmp_path, suite) == 4
+
+
 def part(seconds: float, lines: set[int], tests: dict[int, set[str]], collected: int = 4) -> Reach:
     """The reach of one shard of a suite in PATH_MODULE."""
     named = {line: frozenset(names) for line, names in tests.items()}
@@ -5927,6 +5954,13 @@ def test_a_suites_shards_join_into_the_reach_its_one_run_would_give() -> None:
     # A shard whose tests pytest could not list leaves the count unknown, so each line it ran goes to the whole suite.
     unlisted = mutation_gate.joined_parts([first, part(5.0, {2, 3}, {}, 0)])
     assert (unlisted.collected, sorted(unlisted.tests[PATH_MODULE])) == (0, [4])
+    # A shard whose record names no line of the module ran none, and one that names no tests of it leaves its line 2 to
+    # the whole suite.
+    unnamed = mutation_gate.joined_parts(
+        [first, Reach(1.0, {}, {}, 4), Reach(1.0, {PATH_MODULE: frozenset({2})}, {}, 4)]
+    )
+    assert unnamed.lines == first.lines
+    assert sorted(unnamed.tests[PATH_MODULE]) == [3, 4]
 
 
 SPLIT = ("tests/big.py [shard 1/2]", "tests/big.py [shard 2/2]")
@@ -6205,6 +6239,13 @@ def test_a_selections_reach_deal_reads_back_and_one_written_before_it_is_refused
             "record.json.reach.Linux must be a deal of tests/a.py whole or as every shard of one count, found none of "
             "tests/a.py [shard 2/3]",
         ),
+        (
+            "reach",
+            {LINUX_LEG: [["tests/a.py [shard 1/2]"]]},
+            "record.json.reach.Linux must be a deal of tests/a.py whole or as every shard of one count, found none of "
+            "tests/a.py [shard 2/2]",
+        ),
+        ("reach", {LINUX_LEG: [[3]]}, "record.json.reach.Linux[0][0] must be a non-empty string, found integer 3"),
         (
             "reach",
             {LINUX_LEG: [["tests/a.py", "tests/a.py [shard 1/2]", "tests/a.py [shard 2/2]"]]},
