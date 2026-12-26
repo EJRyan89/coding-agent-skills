@@ -59,6 +59,12 @@ repository's shared frontmatter reader, so a form that reader refuses leaves the
 even where YAML reads the key as `false`. Two such forms are a flow `policy` mapping written over several lines and
 another top-level key that is quoted, as in `"interface": {}`.
 
+## A skill's metadata is read as Codex reads it, but for anchors and tags
+
+The `codex-skill` finding on `metadata` reads the lines as written. A `metadata` value that opens with a YAML anchor,
+alias, or tag draws no finding, even where Codex refuses it, and neither does a `short-description` given twice, which
+Codex refuses.
+
 ## Copilot configuration is static, not operational
 
 The audit statically validates repository custom-agent filenames and selected

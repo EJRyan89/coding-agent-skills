@@ -163,6 +163,10 @@
         "passage": "The required name field must match the parent directory name."
       },
       {
+        "page": "https://raw.githubusercontent.com/openai/codex/main/codex-rs/skills/src/parser.rs",
+        "passage": "Codex parses a skill's metadata as a mapping whose short-description is an optional string, and returns an invalid YAML error for a skill whose frontmatter does not parse as that."
+      },
+      {
         "decision": "A skill under .agents/skills that stands for one under .claude/skills carries its description, so every runtime chooses it on the same words: check 8 of references/audit-policy.md."
       }
     ],
