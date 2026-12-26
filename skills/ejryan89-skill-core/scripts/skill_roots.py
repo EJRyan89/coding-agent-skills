@@ -137,5 +137,5 @@ def skills_directory_holding(path: Path) -> Path | None:
     caller that refuses a path inside one. Each is judged by `path_containment.refused_in`, as given and resolved by
     `resolved_path`, so every spelling of a path inside one is found, a link into one and a spelling a file system opens
     as one's among them, and a symbolic link loop, which is left unresolved, is compared as written and refused by the
-    caller's own stat or write of it, never ended by Python 3.12's RuntimeError."""
+    caller's own stat or write of it."""
     return next((root for root in (SKILLS_ROOT, *deployed_skill_roots()) if refused_in(path, root)), None)

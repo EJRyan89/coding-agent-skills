@@ -3150,7 +3150,7 @@ class WorkflowsPolicies(unittest.TestCase):
         self.assertEqual([], changelog_job_problems(workflow))
 
     def test_every_workflow_sets_up_the_python_floor(self) -> None:
-        found = sorted(file_presence.matching(REPOSITORY_ROOT / WORKFLOWS_DIRECTORY, "*.y*ml"))
+        found = file_presence.matching(REPOSITORY_ROOT / WORKFLOWS_DIRECTORY, "*.y*ml")
         self.assertIn("deployable.yml", [path.name for path in found])
         for path in found:
             with self.subTest(workflow=path.name):

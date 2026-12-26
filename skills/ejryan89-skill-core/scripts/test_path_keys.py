@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Iterator
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, override
 from unittest import mock
 
@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import path_keys
 from path_containment import within
-from path_keys import folds_case, name_key, name_matches, path_key, same_parts
+from path_keys import folds_case, name_key, name_matches, path_key, path_order, same_parts
 
 
 def link_folder(target: Path, link: Path) -> None:
@@ -66,6 +66,33 @@ def hard_link_pair(folder: Path, name: str, other: str) -> None:
     """An empty file `name` in `folder` and a second hard link to it named `other`."""
     (folder / name).write_bytes(b"")
     os.link(folder / name, folder / other)
+
+
+def comparing_paths_as_windows() -> contextlib.AbstractContextManager[Any]:
+    """`Path` objects compared as Windows compares them, each part in lowercase, so a listing left to that comparison
+    is in Windows' order on every platform."""
+
+    def before(path: PurePath, other: PurePath) -> bool:
+        return [part.lower() for part in path.parts] < [part.lower() for part in other.parts]
+
+    return mock.patch.object(PurePath, "__lt__", before)
+
+
+class PathOrderTests(unittest.TestCase):
+    def test_names_have_one_order_whatever_platform_s_paths_hold_them(self) -> None:
+        ordered = ["local/SKILL.md", "local/Zeta.md", "local/alpha.md", "local/references/steps.md", "local-two/A.md"]
+        for flavor in (PurePosixPath, PureWindowsPath):
+            with self.subTest(flavor.__name__):
+                found = sorted((flavor(name) for name in reversed(ordered)), key=path_order)
+                self.assertEqual(ordered, [path.as_posix() for path in found])
+
+    def test_two_names_windows_compares_equal_are_ordered_whatever_order_they_are_given_in(self) -> None:
+        kelvin = "\u212a.dll"
+        self.assertEqual(PureWindowsPath("K.dll"), PureWindowsPath(kelvin))
+        for given in (["K.dll", kelvin], [kelvin, "K.dll"]):
+            with self.subTest(given=given):
+                found = sorted(map(PureWindowsPath, given), key=path_order)
+                self.assertEqual(["K.dll", kelvin], [path.name for path in found])
 
 
 class KeyedTestCase(unittest.TestCase):

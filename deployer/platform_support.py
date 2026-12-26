@@ -431,6 +431,7 @@ def same_directory(first: Path, second: Path) -> bool:
 name_key = path_keys.name_key
 name_matches = path_keys.name_matches
 folds_case = path_keys.folds_case
+path_order = path_keys.path_order
 
 
 # The device names Windows reserves in every directory, alone or before an extension: con and con.md each open the
@@ -528,10 +529,10 @@ POWERSHELL_ALIAS_REMEDY = (
 
 # The mode for a throwaway folder a runtime's sandbox must read, such as the runtime canary's home. On Windows,
 # os.mkdir applies a mode of 0o700, which tempfile.mkdtemp passes, as an access control list for the current user and
-# administrators alone, with nothing inherited (Python 3.12.4 and 3.13 onward), so Codex CLI's unelevated sandbox,
-# whose entries on the temporary directory that list drops, cannot read the folder; any other mode is ignored there
-# and the folder inherits the temporary directory's entries, the user's own and the sandbox's. Elsewhere 0o700 keeps
-# the folder the user's alone, and Codex's sandbox runs as that user.
+# administrators alone, with nothing inherited, so Codex CLI's unelevated sandbox, whose entries on the temporary
+# directory that list drops, cannot read the folder; any other mode is ignored there and the folder inherits the
+# temporary directory's entries, the user's own and the sandbox's. Elsewhere 0o700 keeps the folder the user's alone,
+# and Codex's sandbox runs as that user.
 SANDBOX_READABLE_DIRECTORY_MODE = 0o777 if WINDOWS else 0o700
 
 

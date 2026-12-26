@@ -12,6 +12,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+from path_keys import path_order
 from review_config import repository_folders
 from review_io import PersistenceError, ResourceLock
 from review_records import (
@@ -60,9 +61,10 @@ def record_files(root: Path, repository: str) -> list[Path]:
     if not file_presence.is_directory(pulls):
         return []
     pull_folders = [entry for entry in pulls.iterdir() if file_presence.is_directory(entry, other_is_absent=True)]
-    return sorted(
+    records = (
         path for folder in pull_folders for path in folder.iterdir() if fnmatch.fnmatchcase(path.name, "review*.json")
     )
+    return sorted(records, key=path_order)
 
 
 INT_PARSE_ALLOWED = {

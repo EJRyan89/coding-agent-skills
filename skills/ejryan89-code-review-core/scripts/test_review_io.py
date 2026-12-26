@@ -596,6 +596,58 @@ class AtomicWriteTests(unittest.TestCase):
             finally:
                 path.chmod(stat.S_IREAD | stat.S_IWRITE)
 
+    def test_what_atomic_write_json_writes_read_json_reads_and_a_byte_more_is_refused_leaving_the_file(self) -> None:
+        limit = 4 * 1024 * 1024
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "state.json"
+            # Characters of two bytes each, so a count of characters would take a file of nearly twice the bound.
+            around = len(b'{\n  "text": ""\n}\n')
+            full = "\u00e9" * ((limit - around) // 2)
+            value = {"text": full + "a" * (limit - around - 2 * len(full))}
+            review_io.atomic_write_json(path, value)
+            self.assertEqual(limit, path.stat().st_size)
+            self.assertEqual(value, read_json(path))
+            over = {"text": value["text"] + "a"}
+            with self.assertRaises(review_io.TooLargeToRead) as raised:
+                review_io.atomic_write_json(path, over)
+            self.assertEqual(
+                f"Cannot write {path}: it would hold 4194305 bytes, more than the 4194304 a later step reads; its "
+                "largest field is text (4194300 bytes)",
+                str(raised.exception),
+            )
+            self.assertEqual(value, read_json(path), "the file already there is kept")
+            self.assertEqual(["state.json"], [item.name for item in Path(temporary).iterdir()])
+
+    def test_a_refusal_names_the_three_largest_fields_and_no_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "plan.json"
+            for value, ending in (
+                (
+                    {"small": 1, "lines": {"a.py": "x" * 40}, "roles": ["y" * 20], "notes": "z" * 10},
+                    "; its largest fields are lines (71 bytes), roles (43 bytes), and notes (23 bytes)",
+                ),
+                (
+                    {"a": "x" * 40, "b": "x" * 40},
+                    "; its largest fields are a (49 bytes) and b (49 bytes)",
+                ),
+                (["x" * 60], ""),
+                ({}, ""),
+            ):
+                with self.subTest(value=value), self.assertRaises(review_io.TooLargeToRead) as raised:
+                    review_io.atomic_write_json(path, value, maximum_bytes=2)
+                size = len((json.dumps(value, indent=2) + "\n").encode())
+                self.assertEqual(
+                    f"Cannot write {path}: it would hold {size} bytes, more than the 2 a later step reads{ending}",
+                    str(raised.exception),
+                )
+                self.assertFalse(path.exists())
+
+    def test_a_file_no_later_step_reads_within_a_bound_is_written_whatever_its_size(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "inventory.json"
+            review_io.atomic_write_json(path, ["x" * (4 * 1024 * 1024)], maximum_bytes=None)
+            self.assertGreater(path.stat().st_size, 4 * 1024 * 1024)
+
     def test_bytes_that_are_not_utf8_replace_the_file_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "condition.txt"

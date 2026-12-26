@@ -58,6 +58,7 @@ from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within, relative_within
+from path_keys import path_order
 from python_names import TYPE_PARAMETERS, chosen_callee, parent_nodes, string_literal
 from runtime_support import names_git
 from text_lines import text_lines
@@ -102,7 +103,6 @@ from validation_support import (
     module_imports,
     nothing_read,
     parse_source,
-    path_order,
     place_key,
     python_source,
     python_trees,
@@ -218,7 +218,7 @@ def noqa_without_reason(root: Path, files: list[Path]) -> list[str]:
     if not any(path.suffix == ".py" for path in files):
         return [nothing_read("Python file", "noqa reason")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         found.extend(
@@ -234,7 +234,7 @@ def ceiling_noqa(root: Path, files: list[Path]) -> list[str]:
     if not any(path.suffix == ".py" for path in files):
         return [nothing_read("Python file", "ceiling noqa")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         for token in file_comments(root, path, found):
@@ -275,7 +275,7 @@ BLIND_EXCEPT = "BLE001"
 def blind_except_noqa(root: Path, files: list[Path]) -> list[str]:
     """Each noqa comment that keeps a blind except, as path:line."""
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         found.extend(
@@ -358,7 +358,7 @@ def type_ignore_without_reason(root: Path, files: list[Path]) -> list[str]:
     if not any(path.suffix == ".py" for path in files):
         return [nothing_read("Python file", "type-ignore reason")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         found.extend(
@@ -386,7 +386,7 @@ def issue_numbers_in_comments(root: Path, files: list[Path]) -> list[str]:
     """Each comment or docstring line under the checked roots that cites an issue number, as path:line."""
     read = [
         path
-        for path in sorted(files)
+        for path in sorted(files, key=path_order)
         if path.suffix == ".py"
         and any(posix_within(path.relative_to(root).as_posix(), prefix) for prefix in FORMAT_ROOTS)
         and not any(
@@ -396,7 +396,7 @@ def issue_numbers_in_comments(root: Path, files: list[Path]) -> list[str]:
     if not read:
         return [nothing_read("Python file under the format roots", "issue-number comment")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         name = path.relative_to(root).as_posix()
         if (
             path.suffix != ".py"
@@ -484,7 +484,9 @@ def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:
     expected: dict[str, str] = {}
     unreadable: list[str] = []
     skill_scripts = set(skill_script_directories(root))
-    for path, _, tree in python_trees(sorted(path for path in files if path.suffix == ".py"), root, unreadable):
+    for path, _, tree in python_trees(
+        sorted((path for path in files if path.suffix == ".py"), key=path_order), root, unreadable
+    ):
         relative_path = path.relative_to(root)
         for name in scripts_put_on_path(tree):
             expected.setdefault(
@@ -577,7 +579,7 @@ def claim_files(root: Path, files: list[Path]) -> list[Path]:
         for path in files
         if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), roots)
     ]
-    return sorted(found, key=lambda path: path_order(path.relative_to(root)))
+    return sorted(found, key=path_order)
 
 
 def formatted_modules(root: Path, files: list[Path]) -> list[str]:
@@ -935,105 +937,6 @@ def option_default_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
-# ejryan89-skill-core's path_containment.resolved_path is the one resolution of a path taken from input or the
-# environment, and strictly_resolved_path the one strict resolution: Python 3.12's Path.resolve raises RuntimeError on
-# a symbolic link loop, strict or not, which no handler of OSError catches, so the run ends in a traceback's place with
-# `FAILED RuntimeError`, where from 3.13 on the loop is left unresolved, or raises OSError when strict. The policy
-# refuses a path's resolve, as a method on any receiver or as pathlib's Path.resolve named, called or not, in a module
-# under RESOLVE_ROOTS, except on a receiver built from `__file__`, which names a script's own file, on self or cls,
-# whose class may define a resolve of its own, and on a name an import binds to a module, a module's function such as
-# `source_ref.resolve`: a name `import x` binds, one `from . import x` binds, and one `from package import x` binds
-# where the files the policy is given hold that module, as `deployer/source_ref.py` is for
-# `from deployer import source_ref`. A name any other from-import binds, as `from cfg import ROOT` does, may be a path,
-# so its resolve is refused. A listing that holds no module under RESOLVE_ROOTS is refused too, since a policy that
-# read nothing checked nothing. Any other site states why in a module-level RESOLVE_ALLOWED = {scope: reason}.
-#
-# A resolve named to be called through a name, as `r = p.resolve` or `(lambda r=Path.resolve: r(p))()`, is refused
-# where it is named.
-#
-# Stated limits, which no reading of a module's syntax tree settles: a resolve looked up by name, as
-# `getattr(p, "resolve")` or `operator.methodcaller("resolve")`, and a receiver that merely contains `__file__`, as
-# `(Path(__file__).parent / name).resolve()` or `Path(os.environ.get("X", __file__)).resolve()`, which is read as the
-# script's own file.
-RESOLVE_ROOTS = ("skills", ".claude/skills", "deployer", "tools")
-PATH_CONTAINMENT = "skills/ejryan89-skill-core/scripts/path_containment.py"
-PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.WindowsPath"})
-RESOLVE_ALLOWANCE = "RESOLVE_ALLOWED"
-
-
-def _names_bound_to_modules(tree: ast.Module, path: Path, root: Path, held: frozenset[str]) -> frozenset[str]:
-    """Each name an import of the module binds to a module, anywhere in it: every name `import x` binds, every name
-    `from . import x` binds, and a name `from package import x` binds where `held`, the files the policy is given
-    relative to `root`, holds `x` as a module of that package, from the repository's root or the module's own folder
-    for an absolute import, or from the package a relative one names. A relative import is read through
-    validation_support's relative_import_aliases, so one in a module of no package, or one that climbs past the top of
-    its package, binds nothing, as Python refuses both."""
-    found: set[str] = set()
-    package = _module_name(root, path).rpartition(".")[0]
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level:
-            bound = relative_import_aliases(ast.Module(body=[node], type_ignores=[]), package)
-            for name, dotted in bound.items():
-                folder = dotted.replace(".", "/")
-                if node.module is None or f"{folder}.py" in held or f"{folder}/__init__.py" in held:
-                    found.add(name)
-        elif isinstance(node, ast.ImportFrom):
-            package_folder = (node.module or "").replace(".", "/")
-            for alias in node.names:
-                folders = [
-                    (base / package_folder / alias.name).relative_to(root).as_posix() for base in (root, path.parent)
-                ]
-                if any(f"{folder}.py" in held or f"{folder}/__init__.py" in held for folder in folders):
-                    found.add(alias.asname or alias.name)
-    return frozenset(found)
-
-
-def _resolves_a_path(node: ast.expr, aliases: dict[str, str], imported: frozenset[str]) -> bool:
-    """Whether a node is a path's resolve: pathlib's Path.resolve, called or named, or a resolve method on a receiver
-    that is neither built from `__file__`, nor self or cls, nor a name an import binds to a module other than a
-    pathlib class, a module's function, which `_names_bound_to_modules` reads."""
-    if not (isinstance(node, ast.Attribute) and node.attr == "resolve"):
-        return False
-    receiver = node.value
-    if qualified_name(receiver, aliases) in PATH_CLASSES:
-        return True
-    if any(isinstance(part, ast.Name) and part.id == "__file__" for part in ast.walk(receiver)):
-        return False
-    return not (isinstance(receiver, ast.Name) and (receiver.id in ("self", "cls") or receiver.id in imported))
-
-
-def resolve_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each resolve of a path under RESOLVE_ROOTS outside path_containment that no RESOLVE_ALLOWED entry sanctions."""
-    problems: list[str] = []
-    paths = [
-        path
-        for path in claim_files(root, files)
-        if under(path.relative_to(root).as_posix(), RESOLVE_ROOTS)
-        and path.relative_to(root).as_posix() != PATH_CONTAINMENT
-    ]
-    if not paths:
-        # No module read is no evidence that none resolves a path outside path_containment.
-        return [nothing_read("module under the roots it reads", "resolve")]
-    held = frozenset(path.relative_to(root).as_posix() for path in files)
-    for path, name, tree in python_trees(paths, root, problems):
-        aliases, imported = import_aliases(tree), _names_bound_to_modules(tree, path, root, held)
-        found = [
-            (
-                node.lineno,
-                scope,
-                "resolves a path with Path.resolve, which raises RuntimeError on a symbolic link loop on Python 3.12, "
-                "past every handler of OSError; call ejryan89-skill-core's path_containment.resolved_path, or "
-                f"strictly_resolved_path for a strict resolve, or state why in {RESOLVE_ALLOWANCE}",
-            )
-            for node, scope in scoped_nodes(tree.body)
-            if isinstance(node, ast.expr) and _resolves_a_path(node, aliases, imported)
-        ]
-        problems += sanctioned_problems(name, tree, RESOLVE_ALLOWANCE, found)
-    return problems
-
-
 # ejryan89-skill-core's file_presence is the one reader of whether a path a reader may find absent is there, and of what
 # a folder holds, and lets a stat or a listing that fails through, where every presence predicate returns False on an
 # OSError from Python 3.14 on and Path.glob matches nothing in a folder it cannot list from 3.15 on. A predicate's False
@@ -1160,8 +1063,8 @@ GLOB_FUNCTIONS = frozenset({"glob.glob", "glob.iglob"})
 # The walks whose onerror, at this position or by keyword, is None unless given, so a folder they cannot list is passed
 # by.
 WALKS = {"os.walk": 2, "os.fwalk": 2}
-# A path's walk, from Python 3.12, whose on_error is the first argument after its top_down: any `walk` method but a
-# module's function, as ast.walk is, or a class's own method, called on self or cls.
+# A path's walk, whose on_error is the first argument after its top_down: any `walk` method but a module's function, as
+# ast.walk is, or a class's own method, called on self or cls.
 PATH_WALK_ERROR = (1, "on_error")
 MODULE_WALKS = frozenset({"ast.walk", "os.walk", "os.fwalk"})
 # The removals that discard every error when given this flag, at this position or by keyword.
@@ -3831,9 +3734,7 @@ def encoding_problems(root: Path, files: list[Path]) -> list[str]:
         " without an encoding, which reads the locale's before Python 3.15 and UTF-8 from it; pass encoding=, "
         f'"locale" where the locale\'s is meant, or state why in {ENCODING_ALLOWANCE}'
     )
-    for _, name, tree in python_trees(
-        sorted(paths, key=lambda path: path_order(path.relative_to(root))), root, problems
-    ):
+    for _, name, tree in python_trees(sorted(paths, key=path_order), root, problems):
         aliases = import_aliases(tree)
         found = [
             (node.lineno, scope, f"{refusal}{remedy}")
@@ -7384,7 +7285,7 @@ RECURSIVE_CALLS = frozenset(
 # module's reader and writer, pickle, marshal, the repr of a container, and the parser and compiler behind `ast.parse`,
 # `compile`, `eval`, and `exec`. The interpreter's recursion limit is not what stops them, and from Python 3.14 the
 # stack is, so the depth at which one stops, and with what, varies by version and platform: Python 3.15's json.dumps
-# writes a list nested 100,000 deep that 3.12 refuses, and its compiler stops a sum of 100,000 terms with a
+# writes a list nested 100,000 deep that 3.14 refuses, and its compiler stops a sum of 100,000 terms with a
 # RecursionError however high the limit is set. A
 # handler naming RecursionError around one is therefore no bound on its depth, and one whose only call that recurses
 # is such a call is refused unless its function also judges the depth with nesting_depth.nests_past, which measures a
@@ -9042,9 +8943,6 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_every_process_starts_without_git_repository_variables(self) -> None:
         self.assertEqual([], process_environment_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
-
-    def test_path_containment_is_the_one_resolution_of_a_path(self) -> None:
-        self.assertEqual([], resolve_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_link_probe_is_the_one_link_test(self) -> None:
         self.assertEqual([], link_test_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

@@ -22,7 +22,7 @@ from flat_text import flat_text, reason_line
 from git_client import Runner, subprocess_runner
 from github_client import UNKNOWN_OUTCOME, GitHubError
 from path_containment import resolved_path, within
-from path_keys import path_key
+from path_keys import path_key, path_order
 from process_identity import ProcessStatus, process_status
 from review_archive import ArchiveError
 from review_canary import FixtureError
@@ -663,7 +663,7 @@ def sealed_files(run: Path, state: RunState) -> dict[str, str]:
     skipped = {(result.parent, result.name) for result in results}
     rejected = {(result.parent, f"{result.name}.rejected-") for result in results}
     digests = {}
-    for path in sorted(_files_below(run)):
+    for path in sorted(_files_below(run), key=path_order):
         relative = path.relative_to(run)
         if relative.parts[0] in {"source", SOURCE_REPOSITORY, RUN_FILE, RECORDED_FILE}:
             continue

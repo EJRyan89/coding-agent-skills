@@ -252,11 +252,17 @@ never read it, and the validation policy that does fails an entry that does not 
 gate skips the table, names it and its policy in the step summary, and fails when a changed table is one no policy
 under `tests/validation/` names under a constant ending in `ALLOWANCE`. Routing each table mutant to its policy instead
 was declined: a policy run reads the whole repository's Python, its fixture suite reads synthetic inputs rather than
-the table, and a policy that does not check an entry's reason would leave that mutant alive anyway. Its step
+the table, and a policy that does not check an entry's reason would leave that mutant alive anyway. The body of a
+policy's own check, a test method of a `unittest.TestCase` class under `tests/validation/`, makes no mutant either and
+is named in the step summary, unless another file constructs the class: validation alone runs it, on a repository that
+meets it, where a check a mutant weakened would still pass. Put what such a check decides in a function of the module
+that the fixture suite calls, whose lines keep their mutants. Its step
 summary gives each module's changed lines and kill ratio, names each changed module whose changed lines yield no mutant,
 names each surviving mutant by its line, the mutation, and the suites it passed, with how many of a suite's tests
-ran when not all did, and names each mutant no suite reached by its line and the mutation, as the run log does beside
-each mutant killed and each that survived; a pull request that changes no such module gets one line saying so. Each
+ran when not all did, and names each mutant not reached by its line and the mutation, as the run log does beside
+each mutant killed and each that survived. A line that says no suite executed the mutant's statement asks for a test;
+one that says no measured suite did counts the suites on each leg whose reach went unmeasured or that failed unmutated,
+any of which may execute it; a pull request that changes no such module gets one line saying so. Each
 leg's reach is measured once, before any mutant runs: the select job deals the suites that reach the leg's modules into
 reach jobs by their recorded time, each measuring its suites unmutated for at most `REACH_MINUTES`, and a suite recorded
 past that is never measured, which the select job's log names. The deal job then deals each leg's mutants into shards,

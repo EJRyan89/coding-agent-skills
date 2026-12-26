@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import atomic_file
 import frontmatter
 from file_presence import is_directory, is_present, listed
+from path_keys import path_order
 from type_check_roots import REPOSITORY_SKILLS
 
 from deployer.render import CODEX_METADATA, CODEX_USER_ONLY
@@ -147,7 +148,7 @@ def _skills(root: Path) -> dict[str, Path]:
     """Each repository skill's SKILL.md, by the skill's folder. Raises OSError for the skills folder, or a SKILL.md,
     that cannot be examined or listed, which it lists with iterdir, where glob would match nothing."""
     skills = root / SKILLS
-    folders = sorted(skills.iterdir()) if is_directory(skills) else []
+    folders = sorted(skills.iterdir(), key=path_order) if is_directory(skills) else []
     return {folder.name: folder / SKILL_FILE for folder in folders if is_present(folder / SKILL_FILE)}
 
 

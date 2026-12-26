@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import file_presence
+import path_keys
 from markdown_sections import code_spans, outside_fences
 from text_lines import text_lines
 
@@ -167,6 +168,7 @@ def mechanism_bases(root: Path) -> list[Path]:
             (
                 *file_presence.matching(root, "skills/*/scripts"),
                 *file_presence.matching(root, ".claude/skills/*/scripts"),
-            )
+            ),
+            key=path_keys.path_order,
         ),
     ]

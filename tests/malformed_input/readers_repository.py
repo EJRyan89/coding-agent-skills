@@ -111,6 +111,7 @@ MUTATION_SELECTION: dict[str, object] = {
             "module": "tools/paths.py",
             "lines": 1,
             "tables": [["X_ALLOWED", "tests/validation/x.py"]],
+            "checks": ["RulePolicies.test_the_rule_holds"],
             "windows": True,
             "digest": "ab" * 32,
             "mutants": [MUTATION_MUTANT],

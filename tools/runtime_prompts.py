@@ -58,6 +58,7 @@ import file_presence
 import json_reader
 import json_writer
 import path_containment
+import path_keys
 import private_folder
 import review_dispatch
 import review_document
@@ -84,6 +85,8 @@ SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
 BINARY_FIXTURE = SCENARIOS / "binary-from-package"
 # The pull request whose change to a function other files call reaches its reviewer as a shared-path lead.
 SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
+# The archive review-insights samples the synthesis of, over its repository and date range.
+INSIGHTS_FIXTURE = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "review-insights" / "synthesis"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 # The audit-repository repository skill's script, whose briefs its readers follow. A repository skill is no sibling
@@ -273,8 +276,8 @@ def review_repository(directory: Path) -> dict[str, str]:
 
 
 def _audit_repository_module() -> ModuleType:
-    """audit-repository's script, registered in sys.modules under a name no import uses before it runs: Python 3.12's
-    dataclass looks a class's module up there when an annotation is a string, as the script's are."""
+    """audit-repository's script, registered in sys.modules under a name no import uses before it runs: a
+    dataclass looks its class's module up there when an annotation is a string, as the script's are."""
     spec = importlib.util.spec_from_file_location(AUDIT_REPOSITORY_MODULE, AUDIT_REPOSITORY_SCRIPT)
     if spec is None or spec.loader is None:
         raise RenderError(f"cannot load {AUDIT_REPOSITORY_SCRIPT.as_posix()}")
@@ -322,12 +325,16 @@ def audit_repository(directory: Path) -> dict[str, str]:
 
 def review_insights(directory: Path) -> dict[str, str]:
     # The prompt Staged.stage_run writes into a synthesis run, with the throwaway folder as the run.
+    scenario = skill_evals_scenarios.load_scenario("review-insights", INSIGHTS_FIXTURE)
+    if scenario.repository is None or scenario.period is None:
+        raise RenderError(f"{INSIGHTS_FIXTURE.name} is no synthesis scenario: it names no repository or date range")
+    start, end = scenario.period
     prompt = review_synthesis.prompt_text(
         directory,
         script=REPOSITORY_ROOT / "skills" / "review-insights" / "scripts" / "review_insights.py",
         report_path=directory / "insights.json",
-        repositories=["example/inventory"],
-        span="2026-01-01 to 2026-03-31",
+        repositories=[scenario.repository],
+        span=f"{start} to {end}",
     )
     return {"synthesis": prompt}
 
@@ -424,14 +431,14 @@ def _listed(root: Path) -> tuple[list[Path], list[Path]]:
             files.extend(Path(folder, name) for name in names if name in own)
     except OSError as exc:
         raise RenderError(f"cannot read {SAMPLES.as_posix()}: {exc}") from exc
-    return sorted(files), sorted(folders)
+    return sorted(files, key=path_keys.path_order), sorted(folders, key=path_keys.path_order)
 
 
 def problems(root: Path, renderers: Renderers | None = None) -> list[str]:
     """Every sample that is missing, differs from what renders now, or renders from nothing; empty when current."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     found: list[str] = []
-    for relative, text in sorted(expected.items()):
+    for relative, text in sorted(expected.items(), key=lambda sample: path_keys.path_order(sample[0])):
         if not _present(root, relative):
             found.append(f"{relative.as_posix()} does not exist; {WRITE_HINT}")
         elif _sample(root, relative) != text:

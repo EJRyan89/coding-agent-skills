@@ -218,7 +218,7 @@ def find_synthesis(run: Path, scenario: Scenario) -> Record:
     """The insights report a synthesis run wrote in its summaries folder, when it covers the scenario's period and
     repository and its synthesis is recorded. Raise RecordError when it wrote none or more than one, or the one it
     wrote is not the scenario's or its synthesis is not recorded."""
-    reports = sorted(file_presence.matching(run, REPORT_PATTERN))
+    reports = file_presence.matching(run, REPORT_PATTERN)
     if not reports:
         raise RecordError(f"{NO_SYNTHESIS}: it wrote no insights report")
     if len(reports) > 1:
@@ -734,11 +734,11 @@ def find_record(directory: Path, version: int) -> Record:
     """The record a run wrote: the latest record of the pull request under the canary roots in its temporary
     directory, which must be this review version. Raise RecordError when none is, saying what each pull request's
     latest record is instead, or when more than one is, since which is the run's own is then unknown."""
-    pulls = sorted(
+    pulls = [
         path
         for path in file_presence.matching(directory, "code-review-canary-*/*/*/pulls/*")
         if file_presence.is_directory(path, other_is_absent=True)
-    )
+    ]
     if not pulls:
         raise RecordError("the run recorded no review")
     latest = [latest_review(pull, version) for pull in pulls]

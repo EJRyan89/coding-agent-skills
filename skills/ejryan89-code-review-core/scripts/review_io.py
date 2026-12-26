@@ -52,6 +52,11 @@ CONTENT_ERRORS_ALLOWED = {
     ),
 }
 
+# The most a JSON file is read at, and so the most one is written with, unless the reader and the writer name another.
+JSON_MAXIMUM_BYTES = 4 * 1024 * 1024
+# How many of a value's fields the refusal of one too large names.
+LARGEST_FIELDS = 3
+
 # Concurrent GitHub and git network calls; small enough to stay clear of GitHub's secondary rate limits.
 NETWORK_WORKERS = 4
 
@@ -76,6 +81,10 @@ class FileUnreadable(PersistenceError):
     """A file that is there, or may be, which the file system would not let be read: a stat or a read it refused, or
     something other than a file in its place. Never a file that is not there, and never one whose content is
     invalid, so a reader that takes invalid content for no record still refuses this."""
+
+
+class TooLargeToRead(PersistenceError):
+    """A value whose JSON file would hold more than the step that reads it back reads, so it was not written."""
 
 
 class PersistenceFieldError(FieldError, PersistenceError):
@@ -170,7 +179,7 @@ def read_text_at_most(path: Path, maximum_bytes: int, *, encoding: str = "utf-8"
 
 
 def read_json(
-    path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: bool = False, reviewer_written: bool = False
+    path: Path, *, maximum_bytes: int = JSON_MAXIMUM_BYTES, replaced: bool = False, reviewer_written: bool = False
 ) -> Any:
     """The value the JSON file at `path` holds, as parse_json reads it, or a PersistenceError naming why it is too large
     or not valid JSON, and a FileUnreadable when it cannot be read or something other than a regular file is there, such
@@ -245,25 +254,54 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
         raise PersistenceError(f"Cannot atomically replace {path}: {exc}") from exc
 
 
+def _json_text(value: Any) -> str:
+    return json_writer.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _largest_fields(value: Any) -> str:
+    """The clause naming an object's largest fields, each with the bytes its lines take in the file, its line ends and
+    a comma left out; empty for a value with no field."""
+    if not isinstance(value, dict) or not value:
+        return ""
+    around = len("{\n" + "\n}\n")
+    sizes = {field: len(_json_text({field: held}).encode("utf-8")) - around for field, held in value.items()}
+    largest = sorted(sizes, key=lambda field: (-sizes[field], field))[:LARGEST_FIELDS]
+    named = [f"{field} ({sizes[field]} bytes)" for field in largest]
+    if len(named) == 1:
+        return f"; its largest field is {named[0]}"
+    listed = f"{', '.join(named[:-1])}, and {named[-1]}" if len(named) > 2 else " and ".join(named)
+    return f"; its largest fields are {listed}"
+
+
 def atomic_write_json(
     path: Path,
     value: Any,
     *,
     validator: Callable[[Any], object] | None = None,
     mode: int = 0o600,
+    maximum_bytes: int | None = JSON_MAXIMUM_BYTES,
 ) -> None:
     """Replace `path` with `value` as ejryan89-skill-core's json_writer writes it, indented with sorted keys, as
     atomic_write_text does. A value the writer refuses, such as one holding NaN or a lone surrogate, leaves `path`
-    untouched and is a PersistenceError naming it; `validator` judges the value and the text read back."""
+    untouched and is a PersistenceError naming it; `validator` judges the value and the text read back. A value whose
+    file would hold more than `maximum_bytes`, the most the step that reads it back reads, leaves `path` untouched too
+    and is a TooLargeToRead naming the size, the bound, and the largest fields, and none of their values. A caller
+    passes None only for a file no step reads within a bound."""
     if validator is not None:
         validator(value)
     try:
-        content = json_writer.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        content = _json_text(value)
     except json_writer.JsonWriteRefused as exc:
         raise PersistenceError(f"Cannot write {path}: {exc}") from exc
+    data = content.encode("utf-8")  # which the writer has judged UTF-8 can hold
+    if maximum_bytes is not None and len(data) > maximum_bytes:
+        raise TooLargeToRead(
+            f"Cannot write {path}: it would hold {len(data)} bytes, more than the {maximum_bytes} a later step reads"
+            f"{_largest_fields(value)}"
+        )
     if validator is not None:
         validator(json_reader.loads(content))
-    atomic_write_text(path, content, mode=mode)
+    atomic_write_bytes(path, data, mode=mode)
 
 
 # How long a lock directory may stay without a valid owner file before it is taken for one its creator never
