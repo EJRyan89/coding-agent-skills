@@ -12,6 +12,7 @@ from typing import NotRequired, TypedDict, cast
 import json_writer
 from agent_skills import MAX_NAME
 from atomic_file import is_read_only, read_refusals, while_refused
+from git_client import OBJECT_NAME
 
 from . import fsops, platform_support, state_files
 from .errors import DEBUG_HINT, STATE_FILE, DeployError, os_error, see_recovery
@@ -19,7 +20,6 @@ from .hashing import HASH_PATTERN
 from .kinds import ADAPTER_KIND, AGENT_KIND, DEPENDENCY_KINDS, KINDS, SHARED, SKILL, ItemKind, KindKey
 from .names import safe_name_problem
 from .source import is_valid_source_id
-from .source_commit import COMMIT_PATTERN
 from .source_ref import REF_PATTERN
 
 KINDS_ALLOWED = {
@@ -327,13 +327,14 @@ def _valid_dependencies(values: object, kind: ItemKind) -> bool:
 
 
 def _validate_source_commit(source_id: str, entry: dict[object, object]) -> None:
-    """A recorded commit is a full object name; an entry written before it was recorded has none until it deploys.
+    """A recorded commit is a full object name, so no manifest value passed to git is taken for an option; an entry
+    written before it was recorded has none until it deploys.
 
     A deployment made with --at also records the ref it named, which is only ever printed, and only beside a commit.
     """
     if "source_commit" in entry:
         value = entry["source_commit"]
-        if not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value):
+        if not isinstance(value, str) or not OBJECT_NAME.fullmatch(value):
             raise DeployError(f"ERROR: Manifest source '{source_id}' source_commit is malformed", *MANIFEST_REMEDY)
     if "source_ref" in entry:
         ref = entry["source_ref"]

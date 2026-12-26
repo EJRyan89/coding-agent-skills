@@ -496,11 +496,14 @@ class SharedFactPolicy(unittest.TestCase):
     EXIT_CALLS = "skills/ejryan89-skill-core/scripts/exit_calls.py"
     MARKDOWN_SECTIONS = "skills/ejryan89-skill-core/scripts/markdown_sections.py"
     PYTHON_NAMES = "skills/ejryan89-skill-core/scripts/python_names.py"
+    FOLDER_WALK = "skills/ejryan89-skill-core/scripts/folder_walk.py"
     OWNERS: ClassVar[dict[str, str]] = {
         GIT_CLIENT: (
             'GLOBAL_VALUE_OPTIONS = frozenset({"-c", "-C", "--attr-source", "--config-env", "--git-dir", '
             '"--work-tree"})\n'
+            'OBJECT_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")\n'
         ),
+        FOLDER_WALK: 'CHECKOUT_MARKER = ".git"\n',
         SUITE_NAMES: 'SUITE_NAME_PATTERNS = ("test_*", "test-*", "*_test", "*-test", "*.test.*")\n',
         REVIEW_CONFIG: (
             'DEFAULT_CONFIG_NAME = "config.json"\n\n\ndef default_config_path():\n'
@@ -1026,8 +1029,61 @@ class SharedFactPolicy(unittest.TestCase):
         )
         self.assertEqual([], self.problems({canary: shared}))
 
+    def test_an_object_name_s_pattern_spelled_outside_its_owner_fails_and_one_built_from_it_passes(self) -> None:
+        module = "tools/reader.py"
+        for spelled, line in (
+            # The copies that were found: alone, anchored, in a longer pattern, with a range of lengths, which takes a
+            # name of 41 digits, in either case, over bytes, and one length alone.
+            ('import re\n\nCOMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")\n', 3),
+            ('import re\n\nENTRY = re.compile(r"(?P<mode>[0-7]{6}) (?P<name>[0-9a-f]{40}|[0-9a-f]{64})\\t.+")\n', 3),
+            ('import re\n\n\ndef valid(name):\n    return re.fullmatch("[0-9a-fA-F]{40,64}", name)\n', 5),
+            ('import re\n\nENTRY = re.compile(rb":[0-7]{6} [0-9a-f]{40,64} [A-Z]")\n', 3),
+            ('import re\n\nSHA = re.compile(r"[0-9a-f]{40}")\n', 3),
+            # The class in another order, by an escape, or with no upper bound, and a piece of an f-string.
+            ('SHA = "[a-f0-9]{40}"\n', 1),
+            ('SHA = r"[\\da-fA-F]{40,}"\n', 1),
+            ('LINE = rf"{MODE} [0-9a-f]{{40}}"\n', 1),
+        ):
+            with self.subTest(spelled=spelled):
+                self.assertEqual(
+                    [self.restated(module, line, "OBJECT_NAME", self.GIT_CLIENT)], self.problems({module: spelled})
+                )
+        passing = (
+            '"""Reads a name of [0-9a-f]{40}."""\n\nimport re\n\nfrom git_client import OBJECT_NAME\n\n'
+            'PEELED = re.compile(rf"(?:{OBJECT_NAME.pattern})(?:\\^\\{{commit\\}})?")\n'
+            # A SHA-256 digest of a file, an abbreviated name, and another run of forty are other formats.
+            'DIGEST = re.compile(r"sha256:[0-9a-f]{64}")\nSHORT = re.compile(r"[0-9a-f]{7,64}")\n'
+            'DIGITS = re.compile(r"[0-9]{40}")\nTOKEN = re.compile(r"[0-9a-z]{40}")\n'
+        )
+        self.assertEqual([], self.problems({module: passing}))
+        reason = f"GitHub's names are SHA-1, and {self.GIT_CLIENT} takes a SHA-256 one too"
+        sanctioned = (
+            f'import re\n\nDUPLICATION_ALLOWED = {{"OBJECT_NAME": "{reason}"}}\nSHA = re.compile("[0-9a-f]{{40}}")\n'
+        )
+        self.assertEqual([], self.problems({module: sanctioned}))
+
+    def test_a_second_checkout_marker_fails_and_an_imported_one_passes(self) -> None:
+        module = "skills/s/scripts/reader.py"
+        for binding, line in (
+            ('CHECKOUT_MARKER = ".git"\n', 1),
+            ('from typing import Final\n\nGIT: Final = ".git"\n', 3),
+            ('if True:\n    MARKER = ".git"\n', 2),
+        ):
+            with self.subTest(binding=binding):
+                self.assertEqual(
+                    [self.restated(module, line, "CHECKOUT_MARKER", self.FOLDER_WALK)],
+                    self.problems({module: binding}),
+                )
+        passing = (
+            "from folder_walk import CHECKOUT_MARKER\n\n\ndef marker(folder):\n    return folder / CHECKOUT_MARKER\n"
+            # The stated limit: the literal where it is used, which binds no second constant.
+            '\n\ndef entry(folder):\n    name = ".git"\n    return folder / name, folder / ".git"\n'
+        )
+        self.assertEqual([], self.problems({module: passing}))
+
     def test_a_name_compared_with_git_by_hand_fails_and_one_keyed_by_its_folder_passes(self) -> None:
         canary = "tools/git_tool.py"
+        marker = self.restated(canary, 1, "CHECKOUT_MARKER", self.FOLDER_WALK)
         for comparison, line in (
             # An exact match misses a .GIT that a folding file system takes for .git, as repo-cleanup's and
             # review-document's did; a casefold takes it on a case-sensitive one too, as review-insights' did.
@@ -1052,6 +1108,10 @@ class SharedFactPolicy(unittest.TestCase):
             ('GIT = ".git"\n\n\ndef check(name):\n    return name == GIT\n', 5),
             ('GIT: str = ".git"\n\n\ndef check(name):\n    return name.startswith(GIT)\n', 5),
             ('GIT = ".git"\n\n\ndef check(name):\n    return name in (GIT, ".hg")\n', 5),
+            # So is the marker folder_walk holds, imported by its name or through its module.
+            ("from folder_walk import CHECKOUT_MARKER\n\nfound = name == CHECKOUT_MARKER\n", 3),
+            ('from folder_walk import CHECKOUT_MARKER as GIT\n\nfound = name in (GIT, ".hg")\n', 3),
+            ("import folder_walk\n\nfound = name.startswith(folder_walk.CHECKOUT_MARKER)\n", 3),
             # A match statement's case is the same exact test, as a value, an alternative, an element of a sequence,
             # or a value it captures, and a class's attribute bound once to `.git` is `.git` there and in a comparison.
             ('match name:\n    case ".git":\n        found = True\n', 2),
@@ -1077,12 +1137,16 @@ class SharedFactPolicy(unittest.TestCase):
             # A function of the module's own that shares name_key's name asks no file system.
             ('def name_key(name, folder):\n    return name\n\n\nfound = name_key(name, folder) == ".git"\n', 5),
         ):
+            # A module-level name bound to `.git` is a second checkout marker too.
+            bound = [marker] if comparison.startswith("GIT") else []
             with self.subTest(comparison=comparison):
                 self.assertEqual(
-                    [self.restated(canary, line, "name_key", self.PATH_KEYS)], self.problems({canary: comparison})
+                    [*bound, self.restated(canary, line, "name_key", self.PATH_KEYS)],
+                    self.problems({canary: comparison}),
                 )
         keyed = (
-            "import path_keys\nimport platform_support\nfrom path_keys import name_key\n\n"
+            "import path_keys\nimport platform_support\nfrom folder_walk import CHECKOUT_MARKER as GIT\n"
+            "from path_keys import name_key\n\n"
             'found = name_key(child.name, child.parent) == ".git"\n'
             'other = ".git" != platform_support.name_key(common.name, common.parent)\n'
             'also = path_keys.name_key(part, checkout) == ".git"\n'
@@ -1094,7 +1158,7 @@ class SharedFactPolicy(unittest.TestCase):
             # A class's attribute bound twice may not hold `.git` where it is compared, so it is not read as `.git`.
             'class Twice:\n    GIT = ".git"\n    GIT = ".hg"\n\n\ntwice = name == Twice.GIT\n'
             # An exact test that only spares the folder a question before name_key decides, as folder_walk's is.
-            'GIT = ".git"\nmarker = name.casefold() == GIT and name_key(name, folder) == GIT\n'
+            "marker = name.casefold() == GIT and name_key(name, folder) == GIT\n"
             # Other operators and other names are not a name compared with .git.
             'ignored = path.suffix == ".gitignore"\nprefixed = name.startswith(".github")\n'
             # The policy's named limit: a collection held under a module-level name, such as a walk's skip list, whose
@@ -1106,18 +1170,20 @@ class SharedFactPolicy(unittest.TestCase):
         # the second binding is refused by itself.
         self.assertEqual(
             [
+                marker,
                 f"{canary}:2 binds OTHER again at module level after line 1, which replaces the first value for every "
-                "caller; keep one binding"
+                "caller; keep one binding",
             ],
             self.problems({canary: 'OTHER = ".git"\nOTHER = ".hg"\nfound = name == OTHER\n'}),
         )
         # A name an augmented assignment binds again holds a value no literal shows, so it is not read as `.git`.
-        self.assertEqual([], self.problems({canary: 'GIT = ".git"\nGIT += "x"\nfound = name == GIT\n'}))
+        self.assertEqual([marker], self.problems({canary: 'GIT = ".git"\nGIT += "x"\nfound = name == GIT\n'}))
         # Nor is one a type statement binds again, to a type alias; the second binding is refused by itself.
         self.assertEqual(
             [
+                marker,
                 f"{canary}:2 binds GIT again at module level after line 1, which replaces the first value for every "
-                "caller; keep one binding"
+                "caller; keep one binding",
             ],
             self.problems({canary: 'GIT = ".git"\ntype GIT = int\nfound = name == GIT\n'}),
         )
@@ -1263,6 +1329,7 @@ class SharedFactPolicy(unittest.TestCase):
                     "facts of tests/validation/duplication.py"
                     for owner, fact in (
                         (self.GIT_CLIENT, "GLOBAL_VALUE_OPTIONS"),
+                        (self.GIT_CLIENT, "OBJECT_NAME"),
                         (self.REVIEW_CONFIG, "DEFAULT_CONFIG_NAME"),
                         (self.PATH_KEYS, "path_key"),
                         (self.PATH_KEYS, "name_key"),
@@ -1281,8 +1348,11 @@ class SharedFactPolicy(unittest.TestCase):
             self.assertEqual(
                 [
                     f"{self.GIT_CLIENT} {raised.exception}",
-                    f"{self.GIT_CLIENT} no longer holds GLOBAL_VALUE_OPTIONS as a literal or a function; name its new "
-                    "home in the shared facts of tests/validation/duplication.py",
+                    *(
+                        f"{self.GIT_CLIENT} no longer holds {fact} as a literal or a function; name its new home in "
+                        "the shared facts of tests/validation/duplication.py"
+                        for fact in ("GLOBAL_VALUE_OPTIONS", "OBJECT_NAME")
+                    ),
                 ],
                 shared_fact_owner_problems(root),
             )

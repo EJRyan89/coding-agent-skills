@@ -25,6 +25,12 @@ FIELDS = "number,state,headRefOid,headRepository,headRepositoryOwner,mergeCommit
 # GitHub's pull request commits endpoint lists at most this many commits, so a list this long may be truncated.
 COMMIT_LIMIT = 250
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+DUPLICATION_ALLOWED = {
+    "OBJECT_NAME": "SHA_PATTERN takes a SHA-1 name alone, since the names it judges are compared with GitHub's, which "
+    "are SHA-1, where skills/ejryan89-skill-core/scripts/git_client.py takes a SHA-256 one too, and a wider one would "
+    "loosen what lets repo-cleanup delete a branch; CHANGE_ENTRY only checks the shape of a listing's fields, whose "
+    "names are compared whole",
+}
 REPOSITORY_PATTERN = re.compile(OWNER_AND_NAME)
 # GitHubError kinds meaning gh itself did not run to completion: missing, unable to start, or out of time.
 RUN_FAILURES = frozenset({"prerequisite", "execution", "timeout"})
