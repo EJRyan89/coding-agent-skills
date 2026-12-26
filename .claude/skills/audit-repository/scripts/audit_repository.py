@@ -140,6 +140,7 @@ from module_assignments import sole_assignment
 from path_containment import resolved_path
 from path_keys import path_key
 from release_tags import is_release_tag, last_release, release_order
+from runtime_support import RuntimeTable
 from suite_names import is_suite_name
 
 # Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
@@ -457,7 +458,7 @@ ADAPTED_RUNTIME_FACTS = (
         "the `SANDBOX_NEEDS` constant and the shim text on how Codex resolves paths and what its sandbox refuses",
     ),
 )
-RUNTIME_FACTS = {
+RUNTIME_FACTS: RuntimeTable[tuple[tuple[str, str], ...]] = {
     "claude-code": (
         *SHARED_RUNTIME_FACTS,
         ("agents/code-review-reviewer.md", "the subagent's frontmatter: its description, tools, model, and hooks"),
