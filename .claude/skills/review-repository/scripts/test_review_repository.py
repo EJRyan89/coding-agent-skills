@@ -261,8 +261,8 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/text_lines.py",
     f"{SKILL_CORE}/tree_reader.py",
     f"{SKILL_CORE}/typed_fields.py",
-    # The one reader of a unified diff, by which audit-skill's review input places each path the author's diff names
-    # under the snapshot, refusing one git's quoting leaves unsafe.
+    # The conditions' reader of a unified diff, by which audit-skill's review input places each path the author's diff
+    # names under the snapshot, refusing one git's quoting leaves unsafe.
     f"{SKILL_CORE}/unified_diff.py",
     f"{SKILL_CORE}/versions.py",
     f"{SKILL_CORE}/whole_number.py",
