@@ -113,6 +113,21 @@ def is_present(path: Path, *, other_is_absent: bool = False) -> bool:
     raise NotAFile(path, directory=stat.S_ISDIR(mode))
 
 
+def read_regular(path: Path) -> bytes:
+    """The bytes of the regular file at `path`: `NotAFile`, before anything opens the path, when something else is
+    there, such as a FIFO, whose open would wait for a writer, and otherwise the error `Path.read_bytes` raises, one for
+    a missing file included."""
+    is_present(path)
+    return path.read_bytes()
+
+
+def read_regular_text(path: Path) -> str:
+    """The UTF-8 text of the regular file at `path`, its line endings read as newlines, as `Path.read_text` reads it,
+    refused as `read_regular` refuses one, and with a `UnicodeDecodeError` when it is not UTF-8."""
+    is_present(path)
+    return path.read_text(encoding="utf-8")
+
+
 def is_directory(path: Path, *, other_is_absent: bool = False) -> bool:
     """Whether a folder is at `path`, following links: False when nothing is, a link to nothing included,
     `NotADirectory` when something else is, or False then too for a caller that passes `other_is_absent`, such as one
