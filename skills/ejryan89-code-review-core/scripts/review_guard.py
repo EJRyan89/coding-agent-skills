@@ -191,6 +191,10 @@ EXIT_CONTRACT_EXEMPT = (
     "failure, which exits 1 and which the hook's onFailure: block turns into a blocked call; its PostToolUse hook, "
     "`post`, and its SubagentStop hook, `stop`, print nothing and exit 0"
 )
+PLATFORM_ALLOWED = {
+    "pathlib.PureWindowsPath": "refuses a Glob pattern that opens with a drive or a share on every platform, whichever "
+    "one the reviewer runs on"
+}
 # Why finding the home folder here is no write there.
 HOME_READS_ALLOWED = {"unquotable_command_path": "names the home folder in a refusal's remedy, and opens nothing there"}
 # The argument that runs the PostToolUse hook, which counts a reviewer's reads of its diff, in place of the PreToolUse

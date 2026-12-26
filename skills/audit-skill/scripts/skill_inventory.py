@@ -698,6 +698,10 @@ INSTRUCTION = rf"(?:^[ \t]*+(?:{LIST_MARKER}[ \t]*+)?|[.:;]\s+|,\s+(?=print\b)|\
 # finding or a fact scan acts on, so they read no Markdown structure for a reader. Every span whose text the audit acts
 # on, a subagent's prompt, type, or relayed setting, or a stated line, is read by markdown_sections' code_spans; a
 # literal model or effort is read as its word, whether a span quotes it or not.
+PLATFORM_ALLOWED = {
+    "pathlib.PureWindowsPath": "reads the file name of a program an audited skill's text names, whose path may be "
+    "written with either slash, on every platform alike"
+}
 LANGUAGE_READER_ALLOWED = {
     "line_references": "reads the spans of one line, as commands, a line parse_fences reads outside every code block",
     "without_subagent_prompts": (

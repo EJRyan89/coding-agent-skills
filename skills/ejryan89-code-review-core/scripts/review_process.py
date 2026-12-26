@@ -29,6 +29,16 @@ OWNER_ONLY_ALLOWED = {
     "_start_session": "starts the review host in a session of its own off Windows, to outlive this process, where "
     "run_bounded waits for the command it starts",
 }
+# The start of the review host is the one start that must outlive its caller, so it is no part of job_tree, which ends
+# every process it starts.
+PLATFORM_ALLOWED = {
+    "sys.platform": "chooses how the review host is started so that it outlives this process: out of its job on "
+    "Windows, in a session of its own elsewhere",
+    "creationflags": "gives the review host a hidden console and a process group of its own on Windows, and takes it "
+    "out of this process's job",
+    "start_new_session": "gives the review host a session of its own on macOS and Linux, which no signal to this "
+    "process's group or terminal reaches",
+}
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 
