@@ -3490,6 +3490,28 @@ def _resolve_repeats(merged: list[dict[str, Any]], prior_severities: dict[str, s
     return resolved
 
 
+def _drop_links_across_categories(findings: Iterable[dict[str, Any]], prior_categories: Mapping[str, str]) -> None:
+    """Drop each reviewer's link to a finding of another category than its own, letter case aside, as the record does.
+    It is judged before a merge, which may give the finding another reviewer's category. A link to a prior finding the
+    request does not hold is left for the record to judge."""
+    for finding in findings:
+        link = finding.get("link")
+        target = prior_categories.get(link) if isinstance(link, str) else link["category"] if link else None
+        if target is not None and target.casefold() != finding["category"].casefold():
+            del finding["link"]
+
+
+def _take_linked_categories(
+    merged: Sequence[dict[str, Any]], links: Mapping[int, Any], prior_categories: Mapping[str, str]
+) -> None:
+    """Give each finding that keeps a link the category of the finding it repeats, which it is counted with."""
+    for index, link in links.items():
+        item = merged[index]
+        item["category"] = (
+            prior_categories.get(link, item["category"]) if isinstance(link, str) else merged[link]["category"]
+        )
+
+
 def _role_dispositions(name: str, dispositions: Any, key: str, ids: list[str], label: str) -> list[dict[str, Any]]:
     """Exactly one disposition, with a rationale, for each prior finding or review comment the role was given."""
     try:
@@ -3616,8 +3638,11 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
         )
+    prior_categories = {finding["id"]: finding["category"] for finding in request.get("prior_findings") or []}
+    _drop_links_across_categories(findings, prior_categories)
     merged, landed = _merge_findings(findings)
     links = _resolve_repeats(merged, prior_severities)
+    _take_linked_categories(merged, links, prior_categories)
     keys = [f"{item['sources'][0]}-{index}" for index, item in enumerate(merged, start=1)]
     key_of = {id(item): key for item, key in zip(merged, keys, strict=True)}
     ci_dispositions = [
