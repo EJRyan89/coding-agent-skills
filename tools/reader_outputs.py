@@ -42,9 +42,10 @@ from console import run_main
 
 import argparse
 import ast
+import contextlib
 import difflib
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -613,31 +614,40 @@ def problems(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[s
     return found
 
 
+@contextlib.contextmanager
+def _changing(change: str, relative: Path) -> Iterator[None]:
+    """An OSError met while a record is written or removed, or asked whether it can be, as the OutputError naming it."""
+    try:
+        yield
+    except OSError as error:
+        raise OutputError(f"cannot {change} {relative.as_posix()}: {error}") from error
+
+
 def write(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[str]:
     """Write each record that differs from its reader's output again and remove the extra ones; each written record's
-    moves. A record is written through atomic_file.replace_tracked, and nothing is written or removed through a link at
-    a folder on the way, which raises OutputError naming it."""
+    moves. A record that cannot be written or removed, one with a link at a folder on the way included, raises
+    OutputError naming it before any is, as atomic_file.refuse_unreplaceable reads it."""
     recorded = RECORDED if recorded is None else recorded
     expected = expected_records(root, recorded)
-    written: list[str] = []
+    stale: dict[Path, str] = {}
     for entry in recorded:
         relative = record_path(entry.name)
         old = _recorded_text(root, relative)
-        if old == expected[relative]:
-            continue
-        try:
+        if old != expected[relative]:
+            stale[relative] = moves(entry.name, old or "", expected[relative])
+    extras = [
+        RECORDS / path.name for path in _listed(root / RECORDS, RECORD_SUFFIX) if RECORDS / path.name not in expected
+    ]
+    for relative in [*stale, *extras]:
+        with _changing("write" if relative in stale else "remove", relative):
+            atomic_file.refuse_unreplaceable(root, relative)
+    for relative in stale:
+        with _changing("write", relative):
             atomic_file.replace_tracked(root, relative, expected[relative])
-        except OSError as error:
-            raise OutputError(f"cannot write {relative.as_posix()}: {error}") from error
-        written.append(moves(entry.name, old or "", expected[relative]))
-    for path in _listed(root / RECORDS, RECORD_SUFFIX):
-        if RECORDS / path.name not in expected:
-            try:
-                atomic_file.refuse_linked_folders(root, RECORDS / path.name)
-                path.unlink()
-            except OSError as error:
-                raise OutputError(f"cannot remove {(RECORDS / path.name).as_posix()}: {error}") from error
-    return written
+    for relative in extras:
+        with _changing("remove", relative):
+            (root / relative).unlink()
+    return list(stale.values())
 
 
 def main(argv: list[str] | None = None) -> int:

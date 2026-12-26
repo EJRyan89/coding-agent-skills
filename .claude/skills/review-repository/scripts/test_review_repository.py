@@ -2327,7 +2327,7 @@ def test_no_reviewer_text_says_a_finding_blocks_the_merge_while_the_profile_name
         "SKILL.md": (REPOSITORY / SKILL / "SKILL.md").read_text(encoding="utf-8"),
         **{
             path.name: path.read_text(encoding="utf-8")
-            for path in sorted((REPOSITORY / SKILL / "references").glob("*.md"))
+            for path in file_presence.matching(REPOSITORY / SKILL / "references", "*.md")
         },
     }
     claims = {name: claim.findall(" ".join(text.split())) for name, text in texts.items()}

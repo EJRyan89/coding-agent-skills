@@ -49,9 +49,10 @@ LINT_JOB = "static lint check (ruff check)"
 # routing suite reads every tracked file and each trust-boundary module's imports, the cross-skill suite every
 # skill's SKILL.md, agent, skill's metadata, and validation policy, the reader and refusal scans the syntax tree of
 # each module under SCANNED_CODE, which tests/malformed_input/reader_scan.py's code_files walks and the refusal scan
-# shares, and the change-places scan that of each shipped skill's script module under SKILL_SCRIPTS, which
-# tests/malformed_input/change_scan.py's skill_modules walks; the worktrees, checkout-trust, and checkout suites read
-# the syntax tree of each module tools/ holds, the first for a command a tool starts itself, the second for a deployment
+# shares, and the change-places scan that of each shipped skill's script module under SKILL_SCRIPTS and each module
+# tools/ holds, which tests/malformed_input/change_scan.py walks; the worktrees, checkout-trust, and checkout suites
+# read the syntax tree of each module tools/ holds, the first for a command a tool starts itself, the second for a
+# deployment
 # into a canary home, and the third for a tool's root argument, and the runner's suite imports each module beside the
 # policies to hold the runner's list of them; the runtime-needs suite runs audit-skill's tools on every shipped skill,
 # which reads every file of the skill and of each skill it depends on, and derives each one's needs from its SKILL.md,
@@ -188,7 +189,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (SCANNED_CODE, (READER_SCAN_SUITE, REFUSAL_SCAN_SUITE)),
     ((SKILL_SCRIPTS,), (CHANGE_SCAN_SUITE,)),
-    (("tools/*.py",), TOOLS_SCAN_SUITES),
+    (("tools/*.py",), (*TOOLS_SCAN_SUITES, CHANGE_SCAN_SUITE)),
     (("tests/validation/*.py",), (POLICY_LIST_SUITE,)),
     (("skills/*", "deploy-meta/*.json", "agents/*.md"), (RUNTIME_NEEDS_SUITE,)),
     # The folders the source-tree audit suite globs for skills are the ones skills sit in.
