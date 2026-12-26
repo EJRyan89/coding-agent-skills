@@ -165,7 +165,7 @@ class UnchangedFileTests(RepositoryTestCase):
 
     def test_a_link_s_text_is_hashed_with_the_separators_git_stores(self) -> None:
         for separator, text, stored in (("\\", "docs\\a.md", b"docs/a.md"), ("/", "docs\\a.md", b"docs\\a.md")):
-            with self.subTest(separator=separator), mock.patch.object(working_tree_changes.os, "sep", separator):
+            with self.subTest(separator=separator), mock.patch.object(os, "sep", separator):
                 self.assertEqual(stored, working_tree_changes.stored_link_text(text))
 
 
