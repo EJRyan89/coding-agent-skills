@@ -19,7 +19,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -132,7 +131,7 @@ from review_shared_paths import (
     SharedPathLead,
     role_leads,
 )
-from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
+from review_vocabularies import DISPOSITION_PRECEDENCE, SEVERITIES, SEVERITY_RANK, Severity
 from review_words import content_words, flat_words
 from snapshot_manifest import held_sources
 from typed_fields import FieldError, FieldReader
@@ -1649,7 +1648,7 @@ def render_prompt(
             *([DESIGN_REVIEW_BLOCK, ""] if role.get("design_files") else []),
             *disposition_inputs(
                 request["mode"],
-                prior,
+                [_as_its_own(finding, role) for finding in prior],
                 comments,
                 "GITHUB_COMMENTS_FILE",
                 empty_prior=not document,
@@ -1947,7 +1946,9 @@ def disposition_inputs(
     first and its instructions last: the review mode, then the prior findings and the open review comments the
     reviewer gives a disposition, both untrusted, each as `prompt_json` writes it between tags of its own.
     `comments_file` names where a comment the prompt cuts is whole. A role not `comments_given` owns no comment, and
-    its block names none. Without `empty_prior`, the prior findings have no block when there are none."""
+    its block names none. Without `empty_prior`, the prior findings have no block when there are none. A prior finding's
+    `sources` are left out: the suite reads them, and a reviewer judges the finding whoever raised it."""
+    prior = [{name: value for name, value in finding.items() if name != "sources"} for finding in prior]
     if comments and not comments_given:
         raise SpecialistError("A role not given the review comments was assigned one to disposition")
     return [
@@ -2334,82 +2335,66 @@ def _give_condition_files(
             role["condition"]["differs"] = measured[name]
 
 
-def _own_categories(manifest: dict[str, Any], routes: dict[str, list[str]]) -> dict[str, str]:
-    """The specialist that shares its files and runs in this review, by the category, letter case aside, that is its
-    own: one no other such specialist that runs, no specialist in the manifest that owns its files, running or not,
-    and not the generic reviewer holds, so it is never handed a finding another role raised. Empty when the
-    manifest's finding categories apply to every role, since each then reports in them."""
-    if manifest.get("finding_categories"):
-        return {}
-    sharing = [
-        specialist
-        for specialist in manifest["specialists"]
-        if specialist.get("shares_files") and specialist["id"] in routes
-    ]
-    held = Counter(specialist["category"].casefold() for specialist in sharing)
-    taken = {GENERIC_CATEGORY.casefold()} | {
-        specialist["category"].casefold()
-        for specialist in manifest["specialists"]
-        if not specialist.get("shares_files")
-    }
-    return {
-        specialist["category"].casefold(): specialist["id"]
-        for specialist in sharing
-        if held[specialist["category"].casefold()] == 1 and specialist["category"].casefold() not in taken
-    }
-
-
-def _generic_category_is_its_own(manifest: dict[str, Any]) -> bool:
-    """Whether a prior finding in the generic reviewer's category is one it raised: no specialist in the manifest,
-    running or not, has that category, letter case aside, and the manifest sets no finding categories, in which every
-    role reports."""
-    return not manifest.get("finding_categories") and all(
-        specialist["category"].casefold() != GENERIC_CATEGORY.casefold() for specialist in manifest["specialists"]
+def _link_holds(reviewer: str, category: str, prior: Mapping[str, Any]) -> bool:
+    """Whether `reviewer`'s finding in `category` may repeat a prior one: one in that category, letter case aside, or
+    one it raised with another reviewer, since a merge keeps the category of one of them. A prior finding the request
+    gives no category for is left for the record to judge."""
+    given, sources = prior.get("category"), prior.get("sources") or []
+    return (
+        not isinstance(given, str)
+        or given.casefold() == category.casefold()
+        or (len(sources) > 1 and reviewer in sources)
     )
 
 
+def _as_its_own(prior: dict[str, Any], role: Mapping[str, Any]) -> dict[str, Any]:
+    """A prior finding as `role`'s prompt lists it: in the role's own category when it raised the finding, since a merge
+    may have kept another reviewer's and the prompt says a link across categories is dropped. A role that names each
+    finding's category itself reads the one recorded."""
+    if "finding_categories" in role or role["id"] not in (prior.get("sources") or []):
+        return prior
+    return {**prior, "category": role["category"]} if _link_holds(role["id"], role["category"], prior) else prior
+
+
 def _assign(
-    request: dict[str, Any], manifest: dict[str, Any], routes: dict[str, list[str]], design: Collection[str] = ()
+    request: dict[str, Any],
+    manifest: dict[str, Any],
+    routes: dict[str, list[str]],
+    reviewing: Mapping[str, Collection[str]],
 ) -> tuple[
     dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]
 ]:
-    """Prior findings and open review comments by the specialist that owns their file, then the unowned ones. A
-    specialist that shares its files owns none, and their items go to whoever else reviews them, but for a prior
-    finding in its own category (`_own_categories`), which it is handed: the owner's repeat of it would be of
-    another category, which the record unlinks, and only it reads what it measured. For the same reason a prior
-    finding of the generic reviewer's own (`_generic_category_is_its_own`) in one of the `design` files, those the
-    design pass gives it to review in this run, is unowned, so it goes to the generic reviewer."""
-    sharing = {specialist["id"] for specialist in manifest["specialists"] if specialist.get("shares_files")}
-    own = _own_categories(manifest, routes)
+    """Prior findings and open review comments by the specialist each goes to, then those that go to the generic
+    reviewer. A comment goes to its file's owner: the specialist routed to the file that does not share its files,
+    else the generic reviewer.
 
-    def owner_of(item: dict[str, Any]) -> str | None:
-        path = item.get("path")
-        return next(
-            (i for i, files in routes.items() if i not in sharing and isinstance(path, str) and path in files), None
-        )
+    A prior finding goes to each role that raised it and reviews its file in this run (`reviewing`, by role), so
+    whichever raises it again can link it, and to the owner when that reviews the file and its own link would hold.
+    When none does, it goes to one role: the first that raised it and is routed to the file, else the owner."""
+    by_id = {specialist["id"]: specialist for specialist in manifest["specialists"]}
 
-    generic_owns = _generic_category_is_its_own(manifest)
+    def owner_of(item: Mapping[str, Any]) -> str:
+        routed = (i for i, files in routes.items() if not by_id[i].get("shares_files") and item.get("path") in files)
+        return next(routed, GENERIC_SPECIALIST)
 
-    def finding_owner(finding: dict[str, Any]) -> str | None:
-        category = finding.get("category")
-        named = category.casefold() if isinstance(category, str) else None
-        if generic_owns and named == GENERIC_CATEGORY.casefold() and finding.get("path") in design:
-            return None
-        return (own.get(named) if named is not None else None) or owner_of(finding)
+    def judges(finding: dict[str, Any]) -> list[str]:
+        path, owner = finding.get("path"), owner_of(finding)
+        raised = finding.get("sources") or []
+        category = by_id[owner]["category"] if owner in by_id else GENERIC_CATEGORY
+        owner_links = manifest.get("finding_categories") or _link_holds(owner, category, finding)
+        linking = {*raised, owner} if owner_links else set(raised)
+        here = [i for i, files in reviewing.items() if i in linking and path in files]
+        return here or [next((i for i in raised if path in routes.get(i, ())), owner)]
 
-    # Prior findings and open review comments go to the specialist that owns their file; the rest to the
-    # generic reviewer, which only gives dispositions when specialists cover the change.
-    assigned: dict[str, list[dict[str, Any]]] = {identity: [] for identity in routes}
-    assigned_comments: dict[str, list[dict[str, Any]]] = {identity: [] for identity in routes}
-    unowned: list[dict[str, Any]] = []
-    unowned_comments: list[dict[str, Any]] = []
+    roles = (*routes, GENERIC_SPECIALIST)
+    assigned: dict[str, list[dict[str, Any]]] = {identity: [] for identity in roles}
+    assigned_comments: dict[str, list[dict[str, Any]]] = {identity: [] for identity in roles}
     for finding in request.get("prior_findings") or []:
-        owner = finding_owner(finding)
-        (assigned[owner] if owner else unowned).append(finding)
+        for judge in judges(finding):
+            assigned[judge].append(finding)
     for comment in request.get("github_comments") or []:
-        owner = owner_of(comment)
-        (assigned_comments[owner] if owner else unowned_comments).append(comment)
-    return assigned, assigned_comments, unowned, unowned_comments
+        assigned_comments[owner_of(comment)].append(comment)
+    return assigned, assigned_comments, assigned.pop(GENERIC_SPECIALIST), assigned_comments.pop(GENERIC_SPECIALIST)
 
 
 def _to_review(files: list[str], review_files: set[str] | None) -> list[str]:
@@ -2471,27 +2456,43 @@ def _specialist_roles(
     return roles
 
 
+def _generic_files(
+    manifest: dict[str, Any],
+    changed: list[str],
+    outside: list[str],
+    *,
+    design: Collection[str],
+    review_files: set[str] | None,
+) -> list[str]:
+    """The changed files the generic reviewer reviews in this run, in the change's order: those `outside` every
+    specialist's, unless the manifest ignores them, and the `design` files, whoever else reviews them, a closed
+    condition's and an ignored uncovered one included, since the manifest asked for their review."""
+    # Matching, not routing, determines generic scope: a closed condition deliberately skips its matched files.
+    if len(outside) == len(changed):
+        given = set(changed)
+    else:
+        given = {*design, *(() if ignores_uncovered(manifest, changed, outside) else outside)}
+    return _to_review([path for path in changed if path in given], review_files)
+
+
 def _generic_role(
     manifest: dict[str, Any],
     changed: list[str],
     routes: dict[str, list[str]],
     *,
-    renamed: Mapping[str, Sequence[str]],
+    reviewed: list[str],
+    outside: list[str],
     specialists_planned: bool,
     unowned: list[dict[str, Any]],
     unowned_comments: list[dict[str, Any]],
-    review_files: set[str] | None,
     generic_instructions: Path,
     notes: list[str],
     design: Sequence[str] = (),
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """The generic reviewer's role, or None when it has nothing to do, and the changed files left unreviewed.
 
-    The `design` files, which the manifest's design pass selects, are in its scope whoever else reviews them, a
-    closed condition and an ignored uncovered file included, since the manifest asked for their review; the role
-    names them as `design_files`."""
-    # Matching, not routing, determines generic scope: a closed condition deliberately skips its matched files.
-    outside = uncovered(manifest, changed, renamed)
+    `reviewed` is what `_generic_files` gives it to review; the role names those the manifest's design pass selects as
+    `design_files`."""
     matched = len(outside) < len(changed)
     ignore = ignores_uncovered(manifest, changed, outside)
     ignored = [path for path in unreviewed(manifest, outside, routes) if path not in design] if ignore else []
@@ -2501,14 +2502,6 @@ def _generic_role(
             f"specialist covers, because the reviewer manifest sets uncovered to ignore: "
             f"{', '.join(ignored)}."
         )
-    if not matched:
-        reviewed = _to_review(changed, review_files)
-    elif ignore:
-        reviewed = []
-    else:
-        reviewed = _to_review(outside, review_files)
-    given = set(reviewed) | set(_to_review(list(design), review_files))
-    reviewed = [path for path in changed if path in given]
     # Every review needs a role, even when closed conditions or incremental scope leave nothing to review.
     if not routes or reviewed or unowned or unowned_comments or not specialists_planned:
         paths = {item.get("path") for item in (*unowned, *unowned_comments)}
@@ -2845,9 +2838,11 @@ def build_plan(
         Path(request["diff_path"]),
         request["pull_request"]["title"],
     )
-    design = design_files(manifest, diff)
+    design, outside = design_files(manifest, diff), uncovered(manifest, changed, renamed)
+    reviewing = {identity: _to_review(files, review_files) for identity, files in routes.items()}
+    generic_files = _generic_files(manifest, changed, outside, design=design, review_files=review_files)
     assigned, assigned_comments, unowned, unowned_comments = _assign(
-        request, manifest, routes, _to_review(design, review_files)
+        request, manifest, routes, {**reviewing, GENERIC_SPECIALIST: generic_files}
     )
     notes: list[str] = []
     roles = _specialist_roles(
@@ -2865,11 +2860,11 @@ def build_plan(
         manifest,
         changed,
         routes,
-        renamed=renamed,
+        reviewed=generic_files,
+        outside=outside,
         specialists_planned=bool(roles),
         unowned=unowned,
         unowned_comments=unowned_comments,
-        review_files=review_files,
         generic_instructions=DEFAULT_GENERIC_INSTRUCTIONS if generic_instructions is None else generic_instructions,
         notes=notes,
         design=design,
@@ -3492,14 +3487,15 @@ def _resolve_repeats(merged: list[dict[str, Any]], prior_severities: dict[str, s
     return resolved
 
 
-def _drop_links_across_categories(findings: Iterable[dict[str, Any]], prior_categories: Mapping[str, str]) -> None:
-    """Drop each reviewer's link to a finding of another category than its own, letter case aside, as the record does.
-    It is judged before a merge, which may give the finding another reviewer's category. A link to a prior finding the
-    request gives no category for is left for the record to judge."""
+def _drop_links_that_do_not_hold(
+    findings: Iterable[dict[str, Any]], prior_findings: Mapping[str, Mapping[str, Any]]
+) -> None:
+    """Drop each reviewer's link that `_link_holds` refuses, before a merge, which may give the finding another
+    reviewer's category."""
     for finding in findings:
         link = finding.get("link")
-        target = prior_categories.get(link) if isinstance(link, str) else link["category"] if link else None
-        if target is not None and target.casefold() != finding["category"].casefold():
+        target = prior_findings.get(link, {}) if isinstance(link, str) else link
+        if target is not None and not _link_holds(finding["sources"][0], finding["category"], target):
             del finding["link"]
 
 
@@ -3604,6 +3600,22 @@ def _role_findings(
     return findings
 
 
+def _one_disposition_each(given: Iterable[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """One disposition for each prior finding, from each reviewer's by its role: the first of DISPOSITION_PRECEDENCE
+    that any gave, its rationale quoting every reviewer's when several judged it."""
+    judged: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for reviewer, item in given:
+        judged.setdefault(item["finding_id"], []).append((reviewer, item))
+    combined = []
+    for said in judged.values():
+        kept = min((item for _, item in said), key=lambda item: DISPOSITION_PRECEDENCE.index(item["disposition"]))
+        if len(said) > 1:
+            accounts = (f"{reviewer} ({item['disposition']}): {item['rationale']}" for reviewer, item in said)
+            kept = {**kept, "rationale": "\n\n".join(accounts)}
+        combined.append(kept)
+    return combined
+
+
 def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
     base = {
         "protocol_version": 1,
@@ -3623,7 +3635,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
         }
     findings: list[dict[str, Any]] = []
     summaries: list[tuple[str, str]] = []
-    dispositions: list[dict[str, Any]] = []
+    dispositions: list[tuple[str, dict[str, Any]]] = []
     comment_dispositions: list[dict[str, Any]] = []
     prior_severities: dict[str, str] = {}
     # Each role's account of each failing check, with the finding of its own it names.
@@ -3631,7 +3643,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
     for role in plan["roles"]:
         result = _load(plan, role, cited_source)
         summaries.append((role["id"], result["summary"]))
-        dispositions.extend(result["prior_dispositions"])
+        dispositions.extend((role["id"], given) for given in result["prior_dispositions"])
         comment_dispositions.extend(result["comment_dispositions"])
         prior_severities.update(role.get("prior_severities", {}))
         own = _role_findings(plan, request, role, result)
@@ -3640,12 +3652,13 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
         )
+    prior_findings = {finding["id"]: finding for finding in request.get("prior_findings") or []}
     prior_categories = {
-        finding["id"]: finding["category"]
-        for finding in request.get("prior_findings") or []
+        identity: finding["category"]
+        for identity, finding in prior_findings.items()
         if isinstance(finding.get("category"), str)
     }
-    _drop_links_across_categories(findings, prior_categories)
+    _drop_links_that_do_not_hold(findings, prior_findings)
     merged, landed = _merge_findings(findings)
     links = _resolve_repeats(merged, prior_severities)
     _take_linked_categories(merged, links, prior_categories)
@@ -3688,7 +3701,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             }
             for index, item in enumerate(merged)
         ],
-        "prior_dispositions": dispositions,
+        "prior_dispositions": _one_disposition_each(dispositions),
         **({"comment_dispositions": comment_dispositions} if request.get("github_comments") else {}),
         **({"ci_dispositions": ci_dispositions} if ci_dispositions else {}),
     }

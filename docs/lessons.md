@@ -1418,7 +1418,8 @@ or removed fails validation until its pattern follows it.
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_only_an_open_pull_request_of_this_repository_holds_a_merged_worktree_s_line_back`,
   `skills/review-insights/scripts/test_review_insights.py::AnalyzerTests::test_custom_candidates_a_regenerated_report_added_are_refused_and_nothing_is_decided`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_reviews_are_keyed_only_by_their_one_helper_s_identity`,
-  `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`
+  `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`,
+  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::PriorJudgeTests::test_a_category_other_reviewers_share_changes_nothing`
 - **Search for:** a branch, a ref, or a path compared by name, `== branch` or `in branches`, in a decision that a
   pull request is merged, a worktree retired, or a file owned; a `headRefName` read where a `headRefOid` or a commit
   is meant; a name or a head read from another repository's pull request, `isCrossRepository` true, in a decision
@@ -1426,8 +1427,9 @@ or removed fails validation until its pattern follows it.
   as the union of the flags or the count of the items a question named, rather than the items' own IDs, so an item
   added since passes as confirmed; a review keyed, relayed, or retried by its head alone, `["pull_request"]["head_sha"]`
   as a key, "once per head", or a fake change detector's `since_sha == head_sha`, where the same head on another base
-  is another review.
-- **Examples:** #1901, #2238, #2722, #3182
+  is another review; the reviewer that raised a finding read from the finding's `category`, which several reviewers may
+  hold and a merge may take from another, where its `source` names each.
+- **Examples:** #1901, #2238, #2722, #3182, #4744
 
 ### A time option is a positive finite number of seconds
 

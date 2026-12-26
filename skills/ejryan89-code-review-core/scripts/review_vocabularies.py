@@ -39,6 +39,15 @@ Disposition = Literal["addressed", "partially_addressed", "still_present", "supe
 DISPOSITIONS: tuple[Disposition, ...] = get_args(Disposition)
 # The dispositions that leave a finding open.
 OPEN_DISPOSITIONS: frozenset[Disposition] = frozenset({"still_present", "partially_addressed"})
+# Which of several reviewers' dispositions of one finding counts: the first here that any gave. One that leaves it open
+# comes first, since a wrong close hides a live defect, and one that could not tell last.
+DISPOSITION_PRECEDENCE: tuple[Disposition, ...] = (
+    "still_present",
+    "partially_addressed",
+    "addressed",
+    "superseded",
+    "unable_to_verify",
+)
 # Where a finding ledger entry stands, and the state each disposition leaves it in.
 LedgerState = Literal["open", "closed", "unverified"]
 LEDGER_STATE_NAMES: tuple[LedgerState, ...] = get_args(LedgerState)

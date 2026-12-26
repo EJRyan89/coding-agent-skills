@@ -730,9 +730,6 @@ class ManifestTests(unittest.TestCase):
         )
         # Every finding names one of the manifest's categories, so the route's own is among them.
         self.assertIn("Skill audit", MANIFEST["finding_categories"])
-        # So no route owns a prior finding by its category: the reviewer that owns the file gives each earlier
-        # skill-audit finding its disposition, as "Skill folders" says of this manifest.
-        self.assertEqual({}, review_specialists._own_categories(MANIFEST, {"skill-audit": ["skills/x/SKILL.md"]}))
         audited = [
             "skills/repo-cleanup/SKILL.md",
             "skills/repo-cleanup/scripts/test_repo_cleanup.py",
