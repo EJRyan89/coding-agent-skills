@@ -44,7 +44,14 @@ from fixture_template import FixtureTemplate, repository_shape
 from fsops_platform import PLATFORM_TOKENS
 from git_client import GitClient
 from job_selection import recorded_job_seconds, suites_naming
-from suite_discovery import pytest_base, pytest_command, regression_suites, shard_label, suite_jobs
+from suite_discovery import (
+    RECORDED_TEST_SECONDS,
+    pytest_base,
+    pytest_command,
+    regression_suites,
+    shard_label,
+    suite_jobs,
+)
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from workflows import read_workflow
 
@@ -5929,7 +5936,7 @@ def test_a_suites_recorded_test_seconds_count_toward_the_shards_it_is_dealt_in(t
     (tmp_path / "tests").mkdir()
     (tmp_path / suite).write_text("".join(f"def test_{name}():\n    pass\n\n\n" for name in "abcd"), encoding="utf-8")
     assert mutation_gate.validation_shards(tmp_path, suite) == 1
-    with mock.patch.dict(mutation_gate.RECORDED_TEST_SECONDS, {suite: {"test_a": 1000.0}}):
+    with mock.patch.dict(RECORDED_TEST_SECONDS, {suite: {"test_a": 1000.0}}):
         assert mutation_gate.validation_shards(tmp_path, suite) == 4
 
 
