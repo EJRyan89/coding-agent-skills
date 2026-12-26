@@ -38,6 +38,7 @@ import pytest
 from folder_walk import SKIPPED_FOLDERS
 from markdown_sections import document_headings, markdown_section
 from test_path_containment import resolving_as_python_312
+from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from text_lines import LINE_BREAK
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
@@ -11827,3 +11828,30 @@ class RootSearchTests(unittest.TestCase):
             (1, [f"FAILED {self.repo / 'src'} is not a Git repository (no .git found)"]),
             self._main(self.repo, "--relay", "--root", str(self.repo / "src")),
         )
+
+
+def test_no_pattern_reads_a_run_of_a_repository_s_text_again() -> None:
+    known = {
+        "audit_ai_config.CLOSED_COMMENT": (
+            ["LEAD"],
+            "given a text only up to its last closer, so every opener it starts at closes",
+        ),
+        "audit_ai_config.COMMENT": (["LEAD"], "given one line, which the comment always reaches the end of"),
+        "audit_ai_config.COMMENT_BLOCK": (
+            ["ADJACENT", "LEAD"],
+            "asked only where a comment opens, and nothing in it can fail once one has",
+        ),
+        "audit_ai_config.FLOW_ITEM": (
+            ["UNKNOWN"],
+            "the alternative that matches nothing is the line's end, in a lookahead that is read once",
+        ),
+        "audit_ai_config.re.compile in _fence_end": (["UNKNOWN"], "a fence's own marker, one character repeated"),
+    }
+    assert_known_shapes(known, audit)
+
+
+def test_front_matter_ends_where_the_earlier_pattern_ended_it() -> None:
+    space = audit.JS_SPACE
+    earlier = re.compile(rf"---[{space}]*\n[\s\S]*?---[{space}]*\n?")
+    texts = short_texts(["---", "-", "\n", " ", "\r", "a", "\u2028"], 5, ("", "---"))
+    assert_matched_alike(earlier, audit.FRONT_MATTER, "match", texts)

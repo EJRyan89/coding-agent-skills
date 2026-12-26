@@ -48,7 +48,8 @@ LANGUAGE_READER_ALLOWED = {
 # What opens an inline link's destination: the `](` after its text, and the spaces or tabs CommonMark allows before it.
 INLINE_OPENER = re.compile(r"\]\([ \t]*")
 # A link reference definition's label and colon, at the start of a line, and the spaces or tabs before its destination.
-DEFINITION_OPENER = re.compile(r" {0,3}\[(?:[^\\\[\]]|\\.)*[^\s\\\[\]](?:[^\\\[\]]|\\.)*\]:[ \t]*")
+# The label is read once: over blanks and escapes to its first character that is neither, then to its `]`.
+DEFINITION_OPENER = re.compile(r" {0,3}\[(?:\s|\\.)*+[^\s\\\[\]](?:[^\\\[\]]|\\.)*+\]:[ \t]*+")
 # What opens a footnote's label, `[^1]: text`, which GitHub renders as a footnote, never as a link reference definition.
 FOOTNOTE_LABEL = "[^"
 # An entity or numeric character reference CommonMark replaces with its character; one with no `;` is text.

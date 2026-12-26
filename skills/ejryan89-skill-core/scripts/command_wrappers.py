@@ -180,8 +180,8 @@ SUBSCRIPT_BUILTINS = frozenset(
 )
 # A command or process substitution anywhere after a subscript's `[` in a word, a nested subscript's included, and
 # Bash 5.3's `${ command; }` and `${| command; }`, which run in the shell itself; it errs toward refusing a word whose
-# substitution stands after its subscript closes.
-SUBSCRIPT_SUBSTITUTION = re.compile(r"\[.*(?:\$\(|`|[<>]\(|\$\{[\s|])", re.DOTALL)
+# substitution stands after its subscript closes. The word's first `[` is the one read from, so it is read once.
+SUBSCRIPT_SUBSTITUTION = re.compile(r"\A[^\[]*+\[.*(?:\$\(|`|[<>]\(|\$\{[\s|])", re.DOTALL)
 # The declaration builtins that assign the variable a NAME=value argument names, bash_syntax's ASSIGNING_BUILTINS,
 # read an argument whose value's text opens with `(` as a compound assignment when the variable is an array, by -a or
 # -A or as it already is, and expand each word it holds, so a command substitution there runs though the word was

@@ -72,14 +72,21 @@ WRITTEN_NAME = re.compile(r"[\w*][\w*./-]*")
 # quoted text, one between two escaped quotes included, and an escaped character are each one part.
 PARENTHESIS = re.compile(r"[()]")
 BARE_PARENTHESIS = re.compile(r"""[()]|"(?:[^"\\]|\\.)*"|'[^']*'|\\(["']).*?\\\1|\\.""", re.DOTALL)
-KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
+# A line's patterns below read each run of blanks once, whatever follows it: a repeat keeps the blanks it read, and a
+# value is read to its last character that is no blank.
+KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*+)[ \t]*+:(?:[ \t]++((?:.*[^ \t\n])?))?[ \t]*$")
 NESTED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:(?:[ \t]|$)")
 BLOCK_HEADER = re.compile(r"^([|>])([+-]?)$")
-SEQUENCE_ITEM = re.compile(r"^-(?:[ \t]+(.*))?$")
+SEQUENCE_ITEM = re.compile(r"^-(?:[ \t]++(.*))?$")
 DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"(?:[ \t]+#.*)?$', re.DOTALL)
 SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'(?:[ \t]+#.*)?$", re.DOTALL)
-FLOW_ITEM = re.compile(r"""[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^,\[\]{}"'#][^,\[\]{}]*?))[ \t]*(,|$)""")
-COMMENT = re.compile(r"[ \t]+#.*$")
+# A plain item after a blank may start with any character but a comma or a bracket, and may be empty, for its caller to
+# refuse as YAML does.
+FLOW_ITEM = re.compile(
+    r"""[ \t]*+(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'"""
+    r"""|((?:[^,\[\]{}"'# \t]|(?<=[ \t]))(?:[^,\[\]{}]*[^,\[\]{} \t])?))[ \t]*+(,|$)"""
+)
+COMMENT = re.compile(r"(?<![ \t])[ \t]++#.*$")
 # YAML's blanks, a space and a tab: the only characters it takes for indentation, for separation, or around a folded
 # line. Every other character str.strip takes off, such as U+00A0 or U+3000, is text to YAML.
 BLANKS = " \t"
