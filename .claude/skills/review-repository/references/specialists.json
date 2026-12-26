@@ -85,7 +85,9 @@
         "(?i)^source\\.json$"
       ],
       "exclude": [],
-      "resources": [],
+      "resources": [
+        "skills/ejryan89-code-review-core/references/skill-audit/judgment.md"
+      ],
       "when": null
     },
     {
@@ -99,7 +101,9 @@
       "exclude": [
         "(?i)/(?:test_[^/]*|test-[^/]*|[^/]*_test(?:\\.[^/]*)?|[^/]*-test(?:\\.[^/]*)?|[^/]*\\.test\\.[^/]*)$"
       ],
-      "resources": [],
+      "resources": [
+        "skills/ejryan89-code-review-core/references/skill-audit/judgment.md"
+      ],
       "when": null,
       "shares_files": true
     },

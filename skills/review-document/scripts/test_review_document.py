@@ -589,6 +589,18 @@ class CheckoutTests(DocumentTestCase):
         self.assertEqual("none the checkout has no commit yet", result["BASE"])
         self.assertEqual("draft.md", result["DOCUMENT"])
 
+    def test_a_document_named_with_a_dot_dot_after_a_link_is_the_one_the_system_opens(self) -> None:
+        # Linux and macOS follow `links` before the `..`, so they open the document beside where it leads; Windows takes
+        # the `..` by name, so it opens the one beside `links`.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        link_directory(elsewhere / "deep", self.root / "links")
+        for folder in (self.root, elsewhere):
+            (folder / "draft.md").write_text(f"# Draft\n\nKept in {folder.name}.\n", encoding="utf-8")
+        result = self.build(self.root / "links" / ".." / "draft.md")
+        opened = self.root if sys.platform == "win32" else elsewhere
+        self.assertIn(f"+Kept in {opened.name}.\n", self.fixture_diff(Path(result["FIXTURE"])))
+
     def test_a_file_in_the_checkouts_git_folder_is_refused_with_gits_reason(self) -> None:
         note = self.checkout() / ".git" / "note.md"
         note.write_bytes(QUEUE_PLAN)

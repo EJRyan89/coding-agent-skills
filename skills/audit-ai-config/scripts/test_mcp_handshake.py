@@ -962,22 +962,24 @@ class HandshakeTests(unittest.TestCase):
                     lines,
                 )
 
-    def test_a_root_holding_dot_dot_is_handshaken_as_the_folder_it_names(self) -> None:
-        # The reader refuses a `..` that climbs above its tree, so the root is made absolute, each `..` taken as text,
-        # before a reader is bound to it.
-        # `links` leads elsewhere, beside a decoy of the root's name holding no configuration, so a `..` taken
-        # physically after it, as the operating system takes it, would handshake nothing.
-        self._write(".mcp.json", "mcpServers", {"docs": self._stdio("ok", cwd="tools")})
+    def test_a_root_holding_dot_dot_is_handshaken_as_the_folder_the_system_opens(self) -> None:
+        # `links` leads elsewhere, beside a repository of the root's name. Linux and macOS follow it before the `..`,
+        # so they open that one; Windows takes the `..` by name, so it opens the one beside `links`. Only the server of
+        # the repository opened is started.
         elsewhere = self.root.parent / "elsewhere"
         (elsewhere / "deep").mkdir(parents=True)
         (elsewhere / self.root.name / ".git").mkdir(parents=True)
         link_directory(elsewhere / "deep", self.root.parent / "links")
+        for repository, name in ((self.root, "beside"), (elsewhere / self.root.name, "elsewhere")):
+            servers = {"mcpServers": {name: self._stdio("ok")}}
+            (repository / ".mcp.json").write_text(json.dumps(servers), encoding="utf-8")
+        opened = "beside" if sys.platform == "win32" else "elsewhere"
         spelled = f"{(self.root.parent / 'links').as_posix()}/../{self.root.name}"
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             code = mcp_handshake.main(["--root", spelled, "--timeout", "5"])
         lines = output.getvalue().splitlines()
-        self.assertEqual((0, ["HANDSHAKE_OK docs source=.mcp.json protocol=2025-06-18 tools=2"]), (code, lines))
+        self.assertEqual((0, [f"HANDSHAKE_OK {opened} source=.mcp.json protocol=2025-06-18 tools=2"]), (code, lines))
 
     def test_a_cwd_through_a_link_out_is_refused_with_nothing_outside_looked_at(self) -> None:
         # A junction on Windows, a symbolic link elsewhere: the reader judges the link by its text, where resolving the

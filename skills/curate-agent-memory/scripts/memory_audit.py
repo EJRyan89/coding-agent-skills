@@ -51,13 +51,8 @@ serial, an overlay file system that does not keep file numbers apart, or a serve
 for that tree; a bind mount of a tree that leaves out the mounts inside it is read as the tree, those mounts included;
 and a tree that is a drive, share, or file system root, as a --repo of `D:\\` that a junction on C: reaches, is where
 a walk starts and is never judged by its metadata, so the first folder below it is taken for the tree itself and a path
-through it is looked up with that folder's name left out. A --memory-dir or --repo holding `..` is taken by its text,
-each `..` dropping the name before it, before git, a reader, or a lookup below it is given it, by every command that
-takes one, and the lines that name it print it made absolute. An absolute one is read as written, as a shell's cd reads
-it. A relative one is first joined to the process's working directory, which can differ from a shell's cd when the
-shell reached its directory through a link: there the operating system's working directory has followed the link, so
-`../x` names the `x` beside where the link leads, not the `x` beside the link that cd reaches. A stated limit; give an
-absolute path there.
+through it is looked up with that folder's name left out. Every command reads a path it is given holding `..` as
+the system opens it (`path_containment.named_path`), and prints it with no `..` left in it.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
@@ -199,7 +194,7 @@ from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
-from path_containment import refused_in, resolved_path, within, without_extended_prefix
+from path_containment import named_path, refused_in, resolved_path, within, without_extended_prefix
 from path_keys import fold, name_key, name_matches, opens_as, path_key, path_order
 from prose_paths import PATH_CHARACTER
 from skill_roots import skills_directory_holding
@@ -501,6 +496,11 @@ TREE_READ_ALLOWED = {
     "create_temporary_report": (
         "creates the skill's own report under the private temporary directory",
         ("audit_lines",),
+    ),
+    "given_path": (
+        "resolves a path the user names on the command line that holds a `..`, up to its last `..`, before git, a "
+        "reader, or any other read or write is given it, since it chooses the folder or the file",
+        ("given_paths",),
     ),
     "root_folder_reason": (
         "judges the memory directory a command is given, and the --repo and --user-dir an audit is given, before a "
@@ -2272,6 +2272,31 @@ def resolve_command(args: argparse.Namespace) -> tuple[int, list[str]]:
         return 1, [f"FAILED {flat_text(f'git could not read the repository: {exc}')}"]
 
 
+def given_path(path: Path) -> Path:
+    """A path the user names on the command line, as the system opens it (`path_containment.named_path`)."""
+    return named_path(path)
+
+
+def given_paths(args: argparse.Namespace) -> None:
+    """Replaces each path the user names on the command line with its `given_path`, before any of them is read, so
+    git, a reader, which takes a `..` in its tree's own path as text, and whatever opens a path a command prints all
+    open one file or folder."""
+    if getattr(args, "repo", None) is not None:
+        args.repo = given_path(args.repo)
+    if getattr(args, "home", None) is not None:
+        args.home = given_path(args.home)
+    if getattr(args, "memory_dir", None) is not None:
+        args.memory_dir = given_path(args.memory_dir)
+    if getattr(args, "user_dir", None) is not None:
+        args.user_dir = given_path(args.user_dir)
+    if getattr(args, "file", None) is not None:
+        args.file = given_path(args.file)
+    if getattr(args, "output", None) is not None:
+        args.output = given_path(args.output)
+    if hasattr(args, "instructions"):
+        args.instructions = [given_path(path) for path in args.instructions]
+
+
 def root_folder_reason(root: Path) -> str | None:
     """`file_presence.refusal_reason` of a folder a command is given, the memory directory or an audit's --repo or
     --user-dir, the tree every later read under it is bound to, judged before any reader is bound to it."""
@@ -2295,19 +2320,10 @@ def named_root_refusal(args: argparse.Namespace) -> str | None:
 
 
 def run(args: argparse.Namespace) -> tuple[int, list[str]]:
-    # A memory directory or a repository holding `..` is made absolute with each `..` taken as text, a relative one
-    # against the process's working directory (a stated limit in the module docstring), before git, a reader, or a
-    # lookup below it is given it: the reader refuses a `..` that climbs above its tree, and git and the operating
-    # system would take a `..` after a link from where the link leads. Any other spelling is kept.
-    repo: Path | None = getattr(args, "repo", None)
-    if repo is not None and ".." in repo.parts:
-        args.repo = lexical_absolute(repo)
     if args.command == "resolve":
         return resolve_command(args)
     if args.command == "skill-source":
         return skill_source_lines(args)
-    if ".." in args.memory_dir.parts:
-        args.memory_dir = lexical_absolute(args.memory_dir)
     if args.command == "audit" and args.output:
         projects = config_directory(absolute_home(), dict(os.environ)) / "projects"
         refused = output_refusal(args.output, args.memory_dir, projects)
@@ -2366,6 +2382,7 @@ def main(arguments: list[str] | None = None) -> int:
         # store may not lie in, so a home that is not an absolute path is refused first, on a FAILED line rather than
         # in building the parser.
         home = absolute_home()
+        given_paths(args)
         if hasattr(args, "home") and args.home is None:
             args.home = home
         code, lines = run(args)
