@@ -128,7 +128,7 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
 - **A defect with several fair anchors:** a `finding` may give `at`, two places or more on distinct paths, in place
   of `path` and `lines`, when a defect passes through several files and a reviewer may fairly anchor it at any of
   them, such as the statement that writes a new value and each reader that cannot read it. One finding at any place
-  meets it, held to the same severity, category, source, cited code, and analyzer coverage, and each place is held on its own to the
+  meets it, held to the same severity and other fields, and each place is held on its own to the
   load's checks on scoped and added lines below.
 - **A reviewer that must not run:** a `not_run` expectation names a reviewer the review must not name among the
   reviewers that ran, for a scenario whose point is that a route gated by a `when` condition stayed closed. A
@@ -167,6 +167,20 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   could catch the defect, and whether the repository already has that analyzer, is judged by script. The tool and
   rule are not judged: a model may name a sibling rule correctly, and the pipeline refuses an `available` tool the
   repository's analyzer inventory does not list before the record is written.
+- **An expectation on what a finding is about:** a `finding` that gives `mentions`, a list of one text or more, holds
+  only when the title of the finding it matches holds any one of them, matched ignoring case. The title alone is read,
+  since a body often names a neighbouring defect too, and a finding with no title never matches. Give it to a scenario
+  whose expected lines carry a second defect a reviewer could report as severely. Take several texts from the titles
+  recorded runs gave the planted one, since a model may word it another way, and leave out a text other words hold, as
+  `last` holds `ast`. The scenario's `README.md` says what they are for.
+  Limit: the texts judge the title's words, not whether the finding is right. A finding of the planted defect in words
+  the list lacks therefore fails, and one of another defect that uses a listed word passes. So a finding that meets
+  everything but the texts fails with a reason of its own, `none of its texts in a title`, which gives its title: when
+  the title is of the planted defect, the list is at fault, and is widened, not the reviewer.
+- **Caught below severity:** a `finding` that no finding meets, but that one meets in everything except its severity,
+  fails with a reason that starts `caught below severity` rather than `no finding`. It is a failed judgment like any
+  other. The two call for different fixes: a miss is about what a reviewer looks for, and this one about the guidance
+  on how severe a finding is.
 - **A `repeats` expectation** names a ledger entry and the lines it was raised on, and holds when every finding the
   re-review raises there is linked to that entry, so a still-present problem counts once. It considers only findings
   at the entry's severity: restating the entry at that severity without the link fails, since that is the double
@@ -235,7 +249,10 @@ of every scenario the judged part ran on: the reviewers, or a trigger scenario's
 scenario; with more than one, each scenario's counts end with the runs that passed every expectation, as
 `7/9 (2/3 runs)`, and a run whose reviewers never started is left out of both counts. A scenario known to vary
 always ends so, with `varies` after its runs, as `2/3 (2/3 runs; varies)`, and "Runs" counts the
-other scenarios' runs. Read such a cell against the scenario's spread, the counts its earlier rows in this file's
+other scenarios' runs. Counts end with `<n> below severity`, as `4/5 (1 below severity)`, when that many of the failed
+expectations had their finding caught below its severity; the other failed ones are misses or another kind of
+expectation. A failure in a cell without it was no such catch, or its row was recorded before the count was. A model
+whose cell gains the count found the defect as before and rated it lower. Read a `varies` cell against the scenario's spread, the counts its earlier rows in this file's
 history recorded: some of its runs failing is within it, while none passing, or a fall below its usual count that a
 rerun repeats, is a regression to look into. A cell without `varies` is a
 scenario not known to vary, so a single failing run of it is worth a rerun with `--runs 3` before it is called a

@@ -164,6 +164,8 @@ class Expectation:
     # Whether it reads only the session's own tool calls, SESSION_CALLS, so a by-name run that recorded no review is
     # still judged on them when its record source carries them.
     from_transcript: bool = False
+    # Whether the record fails it on severity alone: a finding meets all else it asks, below the severity it asks.
+    below_severity: Callable[[Record], bool] = lambda _record: False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -298,11 +300,31 @@ def _citing(cited: Mapping[str, Any] | None) -> str:
     return f"{cited.get('path')}:{line}" + (f"-{end}" if end is not None and end != line else "")
 
 
+def _category(spec: Mapping[str, object]) -> str | None:
+    """The category a `finding` names, or None when it takes any."""
+    if "category" not in spec:
+        return None
+    category = spec["category"]
+    if not isinstance(category, str) or not category.strip():
+        raise ScenarioError("category must be a category name; leave it out for any category")
+    return category.strip()
+
+
+def _mentions(value: object) -> tuple[str, ...]:
+    """A `finding`'s `mentions`: the texts any one of which the finding's title must hold, each as given."""
+    if not isinstance(value, list) or not value or any(not isinstance(text, str) or not text.strip() for text in value):
+        raise ScenarioError(
+            "mentions must be a list of one text or more, any one of which the finding's title holds, not "
+            + quote(str(value))
+        )
+    return tuple(value)
+
+
 # A place a `finding` expectation judges: a path and the lines of it a finding may sit on.
 Place = tuple[str, tuple[int, ...]]
 
 # The fields a `finding` expectation may give beside its place or places and its severity.
-FINDING_OPTIONS = frozenset({"category", "source", "cited", "analyzer"})
+FINDING_OPTIONS = frozenset({"category", "source", "cited", "analyzer", "mentions"})
 
 
 def _places(spec: Mapping[str, object]) -> tuple[Place, ...]:
@@ -344,19 +366,24 @@ def _wheres(places: Sequence[Place]) -> str:
     return " or ".join(_where(path, lines) for path, lines in places)
 
 
+def _by_path(items: Sequence[tuple[str, str]]) -> str:
+    """Findings, each a path and its description, as `on <path>: <finding>, ...` for each path, in order."""
+    return "; ".join(
+        f"on {path}: {', '.join(described for at, described in items if at == path)}"
+        for path in dict.fromkeys(path for path, _described in items)
+    )
+
+
 def finding_expectation(spec: Mapping[str, object]) -> Expectation:
     places = _places(spec)
     cited = _cited(spec["cited"]) if "cited" in spec else None
     severity = _choice(spec["severity"], SEVERITIES, "severity")
-    category: str | None = None
-    if "category" in spec:
-        if not isinstance(spec["category"], str) or not spec["category"].strip():
-            raise ScenarioError("category must be a category name; leave it out for any category")
-        category = spec["category"].strip()
+    category = _category(spec)
     source = _source(spec)
     # The coverage alone is judged, never the tool or rule: a model may name a sibling rule correctly, and the pipeline
     # holds an `available` tool to the repository's analyzer inventory before the record is written.
     analyzer = _choice(spec["analyzer"], ANALYZER_COVERAGES, "analyzer") if "analyzer" in spec else None
+    mentions = _mentions(spec["mentions"]) if "mentions" in spec else ()
 
     def matches(finding: Mapping[str, Any]) -> bool:
         if not _raised_by(finding, source):
@@ -367,37 +394,70 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
             return False
         return cited is None or _cites(finding.get("cited"), cited)
 
-    def check(record: Record) -> str | None:
-        found = findings(record)
-        if any(
-            finding["path"] == path
-            and finding["line"] in lines
-            and _rank(finding["severity"]) >= _rank(severity)
-            and matches(finding)
+    def worded(finding: Mapping[str, Any]) -> bool:
+        title = str(finding.get("title", "")).casefold()
+        return not mentions or any(text.casefold() in title for text in mentions)
+
+    def severe(finding: Mapping[str, Any]) -> bool:
+        return _rank(finding["severity"]) >= _rank(severity)
+
+    def there(record: Record) -> list[tuple[Place, Mapping[str, Any]]]:
+        """Each finding at a place that meets every field asked but, perhaps, the severity and the texts."""
+        return [
+            ((path, lines), finding)
             for path, lines in places
-            for finding in found
-        ):
+            for finding in findings(record)
+            if finding["path"] == path and finding["line"] in lines and matches(finding)
+        ]
+
+    def below_severity(record: Record) -> bool:
+        named = [finding for _place, finding in there(record) if worded(finding)]
+        return bool(named) and not any(map(severe, named))
+
+    def check(record: Record) -> str | None:
+        candidates = there(record)
+        if any(severe(finding) and worded(finding) for _place, finding in candidates):
             return None
+        low = _by_path([(at[0], describe(item, at[1])) for at, item in candidates if worded(item)])
+        # A finding that meets all but the texts is the planted defect in other words, or another defect: the reason
+        # gives its title, which tells a reader which.
+        unnamed = _by_path(
+            [(at[0], describe(item, at[1])) for at, item in candidates if severe(item) and not worded(item)]
+        )
+        other = f"none of its texts in a title {unnamed}"
+        if low:
+            return f"caught below severity {low}; wanted at least {wanted}" + (f"; {other}" if unnamed else "")
+        if unnamed:
+            return f"{other}; wanted at least {wanted}"
+        found = findings(record)
         seen = [
             f"findings on {path}: "
-            + (", ".join(describe(finding) for finding in found if finding["path"] == path) or "none")
-            for path, _lines_of in places
+            + (", ".join(describe(finding, lines) for finding in found if finding["path"] == path) or "none")
+            for path, lines in places
         ]
         where = "on those lines" if len(places) == 1 else "at any of those places"
         return f"no finding at least {wanted} {where}; {'; '.join(seen)}"
 
-    def describe(finding: Mapping[str, Any]) -> str:
+    def describe(finding: Mapping[str, Any], lines: Sequence[int]) -> str:
         kind = f" {finding.get('category')}" if category is not None else ""
         raised = f" by {finding.get('source')}" if source is not None else ""
         citing = f" citing {_citing(finding.get('cited'))}" if cited is not None else ""
         covered = "" if analyzer is None else f" with {_coverage(finding) or 'no'} analyzer coverage"
-        return f"{finding['severity']}{kind}{raised} at line {finding['line']}{citing}{covered}"
+        title = finding.get("title")
+        named = f" titled {quote(str(title))}" if title else " with no title"
+        titled = named if mentions and finding["line"] in lines else ""
+        return f"{finding['severity']}{kind}{raised} at line {finding['line']}{citing}{covered}{titled}"
 
-    wanted = severity if category is None else f"{severity} {category}"
-    wanted = wanted if source is None else f"{wanted} by {source}"
-    wanted = wanted if cited is None else f"{wanted} citing {_where(*cited)}"
-    wanted = wanted if analyzer is None else f"{wanted} with {analyzer} analyzer coverage"
-    return Expectation(f"finding {_wheres(places)} {wanted}", check)
+    asked = [
+        severity,
+        category or "",
+        f"by {source}" if source else "",
+        f"citing {_where(*cited)}" if cited else "",
+        f"with {analyzer} analyzer coverage" if analyzer else "",
+        f"mentioning {' or '.join(map(quote, mentions))}" if mentions else "",
+    ]
+    wanted = " ".join(filter(None, asked))
+    return Expectation(f"finding {_wheres(places)} {wanted}", check, below_severity=below_severity)
 
 
 def _coverage(finding: Mapping[str, Any]) -> str | None:
