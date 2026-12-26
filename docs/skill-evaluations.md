@@ -199,7 +199,11 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   never is. A run whose reviewers did not all run on that ID, a dated suffix allowed, or whose session ran on another,
   counts for nothing, and so does one whose record shows a reviewer the guard did not hold (`files_read` null) or
   whose diff reads it did not count (`diff_read` null). Each `GUARDED` line gives a reviewer's
-  `diff_read=<n>/<lines>`, which shows the count ran in the subagent. The record is
+  `diff_read=<n>/<lines>`, which shows the count ran in the subagent. Each `REFUSED` line names a reviewer's
+  `source-file` or `source-search` command that Claude Code itself refused, with its path or pattern, whether or not
+  the run recorded a review: a reviewer can finish without the command, so the verdicts alone would not show it. A
+  command the reviewer guard denied is not named there, and the cited block leaves out the path or pattern, which the
+  reviewer chose and which could name a path of the machine. The record is
   the pull request's latest in the run's canary root, read and validated by ejryan89-code-review-core's archive, and must be
   the version the run writes: 2 for a re-review, whose canary root first holds the prior record as version 1, and 1
   otherwise, so a run whose own record is missing or unreadable fails rather than being judged by the prior. The

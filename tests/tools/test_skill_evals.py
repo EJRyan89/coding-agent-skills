@@ -4892,6 +4892,72 @@ class RunPieceTests(unittest.TestCase):
         self.assertIsNone(skill_evals_runs.run_failure("haiku", reviewed, 60, "review-prs", None, recorded=True))
 
 
+# Real sessions of a review's evaluation, captured with their provenance in
+# tests/fixtures/captured-output/provenance.json: in the first Claude Code refused a source-search itself, and in the
+# second the reviewer guard's hook denied one.
+CAPTURED_CLAUDE = skill_evals_scenarios.REPOSITORY_ROOT / "tests" / "fixtures" / "captured-output" / "claude"
+REFUSED_STREAM = (CAPTURED_CLAUDE / "refused-source-search-stream.jsonl").read_text(encoding="utf-8")
+GUARD_DENIED_STREAM = (CAPTURED_CLAUDE / "guard-denied-source-search-stream.jsonl").read_text(encoding="utf-8")
+REFUSED_SEARCH = skill_evals_runs.RefusedSource(
+    "sibling-spellings", "source-search", """--pattern='gh.{0,10}api|"--input"|--input '"""
+)
+
+
+# What a line about each run adds after its model, by how many times the scenario runs.
+RUN_NAMES = {1: ("",), 2: (" run=1", " run=2")}
+
+
+def without_events(output: str, *kinds: str) -> str:
+    """The stream without its events of these types, or subtypes."""
+    events = [json.loads(line) for line in output.splitlines()]
+    return "\n".join(json.dumps(event) for event in events if not {event["type"], event.get("subtype")} & {*kinds})
+
+
+def test_only_the_source_commands_claude_code_itself_refused_are_read_from_a_real_session() -> None:
+    # The first session also holds an allowed source command and two other commands the guard denied.
+    assert skill_evals_runs.refused_sources(REFUSED_STREAM) == (REFUSED_SEARCH,)
+    assert skill_evals_runs.refused_sources(GUARD_DENIED_STREAM) == ()
+
+
+def test_a_refusal_is_read_from_either_place_the_stream_names_it() -> None:
+    # A session ended at its time limit prints no result, and Claude Code documents its permission_denied event as
+    # best-effort beside the result's own list.
+    for missing in ("result", "permission_denied"):
+        assert skill_evals_runs.refused_sources(without_events(REFUSED_STREAM, missing)) == (REFUSED_SEARCH,), missing
+        assert skill_evals_runs.refused_sources(without_events(GUARD_DENIED_STREAM, missing)) == (), missing
+
+
+def test_a_denial_the_stream_does_not_attribute_is_named_as_refused() -> None:
+    # Without the user events no result says a hook decided, so the denial is shown rather than passed over.
+    [refused] = skill_evals_runs.refused_sources(without_events(GUARD_DENIED_STREAM, "user"))
+    assert (refused.role, refused.command) == ("documentation", "source-search")
+
+
+def test_a_list_in_another_shape_than_claude_code_writes_changes_no_refusal() -> None:
+    odd: list[dict[str, Any]] = [
+        {"type": "result", "permission_denials": {}},
+        {"type": "user", "tool_result_meta": 3, "message": {"content": ["text"]}},
+        {"type": "user", "tool_result_meta": ["text", {"id": "toolu_1", "permission_decision": "text"}]},
+    ]
+    output = "\n".join([REFUSED_STREAM, *map(json.dumps, odd)])
+    assert skill_evals_runs.refused_sources(output) == (REFUSED_SEARCH,)
+
+
+def test_a_refused_command_in_the_form_the_prompts_give_is_named_by_its_path_or_pattern(tmp_path: Path) -> None:
+    fetch, search = review_source.source_commands(tmp_path / "run", "generic-review")
+    commands = [fetch.replace("<path>", "docs/a b.md"), search.replace("<pattern>", "a|b"), "rm x", 3]
+    denials = [
+        {"tool_name": "Bash", "tool_use_id": f"toolu_{number}", "tool_input": {"command": command}}
+        for number, command in enumerate(commands)
+    ]
+    output = json.dumps({"type": "result", "permission_denials": [*denials, "text", {"tool_input": None}]})
+    refused = skill_evals_runs.RefusedSource
+    assert skill_evals_runs.refused_sources(output) == (
+        refused("generic-review", "source-file", "-- 'docs/a b.md'"),
+        refused("generic-review", "source-search", "-- 'a|b'"),
+    )
+
+
 def outcome(scenario: str, model: str, failure: str | None = None) -> Outcome:
     return Outcome(scenario, model, "verdict APPROVED", failure)
 
@@ -5525,6 +5591,37 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(f"REMOVED {forward(self.homes)}", lines[-1])
         self.assertFalse(self.homes.exists())
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
+
+    def test_a_source_command_claude_code_refused_is_printed_whether_or_not_a_review_was_recorded(self) -> None:
+        for review, runs in ((True, 1), (False, 1), (True, 2)):
+            with self.subTest(review=review, runs=runs):
+                claude = StubClaude(self, review=review)
+
+                def refusing(
+                    arguments: list[str],
+                    cwd: Path,
+                    environment: dict[str, str],
+                    timeout: float,
+                    claude: StubClaude = claude,
+                ) -> Any:
+                    ended = claude(arguments, cwd, environment, timeout)
+                    if arguments[1:] == ["--version"]:
+                        return ended
+                    return dataclasses.replace(ended, stdout=f"{ended.stdout}\n{REFUSED_STREAM}")
+
+                status, lines = self.evaluate(
+                    ["--model", "sonnet", "--jobs", "1", "--runs", str(runs)],
+                    self.seams(refusing),
+                    only=["clean-change"],
+                )
+                shutil.rmtree(self.homes, ignore_errors=True)
+                self.assertEqual(0 if review else 1, status, lines)
+                named = [f"REFUSED clean-change sonnet{run} sibling-spellings source-search" for run in RUN_NAMES[runs]]
+                value = skill_evals_scenarios.quote(REFUSED_SEARCH.value)
+                refused = [line for line in lines if line.startswith("REFUSED ")]
+                self.assertEqual([f"{line} {value}" for line in named], refused)
+                # A reviewer chose the path or pattern, which may name the machine's paths, so the citation leaves it.
+                self.assertEqual(named, [line for line in self.cited if line.startswith("REFUSED ")])
 
     def test_a_scenario_of_each_kind_runs_on_every_model_and_the_result_is_recorded(self) -> None:
         # What a whole run reports, over one scenario of each kind, so its cost does not grow with the skill's
