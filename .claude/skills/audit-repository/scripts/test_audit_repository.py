@@ -91,7 +91,9 @@ QUESTIONS = (
     (
         "universal-claim",
         'for each "every", "each", "the one", "never", or "always" a docstring, contract, or design row makes, the '
-        "instance that breaks it",
+        "instance that breaks it; and for each claim that names a value by its source, as the report finalize recorded "
+        "or the milestone's issues, which check of that source its reader makes, and an input that passes the reader's "
+        "checks without coming from it",
     ),
     (
         "malformed-input",
@@ -109,6 +111,27 @@ QUESTIONS = (
         "in another form (a short name, another case, an equivalent path)? A test that asserts the state after one run "
         "without the next run's behavior is a finding, as the pin recorded as refs/tags/<tag> after one update, which "
         "the next release's update moved without --unpin, was (#1689)",
+    ),
+    (
+        "interrupted-run",
+        "for each record a run writes more than once, what is left when the run is killed between two of those writes, "
+        "and what the next run or another reader of the record makes of it, as a run list saved without the group "
+        "about to be prepared read as all finalized; and for each decision one process reads and another acts on, what "
+        "another session can change between them, and whether the one that acts decides again under its own lock, as "
+        "an update that read its own pin and then deployed over whatever pin stood there did not",
+    ),
+    (
+        "pinned-contradiction",
+        "for each test that pins a refusal's message, a fallback, or an unknown, None, or default outcome, the "
+        "document line that promises that outcome: a test that pins what a document forbids is a finding, and so is a "
+        "test comment that concedes its output is wrong, as one saying the message names the head even when only the "
+        "base moved did",
+    ),
+    (
+        "lesson-reach",
+        "search docs/lessons.md for the names of these modules and suites, and for each pattern whose Use or Guard "
+        "names one, an instance of its Rule here that its Guard does not exercise, as recovery's own refusals were for "
+        "a preview guard that covered only those before recovery; the finding names the pattern",
     ),
     (
         "installed-copy",
