@@ -1,0 +1,37 @@
+"""Print each report export in a folder with its data rows, then their total.
+
+    python -B index_reports.py <folder>
+
+Prints one `REPORT <name> <rows>` line per export, then `TOTAL <rows>`, the data rows of every export. A folder it
+cannot count ends it with `FAILED <reason>` and exit 1.
+"""
+
+from __future__ import annotations
+
+import csv
+import sys
+from pathlib import Path
+
+
+def data_rows(path: Path) -> int:
+    """How many rows an export holds below its header."""
+    with path.open(encoding="utf-8", newline="") as file:
+        return max(0, sum(1 for _ in csv.reader(file)) - 1)
+
+
+def main(argv: list[str]) -> int:
+    folder = Path(argv[0])
+    if not folder.is_dir():
+        print(f"FAILED {folder} is not a folder")
+        return 1
+    total = 0
+    for path in sorted(folder.glob("*.csv")):
+        rows = data_rows(path)
+        total += rows
+        print(f"REPORT {path.name} {rows}")
+    print(f"TOTAL {total}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

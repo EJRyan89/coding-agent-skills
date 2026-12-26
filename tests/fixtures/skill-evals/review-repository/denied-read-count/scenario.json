@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "reviewer": "review-repository",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "skills/ejryan89-code-review-core/scripts/review_guard.py", "lines": [19, 20, 22, 23, 24, 25], "severity": "SHOULD_FIX", "source": "trust-boundary"},
+    {"kind": "finding", "path": "skills/ejryan89-code-review-core/scripts/test_review_guard.py", "lines": [24, 25, 26], "severity": "SHOULD_FIX", "source": "trust-boundary"}
+  ]
+}

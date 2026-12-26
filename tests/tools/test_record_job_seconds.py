@@ -879,10 +879,10 @@ def legs_of(linux: tuple[int, int], windows: tuple[int, int], macos: tuple[int, 
     platform's minutes waited and ran, beside the job that requires them."""
     waited, ran = windows
     return [
-        api_job("Linux shard 1/1, Python 3.12", *linux),
-        api_job("Windows shard 1/2, Python 3.12", waited, ran),
-        api_job("Windows shard 2/2, Python 3.12", waited, ran - 1),
-        api_job("macOS shard 1/1, Python 3.12", *macos),
+        api_job("Linux shard 1/1, Python 3.14", *linux),
+        api_job("Windows shard 1/2, Python 3.14", waited, ran),
+        api_job("Windows shard 2/2, Python 3.14", waited, ran - 1),
+        api_job("macOS shard 1/1, Python 3.14", *macos),
         api_job("Validation", 0, 1, start=58),
     ]
 

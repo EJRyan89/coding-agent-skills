@@ -31,6 +31,7 @@ import review_runtime
 from executable_locator import located_command
 from git_client import GitError, GitResult, GitStream, subprocess_runner
 from review_config import is_unreviewed_suffix, verdict_policy
+from review_io import atomic_write_json
 from review_records import calculate_verdict
 from review_runtime import (
     SOURCE_SNAPSHOT_MANIFEST,
@@ -1077,6 +1078,18 @@ class RuntimeContractTests(unittest.TestCase):
                 with self.subTest(message=message), self.assertRaisesRegex(RuntimeContractError, message):
                     materialize_source_snapshot(checkout, "example/one", head, destination, blob_reader=reader)
                 self.assertFalse(destination.exists())
+
+    def test_the_manifest_its_readers_take_whole_is_written_past_the_bound_other_files_are_held_to(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout, _, head = self._repository(root)
+            destination = root / "snapshot"
+            with mock.patch.dict(atomic_write_json.__kwdefaults__, {"maximum_bytes": 16}):
+                metadata = materialize_source_snapshot(checkout, "example/one", head, destination)
+            self.assertGreater((destination / SOURCE_SNAPSHOT_MANIFEST).stat().st_size, 16)
+            self.assertEqual(
+                metadata, verify_source_snapshot(destination, expected_repository="example/one", expected_commit=head)
+            )
 
     def test_source_snapshot_materialization_enforces_file_count_limit(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

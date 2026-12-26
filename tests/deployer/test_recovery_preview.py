@@ -21,6 +21,7 @@ from unittest import mock
 import file_presence
 import path_keys
 from harness import backup_entry, install_entry, make_directory_link, tree_state
+from test_path_keys import comparing_paths_as_windows
 from test_recovery_migration import RecoveryTestCase
 
 from deployer import fsops, hashing, journal, lock, platform_support
@@ -550,6 +551,22 @@ class PreviewIOTests(unittest.TestCase):
             for pattern in ("*/SKILL.md", "**"):
                 with self.subTest(folder=folder.name, pattern=pattern), self.assertRaises(ValueError):
                     self.preview.matching(folder, pattern)
+
+    def test_a_listing_with_what_the_preview_moved_in_has_the_disk_s_order_on_every_platform(self) -> None:
+        for name in ("alpha.copy", "Zeta.copy"):
+            (self.root / name).mkdir()
+        self.laid_out()
+        moved = self.root / "Yankee.copy"
+        self.preview.relocate(self.alpha, moved)
+        expected = [moved, self.root / "Zeta.copy", self.root / "alpha.copy"]
+        with comparing_paths_as_windows():
+            found = self.preview.matching(self.root, "*.copy")
+            listed = [path for path in self.preview.listing(self.root) if path in expected]
+        self.assertEqual((expected, expected), (found, listed))
+        self.alpha.rename(moved)
+        self.laid_out()
+        with comparing_paths_as_windows():
+            self.assertEqual(expected, DISK.matching(self.root, "*.copy"))
 
     def test_a_name_the_preview_moved_in_matches_as_the_folder_on_disk_compares_names(self) -> None:
         # One entry is on disk and one moved in by the preview, so both halves of the listing answer alike.

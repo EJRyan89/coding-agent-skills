@@ -117,6 +117,7 @@ from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
 from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
+from path_keys import path_order
 from remote_url import several_urls
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
@@ -181,7 +182,7 @@ def find_template(top: Path) -> Path | None:
         except OSError as exc:
             raise PullRequestError(f'cannot read "{directory}": {flat_text(str(exc))}') from exc
         try:
-            for entry in sorted(directory.iterdir()):
+            for entry in sorted(directory.iterdir(), key=path_order):
                 if entry.name.casefold() == TEMPLATE_NAME and is_present(entry, other_is_absent=True):
                     return entry
         except OSError as exc:

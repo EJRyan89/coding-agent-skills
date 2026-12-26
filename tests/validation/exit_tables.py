@@ -46,6 +46,7 @@ import file_presence
 from exit_calls import EXIT_CALLS, NO_CODE, SYSTEM_EXIT, call_code, exit_argument, exit_name
 from exit_status_table import TableUnreadable, exit_table
 from path_containment import within
+from path_keys import path_order
 from python_names import type_parameter_names
 from skill_scripts import RESULTS_DOC, ParserBindings, Spellings, main_blocks, parser_names
 from validation_support import (
@@ -1095,7 +1096,7 @@ def table_problems(root: Path = REPOSITORY_ROOT, files: list[Path] | None = None
     problems += [
         f"{path.relative_to(root).as_posix()} names {expression!r} in {ALLOWANCE}, which is no return the exit-table "
         "reader cannot follow from an entry point; remove it"
-        for path, allowed in sorted(allowances(root, files, problems).items())
+        for path, allowed in sorted(allowances(root, files, problems).items(), key=lambda found: path_order(found[0]))
         for expression in allowed
         if every_file_read and (path, expression) not in met
     ]

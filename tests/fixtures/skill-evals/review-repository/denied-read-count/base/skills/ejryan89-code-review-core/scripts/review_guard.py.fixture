@@ -1,0 +1,16 @@
+"""Decide each file a reviewer asks to read, and log the decision in its run."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+LOG = "reads.log"
+
+
+def decide(run: Path, path: Path) -> str:
+    """`allow` for a file below the run's source snapshot, and `deny` for any other. Each call is logged."""
+    allowed = path.resolve().is_relative_to((run / "source").resolve())
+    decision = "allow" if allowed else "deny"
+    with (run / LOG).open("a", encoding="utf-8") as log:
+        log.write(f"{decision}\n")
+    return decision
