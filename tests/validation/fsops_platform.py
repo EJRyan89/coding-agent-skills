@@ -26,7 +26,7 @@ from python_checks import (
     PRESENCE_PREDICATES,
     SKILL_CORE_SCRIPTS,
 )
-from python_names import TYPE_PARAMETERS
+from python_names import TYPE_PARAMETERS, string_literal
 from skill_roots import SKILL_CORE
 from suite_names import is_suite_name
 from validation_support import (
@@ -39,6 +39,7 @@ from validation_support import (
     attribute_lookups,
     call_argument,
     call_arguments,
+    deployer_files,
     docstring_ids,
     import_aliases,
     literal_lookups,
@@ -656,17 +657,6 @@ IN_PLACE_READERS = frozenset({"fileinput.input", "fileinput.FileInput"})
 READ_FLAGS = frozenset({"os.O_RDONLY", "os.O_BINARY", "os.O_TEXT", "os.O_NOINHERIT", "os.O_CLOEXEC", "os.O_NOFOLLOW"})
 
 
-def _writes_scanned_files(root: Path) -> list[Path]:
-    """The deployer's code, other than fsops itself."""
-    files = [root / "deploy.py", *file_presence.matching(root / "deployer", "**/*.py")]
-    return [
-        path
-        for path in files
-        if file_presence.is_present(path, other_is_absent=True)
-        and path.relative_to(root).as_posix() != "deployer/fsops.py"
-    ]
-
-
 def _string_bindings(tree: ast.Module) -> dict[str, set[str] | None]:
     """The string constants each name is assigned anywhere in the module, or None for a name that is ever bound to
     anything else: another value, a parameter, a type parameter, a type statement, a loop or with target, or an
@@ -828,7 +818,7 @@ def _named_method_writes(call: ast.Call, maker: str) -> str | None:
     names = call.args[:1] if maker == "operator.methodcaller" else call.args
     methods = REFERENCED_METHODS | (PATH_COPIES if len(call.args) > 1 and maker == "operator.methodcaller" else set())
     for name in names:
-        literal = _literal_name(name)
+        literal = string_literal(name)
         if literal is None:
             return maker
         if literal.rsplit(".", 1)[-1] in methods:
@@ -850,10 +840,6 @@ def _reference_writes(node: ast.expr, resolver: CallableResolver) -> str | None:
     if isinstance(node, ast.Attribute) and node.attr in REFERENCED_METHODS:
         return node.attr
     return None
-
-
-def _literal_name(node: ast.expr | None) -> str | None:
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
 def _lookup_names(function: ast.expr, resolver: CallableResolver) -> list[str]:
@@ -919,7 +905,7 @@ def _literal_callee(node: ast.expr, resolver: CallableResolver) -> ast.expr | No
     if not isinstance(node, ast.Call):
         return None
     loader = next(iter(_lookup_names(node.func, resolver)), "")
-    module = _literal_name(call_argument(node, 0, "name")) if loader in MODULE_LOADERS else None
+    module = string_literal(call_argument(node, 0, "name")) if loader in MODULE_LOADERS else None
     if not module:
         return None
     # __import__ returns the top package of a dotted name; import_module returns the module itself.
@@ -1233,7 +1219,7 @@ def filesystem_write_problems(root: Path) -> list[str]:
     writes that may land outside the system temporary directory."""
     found: set[tuple[str, int, str]] = set()
     problems: list[str] = []
-    ordered = sorted(_writes_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    ordered = [path for path in deployer_files(root) if path != root / "deployer" / "fsops.py"]
     if not ordered:
         return [nothing_read("module this policy reads", "filesystem write")]
     for _, name, tree in python_trees(ordered, root, problems):

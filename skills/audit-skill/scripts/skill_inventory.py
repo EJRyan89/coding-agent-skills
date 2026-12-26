@@ -419,6 +419,7 @@ from python_names import (
     chosen_callee,
     import_aliases,
     module_imports,
+    parent_nodes,
     qualified_name,
     type_parameter_names,
 )
@@ -4483,7 +4484,7 @@ class ExitSites:
         self.locate = locate
         self.reads = reads
         self.scopes = NameScopes(tree)
-        self.parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        self.parents = parent_nodes(tree)
         self.locals_of: dict[int, set[str]] = {}
         self.unread: dict[tuple[int, str], None] = {}
         self.noted: set[int] = set()  # each node an unread exit is recorded at, by its id
@@ -5061,7 +5062,7 @@ def python_facts(
     tree = python_reader.parse(text)
     facts = ScriptFacts()
     docstrings = docstring_ids(tree)
-    parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    parents = parent_nodes(tree)
     calls = CallTargets(tree)
     for reference in escaping_references(tree, calls, parents):
         calls.prints_escape = True

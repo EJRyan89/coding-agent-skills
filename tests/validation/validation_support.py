@@ -16,7 +16,7 @@ import functools
 import re
 import sys
 import unittest
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import override
@@ -33,7 +33,7 @@ from markdown_sections import find_fences as find_fences
 from markdown_sections import markdown_section as markdown_section
 from markdown_sections import prose_code_spans as prose_code_spans
 from memoized_walk import MemoizedWalk
-from path_containment import posix_within
+from path_containment import posix_within, within
 from python_names import ModuleImport as ModuleImport
 from python_names import import_aliases as import_aliases
 from python_names import module_imports as module_imports
@@ -1877,6 +1877,28 @@ def repository_files(root: Path) -> list[Path]:
     Raises ReleaseNotesError naming the command when git cannot run or cannot list them.
     """
     return [path for path in repository_paths(root) if file_presence.is_present(path, other_is_absent=True)]
+
+
+def code_files(root: Path, files: Iterable[Path] | None, suffixes: Collection[str]) -> list[Path]:
+    """The files with one of the suffixes, among the repository's files or the files given, that hold the repository's
+    own code: every one outside the suites, the root conftest.py, and tests/fixtures/, in order of their path from the
+    root."""
+    listed = repository_files(root) if files is None else files
+    return [
+        path
+        for path in sorted(listed, key=lambda each: each.relative_to(root).as_posix())
+        if path.suffix in suffixes
+        and not is_test_script(path)
+        and not within(path, root / "tests" / "fixtures")
+        and path != root / "conftest.py"
+    ]
+
+
+def deployer_files(root: Path) -> list[Path]:
+    """The deployer's code, deploy.py and every module of the deployer package, in order of their path from the root."""
+    files = [root / "deploy.py", *file_presence.matching(root / "deployer", "**/*.py")]
+    present = [path for path in files if file_presence.is_present(path, other_is_absent=True)]
+    return sorted(present, key=lambda path: path.relative_to(root).as_posix())
 
 
 def repository_paths(root: Path) -> list[Path]:

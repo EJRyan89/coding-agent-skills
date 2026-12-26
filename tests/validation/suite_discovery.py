@@ -54,7 +54,6 @@ from command_wrappers import (
 from dealing import deal
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job, run_process
 from memoized_walk import MemoizedWalk
-from module_closure import MODULE_LOADERS
 from option_reader import OptionTable, option_table
 from path_containment import posix_within, relative_within, within, written_refusal
 from python_command_line import (
@@ -64,6 +63,7 @@ from python_command_line import (
     interpreter_flag,
     started_operands,
 )
+from python_names import loaded_module, parent_nodes, string_literal
 from shell_targets import run_bash_suite
 from skill_scripts import INTERPRETER, PATH_METHODS, STANDARD_STREAMS
 from toolchain import find_powershell
@@ -1153,13 +1153,8 @@ class RepositoryModules:
                 module = node.module or ""
                 names = [(module, node.level)]
                 names += [(f"{module}.{alias.name}" if module else alias.name, node.level) for alias in node.names]
-            elif (
-                isinstance(node, ast.Call)
-                and ast.unparse(node.func).rsplit(".", 1)[-1] in MODULE_LOADERS
-                and isinstance(argument := call_argument(node, 0, "name"), ast.Constant)
-                and isinstance(argument.value, str)
-            ):
-                names = [(argument.value, 0)]
+            elif isinstance(node, ast.Call) and (loaded := loaded_module(node)) is not None:
+                names = [(loaded, 0)]
             else:
                 continue
             found += [file for name, level in names for file in self.resolve(path, name, level)]
@@ -1648,7 +1643,7 @@ class _ModuleReader:
         # How many folders below the repository's root the module's own file lies, or None outside it.
         self.depth = depth
         self.resolver = CallableResolver(tree)
-        self.parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        self.parents = parent_nodes(tree)
         self.functions: dict[int, FunctionNode | None] = {}
         # The calls, lists, tuples, and loops of each function by its id, and of the module's own statements by
         # id(None).
@@ -1929,10 +1924,7 @@ class _PytestRoots:
 
     def _list_start(self, reader: _ModuleReader, display: ast.List | ast.Tuple) -> list[_PytestStart]:
         items = display.elts
-        found = started_operands(
-            [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None for item in items],
-            PYTEST_MODULE,
-        )
+        found = started_operands([string_literal(item) for item in items], PYTEST_MODULE)
         if found is None:
             return []
         started, directory = self._started(reader, display)
@@ -2342,10 +2334,6 @@ PATCH_MULTIPLE_CALLS = frozenset(f"{patch}.multiple" for patch in MOCK_PATCHES)
 PATCH_MULTIPLE_OPTIONS = frozenset({"target", "spec", "create", "spec_set", "autospec", "new_callable"})
 
 
-def _constant(node: ast.expr | None) -> str | None:
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
-
-
 def _name(node: ast.expr | None, resolver: CallableResolver) -> str:
     """The dotted name an expression stands for through the module's imports, the names it binds to one by a simple
     assignment, such as os.environ for `environment` after `environment = os.environ`, or for an assignment
@@ -2365,7 +2353,7 @@ def _name(node: ast.expr | None, resolver: CallableResolver) -> str:
     lookups = attribute_lookups(node, lambda function: [resolver.name(function)])
     if lookups:
         owner = _name(lookups[0].receiver, resolver) if len(lookups) == 1 and lookups[0].alone else ""
-        return f"{owner}.{_constant(lookups[0].name) or COMPUTED_NAME}" if owner else ""
+        return f"{owner}.{string_literal(lookups[0].name) or COMPUTED_NAME}" if owner else ""
     return module_lookup(node, resolver)
 
 
@@ -2422,7 +2410,7 @@ def _replaced_attributes(call: ast.Call) -> list[str]:
     names = [found.arg for found in call.keywords if found.arg is not None]
     for found in call.keywords:
         if found.arg is None and isinstance(found.value, ast.Dict):
-            names += [key for key in map(_constant, found.value.keys) if key]
+            names += [key for key in map(string_literal, found.value.keys) if key]
     return [name for name in names if name not in PATCH_MULTIPLE_OPTIONS]
 
 
@@ -2432,18 +2420,18 @@ def _patched(call: ast.Call, called: str, resolver: CallableResolver) -> list[st
     target is a string or an object; a patch.object or setattr target is an object, and its attribute given by
     anything but a literal is COMPUTED_NAME."""
     if called in PATCH_CALLS:
-        return [_constant(call_argument(call, 0, "target")) or ""]
+        return [string_literal(call_argument(call, 0, "target")) or ""]
     if called in PATCH_DICT_CALLS:
         dictionary = call_argument(call, 0, "in_dict")
-        return [_constant(dictionary) or _name(dictionary, resolver)]
+        return [string_literal(dictionary) or _name(dictionary, resolver)]
     if called in PATCH_OBJECT_CALLS:
         owner = _name(call_argument(call, 0, "target"), resolver)
         given = call_argument(call, 1, "attribute")
-        attribute = "" if given is None else _constant(given) or COMPUTED_NAME
+        attribute = "" if given is None else string_literal(given) or COMPUTED_NAME
         return [f"{owner}.{attribute}"] if owner and attribute else []
     if called in PATCH_MULTIPLE_CALLS:
         target = call_argument(call, 0, "target")
-        base = _constant(target) or _name(target, resolver)
+        base = string_literal(target) or _name(target, resolver)
         return [f"{base}.{attribute}" for attribute in _replaced_attributes(call)] if base else []
     return []
 

@@ -15,11 +15,10 @@ from pathlib import Path
 
 import file_presence
 import python_reader
+from python_names import loaded_module
 
 # This module's own directory: ejryan89-skill-core's scripts, in the checkout or wherever it was deployed.
 SCRIPTS = Path(__file__).resolve().parent
-# The calls that import a module named by a string, whose literal argument counts as an import.
-MODULE_LOADERS = frozenset({"import_module", "__import__"})
 
 
 def imported_names(source: str) -> set[str]:
@@ -31,10 +30,8 @@ def imported_names(source: str) -> set[str]:
             names.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             names.add(node.module.split(".")[0])
-        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
-            function = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if function in MODULE_LOADERS and isinstance(node.args[0].value, str):
-                names.add(node.args[0].value.split(".")[0])
+        elif isinstance(node, ast.Call) and (loaded := loaded_module(node)) is not None:
+            names.add(loaded.split(".")[0])
     return names
 
 
