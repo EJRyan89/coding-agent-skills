@@ -1666,7 +1666,7 @@ class ListedRefusalTests(unittest.TestCase):
         # Abs (a junction on Windows) leads to the root itself, so Abs/.. is the folder above the root.
         self.climbing({"Abs": self.root}, "Abs/../{outside}/Outside.cs")
 
-    @unittest.skipIf(sys.platform == "win32", "Windows takes a `..` as text before it follows a link")
+    @LINKABLE
     def test_a_dot_dot_after_a_relative_link_to_the_root_is_refused(self) -> None:
         # In leads to `.`, the root, and A/Up to `..`, the root from A, so the `..` after either is the folder above.
         for links, entry in (

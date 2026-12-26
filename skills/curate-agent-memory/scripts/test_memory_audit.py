@@ -45,11 +45,21 @@ from executable_locator import RelativeEnvironmentPath
 from file_presence import NotAFile
 from flat_text import flat_text
 from git_client import MISSING_GIT, GitClient, GitError, GitResult
+from path_containment import without_extended_prefix
 from prose_paths import PATH_CHARACTER
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_path_keys import comparing_paths_as_windows
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
+from test_permission_denial import makes_file_links
 from tree_reader import TreeReader
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 def temporary_store_folds_case() -> bool:
@@ -695,7 +705,7 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual([], looked, "nothing past the links is looked at")
         self.assertEqual([], self.by_file(report)["sut.md"]["overlaps"])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_destination_file_linked_out_of_the_repository_is_passed_over_unread(self) -> None:
         outside = self.outside_rule()
         links = [self.repo / "CLAUDE.md", self.repo / "README.md", self.repo / "notes" / "AGENTS.md"]
@@ -707,7 +717,7 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual([], looked, "no link is followed, not even to learn what it is")
         self.assertEqual([], self.by_file(report)["sut.md"]["overlaps"])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_user_claude_md_linked_from_dotfiles_is_measured_where_a_repository_link_out_is_not(self) -> None:
         # The user's configuration directory is the user's own, so its CLAUDE.md linked from a dotfiles checkout is
         # read through the link, as Claude Code loads it; the same link in the repository, which the user may not have
@@ -795,15 +805,29 @@ class MemoryAuditTests(unittest.TestCase):
         (self.repo / "a" / "b").mkdir(parents=True)
         directory_link(self.repo / "deep", self.repo / "a" / "b")
         shared = directory_link(self.repo / "shared", outside)
-        refused = [
-            "deep/../../../repo/shared/rule.md",
-            f"{self.repo.as_posix()}/deep/../../../repo/shared/rule.md",
-            "../repo/deep/../../../repo/shared/rule.md",
-        ]
-        if sys.platform != "win32":
-            # A relative link to a folder needs a symbolic link, which needs a privilege on Windows.
-            (self.repo / "rdeep").symlink_to("a/b", target_is_directory=True)
-            refused.append("rdeep/../../../repo/shared/rule.md")
+        self.cited_unplaced_and_unread(
+            [
+                "deep/../../../repo/shared/rule.md",
+                f"{self.repo.as_posix()}/deep/../../../repo/shared/rule.md",
+                "../repo/deep/../../../repo/shared/rule.md",
+            ],
+            shared,
+            outside,
+        )
+
+    @LINKABLE
+    def test_a_cited_path_climbing_out_after_a_relative_link_inside_is_judged_by_the_repositorys_reader(self) -> None:
+        # The same through a link whose text is relative, which a junction's never is.
+        outside = self.elsewhere()
+        write(outside / "rule.md", "Rule.\n")
+        (self.repo / "a" / "b").mkdir(parents=True)
+        (self.repo / "rdeep").symlink_to("a/b", target_is_directory=True)
+        shared = directory_link(self.repo / "shared", outside)
+        self.cited_unplaced_and_unread(["rdeep/../../../repo/shared/rule.md"], shared, outside)
+
+    def cited_unplaced_and_unread(self, refused: Sequence[str], shared: Path, outside: Path) -> None:
+        """The audit places none of the cited paths `refused`, and looks at nothing past `shared`, a link to
+        `outside`."""
         write(self.memory_dir / "paths.md", memory("paths", " ".join(f"Read `{path}`." for path in refused)))
         with looks_past([shared], outside) as looked:
             report = self.run_audit()
@@ -975,7 +999,7 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertIsNone(entry["exists"])
         self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
 
-    @unittest.skipIf(sys.platform == "win32", "a relative symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_outside_the_trees_whose_text_two_readings_place_apart_leaves_a_cited_path_unplaced(self) -> None:
         # `l`'s text climbs back past `a`, a link to `deep/x/y`: Linux and macOS take each `..` after following `a`, so
         # it leads into `deep`, where nothing is, while taken as text it leads to the repository's `shared`, a link out.
@@ -1121,17 +1145,24 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual([], looked)
         self.assertIsNone(entry["exists"])
         self.assertTrue(entry["unreadable"])
-        if sys.platform != "win32":
-            # A relative link needs a symbolic link, which needs a privilege on Windows; its `..` is in its own text,
-            # so both readings agree and the repository's reader judges the path.
-            (self.root / "o" / "T").symlink_to("../repo/store/..", target_is_directory=True)
-            cited = f"{self.root.as_posix()}/o/T/shared/rule.md"
-            write(store / "paths.md", memory("paths", f"Read `{cited}`."))
-            with looks_past([link], outside) as looked:
-                [entry] = self.by_file(memory_audit.audit(store, self.repo))["paths.md"]["cited_paths"]
-            self.assertEqual([], looked)
-            self.assertIsNone(entry["exists"])
-            self.assertIn("outside the examined tree", entry["unreadable"])
+
+    @LINKABLE
+    def test_a_cited_path_through_a_link_whose_own_text_climbs_out_of_the_store_is_judged_there_too(self) -> None:
+        # `T`'s `..` is in its own text, so both readings agree and the repository's reader judges the path.
+        outside = self.elsewhere()
+        write(outside / "rule.md", "Rule.\n")
+        link = directory_link(self.repo / "shared", outside)
+        store = self.repo / "store"
+        write(store / "MEMORY.md", "")
+        (self.root / "o").mkdir()
+        (self.root / "o" / "T").symlink_to("../repo/store/..", target_is_directory=True)
+        cited = f"{self.root.as_posix()}/o/T/shared/rule.md"
+        write(store / "paths.md", memory("paths", f"Read `{cited}`."))
+        with looks_past([link], outside) as looked:
+            [entry] = self.by_file(memory_audit.audit(store, self.repo))["paths.md"]["cited_paths"]
+        self.assertEqual([], looked)
+        self.assertIsNone(entry["exists"])
+        self.assertIn("outside the examined tree", entry["unreadable"])
 
     def test_a_reparse_point_outside_the_trees_whose_text_windows_does_not_read_leaves_a_cited_path_unplaced(
         self,
@@ -1153,7 +1184,7 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
         self.assertIn("not a symbolic link", entry["unreadable"])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to itself needs a privilege on Windows")
+    @LINKABLE
     def test_a_cited_path_through_a_loop_of_links_outside_the_trees_is_unplaced(self) -> None:
         (self.root / "loop").symlink_to("loop")
         [entry] = self.cited_entries([f"{self.root.as_posix()}/loop/rule.md"]).values()
@@ -1205,7 +1236,7 @@ class MemoryAuditTests(unittest.TestCase):
         )
         self.assertEqual((True, None), (entries["docs/kept.md"]["exists"], entries["docs/kept.md"]["unreadable"]))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_memory_linked_out_of_the_store_is_unreadable_and_never_followed(self) -> None:
         outside = self.elsewhere()
         write(outside / "kept.md", memory("kept", "Kept body."))
@@ -1218,7 +1249,7 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual([], report["memories"])
         self.assertEqual([{"file": "kept.md", "reason": "not a regular file"}], report["unreadable"])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_an_index_linked_out_of_the_store_is_refused_unread(self) -> None:
         outside = self.elsewhere()
         write(outside / "MEMORY.md", "- [Kept](kept.md) — hook\n")
@@ -1362,7 +1393,7 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertTrue(stdout.startswith("FAILED "), stdout)
         self.assertIn("Permission denied", stdout)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_an_instruction_file_that_is_a_link_to_itself_fails_the_audit_never_passed_over(self) -> None:
         (self.repo / "CLAUDE.md").symlink_to("CLAUDE.md")
         write(self.memory_dir / "MEMORY.md", "")
@@ -1497,6 +1528,30 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual((1, f"FAILED Permission denied: {named}\n"), (code, stdout))
         self.assertFalse(report.exists(), "a failed audit writes no report")
 
+    def instruction_file_not_found(self, named: Path, intended: Path, report: Path) -> None:
+        """The audit given `intended` and `named` fails naming `named` as not found, and writes no report."""
+        code, stdout, _ = run_main(
+            "audit",
+            "--memory-dir",
+            str(self.memory_dir),
+            "--instructions",
+            str(intended),
+            "--instructions",
+            str(named),
+            "--output",
+            str(report),
+        )
+        self.assertEqual((1, f"FAILED instruction file not found: {named}\n"), (code, stdout))
+        self.assertFalse(report.exists(), "a failed audit writes no report")
+
+    @LINKABLE
+    def test_an_instruction_file_that_is_a_link_to_nothing_fails_the_audit_naming_it(self) -> None:
+        write(self.memory_dir / "MEMORY.md", "")
+        intended = write(self.root / "named" / "CLAUDE.md", "- A rule.\n")
+        nothing = self.root / "named" / "nothing.md"
+        nothing.symlink_to(self.root / "named" / "gone.md")
+        self.instruction_file_not_found(nothing, intended, self.root / "report.json")
+
     def test_an_instruction_file_with_nothing_there_fails_the_audit_naming_it(self) -> None:
         # A file the user names is one they expect the audit to read; measured as no file, every rule it holds would
         # read as having no home yet.
@@ -1504,28 +1559,8 @@ class MemoryAuditTests(unittest.TestCase):
         write(self.memory_dir / "sut.md", memory("sut", rule))
         write(self.memory_dir / "MEMORY.md", "")
         intended = write(self.root / "named" / "CLAUDE.md", f"- {rule}\n")
-        misspelled = self.root / "named" / "CLAUDE.mdd"
-        cases = {"a mistyped name": misspelled}
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege on Windows
-            nothing = self.root / "named" / "nothing.md"
-            nothing.symlink_to(self.root / "named" / "gone.md")
-            cases["a link to nothing"] = nothing
         report = self.root / "report.json"
-        for name, named in cases.items():
-            with self.subTest(name):
-                code, stdout, _ = run_main(
-                    "audit",
-                    "--memory-dir",
-                    str(self.memory_dir),
-                    "--instructions",
-                    str(intended),
-                    "--instructions",
-                    str(named),
-                    "--output",
-                    str(report),
-                )
-                self.assertEqual((1, f"FAILED instruction file not found: {named}\n"), (code, stdout))
-                self.assertFalse(report.exists(), "a failed audit writes no report")
+        self.instruction_file_not_found(self.root / "named" / "CLAUDE.mdd", intended, report)
         code, stdout, _ = run_main(
             "audit", "--memory-dir", str(self.memory_dir), "--instructions", str(intended), "--output", str(report)
         )
@@ -1682,7 +1717,7 @@ class MemoryAuditTests(unittest.TestCase):
                     self.assertEqual(1, len(stdout.splitlines()), stdout)
                     self.assertFalse(target.exists())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_an_output_through_a_symbolic_link_loop_is_a_failed_line(self) -> None:
         write(self.memory_dir / "MEMORY.md", "")
         write(self.memory_dir / "one.md", memory("one", "Body."))
@@ -1852,9 +1887,8 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual("kept\n", target.read_text(encoding="utf-8"))
         self.assertEqual(sorted(["late.json", "memory", "repo"]), sorted(item.name for item in self.root.iterdir()))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_dangling_link_at_the_output_is_never_replaced_or_followed(self) -> None:
-        # Holds on Linux and macOS, where a symbolic link needs no privilege.
         write(self.memory_dir / "MEMORY.md", "")
         out = self.root / "out"
         out.mkdir()
@@ -1870,7 +1904,7 @@ class MemoryAuditTests(unittest.TestCase):
                     (1, f"FAILED {target} already exists, and audit never replaces a file{remedy}\n", ""),
                     run_main("audit", "--memory-dir", str(self.memory_dir), "--output", str(target)),
                 )
-            self.assertEqual(self.root / "nowhere.json", target.readlink())
+            self.assertEqual(self.root / "nowhere.json", without_extended_prefix(target.readlink()))
             self.assertEqual(["report.json"], [item.name for item in out.iterdir()])
             self.assertFalse((self.root / "nowhere.json").exists())
 
@@ -4703,26 +4737,29 @@ class SkillSourceTests(unittest.TestCase):
         write(self.home / ".claude" / "skills" / ".deploy-manifest.json", json.dumps({"manifest_version": 8}))
         self.assertEqual([missing.format("demo")], self.source("demo", code=1))
 
-    def test_a_recorded_source_of_another_kind_is_named_so_and_a_link_to_nothing_as_missing(self) -> None:
-        folder = self.root / "folder" / "skills" / "demo" / "SKILL.md"
+    def test_a_recorded_source_of_another_kind_is_named_so(self) -> None:
+        folder = self.root / "recorded" / "skills" / "demo" / "SKILL.md"
         folder.mkdir(parents=True)
-        cases = [("folder", folder, "is not a file")]
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege on Windows
-            link = self.root / "linked" / "skills" / "demo" / "SKILL.md"
-            link.parent.mkdir(parents=True)
-            link.symlink_to(self.root / "nowhere.md")
-            cases.append(("linked", link, "is missing"))
-        for name, path, wording in cases:
-            with self.subTest(source=name):
-                self.manifest(**{name: str(self.root / name)})
-                self.assertEqual(
-                    [
-                        f"NOTE {path} {wording}",
-                        "FAILED no editable source of skill demo: the deployer's manifest records none, and the "
-                        "repository has no project skill of that name; name its source file with --file",
-                    ],
-                    self.source("demo", code=1),
-                )
+        self.recorded_source_noted(folder, "is not a file")
+
+    @LINKABLE
+    def test_a_recorded_source_that_is_a_link_to_nothing_is_named_as_missing(self) -> None:
+        link = self.root / "recorded" / "skills" / "demo" / "SKILL.md"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.root / "nowhere.md")
+        self.recorded_source_noted(link, "is missing")
+
+    def recorded_source_noted(self, path: Path, wording: str) -> None:
+        """The skill's one recorded source, below the folder `recorded`, is noted as `wording` and not used."""
+        self.manifest(recorded=str(self.root / "recorded"))
+        self.assertEqual(
+            [
+                f"NOTE {path} {wording}",
+                "FAILED no editable source of skill demo: the deployer's manifest records none, and the "
+                "repository has no project skill of that name; name its source file with --file",
+            ],
+            self.source("demo", code=1),
+        )
 
     def test_a_recorded_source_a_stat_cannot_examine_is_named_so_never_as_missing(self) -> None:
         locked = write(self.root / "locked" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")

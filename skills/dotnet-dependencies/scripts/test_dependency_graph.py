@@ -39,6 +39,15 @@ from flat_text import flat_text
 from sdk_why import DEFAULT_TIMEOUT_SECONDS, Completed, SdkPath, Services
 from test_msbuild_reader import failing_without_a_file, stat_failing_at
 from test_path_keys import comparing_paths_as_windows
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 SCRIPT = Path(__file__).resolve().parent / "dependency_graph.py"
 CSHARP = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}"
@@ -666,7 +675,7 @@ class GraphTests(Fixture):
         )
         self.assertEqual("SUMMARY", rows[-1][0])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_solution_entry_that_is_a_link_to_nothing_is_not_found(self) -> None:
         # Nothing can be read through a link to nothing, so the project it stands for is not found.
         root = self.mixed_solution()
@@ -3952,7 +3961,7 @@ class PathBoundTests(Fixture):
             f"{tree.as_posix()}, which the reader does not follow"
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_file_linking_outside_the_tree_is_reported_and_never_stat_listed_or_read_through_the_link(self) -> None:
         """A project the search finds, the central versions it imports, its restore, its config, a packages.config,
         a nuspec in the packages folder, and a packages folder, a package folder, and a package's lib folder, each a
@@ -4025,7 +4034,7 @@ class PathBoundTests(Fixture):
         every_link = [*links.values(), repo / "V.csproj", repo / "Ref", repo / ".git"]
         self.assertEqual([], followed_through(touched, every_link, self.root / "outside"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_an_import_a_file_above_or_an_exists_through_a_link_outside_the_tree_is_reported_never_reached(
         self,
     ) -> None:
@@ -4054,7 +4063,7 @@ class PathBoundTests(Fixture):
         self.assertIn(["App/Linked/marker", f"{exists} {repo.as_posix()}, {NOT_FOLLOWED}"], unreadable)
         self.assertEqual([], followed_through(touched, [shared, above, linked], self.root / "outside"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_named_that_links_outside_the_tree_is_never_stat_or_read_through_the_link(self) -> None:
         """--project naming a link the search found narrows to it, reported and unread; one in a hidden folder the
         search prunes fails naming that folder, as `unsearched` judges the file's own metadata and never stats
@@ -4087,7 +4096,7 @@ class PathBoundTests(Fixture):
         self.assertIn((str(hidden), False), touched)
         self.assertEqual([], followed_through(touched, [found, hidden], self.root / "outside"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_root_solution_that_links_outside_the_tree_fails_and_is_never_stat_or_read(self) -> None:
         # The solution chooses every project the run reads, so one a link leads outside the checkout, found in the root
         # folder or named by --root, fails naming the link before it is stat, resolved, or read.
@@ -4148,7 +4157,7 @@ class PathBoundTests(Fixture):
                 self.assertTrue(rows[-1][0].startswith("FAILED "), rows[-1][0])
                 self.assertEqual([], followed_through(touched, [linked], self.root / "outside"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_searched_project_whose_absolute_target_passes_through_a_second_outside_link_is_never_read(self) -> None:
         # Sub/A.csproj names .h/B.csproj from the tree's top, and that link leads outside: the project is reported
         # naming it, unread, and nothing outside is reached.
@@ -4473,7 +4482,7 @@ class PathBoundTests(Fixture):
         reason = self.outside_reason(linked, "a", repo)
         self.assertEqual((1, [f"FAILED {named} cannot be examined: {reason}"]), (code, rows[-1]))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_root_whose_dot_dot_steps_back_through_a_relative_link_out_of_the_checkout_fails(self) -> None:
         # The same with the link's target written relative, `../outside/a`: its own `..` leaves the checkout.
         repo = self.root / "repo"
@@ -4523,7 +4532,7 @@ class PathBoundTests(Fixture):
                 self.assertEqual([], followed_through(touched, [linked, second], outside))
                 self.assertEqual((1, [f"FAILED {named} is missing"]), (code, rows[-1]))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to nothing needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_to_nothing_before_a_dot_dot_is_missing_and_no_link_after_it_is_followed(self) -> None:
         repo = self.root / "repo"
         outside = self.root / "outside"
@@ -4589,11 +4598,18 @@ class PathBoundTests(Fixture):
         self.assertEqual((1, [f"FAILED {named} cannot be examined: {reason}"]), (code, rows[-1]))
 
     def test_a_dot_dot_a_link_brings_to_the_top_of_the_checkout_is_refused_for_a_root_and_a_project(self) -> None:
-        # In leads to the checkout's top by a link to `.`, A/Up by one to `..`, and Abs by one to the checkout's own
-        # absolute path, so the system takes the `..` after each from the top, out of the checkout: a --root naming a
-        # solution past it fails naming the place, and a --project past it is no project of the root, each with nothing
-        # outside stat or listed, never re-rooted in the folder above or resolved there. Windows makes a link to a
-        # folder only as a junction, whose target is absolute, so there only Abs is pinned.
+        # Abs leads to the checkout's top by the checkout's own absolute path.
+        self.climbs_from_the_top({"Abs": self.root / "repo"})
+
+    @LINKABLE
+    def test_a_dot_dot_a_relative_link_brings_to_the_top_of_the_checkout_is_refused_the_same(self) -> None:
+        # In leads to the checkout's top by a link to `.`, and A/Up by one to `..`.
+        self.climbs_from_the_top({"In": Path(), "A/Up": Path("..")})
+
+    def climbs_from_the_top(self, targets: dict[str, Path]) -> None:
+        """Make each link of `targets`, by its path below the checkout, to its target, the checkout's top, so the `..`
+        after it leaves the checkout: a --root naming a solution past it fails naming the place, and a --project past
+        it is no project of the root, each with nothing outside stat or listed."""
         repo = self.root / "repo"
         outside = self.root / "outside"
         (repo / TEST_MARKER).mkdir(parents=True)
@@ -4601,9 +4617,7 @@ class PathBoundTests(Fixture):
         self.write("repo/Lib/Lib.csproj", LIB_PROJECT)
         self.write("outside/O.sln", solution("Other\\Other.csproj"))
         self.write("outside/Other/Other.csproj", LIB_PROJECT)
-        links = {repo / "Abs": repo}
-        if sys.platform != "win32":
-            links.update({repo / "In": Path(), repo / "A" / "Up": Path("..")})
+        links = {repo / name: target for name, target in targets.items()}
         for link, target in links.items():
             if target.is_absolute():
                 link_folder(target, link)
@@ -4734,7 +4748,7 @@ class PathBoundTests(Fixture):
         )
         self.assertEqual([], self.lines(rows, "SDK_NOT_ASKED"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_under_the_flag_a_global_json_or_generated_file_outside_the_tree_withholds_nothing(self) -> None:
         # The .NET host reads the nearest global.json, above the tree here, and MSBuild the restore's generated files,
         # one a link leading out here; the flag's stated scope covers what they lead to, so the SDK is asked about the
@@ -5149,7 +5163,7 @@ class ProjectSearchTests(Fixture):
         code, rows = self.run_main("why", "Lib.Pkg", "--root", str(search), "--project", str(search / "App/App.csproj"))
         self.assertEqual(["App/App.csproj", "-", "Lib.Pkg", "graph", "Lib.Pkg (v1.0.0)"], self.lines(rows, "PATH")[0])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_the_search_found_through_a_link_to_its_file_is_the_one_named_there(self) -> None:
         # The search lists a link to a .csproj as a file and keeps the project under the path it found it at, so
         # --project naming that path narrows to it, past a bound the search reached it before, never blamed on the
@@ -5177,7 +5191,7 @@ class ProjectSearchTests(Fixture):
                     [["A/L.csproj", "-", "Lib.Pkg", "graph", "Lib.Pkg (v1.0.0)"]], self.lines(rows, "PATH")
                 )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_named_through_a_link_to_its_file_is_the_links_whose_references_resolve_from_its_folder(
         self,
     ) -> None:
@@ -5883,7 +5897,7 @@ class PresenceReadTests(Fixture):
             self.assertEqual((1, f"FAILED {target} cannot be examined: Access is denied"), (code, rows[-1][0]))
             self.assertEqual(b"graph LR\n  kept\n", target.read_bytes())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it(self) -> None:
         root = self.mixed_solution()
         loop = self.root / "loop.mmd"
@@ -5894,7 +5908,7 @@ class PresenceReadTests(Fixture):
         )
         self.assertTrue(loop.is_symlink(), "the loop is left as it was")
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_a_root_or_project_that_is_a_symbolic_link_loop_is_refused_naming_it(self) -> None:
         solution_file = self.mixed_solution()
         loop = self.root / "Loop"
@@ -6539,7 +6553,7 @@ class ArtifactsAndFlagTests(Fixture):
             self.lines(rows, "SDK_FAILED"),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_settled_assets_file_that_is_a_link_leading_out_is_reported_and_never_read(self) -> None:
         (self.root / "repo" / TEST_MARKER).mkdir(parents=True)
         self.write("outside/project.assets.json", json.dumps(CORE_ASSETS))
