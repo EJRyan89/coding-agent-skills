@@ -312,9 +312,9 @@ session model and the judged one. A skill with no row has not been run since its
 | audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-22 |
 | audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-22 |
 | audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
-| audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-23 |
-| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
-| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
+| audit&#45;skill | haiku | claude&#45;haiku&#45;5&#45;5 | none | none | 30&#47;30 | 3 | description 30&#47;30 &#40;3&#47;3 runs&#41; | claude&#45;haiku&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
+| audit&#45;skill | sonnet | claude&#45;sonnet&#45;5&#45;5 | none | none | 30&#47;30 | 3 | description 30&#47;30 &#40;3&#47;3 runs&#41; | claude&#45;sonnet&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
+| audit&#45;skill | opus | claude&#45;opus&#45;5&#45;5 | none | none | 30&#47;30 | 3 | description 30&#47;30 &#40;3&#47;3 runs&#41; | claude&#45;opus&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
@@ -360,14 +360,10 @@ scenario every row for that skill ran. A note about model behavior can name the 
   the run its row records. The suite supports it for finding most
   planted must-fix and should-fix defects and for re-review, not for approving a clean design, for suggestion-level
   detail, or for a repository reviewer's sibling search.
-- **Haiku starting `audit-skill`:** on the cost and status-line requests it searches for the named skill's folder
-  and answers itself rather than starting the skill, a miss that recurs on a rerun and with the description's earlier
-  wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
-  on the slowness request on most runs, where the current wording, and the same wording moved after the "Use it when"
-  clause, started it on none.
-- **Sonnet and opus starting `audit-skill`:** sonnet starts no skill for some requests, on the run its row records
-  too. The one it misses most often is the cost request, where it searches for the dotnet-format skill's files, the
-  miss haiku makes; it has missed the allowed-tools grants request too. Opus starts the skill on every request.
+- **Starting `audit-skill`:** haiku, and sonnet less often, answered a request about a named skill by hand, its first
+  call a search for that skill's folder, until the description said to start the skill before its files are found or
+  read. Naming the requests alone did not lead haiku to it. A model that starts the skill mostly passes the user's
+  request, not the bare skill name, as the argument, so the skill's first step takes the name from it.
 
 ## Transcript samples
 
@@ -386,7 +382,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
 | audit-ai-config | description | sonnet | 1 | 2026-12-22 | agrees |
-| audit-skill | description | opus | 1 | 2026-12-23 | agrees |
+| audit&#45;skill | description | haiku | 1 | 2026&#45;12&#45;26 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |
 | dotnet-format | description | sonnet | 1 | 2026-12-23 | agrees |

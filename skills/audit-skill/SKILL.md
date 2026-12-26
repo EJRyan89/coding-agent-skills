@@ -1,6 +1,6 @@
 ---
 name: audit-skill
-description: "Audit an agent skill's contract, grants, and cost: whether its Markdown names the lines and exit codes its scripts print, its allowed-tools grants and listing, deterministic work left to prose, token footprint, tool calls, subagents, and model. Writes a findings report and changes nothing it audits. Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
+description: "Audit an agent skill's contract, grants, and cost, and write a findings report that changes nothing it audits. Use it when asked what a skill costs to run, why it is slow or expensive, whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, or to audit or check it before shipping, and start it before finding or reading the skill's files yourself; not to edit a skill or say what it does."
 argument-hint: "[<plugin>:]<SkillName> [<plugin folder>]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py\" *)", "Read"]
 ---
@@ -11,7 +11,7 @@ The measurements are commands of `skill_inventory.py`, run exactly as shown. Eac
 
 ## Step 1 — Locate the skill
 
-`<SKILL_NAME>` is `$ARGUMENTS` as given, even when empty: a skill's name, or `<plugin>:<name>` for a plugin's copy, then optionally a plugin folder; the skill takes no flags.
+`<SKILL_NAME>` is `$ARGUMENTS` as given, even when empty: a skill's name, or `<plugin>:<name>` for a plugin's copy, then optionally a plugin folder; the skill takes no flags. For a request in words, such as `alpha: why is it slow?`, pass only the name of the skill it asks about, in the same form.
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" locate "<SKILL_NAME>"

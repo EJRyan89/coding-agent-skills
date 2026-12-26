@@ -127,6 +127,22 @@ class LocateTests(TemporaryTestCase):
             lines,
         )
 
+    def test_step_1_passes_the_skill_a_request_names_since_locate_refuses_the_request(self) -> None:
+        # What a session that starts the skill for a user's question passes as its argument.
+        write(self.user_skills / "alpha" / "SKILL.md", "x")
+        for request in (
+            "What does the alpha skill cost to run?",
+            "alpha: why is it slow?",
+            "alpha, check before I ship",
+        ):
+            with self.subTest(request):
+                code, lines, _ = self.locate(request)
+                self.assertEqual((1, True), (code, lines[-1].startswith("FAILED ")), lines)
+        self.assertEqual(0, self.locate("alpha")[0])
+        body = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        step = body.partition("## Step 1 ")[2].partition("## Step 2 ")[0]
+        self.assertIn("For a request in words, such as `alpha: why is it slow?`, pass only the name", step)
+
     def test_a_skill_at_a_path_a_line_cannot_print_as_it_is_fails_naming_it(self) -> None:
         # Every later command takes SKILL_FILE and SKILL_DIR as printed, which would name another folder.
         homes = ["zero" + chr(0x200D) + "width", "hangul" + chr(0x3164) + "filler", "word" + chr(0x2060) + "joiner"]

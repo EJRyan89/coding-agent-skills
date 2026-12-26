@@ -6688,9 +6688,9 @@ class EvaluateTests(unittest.TestCase):
     def test_a_trigger_scenario_judges_whether_each_request_started_the_skill_and_records_it(self) -> None:
         scenario = skill_evals_scenarios.load_scenarios("audit-skill", ["description"])[0]
         first, second, third, fourth, fifth = scenario.requests
-        near, other, last, unserved = scenario.near_misses
+        near, other, last, unserved, described = scenario.near_misses
         # The third request starts nothing, and the second near miss starts the skill: two judgments fail. The
-        # unserved near miss starts nothing, as it should.
+        # unserved near misses start nothing, as they should.
         claude = StubTrigger(
             self,
             {
@@ -6706,7 +6706,7 @@ class EvaluateTests(unittest.TestCase):
         status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude), "audit-skill")
         self.assertEqual(1, status, lines)
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
-        self.assertEqual([["description", model] for model in skill_evals_records.MODELS for _ in range(9)], ended)
+        self.assertEqual([["description", model] for model in skill_evals_records.MODELS for _ in range(10)], ended)
         self.assertEqual(
             [f"REVIEWER {model} {model_id}" for model, model_id in skill_evals_records.MODELS.items()],
             [line for line in lines if line.startswith("REVIEWER ")],
@@ -6726,10 +6726,11 @@ class EvaluateTests(unittest.TestCase):
                 '"the session started audit-skill"',
                 f"PASS audit-skill description haiku does_not_start {json.dumps(last)}",
                 f"PASS audit-skill description haiku does_not_start {json.dumps(unserved)}",
+                f"PASS audit-skill description haiku does_not_start {json.dumps(described)}",
             ],
-            haiku[:9],
+            haiku[:10],
         )
-        self.assertIn("| description | 7/9 | 7/9 | 7/9 |", self.cited)
+        self.assertIn("| description | 8/10 | 8/10 | 8/10 |", self.cited)
         # Every model's run failed a judgment, so no passing transcript is sampled.
         self.assertIn("SAMPLE none", lines)
         state = self.homes / "haiku" / skill_evals_runs.STATE
@@ -6753,12 +6754,13 @@ class EvaluateTests(unittest.TestCase):
                     {"request": other, "started": ["audit-skill"]},
                     {"request": last, "started": ["review-prs"]},
                     {"request": unserved, "started": []},
+                    {"request": described, "started": []},
                 ],
             },
             record,
         )
         self.assertIn(
-            "| audit-skill | haiku | claude-haiku-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-haiku-5-5 "
+            "| audit-skill | haiku | claude-haiku-5-5 | none | none | 8/10 | 1 | description 8/10 | claude-haiku-5-5 "
             "| 2.1.291 | 2026-10-08 |",
             plain(self.results.read_text(encoding="utf-8")),
         )
@@ -6805,7 +6807,7 @@ class EvaluateTests(unittest.TestCase):
                 self.assertEqual(1, status, lines)
                 self.assertIn(f"NOT_COUNTED description haiku {kind} {json.dumps(reason)}", lines)
                 failed = [line for line in lines if line.startswith("FAIL ")]
-                self.assertEqual(9, len(failed))
+                self.assertEqual(10, len(failed))
                 self.assertTrue(all(line.endswith(f"{kind} {json.dumps(reason)}") for line in failed), failed)
 
     def test_write_records_only_a_full_run(self) -> None:
@@ -8249,9 +8251,10 @@ def test_the_worked_trigger_scenario_draws_on_its_description_and_a_neighbour_s(
     neighbour = frontmatter.read(skill_evals_scenarios.REPOSITORY_ROOT / "skills" / "audit-ai-config" / "SKILL.md")
     # The requests ask what the description's "Use it when" sentence names, and the near misses what the neighbour's.
     assert (
-        "Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its "
-        "SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
-        in (description.string("description") or "")
+        "Use it when asked what a skill costs to run, why it is slow or expensive, whether its allowed-tools grants "
+        "are too broad, whether its SKILL.md names the lines its scripts print, or to audit or check it before "
+        "shipping, and start it before finding or reading the skill's files yourself; not to edit a skill or say what "
+        "it does." in (description.string("description") or "")
     )
     assert "Use it when asked to audit or check a repository's agent instructions or setup" in (
         neighbour.string("description") or ""
@@ -8261,8 +8264,11 @@ def test_the_worked_trigger_scenario_draws_on_its_description_and_a_neighbour_s(
     neighbours, unserved = spec_of(scenario)["near_misses"], spec_of(scenario)["unserved"]
     assert all("repository" in request for request in neighbours), neighbours
     assert scenario.near_misses == (*neighbours, *unserved)
-    # A request no skill serves, which names a skill as the requests do, so only the description tells them apart.
-    assert unserved == ["Fix the typo in the dotnet-format skill's description."]
+    # Requests no skill serves, which name a skill as the requests do, so only the description tells them apart.
+    assert unserved == [
+        "Fix the typo in the dotnet-format skill's description.",
+        "What does the review-insights skill do?",
+    ]
 
 
 # Every committed trigger scenario's folder: validation holds that each skill the model may start has one.
