@@ -20,6 +20,7 @@ from path_keys import path_key
 from review_config import load_config
 from review_guard import (
     UNGUARDED,
+    beside_result,
     claimed,
     is_diff_entry,
     is_ended_entry,
@@ -991,7 +992,7 @@ def _check_roles(run: Path, state: RunState, now: float) -> dict[str, Any]:
         copy.unlink(missing_ok=True)
         state.get("accepted", {}).pop(identity, None)
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
-            result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
+            result.replace(beside_result(result, f"rejected-{attempt}"))
         if attempt > MAX_RETRIES:
             failed[identity] = errors[identity]
         elif not retried[identity]:

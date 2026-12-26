@@ -131,6 +131,7 @@ from markdown_sections import (
     find_fences,
     markdown_section,
 )
+from process_exit import stated_exit
 from release_levels import RELEASING_DOC, VERSION, largest_level, versioning_levels
 from release_tags import is_release_tag, last_release
 from text_lines import LINE_BREAK, lines_and_breaks
@@ -347,7 +348,7 @@ def git_output(root: Path, *arguments: str) -> str:
     run or exits nonzero."""
     completed = git(root, *arguments)
     if completed.returncode != 0:
-        reason = flat_text(completed.stderr) or f"exit code {completed.returncode}"
+        reason = flat_text(completed.stderr) or f"exit code {stated_exit(completed.returncode)}"
         raise ReleaseNotesError(f"git {' '.join(arguments)} failed: {reason}")
     return completed.stdout
 

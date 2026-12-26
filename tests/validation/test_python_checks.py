@@ -71,6 +71,7 @@ from python_checks import (
     reason_problems,
     ruff_format_check,
     ruff_lint_check,
+    stated_exit_problems,
     strict_area_problems,
     time_option_problems,
     type_check_skill_roots,
@@ -2053,6 +2054,39 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         "    return f'git exited {result.returncode}: {flat_text.reason_line(diagnostic)}'\n",
         refused=False,
     ),
+    # "a formatted string that gives an exit code gives it through `process_exit.stated_exit`": the code read on any
+    # receiver, waited for, or through a name the function binds to one.
+    **{
+        f"an exit code given bare {form}": _form(
+            stated_exit_problems, f"def f(result, running, other):\n    {code}\n", refused=refused
+        )
+        for form, code, refused in (
+            ("on a result", "return f'git exited {result.returncode}: {result.stderr}'", True),
+            ("with a conversion", "return f'git exited {result.returncode!r:>5}'", True),
+            ("through a name", "code = result.returncode\n    return f'exited {code}'", True),
+            ("through a name bound to a name", "a = result.returncode\n    b = a\n    return f'exited {b}'", True),
+            ("waited for", "return f'exited {running.wait()}'", True),
+            ("waited for with a limit, through a name", "code = running.wait(5)\n    return f'{code}'", True),
+            ("polled", "code = running.poll()\n    return f'exited {code}'", True),
+            ("in a test's name", "if (code := running.wait()) != 0:\n        return f'exited {code}'", True),
+            ("as one of two values", "return f'exited {result.returncode if result else None}'", True),
+            ("as a later value", "return f'exited {other or result.returncode}'", True),
+            ("as a string", "return f'exited {str(result.returncode)}'", True),
+            ("beside a stated one", "return f'{stated_exit(other.returncode)} {result.returncode}'", True),
+            ("through stated_exit", "return f'git exited {stated_exit(result.returncode)}'", False),
+            ("through the module's stated_exit", "return f'{process_exit.stated_exit(result.returncode)}'", False),
+            (
+                "beside its termination status",
+                "status = termination_status(result.returncode)\n"
+                "    ended = f' (status {status}, late)' if status else ''\n"
+                "    return f'exited {result.returncode}{ended}'",
+                False,
+            ),
+            ("in what a message is made of", "said = '' if result.returncode else 'x'\n    return f'{said}'", False),
+            ("in a name another function binds", "return f'exited {code}'", False),
+            ("added as a string", "return 'exited ' + str(result.returncode)", False),
+        )
+    },
     # An except* clause, as an except clause.
     "a failed read answered by an except* clause with a message of its own": _form(
         reason_problems,
@@ -5964,6 +5998,53 @@ def sanctioned(completed):
 
 REASON_ALLOWED = {"sanctioned": "a reason", "stale": "a reason"}
 """
+
+
+STATED_EXIT_SOURCE = """\
+from process_exit import stated_exit
+
+
+def f(result, running):
+    code = running.wait()
+    return f"exited {code}: {result.stderr}", f"exited {stated_exit(result.returncode)}"
+
+
+class Held:
+    said = f"exited {finished.returncode}"
+
+    def method(self, result):
+        def inner():
+            return f"exited {result.returncode}"
+
+        return inner
+
+
+print(f"exited {finished.returncode}")
+
+
+def sanctioned(result):
+    return f"NOT_PASSED {result.returncode}"
+
+
+EXIT_FIELD_ALLOWED = {"sanctioned": "a reason", "stale": "a reason"}
+"""
+
+
+def test_stated_exit_policy_refuses_an_exit_code_given_as_the_number_alone() -> None:
+    found = run_claim_policy(stated_exit_problems, "EXIT_FIELD_ALLOWED", STATED_EXIT_SOURCE, "tools/owner.py")
+    refusal = (
+        "gives an exit code as the number alone; give it through ejryan89-skill-core's process_exit.stated_exit, which "
+        "names the signal or the Windows status beside it, or, for a code that is a field of a line, state why in "
+        "EXIT_FIELD_ALLOWED"
+    )
+    names = ("skills/alpha/scripts/alpha.py", "tools/owner.py")
+    stale = "EXIT_FIELD_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    expected = [
+        *(f"{name}:{line} {refusal}" for name in names for line in (6, 10, 14, 19)),
+        *(f"{name}: {stale}" for name in names),
+        "tools/broken.py: EXIT_FIELD_ALLOWED must map each function, class, or assignment to its reason",
+    ]
+    assert sorted(found) == sorted(expected)
 
 
 def test_reason_policy_refuses_an_exit_status_or_a_failed_read_named_without_its_reason() -> None:
@@ -12043,6 +12124,13 @@ def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_t
             "tools/test_tool.py",
             "no non-test Python module under the claim roots was read, so the reason policy could not judge anything",
             id="reason",
+        ),
+        pytest.param(
+            python_checks.stated_exit_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the stated exit policy could not judge "
+            "anything",
+            id="stated exit",
         ),
         pytest.param(
             python_checks.time_option_problems,

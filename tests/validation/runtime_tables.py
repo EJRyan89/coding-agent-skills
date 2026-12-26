@@ -26,14 +26,16 @@ MARKER_MODULE = f"{SKILL_CORE_SCRIPTS}/{runtime_support.__name__}.py"
 RUNTIME_ALLOWANCE = "RUNTIME_ALLOWED"
 # Every table the repository marks, by its module.
 MARKED_TABLES = {
-    MARKER_MODULE: ("RUNTIME_TITLES", "RUNTIME_NAMES", "RUNTIME_CAPABILITIES"),
+    MARKER_MODULE: ("RUNTIME_TITLES", "RUNTIME_NAMES", "CONFIGURATION_HOMES", "RUNTIME_CAPABILITIES"),
     "skills/ejryan89-code-review-core/scripts/review_runtime.py": (
         "RUNTIME_CAPABILITIES",
         "REVIEW_DISPATCHES",
         "SUBAGENT_SETTINGS",
     ),
     "deployer/discovery.py": ("LISTING_ARGUMENTS",),
+    "deployer/paths.py": ("CONFIGURATION_READERS",),
     "deployer/verify.py": ("SUPPORT",),
+    ".claude/skills/audit-repository/scripts/audit_repository.py": ("RUNTIME_FACTS",),
     "tests/validation/workflows.py": ("RUNTIME_PACKAGES",),
     "tools/runtime_canary.py": ("KEPT", "MENTION", "USER_ONLY_UNSUPPORTED"),
     "tools/runtime_command_lines.py": ("SESSION_STARTED",),

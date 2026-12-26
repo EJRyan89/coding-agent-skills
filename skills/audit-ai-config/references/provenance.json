@@ -330,7 +330,7 @@
       },
       {
         "page": "https://docs.github.com/en/copilot/reference/custom-instructions-support",
-        "passage": "The instruction files Copilot Chat, the cloud agent, code review, and Copilot CLI read differ by surface and by editor: in VS Code, Copilot Chat reads AGENTS.md as its only agent file and code review reads only repository-wide instructions."
+        "passage": "The instruction files Copilot Chat, the cloud agent, code review, and Copilot CLI read differ by surface and by editor: in VS Code, Copilot Chat reads AGENTS.md as its only agent file and code review reads only repository-wide instructions, while the cloud agent reads repository-wide and path-specific instructions beside an AGENTS.md, CLAUDE.md, or GEMINI.md."
       },
       {
         "page": "https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference",
