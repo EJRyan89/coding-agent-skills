@@ -772,7 +772,7 @@ class ResourceFileLockTests(unittest.TestCase):
             with (
                 self.subTest(name),
                 mock.patch.object(os, "stat", answer),
-                mock.patch.object(review_io.time, "sleep", side_effect=AssertionError("it waited")),
+                mock.patch.object(time, "sleep", side_effect=AssertionError("it waited")),
             ):
                 with self.assertRaises(PersistenceError) as refused:
                     ResourceLock(self.path, place=PLACE, probe=self.probe).__enter__()
