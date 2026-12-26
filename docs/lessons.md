@@ -2121,15 +2121,15 @@ or removed fails validation until its pattern follows it.
   session in a FileNotFoundError after its tests all passed. The race shows only when two suites that use `tmp_path`
   end at once, so it fails a required check at random on a pull request that touches neither suite.
 - **Use:** `tests.validation.suite_discovery:pytest_base`, the folder `tests.validation.suite_discovery:pytest_command`
-  requires as its base, which mypy holds every caller to give.
+  requires as its base, which mypy holds every caller to give. A suite that starts a pytest of its own starts it
+  through them too.
 - **Guard:**
   `tests/validation/test_suite_discovery.py::PytestBaseFolderTests`,
   `tests/tools/test_mutation_gate.py::ProcessArgumentFixtures`,
   `tests/tools/test_mutation_gate.py::RunSuiteFixtures::test_a_suite_keeps_its_temporary_folders_in_a_base_folder_of_its_own`,
   `tests/tools/test_python_diagnostics.py::BaseFolderTests`
-- **Search for:** a command list holding `"-m", "pytest"` with no `--basetemp`, whose suite requests `tmp_path`,
-  `tmpdir`, or `tmp_path_factory`; a suite that builds such a list itself is held by no guard, and needs no base while
-  its suite makes no temporary folder through pytest.
+- **Search for:** a command list holding `"-m", "pytest"` with no `--basetemp`, which no guard holds when a suite
+  builds the list itself rather than calling `pytest_command`.
 - **Examples:** #3317, a suite whose tests all passed failing at session end on a macOS leg.
 
 ### Advice for every platform but Windows says what holds on macOS
