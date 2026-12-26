@@ -92,10 +92,9 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
 - A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
-  follow in another list, as private_scan's GREP is given its commit at its call, and so is --no-index given in
-  another list. The one place repository code reads files that way is search_source's snapshot search, which adds
-  --no-index in a list of its own; its committed bytes hold there, since the snapshot it searches is written from
-  git cat-file, the committed bytes.
+  follow in another list, and so is --no-index given in another list. The one place repository code reads files that
+  way is search_source's snapshot search, which adds --no-index in a list of its own; its committed bytes hold there,
+  since the snapshot it searches is written from git cat-file, the committed bytes.
 - In a grep, a value is read as one word and no option, so one standing for an option, as
   `[GREP, option, "-e", pattern, "--"]`, is read as the pattern, and the grep as one over the working tree when nothing
   follows it before `--`, else as one over a commit, a form no repository code writes.
@@ -644,11 +643,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "tools/context_probe.py": {"checkout_commit": COMMITTED},
     # The modules a branch changes, and each one's changed lines, a diff of the branch's commits.
     "tools/mutation_gate.py": {"tree_files": ENTRIES, "changed_modules": ENTRIES, "Gate.select": COMMITTED},
-    # The private-name scan, which asks git grep over the commit HEAD names, with no filter or textconv, which of its
-    # files hold a private term: the bytes with no attribute applied, as the pre-push statement sweep's; its listing of
-    # that commit's tree, every path and link in it; and its read of each symbolic link's blob in that commit, the
-    # target git holds, which git grep never reads.
-    "tools/private_scan.py": {"GREP": COMMITTED, "LS_TREE": ENTRIES, "link_target": COMMITTED},
+    # The private-name scan: its listing of the tree of the commit HEAD names, every path and link in it, and its read
+    # of each blob that listing names, a file's contents or a link's target, with no attribute or filter applied.
+    "tools/private_scan.py": {"CAT_FILE": COMMITTED, "LS_TREE": ENTRIES},
     # The notes file at a revision, and the names, subjects, and messages of a range's commits, a log's listing.
     "tools/release_notes.py": {"_notes_at": COMMITTED, "commits": ENTRIES, "notes_commits": ENTRIES},
 }
