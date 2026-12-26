@@ -163,6 +163,9 @@
         "passage": "The required name field must match the parent directory name."
       },
       {
+        "decision": "A skill whose metadata makes Codex refuse to load it is an ERROR, by Codex's own skill listing, since no page of Codex's says which metadata it refuses: check 8 of references/audit-policy.md."
+      },
+      {
         "decision": "A skill under .agents/skills that stands for one under .claude/skills carries its description, so every runtime chooses it on the same words: check 8 of references/audit-policy.md."
       }
     ],

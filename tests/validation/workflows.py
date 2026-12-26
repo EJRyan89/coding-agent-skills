@@ -16,6 +16,7 @@ from bash_syntax import simple_commands
 from flat_text import invisible
 from markdown_sections import blocks, find_fences
 from python_checks import MYPY_CACHE_VARIABLE
+from runtime_support import RUNTIME_NAMES, RUNTIME_TITLES, RUNTIMES, RuntimeTable
 from text_lines import LINE_BREAK, text_lines
 from toolchain import VALIDATION_FLOORS, removed_install_problems
 from validation_support import REPOSITORY_ROOT, repository_files
@@ -2212,15 +2213,77 @@ def copilot_auto_update_problems(workflow: str) -> list[str]:
     ]
 
 
+# The npm package each runtime is installed from on a workflow's runner.
+RUNTIME_PACKAGES: RuntimeTable[str] = {
+    "claude-code": "@anthropic-ai/claude-code",
+    "codex": "@openai/codex",
+    "copilot-cli": "@github/copilot",
+}
+
+
+def _deployable_runtime_lines(job: str) -> tuple[str, str]:
+    """The line of deployable.yml's `job` that installs every runtime at its version, and the line that opens the loop
+    checking each installed one, in the job's shell."""
+    windows = job == "deployable"
+    names = [RUNTIME_NAMES[runtime] for runtime in RUNTIME_PACKAGES]
+    versions = [f"{'$env:' if windows else '$'}{name.upper()}_VERSION" for name in names]
+    packages = " ".join(
+        f'"{package}@{version}"' for package, version in zip(RUNTIME_PACKAGES.values(), versions, strict=True)
+    )
+    if windows:
+        pairs = ", ".join(f"@('{name}', {version})" for name, version in zip(names, versions, strict=True))
+        return f"npm install --global {packages}", f"foreach ($pin in @({pairs})) {{"
+    pins = " ".join(f'"{name} {version}"' for name, version in zip(names, versions, strict=True))
+    return f"npm install --global {packages}", f"for pin in {pins}; do"
+
+
+def deployable_runtime_problems(workflow: str, readme: str) -> list[str]:
+    """Report each catalogued runtime that deployable.yml does not install and check, in each of its jobs, at the
+    version the README's supported-runtimes table gives the fresh runner: the table's row, the dispatch input's
+    default, each job's version, which a scheduled run takes from its fallback, and each job's install and check."""
+    tree = read_workflow(workflow)
+    inputs = _mapping(tree, "on", "workflow_dispatch", "inputs")
+    # A job the workflow lacks is one problem, named below, not one for each runtime too.
+    jobs = {job: _mapping(tree, "jobs", job) for job in ("deployable", *DEPLOYABLE_POSIX_JOBS)}
+    problems: list[str] = []
+    for runtime in RUNTIMES:
+        title, name = RUNTIME_TITLES[runtime], RUNTIME_NAMES[runtime]
+        # The third column: the maintainer's machines come first and may be ahead of the runner.
+        row = re.search(rf"(?m)^\| (?:GitHub )?{re.escape(title)} \| \S+ \| (\d+(?:\.\d+)+) \|", readme)
+        if row is None:
+            problems.append(f"the README's supported-runtimes table gives no fresh-runner version of {title}")
+            continue
+        tested = row.group(1)
+        default = _mapping(inputs, f"{name}-version").get("default")
+        if default != tested:
+            problems.append(
+                f"the {name}-version input's default is {default!r}, not the README's fresh-runner version {tested}"
+            )
+        variable = f"{name.upper()}_VERSION"
+        value = f"${{{{ matrix.runtimes == 'latest' && 'latest' || inputs.{name}-version || '{tested}' }}}}"
+        problems.extend(
+            f"the {job} job's {variable} must be {value!r}"
+            for job, settings in jobs.items()
+            if settings and _mapping(settings, "env").get(variable) != value
+        )
+    for job, settings in jobs.items():
+        if not settings:
+            problems.append(f"there is no {job} job")
+            continue
+        install, pins = _deployable_runtime_lines(job)
+        lines = [line for step in _steps(settings) for line in _script_lines(step)]
+        if lines.count(install) != 1 or lines.count(pins) != 1 or lines.index(install) > lines.index(pins):
+            problems.append(f"the {job} job must run {install!r} once and then {pins!r} once")
+    return problems
+
+
 # What runtime-command-lines.yml's two jobs run, by job: the runner, and the check, whose facts go to the step summary
 # and whose failure fails the job, after the latest release of every runtime is installed.
 COMMAND_LINE_JOBS = {
     "command-lines": ("windows-latest", "python tools/runtime_command_lines.py --summary $env:GITHUB_STEP_SUMMARY"),
     "command-lines-linux": ("ubuntu-latest", 'python3 tools/runtime_command_lines.py --summary "$GITHUB_STEP_SUMMARY"'),
 }
-LATEST_RUNTIMES = (
-    "npm install --global '@anthropic-ai/claude-code@latest' '@openai/codex@latest' '@github/copilot@latest'"
-)
+LATEST_RUNTIMES = "npm install --global " + " ".join(f"'{package}@latest'" for package in RUNTIME_PACKAGES.values())
 
 
 def command_line_job_problems(workflow: str) -> list[str]:
@@ -3256,18 +3319,4 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_deployable_workflow_installs_the_runtime_versions_the_readme_lists_for_the_fresh_runner(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/deployable.yml").read_text(encoding="utf-8")
         readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
-        for runtime, key in (
-            ("Claude Code", "claude-version"),
-            ("Codex CLI", "codex-version"),
-            ("GitHub Copilot CLI", "copilot-version"),
-        ):
-            with self.subTest(runtime=runtime):
-                # The third column: the maintainer's machines come first and may be ahead of the runner.
-                tested = required_match(rf"(?m)^\| {runtime} \| \S+ \| (\d+(?:\.\d+)+) \|", readme).group(1)
-                default = required_match(
-                    rf"(?m)^      {key}:\n(?:        .*\n)*?        default: '([^']+)'", workflow
-                ).group(1)
-                self.assertEqual(tested, default)
-                # A scheduled run has no inputs, so its README leg falls back to the same version, in each job.
-                fallbacks = re.findall(rf"inputs\.{key} \|\| '([^']+)'", workflow)
-                self.assertEqual([tested] * 3, fallbacks)
+        self.assertEqual([], deployable_runtime_problems(workflow, readme))

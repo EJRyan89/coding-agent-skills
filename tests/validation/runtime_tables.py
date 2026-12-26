@@ -34,6 +34,7 @@ MARKED_TABLES = {
     ),
     "deployer/discovery.py": ("LISTING_ARGUMENTS",),
     "deployer/verify.py": ("SUPPORT",),
+    "tests/validation/workflows.py": ("RUNTIME_PACKAGES",),
     "tools/runtime_canary.py": ("KEPT", "MENTION", "USER_ONLY_UNSUPPORTED"),
     "tools/runtime_command_lines.py": ("SESSION_STARTED",),
 }

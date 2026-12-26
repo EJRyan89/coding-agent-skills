@@ -471,6 +471,11 @@ def page_sentences(text: str) -> Iterator[tuple[Block, str]]:
                 yield block, sentence
 
 
+def unlinked_runtime_pages(readme: str) -> list[str]:
+    """Report each runtime's support page the README links nowhere."""
+    return [f"README.md does not link {page}" for page in RUNTIME_PAGES.values() if f"]({page})" not in readme]
+
+
 def runtime_page_problems(root: Path) -> list[str]:
     """Report a runtime's support page that states a skill's support on that runtime otherwise than its metadata.
 
@@ -1797,6 +1802,7 @@ class SkillLayoutPolicies(unittest.TestCase):
 
     def test_runtime_pages_state_each_skills_support_as_its_metadata_declares(self) -> None:
         self.assertEqual([], runtime_page_problems(REPOSITORY_ROOT))
+        self.assertEqual([], unlinked_runtime_pages((REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")))
 
     def test_runtime_pages_link_a_source_the_guidance_record_rereads_for_each_runtime_statement(self) -> None:
         self.assertEqual([], runtime_statement_source_problems(REPOSITORY_ROOT))

@@ -91,7 +91,14 @@ from git_client import GitClient, GitError
 from markdown_literal import markdown_line
 from path_containment import resolved_path, within
 from path_keys import name_key, path_order
-from review_archive import ArchiveError, every_version, pull_directory, record_files, record_paths
+from review_archive import (
+    ArchiveError,
+    every_version,
+    pull_directory,
+    pulls_directory,
+    record_files,
+    record_paths,
+)
 from review_config import (
     PI_HOST,
     RUNTIME_HOSTS,
@@ -150,8 +157,10 @@ WRITES_OUTSIDE_WORKSPACE = "each report, in the summary folder the code-review c
 # Version 10 groups the analyzer recommendations of an `available` or `known` rule by its rule ID alone and adds
 # each analyzer recommendation's tools, its findings counted by coverage and tool; an earlier one counts all of its
 # findings under its own coverage and tool, and a regeneration folds the earlier recommendations of one rule into one.
-SCHEMA_VERSION = 10
-READABLE_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+# Version 11 adds not_raised, the decided recommendations the report's records no longer raise, and missing_records, the
+# records an earlier run of the report analyzed that the archive no longer holds; an earlier report has neither.
+SCHEMA_VERSION = 11
+READABLE_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
 UNKNOWN_MODEL = "unknown"
 # The reads outside the checkout whose guidance review_guidance reads through a tree reader, each with why: none reads a
 # file of a repository the skill examines. The code-review pipeline's own store, never a checkout under review, is read
@@ -176,6 +185,10 @@ TREE_READ_ALLOWED = {
     ),
     "collect_records": (
         "lists a repository's review records under the configured archive_root: the pipeline's own store",
+        ("create_report",),
+    ),
+    "refuse_absent_archive": (
+        "asks whether a repository's folder of reviews is under the configured archive_root: the pipeline's own store",
         ("create_report",),
     ),
     "_review_history": (
@@ -639,6 +652,53 @@ def carried(items: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], dict[str, 
     return folded
 
 
+def decided(item: dict[str, Any]) -> bool:
+    """Whether the user recorded a decision on a recommendation, an answer to defer it included. A version 1 report has
+    no histories, so there a decision other than the `deferred` every recommendation starts with is one too."""
+    return bool(item["decision_history"]) or item["decision"] != "deferred"
+
+
+def not_raised(
+    previous: dict[tuple[str, ...], dict[str, Any]], recommendations: Iterable[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The decided category and analyzer recommendations of `previous` whose subject none of `recommendations` is
+    about, by number, each as it was when its findings last raised it. A synthesized one stays with its synthesis (see
+    _carry_synthesis)."""
+    raised = {subject_key(item) for item in recommendations}
+    kept = [
+        item
+        for key, item in previous.items()
+        if key[0] in {"category", "analyzer"} and key not in raised and decided(item)
+    ]
+    return sorted(kept, key=lambda item: (_rec_number(item) or 0, item["id"]))
+
+
+def _record_key(record: dict[str, Any]) -> tuple[str, int, int, str]:
+    """The review a report's record entry names, whatever path the archive was at: its repository, pull request,
+    version, and payload hash. A record is written once, so another hash is another review, as one an archive that
+    started again gave the same version is."""
+    return record["repository"].lower(), record["pull_number"], record["review_version"], record["payload_sha256"]
+
+
+def refuse_absent_archive(json_path: Path, archive_root: Path, named: Iterable[dict[str, Any]]) -> None:
+    """Refuse a report whose earlier run was made from reviews of a repository the archive has no folder for, as an
+    archive on a disk that is not mounted has none: it would be written again from nothing. A folder that is there but
+    lacks some of the reviews is an archive the user changed (see missing_records)."""
+    for repository in sorted({record["repository"].lower() for record in named}):
+        if not file_presence.is_directory(pulls_directory(archive_root, repository)):
+            raise InsightError(
+                f"{json_path} was made from reviews of {repository}, and the archive {archive_root} has no folder for "
+                "it; put the archive back, or move that report's folder aside to start a new report"
+            )
+
+
+def missing_records(named: Iterable[dict[str, Any]], held: Iterable[ReviewRecord]) -> list[dict[str, Any]]:
+    """The records of `named`, the entries of an earlier run of the report, that name no review of `held`, each once."""
+    present = {(*review_key(record), artifact_hashes(record)["payload_sha256"]) for record in held}
+    missing = {_record_key(record): record for record in named if _record_key(record) not in present}
+    return [missing[key] for key in sorted(missing)]
+
+
 def describe(item: dict[str, Any]) -> str:
     if item["kind"] == "category":
         category: str = item["category"]
@@ -925,6 +985,54 @@ def _example_markdown(entry: dict[str, Any]) -> str:
     return f"{location} {markdown_line(shown)}"
 
 
+def _heading(item: dict[str, Any]) -> str:
+    """A category or analyzer recommendation's subject as its section's heading names it, literal Markdown."""
+    if item["kind"] == "category":
+        return markdown_line(item["category"])
+    return f"{item['coverage']}: {markdown_line(item['rule'])} ({markdown_line(item['tool'])})"
+
+
+def _missing_line(missing: list[dict[str, Any]]) -> list[str]:
+    """The header's line saying the counts above it leave reviews out, or none when the archive holds every one."""
+    return [f"Records no longer in the archive: {len(missing)}, so these counts are not complete"] if missing else []
+
+
+def _replaced(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The decided recommendations of each synthesis another replaced, oldest synthesis first."""
+    synthesis = report["synthesis"]
+    superseded = synthesis["superseded"] if synthesis else []
+    return [item for run in superseded for item in run["recommendations"] if decided(item)]
+
+
+def _not_decidable(report: dict[str, Any], identifier: str) -> str:
+    """Why a report with no recommendation `identifier` takes no decision on it."""
+    if identifier in {item["id"] for item in (*report["not_raised"], *_replaced(report))}:
+        return (
+            f"{identifier} is an earlier decision this report keeps, not a recommendation it makes now, so it cannot "
+            "be decided again here"
+        )
+    return f"Unknown recommendation: {identifier}"
+
+
+def _render_earlier_decisions(report: dict[str, Any]) -> list[str]:
+    """The decisions recorded on recommendations the report no longer makes, or nothing when there are none."""
+    replaced = _replaced(report)
+    if not report["not_raised"] and not replaced:
+        return []
+    lines = [
+        "## Earlier decisions",
+        "",
+        "Decisions recorded on recommendations this report no longer makes, because the records it analyzed do not "
+        "raise them or another synthesis replaced theirs. Each is shown as the last report that made it had it.",
+        "",
+    ]
+    for item in report["not_raised"]:
+        lines.extend(_render_recommendation(item, _heading(item), report))
+    for item in replaced:
+        lines.extend(synthesis_stage.render_item(item, _decision_history))
+    return lines
+
+
 def render(report: dict[str, Any]) -> str:
     lines = [
         "# Code-review insights",
@@ -933,6 +1041,7 @@ def render(report: dict[str, Any]) -> str:
         f"Range: {report['start_date']} to {report['end_date']}",
         f"Records analyzed: {report['record_count']}",
         f"Findings analyzed: {report['finding_count']}",
+        *_missing_line(report["missing_records"]),
         "",
         *review_signals.render(report["signals"]),
         *synthesis_stage.render(report, _decision_history),
@@ -944,7 +1053,7 @@ def render(report: dict[str, Any]) -> str:
     if not categories:
         lines.extend(["No findings in the selected range.", ""])
     for item in categories:
-        lines.extend(_render_recommendation(item, markdown_line(item["category"]), report))
+        lines.extend(_render_recommendation(item, _heading(item), report))
     if analyzers:
         lines.extend(
             [
@@ -957,8 +1066,8 @@ def render(report: dict[str, Any]) -> str:
             ]
         )
     for item in analyzers:
-        heading = f"{item['coverage']}: {markdown_line(item['rule'])} ({markdown_line(item['tool'])})"
-        lines.extend(_render_recommendation(item, heading, report))
+        lines.extend(_render_recommendation(item, _heading(item), report))
+    lines.extend(_render_earlier_decisions(report))
     lines.extend(["## Evidence", ""])
     lines.extend(f"- `{record['path']}` — payload `{record['payload_sha256']}`" for record in report["records"])
     lines.append("")
@@ -1125,23 +1234,44 @@ def _validate_header(report: dict[str, Any], path: Path) -> None:
     for field_name, valid in checks.items():
         if not valid(report.get(field_name)):
             raise InsightError(f"{path}.{field_name} is missing or not of its kind")
-    for index, record in enumerate(report["records"]):
+
+
+def _validate_records(report: dict[str, Any], field_name: str, path: Path) -> None:
+    """The entries of `records` or `missing_records`, each naming a review record as the report writer does."""
+    if not isinstance(report.get(field_name), list):
+        raise InsightError(f"{path}.{field_name} must be a list")
+    for index, record in enumerate(report[field_name]):
         if (
             not isinstance(record, dict)
             or not isinstance(record.get("path"), str)
+            or not isinstance(record.get("repository"), str)
+            or type(record.get("pull_number")) is not int
+            or type(record.get("review_version")) is not int
             or not isinstance(record.get("payload_sha256"), str)
             or not re.fullmatch(r"[0-9a-f]{64}", record["payload_sha256"])
         ):
-            raise InsightError(f"{path}.records[{index}] must name a record's path and payload_sha256")
+            raise InsightError(
+                f"{path}.{field_name}[{index}] must name a record's path, repository, pull_number, review_version, "
+                "and payload_sha256"
+            )
+
+
+def _validate_not_raised(report: dict[str, Any], path: Path) -> None:
+    if not isinstance(report.get("not_raised"), list):
+        raise InsightError(f"{path}.not_raised must be a list")
+    for item in report["not_raised"]:
+        if isinstance(item, dict) and item.get("kind") == "synthesized":
+            raise InsightError(f"{item.get('id')} is a synthesized recommendation, which not_raised never holds")
+        _upgrade_recommendation(item, SCHEMA_VERSION, path)
 
 
 def load_report(path: Path) -> dict[str, Any]:
     """A report in the current schema; a version 1 report gains an empty history, a version 1 or 2 report's links
     are dropped because they may name a finding from another review, a report before version 4 gains an empty
     reviewers breakdown, every recommendation in a report before version 5 is a category one, a report before
-    version 7 has no synthesis, a report before version 8 gains the next number after every ID it holds, and a report
-    before version 9 has no signals. The read is marked `replaced`, since a command replaces the report under its lock
-    while `previous_period` reads it without the lock."""
+    version 7 has no synthesis, a report before version 8 gains the next number after every ID it holds, a report before
+    version 9 has no signals, and one before version 11 no earlier decision or missing record. The read is marked
+    `replaced`, since a command replaces the report under its lock while `previous_period` reads it without the lock."""
     try:
         report = read_json(path, maximum_bytes=synthesis_stage.MAXIMUM_BYTES, replaced=True)
     except PersistenceError as exc:
@@ -1155,9 +1285,14 @@ def load_report(path: Path) -> dict[str, Any]:
     recommendations = report.get("recommendations")
     if not isinstance(recommendations, list) or not isinstance(report.get("records"), list):
         raise InsightError(f"{path} is not a supported insights report")
+    if report["schema_version"] < 11:
+        report["not_raised"], report["missing_records"] = [], []
     _validate_header(report, path)
+    _validate_records(report, "records", path)
+    _validate_records(report, "missing_records", path)
     for item in recommendations:
         _upgrade_recommendation(item, report["schema_version"], path)
+    _validate_not_raised(report, path)
     if report["schema_version"] < 7:
         report["synthesis"] = None
     if report["schema_version"] < 9:
@@ -1185,10 +1320,15 @@ def load_report(path: Path) -> dict[str, Any]:
 
 
 def _given(report: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every recommendation a report holds, its superseded synthesized ones included."""
+    """Every recommendation a report holds, those its records no longer raise and its superseded synthesized ones
+    included."""
     synthesis = report["synthesis"]
     superseded = synthesis["superseded"] if synthesis else []
-    return [*report["recommendations"], *(item for run in superseded for item in run["recommendations"])]
+    return [
+        *report["recommendations"],
+        *report["not_raised"],
+        *(item for run in superseded for item in run["recommendations"]),
+    ]
 
 
 def refuse_unchangeable(json_path: Path, *beside: Path) -> None:
@@ -1274,7 +1414,9 @@ def create_report(
     synthesis_notices: list[str] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     """Write insights for the range and the input of its synthesis. Regenerating keeps each subject's decision and
-    decision history, and a recorded synthesis while its input is unchanged; a changed input supersedes it.
+    decision history, those of a subject the records no longer raise included, and a recorded synthesis while its input
+    is unchanged; a changed input supersedes it. It is refused while the archive lacks the folder of a repository the
+    earlier report was made from (see refuse_absent_archive).
     `checkouts` gives each repository's checkout, lowercase, from which its guidance text is read; `notices` gains the
     `GAP` line of `period_gap`, then a fact line for each guidance file whose working-tree copy could not be read; and
     `synthesis_notices` the `NO_PREVIOUS_PERIOD` line of `no_previous_period` when the synthesis is staged without an
@@ -1290,7 +1432,14 @@ def create_report(
     with services.report_lock(json_path):
         # A report it cannot stat fails here, never read as no report and its decisions written over.
         earlier = load_report(json_path) if file_presence.is_present(json_path) else None
-        previous = carried(earlier["recommendations"]) if earlier else {}
+        previous = carried([*earlier["recommendations"], *earlier["not_raised"]]) if earlier else {}
+        scope = {repository.lower() for repository in repositories}
+        named = [
+            record
+            for record in ([*earlier["records"], *earlier["missing_records"]] if earlier else [])
+            if record["repository"].lower() in scope
+        ]
+        refuse_absent_archive(json_path, archive_root, named)
         # A superseded recommendation keeps its ID, so no later subject is given it.
         prior_synthesis = earlier["synthesis"] if earlier else None
         for run in prior_synthesis["superseded"] if prior_synthesis else []:
@@ -1314,7 +1463,9 @@ def create_report(
                 }
                 for path, record in records
             ],
+            "missing_records": missing_records(named, pairs.validated.values()),
         }
+        report["not_raised"] = not_raised(previous, report["recommendations"])
         periods = synthesis_stage.recorded_periods(set_root)
         guidance = review_guidance.read_guidance(
             report["repositories"], pairs.validated, checkouts or {}, services.guidance_reader
@@ -1572,7 +1723,7 @@ def decide(
         report = load_report(report_path)
         matching = [item for item in report["recommendations"] if item["id"] == recommendation_id]
         if len(matching) != 1:
-            raise InsightError(f"Unknown recommendation: {recommendation_id}")
+            raise InsightError(_not_decidable(report, recommendation_id))
         item = matching[0]
         shown_kind, shown, wanted = _shown_subject(category, analyzer, synthesized)
         if _as_printed(printed_subject(item)) != _as_printed(wanted):

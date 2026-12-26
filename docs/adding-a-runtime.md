@@ -61,9 +61,10 @@ Start with the catalogue entry, then run the policy checks: they name most of wh
 6. **The tools.** In `tools/runtime_canary.py`, add how a prompt names a skill, what the runtime still loads from the real home, and the command that starts it. In `tools/runtime_command_lines.py`, add the command lines the repository starts it with, taken from the functions that build them for real runs, and what it prints once it is past its arguments, signed out.
    - *What fails:* the runtime-table policy for the tables. Each tool stops at a runtime it has no command for.
    - *Evidence:* a canary run whose record block goes in the pull request. It calls a model, so ask before running it.
-7. **The workflows.** Install it in `deployable.yml`, with its version input and the same default in each job, and in `runtime-command-lines.yml`. The policies in `tests/validation/workflows.py` hold the install line and compare each version with the README, for the runtimes they name, so add this one there.
+7. **The workflows.** Install it in `deployable.yml`, with its version input and the same default in each job, and in `runtime-command-lines.yml`. Name its npm package in `RUNTIME_PACKAGES` in `tests/validation/workflows.py`. A runtime installed another way needs those checks extended first.
+   - *What fails:* the runtime-table policy for that table, and then the workflow policies, which hold both workflows' install lines, and `deployable.yml`'s versions and the README's row, to the catalogue.
    - *Evidence:* a dispatched run of each.
-8. **The documents.** Write `docs/<runtime>-support.md`: what is supported, how to check discovery, and what its sandbox and hooks do, each statement cited. Validation reads the page `deployer/verify.py` names for the runtime, fails when it is missing, and holds it to the metadata. Add the runtime to the README's supported-runtimes table and page list, and to [Installation](installation.md). Where it breaks an assumption in `skills/runtime-compatibility.md`, say there what it does instead, or that it stops.
+8. **The documents.** Write `docs/<runtime>-support.md`: what is supported, how to check discovery, and what its sandbox and hooks do, each statement cited. Validation reads the page `deployer/verify.py` names for the runtime, fails when it is missing, and holds it to the metadata. Add the runtime to the README's supported-runtimes table and page list, and its floor to [Installation](installation.md) and the support page; validation fails without any of these. Where it breaks an assumption in `skills/runtime-compatibility.md`, say there what it does instead, or that it stops.
 
 Some suites also spell out the runtimes they expect. Update those expectations by hand rather than deriving them: a test that takes its answer from the catalogue would accept any entry.
 
@@ -76,8 +77,7 @@ Nothing fails when one of these is missed. They were found by adding an invented
 | The variable that moves its configuration folder, in `deployer/paths.py` | A deployment it cannot find ends without a warning |
 | `CONFIGURATION_VARIABLES` in `tools/runtime_command_lines.py` | The weekly changelog watch does not look for the variable, unless other code reads it |
 | `verify`'s last line when no runtime is installed | It names the other runtimes alone |
-| `deployable.yml`, `runtime-command-lines.yml`, and the README's supported-runtimes table | The runtime is never installed or tested on a fresh runner, and no reader learns its version |
-| The copies of a floor `tests/validation/toolchain.py` lists | A document can state another floor |
+| A copy of the runtime's floor in any other document, in the list in `tests/validation/toolchain.py` | That document can state another floor |
 | `AGENT_FOLDERS` in ejryan89-skill-core's `agent_configuration.py` | A review reads the runtime's configuration folder as ordinary source |
 | `tools/context_probe.py` | A profile leaves out the runtime's instruction files |
 

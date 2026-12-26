@@ -21,11 +21,12 @@ import json_writer
 from git_worktrees import LIST_Z_GIT
 from job_pool import Terminated, program_output, refuse_termination, run_process
 from python_command_line import started_operands
+from runtime_support import RUNTIME_NAMES, RUNTIME_TITLES
 from shell_home import user_modules_environment
 from text_lines import program_lines, text_lines
 from validation_support import REPOSITORY_ROOT, continued_lines, find_fences, markdown_section, repository_files
 
-from deployer import platform_support, render, tools
+from deployer import platform_support, render, tools, verify
 
 # Commands whose program the commands reader cannot read, by the scope that starts them, and why.
 COMMANDS_ALLOWED = {
@@ -918,6 +919,17 @@ class ToolchainPolicies(unittest.TestCase):
         found_python = r"Python (\d+\.\d+\.\d+)"
         worktree_git = tools.format_version(LIST_Z_GIT)
         copilot = r"Copilot CLI (?:older than )?(\d+(?:\.\d+)+)"
+        # Each runtime verify lists has its floor in the installation guide and in its own support page.
+        runtime_floors = [
+            (
+                "## Runtime tool floors",
+                document,
+                rf"{RUNTIME_TITLES[runtime]} (?:(?:before|older than) )?(\d+(?:\.\d+)+)",
+                floors.get(RUNTIME_NAMES[runtime], "missing from deployer/tools.py"),
+            )
+            for runtime, page in verify.SUPPORT.items()
+            for document in ("docs/installation.md", page)
+        ]
         dotnet = r"\.NET SDK (\S+) or newer"
         # Each copy of a floor outside its declaration: the part of the dependency document that names the copy (a
         # floor's row, or the runtime tool floors section), the document that holds it, the pattern whose group is
@@ -933,10 +945,7 @@ class ToolchainPolicies(unittest.TestCase):
             ("| ShellCheck |", "docs/installation.md", r"CI uses (\d+\.\d+\.\d+)", shellcheck),
             ("## Runtime tool floors", "docs/installation.md", r"GitHub CLI \(`gh`\) (\S+) or newer", floors["gh"]),
             ("## Runtime tool floors", "docs/installation.md", r"\bGit (\S+) or newer", worktree_git),
-            ("## Runtime tool floors", "docs/installation.md", r"Codex CLI (\S+) or newer", floors["codex"]),
-            ("## Runtime tool floors", "docs/codex-support.md", r"Codex CLI before (\S+) ", floors["codex"]),
-            ("## Runtime tool floors", "docs/installation.md", copilot, floors["copilot"]),
-            ("## Runtime tool floors", "docs/copilot-support.md", copilot, floors["copilot"]),
+            *runtime_floors,
             ("## Runtime tool floors", "docs/code-review-operations.md", copilot, floors["copilot"]),
             ("## Runtime tool floors", "docs/code-review-operations-contract.md", copilot, floors["copilot"]),
             ("## Runtime tool floors", "docs/installation.md", dotnet, floors["dotnet"]),
