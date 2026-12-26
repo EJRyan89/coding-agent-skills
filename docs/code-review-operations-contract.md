@@ -1144,8 +1144,8 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `severity_drift` | array | yes | The strongest groups and ledger entries whose findings carry more than one severity: the most severities first, then the most findings. |
-| `verdict_flips` | array | yes | The strongest pairs of consecutive reviews of one head commit whose verdicts differ, reading `APPROVED_WITH_FLAGGED` as the `CHANGES_REQUESTED` its reviewers reached, and leaving out a pair the rule that began counting unverified entries lies between, when the earlier review held one: a flip between approval and requested changes first, then the most findings that differ. |
-| `reviewer_disagreements` | array | yes | The strongest places where reviewers that share no source gave one head commit's findings different severities: the widest spread of severities first, then the most findings. |
+| `verdict_flips` | array | yes | The strongest pairs of consecutive reviews of one head commit on one base branch whose verdicts differ, reading `APPROVED_WITH_FLAGGED` as the `CHANGES_REQUESTED` its reviewers reached, and leaving out a pair the rule that began counting unverified entries lies between, when the earlier review held one: a flip between approval and requested changes first, then the most findings that differ. |
+| `reviewer_disagreements` | array | yes | The strongest places where reviewers that share no source gave findings on one head commit and base branch different severities: the widest spread of severities first, then the most findings. |
 | `guidance_overlaps` | array | yes | The strongest candidate pairs of rules from two guidance files that conflict or repeat each other: conflicts first, then the most similar. |
 | `unsupplied_references` | array | yes | The first Markdown files a reviewer's guidance names that the reviewer is not given. |
 | `counts` | object | yes | Keyed by each of the fields above, how many it found before it kept the strongest. |
