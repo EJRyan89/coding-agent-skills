@@ -30,7 +30,8 @@ link at its own path rather than writing through it. A writer of several asks `r
 replaces the first, so a refusal leaves them all as they were.
 
 A file the user names or keeps, such as a history or a configuration, may be a link the user made, into a synced or a
-dotfiles folder, so its writer replaces `replaced_file` of it: the file the link leads to is written and the link stays.
+dotfiles folder, so its writer replaces `replaced_file` of it: the file the link leads to is written, with the mode it
+has, and the link stays.
 """
 
 from __future__ import annotations
@@ -217,16 +218,20 @@ def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> Non
     replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE)
 
 
-def replaced_file(path: Path) -> Path:
-    """The file a replacement of `path`, a file the user names or keeps, writes, so that a link there stays a link and
-    the file it leads to takes the content: that file, through every link on the way to it, or `path` itself where no
-    link is or a link leads to nothing, whose place the replacement then takes, creating nothing where it leads. A link
-    to anything but a regular file raises NotAFile, and one that cannot be followed, such as a loop, its OSError."""
+def replaced_file(path: Path, *, mode: int = 0o600) -> tuple[Path, int]:
+    """The file a replacement of `path`, a file the user names or keeps, writes, and the mode it takes, so that a link
+    there stays a link and the file it leads to takes the content: that file, through every link on the way to it, and
+    the mode it has, which is the user's to set; or `path` itself and `mode` where no link is or a link leads to
+    nothing, whose place the replacement then takes, creating nothing where it leads. A link to anything but a regular
+    file raises NotAFile, and one that cannot be followed, such as a loop, its OSError."""
     try:
         linked = is_link_or_junction(path)
     except (FileNotFoundError, NotADirectoryError):
-        return path
-    return resolved_path(path) if linked and present_when_replaced(path) else path
+        return path, mode
+    if not (linked and present_when_replaced(path)):
+        return path, mode
+    target = resolved_path(path)
+    return target, stat.S_IMODE(while_refused(target.stat, read_refusals(replaced=True)).st_mode)
 
 
 def replace_text(path: Path, content: str, *, mode: int = 0o600) -> None:

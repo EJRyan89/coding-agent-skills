@@ -1426,7 +1426,8 @@ def write_index(path: Path, content: str) -> None:
         mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
-    replace_text(reader.replaced_file(path), content, mode=mode)
+    target, mode = reader.replaced_file(path, mode=mode)
+    replace_text(target, content, mode=mode)
 
 
 def bare_name(name: str) -> bool:

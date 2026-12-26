@@ -1228,7 +1228,8 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
         warnings += _cap_warnings(activity.capped, f"for {user}, ")
         if history_path is not None:
             try:
-                replace_text(replaced_file(history_path), render_history(rows))
+                target, mode = replaced_file(history_path)
+                replace_text(target, render_history(rows), mode=mode)
             except OSError as exc:
                 written = ReportFailure(f"History file {history_path} cannot be written: {exc}", "history")
                 raise UsersFailed([*failures, written]) from exc

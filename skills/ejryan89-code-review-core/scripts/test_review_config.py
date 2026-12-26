@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -306,10 +307,12 @@ class ConfigCommandTests(unittest.TestCase):
         kept = self.root / "dotfiles" / "code-review.json"
         kept.parent.mkdir()
         kept.write_text(json.dumps({**valid_config(), "github_login": "earlier"}), encoding="utf-8")
+        kept.chmod(0o640)
         output = self.root / "config.json"
         output.symlink_to(kept)
         self.assertEqual((0, f"WROTE {output}\n", ""), self.run_main("write", str(candidate), "--output", str(output)))
         self.assertEqual("reviewer", json.loads(kept.read_text(encoding="utf-8"))["github_login"])
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(output.is_symlink())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")

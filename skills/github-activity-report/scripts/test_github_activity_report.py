@@ -7,6 +7,7 @@ import json
 import os
 import re
 import runpy
+import stat
 import subprocess
 import sys
 import threading
@@ -1577,11 +1578,13 @@ def test_a_history_reached_through_a_link_is_written_where_the_link_leads_and_st
     synced = tmp_path / "synced" / "activity.csv"
     synced.parent.mkdir()
     synced.write_text("", encoding="utf-8")
+    synced.chmod(0o644)
     history = tmp_path / "activity.csv"
     history.symlink_to(synced)
     code, stdout, _ = run_group([*GROUP, "--history", str(history)], group_github(), at(TODAY))
     assert code == 0, stdout
     assert synced.read_text(encoding="utf-8") == FIRST_HISTORY
+    assert stat.S_IMODE(synced.stat().st_mode) == 0o644
     assert history.is_symlink()
     assert [path.name for path in synced.parent.iterdir()] == ["activity.csv"]
 

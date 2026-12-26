@@ -306,30 +306,32 @@ class ReplacedFileTests(unittest.TestCase):
         self.root = Path(os.path.realpath(temporary.name))
         self.path = self.root / "named.csv"
 
-    def test_a_file_and_a_path_where_nothing_is_are_their_own(self) -> None:
-        self.assertEqual(self.path, replaced_file(self.path))
+    def test_a_file_and_a_path_where_nothing_is_are_their_own_and_take_the_writers_mode(self) -> None:
+        self.assertEqual((self.path, 0o600), replaced_file(self.path))
         self.path.write_bytes(b"old")
-        self.assertEqual(self.path, replaced_file(self.path))
-        self.assertEqual(self.root / "no folder" / "x", replaced_file(self.root / "no folder" / "x"))
+        self.path.chmod(0o640)
+        self.assertEqual((self.path, 0o600), replaced_file(self.path))
+        self.assertEqual(
+            (self.root / "no folder" / "x", 0o644), replaced_file(self.root / "no folder" / "x", mode=0o644)
+        )
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
-    def test_a_link_gives_the_file_its_last_link_leads_to(self) -> None:
+    def test_a_link_gives_the_file_its_last_link_leads_to_and_the_mode_it_has(self) -> None:
         kept = self.root / "synced" / "kept.csv"
         kept.parent.mkdir()
         kept.write_bytes(b"old")
+        kept.chmod(0o640)
         (self.root / "between.csv").symlink_to(Path("synced") / "kept.csv")
         self.path.symlink_to("between.csv")
-        self.assertEqual(kept, replaced_file(self.path))
-        replace_text(replaced_file(self.path), "new")
-        self.assertEqual(b"new", kept.read_bytes())
+        self.assertEqual((kept, 0o640), replaced_file(self.path))
+        self.assertEqual((kept, 0o640), replaced_file(self.path, mode=0o644))
         self.assertTrue(self.path.is_symlink())
         self.assertTrue((self.root / "between.csv").is_symlink())
-        self.assertEqual(["kept.csv"], names_in(str(kept.parent)))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_link_to_nothing_is_its_own_place_so_no_write_creates_the_file_it_leads_to(self) -> None:
         self.path.symlink_to(self.root / "missing.csv")
-        self.assertEqual(self.path, replaced_file(self.path))
+        self.assertEqual((self.path, 0o600), replaced_file(self.path))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_link_to_anything_but_a_file_and_a_loop_are_refused(self) -> None:

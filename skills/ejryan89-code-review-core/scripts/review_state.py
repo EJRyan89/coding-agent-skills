@@ -115,7 +115,7 @@ def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]])
     """Replace the state with `update`'s change of it, under the state lock. A state inside a skills directory, one it
     cannot read, anything else in its place, or a read-only one is refused before the lock makes the lock's folder, so
     a refusal leaves the folder as it was; the read under the lock is the one the change is made to. A link to a state
-    stays, and the file it leads to is the one written."""
+    stays, and the file it leads to is the one written, with the mode it has."""
     root = skills_directory_holding(path)
     if root is not None:
         raise StateError(
@@ -128,5 +128,6 @@ def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]])
     with ResourceLock(lock_path, place=STATE_LOCK_PLACE):
         current = load_state(path)
         replacement = validate_state(update(current))
-        atomic_write_json(replaced_file(path), replacement, validator=validate_state)
+        target, mode = replaced_file(path)
+        atomic_write_json(target, replacement, validator=validate_state, mode=mode)
         return replacement

@@ -204,10 +204,10 @@ class TreeReader:
         """`atomic_file.is_read_only` of a judged path: whether it, or the file a link there leads to, is read-only."""
         return is_read_only(self.judged(path))
 
-    def replaced_file(self, path: Path) -> Path:
+    def replaced_file(self, path: Path, *, mode: int = 0o600) -> tuple[Path, int]:
         """`atomic_file.replaced_file` of a judged path: the file of the tree a replacement of it writes, so a link
-        there stays a link."""
-        return replaced_file(self.judged(path))
+        there stays a link, and the mode it takes."""
+        return replaced_file(self.judged(path), mode=mode)
 
     def contents(self, path: Path, *, replaced: bool = False, maximum_bytes: int | None = None) -> bytes:
         """The bytes of the regular file a judged path leads to, within `maximum_bytes`, or when it is None within

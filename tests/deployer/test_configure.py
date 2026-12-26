@@ -148,10 +148,12 @@ class ConfigureTests(DeployerTestCase):
         kept = self.root / "dotfiles" / target.name
         kept.parent.mkdir()
         target.rename(kept)
+        kept.chmod(0o640)
         target.symlink_to(kept)
         result = self.configure(stdin="\nmain\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         self.assertIn("UPDATE_CHANNEL=main\n", kept.read_text(encoding="utf-8"))
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(target.is_symlink())
 
     def test_a_read_only_config_is_refused_before_a_copy_and_kept_on_every_platform(self) -> None:

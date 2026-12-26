@@ -224,11 +224,12 @@ def refuse_read_only(path: Path) -> None:
 
 def _write_store(path: Path, store: dict[str, Any]) -> None:
     """Write the store as atomic_write_json serializes it, or refuse, writing nothing, a store too large to read. A
-    link to a store stays, and the file it leads to is the one written."""
+    link to a store stays, and the file it leads to is the one written, with the mode it has."""
     size = len((json_writer.dumps(store, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8"))
     if size > STORE_MAXIMUM_BYTES:
         raise FlagError(f"The flag store would exceed {STORE_MAXIMUM_BYTES} bytes, the most a flag store is read at")
-    atomic_write_json(replaced_file(path), store, validator=validate_store)
+    target, mode = replaced_file(path)
+    atomic_write_json(target, store, validator=validate_store, mode=mode)
 
 
 def _check_text(text: str, field: str) -> str:

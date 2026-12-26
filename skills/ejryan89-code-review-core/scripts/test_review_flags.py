@@ -66,6 +66,7 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         kept = self.path.parent / "synced" / "flags.json"
         kept.parent.mkdir()
         kept.write_text(json.dumps(empty_store()), encoding="utf-8")
+        kept.chmod(0o640)
         self.path.symlink_to(kept)
         flag = add_flag(self.path, category="Guideline", body="Consider a repository rule.")["id"]
         self.assertEqual("Consider a repository rule.", load_store(kept)["flags"][0]["body"])
@@ -73,6 +74,7 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         self.assertEqual("Edited.", load_store(kept)["flags"][0]["body"])
         resolve_flag(self.path, flag, "Done.")
         self.assertEqual("resolved", load_store(kept)["flags"][0]["status"])
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(self.path.is_symlink())
         self.assertEqual([kept], list(kept.parent.iterdir()))
 

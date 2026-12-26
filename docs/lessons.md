@@ -1878,19 +1878,20 @@ or removed fails validation until its pattern follows it.
 
 ### A user's file reached through a link is written where the link leads
 
-- **Rule:** A writer that reads a file the user keeps and then replaces it replaces the file a link there leads to,
-  once that file has been read as the command's own kind. A writer that never reads the file at its path replaces the
-  link itself, never what it leads to.
+- **Rule:** A writer that replaces a file the user keeps replaces the file a link there leads to, with the mode that
+  file has, once it has read the file as the command's own kind, or unread where the path can only be the user's own,
+  as `deploy.py configure --reset`'s in the home folder is. Any other writer that never reads the file at its path
+  replaces the link itself, never what it leads to.
 - **Why:** An atomic replace puts the new file in the link's own place, so a run that read through the link leaves the
   file in the synced or dotfiles folder stale, with nothing to say so. An output made again on each run, such as a
   graph or a profile, has no such file to keep, and its path may lie in a checkout somebody else wrote, whose link may
   lead to any file of the user's: writing through it would overwrite that file. A file a checkout tracks is on that
   side too, since a branch may commit the link.
-- **Use:** `atomic_file:replaced_file`, which gives the file to replace and takes the link's own place only where the
-  link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree, which refuses a
-  link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with another hard link
-  or one that is read-only before GitHub is asked.
-- **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to`,
+- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and takes the link's own place
+  only where the link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
+  which refuses a link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with
+  another hard link or one that is read-only before GitHub is asked.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to_and_the_mode_it_has`,
   a test of each writer that calls it, such as
   `skills/curate-agent-memory/scripts/test_memory_audit.py::ReindexTests::test_an_index_linked_to_a_memory_is_refused_by_the_preview_and_the_write_and_the_memory_kept`
   and
@@ -1899,8 +1900,9 @@ or removed fails validation until its pattern follows it.
   `skills/dotnet-dependencies/scripts/test_dependency_graph.py::GraphTests::test_a_link_at_the_output_is_replaced_and_what_it_leads_to_is_never_written`
 - **Search for:** `replace_text(`, `replace_bytes(`, `atomic_write_json(`, or `fsops.write_atomic(` given a path an
   argument, a variable, or a default in the home folder names: a file the command reads first, with no `replaced_file`
-  or `replacement` before the write, or a `replaced_file(` whose file nothing has read as the command's own (a file
-  only the suite writes, such as a run's record, a lock, or a manifest, is innocent).
+  or `replacement` before the write, or a `replaced_file(` whose file nothing has read as the command's own and whose
+  path may lie outside the home folder (a file only the suite writes, such as a run's record, a lock, or a manifest,
+  is innocent).
 - **Examples:** #4349
 
 ### A grant is earned by a step that names its tool

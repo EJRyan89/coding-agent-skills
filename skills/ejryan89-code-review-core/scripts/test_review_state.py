@@ -119,10 +119,11 @@ class StateReplacedForAMomentTests(unittest.TestCase):
     def test_an_update_of_a_linked_state_is_written_where_the_link_leads_and_the_link_kept(self) -> None:
         kept = self.path.parent / "synced" / "state.json"
         kept.parent.mkdir()
-        atomic_write_json(kept, {"schema_version": 1, "repositories": {}})
+        atomic_write_json(kept, {"schema_version": 1, "repositories": {}}, mode=0o640)
         self.path.symlink_to(kept)
         update_state(self.path, lambda state: {**state, "repositories": self.REPOSITORIES})
         self.assertEqual(self.REPOSITORIES, load_state(kept)["repositories"])
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(self.path.is_symlink())
         self.assertEqual([kept], list(kept.parent.iterdir()))
 
