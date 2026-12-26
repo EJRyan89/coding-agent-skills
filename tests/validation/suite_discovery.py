@@ -42,9 +42,11 @@ from bash_syntax import (
 from call_tables import PROCESS_STARTS
 from command_wrappers import (
     ASSIGNMENT,
+    AWKS,
     COMMAND_WRAPPERS,
     SCRIPT_SHELLS,
     UNREAD_PROGRAM,
+    awk_tokens,
     bash_program,
     shell_script_index,
     trap_action,
@@ -54,7 +56,7 @@ from command_wrappers import (
 from dealing import deal, shard_of
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job, run_process
 from memoized_walk import MemoizedWalk
-from option_reader import OptionTable, option_table
+from option_reader import OptionTable, option_refusal, option_table
 from path_containment import posix_within, relative_within, within, written_refusal
 from path_keys import path_order
 from python_command_line import (
@@ -560,8 +562,8 @@ def suite_shape_problems(root: Path) -> list[str]:
     return problems
 
 
-# A prefixed grep or head, as `ggrep` or `ghead`, is read as a program of its own, a stated limit, since no suite here
-# names one.
+# A prefixed grep, head, or sed, as `ggrep` or `ghead`, is read as a program of its own, a stated limit, since no
+# suite here names one.
 GREP_PROGRAMS = frozenset({"grep", "egrep", "fgrep"})
 RIPGREP = "rg"
 # grep's options that end it before what writes into it may have written everything: at a match (-q, -m), or at its
@@ -587,6 +589,21 @@ HEAD_COUNT_LETTERS = frozenset("nc")
 HEAD_COUNT_LONG_OPTIONS = frozenset({"--lines", "--bytes"})
 # Every long option GNU head takes, so a prefix is read as the one it names.
 HEAD_LONG_OPTIONS = HEAD_COUNT_LONG_OPTIONS | {"--quiet", "--silent", "--verbose", "--zero-terminated"}
+# awk ends at an `exit` outside its END blocks, which run once it has read everything, and sed at a q or Q.
+AWK_PROGRAMS = AWKS | {"gawk"}
+AWK_OPTIONS = option_table("F:f:v:")
+SED = "sed"
+SED_OPTIONS = option_table(
+    "Ee:f:l:nrsuz",
+    "expression= file= line-length= null-data posix quiet regexp-extended separate silent unbuffered",
+)
+# What a sed script's q is no command in: an address's pattern, an s or y command's two parts, and a comment.
+SED_TEXT = re.compile(
+    r"/(?:\\.|[^/\\\n])*+/|(?<![A-Za-z])[sy]([^\w\s\\])(?:(?!\1)(?:\\.|[^\\]))*+\1(?:(?!\1)(?:\\.|[^\\]))*+\1|#[^\n]*",
+    re.DOTALL,
+)
+# A q or Q that is a command, but one at the last line, `$q`, which has read everything.
+SED_QUIT = re.compile(r"(?<![A-Za-z_$:])[qQ](?![A-Za-z_])")
 # The commands besides COMMAND_WRAPPERS that run the program a later word names, each with every option it takes, read
 # as COMMAND_WRAPPERS's are (`unwrapped`): sudo also takes assignments before it.
 READER_WRAPPERS: dict[str, OptionTable] = {
@@ -676,6 +693,10 @@ def _early_exit_program(words: list[str]) -> str:
         )
     if program == HEAD:
         return _early_exit_head(words)
+    if program in AWK_PROGRAMS:
+        return _early_exit_awk([program, *words[1:]])
+    if program == SED:
+        return _early_exit_sed(words)
     return ""
 
 
@@ -776,6 +797,43 @@ def _early_exit_head(words: list[str]) -> str:
                     shown, negative, count_next = f"{HEAD} -{letter}", word[end:].startswith("-"), end == len(word)
                     break
     return "" if negative else shown
+
+
+def _early_exit_awk(words: list[str]) -> str:
+    """awk with the `exit` that ends it early, outside its END blocks, or an empty string for one that reads to the
+    end. A program whose reading is in doubt and that names `exit` is one that may, and so is an option the table does
+    not settle, named by it."""
+    reading = option_refusal(AWK_OPTIONS, list(words[1:]))
+    if reading.refused is not None:
+        return f"{words[0]} {reading.refused}"
+    operands = words[1 + reading.stop :]
+    if not operands or "exit" not in operands[0] or any(option == "-f" for option, _ in reading.values):
+        return ""
+    depth, ending = 0, False
+    for part in awk_tokens(operands[0]):
+        if part == "END":
+            ending = True
+        elif part == "{":
+            depth += 1
+        elif part == "}":
+            depth -= 1
+            ending = ending and depth > 0
+        elif part is None or (part == "exit" and not ending):
+            return f"{words[0]} exit"
+    return ""
+
+
+def _early_exit_sed(words: list[str]) -> str:
+    """sed with the q or Q that ends it before its last line, or an empty string for one that reads to the end. An
+    option the table does not settle may hide one, so it is named by it."""
+    reading = option_refusal(SED_OPTIONS, list(words[1:]))
+    if reading.refused is not None:
+        return f"{SED} {reading.refused}"
+    scripts = [value or "" for option, value in reading.values if option in {"-e", "--expression"}]
+    if not scripts and not any(option in {"-f", "--file"} for option, _ in reading.values):
+        scripts = words[1 + reading.stop :][:1]
+    found = SED_QUIT.search(SED_TEXT.sub("", "\n".join(scripts)))
+    return f"{SED} {found.group()}" if found else ""
 
 
 def _early_exit_grep(
@@ -920,26 +978,27 @@ def _sets_pipefail(script: str, commands: list[BashCommand]) -> bool:
 def pipe_race_problems(root: Path) -> list[str]:
     """Report each pipe into a reader that may end early, in a Bash regression suite that sets pipefail.
 
-    grep -q, -m, -l, or -L, ripgrep's -q, -m, or -l, and head can exit before the command writing into them has
-    written everything; the writer then dies of SIGPIPE, and pipefail fails the pipeline though the check held, so it
-    fails at random. The suite is read through ejryan89-skill-core's bash_syntax, the repository's one Bash grammar,
-    and one it refuses, or one of whose substitutions it refuses, is reported as unread. The reader is found in any
-    shape around it: right after the pipe; in a brace or subshell group or a compound command (`if`, `while`, `until`,
-    `for`, `select`, `case`) the pipe feeds; in the body of a function the pipe runs, whatever compound command the
-    body is; in the script a shell's -c or eval runs; in a `$(...)`, backtick, or `<(...)` substitution, quoted or
-    not, whether the pipe stands inside it or feeds the command, function body, or -c or eval script that holds it,
-    whose standard input it reads; in the background in a group the pipe feeds, whose standard input Bash 5 keeps;
-    named by a path; or behind an assignment, a reserved word, or a wrapper such as `env`
-    (its -S line included), `exec`, `timeout`, `command`, `builtin`, or `sudo`, each named by a path or not; head is
-    judged by the last count it is given. A suite turns pipefail on by set or shopt, in any spelling Bash takes, in the
-    suite or in a script it runs through a shell or eval, by a shell started with `-o pipefail`, or by SHELLOPTS naming
-    it. Each race is reported once.
+    grep -q, -m, -l, or -L, ripgrep's -q, -m, or -l, head, awk with an `exit` outside its END blocks, and sed with a q
+    or Q before the last line can exit before the command writing into them has written everything; the writer then dies
+    of SIGPIPE, and pipefail fails the pipeline though the check held, so it fails at random. The suite is read through
+    ejryan89-skill-core's bash_syntax, the repository's one Bash grammar, and one it refuses, or one of whose
+    substitutions it refuses, is reported as unread. The reader is found in any shape around it: right after the pipe;
+    in a brace or subshell group or a compound command (`if`, `while`, `until`, `for`, `select`, `case`) the pipe feeds;
+    in the body of a function the pipe runs, whatever compound command the body is; in the script a shell's -c or eval
+    runs; in a `$(...)`, backtick, or `<(...)` substitution, quoted or not, whether the pipe stands inside it or feeds
+    the command, function body, or -c or eval script that holds it, whose standard input it reads; in the background in
+    a group the pipe feeds, whose standard input Bash 5 keeps; named by a path; or behind an assignment, a reserved
+    word, or a wrapper such as `env` (its -S line included), `exec`, `timeout`, `command`, `builtin`, or `sudo`, each
+    named by a path or not; head is judged by the last count it is given. A suite turns pipefail on by set or shopt, in
+    any spelling Bash takes, in the suite or in a script it runs through a shell or eval, by a shell started with `-o
+    pipefail`, or by SHELLOPTS naming it. Each race is reported once.
 
-    What it does not see: another reader that ends early, such as `read`, `sed q`, `awk` with `exit`, a loop that
-    breaks, or a command that reads nothing; a reader in a `>(...)` substitution, which reads what its command
-    writes rather than the pipe, in a script a file holds, as `bash script.sh` or `source` runs it, or behind a
-    wrapper not named here; `head --help` or `--version`; a reader named by a glob or brace word, as `{grep,x} -q`,
-    which is read as no early-exit reader; and pipefail turned off again. A command in a fed group
+    What it does not see: another reader that ends early, such as `read`, which a loop's condition holds in a pipe that
+    is read to the end and which alone sets a variable the pipe's subshell loses, a loop that breaks, or a command that
+    reads nothing; an awk or sed program a file or a variable holds; a reader in a `>(...)` substitution, which reads
+    what its command writes rather than the pipe, in a script a file holds, as `bash script.sh` or `source` runs it, or
+    behind a wrapper not named here; `head --help` or `--version`; a reader named by a glob or brace word, as
+    `{grep,x} -q`, which is read as no early-exit reader; and pipefail turned off again. A command in a fed group
     whose input is redirected from a file or a here-document is refused all the same, and a coprocess in a pipeline is
     read as a reader of the pipe, so `seq ... | coproc head -1` is reported as a race.
     """
