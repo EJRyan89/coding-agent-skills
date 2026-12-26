@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from functools import partial
-from itertools import pairwise
+from itertools import combinations_with_replacement, pairwise
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -10572,8 +10572,6 @@ def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
         ),
         "skill_inventory.re.compile in powershell_views": (["UNKNOWN"], "a line break, one quote of a class, and an @"),
         "skill_inventory.re.finditer in subagent_mentions": (["UNKNOWN"], a_name),
-        "skill_inventory.re.match in line_references": (["UNKNOWN"], a_name),
-        "skill_inventory.re.search in line_references": (["UNKNOWN", "UNKNOWN"], a_name),
         "skill_inventory.re.search in status_lines": (["UNKNOWN"], a_name),
     }
     assert_known_shapes(known, skill_inventory)
@@ -10724,6 +10722,59 @@ def test_a_line_eight_times_as_long_is_judged_in_about_eight_times_the_work(
 ) -> None:
     assert_steps_in_proportion(read, piece * 200, piece * 1600, 8, derived_bound(8, 60))
     assert_reads_per_character(read, piece * 1600, 60, [skill_inventory, markdown_sections])
+
+
+@pytest.mark.parametrize("between", ["\n", "\n`Read` "])
+@pytest.mark.parametrize("name", ["mcp__a__{}", "mcp__a__{}*"])
+def test_a_skill_naming_eight_times_the_tools_is_read_in_about_eight_times_the_work(
+    tmp_path: Path, name: str, between: str
+) -> None:
+    def text(count: int) -> str:
+        names = [name.format(f"{number:04}") for number in range(count)]
+        return f"---\nname: x\nallowed-tools: {' '.join(names)}\n---\n{between.join(names)}\n"
+
+    def read(skill: str) -> None:
+        skill_inventory.tools(write(tmp_path / "SKILL.md", skill))
+
+    assert_steps_in_proportion(read, text(40), text(320), 8, derived_bound(8, 60))
+
+
+@pytest.mark.parametrize("name", ["mcp__a__{}", "`mcp__a__{}`"])
+def test_a_line_naming_many_tools_is_read_once_for_all_of_them(name: str) -> None:
+    named = [name.format(f"{number:04}") for number in range(320)]
+    names = [name.strip("`") for name in named]
+
+    def read(line: str) -> list[str]:
+        return skill_inventory.line_references(line, None, names, [])
+
+    assert read(" ".join(named)) == names
+    assert_reads_per_character(read, " ".join(named), 60, [skill_inventory, markdown_sections])
+
+
+def test_a_blanked_text_loses_every_character_a_stretch_holds_and_keeps_the_rest_in_place() -> None:
+    places = [(start, end) for start in range(5) for end in range(start, 5)]
+    for size in range(4):
+        for stretches in combinations_with_replacement(places, size):
+            held = {index for start, end in stretches for index in range(start, end)}
+            expected = "".join(" " if index in held else character for index, character in enumerate("abcd"))
+            assert skill_inventory.blanked("abcd", stretches) == expected, stretches
+
+
+def test_a_line_s_tools_are_those_the_module_docstring_s_rules_name() -> None:
+    names = ["Read", "WebFetch", "mcp__a", "mcp__a__*", "a.b"]
+
+    def named(name: str, line: str) -> bool:
+        escaped = re.escape(name)
+        spans = [span.text.strip().strip("\"'") for span in markdown_sections.code_spans(line)]
+        return (
+            any(re.match(rf"{escaped}(?:$|[\s(])", span) for span in spans)
+            or re.search(rf"(?<![\w-]){escaped}(?:\(|\s+(?:tools?|calls?|invocations?)\b)", line) is not None
+            or (name not in ("Read", "a.b") and re.search(rf"(?<![\w-]){escaped}(?![\w-])", line) is not None)
+        )
+
+    for text in short_texts([*names, "`", " ", "(", "-", ".", " tool", "é", "'"], 4):
+        expected = [name for name in names if named(name, text)]
+        assert skill_inventory.line_references(text, None, names, []) == expected, text
 
 
 def test_a_negation_reaches_what_the_rule_above_negator_says() -> None:

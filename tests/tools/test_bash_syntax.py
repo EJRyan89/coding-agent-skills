@@ -10,6 +10,7 @@ import sys
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, override
 from unittest import mock
 
 import pytest
@@ -531,14 +532,74 @@ def test_every_step_the_reader_takes_is_counted() -> None:
             assert taken <= 45 * (given - count.left) + len(text) + 200, text[:20]
 
 
-@pytest.mark.parametrize("text", ["'" + "a" * 1600 + "'", "((" + "'" + "a" * 1600 + "'))", "((" * 9 + "'" + "a" * 1600])
-def test_a_quoted_string_s_characters_are_counted(text: str) -> None:
-    # The search for its closing quote takes no step of its own, so the count above cannot see it.
+@pytest.mark.parametrize(
+    ("text", "counted"),
+    [
+        pytest.param("'" + "a" * 1600 + "'", 1600, id="a quoted string"),
+        pytest.param("((" + "'" + "a" * 1600 + "'))", 1600, id="a quoted string in an arithmetic command"),
+        pytest.param("((" * 9 + "'" + "a" * 1600, 1600, id="a quoted string never closed"),
+        pytest.param("cat <<'E'\n" + "a" * 1600 + "\nE\n", 1600, id="a here-document's line"),
+        pytest.param("~" + "a" * 1600, 1600, id="a user after a tilde"),
+        pytest.param('"$' + "a" * 1600 + '"', 1600, id="a variable's name"),
+        # Read once as the word's own characters, and once more for each `$'...'`.
+        pytest.param("declare a[" + "b" * 1600 + "$'c'" * 3, 4 * 1600, id="a subscript before an ANSI-C string"),
+        pytest.param("b" * 1600 + "$'c'" * 3, 4 * 1600, id="a name before an ANSI-C string"),
+    ],
+)
+def test_text_read_in_a_call_or_a_loop_of_its_own_is_counted(text: str, counted: int) -> None:
+    # Each is read without the lexer's peek, so nothing else counts its characters. A search takes no step of its own,
+    # so the count above cannot see one.
     looks = bash_syntax.Looks(text)
     given = looks.left
     with contextlib.suppress(BashSyntaxError):
         bash_syntax.parse(text, looks=looks)
-    assert given - looks.left >= 1600
+    assert given - looks.left >= counted
+
+
+@pytest.mark.parametrize("piece", ["a", "\\a", "$%", "''a"])
+@pytest.mark.parametrize("form", ["echo {}", 'echo "{}"', "b={}"])
+def test_a_word_s_text_is_joined_once(form: str, piece: str) -> None:
+    text = form.format(piece * 400)
+    made: list[int] = []
+
+    part = bash_syntax.Part
+
+    def counted(kind: str, text: str = "", quoted: bool = False) -> bash_syntax.Part:
+        made.append(len(text))
+        return part(kind, text, quoted)
+
+    with mock.patch.object(bash_syntax, "Part", counted):
+        bash_syntax.parse(text)
+    assert 400 <= sum(made) <= 4 * len(text)
+
+
+def test_a_here_document_s_continued_line_is_joined_once() -> None:
+    text = "cat <<E\n" + "a\\\n" * 400 + "\nE\n"
+    copied: list[int] = []
+
+    class Counted(list[int]):
+        @override
+        def __getitem__(self, index: Any) -> Any:
+            found = super().__getitem__(index)
+            copied.append(len(found) if isinstance(index, slice) else 0)
+            return Counted(found) if isinstance(index, slice) else found
+
+        @override
+        def __add__(self, other: Any) -> Any:
+            copied.append(len(self) + len(other))
+            return Counted([*self, *other])
+
+    next_line = bash_syntax.Lexer.next_line
+
+    def counted(lexer: bash_syntax.Lexer) -> tuple[str, list[int]]:
+        line, places = next_line(lexer)
+        return line, Counted(places)
+
+    with mock.patch.object(bash_syntax.Lexer, "next_line", counted):
+        tokens = bash_syntax.Lexer(text, lines=bash_syntax.source_lines(text)).run()
+    (document,) = [token for token in tokens if isinstance(token, bash_syntax.HereDocument)]
+    assert (document.body, document.closed) == ("a" * 400, True)
+    assert sum(copied) <= 4 * len(text)
 
 
 # Texts where reading a file and evaluating a string could part: an empty text, a comment, an unterminated

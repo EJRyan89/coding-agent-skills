@@ -318,9 +318,6 @@ SUBSTRING = re.compile(r":(?![-=?+])")
 # A parameter with a subscript, after an optional `!` or `#`: Bash 5.3 expands an indexed array's subscript as
 # arithmetic, as a double-quoted string, wherever the `${ }` stands, so a substitution between its single quotes runs.
 SUBSCRIPT = re.compile(r"[!#]?[A-Za-z_]\w*\[", re.ASCII)
-# The start of a word that opens with a subscript, as a declaration builtin's NAME[SUBSCRIPT]=value or an array's
-# [SUBSCRIPT]=value element, whose subscript Bash expands as arithmetic.
-SUBSCRIPT_START = re.compile(r"(?:[A-Za-z_]\w*)?\[", re.ASCII)
 # An escape of an ANSI-C string, `$'...'`: by a hexadecimal, Unicode, or octal number, or any other; and the letters
 # whose escape spells a control character, and `?`, which spells itself, `c` taking the character after it.
 ANSI_C_ESCAPE = re.compile(
@@ -970,10 +967,15 @@ class Lexer:
             body: list[str] = []
             numbers: list[int] = []
             while self.index < len(self.text):
-                line, places = self.next_line()
-                while not document.quoted and escapes_its_end(line) and self.index < len(self.text):
+                following, places = self.next_line()
+                pieces = [following]
+                while not document.quoted and escapes_its_end(following) and self.index < len(self.text):
+                    pieces[-1] = following[:-1]
+                    del places[-2:]
                     following, following_places = self.next_line()
-                    line, places = line[:-1] + following, places[:-2] + following_places
+                    pieces.append(following)
+                    places += following_places
+                line = "".join(pieces)
                 compared = line.lstrip("\t") if document.strip_tabs else line
                 delimiter = document.delimiter
                 if compared == delimiter or compared.rstrip("\r") == delimiter.rstrip("\r"):
@@ -1060,17 +1062,18 @@ class Lexer:
                 add_text(parts, character, quoted=False)
                 self.index += 1
         raw = self.text[start : self.index]
+        parts = joined(parts)
         assigns = tuple(self.assigned)
         line = self.lines[start]
         refusal = next(iter(self.refusals), "")
         if head is None:
             return Word(raw, tuple(parts), tuple(substitutions), array, assigns=assigns, line=line, refusal=refusal)
         whole = [Part("text", self.text[start:value_start])]
-        for part in parts:
-            if part.kind == "text" and len(whole) == 1:
-                add_text(whole, part.text, part.quoted)
-            else:
-                whole.append(part)
+        if parts and parts[0].kind == "text":
+            add_text(whole, parts[0].text, parts[0].quoted)
+            whole = joined([*whole, *parts[1:]])
+        else:
+            whole += parts
         assignment = Assignment(*head, tuple(parts))
         return Word(raw, tuple(whole), tuple(substitutions), array, assignment, assigns, line=line, refusal=refusal)
 
@@ -1260,12 +1263,14 @@ class Lexer:
         """Whether the index stands inside the subscript a word opens with, `NAME[` as a declaration builtin's
         argument or `[` as an array's element, before the `]` that closes it, a nested subscript's brackets counted,
         where Bash expands the subscript as arithmetic."""
-        opened = SUBSCRIPT_START.match(self.text, self.word_start)
-        if opened is None:
+        name = NAME.match(self.text, self.word_start)
+        opened = self.word_start if name is None else name.end()
+        self.looks.take(opened - self.word_start)
+        if not self.text.startswith("[", opened):
             return False
         depth = 0
-        self.looks.take(self.index - self.word_start)
-        for character in self.text[opened.end() : self.index]:
+        self.looks.take(self.index - opened)
+        for character in self.text[opened + 1 : self.index]:
             if character == "]" and depth == 0:
                 return False
             depth += {"[": 1, "]": -1}.get(character, 0)
@@ -1628,12 +1633,32 @@ def escapes_its_end(line: str) -> bool:
     return (len(line) - len(line.rstrip("\\"))) % 2 == 1
 
 
+# The kind of a part add_text gives a word still being read, which joined makes text or adds to the text before it.
+ADDED = "added"
+
+
 def add_text(parts: list[Part], text: str, quoted: bool) -> None:
-    """Appends literal text, joining it to the part before when that is literal text quoted the same way."""
-    if parts and parts[-1].kind == "text" and parts[-1].quoted == quoted:
-        parts[-1] = Part("text", parts[-1].text + text, quoted)
-    else:
-        parts.append(Part("text", text, quoted))
+    """Appends literal text to a word still being read, which joined joins to the part before when that is literal
+    text quoted the same way."""
+    parts.append(Part(ADDED, text, quoted))
+
+
+def joined(parts: list[Part]) -> list[Part]:
+    """The parts of a word once it is read, each text add_text gave joined to the literal text before it, once for
+    all of them."""
+    whole: list[Part] = []
+    pieces: list[str] = []
+    for part in parts:
+        if part.kind == ADDED and pieces and whole[-1].quoted == part.quoted:
+            pieces.append(part.text)
+            continue
+        if len(pieces) > 1:
+            whole[-1] = Part("text", "".join(pieces), whole[-1].quoted)
+        pieces = [part.text] if part.kind in (ADDED, "text") else []
+        whole.append(Part("text", part.text, part.quoted) if part.kind == ADDED else part)
+    if len(pieces) > 1:
+        whole[-1] = Part("text", "".join(pieces), whole[-1].quoted)
+    return whole
 
 
 def expansions(

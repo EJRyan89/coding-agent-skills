@@ -537,6 +537,11 @@ INTERNAL_WORDING = re.compile(r"(?i)\binternal\b|not intended for direct invocat
 # The end of a description's first sentence: a full stop, question, or exclamation mark before the next sentence's
 # capital or the end, so an abbreviation such as "e.g." inside a sentence does not end it.
 SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z]|\s*$)")
+# A word that may be a tool's name, what a call of a tool or a mention of one has after the name, and what a code span
+# opens with.
+TOOL_WORD = re.compile(r"[\w-]+")
+TOOL_CALLED = re.compile(r"\(|\s+(?:tools?|calls?|invocations?)\b")
+SPAN_HEAD = re.compile(r"[^\s(]+")
 MCP_TOOL = re.compile(r"\bmcp__[A-Za-z0-9_-]+")
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Grant patterns that match every command, so they scope nothing.
@@ -3101,22 +3106,31 @@ def duplicate_flags(texts: dict[str, tuple[str, str]]) -> list[str]:
 
 def line_references(line: str, language: str | None, names: list[str], allowed: list[str]) -> list[str]:
     """Tool names a single line uses, by the conservative rules in the module docstring."""
-    found: list[str] = []
     if language in SHELL_FENCES | POWERSHELL_FENCES:
         return [name for name in SHELL_TOOLS if name in allowed] or ["Bash"]
     spans = [] if language is not None else [span.text.strip().strip("\"'") for span in code_spans(line)]
-    for name in names:
-        escaped = re.escape(name)
-        if (
-            any(re.match(rf"{escaped}(?:$|[\s(])", span) for span in spans)
-            or re.search(rf"(?<![\w-]){escaped}(?:\(|\s+(?:tools?|calls?|invocations?)\b)", line)
-            or (
-                (name in CONTEXT_FREE_TOOLS or name.startswith("mcp__"))
-                and re.search(rf"(?<![\w-]){escaped}(?![\w-])", line)
-            )
-        ):
-            found.append(name)
-    return found
+    # The line's words are read once for every name, since a skill may name as many tools as it has room for.
+    used = {head.group() for span in spans if (head := SPAN_HEAD.match(span)) is not None}
+    used |= {word.group() for word in TOOL_WORD.finditer(line) if uses_tool(line, word.group(), word.end())}
+    return [name for name in names if name in used or (name in line and names_tool(line, name))]
+
+
+def uses_tool(line: str, name: str, end: int) -> bool:
+    """Whether a tool's whole name that ends at `end` in the line is a use of it outside a code span: a call, the name
+    of a tool, or one no other word is."""
+    return name in CONTEXT_FREE_TOOLS or name.startswith("mcp__") or TOOL_CALLED.match(line, end) is not None
+
+
+def names_tool(line: str, name: str) -> bool:
+    """Whether the line uses the tool, whose name may be no one word, as a grant of `mcp__server__*` gives."""
+    start = line.find(name)
+    while start >= 0:
+        end = start + len(name)
+        whole = not TOOL_WORD.fullmatch(line[start - 1 : start]) and not TOOL_WORD.match(line, end)
+        if whole and uses_tool(line, name, end):
+            return True
+        start = line.find(name, start + 1)
+    return False
 
 
 def blanked(text: str, stretches: Iterable[tuple[int, int]]) -> str:
@@ -3200,6 +3214,29 @@ def opening_ends(opening: re.Match[str] | None) -> set[int]:
     return set() if opening is None else {opening.end(1), opening.end()}
 
 
+def first_uses(body: list[str], start: int, allowed: list[str]) -> tuple[dict[str, int], dict[str, int]]:
+    """Each tool the body names, and each allowed one its prose implies, with the first file line that does."""
+    text = "\n".join(body)
+    names = {*KNOWN_TOOLS, *allowed, *MCP_TOOL.findall(text)}
+    # A name that is no one word, such as a grant of `mcp__server__*`, is looked for only when the body holds it.
+    phrases = [name for name in dict.fromkeys(allowed) if not TOOL_WORD.fullmatch(name) and name in text]
+    implied = [name for name in allowed if name in IMPLIED_BY]
+    languages, _ = parse_fences(body)
+    first_use: dict[str, int] = {}
+    first_implied: dict[str, int] = {}
+    for offset, (line, language) in enumerate(zip(body, languages, strict=True)):
+        if language is None:
+            line = without_subagent_prompts(line)
+        words = [word for word in dict.fromkeys(TOOL_WORD.findall(line)) if word in names]
+        for name in line_references(line, language, [*words, *phrases], allowed):
+            first_use.setdefault(name, start + offset + 1)
+        if language is None:
+            for name in implied:
+                if affirmed(IMPLIED_BY[name], line):
+                    first_implied.setdefault(name, start + offset + 1)
+    return first_use, first_implied
+
+
 def tools(path: Path) -> list[str]:
     require_kind(path, "skill file", str(path), folder=False)
     text = require_text(path, SnapshotReader(path.parent))
@@ -3216,19 +3253,7 @@ def tools(path: Path) -> list[str]:
         raise InputError(f"{posix(path)}: {exc}") from exc
     start = found[1] if found else 0
     body = lines[start:]
-    names = list(dict.fromkeys([*KNOWN_TOOLS, *(allowed or []), *MCP_TOOL.findall("\n".join(body))]))
-    languages, _ = parse_fences(body)
-    first_use: dict[str, int] = {}
-    first_implied: dict[str, int] = {}
-    for offset, (line, language) in enumerate(zip(body, languages, strict=True)):
-        if language is None:
-            line = without_subagent_prompts(line)
-        for name in line_references(line, language, names, allowed or []):
-            first_use.setdefault(name, start + offset + 1)
-        if language is None:
-            for name in allowed or []:
-                if name in IMPLIED_BY and affirmed(IMPLIED_BY[name], line):
-                    first_implied.setdefault(name, start + offset + 1)
+    first_use, first_implied = first_uses(body, start, allowed or [])
     output = [f"MODEL {model or 'none'}"]
     if is_main_name(path):
         output += setting_lines(path.parent)
