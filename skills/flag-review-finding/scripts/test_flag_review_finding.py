@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import errno
 import io
 import json
 import os
@@ -921,6 +922,16 @@ class FlagCliTests(unittest.TestCase):
             with self.subTest(command=arguments[0]):
                 self.assert_result(self.run_cli("--store", store, *arguments), 1, "FAILED Unknown flag ID: RF-000001\n")
                 self.assertFalse(folder.exists())
+
+    def test_a_file_in_the_place_of_the_store_s_folder_is_refused_never_read_as_no_flags(self) -> None:
+        folder = Path(self._temporary.name) / "code-review"
+        folder.write_text("kept", encoding="utf-8")
+        store = folder / "flags.json"
+        reason = f"Cannot read valid JSON from {store}: [Errno {errno.ENOTDIR}] not a directory: {str(folder)!r}"
+        for arguments in (("list",), ("resolve", "RF-000001", "Done"), ("edit", "--body", "--", "RF-000001", "x")):
+            with self.subTest(command=arguments[0]):
+                self.assert_result(self.run_cli("--store", str(store), *arguments), 1, f"FAILED {reason}\n")
+                self.assertEqual("kept", folder.read_text(encoding="utf-8"))
 
     def test_usage_errors_exit_2(self) -> None:
         for arguments in (

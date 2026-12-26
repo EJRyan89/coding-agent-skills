@@ -29,6 +29,7 @@ import review_guard
 import review_guidance
 import review_insights as ri
 import review_synthesis as rs
+from file_presence import NotADirectory
 from json_writer import JsonWriteRefused
 from markdown_literal import markdown_line
 from review_archive import commit_record, current_ledger, pull_records
@@ -1855,6 +1856,10 @@ class StageTests(unittest.TestCase):
             ],
             [(period.start, period.end, period.report) for period in rs.recorded_periods(set_root)],
         )
+        above = set_root / "notes" / "insights.json"
+        with self.assertRaises(NotADirectory) as refused:
+            rs.recorded_periods(above / "both")
+        self.assertEqual(str(above), refused.exception.filename, "a file in the summary folder's place is no answer")
         report = set_root / "2026-01-01--2026-01-20" / "insights.json"
         for path in (set_root, report):
             with self.subTest(path=path.name), unstatable(path), self.assertRaises(PermissionError) as raised:

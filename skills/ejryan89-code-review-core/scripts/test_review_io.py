@@ -30,6 +30,7 @@ import file_presence
 import review_io
 import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
+from file_presence import NotADirectory
 from json_reader import JsonRefused
 from review_io import (
     PersistenceError,
@@ -357,6 +358,39 @@ class ReadJsonRefusedForAMomentTests(unittest.TestCase):
                 except review_io.FileUnreadable as error:
                     value = type(error.__cause__)
         return value, waits
+
+
+class RefuseFileAboveTests(unittest.TestCase):
+    """A file in the place of a folder above a path, which the system reports as nothing at the path."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / "store" / "code-review" / "flags.json"
+
+    def test_the_nearest_thing_above_a_missing_path_is_a_folder_or_is_refused_by_name(self) -> None:
+        for place in (self.path.parent.parent, self.path.parent):
+            with self.subTest(place=place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_text("kept", encoding="utf-8")
+                with self.assertRaises(NotADirectory) as refused:
+                    review_io.refuse_file_above(self.path)
+                self.assertEqual(str(place), refused.exception.filename)
+                with self.assertRaisesRegex(
+                    review_io.FileUnreadable, rf"\ACannot read valid JSON from {re.escape(str(self.path))}: "
+                ) as unreadable:
+                    record_present(self.path)
+                self.assertIn(f"not a directory: {str(place)!r}", str(unreadable.exception))
+                self.assertEqual("kept", place.read_text(encoding="utf-8"))
+                place.unlink()
+
+    def test_folders_not_made_yet_hold_no_record(self) -> None:
+        self.assertFalse(record_present(self.path))
+        review_io.refuse_file_above(self.path)
+        self.path.parent.mkdir(parents=True)
+        self.assertFalse(record_present(self.path))
 
 
 class RecordPresentForAReplacedFileTests(unittest.TestCase):

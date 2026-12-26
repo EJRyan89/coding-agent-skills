@@ -149,14 +149,27 @@ def map_in_order[Item, Value](
             raise
 
 
+def refuse_file_above(path: Path) -> None:
+    """Refuse, as file_presence's NotADirectory naming it, something other than a folder at the nearest place above
+    `path` where anything is. The system reports a path below a file as nothing there, so a reader that takes nothing
+    at `path` for an empty store asks this before it answers so."""
+    for folder in path.parents:
+        if file_presence.is_directory(folder):
+            return
+
+
 def record_present(path: Path, *, replaced: bool = False) -> bool:
     """Whether a file is at `path`, for a reader that takes nothing there for no record: False only when nothing is,
-    and a FileUnreadable naming the path and the reason, in read_json's words, when something else is there or the
-    stat fails, so a record it cannot stat is never read as one not written. A file the caller says another process
-    `replaced` is checked by `atomic_file.present_when_replaced`, so the name a replace hides for a moment on Windows is
-    never taken for no record, and a file missing throughout reads as none once its waits are spent."""
+    and a FileUnreadable naming the path and the reason, in read_json's words, when something else is there, a file is
+    in the place of a folder above it, or the stat fails, so a record it cannot stat is never read as one not
+    written. A file the caller says another process `replaced` is checked by `atomic_file.present_when_replaced`, so the
+    name a replace hides for a moment on Windows is never taken for no record, and a file missing throughout reads as
+    none once its waits are spent."""
     try:
-        return present_when_replaced(path) if replaced else file_presence.is_present(path)
+        present = present_when_replaced(path) if replaced else file_presence.is_present(path)
+        if not present:
+            refuse_file_above(path)
+        return present
     except OSError as exc:
         raise FileUnreadable(f"Cannot read valid JSON from {path}: {exc}") from exc
 
