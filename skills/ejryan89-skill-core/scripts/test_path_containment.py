@@ -29,6 +29,21 @@ from path_containment import (
     within,
     written_refusal,
 )
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
+
+
+def is_loop(error: OSError) -> bool:
+    """Whether the system refused a symbolic link loop, which Windows gives an error number of its own, ELOOP only
+    elsewhere: ERROR_CANT_RESOLVE_FILENAME, 1921, as Python 3.12's pathlib reads it."""
+    return error.errno == errno.ELOOP or getattr(error, "winerror", None) == 1921
 
 
 @contextlib.contextmanager
@@ -43,13 +58,13 @@ def resolving_as_python_312() -> Iterator[None]:
         try:
             resolved = real(path, strict=strict)
         except OSError as error:
-            if error.errno == errno.ELOOP:
+            if is_loop(error):
                 raise RuntimeError(f"Symlink loop from {error.filename!r}") from None
             raise
         try:
             resolved.stat()
         except OSError as error:
-            if error.errno == errno.ELOOP:
+            if is_loop(error):
                 raise RuntimeError(f"Symlink loop from {error.filename!r}") from None
         return resolved
 
@@ -67,7 +82,7 @@ def link_folder(target: Path, link: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+@LINKABLE
 class ResolvedPathTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -103,7 +118,7 @@ class ResolvedPathTests(unittest.TestCase):
             for path in (loop, loop / "x"):
                 with self.subTest(path=path), self.assertRaises(OSError) as raised:
                     strictly_resolved_path(path)
-                self.assertEqual(errno.ELOOP, raised.exception.errno)
+                self.assertTrue(is_loop(raised.exception), raised.exception)
 
     def test_a_strictly_resolved_path_follows_links_and_refuses_a_missing_part(self) -> None:
         target = self.root / "target"

@@ -103,7 +103,7 @@ class LinkProbeTests(unittest.TestCase):
 
 
 class LinkTextTests(unittest.TestCase):
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "the text asserted is a link's as Linux and macOS keep it")
     def test_a_link_s_text_is_returned_as_written_with_repeated_separators_kept(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             link = Path(temporary) / "link"

@@ -37,6 +37,15 @@ from folder_walk import (
     outside_link_refusal,
     walk_files,
 )
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 def link_folder(target: Path, link: Path) -> None:
@@ -383,7 +392,7 @@ def reached(touched: list[tuple[str, bool]], links: list[Path], outside: Path) -
     return found
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class OutsideLinkTests(WalkTestCase):
     """`followed_inside` and `outside_link_refusal` follow a path's links inside a tree as text, never outside it, and
     a walk given that tree follows no link entry out of it."""
@@ -767,7 +776,7 @@ class SidecarTests(WalkTestCase):
         plain.stat.assert_not_called()
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows, which has no pipes")
+@unittest.skipIf(sys.platform == "win32", "Windows has no pipe a folder can hold")
 class RealSidecarEntryTests(WalkTestCase):
     """A real link and a real pipe named like a sidecar beside their sibling are given unopened, on Linux and macOS."""
 
@@ -882,9 +891,9 @@ class FinderStoreTests(WalkTestCase):
         other.stat.assert_not_called()
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class RealFinderStoreEntryTests(WalkTestCase):
-    """A real link named `.DS_Store` to a file holding Finder's header is given unopened, on Linux and macOS."""
+    """A real link named `.DS_Store` to a file holding Finder's header is given unopened."""
 
     def test_a_link_named_ds_store_is_given_and_never_opened(self) -> None:
         header = self.base / "header"

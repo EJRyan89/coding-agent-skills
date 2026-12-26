@@ -20,6 +20,15 @@ from executable_locator import RelativeEnvironmentPath
 from module_closure import copy_with_imports
 from skill_roots import MissingSibling, deployed_skill_roots, plugin_name, sibling_scripts, skills_directory_holding
 from test_path_containment import resolving_as_python_312
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 class DeployedSkillRootsTests(unittest.TestCase):
@@ -170,7 +179,7 @@ class SiblingScriptsTests(unittest.TestCase):
             str(reason).startswith(f"skill absent-dep has no scripts under {skills}; reinstall the plugin: "), reason
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_scripts_that_are_a_link_to_nothing_are_missing(self) -> None:
         skills = self.root / "skills"
         self.make_skill(skills / "ejryan89-skill-core")
@@ -341,7 +350,7 @@ class SkillsDirectoryHoldingTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNone(skills_directory_holding(path))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_a_symbolic_link_loop_is_compared_as_written_on_every_python_version(self) -> None:
         # Python 3.12's Path.resolve raises RuntimeError for a loop, which no caller's handler of OSError caught, so
         # the run ended FAILED RuntimeError rather than in the caller's own refusal of the path.

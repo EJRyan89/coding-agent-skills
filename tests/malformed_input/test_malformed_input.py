@@ -40,7 +40,7 @@ import corpus
 import reader_scan
 import readers
 from known_failures import KNOWN_FAILURES, read_known_failures
-from test_permission_denial import can_deny_access
+from test_permission_denial import WINDOWS_PRIVILEGE_NOT_HELD, can_deny_access
 from text_lines import program_lines
 
 from deployer import discovery, manifest
@@ -362,34 +362,12 @@ def test_a_link_case_is_a_link_to_the_well_formed_file_where_the_platform_makes_
     assert not (tmp_path / "file.target.folder").exists()
 
 
-def refused_link(code: int) -> OSError:
-    """What Windows raises for a link it refuses with the code, with its winerror on any platform."""
-    error = OSError(22, "the link is refused", None, code)
-    vars(error)["winerror"] = code
-    return error
-
-
-def test_the_link_probe_says_no_only_where_windows_withholds_the_privilege(monkeypatch: pytest.MonkeyPatch) -> None:
-    withheld = refused_link(corpus.WINDOWS_PRIVILEGE_NOT_HELD)
-    with mock.patch.object(Path, "symlink_to"):
-        assert corpus.makes_file_links()
-    monkeypatch.setattr(sys, "platform", "win32")
-    with mock.patch.object(Path, "symlink_to", side_effect=withheld):
-        assert not corpus.makes_file_links()
-    # Any other refusal is a failure of its own, never read as a platform that makes no link.
-    with mock.patch.object(Path, "symlink_to", side_effect=refused_link(5)), pytest.raises(OSError, match="refused"):
-        corpus.makes_file_links()
-    monkeypatch.setattr(sys, "platform", "linux")
-    with mock.patch.object(Path, "symlink_to", side_effect=withheld), pytest.raises(OSError, match="refused"):
-        corpus.makes_file_links()
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="a junction is the fallback on Windows alone")
 def test_a_link_case_falls_back_to_a_junction_only_where_windows_withholds_the_privilege(tmp_path: Path) -> None:
     target = tmp_path / "file.target"
     target.write_bytes(b"well-formed")
     # Windows' own refusal: its winerror is the fourth argument, from which it sets errno.
-    withheld = OSError(22, "A required privilege is not held by the client", None, corpus.WINDOWS_PRIVILEGE_NOT_HELD)
+    withheld = OSError(22, "A required privilege is not held by the client", None, WINDOWS_PRIVILEGE_NOT_HELD)
     with mock.patch.object(Path, "symlink_to", side_effect=withheld):
         corpus.link(target, tmp_path / "file")
     # A junction: a folder that is a reparse point, not a symbolic link.

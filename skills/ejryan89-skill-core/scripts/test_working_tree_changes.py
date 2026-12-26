@@ -19,7 +19,16 @@ import tree_reader
 import working_tree_changes
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from test_folder_walk import reached, recording
+from test_permission_denial import makes_file_links
 from working_tree_changes import NO_REFRESH, Change, changed_since
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 class RepositoryTestCase(unittest.TestCase):
@@ -50,16 +59,24 @@ class RepositoryTestCase(unittest.TestCase):
         path.write_bytes(content)
         return path
 
+    def git_entry(self, name: str) -> str:
+        """The index's entry of the file as `git update-index --cacheinfo` takes it: its mode, object, and path."""
+        mode, object_name, _ = self.git(self.repository, "ls-files", "--stage", "--", name).split(maxsplit=2)
+        return f"{mode},{object_name},{name}"
+
     def touch(self, *names: str) -> None:
         """Move each file's modification time, its content unchanged, so its index entry no longer matches its
-        stat data."""
+        stat data. Windows' os.utime cannot set a link's own times, so there a link's index entry is written again
+        with no stat data, which matches nothing."""
         for name in names:
             path = self.repository / name
+            if sys.platform == "win32" and path.is_symlink():
+                self.git(self.repository, "update-index", "--cacheinfo", self.git_entry(name))
+                continue
             moved = path.lstat().st_mtime + 7
             if os.utime in os.supports_follow_symlinks:
                 os.utime(path, (moved, moved), follow_symlinks=False)
             else:
-                # Windows' os.utime cannot set a link's own times, and no test there touches a link.
                 os.utime(path, (moved, moved))
 
     def index(self) -> bytes:
@@ -101,7 +118,7 @@ class UnchangedFileTests(RepositoryTestCase):
         self.assertEqual([], self.refreshing())
         self.assertEqual([], self.listed())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    @LINKABLE
     def test_a_touched_unchanged_link_is_not_listed_and_its_target_is_not_what_is_hashed(self) -> None:
         (self.repository / "link").symlink_to("text.txt")
         self.git(self.repository, "add", "link")
@@ -112,7 +129,7 @@ class UnchangedFileTests(RepositoryTestCase):
         (self.repository / "link").symlink_to("other.txt")
         self.assertEqual([Change("M", "link")], self.listed())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    @LINKABLE
     def test_a_touched_unchanged_link_leading_outside_is_settled_from_its_text_with_nothing_outside_reached(
         self,
     ) -> None:
@@ -363,7 +380,7 @@ class FailureTests(unittest.TestCase):
                 ["diff", "ls-files"], [next(w for w in call if w in {"diff", "ls-files"}) for call in calls]
             )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    @LINKABLE
     def test_a_record_below_a_link_leading_out_of_the_checkout_is_kept_and_nothing_outside_is_reached(self) -> None:
         # git lists no such record itself; a record that names one anyway is a change, never a read outside.
         with tempfile.TemporaryDirectory() as folder:
@@ -403,7 +420,7 @@ class FailureTests(unittest.TestCase):
                 changed_since(client, folder, "base")
             self.assertEqual("git hash-object printed 1 objects for 2 files", str(raised.exception))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    @LINKABLE
     def test_a_stat_dirty_link_whose_text_cannot_be_read_is_kept_and_nothing_is_hashed(self) -> None:
         # Windows' os.readlink raises ValueError for a reparse point that is neither a symbolic link nor a junction,
         # beside the OSError any platform raises for a link it cannot read. Neither settles that the link is

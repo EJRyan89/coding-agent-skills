@@ -32,6 +32,15 @@ from file_presence import (
     refusal_reason,
     require,
 )
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 def link_directory(target: Path, link: Path) -> None:
@@ -113,7 +122,7 @@ class FilePresenceTests(unittest.TestCase):
     def test_a_missing_folder_above_the_file_is_absent(self) -> None:
         self.assertFalse(is_present(self.root / "missing" / "settings.json"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_to_nothing_reads_as_missing_and_occupies_its_place(self) -> None:
         # Nothing can be read through the link, so every reader answers as for a missing path; a writer asking
         # is_occupied still finds the link, so it never creates the link's target. The wording is written out.
@@ -327,7 +336,7 @@ class LinkToNothingOnTests(unittest.TestCase):
         self.assertIsNone(link_to_nothing_on(self.root / "folder" / "new" / "deeper"))
         self.assertIsNone(link_to_nothing_on(self.root / "missing" / "below"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_the_first_link_to_nothing_along_the_path_as_given_is_named(self) -> None:
         link = self.root / "link"
         link.symlink_to(self.root / "nowhere", target_is_directory=True)
@@ -341,8 +350,11 @@ class LinkToNothingOnTests(unittest.TestCase):
         self.assertIsNone(link_to_nothing_on(through / "run"))
         # Resolving takes a `..` after a missing part by name alone, then follows the link after it.
         self.assertEqual(self.root / "link", link_to_nothing_on(self.root / "missing" / ".." / "link" / "out"))
-        # A `..` after a link to a folder leaves the folder it leads to, as resolving does, not the link's own folder.
-        (self.root / "folder" / "sub").mkdir()
+
+    @unittest.skipIf(sys.platform == "win32", "Windows takes a `..` as text before it follows a link")
+    def test_a_dot_dot_after_a_link_to_a_folder_leaves_the_folder_it_leads_to(self) -> None:
+        # As resolving does, never the link's own folder.
+        (self.root / "folder" / "sub").mkdir(parents=True)
         (self.root / "deep").symlink_to(self.root / "folder" / "sub", target_is_directory=True)
         (self.root / "folder" / "dang").symlink_to(self.root / "gone", target_is_directory=True)
         self.assertEqual(
@@ -755,7 +767,7 @@ class MatchingTests(unittest.TestCase):
                 matching(folder, "C:/x")
         listed.assert_not_called()
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_double_star_enters_no_link_to_a_folder_but_a_wildcard_part_does(self) -> None:
         (self.root / "linked").symlink_to(self.root / "sub", target_is_directory=True)
         self.assertEqual(sorted(self.root.glob("**/c.py")), matching(self.root, "**/c.py"))
