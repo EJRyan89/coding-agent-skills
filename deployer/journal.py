@@ -9,7 +9,7 @@ import os
 import secrets
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, TypeGuard, assert_never
@@ -19,7 +19,7 @@ import json_writer
 from path_containment import posix_within
 
 from . import fsops, hashing, lock, manifest, platform_support, state_files
-from .errors import DEBUG_HINT, DeployError, see_recovery
+from .errors import DEBUG_HINT, FINISH_THE_DEPLOYMENT, DeployError, os_error, see_recovery
 from .kinds import KINDS
 from .names import (
     BACKUP_SUFFIX,
@@ -286,7 +286,7 @@ def check_backup_root(paths: Paths, root: str, run_id: str | None = None) -> Non
     The plan runs it for every root before the first change, so the deployment, and the dry run, refuse such a path
     while the home is unchanged, rather than after the manifest commit, when prepare_backup_destination meets it. Given
     the run's ID, as the deployment gives it under its lock before its first write, it also proves the run can create
-    its own folder there; the dry run changes nothing, so it does not.
+    its own folder there; the dry run changes nothing, so it asks refuse_unwritable instead.
     """
     base = root_directory(paths, root)
     backups = base / ".backups"
@@ -355,6 +355,25 @@ def check_backup_roots(paths: Paths, run_id: str | None = None) -> None:
     """check_backup_root for every root a run writes."""
     for root in ROOT_PREFIXES:
         check_backup_root(paths, root, run_id)
+
+
+def refuse_unwritable(paths: Paths, changed: Iterable[str]) -> None:
+    """Refuse, for the dry run and changing nothing, the first place a run could not write once it holds its lock, with
+    the run's own line, which names a file in the folder this names. `changed` names each root whose items the run
+    changes, in the plan's order: any other root is written only for its .backups, and the skills root for the
+    manifest too, so a read-only one the run leaves alone is not refused. Asked in the order a run writes."""
+    bases = {root: root_directory(paths, root) for root in ROOT_PREFIXES}
+    there = {root for root, base in bases.items() if file_presence.is_directory(base, other_is_absent=True)}
+    for root in ROOT_PREFIXES:
+        backups = bases[root] / ".backups"
+        refusal = platform_support.refused_write(backups) if root in there else None
+        if refusal is not None:
+            raise _not_writable(backups, refusal)
+    absent = [base for root, base in bases.items() if root not in there]
+    for place in (paths.staging_root, *absent, *(bases[root] for root in changed), paths.dest_dir):
+        refusal = platform_support.refused_write(place)
+        if refusal is not None:
+            raise os_error(refusal, FINISH_THE_DEPLOYMENT)
 
 
 def prepare_backup_destination(io: RecoveryIO, paths: Paths, run_id: str, item: str, root: str) -> Path:

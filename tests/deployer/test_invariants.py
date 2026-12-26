@@ -701,19 +701,22 @@ class RefusalBeforeTheFirstWriteTests(DeployerTestCase):
                 backups = root / ".backups"
                 backups.mkdir()
                 restore = self.deny_writes(backups)
-                # The dry run changes nothing, so it cannot try a write; the deployment does, under its lock.
-                self.deploy_ok("--all", "--force", "--dry-run")
-                result = self.deploy_fails("--all", "--force", pattern="Backup path is not writable")
-                # The line ends with the system's own reason, which each platform words its own way.
-                opening = f"ERROR: Backup path is not writable: {forward(backups)}: "
-                errors = [line for line in result.output.splitlines() if line.startswith(opening)]
-                self.assertEqual(1, len(errors), result.output)
-                self.assert_refusal(
-                    result.output,
-                    errors[0],
-                    "Give your account write access to it, or replace it with a directory you own, then retry.",
-                    self.SEE_BACKUPS,
-                )
+                # The dry run asks the operating system, which on Windows does not tell it of an access list.
+                previews = [] if platform_support.WINDOWS else [("--dry-run",)]
+                if platform_support.WINDOWS:
+                    self.deploy_ok("--all", "--force", "--dry-run")
+                for arguments in (*previews, ()):
+                    result = self.deploy_fails("--all", "--force", *arguments, pattern="Backup path is not writable")
+                    # The line ends with the system's own reason, which each platform words its own way.
+                    opening = f"ERROR: Backup path is not writable: {forward(backups)}: "
+                    errors = [line for line in result.output.splitlines() if line.startswith(opening)]
+                    self.assertEqual(1, len(errors), result.output)
+                    self.assert_refusal(
+                        result.output,
+                        errors[0],
+                        "Give your account write access to it, or replace it with a directory you own, then retry.",
+                        self.SEE_BACKUPS,
+                    )
                 restore()
                 backups.rmdir()
 

@@ -288,6 +288,7 @@ def _deploy(
     # Planned last, after the slow validation, so the destinations it read are the ones the deployment changes.
     entries = plan.build(context, wanted, staged)
     if run_id is None:
+        journal.refuse_unwritable(paths, plan.changed_roots(entries))
         # The dry run's success line follows its re-check, so a refusal is never printed after it.
         if baseline is not None:
             journal.refuse_a_deployment_meanwhile(paths, baseline)
@@ -566,12 +567,12 @@ def _recover_from_failure(exc: BaseException, debug: bool, paths: Paths, held: l
     outcome = "cancelled" if isinstance(exc, KeyboardInterrupt) else "failed"
     # An OSError, such as of a file another program holds open, ends as every command's does; Ctrl+C as a cancellation.
     if isinstance(exc, (OSError, KeyboardInterrupt)):
-        exc = errors.converted(exc, "finish the deployment", errors.DEPLOYMENT_CANCELLED)
+        exc = errors.converted(exc, errors.FINISH_THE_DEPLOYMENT, errors.DEPLOYMENT_CANCELLED)
     if isinstance(exc, DeployError):
         error = exc
     else:
         # An exception the deployer has no message for is a defect, whose step is to read its traceback.
-        error = DeployError(errors.named(exc, "finish the deployment"), errors.DEBUG_HINT)
+        error = DeployError(errors.named(exc, errors.FINISH_THE_DEPLOYMENT), errors.DEBUG_HINT)
         error.__cause__ = exc
     print_error(error, debug)
     code = error.exit_code

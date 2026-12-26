@@ -1031,18 +1031,23 @@ or removed fails validation until its pattern follows it.
   before its lock whatever the flag. For the recovery step itself, `deployer.journal:pending_runs` runs recovery's own
   steps, in recovery's order, against `deployer.recovery_io:PreviewIO`, which holds each move and deletion in memory,
   so a run recovery would stop on is refused, with the lines its recovery will print, before
-  `deployer.report:stop_for_pending_recovery` promises it.
+  `deployer.report:stop_for_pending_recovery` promises it. For the writes, `deployer.platform_support:refused_write`
+  asks whether this account can write at a path, writing nothing: `deployer.lock:check_holder` asks it of the lock,
+  and `deployer.journal:refuse_unwritable` of every other place the run writes, in the order it writes them.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   a table of each state the deployment refuses before it recovers, each with a pending recovery beside it and without,
   `tests/deployer/test_source_validation.py::OtherCheckoutTests::test_a_dry_run_with_take_over_source_from_a_linked_worktree_is_refused_as_the_deployment_refuses_it`,
   and `tests/deployer/test_recovery_preview.py::PendingRunPreviewTests`, each form recovery refuses after a step that
-  changes the tree, refused by the dry run with recovery's own lines and the home unchanged
+  changes the tree, refused by the dry run with recovery's own lines and the home unchanged, and
+  `tests/deployer/test_write_access.py::WriteAccessTests`, each place this account cannot write, refused by the dry run
+  with the deployment's line
 - **Search for:** a `return` in `_dry_run` or another preview before a check its run makes first, such as
   `stop_for_pending_recovery(` before `check_holder(` or `_reject_other_checkout(`, or a preview of a step that judges
   each step against the tree as it stands rather than the tree the steps before it would leave; a `--dry-run` branch
   taken before a check the full run takes, such as the lock a preview never acquires but must still judge; an option a
-  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
-- **Examples:** #2293, #2313, #3377
+  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s; a
+  preview of a run that writes, made without asking whether it can write there.
+- **Examples:** #2293, #2313, #3377, #3387
 
 ### A re-check compares with the first read its answer rests on
 
