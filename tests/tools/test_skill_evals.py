@@ -4666,14 +4666,15 @@ class RunPieceTests(unittest.TestCase):
     def test_an_effort_the_agent_states_is_replaced_by_the_declared_one(self) -> None:
         fake_deploy(self.root, self.root)
         agent = self.root / skill_evals_runs.REVIEWER_AGENT
-        stated = agent.read_text(encoding="utf-8").replace(
-            "name: code-review-reviewer", "name: code-review-reviewer\neffort: low"
-        )
-        agent.write_text(stated, encoding="utf-8")
-        self.assertIsNone(skill_evals_runs.set_reviewer_model(self.root, "opus"))
-        lines = agent.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(["effort: high"], [line for line in lines if line.startswith("effort:")])
-        self.assertEqual(lines.index("model: claude-opus-5-5") + 1, lines.index("effort: high"))
+        deployed = agent.read_text(encoding="utf-8")
+        for effort in ("effort: low", "effort : low"):
+            with self.subTest(effort=effort):
+                stated = deployed.replace("name: code-review-reviewer", f"name: code-review-reviewer\n{effort}")
+                agent.write_text(stated, encoding="utf-8")
+                self.assertIsNone(skill_evals_runs.set_reviewer_model(self.root, "opus"))
+                lines = agent.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(["effort: high"], [line for line in lines if line.startswith("effort")])
+                self.assertEqual(lines.index("model: claude-opus-5-5") + 1, lines.index("effort: high"))
 
     def test_an_agent_that_does_not_read_back_as_both_the_model_and_the_effort_is_a_reason(self) -> None:
         fake_deploy(self.root, self.root)
@@ -4812,6 +4813,26 @@ class RunPieceTests(unittest.TestCase):
                 ran = platform_support.run_tool([str(bash), "-c", hooks[event][0]["hooks"][0]["command"]])
                 self.assertEqual(0, ran.returncode, ran.output)
                 self.assertEqual(f"GUARD {(self.root / skill_evals_runs.GUARD).as_posix()}", ran.output.strip())
+
+    def test_a_hooks_key_with_blanks_before_its_colon_is_read_as_the_frontmatter_reader_reads_it(self) -> None:
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").replace("{{PYTHON}}", platform_support.PYTHON)
+        fake_deploy(self.root, self.root)
+        agent = self.root / skill_evals_runs.REVIEWER_AGENT
+        expected = skill_evals_runs.reviewer_agents(self.root)
+        for key in ("hooks :", "hooks\t:"):
+            with self.subTest(key=key):
+                agent.write_text(source.replace("\nhooks:\n", f"\n{key}\n"), encoding="utf-8")
+                self.assertIn(f"\n{key}\n", agent.read_text(encoding="utf-8"))
+                self.assertEqual(expected, skill_evals_runs.reviewer_agents(self.root))
+
+    def test_a_hooks_key_that_holds_a_value_and_no_events_is_refused(self) -> None:
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
+        fake_deploy(self.root, self.root)
+        (self.root / skill_evals_runs.REVIEWER_AGENT).write_text(
+            re.sub(r"hooks:\n(?: .*\n)+", "hooks: none\n", source), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(skill_evals_runs.AgentError, "^its hooks are not one PreToolUse, one PostToolUse"):
+            skill_evals_runs.reviewer_agents(self.root)
 
     def test_a_hooks_keys_leave_out_the_lines_of_a_block_scalars_value(self) -> None:
         # A folded command's lines are its value, so one that reads like a key is no key; the next line as indented as

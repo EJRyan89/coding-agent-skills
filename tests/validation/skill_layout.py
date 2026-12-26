@@ -1172,7 +1172,14 @@ def _without_hooks(text: str) -> tuple[str, str]:
     trailing spaces or tabs is compared with its hooks kept; no agent the repository holds is written so."""
     lines, breaks = lines_and_breaks(text)
     closing = lines.index("---", 1) if lines[:1] == ["---"] and "---" in lines[1:] else 0
-    start = next((index for index in range(1, closing) if lines[index].startswith("hooks:")), None)
+    start = next(
+        (
+            index
+            for index in range(1, closing)
+            if (match := frontmatter.KEY.match(lines[index])) is not None and match.group(1) == "hooks"
+        ),
+        None,
+    )
     if start is None:
         return text, ""
     end = next((index for index in range(start + 1, closing) if lines[index][:1] not in ("", " ")), closing)

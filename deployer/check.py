@@ -39,6 +39,12 @@ def _version_text(probe: tools.Probe) -> str:
     return f" {tools.format_version(probe.version)}" if probe.version else ""
 
 
+def _newer_needs(probe: tools.Probe) -> str:
+    """What a usable tool's line adds for each skill that needs a newer release of it, or nothing."""
+    needs = (f"; {skill} needs {tools.format_version(needed)} or newer" for skill, needed in probe.too_old_for.items())
+    return "".join(needs)
+
+
 def platform_line(facts: platform_support.MachineFacts) -> ReportLine:
     """The machine's line: its operating system and build, its machine, and its Python, FOUND on a platform
     tools.TESTED_PLATFORMS declares, and UNTESTED, naming each fact outside it and what is tested, elsewhere. Only where
@@ -93,7 +99,7 @@ def _git_deploy_line() -> ReportLine:
         return ReportLine(tools.GIT.label, "MISSING", detail)
     if probe.refusal is not None:
         return ReportLine(tools.GIT.label, "UNUSABLE", f"{detail}; {probe.refusal}")
-    return ReportLine(f"{tools.GIT.label}{_version_text(probe)}", "FOUND", detail)
+    return ReportLine(f"{tools.GIT.label}{_version_text(probe)}", "FOUND", f"{detail}{_newer_needs(probe)}")
 
 
 def _deploy_lines(checkout: bool) -> list[ReportLine]:
@@ -288,7 +294,7 @@ def _tool_line(
         return ReportLine(f"{tool.label}{_version_text(probe)}", "OUTDATED", f"{lead}needs {minimum} or newer")
     found = "OPTIONAL" if optional else "FOUND"
     detail = f"{used_by}; {skipped_text(probe.skipped)}" if probe.skipped else used_by
-    return ReportLine(f"{tool.label}{_version_text(probe)}", found, detail)
+    return ReportLine(f"{tool.label}{_version_text(probe)}", found, f"{detail}{_newer_needs(probe)}")
 
 
 def run(arguments: list[str], paths: Paths) -> int:

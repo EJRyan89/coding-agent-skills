@@ -70,8 +70,8 @@ def test_any_other_text_is_no_date(text: str) -> None:
 )
 def test_a_time_in_the_one_form_is_read_as_its_utc_moment(text: str, expected: datetime) -> None:
     found = calendar_date.utc_moment(text)
-    assert found == expected
     assert found is not None
+    assert found == expected
     assert found.tzinfo is UTC
     assert calendar_date.required_moment(text) == expected
 
