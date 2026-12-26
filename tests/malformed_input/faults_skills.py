@@ -462,6 +462,26 @@ def inline_run_with_a_result(fixture: Fixture) -> None:
     result.write_text("{}\n", encoding="utf-8")
 
 
+def reviewed_run(fixture: Fixture) -> None:
+    """An inline run whose one role has written a valid result, which next-role sealed and check accepted, recorded as
+    a review of a configured pull request, which finalize writes to the archive, rather than as a canary."""
+    INLINE_RUN(fixture)
+    values = fixture.values()
+    run = Path(RUN.format(**values))
+    result = {"model": "a model", "summary": "Reviewed.", "findings": [], "prior_dispositions": []}
+    Path(INLINE_RESULT.format(**values)).write_text(json.dumps(result), encoding="utf-8")
+    for command in ("next-role", "check"):
+        subprocess.run(
+            [sys.executable, "-B", str(REPOSITORY / PIPELINE), command, "--run", str(run)],
+            cwd=fixture.work,
+            env=git_environment(fixture),
+            check=True,
+            capture_output=True,
+        )
+    state = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    (run / "run.json").write_text(json.dumps({**state, "canary": False}), encoding="utf-8")
+
+
 def batch(fixture: Fixture) -> None:
     """The configuration, and a batch file enumerate wrote for the repository, listing no pull request."""
     review_core_config(fixture)
@@ -480,6 +500,28 @@ def batch(fixture: Fixture) -> None:
         },
     }
     Path(BATCH.format(**fixture.values())).write_text(json.dumps(value), encoding="utf-8")
+
+
+def batch_with_a_merged_pull(fixture: Fixture) -> None:
+    """As `batch`, listing a merged pull request, whose reviews advance looks for in the archive."""
+    batch(fixture)
+    path = Path(BATCH.format(**fixture.values()))
+    value = json.loads(path.read_text(encoding="utf-8"))
+    value["repositories"][REPOSITORY_NAME]["eligible"] = [
+        {
+            "number": 1,
+            "title": "Add a line",
+            "url": f"https://github.com/{REPOSITORY_NAME}/pull/1",
+            "state": "MERGED",
+            "isDraft": False,
+            "baseRefName": "main",
+            "baseRefOid": "a" * 40,
+            "headRefName": "change",
+            "headRefOid": "b" * 40,
+            "mergedAt": "2026-01-01T00:00:00Z",
+        }
+    ]
+    path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def batch_over_state(fixture: Fixture) -> None:
@@ -582,6 +624,7 @@ FLAGS_LOCK = f"{CODE_REVIEW}/.locks/flags.lock"
 STATE_LOCK = f"{CODE_REVIEW}/.locks/state.lock"
 ARCHIVE = "{root}/archive"
 ARCHIVED_PULL = "{root}/archive/example/one/pulls/12"
+ARCHIVE_LOCK = f"{ARCHIVE}/.locks/example__inventory#1.lock"
 CLEANUP_POLICY = "{checkout}/skills/repo-cleanup/references/cleanup-policy.json"
 PLANS = "{root}/plans"
 CLEANUP_PLAN = f"{PLANS}/repo.json"
@@ -1364,8 +1407,16 @@ DRIVERS: list[Driver] = [
     run_driver("validate-result", ("--run", RUN, "--role", ROLE), SUBAGENT_RUN, (RUN_STATE, RUN_PLAN)),
     run_driver("check", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE, RUN_PLAN)),
     run_driver("finalize", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
+    Driver(PIPELINE, "finalize", ("finalize", "--run", RUN), prepare=reviewed_run, folders=(ARCHIVE, ARCHIVE_LOCK)),
     run_driver("unfinalized", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
-    Driver(PIPELINE, "advance", ("advance", "--batch", BATCH), prepare=batch, inputs=(BATCH, CONFIG)),
+    Driver(
+        PIPELINE,
+        "advance",
+        ("advance", "--batch", BATCH),
+        prepare=batch_with_a_merged_pull,
+        inputs=(BATCH, CONFIG),
+        folders=(ARCHIVE,),
+    ),
     Driver(
         PIPELINE,
         "advance",
