@@ -160,7 +160,9 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
       count, so another reviewer's finding fails nothing, only R's own diff need be read, and the expectation fails a
       review that names no run of R
   {"kind": "only_at", "path": P, "lines": [N, ...]}
-      every finding, whatever its severity, is at P on one of the lines, as a review of one edited line should be
+      every finding, whatever its severity, is at P on one of the lines, as a review of one edited line should be. It
+      fails a review that left a changed file or a line of a reviewer's diff unread, as an unscoped `no_finding_above`
+      does
   {"kind": "verdict", "verdict": "APPROVED" | "CHANGES_REQUESTED" | "INCOMPLETE"}
   {"kind": "not_run", "source": R}
       the review names no run of the reviewer R among its reviewers, so a route gated by a `when` condition stayed

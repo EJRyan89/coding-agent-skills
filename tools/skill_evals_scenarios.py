@@ -487,6 +487,9 @@ def only_at_expectation(spec: Mapping[str, object]) -> Expectation:
     path, lines = _path(spec["path"]), _lines(spec["lines"])
 
     def check(record: Record) -> str | None:
+        unseen = _unseen(record, None)
+        if unseen is not None:
+            return unseen
         elsewhere = [
             f"{finding['severity']} at {finding['path']}:{finding['line']}"
             for finding in findings(record)

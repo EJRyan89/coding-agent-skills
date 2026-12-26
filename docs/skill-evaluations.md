@@ -121,9 +121,9 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   scenario's changed files and title with every `when` condition taken as open, and giving the generic reviewer no
   file once a specialist matches one when the manifest sets `uncovered` to `ignore`; a scenario naming a file that
   reviewer never reviews fails to load, since nothing the reviewer raises would ever be judged there.
-- **Silence on what nobody read:** a `no_finding_above`, scoped or not, fails a review that could not read every
-  changed file (its coverage lists unavailable sources), and one a reviewer of which left lines of its diff unread, a
-  scoped one's own reviewer alone. The verdict does not decide it, since a blocking finding records
+- **Silence on what nobody read:** a `no_finding_above`, scoped or not, and an `only_at` each fail a review that could
+  not read every changed file (its coverage lists unavailable sources), and one a reviewer of which left lines of its
+  diff unread, a scoped one's own reviewer alone. The verdict does not decide it, since a blocking finding records
   `CHANGES_REQUESTED` over `INCOMPLETE`, and a reviewer's silence on what it never read shows nothing.
 - **A defect with several fair anchors:** a `finding` may give `at`, two places or more on distinct paths, in place
   of `path` and `lines`, when a defect passes through several files and a reviewer may fairly anchor it at any of

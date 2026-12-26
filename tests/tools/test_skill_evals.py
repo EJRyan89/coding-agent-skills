@@ -1299,6 +1299,37 @@ class LoaderTests(unittest.TestCase):
         write_scenario(self.root, "case", scenario_spec())
         (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
         self.assertEqual((None, None), (scenario.document, scenario.base))
+        with (
+            self.assertRaisesRegex(ScenarioError, "^case is a fixture scenario, with no document$"),
+            skill_evals_scenarios.document_fixture(scenario),
+        ):
+            self.fail("a fixture was made of no document")
+
+    def test_a_change_that_cannot_be_read_is_refused_by_what_the_scenario_reviews(self) -> None:
+        for fields, reviewed in (({"document": "draft.md"}, "document"), ({}, "fixture")):
+            directory = write_scenario(self.root, "case", scenario_spec(**fields))
+            (directory / "draft.md").write_bytes(b"# Draft\n")
+            (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+            for error in (skill_evals_scenarios.FixtureError("no diff"), OSError("no diff")):
+                with (
+                    self.subTest(reviewed=reviewed, error=error),
+                    mock.patch.object(skill_evals_scenarios, "fixture_change", side_effect=error),
+                    self.assertRaisesRegex(ScenarioError, f"^cannot read the {reviewed}'s change: no diff$"),
+                ):
+                    skill_evals_scenarios.scenario_change(scenario)
+
+    def test_a_word_document_or_a_pdf_keeps_its_bytes_where_a_text_document_s_line_endings_are_normalized(self) -> None:
+        old, new = b"PK\x03\x04 old\r\nend\r\n", b"PK\x03\x04 new\r\nend\r\n"
+        for name, held in (("draft.docx", (old, new)), ("draft.pdf", (old, new)), ("draft.md", None)):
+            with self.subTest(name=name):
+                base = f"base-{name}"
+                directory = write_scenario(self.root, "case", scenario_spec(document=name, base=base))
+                (directory / base).write_bytes(old)
+                (directory / name).write_bytes(new)
+                (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+                with skill_evals_scenarios.document_fixture(scenario) as fixture:
+                    trees = tuple((fixture / tree / name).read_bytes() for tree in ("base", "head"))
+                self.assertEqual(held or (b"PK\x03\x04 old\nend\n", b"PK\x03\x04 new\nend\n"), trees)
 
 
 class FindingTests(unittest.TestCase):
@@ -1669,6 +1700,25 @@ class OnlyAtTests(unittest.TestCase):
             "found SUGGESTION at draft.md:3, SHOULD_FIX at other.md:17",
             check(self.spec, record([*there, *elsewhere]), "initial"),
         )
+
+    def test_silence_elsewhere_is_no_pass_when_part_of_the_change_went_unread(self) -> None:
+        # The finding there blocks, so the verdict is CHANGES_REQUESTED whatever went unread.
+        there = [finding("draft.md", 17, "MUST_FIX", source="design-review")]
+        unavailable = record(there, "CHANGES_REQUESTED", reviewers=["design-review"], unavailable=["other.md"])
+        self.assertEqual(
+            "the review could not read every changed file: the review's coverage lists unavailable sources other.md",
+            check(self.spec, unavailable, "initial"),
+        )
+        partial = record(there, "CHANGES_REQUESTED")
+        for unread, failure in (
+            ([[21, 40]], "design-review did not read all of its diff: lines 21-40 went unread"),
+            ([], None),
+        ):
+            with self.subTest(unread=unread):
+                partial["review"]["reviewers"] = [
+                    {"id": "design-review", "dispositions_only": False, "diff_read": diff_read(40, unread)}
+                ]
+                self.assertEqual(failure, check(self.spec, partial, "initial"))
 
     def test_label_and_fields(self) -> None:
         self.assertEqual("only_at draft.md:17", skill_evals_scenarios.expectation(self.spec, "initial").label)
