@@ -1304,6 +1304,23 @@ class CheckoutRemoteTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeContractError, "origin mismatch: expected example/two, found example/one"):
             self.verify("https://github.com/example/one.git", "example/two")
 
+    def test_a_github_origin_git_fetches_from_a_mirror_or_another_repository_is_refused(self) -> None:
+        # The configured URL names example/one, while the checkout's commits come from where git fetches.
+        for base, refusal in (
+            ("https://mirror.example.invalid/one.git", "not a recognizable GitHub"),
+            ("/srv/mirror/one.git", "not a recognizable GitHub"),
+            ("https://github.com/example/two.git", "origin mismatch: expected example/one, found example/two"),
+        ):
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as directory:
+                checkout = Path(directory)
+                url = "https://github.com/example/one.git"
+                for arguments in (["init", "-q"], ["remote", "add", "origin", url]):
+                    subprocess.run(["git", "-C", directory, *arguments], check=True)
+                verify_checkout_remote(checkout, "example/one")
+                subprocess.run(["git", "-C", directory, "config", f"url.{base}.insteadOf", url], check=True)
+                with self.assertRaisesRegex(RuntimeContractError, refusal):
+                    verify_checkout_remote(checkout, "example/one")
+
 
 class PrepareGitRunnerTests(unittest.TestCase):
     """One prepare's git runner asks an identical query of origin or of a full object id once, until a command that

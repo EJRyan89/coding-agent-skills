@@ -1410,7 +1410,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `pull_carried:carried`, `review_insights:decide_custom`, which decides only the custom-candidate rules
   whose IDs the user was shown, `review_records:review_identity`, a review's repository, number, head, base tip, and
   version, so a reader that groups, compares, or relays reviews never takes a later review of one head, as a
-  re-review on another base is, for the one before
+  re-review on another base is, for the one before, `github_remote:remote_repository`, the GitHub repository git
+  fetches a remote from, so a pull request that decides a branch's deletion is the one its commits went to
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_pull_carried.py::CarriedTests`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_a_worktree_at_main_that_reuses_a_merged_branch_s_name_is_not_named`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_a_worktree_with_its_own_commit_that_reuses_a_merged_branch_s_name_is_not_named`,
@@ -1418,7 +1419,9 @@ or removed fails validation until its pattern follows it.
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_only_an_open_pull_request_of_this_repository_holds_a_merged_worktree_s_line_back`,
   `skills/review-insights/scripts/test_review_insights.py::AnalyzerTests::test_custom_candidates_a_regenerated_report_added_are_refused_and_nothing_is_decided`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_reviews_are_keyed_only_by_their_one_helper_s_identity`,
-  `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`
+  `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_remote_s_url_is_read_only_through_its_one_helper`,
+  `skills/repo-cleanup/scripts/test_repo_cleanup.py::SweepTests::test_a_pull_request_merged_only_in_the_repository_origin_was_rewritten_from_deletes_nothing`
 - **Search for:** a branch, a ref, or a path compared by name, `== branch` or `in branches`, in a decision that a
   pull request is merged, a worktree retired, or a file owned; a `headRefName` read where a `headRefOid` or a commit
   is meant; a name or a head read from another repository's pull request, `isCrossRepository` true, in a decision
@@ -1426,8 +1429,9 @@ or removed fails validation until its pattern follows it.
   as the union of the flags or the count of the items a question named, rather than the items' own IDs, so an item
   added since passes as confirmed; a review keyed, relayed, or retried by its head alone, `["pull_request"]["head_sha"]`
   as a key, "once per head", or a fake change detector's `since_sha == head_sha`, where the same head on another base
-  is another review.
-- **Examples:** #1901, #2238, #2722, #3182
+  is another review; `"--get-all"`, `"--get"`, or `"get-url"` of a remote's URL outside `github_remote.py`, where the
+  configured URL and the one `insteadOf` makes of it can name two repositories.
+- **Examples:** #1901, #2238, #2722, #3182, #3244
 
 ### A time option is a positive finite number of seconds
 

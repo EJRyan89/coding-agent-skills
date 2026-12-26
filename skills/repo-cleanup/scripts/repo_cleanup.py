@@ -74,12 +74,11 @@ from git_client import GitClient, GitResult
 from git_worktrees import Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
 from github_client import Runner as GhRunner
-from github_remote import github_repository
+from github_remote import SeveralUrls, remote_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import COUNT_START, listed_name, quoted
 from path_containment import refused_in, relative_within, within
 from path_keys import name_key, name_matches, path_key
-from remote_url import several_urls
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
@@ -449,23 +448,15 @@ def uncommitted(services: Services, path: str) -> str:
 
 
 def name_with_owner(services: Services, root: str | Path) -> str | None:
-    """owner/name of a github.com origin, from the configured URL or its insteadOf expansion; None when git answers
-    that origin has no URL, or the URL names no GitHub repository. An origin with more than one URL raises, since git
-    fetches from the first, an empty one resetting the list, while `config --get` answers the last, so which
-    repository GitHub should be asked about cannot be told. Any other git failure raises."""
-    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
-    values = quiet(services, root, "config", "-z", "--get-all", "remote.origin.url")
-    if values is None:
-        return None
-    urls = values.removesuffix("\0").split("\0")
-    if len(urls) > 1:
-        raise CleanupError(several_urls("origin", urls))
-    configured = urls[0]
-    repository = github_repository(configured)
-    if repository:
-        return repository
-    # The URL with insteadOf applied, which only `remote get-url` gives.
-    return github_repository(git_output(services, root, "remote", "get-url", "origin"))
+    """owner/name of the GitHub repository git fetches origin from, as `remote_repository` reads it, whose pull requests
+    decide which branches are deleted; None when origin has no URL or names no GitHub repository. An origin with more
+    than one URL raises, and so does any git failure."""
+    try:
+        return remote_repository(services.git, root).repository
+    except SeveralUrls as exc:
+        raise CleanupError(str(exc)) from exc
+    except git_client.GitError as exc:
+        raise git_failure(root, "reading origin's URL", exc) from exc
 
 
 # Branches and worktrees -----------------------------------------------------------------------------------------
