@@ -273,8 +273,8 @@ or removed fails validation until its pattern follows it.
   `rg -nU "returncode != 0[^\n]*:\n\s+(raise \w+\(|return )f?\"[^\"\n]*\"" -g '*.py'`, a failed command raised or
   returned by its name or exit code alone, dropping the stderr or output that says why; an `except` that returns or
   raises fixed text in place of the exception's;
-  `rg -n "(exited|exit code|status)[^\"]*\{\w*(code|status)\}" -g '*.py'`, a message that gives an exit code its
-  function was handed, which the policy does not read, so `-15` or `3221225477` reads as a code the program chose;
+  `rg -n "(exits|exited|exit code|status)[^\"]*\{\w*(code|status)\}" -g '*.py'`, a message that gives an exit code its
+  function was handed or a helper returned, which the policy does not read, so `-15` or `3221225477` reads as a code the program chose;
   a measurement printed for a file beside the line that says it could
   not be measured, or a file a reader skips where its docstring says the command fails on one;
   an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program

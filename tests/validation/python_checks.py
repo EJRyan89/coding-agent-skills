@@ -2892,8 +2892,9 @@ def reason_problems(root: Path, files: list[Path]) -> list[str]:
 # A code that is a field of a line, whose form a document gives, stays the number alone, and the module states why in
 # a module-level EXIT_FIELD_ALLOWED = {scope: reason}.
 #
-# Stated limits: a code read through an attribute or a name another function binds, as a helper's parameter, so such a
-# helper's own tests hold it; and a code formatted by `%`, `.format`, `+ str()`, or a join.
+# Stated limits: a code read through an attribute or a name another function binds, as a helper's parameter, or one a
+# helper returned, so the tests of the function that states it hold it; and a code formatted by `%`, `.format`,
+# `+ str()`, or a join.
 EXIT_FIELD_ALLOWANCE = "EXIT_FIELD_ALLOWED"
 EXIT_WAITS = frozenset({"wait", "poll"})
 STRING_MAKERS = frozenset({"str", "repr"})
