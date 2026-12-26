@@ -5425,6 +5425,28 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         said = ("frame " * 100 + "ValueError: boom")[-500:].lstrip()
         self.assertEqual(f"Condition script failed: tools/window.py: ...{said}", str(raised.exception))
 
+    def test_a_condition_script_that_printed_nothing_is_named_by_its_exit_code(self) -> None:
+        for code, stated in (
+            (2, "2"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            ended = subprocess.CompletedProcess([], code, b"", b"")
+            with (
+                self.subTest(code=code),
+                mock.patch.object(rs, "run_bounded", return_value=ended),
+                self.assertRaises(rs.SpecialistError) as raised,
+            ):
+                rs.evaluate_condition(
+                    self.root,
+                    "tools/window.py",
+                    self.root,
+                    self.root,
+                    diff_file=self.root / "diff.patch",
+                    output=self.root / "out" / "condition",
+                )
+            self.assertEqual(f"Condition script failed: tools/window.py: exit code {stated}", str(raised.exception))
+
     def test_a_condition_script_reads_no_stdin_of_the_reviews(self) -> None:
         self.use_condition(
             "import sys\ngiven = sys.stdin.read()\nprint(repr(given))\nsys.exit(0 if given == '' else 2)\n",
