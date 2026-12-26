@@ -3369,8 +3369,8 @@ def given_closing_issues(
 # Their names, output, and annotations come from CI, which runs the author's code and prints its tests' names and
 # messages, so the file is untrusted, and each text in it is bounded: a name and a title to CI_TEXT_CHARACTERS, a
 # summary to CI_SUMMARY_CHARACTERS, a message to CI_MESSAGE_CHARACTERS, and each split into lines as an issue's body
-# is. The first CI_FAILING_GIVEN failing runs are given their output and up to CI_ANNOTATIONS_GIVEN of their
-# failure annotations, of the first CI_ANNOTATIONS_READ GitHub lists; every failing run is named.
+# is. The first CI_FAILING_GIVEN failing checks are given their output and up to CI_ANNOTATIONS_GIVEN of their
+# failure annotations, of the first CI_ANNOTATIONS_READ GitHub lists; every failing check is named.
 CI_RESULTS_FILE = "ci-results.json"
 CI_FAILING_GIVEN = 10
 CI_ANNOTATIONS_READ = 50
@@ -3460,15 +3460,16 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
     `GitHubClient.list_check_runs` gives them, of the `total` GitHub counts, with the `annotations` read of each
     failing run by its ID, and optionally `annotation_errors`, why a run's annotations could not be read, by its ID;
     or `error`, why that listing failed. Optionally `others`, as `GitHubClient.list_checks_without_runs` gives them,
-    with the `others_unread` it counts, or `others_error`, why that listing failed. Either error makes a head with
-    nothing failing `unread`, never passing.
+    with the `others_unread` it counts, or `others_error`, why that listing failed. A listing that failed counts as
+    one check not read, and makes a head with nothing failing `unread`, never passing.
 
     The account names each failing check, as K1, K2, and so on, the runs first, each in GitHub's order, by which
     reviewers account for it, and the checks not finished and cancelled, so a prompt states them from the request,
     never from the file."""
     listed = list(read.get("runs", []))
     runs = [*listed, *_beside_runs(listed, read.get("others", []))]
-    total = max(read.get("total", 0), len(listed)) + len(runs) - len(listed) + read.get("others_unread", 0)
+    unread = read.get("others_unread", 0) + sum(key in read for key in ("error", "others_error"))
+    total = max(read.get("total", 0), len(listed)) + len(runs) - len(listed) + unread
     failing_runs = [run for run in runs if run["conclusion"] in FAILING_CONCLUSIONS]
     failing: list[CiRun] = [
         {
@@ -3511,7 +3512,7 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
 def _ci_output(
     run: Mapping[str, Any], annotations: Sequence[Mapping[str, Any]], given: bool, unread: str | None = None
 ) -> dict[str, Any]:
-    """A failing run's output as the file gives it: its title, its summary's lines, and its failure annotations,
+    """A failing check's output as the file gives it: its title, its summary's lines, and its failure annotations,
     each bounded and saying whether it was cut, with how many failure annotations it had of those read; or, past the
     runs given their output, why none is. When its annotations could not be read, `unread` says why, in their place."""
     if not given:

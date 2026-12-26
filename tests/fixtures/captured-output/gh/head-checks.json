@@ -8,11 +8,11 @@
       "checkSuites": {
        "totalCount": 5,
        "nodes": [
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 2}, "workflowRun": {"runNumber": 5931, "event": "dynamic", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891985886", "workflow": {"databaseId": 374823940, "name": "CodeQL"}}},
-        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 7073, "event": "pull_request", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993094", "workflow": {"databaseId": 374772863, "name": "Validation"}}},
-        {"status": "COMPLETED", "conclusion": "FAILURE", "checkRuns": {"totalCount": 8}, "workflowRun": {"runNumber": 3466, "event": "pull_request", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281", "workflow": {"databaseId": 388753680, "name": "Mutation"}}},
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null}
+        {"status": "QUEUED", "conclusion": null, "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 2}, "failed": {"totalCount": 0}, "passed": {"totalCount": 2}, "workflowRun": {"runNumber": 5931, "event": "dynamic", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891985886", "workflow": {"databaseId": 374823940, "name": "CodeQL"}}},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 7073, "event": "pull_request", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993094", "workflow": {"databaseId": 374772863, "name": "Validation"}}},
+        {"status": "COMPLETED", "conclusion": "FAILURE", "branch": null, "checkRuns": {"totalCount": 8}, "failed": {"totalCount": 1}, "passed": {"totalCount": 7}, "workflowRun": {"runNumber": 3466, "event": "pull_request", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281", "workflow": {"databaseId": 388753680, "name": "Mutation"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null}
        ]
       }
      }
@@ -41,34 +41,38 @@
    "data": {
     "repository": {
      "object": {
-      "status": {"contexts": [{"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}]},
+      "status": {
+       "contexts": [
+        {"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}
+       ]
+      },
       "checkSuites": {
        "totalCount": 24,
        "nodes": [
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 147582, "event": "push", "url": "https://github.com/example/one/actions/runs/1147582", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null}
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "FAILURE", "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 147582, "event": "push", "url": "https://github.com/example/one/actions/runs/1147582", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "branch": {"prefix": "refs/heads/", "name": "branch 1"}, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": null}
        ]
       }
      }
@@ -91,8 +95,8 @@
       "checkSuites": {
        "totalCount": 2,
        "nodes": [
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 143, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/1143", "workflow": {"databaseId": 1, "name": ""}}}
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 143, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/1143", "workflow": {"databaseId": 1, "name": ""}}}
        ]
       }
      }
@@ -120,36 +124,43 @@
       "checkSuites": {
        "totalCount": 4,
        "nodes": [
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 9134, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/19134", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 19469, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/219469", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
-        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 27740, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/327740", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
-        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 404236, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4404236", "workflow": {"databaseId": 4, "name": "workflow 4"}}}
+        {"status": "QUEUED", "conclusion": null, "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 9134, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/19134", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "QUEUED", "conclusion": null, "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 19469, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/219469", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "QUEUED", "conclusion": null, "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 27740, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/327740", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 404236, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4404236", "workflow": {"databaseId": 4, "name": "workflow 4"}}}
        ]
       }
      }
     }
    }
   },
-  "check_runs": {"total_count": 0, "check_runs": []}
+  "check_runs": {
+   "total_count": 0,
+   "check_runs": []
+  }
  },
  "awaiting-approval": {
   "graphql": {
    "data": {
     "repository": {
      "object": {
-      "status": {"contexts": [{"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}]},
+      "status": {
+       "contexts": [
+        {"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}
+       ]
+      },
       "checkSuites": {
        "totalCount": 9,
        "nodes": [
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 79953, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/179953", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
-        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 109181, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/2109181", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
-        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 133692, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3133692", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
-        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 829007, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4829007", "workflow": {"databaseId": 4, "name": "workflow 4"}}},
-        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 588859, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/5588859", "workflow": {"databaseId": 5, "name": "workflow 5"}}},
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "NEUTRAL", "checkRuns": {"totalCount": 1}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 79959, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/179959", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 142778, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/6142778", "workflow": {"databaseId": 6, "name": "workflow 6"}}}
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 3}, "failed": {"totalCount": 0}, "passed": {"totalCount": 3}, "workflowRun": {"runNumber": 79953, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/179953", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 109181, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/2109181", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 133692, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3133692", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 829007, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4829007", "workflow": {"databaseId": 4, "name": "workflow 4"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 588859, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/5588859", "workflow": {"databaseId": 5, "name": "workflow 5"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "NEUTRAL", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 3}, "failed": {"totalCount": 0}, "passed": {"totalCount": 3}, "workflowRun": {"runNumber": 79959, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/179959", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 142778, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/6142778", "workflow": {"databaseId": 6, "name": "workflow 6"}}}
        ]
       }
      }
@@ -193,32 +204,42 @@
         {"context": "status 13", "state": "SUCCESS", "targetUrl": "https://example.com/status/13"}
        ]
       },
-      "checkSuites": {"totalCount": 0, "nodes": []}
+      "checkSuites": {
+       "totalCount": 0,
+       "nodes": []
+      }
      }
     }
    }
   },
-  "check_runs": {"total_count": 0, "check_runs": []}
+  "check_runs": {
+   "total_count": 0,
+   "check_runs": []
+  }
  },
  "two-blank-workflow-names": {
   "graphql": {
    "data": {
     "repository": {
      "object": {
-      "status": {"contexts": [{"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}]},
+      "status": {
+       "contexts": [
+        {"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}
+       ]
+      },
       "checkSuites": {
        "totalCount": 10,
        "nodes": [
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 141860, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141860", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 78981, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278981", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
-        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 534, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3534", "workflow": {"databaseId": 3, "name": ""}}},
-        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 141861, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141861", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 78982, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278982", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
-        {"status": "COMPLETED", "conclusion": "NEUTRAL", "checkRuns": {"totalCount": 1}, "workflowRun": null},
-        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 535, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3535", "workflow": {"databaseId": 3, "name": ""}}},
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 78984, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278984", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
-        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 141863, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141863", "workflow": {"databaseId": 1, "name": "workflow 1"}}}
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 141860, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141860", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 3}, "failed": {"totalCount": 0}, "passed": {"totalCount": 3}, "workflowRun": {"runNumber": 78981, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278981", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 534, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3534", "workflow": {"databaseId": 3, "name": ""}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 141861, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141861", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 3}, "failed": {"totalCount": 0}, "passed": {"totalCount": 3}, "workflowRun": {"runNumber": 78982, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278982", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "NEUTRAL", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "branch": null, "checkRuns": {"totalCount": 0}, "failed": {"totalCount": 0}, "passed": {"totalCount": 0}, "workflowRun": {"runNumber": 535, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3535", "workflow": {"databaseId": 3, "name": ""}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 3}, "failed": {"totalCount": 0}, "passed": {"totalCount": 3}, "workflowRun": {"runNumber": 78984, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278984", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 141863, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141863", "workflow": {"databaseId": 1, "name": "workflow 1"}}}
        ]
       }
      }
@@ -242,6 +263,75 @@
     {"id": 12, "name": "check 2", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/12", "output": {"annotations_count": 0}},
     {"id": 13, "name": "check 5", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/13", "output": {"annotations_count": 4}},
     {"id": 14, "name": "check 6", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/14", "output": {"annotations_count": 0}}
+   ]
+  }
+ },
+ "running-with-every-run-finished": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": null,
+      "checkSuites": {
+       "totalCount": 12,
+       "nodes": [
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 37481, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/137481", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 8}, "failed": {"totalCount": 0}, "passed": {"totalCount": 8}, "workflowRun": {"runNumber": 54081, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/254081", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 8}, "failed": {"totalCount": 0}, "passed": {"totalCount": 8}, "workflowRun": {"runNumber": 132390, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/3132390", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 3}, "failed": {"totalCount": 0}, "passed": {"totalCount": 3}, "workflowRun": {"runNumber": 116468, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4116468", "workflow": {"databaseId": 4, "name": "workflow 4"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 5}, "failed": {"totalCount": 0}, "passed": {"totalCount": 5}, "workflowRun": {"runNumber": 2743, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/52743", "workflow": {"databaseId": 5, "name": "workflow 5"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 4}, "failed": {"totalCount": 0}, "passed": {"totalCount": 4}, "workflowRun": {"runNumber": 263268, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/6263268", "workflow": {"databaseId": 6, "name": "workflow 6"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 493666, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/7493666", "workflow": {"databaseId": 7, "name": "workflow 7"}}},
+        {"status": "IN_PROGRESS", "conclusion": null, "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 67420, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/867420", "workflow": {"databaseId": 8, "name": "workflow 8"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 2}, "failed": {"totalCount": 0}, "passed": {"totalCount": 2}, "workflowRun": {"runNumber": 101102, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/9101102", "workflow": {"databaseId": 9, "name": "workflow 9"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 14834, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1014834", "workflow": {"databaseId": 10, "name": "workflow 10"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "branch": null, "checkRuns": {"totalCount": 1}, "failed": {"totalCount": 0}, "passed": {"totalCount": 1}, "workflowRun": {"runNumber": 841, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/11841", "workflow": {"databaseId": 11, "name": "workflow 11"}}}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {
+   "total_count": 36,
+   "check_runs": [
+    {"id": 1, "name": "check 1", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/1", "output": {"annotations_count": 0}},
+    {"id": 2, "name": "check 2", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/2", "output": {"annotations_count": 0}},
+    {"id": 3, "name": "check 3", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/3", "output": {"annotations_count": 0}},
+    {"id": 4, "name": "check 4", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/4", "output": {"annotations_count": 0}},
+    {"id": 5, "name": "check 5", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/5", "output": {"annotations_count": 1}},
+    {"id": 6, "name": "check 6", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/6", "output": {"annotations_count": 1}},
+    {"id": 7, "name": "check 7", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/7", "output": {"annotations_count": 0}},
+    {"id": 8, "name": "check 8", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/8", "output": {"annotations_count": 0}},
+    {"id": 9, "name": "check 9", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/9", "output": {"annotations_count": 0}},
+    {"id": 10, "name": "check 10", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/10", "output": {"annotations_count": 0}},
+    {"id": 11, "name": "check 11", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/11", "output": {"annotations_count": 0}},
+    {"id": 12, "name": "check 12", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/12", "output": {"annotations_count": 0}},
+    {"id": 13, "name": "check 13", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/13", "output": {"annotations_count": 0}},
+    {"id": 14, "name": "check 14", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/14", "output": {"annotations_count": 0}},
+    {"id": 15, "name": "check 15", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/15", "output": {"annotations_count": 0}},
+    {"id": 16, "name": "check 8", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/16", "output": {"annotations_count": 0}},
+    {"id": 17, "name": "check 9", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/17", "output": {"annotations_count": 0}},
+    {"id": 18, "name": "check 10", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/18", "output": {"annotations_count": 0}},
+    {"id": 19, "name": "check 11", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/19", "output": {"annotations_count": 0}},
+    {"id": 20, "name": "check 12", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/20", "output": {"annotations_count": 0}},
+    {"id": 21, "name": "check 13", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/21", "output": {"annotations_count": 0}},
+    {"id": 22, "name": "check 14", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/22", "output": {"annotations_count": 0}},
+    {"id": 23, "name": "check 15", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/23", "output": {"annotations_count": 0}},
+    {"id": 24, "name": "check 16", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/24", "output": {"annotations_count": 0}},
+    {"id": 25, "name": "check 17", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/25", "output": {"annotations_count": 0}},
+    {"id": 26, "name": "check 18", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/26", "output": {"annotations_count": 0}},
+    {"id": 27, "name": "check 19", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/27", "output": {"annotations_count": 1}},
+    {"id": 28, "name": "check 20", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/28", "output": {"annotations_count": 0}},
+    {"id": 29, "name": "check 21", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/29", "output": {"annotations_count": 1}},
+    {"id": 30, "name": "check 22", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/30", "output": {"annotations_count": 2}},
+    {"id": 31, "name": "check 23", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/31", "output": {"annotations_count": 4}},
+    {"id": 32, "name": "check 24", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/32", "output": {"annotations_count": 0}},
+    {"id": 33, "name": "check 25", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/33", "output": {"annotations_count": 0}},
+    {"id": 34, "name": "check 26", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/34", "output": {"annotations_count": 0}},
+    {"id": 35, "name": "check 27", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/35", "output": {"annotations_count": 0}},
+    {"id": 36, "name": "check 28", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/36", "output": {"annotations_count": 0}}
    ]
   }
  }

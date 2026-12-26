@@ -130,7 +130,8 @@ class CiReportTests(unittest.TestCase):
                     row.format(number=3, text="c" * 116 + "&#46;&#46;&#46;"),
                 ]
             )
-            + "\n\n**3/3 addressed**\n\n## CI Failures\n\n| Run | Reviewer | Account |\n|-----|----------|---------|\n"
+            + "\n\n**3/3 addressed**\n\n## CI Failures\n\n"
+            "| Check | Reviewer | Account |\n|-------|----------|---------|\n"
             "| K1 Validation | `generic-review` | Reported as `F001` |\n"
             "| K2 Integration | `generic-review` | Unrelated: A timeout&#46;<br>Not ours&#46; |\n\n",
             report,

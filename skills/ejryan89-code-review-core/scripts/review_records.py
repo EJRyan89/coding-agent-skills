@@ -117,7 +117,7 @@ CI_STATES = ("failing", "passing", "pending", "none", "unread")
 # The conclusions a check fails with, each of which a reviewer accounts for. A cancelled run is not one: most are
 # superseded by a later push's run, so it counts as not finished, named without a disposition.
 FAILING_CONCLUSIONS = ("failure", "timed_out", "action_required", "startup_failure")
-# How a reviewer accounts for a failing check run.
+# How a reviewer accounts for a failing check.
 CI_DISPOSITIONS = ("reported", "unrelated")
 REVIEWER_FIELDS = frozenset({"id", "category", "files", "findings", "retries", "dispositions_only"})
 # Records written before reviewer timing, model reporting, or read counts existed, or by a reviewer that does not
@@ -373,7 +373,7 @@ class CiResults(TypedDict):
 
 
 class CiDisposition(TypedDict):
-    """How one reviewer accounted for one failing check run: `reported` as a finding, which `finding` names, or
+    """How one reviewer accounted for one failing check: `reported` as a finding, which `finding` names, or
     `unrelated` to its files, which `rationale` explains."""
 
     check: str
@@ -1424,7 +1424,7 @@ def _add_review_fields(review: Review, request: dict[str, Any], set_aside: dict[
 
 
 def _record_ci_dispositions(accounts: list[CiDisposition], identifiers: dict[str, str]) -> list[CiDisposition]:
-    """The reviewers' accounts of failing check runs as the record keeps them: each reported one naming the record's
+    """The reviewers' accounts of failing checks as the record keeps them: each reported one naming the record's
     ID of the finding whose candidate key the result named."""
     kept: list[CiDisposition] = []
     for account in accounts:
@@ -2136,8 +2136,8 @@ RECORD_FIELDS = frozenset(
 
 def _validate_ci(value: Any) -> set[str]:
     """The record's account of the head's check runs: a state CI_STATES names, a reason only and always when it is
-    unread, failing runs only when it is failing, each with a failing conclusion and its own ID, and no more runs read
-    than GitHub counts. Returns the failing runs' IDs."""
+    unread, failing checks only when it is failing, each with a failing conclusion and its own ID, and no more runs read
+    than GitHub counts. Returns the failing checks' IDs."""
     path = "record.pull_request.ci"
     ci = READ.json_object(
         value, path, required={"state", "total", "read", "failing", "pending", "cancelled"}, optional={"reason"}
@@ -2171,7 +2171,7 @@ def _validate_ci(value: Any) -> set[str]:
 def _validate_ci_dispositions(
     value: Any, path: str, findings: Set[str], checks: Set[str] | None, reader: FieldReader = READ
 ) -> None:
-    """Each reviewer's account of a failing check run: `reported` with the finding that reports it, or `unrelated`
+    """Each reviewer's account of a failing check: `reported` with the finding that reports it, or `unrelated`
     with a rationale; at most one per reviewer and run, and, with `checks`, only of the runs the record lists
     failing. `reader` reads them as the file that holds them does."""
     seen: set[tuple[str, str]] = set()
@@ -2608,13 +2608,13 @@ def _comments_section(record: ReviewRecord) -> list[str]:
 
 
 def _ci_section(record: ReviewRecord) -> list[str]:
-    """The report's table of how each reviewer accounted for each failing check run: the finding that reports it, or
+    """The report's table of how each reviewer accounted for each failing check: the finding that reports it, or
     why it is unrelated; none for a review whose reviewers gave no account."""
     accounts = record.get("ci_dispositions", [])
     if not accounts:
         return []
     names = {run["id"]: run["name"] for run in record["pull_request"]["ci"]["failing"]}
-    lines = ["## CI Failures", "", "| Run | Reviewer | Account |", "|-----|----------|---------|"]
+    lines = ["## CI Failures", "", "| Check | Reviewer | Account |", "|-------|----------|---------|"]
     for account in accounts:
         said = (
             f"Reported as {_code_cell(account['finding'])}"

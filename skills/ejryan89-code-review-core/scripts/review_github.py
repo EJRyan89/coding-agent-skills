@@ -63,7 +63,7 @@ COMMIT_STATUS_STATES: dict[str, tuple[str, str | None]] = {
     "EXPECTED": ("pending", None),
 }
 # How a workflow run that ended without a check run is read, by its conclusion: one that failed did so before any job
-# ran, whatever word GitHub gives it, and one that needs approval waits for it. One that succeeded is left out.
+# ran, whatever word GitHub gives it, and one that needs approval waits for it.
 UNRUN_WORKFLOW_ENDS: dict[str, tuple[str, str | None]] = {
     "startup_failure": ("completed", "startup_failure"),
     "failure": ("completed", "startup_failure"),
@@ -254,7 +254,8 @@ query($owner: String!, $name: String!, $number: Int!, $first: Int!) {
 
 
 # What a commit's check runs leave out: its commit statuses, and the check suite of each workflow run, which exists
-# even when the workflow failed or waits before any job gave a check run.
+# even when the workflow failed or waits before any job gave a check run, with how many of its own check runs failed
+# and passed. The latest attempt's runs count, as in the listing of check runs.
 HEAD_CHECKS_QUERY = """
 query($owner: String!, $name: String!, $head: GitObjectID!) {
   repository(owner: $owner, name: $name) {
@@ -266,7 +267,15 @@ query($owner: String!, $name: String!, $head: GitObjectID!) {
           nodes {
             status
             conclusion
-            checkRuns(first: 1) { totalCount }
+            branch { prefix name }
+            checkRuns(first: 1, filterBy: {checkType: LATEST}) { totalCount }
+            failed: checkRuns(
+              first: 1
+              filterBy: {checkType: LATEST, conclusions: [FAILURE, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE]}
+            ) { totalCount }
+            passed: checkRuns(first: 1, filterBy: {checkType: LATEST, conclusions: [SUCCESS, NEUTRAL, SKIPPED]}) {
+              totalCount
+            }
             workflowRun { runNumber event url workflow { databaseId name } }
           }
         }
@@ -754,10 +763,10 @@ class GitHubClient:
 
     def list_checks_without_runs(self, repository: str, head: str) -> tuple[list[dict[str, Any]], int]:
         """The checks of a commit its check runs leave out, each in the shape `list_check_runs` gives with an `id` of
-        None and its `kind`: each commit `status`, then each `workflow` whose newest run for an event gave no check
-        run and did not succeed. Also how many statuses and check suites past the first CHECK_RUN_PAGE of each were
-        not read. The suite of an app that started no workflow is no check: GitHub opens one for every installed
-        app, and most never report."""
+        None and its `kind`: each commit `status`, then each `workflow` whose newest run for an event on a branch or
+        tag did not succeed, where none of its own check runs says so. Also how many statuses and check suites past
+        the first CHECK_RUN_PAGE of each were not read. The suite of an app that started no workflow is no check:
+        GitHub opens one for every installed app, and most never report."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.hex_digest(head, "head commit", 40, 64)
         owner, name = repository.split("/", 1)
@@ -1111,12 +1120,12 @@ def _commit_status(value: Any, path: str) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class _WorkflowSuite:
-    """The check suite of a workflow run: the workflow's ID and name, the event and number of the run, and `check`,
-    the check it is when it gave no check run and did not succeed, or None."""
+    """The check suite of a workflow run: the workflow's name, what the run is a run of (the workflow's ID, the event,
+    and the branch or tag, empty when GitHub names none), its number, and `check`, the check it is when it did not
+    succeed and none of its own check runs says so, or None."""
 
-    workflow: int
     name: str
-    event: str
+    runs_of: tuple[int, str, str]
     number: int
     check: dict[str, Any] | None
 
@@ -1128,26 +1137,52 @@ def _workflow_suite(value: Any, path: str) -> _WorkflowSuite | None:
     ended = READ.optional(
         READ.one_of, suite.get("conclusion"), f"{path}.conclusion", _graphql_names(CHECK_RUN_CONCLUSIONS)
     )
-    runs = READ.json_object(suite.get("checkRuns"), f"{path}.checkRuns")
-    count = READ.integer(runs.get("totalCount"), f"{path}.checkRuns.totalCount", minimum=0)
+    ran, failed, passed = (
+        READ.integer(
+            READ.json_object(suite.get(key), f"{path}.{key}").get("totalCount"), f"{path}.{key}.totalCount", minimum=0
+        )
+        for key in ("checkRuns", "failed", "passed")
+    )
+    branch = READ.optional(READ.json_object, suite.get("branch"), f"{path}.branch")
+    ref = (
+        ""
+        if branch is None
+        else "".join(READ.string(branch.get(key), f"{path}.branch.{key}") for key in ("prefix", "name"))
+    )
     run = READ.optional(READ.json_object, suite.get("workflowRun"), f"{path}.workflowRun")
     if run is None:
         return None
     workflow = READ.json_object(run.get("workflow"), f"{path}.workflowRun.workflow")
     name = READ.string(workflow.get("name"), f"{path}.workflowRun.workflow.name", empty=True)
     url = READ.optional(READ.string, run.get("url"), f"{path}.workflowRun.url")
-    conclusion = None if ended is None else ended.lower()
-    check = None
-    if not count and conclusion not in PASSED_CONCLUSIONS:
-        state = (status, None) if conclusion is None else UNRUN_WORKFLOW_ENDS[conclusion]
-        check = _without_run("workflow", name, state, url, "The workflow failed before any job ran")
+    state = _unshown_state(status, None if ended is None else ended.lower(), ran, failed, passed)
+    title = "The workflow failed, though no check run of it did" if ran else "The workflow failed before any job ran"
     return _WorkflowSuite(
-        workflow=READ.integer(workflow.get("databaseId"), f"{path}.workflowRun.workflow.databaseId", minimum=1),
         name=name,
-        event=READ.string(run.get("event"), f"{path}.workflowRun.event"),
+        runs_of=(
+            READ.integer(workflow.get("databaseId"), f"{path}.workflowRun.workflow.databaseId", minimum=1),
+            READ.string(run.get("event"), f"{path}.workflowRun.event"),
+            ref,
+        ),
         number=READ.integer(run.get("runNumber"), f"{path}.workflowRun.runNumber", minimum=1),
-        check=check,
+        check=None if state is None else _without_run("workflow", name, state, url, title),
     )
+
+
+def _unshown_state(
+    status: str, conclusion: str | None, ran: int, failed: int, passed: int
+) -> tuple[str, str | None] | None:
+    """The status and conclusion of a workflow run that did not succeed, as a check's, or None when it did or one of
+    its `ran` check runs says as much: a failure is said only by a run that `failed`, and any other end or wait by a
+    run that is not one of those that `passed`."""
+    if conclusion in PASSED_CONCLUSIONS:
+        return None
+    state = (status, None) if conclusion is None else UNRUN_WORKFLOW_ENDS[conclusion]
+    if state[1] != "startup_failure":
+        return None if ran > passed else state
+    if failed:
+        return None
+    return (status, "timed_out" if conclusion == "timed_out" else "failure") if ran else state
 
 
 def _graphql_names(names: Sequence[str]) -> tuple[str, ...]:
@@ -1156,17 +1191,16 @@ def _graphql_names(names: Sequence[str]) -> tuple[str, ...]:
 
 
 def _unrun_workflows(suites: Sequence[_WorkflowSuite | None]) -> list[dict[str, Any]]:
-    """The check of each workflow whose newest run for an event gave no check run, in GitHub's order. GitHub gives
-    every workflow file it cannot name one shared workflow ID, so none of those is another's newer run."""
+    """The check of each workflow whose newest run for an event on a branch or tag is one, in GitHub's order. GitHub
+    gives every workflow file it cannot name one shared workflow ID, so none of those is another's newer run."""
     started = [suite for suite in suites if suite is not None]
-    newest: dict[tuple[int, str], int] = {}
+    newest: dict[tuple[int, str, str], int] = {}
     for suite in started:
-        key = (suite.workflow, suite.event)
-        newest[key] = max(suite.number, newest.get(key, 0))
+        newest[suite.runs_of] = max(suite.number, newest.get(suite.runs_of, 0))
     return [
         suite.check
         for suite in started
-        if suite.check is not None and (not suite.name.strip() or suite.number == newest[(suite.workflow, suite.event)])
+        if suite.check is not None and (not suite.name.strip() or suite.number == newest[suite.runs_of])
     ]
 
 

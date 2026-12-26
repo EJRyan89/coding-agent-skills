@@ -2052,6 +2052,7 @@ class CiResultsFileTests(unittest.TestCase):
             ("success", "failure", 2),
             ("failure", "success", 2),
             ("success", None, 2),
+            ("cancelled", "success", 2),
         ):
             with self.subTest(run=conclusion, status=twin):
                 run = check_run(1, conclusion, name="ci/build")
@@ -2103,6 +2104,10 @@ class CiResultsFileTests(unittest.TestCase):
             with self.subTest(state=state, read=read):
                 account = self.account(runs, others, **read)
                 self.assertEqual((state, reason), (account["state"], account.get("reason")))
+                # A refused listing counts as one check not read, so no count says each was.
+                unread = read.get("others_unread", ("error" in read) + ("others_error" in read))
+                self.assertEqual(len(runs) + len(others), account["read"])
+                self.assertEqual(account["read"] + unread, account["total"])
 
     def given(
         self,
@@ -2218,7 +2223,7 @@ class CiResultsFileTests(unittest.TestCase):
         self.assertEqual(given, account)
         self.assertEqual("unread", account["state"])
         self.assertEqual(
-            (0, 0, [], [], []), tuple(account[key] for key in ("total", "read", "failing", "pending", "cancelled"))
+            (1, 0, [], [], []), tuple(account[key] for key in ("total", "read", "failing", "pending", "cancelled"))
         )
         self.assertTrue(
             account["reason"].startswith("the check runs could not be read: HTTP 403: Resource not accessible x")

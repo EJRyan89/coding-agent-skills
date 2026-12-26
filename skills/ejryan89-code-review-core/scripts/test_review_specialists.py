@@ -3743,7 +3743,7 @@ class CiPromptTests(unittest.TestCase):
             ),
             (
                 ci_account("failing", total=140, read=100, failing=[failing_run(1), failing_run(2)]),
-                "2 of the 100 checks read failed: K1 and K2. GitHub lists 140 checks; the rest were not read.",
+                "2 of the 100 checks read failed: K1 and K2. The rest of the head's 140 checks were not read.",
             ),
             (
                 ci_account("failing", total=3, read=3, failing=[failing_run(1), failing_run(2), failing_run(3)]),
@@ -3785,8 +3785,8 @@ class CiPromptTests(unittest.TestCase):
         failing = [failing_run(number) for number in range(1, 13)]
         _, text = rs.ci_input({"ci": ci_account("failing", total=140, read=100, failing=failing)})
         self.assertEqual(
-            "12 of the 100 checks read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12.\n"
-            "  GitHub lists 140 checks; the rest were not read.",
+            "12 of the 100 checks read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12. The\n"
+            "  rest of the head's 140 checks were not read.",
             text,
         )
 
@@ -3799,7 +3799,7 @@ class CiPromptTests(unittest.TestCase):
 
 
 class CiDispositionTests(unittest.TestCase):
-    """A role's account of each failing check run it was given, as load_role_result reads it."""
+    """A role's account of each failing check it was given, as load_role_result reads it."""
 
     def account(self, value: Any, ids: list[str], findings: int = 1) -> list[dict[str, Any]]:
         return rs._role_ci_dispositions("python-review", value, ids, findings)

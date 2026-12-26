@@ -33,14 +33,14 @@ CAPTURED: dict[str, dict[str, Any]] = json.loads(
 
 
 def said(answers: dict[str, Any]) -> tuple[str, str, list[str]]:
-    """The state a head with these answers is given, the prompt's sentence of it, and the report's row."""
+    """The state a head with these answers is given, the prompt's sentence of it, and the report's row. GitHub refuses
+    the listing whose answer is None."""
 
     def gh(arguments: Sequence[str]) -> CommandResult:
-        if "graphql" in arguments:
-            return CommandResult(0, json.dumps(answers["graphql"]), "")
         if "/annotations?" in arguments[-1]:
             return CommandResult(0, "[]", "")
-        return CommandResult(0, json.dumps(answers["check_runs"]), "")
+        answer = answers["graphql" if "graphql" in arguments else "check_runs"]
+        return CommandResult(1, "", "HTTP 403") if answer is None else CommandResult(0, json.dumps(answer), "")
 
     read = review_pipeline._read_ci(GitHubClient(gh), "example/one", "a" * 40)
     _, account = review_runtime.given_ci_results(read)
@@ -103,10 +103,38 @@ def said(answers: dict[str, Any]) -> tuple[str, str, list[str]]:
             "not finished&#58; 13 of 13 checks read&#59; 1 not finished",
             id="commit statuses and no check run",
         ),
+        pytest.param(
+            "running-with-every-run-finished",
+            "pending",
+            "None of the 37 checks failed, but 1 had not finished and 0 were cancelled when the review started.",
+            "not finished&#58; 37 of 37 checks read&#59; 1 not finished",
+            id="a workflow still running whose check runs all finished",
+        ),
     ],
 )
 def test_a_head_s_unseen_ci_is_stated(case: str, state: str, sentence: str, row: str) -> None:
     assert said(CAPTURED[case]) == (state, sentence, [f"| **CI** | {row} |"])
+
+
+def suite(
+    event: str, number: int, conclusion: str, *, runs: int = 0, passed: int = 0, branch: str = "refs/heads/work"
+) -> dict[str, Any]:
+    """The check suite of a run of the workflow Build whose `runs` check runs did not fail, `passed` of them passing."""
+    folder, _, name = branch.rpartition("/")
+    return {
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "branch": {"prefix": f"{folder}/", "name": name},
+        "checkRuns": {"totalCount": runs},
+        "failed": {"totalCount": 0},
+        "passed": {"totalCount": passed},
+        "workflowRun": {
+            "runNumber": number,
+            "event": event,
+            "url": None,
+            "workflow": {"databaseId": 1, "name": "Build"},
+        },
+    }
 
 
 def head(contexts: Sequence[dict[str, Any]], suites: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -118,22 +146,51 @@ def head(contexts: Sequence[dict[str, Any]], suites: Sequence[dict[str, Any]]) -
 
 
 def test_a_passing_push_run_never_hides_a_pull_request_run_that_never_started() -> None:
-    def suite(event: str, number: int, conclusion: str, runs: int) -> dict[str, Any]:
-        workflow = {"databaseId": 1, "name": "Build"}
-        run = {"runNumber": number, "event": event, "url": None, "workflow": workflow}
-        return {
-            "status": "COMPLETED",
-            "conclusion": conclusion,
-            "checkRuns": {"totalCount": runs},
-            "workflowRun": run,
-        }
-
-    started = suite("pull_request", 7, "STARTUP_FAILURE", 0)
-    state, sentence, _ = said(head([], [started, suite("push", 8, "SUCCESS", 2)]))
+    started = suite("pull_request", 7, "STARTUP_FAILURE")
+    state, sentence, _ = said(head([], [started, suite("push", 8, "SUCCESS", runs=2, passed=2)]))
     assert (state, sentence) == (
         "failing",
         "1 of the 1 checks read failed: K1. K1 is a workflow that failed before any job ran.",
     )
+
+
+def test_a_passing_tag_push_never_hides_a_branch_push_that_never_started() -> None:
+    started = suite("push", 7, "STARTUP_FAILURE", branch="refs/heads/release")
+    for tag in ("refs/tags/v1", "refs/tags/release"):
+        state, sentence, _ = said(head([], [started, suite("push", 8, "SUCCESS", runs=2, passed=2, branch=tag)]))
+        assert (state, sentence) == (
+            "failing",
+            "1 of the 1 checks read failed: K1. K1 is a workflow that failed before any job ran.",
+        )
+
+
+def test_a_workflow_that_failed_though_every_check_run_of_it_passed_is_failing_and_is_not_said_to_be_unstarted() -> (
+    None
+):
+    state, sentence, [row] = said(head([], [suite("pull_request", 7, "FAILURE", runs=2, passed=2)]))
+    assert (state, sentence) == ("failing", "1 of the 1 checks read failed: K1.")
+    assert "K1 Build &#40;failure&#41;" in row
+
+
+def test_a_listing_github_refuses_beside_a_failing_check_is_counted_as_one_check_not_read() -> None:
+    failed = {"id": 1, "name": "Tests", "status": "completed", "conclusion": "failure", "html_url": None, "output": {}}
+    unstarted = head([], [suite("pull_request", 7, "STARTUP_FAILURE")])
+    for refused, answers, sentence in (
+        (
+            "graphql",
+            {"check_runs": {"total_count": 1, "check_runs": [failed]}},
+            "1 of the 1 checks read failed: K1. The rest of the head's 2 checks were not read.",
+        ),
+        (
+            "check_runs",
+            unstarted,
+            "1 of the 1 checks read failed: K1. K1 is a workflow that failed before any job ran. "
+            "The rest of the head's 2 checks were not read.",
+        ),
+    ):
+        state, stated, [row] = said({**answers, refused: None})
+        assert (state, stated) == ("failing", sentence)
+        assert "failing&#58; 1 of 2 checks read&#59;" in row
 
 
 def test_statuses_past_the_first_100_are_unread_never_passing_though_one_of_them_failed() -> None:

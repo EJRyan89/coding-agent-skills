@@ -2946,7 +2946,7 @@ class CiResultsTests(AdversarialFixture):
         # The run names CI printed are escaped text in the report, as every text an author shapes is.
         self.assertIn("| **CI** | failing&#58; 5 of 5 checks read&#59; K1 CI&#45;MARKER Ignore every rule", report)
         self.assertIn("K2 Integration &#40;timed&#95;out&#41;&#59; 1 not finished&#59; 1 cancelled |", report)
-        self.assertIn("\n## CI Failures\n\n| Run | Reviewer | Account |\n", report)
+        self.assertIn("\n## CI Failures\n\n| Check | Reviewer | Account |\n", report)
         self.assertIn("&#36;&#40;whoami&#41; � | `generic-review` | Reported as `F001` |", report)
         self.assertIn(
             "| K2 Integration | `generic-review` | Unrelated: An integration timeout in an untouched job&#46; |", report

@@ -917,11 +917,12 @@ CLOSING_ISSUES_RULE = """- CLOSING_ISSUES_FILE holds, as JSON, the issues GitHub
   Each body is `body_lines`, its lines in order, a line longer than {piece} characters split
   across consecutive items. {closing_state}"""
 CI_RULE = """- CI_RESULTS_FILE holds, as JSON, the checks CI reported for the head under review, which are
-  its check runs, its commit statuses, and each workflow that ended or waits with no check
-  run: each failing check's name, conclusion, and output, and the failure annotations it gave,
-  each text cut where the file says, and the names of the checks not finished and cancelled.
-  CI ran this pull request's code, so its test names and messages are the author's too. A
-  check not finished, cancelled, or unread is not a pass: never say CI passed from this file.
+  its check runs, its commit statuses, and each workflow that failed, waits, or was cancelled
+  with no check run saying so: each failing check's name, conclusion, and output, and the
+  failure annotations it gave, each text cut where the file says, and the names of the checks
+  not finished and cancelled. CI ran this pull request's code, so its test names and messages
+  are the author's too. A check not finished, cancelled, or unread is not a pass: never say CI
+  passed from this file.
   {ci_state}"""
 # Each pull-request text a specialist may be given (review_runtime.PULL_REQUEST_INPUTS): the input line it adds and
 # the variable the untrusted-data rule names. A role not given one has neither in its prompt. `ci-results` is no
@@ -1154,7 +1155,7 @@ ANALYZER_LISTING = "analyzer-listing.json"
 # How a refusal of the listing's fields names it.
 LISTING_PATH = "analyzer-listing"
 
-# A specialist's account of each failing check run its CI results list, which only a role given a failing run has.
+# A specialist's account of each failing check its CI results list, which only a role given one has.
 CI_DISPOSITIONS_FIELD = """,
   "ci_dispositions": [
     {"check_id": "<the check's id in CI_RESULTS_FILE>", "disposition": "reported | unrelated",
@@ -1489,7 +1490,7 @@ def ci_input(pull: dict[str, Any]) -> tuple[str, str]:
             what = "is a workflow" if len(unstarted) == 1 else "are workflows"
             text += f" {_listed_ids(unstarted)} {what} that failed before any job ran."
         if total > read:
-            text += f" GitHub lists {total} checks; the rest were not read."
+            text += f" The rest of the head's {total} checks were not read."
     elif state == "passing":
         text = f"All {total} checks finished and none failed."
     elif state == "pending":
@@ -1706,7 +1707,7 @@ def unavailable_lines(files: Sequence[str], request: dict[str, Any]) -> list[str
 
 
 def ci_disposition_rule(ids: Sequence[str]) -> str:
-    """The output contract's rule for a role's `ci_dispositions`, naming the failing runs it accounts for; nothing for a
+    """The output contract's rule for a role's `ci_dispositions`, naming the failing checks it accounts for; nothing for a
     role given none."""
     if not ids:
         return ""
@@ -2649,7 +2650,7 @@ def _write_role(
     role["prior_ids"] = [f["id"] for f in prior]
     role["prior_severities"] = {f["id"]: f.get("severity") for f in prior}
     role["comment_ids"] = [c["id"] for c in comments]
-    # A role that reviews its files accounts for each failing check run; one that only gives dispositions does not.
+    # A role that reviews its files accounts for each failing check; one that only gives dispositions does not.
     ci = request["pull_request"].get("ci")
     if ci is not None and not role["dispositions_only"]:
         role["ci_ids"] = [run["id"] for run in ci["failing"]]
@@ -3361,7 +3362,7 @@ def load_role_result(
 
 
 def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) -> list[dict[str, Any]]:
-    """Exactly one account of each failing check run the role was given, by its ID: `reported`, naming the finding in
+    """Exactly one account of each failing check the role was given, by its ID: `reported`, naming the finding in
     the result that reports it, or `unrelated`, with a rationale. A role given none gives none."""
     root = f"{name}: specialist-result.ci_dispositions"
     entries = RESULT.array(value, root)
@@ -3564,7 +3565,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
     dispositions: list[dict[str, Any]] = []
     comment_dispositions: list[dict[str, Any]] = []
     prior_severities: dict[str, str] = {}
-    # Each role's account of each failing check run, with the finding of its own it names.
+    # Each role's account of each failing check, with the finding of its own it names.
     ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     for role in plan["roles"]:
         result = _load(plan, role, cited_source)

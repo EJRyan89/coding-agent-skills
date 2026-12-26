@@ -133,7 +133,7 @@
     "gh/head-checks.json": {
       "versions": {"gh": "2.104.0"},
       "captured": "2026-12-25",
-      "how": "For each commit, the stdout of `gh api graphql` with HEAD_CHECKS_QUERY in skills/ejryan89-code-review-core/scripts/review_github.py, under `graphql`, and of `gh api repos/<repository>/commits/<commit>/check-runs?per_page=100`, under `check_runs`, each run cut to the fields the reader reads and its output to its annotation count. `failed-and-unstarted` is commit c489aed2e3fcf193b8064d9e2061dfd11142c516 of EJRyan89/coding-agent-skills. The others are commits of other public repositories, whose workflow, status, and check names, IDs, and addresses are replaced, one for one, with a blank name kept blank."
+      "how": "For each commit, the stdout of `gh api graphql` with HEAD_CHECKS_QUERY in skills/ejryan89-code-review-core/scripts/review_github.py, under `graphql`, and of `gh api repos/<repository>/commits/<commit>/check-runs?per_page=100`, under `check_runs`, each run cut to the fields the reader reads and its output to its annotation count. `failed-and-unstarted` is commit c489aed2e3fcf193b8064d9e2061dfd11142c516 of EJRyan89/coding-agent-skills. The others are commits of other public repositories, whose workflow, status, check, and branch names, IDs, and addresses are replaced, one for one, with a blank name kept blank."
     },
     "gh/pr-view.json": {
       "versions": {"gh": "2.104.0"},

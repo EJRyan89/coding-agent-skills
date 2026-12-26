@@ -503,14 +503,27 @@ class GitHubTests(unittest.TestCase):
         return json.dumps({"data": {"repository": {"object": commit}}})
 
     @staticmethod
-    def suite(conclusion: str | None, *, status: str = "COMPLETED", runs: int = 0, **run: Any) -> dict[str, Any]:
-        """A check suite an Actions workflow started, by default the first run of workflow 1 on a pull request."""
+    def suite(
+        conclusion: str | None,
+        *,
+        status: str = "COMPLETED",
+        runs: int = 0,
+        failed: int = 0,
+        passed: int = 0,
+        branch: dict[str, str] | None = None,
+        **run: Any,
+    ) -> dict[str, Any]:
+        """A check suite an Actions workflow started, by default the first run of workflow 1 on a pull request, with
+        `runs` check runs, of which `failed` failed and `passed` passed."""
         workflow = {"databaseId": run.pop("workflow", 1), "name": run.pop("name", "Build")}
         started = {"runNumber": 1, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/5"}
         return {
             "status": status,
             "conclusion": conclusion,
+            "branch": branch,
             "checkRuns": {"totalCount": runs},
+            "failed": {"totalCount": failed},
+            "passed": {"totalCount": passed},
             "workflowRun": {**started, **run, "workflow": workflow},
         }
 
@@ -522,7 +535,10 @@ class GitHubTests(unittest.TestCase):
 
     def test_the_checks_without_runs_are_read_in_one_query_of_the_head_in_a_check_run_s_shape(self) -> None:
         calls: list[list[str]] = []
-        contexts = [{"context": "ci/build", "state": "FAILURE", "targetUrl": "https://ci.example.com/1"}]
+        contexts = [
+            {"context": "ci/build", "state": "FAILURE", "targetUrl": "https://ci.example.com/1"},
+            {"context": "ci/lint", "state": "SUCCESS", "targetUrl": ""},
+        ]
         answer = self.head_checks([self.suite("STARTUP_FAILURE")], contexts)
 
         def runner(arguments: Sequence[str]) -> CommandResult:
@@ -541,6 +557,15 @@ class GitHubTests(unittest.TestCase):
                     "status": "completed",
                     "conclusion": "failure",
                     "url": "https://ci.example.com/1",
+                    "title": "A commit status, whose description is not read",
+                },
+                {
+                    **unrun,
+                    "kind": "status",
+                    "name": "ci/lint",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "url": None,
                     "title": "A commit status, whose description is not read",
                 },
                 {
@@ -600,16 +625,52 @@ class GitHubTests(unittest.TestCase):
                     ([("workflow", "Build", status.lower(), None)], 0), self.without_runs(self.head_checks([suite]))
                 )
 
-    def test_a_suite_with_check_runs_or_of_an_app_that_started_no_workflow_is_left_out(self) -> None:
-        app = {"status": "QUEUED", "conclusion": None, "checkRuns": {"totalCount": 0}, "workflowRun": None}
-        failed_app = {**app, "status": "COMPLETED", "conclusion": "FAILURE"}
-        ran = self.suite("FAILURE", runs=3)
-        self.assertEqual(([], 0), self.without_runs(self.head_checks([app, failed_app, ran])))
+    def test_a_workflow_is_left_out_only_when_a_check_run_of_it_says_what_it_came_to(self) -> None:
+        # A job that never got a check run, and a workflow between two jobs or superseded after its first, leave a
+        # suite whose own runs all passed.
+        for conclusion, status, (runs, failed, passed), read in (
+            ("FAILURE", "COMPLETED", (3, 1, 2), None),
+            ("FAILURE", "COMPLETED", (3, 0, 3), ("completed", "failure")),
+            # A cancelled run says the workflow did not pass, but not that it failed.
+            ("FAILURE", "COMPLETED", (3, 0, 2), ("completed", "failure")),
+            ("STARTUP_FAILURE", "COMPLETED", (1, 0, 1), ("completed", "failure")),
+            ("TIMED_OUT", "COMPLETED", (1, 0, 1), ("completed", "timed_out")),
+            ("CANCELLED", "COMPLETED", (3, 0, 3), ("completed", "cancelled")),
+            ("CANCELLED", "COMPLETED", (3, 0, 2), None),
+            ("ACTION_REQUIRED", "COMPLETED", (3, 0, 3), ("waiting", None)),
+            ("ACTION_REQUIRED", "COMPLETED", (3, 1, 2), None),
+            (None, "IN_PROGRESS", (3, 0, 3), ("in_progress", None)),
+            (None, "IN_PROGRESS", (3, 0, 2), None),
+            ("SUCCESS", "COMPLETED", (3, 0, 2), None),
+        ):
+            with self.subTest(conclusion=conclusion, runs=runs, failed=failed, passed=passed):
+                suite = self.suite(conclusion, status=status, runs=runs, failed=failed, passed=passed)
+                expected = [] if read is None else [("workflow", "Build", *read)]
+                self.assertEqual((expected, 0), self.without_runs(self.head_checks([suite])))
 
-    def test_only_a_workflow_s_newest_run_of_each_event_counts_whatever_order_github_lists_them_in(self) -> None:
+    def test_a_failed_workflow_s_title_says_whether_any_job_of_it_ran(self) -> None:
+        for runs, title in (
+            (0, "The workflow failed before any job ran"),
+            (2, "The workflow failed, though no check run of it did"),
+        ):
+            with self.subTest(runs=runs):
+                answer = self.head_checks([self.suite("FAILURE", runs=runs, passed=runs)])
+                client = GitHubClient(answering(CommandResult(0, answer, "")))
+                [[check], _] = client.list_checks_without_runs("example/one", "a" * 40)
+                self.assertEqual(title, check["title"])
+
+    def test_the_suite_of_an_app_that_started_no_workflow_is_left_out(self) -> None:
+        app = {**self.suite(None, status="QUEUED"), "workflowRun": None}
+        failed_app = {**app, "status": "COMPLETED", "conclusion": "FAILURE"}
+        self.assertEqual(([], 0), self.without_runs(self.head_checks([app, failed_app])))
+
+    def test_only_a_workflow_s_newest_run_of_each_event_and_branch_counts_whatever_order_github_lists_them_in(
+        self,
+    ) -> None:
         failed = self.suite("STARTUP_FAILURE", runNumber=7)
         waits = self.suite("ACTION_REQUIRED", runNumber=8)
-        ran = self.suite("SUCCESS", runNumber=9, runs=2)
+        ran = self.suite("SUCCESS", runNumber=9, runs=2, passed=2)
+        main, tag = {"prefix": "refs/heads/", "name": "v1"}, {"prefix": "refs/tags/", "name": "v1"}
         failure, waiting = ("workflow", "Build", "completed", "startup_failure"), ("workflow", "Build", "waiting", None)
         for suites, expected in (
             ([failed, waits], [waiting]),
@@ -620,6 +681,10 @@ class GitHubTests(unittest.TestCase):
             # A push's run is no newer run of the pull request's.
             ([failed, {**ran, "workflowRun": {**ran["workflowRun"], "event": "push"}}], [failure]),
             ([failed, self.suite("SUCCESS", runNumber=9, runs=2, workflow=2)], [failure]),
+            # A branch and a tag may share a name, and one head may be pushed to both.
+            ([{**failed, "branch": main}, {**ran, "branch": tag}], [failure]),
+            ([{**failed, "branch": main}, {**ran, "branch": {**main, "name": "v2"}}], [failure]),
+            ([{**failed, "branch": main}, {**ran, "branch": main}], []),
         ):
             with self.subTest(runs=[suite["workflowRun"]["runNumber"] for suite in suites], expected=expected):
                 self.assertEqual((expected, 0), self.without_runs(self.head_checks(suites)))
@@ -651,6 +716,11 @@ class GitHubTests(unittest.TestCase):
             (self.head_checks([{**suite, "conclusion": "BROKEN"}]), f"{nodes}.conclusion must be"),
             (self.head_checks([{**suite, "status": "BROKEN"}]), f"{nodes}.status must be"),
             (self.head_checks([{**suite, "checkRuns": None}]), f"{nodes}.checkRuns must be"),
+            (self.head_checks([{**suite, "failed": {"totalCount": -1}}]), f"{nodes}.failed.totalCount must be"),
+            (self.head_checks([{**suite, "passed": None}]), f"{nodes}.passed must be"),
+            (self.head_checks([{**suite, "branch": "main"}]), f"{nodes}.branch must be"),
+            (self.head_checks([{**suite, "branch": {"prefix": "refs/heads/"}}]), f"{nodes}.branch.name must be"),
+            (self.head_checks([{**suite, "branch": {"name": "main"}}]), f"{nodes}.branch.prefix must be"),
             (self.head_checks([{**suite, "workflowRun": []}]), f"{nodes}.workflowRun must be"),
             (
                 self.head_checks([{**suite, "workflowRun": {**started, "runNumber": "7"}}]),
