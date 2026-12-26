@@ -172,6 +172,12 @@ class ClassifyTests(unittest.TestCase):
             classify("owner/repo", "topic", TIP, runner=run)
         self.assertEqual(6, len(run.calls))
 
+    def test_a_gh_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            with self.subTest(code=code), self.assertRaises(QueryError) as caught:
+                classify("owner/repo", "topic", TIP, runner=responder("", returncode=code, stderr="gh: stopped"))
+            self.assertTrue(str(caught.exception).startswith(f"gh pr list failed ({stated}): "), caught.exception)
+
     def test_a_rate_limit_refused_without_a_run_names_the_query_not_a_missing_gh(self) -> None:
         def refused(command: Sequence[str]) -> CommandResult:
             raise GitHubError("GitHub asked to wait 400s before retrying; rerun later", kind="rate_limit")

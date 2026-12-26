@@ -58,6 +58,7 @@ LOADED = sorted(
                 "ordinal_case",
                 "path_containment",
                 "path_keys",
+                "process_exit",
                 "process_identity",
                 "python_floor",
                 "python_names",

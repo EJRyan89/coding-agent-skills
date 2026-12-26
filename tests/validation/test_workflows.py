@@ -56,6 +56,7 @@ from workflows import (
     deployable_bash_problems,
     deployable_path_problems,
     deployable_posix_problems,
+    deployable_runtime_problems,
     diagnostics_job_problems,
     image_module_problems,
     leg_problems,
@@ -2115,6 +2116,92 @@ class CommandLineJobFixtures(unittest.TestCase):
         ):
             with self.subTest(problem=problem):
                 self.assertIn(problem, command_line_job_problems(drifted))
+
+
+def _runtime_job(name: str, install: str, pins: str) -> str:
+    """One deployable job as `deployable_runtime_problems` reads it: its versions, its install step, and its pins."""
+    return (
+        f"  {name}:\n    env:\n"
+        "      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '1.2.3' }}\n"
+        "      CODEX_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.codex-version || '0.4.0' }}\n"
+        "      COPILOT_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.copilot-version || '1.0.9' }}\n"
+        f"    steps:\n      - name: Install\n        run: |\n          {install}\n"
+        f"      - name: Verify the tools in a fresh shell\n        run: |\n          {pins}\n"
+    )
+
+
+POSIX_INSTALL = (
+    'npm install --global "@anthropic-ai/claude-code@$CLAUDE_VERSION" "@openai/codex@$CODEX_VERSION" '
+    '"@github/copilot@$COPILOT_VERSION"'
+)
+POSIX_PINS = 'for pin in "claude $CLAUDE_VERSION" "codex $CODEX_VERSION" "copilot $COPILOT_VERSION"; do'
+RUNTIME_JOBS = (
+    "on:\n  workflow_dispatch:\n    inputs:\n"
+    "      claude-version:\n        default: '1.2.3'\n"
+    "      codex-version:\n        default: '0.4.0'\n"
+    "      copilot-version:\n        default: '1.0.9'\n"
+    "jobs:\n"
+    + _runtime_job(
+        "deployable",
+        POSIX_INSTALL.replace("$", "$env:"),
+        "foreach ($pin in @(@('claude', $env:CLAUDE_VERSION), @('codex', $env:CODEX_VERSION), "
+        "@('copilot', $env:COPILOT_VERSION))) {",
+    )
+    + _runtime_job("deployable-linux", POSIX_INSTALL, POSIX_PINS)
+    + _runtime_job("deployable-macos", POSIX_INSTALL, POSIX_PINS)
+)
+RUNTIME_ROWS = (
+    "| Claude Code | 1.2.4 | 1.2.3 | `/<skill>` |\n"
+    "| Codex CLI | 0.4.0 | 0.4.0 | `$<skill>` |\n"
+    "| GitHub Copilot CLI | 1.0.9 | 1.0.9 | `/<skill>` |\n"
+)
+
+
+class DeployableRuntimeFixtures(unittest.TestCase):
+    def test_a_workflow_that_installs_and_pins_each_runtime_the_readme_lists_passes(self) -> None:
+        self.assertEqual([], deployable_runtime_problems(RUNTIME_JOBS, RUNTIME_ROWS))
+
+    def test_a_runtime_missing_from_one_place_fails_there(self) -> None:
+        for workflow, readme, problem in (
+            (
+                RUNTIME_JOBS,
+                RUNTIME_ROWS.replace("| Codex CLI | 0.4.0 | 0.4.0 |", "| Codex CLI | 0.4.0 | none |"),
+                "the README's supported-runtimes table gives no fresh-runner version of Codex CLI",
+            ),
+            (
+                RUNTIME_JOBS.replace("      codex-version:\n        default: '0.4.0'\n", ""),
+                RUNTIME_ROWS,
+                "the codex-version input's default is None, not the README's fresh-runner version 0.4.0",
+            ),
+            (
+                RUNTIME_JOBS.replace("default: '1.0.9'", "default: '1.0.8'"),
+                RUNTIME_ROWS,
+                "the copilot-version input's default is '1.0.8', not the README's fresh-runner version 1.0.9",
+            ),
+            (
+                # The macOS job's fallback, the last one, is stale.
+                "'0.4.1' }}".join(RUNTIME_JOBS.rsplit("'0.4.0' }}", 1)),
+                RUNTIME_ROWS,
+                "the deployable-macos job's CODEX_VERSION must be \"${{ matrix.runtimes == 'latest' && 'latest' || "
+                "inputs.codex-version || '0.4.0' }}\"",
+            ),
+            (
+                RUNTIME_JOBS.replace(' "@openai/codex@$env:CODEX_VERSION"', ""),
+                RUNTIME_ROWS,
+                'the deployable job must run \'npm install --global "@anthropic-ai/claude-code@$env:CLAUDE_VERSION" '
+                '"@openai/codex@$env:CODEX_VERSION" "@github/copilot@$env:COPILOT_VERSION"\' once and then '
+                "\"foreach ($pin in @(@('claude', $env:CLAUDE_VERSION), @('codex', $env:CODEX_VERSION), "
+                "@('copilot', $env:COPILOT_VERSION))) {\" once",
+            ),
+            (
+                RUNTIME_JOBS.replace(' "copilot $COPILOT_VERSION"; do', "; do", 1),
+                RUNTIME_ROWS,
+                f"the deployable-linux job must run {POSIX_INSTALL!r} once and then {POSIX_PINS!r} once",
+            ),
+            (RUNTIME_JOBS.replace("  deployable-linux:", "  other:"), RUNTIME_ROWS, "there is no deployable-linux job"),
+        ):
+            with self.subTest(problem=problem):
+                self.assertEqual([problem], deployable_runtime_problems(workflow, readme))
 
 
 CHANGELOG_JOB = (

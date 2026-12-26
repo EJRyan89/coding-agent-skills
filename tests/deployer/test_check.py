@@ -377,6 +377,8 @@ class CheckCommandTests(DeployerTestCase):
         for status, output, unread in (
             (0, "no permissions here\n", "codex debug prompt-input named no sandbox mode"),
             (1, "", "codex debug prompt-input failed with exit code 1"),
+            (-15, "", "codex debug prompt-input failed with exit code -15 (status SIGTERM)"),
+            (3_221_225_477, "", "codex debug prompt-input failed with exit code 3221225477 (status 0xC0000005)"),
             (
                 1,
                 "Error loading config.toml:\n  invalid type\n",
@@ -1060,6 +1062,11 @@ class CheckCommandTests(DeployerTestCase):
             for machine, failure in (
                 (Machine(statuses={name: 1}, versions={name: ""}), "failed with exit status 1"),
                 (Machine(statuses={name: 1}, versions={name: " \r\n"}), "failed with exit status 1"),
+                (Machine(statuses={name: -15}, versions={name: ""}), "failed with exit status -15 (status SIGTERM)"),
+                (
+                    Machine(statuses={name: 3_221_225_477}, versions={name: ""}),
+                    "failed with exit status 3221225477 (status 0xC0000005)",
+                ),
                 (
                     Machine(statuses={name: 2}, versions={name: "error: no such option\r\n  usage: tool\n"}),
                     "failed with exit status 2: error: no such option usage: tool",

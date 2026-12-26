@@ -1641,7 +1641,7 @@ def render(report: dict[str, Any], decision_history: Callable[[dict[str, Any]], 
         if chosen:
             lines.extend([f"### {priority.capitalize()} priority", ""])
         for item in chosen:
-            lines.extend(_render_item(item, decision_history))
+            lines.extend(render_item(item, decision_history))
     if not items:
         lines.extend(["No recommendations.", ""])
     lines.extend(_render_analysis(synthesis))
@@ -1658,7 +1658,7 @@ def render(report: dict[str, Any], decision_history: Callable[[dict[str, Any]], 
     return lines
 
 
-def _render_item(item: dict[str, Any], decision_history: Callable[[dict[str, Any]], list[str]]) -> list[str]:
+def render_item(item: dict[str, Any], decision_history: Callable[[dict[str, Any]], list[str]]) -> list[str]:
     lines = [
         f"#### {item['id']} — {markdown_line(item['title'])}",
         "",
