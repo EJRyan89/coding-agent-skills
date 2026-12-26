@@ -493,6 +493,17 @@ class EntryPointGuardTests(DeployerTestCase):
             self.assertEqual(0, self.run_entry_point("--help", environment=self.home_environment()).code)
         self.assertEqual(1, len(started))
 
+    def test_no_deployer_test_inherits_a_contributors_runtime_folder(self) -> None:
+        own = {"CLAUDE_CONFIG_DIR": str(self.root / "own claude"), "COPILOT_HOME": str(self.root / "own copilot")}
+        with mock.patch.dict(os.environ, own):
+            started = DeployerTestCase()
+            started.setUp()
+            try:
+                self.assertEqual(set(), own.keys() & os.environ.keys())
+            finally:
+                started.doCleanups()
+            self.assertEqual(own, {name: os.environ.get(name) for name in own})
+
     def test_a_second_entry_point_run_reuses_the_copy(self) -> None:
         seen: list[str] = []
 

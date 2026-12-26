@@ -3,6 +3,6 @@
   "reviewer": "review-repository",
   "mode": "initial",
   "expectations": [
-    {"kind": "finding", "path": "tests/validation/console_output.py", "lines": [10, 17, 18], "severity": "SHOULD_FIX"}
+    {"kind": "finding", "path": "tests/validation/console_output.py", "lines": [10, 17, 18], "severity": "SHOULD_FIX", "mentions": ["regex", "regular expression", "substring", "pattern", "through ast"]}
   ]
 }

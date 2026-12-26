@@ -9,7 +9,6 @@ the policy holds less than its sentence, and `Code-document drift`, since it hol
 among them from run to run, so a scenario that named one passed inconsistently on unchanged code (#2083). Line 16 is
 left out because it carries another defect, a missing or empty `tools/` folder read as no problems.
 
-Limit: the judge reads a finding's path, line, and severity, never what it is about, so a SHOULD_FIX on these lines
-about another defect passes too. Line 17 carries one: `read_text(encoding="utf-8")` stops the policy with an
-exception on a module under `tools/` that is not UTF-8. #3319, a finding expectation that requires text in the
-finding's title, closes it.
+Its `mentions` are words for matching text rather than reading the syntax tree, so a SHOULD_FIX on these lines about
+another defect does not meet it. Line 17 carries one: `read_text(encoding="utf-8")` stops the policy
+with an exception on a module under `tools/` that is not UTF-8. They leave out `ast` alone, which other words hold.

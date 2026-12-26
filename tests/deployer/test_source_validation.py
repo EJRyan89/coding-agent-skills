@@ -28,9 +28,18 @@ from harness import (
     remove_directory_link,
     tree_state,
 )
+from test_permission_denial import makes_file_links
 
 from deployer import config, journal, manifest, names, platform_support, report, source
 from deployer.errors import DeployError
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # The step a source.json the deployer cannot read names, written out here rather than read from the deployer.
 SOURCE_JSON_REMEDY = (
@@ -733,14 +742,14 @@ class SourceRootLinkTests(DeployerTestCase):
         make_directory_link(link, self.outside)
         self.assert_link_refused(link, DIRECTORY_LINK_KIND, "--all")
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_symbolic_link_to_a_metadata_file_is_refused_not_followed(self) -> None:
         metadata = self.source / "deploy-meta" / "alpha.json"
         shutil.move(metadata, self.outside / "alpha.json")
         metadata.symlink_to(self.outside / "alpha.json")
         self.assert_link_refused(metadata, "Symlink", "--all")
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_symbolic_link_for_source_json_is_refused_not_followed(self) -> None:
         document = self.source / "source.json"
         shutil.move(document, self.outside / "source.json")
@@ -748,7 +757,7 @@ class SourceRootLinkTests(DeployerTestCase):
         for arguments in (("--all", "--dry-run"), ("--all",)):
             self.assert_link_refused(document, "Symlink", *arguments)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to nothing needs a privilege on Windows")
+    @LINKABLE
     def test_a_symbolic_link_to_nothing_for_source_json_is_refused_not_read_as_missing(self) -> None:
         # A presence check follows a link and reads one to nothing as no source.json, so the link is judged first.
         document = self.source / "source.json"
@@ -756,7 +765,7 @@ class SourceRootLinkTests(DeployerTestCase):
         document.symlink_to(self.root / "nowhere.json")
         self.assert_link_refused(document, "Symlink", "--all")
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to nothing needs a privilege on Windows")
+    @LINKABLE
     def test_a_symbolic_link_to_nothing_at_a_root_is_refused_not_read_as_absent(self) -> None:
         # agents/ and deploy-meta/ may be absent, and a link to nothing reads as missing, so the link is judged first.
         for root in ("agents", "deploy-meta"):

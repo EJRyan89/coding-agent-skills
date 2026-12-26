@@ -27,6 +27,7 @@ from typing import Any
 import file_presence
 import json_reader
 import json_writer
+from atomic_file import replaced_file
 from device_names import is_reserved_device_name
 from executable_locator import RelativeEnvironmentPath, absolute_home
 from flat_text import LINE_UNSAFE, flat_text, prints_as_is, reason_line, single_line
@@ -1089,7 +1090,9 @@ def refuse_configuration_in_skills_directory(path: Path) -> None:
 def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
     """Write `value`, once it validates, to `path`, by default the standard configuration; a path inside a skills
     directory is refused before anything is written, since the deployer would then see that skill as modified, and so
-    is one `prints_as_is` refuses, since the WROTE line prints it and would then name another file."""
+    is one `prints_as_is` refuses, since the WROTE line prints it and would then name another file. A link to a
+    configuration stays, and the file it leads to is the one written, with the mode it has; a link to any other file
+    is refused, since the path may lie in a checkout somebody else wrote, whose link may lead to any file."""
     selected_path = path or default_config_path()
     if not prints_as_is(str(selected_path)):
         raise ConfigurationError(
@@ -1099,7 +1102,16 @@ def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
         )
     refuse_configuration_in_skills_directory(selected_path)
     normalized = validate_config(value)
-    atomic_write_json(selected_path, normalized, validator=validate_config)
+    target, mode = replaced_file(selected_path)
+    if target != selected_path:
+        try:
+            load_config(target)
+        except ConfigurationError as exc:
+            raise ConfigurationError(
+                f"{selected_path} is a link to {target}, which is no configuration: {exc}; name that file itself to "
+                "replace it"
+            ) from exc
+    atomic_write_json(target, normalized, validator=validate_config, mode=mode)
     return normalized
 
 

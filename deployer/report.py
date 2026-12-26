@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import sys
 import textwrap
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import file_presence
+from flat_text import flat_text
 
 from . import journal, manifest, platform_support, source
 from .arguments import VERIFY_COMMAND_LINE
 from .errors import DeployError, see_recovery
 from .kinds import ADAPTER, DIFFERS, DIFFERS_FROM_SKILL, KINDS, MODIFIED
-from .paths import COPILOT_HOME, Paths
+from .paths import CLAUDE_CONFIG_DIR, COPILOT_HOME, Paths
 
 KINDS_ALLOWED = {
     "_fold_adapters.repeats_skill": "a runtime adapter is a thin pointer to its skill, so only its lines fold into "
     "its skill's",
+    "warn_claude_config": "skills and agents are the kinds Claude Code reads from its configuration directory",
 }
 
 
@@ -175,18 +178,69 @@ def warn_ignored_home(home: Path) -> None:
     ignored = platform_support.ignored_home_variable(home)
     if ignored is None:
         return
+    _warn_paragraph(
+        f"WARNING: HOME is set to {ignored}, but Claude Code, Codex, and Copilot CLI read skills from "
+        f"{platform_support.RUNTIME_HOME}, so this run uses {platform_support.normalize(home)}. To deploy into a "
+        "throwaway home instead, use --canary-home."
+    )
+
+
+def _warn_paragraph(text: str) -> None:
     # Flush first, so the warning cannot appear out of order when both streams go to one terminal or file.
     sys.stdout.flush()
     print("", file=sys.stderr)
-    print(
-        paragraph(
-            f"WARNING: HOME is set to {ignored}, but Claude Code, Codex, and Copilot CLI read skills from "
-            f"{platform_support.RUNTIME_HOME}, so this run uses {platform_support.normalize(home)}. To deploy into a "
-            "throwaway home instead, use --canary-home."
-        ),
-        file=sys.stderr,
-    )
+    print(paragraph(text), file=sys.stderr)
     sys.stderr.flush()
+
+
+# What warn_claude_config is given in place of the items' names to judge the folder itself, before any is installed.
+WHOLE_FOLDER = ("",)
+
+
+def warn_claude_config(paths: Paths, skills: Collection[str], agents: Collection[str]) -> None:
+    """Warn on stderr when Claude Code, started with this run's CLAUDE_CONFIG_DIR, would not find each of these skills
+    and agents, given by their deployed names. An item is found through any link that leads to it, its folder's or its
+    own."""
+    if paths.claude_config is None or not (skills or agents):
+        return
+    skills_dir, agents_dir = (platform_support.normalize(folder) for folder in (paths.dest_dir, paths.agent_dest_dir))
+    see = 'see "Claude Code\'s configuration directory" in docs/installation.md.'
+    named = Path(paths.claude_config)
+    if not named.is_absolute():
+        given = (
+            f"set to {flat_text(paths.claude_config)}, which is not an absolute path"
+            if paths.claude_config
+            else "set but empty"
+        )
+        _warn_paragraph(
+            f"WARNING: {CLAUDE_CONFIG_DIR} is {given}, so Claude Code reads personal skills and agents from a folder "
+            f"that depends on the directory it starts in, not from {skills_dir} and {agents_dir}, where the deployer "
+            f"installs them. Set it to an absolute path or unset it; {see}"
+        )
+        return
+    read, installed, unlinked = [], [], []
+    for what, folder, dest, names in (
+        ("personal skills", named / "skills", paths.dest_dir, skills),
+        ("agents", named / "agents", paths.agent_dest_dir, agents),
+    ):
+        missing = [name for name in names if not platform_support.same_directory(folder / name, dest / name)]
+        if missing:
+            read.append(f"{what} from {_shown(folder)}")
+            installed.append(platform_support.normalize(dest))
+            unlinked += missing if len(missing) < len(names) else []
+    if not read:
+        return
+    not_linked = f"Not linked: {', '.join(sorted(unlinked))}. " if unlinked else ""
+    _warn_paragraph(
+        f"WARNING: {CLAUDE_CONFIG_DIR} is set to {_shown(named)}, so Claude Code reads {' and '.join(read)}, not from "
+        f"{' and '.join(installed)}, where the deployer installs them. {not_linked}To use them with this setting, "
+        f"link them from there; {see}"
+    )
+
+
+def _shown(path: Path) -> str:
+    """A path the environment names, on one line whatever it holds."""
+    return flat_text(platform_support.normalize(path))
 
 
 def warn_copilot(paths: Paths, adapters: list[str]) -> None:

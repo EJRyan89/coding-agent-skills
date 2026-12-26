@@ -24,9 +24,18 @@ from unittest import mock
 import atomic_file
 import file_lock
 from harness import NO_WAITS, DeployerTestCase, meeting_a_replace
+from test_permission_denial import makes_file_links
 
 from deployer import fsops, journal, manifest, pipeline, plan, platform_support, report
 from deployer.paths import Paths
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 RACE_REFUSAL = (
     "ERROR: A deployment ran while this dry run read the home, so this dry run cannot say what the next deployment "
@@ -613,7 +622,7 @@ class DryRunReCheckLockTests(RaceCase):
             *self.kind_refusal("not a regular file"),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_at_the_lock_file_refuses_the_dry_run(self) -> None:
         target = self.home / "elsewhere"
         target.write_text("", encoding="utf-8")

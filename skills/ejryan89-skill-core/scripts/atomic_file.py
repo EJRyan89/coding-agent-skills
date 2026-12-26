@@ -28,6 +28,10 @@ generated reference or a record. A link a branch commits at a folder on the way 
 so `refuse_linked_folders` refuses one before anything is written, and the replace puts the file in the place of a
 link at its own path rather than writing through it. A writer of several asks `refuse_unreplaceable` of each before it
 replaces the first, so a refusal leaves them all as they were.
+
+A file the user names or keeps, such as a history or a configuration, may be a link the user made, into a synced or a
+dotfiles folder, so its writer replaces `replaced_file` of it: the file the link leads to is written, with the mode it
+has, and the link stays.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePath
 
 from file_presence import MISSING, NotAFile, is_occupied, is_present, refusal_reason
-from link_probe import is_link_or_junction
+from link_probe import is_link_kept_as_folder, is_link_or_junction
 from path_containment import resolved_path
 
 PLATFORM_ALLOWED = {
@@ -191,15 +195,20 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
     several tracked files asks this of each before it changes the first: a link at a folder on the way, a read-only
     file, a folder in the file's place, or a folder that takes no new file, the nearest one there where the file's own
     is still to be made. Each is raised as an OSError naming the path. A link at the file's own path, to a folder or to
-    nothing included, is no refusal, since the replace takes its place. It changes nothing but refuse_uncreatable's
-    probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can foresee, such as one
-    another process makes after it, is still the replace's to raise."""
+    nothing included, is no refusal, since the replace takes its place, except that Windows never replaces a link made
+    to a folder, so one is refused there as a folder is. It changes nothing but refuse_uncreatable's probe, made and
+    removed. Its stated limit is refuse_uncreatable's: a refusal no probe can foresee, such as one another process makes
+    after it, is still the replace's to raise."""
     refuse_linked_folders(root, relative)
     path = root / relative
     if is_read_only(path):
         raise ReadOnlyTargetError(path)
-    if is_occupied(path) and stat.S_ISDIR(path.lstat().st_mode):
-        raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
+    if is_occupied(path):
+        metadata = path.lstat()
+        if is_link_kept_as_folder(path, metadata):
+            raise IsADirectoryError(errno.EISDIR, "a link to a folder is in the file's place", str(path))
+        if stat.S_ISDIR(metadata.st_mode):
+            raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
     places = (relative, *relative.parents)
     nearest = next((place for place in places if is_occupied((root / place).parent)), relative)
     refuse_uncreatable(root / nearest)
@@ -212,6 +221,22 @@ def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> Non
     refuse_linked_folders(root, relative)
     data = content.encode("utf-8") if isinstance(content, str) else content
     replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE)
+
+
+def replaced_file(path: Path, *, mode: int = 0o600) -> tuple[Path, int]:
+    """The file a replacement of `path`, a file the user names or keeps, writes, and the mode it takes, so that a link
+    there stays a link and the file it leads to takes the content: that file, through every link on the way to it, and
+    the mode it has, which is the user's to set; or `path` itself and `mode` where no link is or a link leads to
+    nothing, whose place the replacement then takes, creating nothing where it leads. A link to anything but a regular
+    file raises NotAFile, and one that cannot be followed, such as a loop, its OSError."""
+    try:
+        linked = is_link_or_junction(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return path, mode
+    if not (linked and present_when_replaced(path)):
+        return path, mode
+    target = resolved_path(path)
+    return target, stat.S_IMODE(while_refused(target.stat, read_refusals(replaced=True)).st_mode)
 
 
 def replace_text(path: Path, content: str, *, mode: int = 0o600) -> None:

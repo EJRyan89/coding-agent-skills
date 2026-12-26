@@ -22,11 +22,20 @@ from typing import Any, cast, override
 from unittest import mock
 
 from harness import DeployerTestCase, backup_entry, install_entry, make_directory_link
+from test_permission_denial import makes_file_links
 
 from deployer import fsops, hashing, journal, pipeline, platform_support
 from deployer.context import Context
 from deployer.names import JOURNAL_FILE, deletion_name, transient_name
 from deployer.recovery_io import DISK, PreviewIO
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 RUN = "20260101-000000-dele"
 PREVIOUS = "previous alpha\n"
@@ -295,7 +304,7 @@ class DeletionRecordTests(DeployerTestCase):
         deletion = self.assert_file_copy_kept(folder)
         self.assertEqual(PREVIOUS, (deletion / "made.md").read_text(encoding="utf-8"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_file_copy_replaced_by_a_link_to_the_same_bytes_is_kept_and_its_target_untouched(self) -> None:
         target = self.home / "elsewhere.md"
         self.write(target, PREVIOUS)
@@ -449,7 +458,7 @@ class RecordedFolderDeletionTests(DeployerTestCase):
             sorted(path.relative_to(target).as_posix() for path in target.rglob("*")),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_file_replaced_by_a_link_to_the_same_bytes_stops_the_walk_and_its_target_is_untouched(self) -> None:
         target = self.home / "elsewhere.md"
         self.write(target, PREVIOUS)

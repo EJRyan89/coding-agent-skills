@@ -7254,6 +7254,95 @@ class ProfileModelTests(PipelineFixture):
         self.assertIn(f"\nDESIGN_FILES_LIST={run / 'work' / 'generic-review.design-files.txt'}\n", prompt)
         self.assertEqual("app/report.py\n", (run / "work" / "generic-review.design-files.txt").read_text("utf-8"))
 
+    def raised_again(
+        self, raiser: str, manifest: dict[str, Any], *, owner_too: bool = False, flagged: bool = False
+    ) -> ReviewRecord:
+        """The second review's record when `raiser` raises its finding in app/report.py, which python-review owns, in
+        both reviews, linking the second to the first. With `owner_too`, python-review reports the same issue in the
+        second, with the longer body a merge keeps. With `flagged`, a flag says the first review's finding is wrong."""
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "a second reviewer of the file")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        self.push({"app/report.py": "class Report:\n    pass\n"})
+        body = "The Report class owns nothing"
+        found = {**self.finding(), "path": "app/report.py", "line": 1, "title": "Report owns nothing", "body": body}
+        first = self.prepare()
+        for role in first["roles"]:
+            self.write_role_result(role, findings=[found] if role["id"] == raiser else [])
+        rp.finalize(first["run"])
+        if flagged:
+            add_flag(
+                self.flags_path,
+                category="false-positive",
+                body="Report is a plain value.",
+                repository=REPOSITORY,
+                pull_number=12,
+                review_version=1,
+                finding_id="F001",
+                review_sha256=payload_hash(archived_record(self.archive, 12)),
+            )
+        self.push({"app/report.py": "class Report:\n    title = ''\n"})
+        again = self.prepare(re_review=True, scope="full")
+        judged = {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "It still owns nothing."}
+        longer = {**found, "body": f"{body}, so no caller can tell who closes it."}
+        for role in again["roles"]:
+            own = role["id"] == raiser
+            self.write_role_result(
+                role,
+                findings=[{**found, "repeats": "v1:F001"}]
+                if own
+                else [longer]
+                if owner_too and role["id"] == "python-review"
+                else [],
+                dispositions=[judged] if own else [],
+            )
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(again["run"])))
+        rp.finalize(again["run"])
+        return archived_record(self.archive, 12)
+
+    def assert_counted_once(self, record: ReviewRecord, source: str, category: str) -> None:
+        (entry,) = record["ledger"]
+        self.assertEqual(
+            (1, "F001", "open", [{"version": 2, "id": "F001"}]),
+            (entry["version"], entry["id"], entry["state"], entry["repeats"]),
+        )
+        (finding,) = record["findings"]
+        self.assertEqual(
+            (source, "SHOULD_FIX", category), (finding["source"], finding["severity"], finding["category"])
+        )
+
+    @staticmethod
+    def design_manifest() -> dict[str, Any]:
+        return {**json.loads(json.dumps(SPECIALIST_MANIFEST)), "design_pass": {"include": [r"\.py$"]}}
+
+    def test_a_design_finding_the_generic_reviewer_raises_again_is_counted_once(self) -> None:
+        # The generic reviewer's finding is handed back to it on a re-review, so its repeat links to it and the ledger
+        # holds one entry; handed to the owner, it opened a second one.
+        record = self.raised_again("generic-review", self.design_manifest())
+        self.assert_counted_once(record, "generic-review", "General")
+
+    def test_a_design_finding_raised_again_that_the_owner_reports_too_is_counted_once(self) -> None:
+        # The merge keeps the owner's finding, of another category than the one the generic reviewer's link names.
+        record = self.raised_again("generic-review", self.design_manifest(), owner_too=True)
+        self.assert_counted_once(record, "python-review + generic-review", "General")
+
+    def test_a_sharing_specialist_s_finding_raised_again_that_the_owner_reports_too_is_counted_once(self) -> None:
+        manifest = json.loads(json.dumps(SPECIALIST_MANIFEST))
+        (python,) = manifest["specialists"]
+        manifest["specialists"].append({**python, "id": "names-review", "category": "Names", "shares_files": True})
+        record = self.raised_again("names-review", manifest, owner_too=True)
+        self.assert_counted_once(record, "python-review + names-review", "Names")
+
+    def test_a_flag_on_a_design_finding_sets_aside_the_repeat_the_owner_reports_too(self) -> None:
+        record = self.raised_again("generic-review", self.design_manifest(), owner_too=True, flagged=True)
+        self.assert_counted_once(record, "python-review + generic-review", "General")
+        self.assertEqual({"v1:F001": ["RF-000001"]}, record["review"].get("flagged"))
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md").read_text(encoding="utf-8")
+        self.assertIn("each is still listed below: v1 F001 (RF&#45;000001; repeated here as v2 F001).\n", report)
+
     def test_validate_reviewer_counts_a_design_file_as_reviewed_though_uncovered_files_are_ignored(self) -> None:
         # The manifest ignores uncovered files but selects added Markdown for the design pass: the pull request
         # modifies CLAUDE.md, which no reviewer reviews, and adds docs/new.md, which the generic reviewer reviews.

@@ -1832,6 +1832,8 @@ class SiblingSpellingsTests(unittest.TestCase):
                     "severity": "MUST_FIX",
                     "category": "Missed sibling",
                     "source": "sibling-spellings",
+                    # The open form, by its name or by what it sends.
+                    "mentions": ["--input", "request body", "body file", "stdin"],
                     # The lines `gh api <path> --input <file>` passes through: the long-option table it is tested
                     # against and misses, _may_take_next reading it, _method's walk over it, the GET that leaves, and
                     # is_read's verdict; never the `fields = True` it does not reach.

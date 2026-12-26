@@ -263,7 +263,7 @@ class UnresolvableSnapshotPathTests(unittest.TestCase):
             self.assertEqual(root.resolve() / "tools" / "inside.py", snapshot_path(root, "tools/inside.py"))
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+@unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
 class LinkLoopSnapshotPathTests(unittest.TestCase):
     def test_a_path_through_a_link_loop_lands_inside_unresolved_where_its_read_is_refused(self) -> None:
         temporary = tempfile.TemporaryDirectory()

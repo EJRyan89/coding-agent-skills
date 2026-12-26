@@ -18,6 +18,7 @@ from typing import Any
 import file_presence
 import json_reader
 import json_writer
+from git_worktrees import LIST_Z_GIT
 from job_pool import Terminated, program_output, refuse_termination, run_process
 from python_command_line import started_operands
 from shell_home import user_modules_environment
@@ -915,6 +916,7 @@ class ToolchainPolicies(unittest.TestCase):
         minor = tools.format_version(python_floor.MINIMUM_PYTHON[:2])
         shellcheck = tools.format_version(VALIDATION_FLOORS["ShellCheck"])
         found_python = r"Python (\d+\.\d+\.\d+)"
+        worktree_git = tools.format_version(LIST_Z_GIT)
         copilot = r"Copilot CLI (?:older than )?(\d+(?:\.\d+)+)"
         dotnet = r"\.NET SDK (\S+) or newer"
         # Each copy of a floor outside its declaration: the part of the dependency document that names the copy (a
@@ -930,6 +932,7 @@ class ToolchainPolicies(unittest.TestCase):
             ("| Python |", "docs/code-review-operations.md", found_python, python),
             ("| ShellCheck |", "docs/installation.md", r"CI uses (\d+\.\d+\.\d+)", shellcheck),
             ("## Runtime tool floors", "docs/installation.md", r"GitHub CLI \(`gh`\) (\S+) or newer", floors["gh"]),
+            ("## Runtime tool floors", "docs/installation.md", r"\bGit (\S+) or newer", worktree_git),
             ("## Runtime tool floors", "docs/installation.md", r"Codex CLI (\S+) or newer", floors["codex"]),
             ("## Runtime tool floors", "docs/codex-support.md", r"Codex CLI before (\S+) ", floors["codex"]),
             ("## Runtime tool floors", "docs/installation.md", copilot, floors["copilot"]),

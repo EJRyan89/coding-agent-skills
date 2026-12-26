@@ -22,15 +22,18 @@ import private_folder
 from flat_text import flat_text
 from private_folder import UnsafeFolderError, ancestry_refusal, base, ensure, location, parent_refusal, refusal
 from test_link_probe import link_folder
-from test_permission_denial import can_deny_access
+from test_permission_denial import can_deny_access, makes_file_links
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
     "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
     "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
-    "user",
+    "user; and LINKABLE a test that makes a symbolic link where test_permission_denial.makes_file_links finds that "
+    "Windows withholds the privilege it needs",
 }
 
 # The modes and the id the rules are held to, written out rather than read from the module's constants.
@@ -299,7 +302,7 @@ class ParentRefusalTests(unittest.TestCase):
         )
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege there, and no ancestry is judged there")
+@unittest.skipIf(sys.platform == "win32", "Windows has no user ids, so no ancestry is judged there")
 class AncestryRefusalTests(unittest.TestCase):
     """Every folder from a resolved parent up to the root, of which a link is one that was put there since."""
 
@@ -392,7 +395,7 @@ class TemporaryDirectoryTests(unittest.TestCase):
                     )
                 self.assertEqual([], list(broken.iterdir()))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege there, and nothing is judged there")
+    @unittest.skipIf(sys.platform == "win32", "Windows has no user ids, so no parent folder is judged there")
     def test_one_named_through_a_link_is_judged_and_returned_by_its_resolved_path(self) -> None:
         # The link's own folder could be another account's to change, so the resolved path is the one used.
         own = self.root / "own"
@@ -654,7 +657,7 @@ class EnsureTests(unittest.TestCase):
                 ensure(named)
             self.assertEqual(f"{named} does not end in the name of a folder", str(raised.exception))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege there; refusal tests cover its kind")
+    @LINKABLE
     def test_a_link_to_a_folder_of_the_user_s_own_is_refused_and_nothing_is_made_through_it(self) -> None:
         target = self.root / "target"
         target.mkdir(mode=OWNER_ONLY)

@@ -155,6 +155,8 @@ enable_error_code = [
 ]
 # no-any-unimported: a type that becomes Any because its module is not followed is an error in a signature or a base.
 disallow_any_unimported = true
+# A comparison with None that can never hold, or never fail, is an error, as strict's own equality check leaves out.
+strict_equality_for_none = true
 # No platform is set, so mypy checks each module as the host running validation sees it: a Windows leg checks the
 # Windows branches and a Linux one the others, and code for the other platform carries its `type: ignore` reason.
 # tests/ imports tools/skill_reference.py both as tools.skill_reference and by path; module names follow the paths, and

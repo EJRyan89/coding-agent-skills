@@ -59,6 +59,8 @@ class Outcome:
     run: Index = None
     # Whether it was judged on the session's own tool calls alone, from a by-name run that recorded no review.
     from_transcript: bool = False
+    # Whether a judgment that failed found its finding, rated below the severity the expectation asks.
+    below_severity: bool = False
 
 
 def trigger_record_problem(record: object, scenario: Scenario, model: str) -> str | None:
@@ -177,18 +179,22 @@ def counts(outcomes: Sequence[Outcome], varies: bool) -> str:
     outcomes are passes judged on the session's calls alone is no run judged, since it measured nothing of the
     reviewers; one whose such judgment failed is a run that failed. Several runs none of which is judged read
     `(0/0 runs)`, so the cell still says the scenario ran several times. A scenario known to vary says so after its
-    runs, as `2/3 (2/3 runs; varies)`, so a fail is read against its usual spread."""
+    runs, as `2/3 (2/3 runs; varies)`, so a fail is read against its usual spread. The expectations whose finding was
+    caught below its severity, which are among the failed ones, are counted last, as `1/2 (1 below severity)`, and one
+    with none says nothing of them. No separator is a comma, which splits a By scenario cell."""
     passed = f"{sum(1 for outcome in outcomes if outcome.failure is None)}/{len(outcomes)}"
     numbered = {
         outcome.run
         for outcome in outcomes
         if outcome.run is not None and not (outcome.from_transcript and outcome.failure is None)
     }
-    if all(outcome.run is None for outcome in outcomes):
-        return passed
-    failed = {outcome.run for outcome in outcomes if outcome.failure is not None}
-    marked = "; varies" if varies else ""
-    return f"{passed} ({len(numbered - failed)}/{len(numbered)} runs{marked})"
+    notes = []
+    if any(outcome.run is not None for outcome in outcomes):
+        failed = {outcome.run for outcome in outcomes if outcome.failure is not None}
+        notes += [f"{len(numbered - failed)}/{len(numbered)} runs", *(["varies"] if varies else [])]
+    if below := sum(1 for outcome in outcomes if outcome.below_severity):
+        notes.append(f"{below} below severity")
+    return f"{passed} ({'; '.join(notes)})" if notes else passed
 
 
 def judge(scenarios: Sequence[Scenario], models: Sequence[str], source: RecordSource, runs: int = 1) -> list[Outcome]:
@@ -208,14 +214,14 @@ def judge(scenarios: Sequence[Scenario], models: Sequence[str], source: RecordSo
                 for item in scenario.expectations:
                     alone = record is None and calls is not None and item.from_transcript
                     judged = {SESSION_CALLS: calls} if alone else record
-                    failure, reason = missing, kind
+                    failure, reason, below = missing, kind, False
                     if judged is not None:
                         try:
-                            failure = item.check(judged)
+                            failure, below = item.check(judged), item.below_severity(judged)
                         except RecordError as exc:
                             failure = str(exc)
                         reason = None if failure is None else JUDGMENT
-                    outcomes.append(Outcome(scenario.name, model, item.label, failure, reason, index, alone))
+                    outcomes.append(Outcome(scenario.name, model, item.label, failure, reason, index, alone, below))
     return outcomes
 
 

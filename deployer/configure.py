@@ -6,6 +6,8 @@ import argparse
 import sys
 from typing import TextIO
 
+from atomic_file import replaced_file
+
 from . import config, fsops, platform_support, source
 from .arguments import CONFIGURE_COMMAND, PROG, parse_command
 from .errors import Cancelled, DeployError, debug_requested, fail, input_ended, print_error
@@ -91,7 +93,9 @@ def execute(namespace: argparse.Namespace, paths: Paths, stdin: TextIO | None = 
             raise DeployError(*exc.lines, ANSWER_AGAIN) from exc
         # The directory is made only for the write, so a run that stops before it leaves a fresh home as it was.
         fsops.make_directories(config_file.parent)
-        fsops.write_atomic(config_file, content.encode("utf-8"))
+        # A saved configuration that is a link, such as one into a dotfiles folder, stays one.
+        target, mode = replaced_file(config_file)
+        fsops.write_atomic(target, content.encode("utf-8"), mode=mode)
     except KeyboardInterrupt:
         print_error(Cancelled(CANCELLED), debug)
         return 130

@@ -28,6 +28,21 @@ from path_containment import (
     within,
     written_refusal,
 )
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
+
+
+def is_loop(error: OSError) -> bool:
+    """Whether the system refused a symbolic link loop, which Windows gives an error number of its own, ELOOP only
+    elsewhere: ERROR_CANT_RESOLVE_FILENAME, 1921."""
+    return error.errno == errno.ELOOP or getattr(error, "winerror", None) == 1921
 
 
 def link_folder(target: Path, link: Path) -> None:
@@ -40,7 +55,7 @@ def link_folder(target: Path, link: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+@LINKABLE
 class ResolvedPathTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -68,7 +83,7 @@ class ResolvedPathTests(unittest.TestCase):
         for path in (loop, loop / "x"):
             with self.subTest(path=path), self.assertRaises(OSError) as raised:
                 strictly_resolved_path(path)
-            self.assertEqual(errno.ELOOP, raised.exception.errno)
+            self.assertTrue(is_loop(raised.exception), raised.exception)
 
     def test_a_strictly_resolved_path_follows_links_and_refuses_a_missing_part(self) -> None:
         target = self.root / "target"
@@ -411,6 +426,21 @@ class ExtendedPrefixTests(unittest.TestCase):
         for spelled in ("\\\\?\\C:\\skills", "/home/you/\\\\?\\C:\\skills"):
             with self.subTest(path=spelled):
                 self.assertEqual(Path(spelled), path_containment.without_extended_prefix(Path(spelled)))
+
+    def test_a_text_with_no_prefix_is_given_back_as_written(self) -> None:
+        for text in ("", "./a", "a//b", "a/", "/a/./b/"):
+            with self.subTest(text=text):
+                self.assertEqual(text, path_containment.text_without_extended_prefix(text))
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows spells a path with an extended-length prefix")
+    def test_only_the_prefix_leaves_a_text(self) -> None:
+        cases = {
+            "\\\\?\\C:\\a\\\\b\\": "C:\\a\\\\b\\",
+            "\\\\?\\UNC\\host\\share\\a\\": "\\\\host\\share\\a\\",
+        }
+        for text, plain in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(plain, path_containment.text_without_extended_prefix(text))
 
 
 class PosixWithinTests(unittest.TestCase):

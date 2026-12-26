@@ -36,6 +36,11 @@ RUNTIMES = ("claude-code", "codex", "copilot-cli")
 # RUNTIMES, but for an absence its module states beside the code as RUNTIME_ALLOWED = {"<table> <runtime>": reason}.
 type RuntimeTable[T] = dict[str, T]
 RUNTIME_TITLES: RuntimeTable[str] = {"claude-code": "Claude Code", "codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
+# Each runtime's short name: the program that starts it, and the word the deployer's and the tools' options, lines, and
+# functions name it by.
+RUNTIME_NAMES: RuntimeTable[str] = {"claude-code": "claude", "codex": "codex", "copilot-cli": "copilot"}
+# Each runtime's id by its short name.
+NAMED_RUNTIMES = {name: runtime for runtime, name in RUNTIME_NAMES.items()}
 CAPABILITIES = {
     "agent-delegation": "starting a subagent from the session",
     "workflow": "Claude Code's Workflow tool, which starts subagents from a script with a per-call effort",

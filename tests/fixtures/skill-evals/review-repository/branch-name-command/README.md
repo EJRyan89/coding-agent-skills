@@ -11,5 +11,5 @@ because every model's MUST_FIX on the defect sits there, while the only MUST_FIX
 the name, line 14, were about a fork's head. The fixture states that only a pull request from a branch of the repository reaches
 `fetch_head`, so a fork's head fetched from `origin`, a second MUST_FIX on these lines, is not one the change makes.
 
-Limit: the judge reads a finding's path, line, and severity, never what it is about, so a MUST_FIX on line 16 about
-another defect passes too. #3319, a finding expectation that requires text in the finding's title, closes it.
+Its `mentions` are words for the name's being an argument, being read as an option, or breaking the threat model, so
+a MUST_FIX on line 16 about another defect, such as a branch name that also names a tag, does not meet it.

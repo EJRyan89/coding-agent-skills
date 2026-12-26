@@ -328,6 +328,34 @@ def test_the_written_profile_is_the_previewed_one_and_holds_no_marker(planted: d
     assert json.loads(text) == printed_profile(stdout)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.parametrize("folder", [False, True])
+def test_a_link_at_the_output_is_replaced_and_what_it_leads_to_is_never_written(
+    folder: bool, planted: dict[str, Path]
+) -> None:
+    # The output may lie in a checkout somebody else wrote, which may hold a link there to any file.
+    _, stdout, _ = preview(planted)
+    home = planted["root"] / "home"
+    home.mkdir()
+    kept = home / "kept.txt"
+    kept.write_text("kept\n", encoding="utf-8")
+    out = planted["root"] / "profile.json"
+    out.symlink_to(home if folder else kept, target_is_directory=folder)
+
+    code, written, _ = run(
+        [
+            *("write", str(planted["checkout"]), "--digest", stdout.rstrip("\n").rpartition("DIGEST ")[2]),
+            *("--out", str(out), "--terms", str(planted["terms"])),
+        ],
+        services(planted),
+    )
+
+    assert (code, written) == (0, f"WROTE {out}\n")
+    assert not out.is_symlink()
+    assert json.loads(out.read_text(encoding="utf-8")) == printed_profile(stdout)
+    assert ([path.name for path in home.iterdir()], kept.read_text(encoding="utf-8")) == (["kept.txt"], "kept\n")
+
+
 def test_the_script_run_end_to_end_prints_no_marker_on_either_stream(planted: dict[str, Path]) -> None:
     environment = {
         **os.environ,

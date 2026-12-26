@@ -3,8 +3,7 @@ read, so the deployment never blocks opening one.
 
 The FIFO tests run on Linux and macOS only: Windows has no FIFO a folder can hold, its named pipes living in their own
 namespace, and its counterpart special file, the AF_UNIX socket a folder can hold, is a reparse point, which the
-deployer refuses as a link before this check is reached. The tests of a link at the lock file's place run on Linux
-and macOS only too, for another reason: a symbolic link to a file needs a privilege on Windows.
+deployer refuses as a link before this check is reached.
 """
 
 from __future__ import annotations
@@ -25,9 +24,18 @@ from unittest import mock
 
 import file_lock
 from harness import DeployerTestCase, forward
+from test_permission_denial import makes_file_links
 
 from deployer import hashing, lock
 from deployer.errors import DeployError
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 POSIX_ONLY = "Windows has no FIFO a folder can hold; its AF_UNIX socket file is a reparse point, refused as a link"
 # How often the releaser opens each FIFO's writing end, which ends a read blocked opening it.
@@ -337,10 +345,11 @@ class LockFileFolderTests(DeploymentCase):
         self.assertEqual("the user's notes\n", notes.read_text(encoding="utf-8"))
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class LockFileLinkTests(DeploymentCase):
     """A deployment, and its dry run, refuse a link at the lock file's place, wherever it leads, and keep it."""
 
+    @unittest.skipIf(sys.platform == "win32", "Windows has no device a link in a folder can name")
     def test_a_link_to_a_device_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
         # Opened through the link, the lock was taken on the device, and the deployment went on.
         self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)

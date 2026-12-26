@@ -81,6 +81,7 @@ import search_boundary
 from flat_text import flat_text, single_line
 from git_client import GitError
 from markdown_literal import markdown_line
+from runtime_support import NAMED_RUNTIMES, RuntimeTable
 from runtime_support import RUNTIMES as RUNTIME_NAMES
 from seconds_option import positive_seconds
 from skill_roots import sibling_scripts
@@ -98,7 +99,7 @@ from review_hosts import (
 from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
 from tools import captured_samples, outside_review, plugin_canary, runtime_canary, skill_evals_runs
-from tools.runtime_canary import DECLARED_RUNTIME, RUNTIMES, Completed, quote
+from tools.runtime_canary import RUNTIMES, Completed, quote
 
 DEFAULT_TIMEOUT = 30.0
 # A port nothing listens on, so a runtime that found a credential after all could still reach no model through it.
@@ -135,10 +136,10 @@ ARGUMENT_REFUSALS = re.compile(
 # codex-rs/exec/src/lib.rs (https://github.com/openai/codex/blob/main/codex-rs/exec/src/lib.rs), which is handed the
 # arguments clap has already parsed and refuses after it has read every `-c` override, so a flag or value it does not
 # take is still refused first; judge reads each argument refusal before this in any case.
-SESSION_STARTED = {
-    "claude": re.compile(r'"subtype":"init"|Not logged in'),
+SESSION_STARTED: RuntimeTable[re.Pattern[str]] = {
+    "claude-code": re.compile(r'"subtype":"init"|Not logged in'),
     "codex": re.compile(r'"type":"thread\.started"|Not logged in\. Run `codex login`'),
-    "copilot": re.compile(r"No authentication information found"),
+    "copilot-cli": re.compile(r"No authentication information found"),
 }
 # The facts that end the check in exit 1, and those about a runtime rather than one of its command lines.
 FAILING = frozenset({"MISSING", "UNSAFE", "HELP_FAILED", "REMOVED", "REFUSED", "FAILED"})
@@ -366,7 +367,9 @@ def command_lines(
         return claude_lines(executable, root, environment)
     if runtime == "codex":
         return codex_lines(executable, root, environment)
-    return copilot_lines(executable, root, environment, version)
+    if runtime == "copilot":
+        return copilot_lines(executable, root, environment, version)
+    raise ValueError(f"no command lines for {runtime}")
 
 
 def own_message(completed: Completed) -> str:
@@ -394,7 +397,8 @@ def judge(line: CommandLine, completed: Completed, unlisted: Sequence[str], time
     if refused:
         message = program_lines(output[refused.start() :])[0]
         return Fact("REFUSED", (*label, single_line(message.strip())), (2,))
-    if (completed.returncode == 0 and not completed.timed_out) or SESSION_STARTED[line.runtime].search(output):
+    started = SESSION_STARTED[NAMED_RUNTIMES[line.runtime]].search(output)
+    if started or (completed.returncode == 0 and not completed.timed_out):
         return Fact("ACCEPTED", (*label, "UNLISTED", " ".join(unlisted)), (3,)) if unlisted else Fact("ACCEPTED", label)
     if completed.timed_out:
         late = f"it showed no session start within {timeout:g} seconds: {own_message(completed)}"
@@ -425,7 +429,7 @@ def check(
     )
     yield Fact("VERSION", (runtime, runtime_canary.version_text(version)))
     if version:
-        yield from behind_facts(samples, DECLARED_RUNTIME[runtime], version, runtime)
+        yield from behind_facts(samples, NAMED_RUNTIMES[runtime], version, runtime)
     helps: dict[tuple[str, ...], tuple[str, str]] = {}
     for line in command_lines(runtime, executable, root, environment, version):
         words = tuple(line.subcommand)

@@ -61,15 +61,18 @@ UNC_PREFIX = "UNC\\"
 def without_extended_prefix(path: Path) -> Path:
     """`path` without Windows' extended-length or device-namespace prefix, when one comes before a drive letter or a
     UNC share; any other path, such as a volume's GUID path or a pipe that no drive letter names, is kept as it is."""
-    if not path.drive:
-        return path
-    text = str(path)
+    return Path(text_without_extended_prefix(str(path))) if path.drive else path
+
+
+def text_without_extended_prefix(text: str) -> str:
+    """`text`, a path's or a link's, without the prefix `without_extended_prefix` leaves out, and otherwise exactly as
+    written: a `Path` would drop a `.` part and a repeated or trailing separator."""
     prefix = next((prefix for prefix in EXTENDED_PREFIXES if text.startswith(prefix)), None)
-    if prefix is None:
-        return path
+    if prefix is None or not Path(text).drive:
+        return text
     rest = text[len(prefix) :]
-    plain = Path("\\\\" + rest[len(UNC_PREFIX) :]) if rest[: len(UNC_PREFIX)].upper() == UNC_PREFIX else Path(rest)
-    return plain if plain.drive else path
+    plain = "\\\\" + rest[len(UNC_PREFIX) :] if rest[: len(UNC_PREFIX)].upper() == UNC_PREFIX else rest
+    return plain if Path(plain).drive else text
 
 
 def resolved_path(path: StrPath) -> Path:

@@ -8,18 +8,18 @@ fault_check.py describes a run and how it is judged; test_faults.py holds the co
 
 from __future__ import annotations
 
-import corpus
 import pytest
 from fault_check import check, run_ids, runs_of
 from fault_table import LINK_TO_NOTHING, Driver
+from test_permission_denial import makes_file_links
 
 RUNS = runs_of(LINK_TO_NOTHING)
 # Leaves out a run whose link Windows does not let this account make.
-LINKABLE = pytest.mark.skipif(not corpus.makes_file_links(), reason="Windows withholds the privilege a link needs")
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
-    "<module>": "LINKABLE leaves out the runs where corpus.makes_file_links finds that Windows withholds the privilege "
-    "a symbolic link needs, as it does from an account outside Developer Mode and not elevated",
+    "<module>": "LINKABLE leaves out the runs where test_permission_denial.makes_file_links finds that Windows "
+    "withholds the privilege a symbolic link needs, as it does from an account outside Developer Mode and not elevated",
 }
 
 

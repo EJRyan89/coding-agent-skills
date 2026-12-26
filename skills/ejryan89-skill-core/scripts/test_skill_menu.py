@@ -18,6 +18,15 @@ import file_presence
 import json_reader
 import skill_menu
 from skill_menu import MenuEntry, SourceMenu
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # Why no plugin carries an item needing SOURCE_ROOT, built so that no template token appears in a skill's files,
 # where the deployer would render one.
@@ -213,7 +222,7 @@ def test_read_menu_takes_a_source_id_of_the_longest_length_the_deployer_takes(tm
     assert read_menu(write_source(tmp_path / "source", {"id": longest}, {})).source_id == longest
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_read_menu_refuses_a_metadata_entry_whose_stat_fails_with_its_own_error(tmp_path: Path) -> None:
     # A link to itself fails its stat with ELOOP, which is_metadata_file raises rather than pass the entry over.
     root = write_source(tmp_path / "source", {"id": "owner/repo"}, {"alpha": {}})
@@ -329,7 +338,7 @@ def test_a_command_the_plugin_hook_did_not_make_has_no_arguments_read_back(comma
     assert skill_menu.plugin_hook_arguments(command) is None
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_read_menu_refuses_a_link_at_source_json_wherever_it_leads(tmp_path: Path) -> None:
     # The examined repository's authors choose what a link reaches, so read_menu refuses one as the loader does, rather
     # than read a file out of the tree as the source's own.
@@ -346,7 +355,7 @@ NOT_A_FILE = "not a file"
 LINK_REFUSED = "a link, which the source's loader refuses, so it is not followed"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_read_menu_refuses_a_link_at_a_metadata_file_or_at_deploy_meta(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -365,7 +374,7 @@ def test_read_menu_refuses_a_link_at_a_metadata_file_or_at_deploy_meta(tmp_path:
     assert str(caught.value) == f"{(root / 'deploy-meta').as_posix()} cannot be listed: {LINK_REFUSED}"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_read_menu_refuses_a_linked_deploy_meta_that_holds_no_metadata(tmp_path: Path) -> None:
     # With no file in it to refuse, a linked deploy-meta/ would read as a source with no skills, where the deployer's
     # loader refuses the link, so the listing refuses it before it lists the folder.
@@ -379,7 +388,7 @@ def test_read_menu_refuses_a_linked_deploy_meta_that_holds_no_metadata(tmp_path:
     assert str(caught.value) == f"{(root / 'deploy-meta').as_posix()} cannot be listed: {LINK_REFUSED}"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_read_examined_file_refuses_a_link_at_the_file_or_at_deploy_meta(tmp_path: Path) -> None:
     # audit-skill's read_metadata reads a metadata file through this alone, with no listing before it.
     target = tmp_path / "target.json"

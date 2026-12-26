@@ -31,12 +31,17 @@ EXIT_CODES_ALLOWED = {
 
 def main() -> int:
     from deployer import cli, platform_support
-    from deployer.paths import Paths, copilot_home
+    from deployer.paths import Paths, claude_config, copilot_home
 
     def paths() -> Paths:
         """The paths the environment names, which cli.main reads once the command line has parsed, so --help and a
         usage error exit as the table says whatever the home or COPILOT_HOME holds."""
-        return Paths(Path(__file__).resolve().parent, platform_support.home_directory(), copilot_home=copilot_home())
+        return Paths(
+            Path(__file__).resolve().parent,
+            platform_support.home_directory(),
+            copilot_home=copilot_home(),
+            claude_config=claude_config(),
+        )
 
     return cli.main(sys.argv[1:], paths)
 

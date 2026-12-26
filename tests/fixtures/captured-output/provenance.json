@@ -40,6 +40,16 @@
       "captured": "2026-10-24",
       "how": "The stdout of `claude -p hello --output-format stream-json --verbose`, started signed out as claude/version.txt was. Every session, message, and event id is replaced by zeros; the init event keeps only the keys type, subtype, cwd, session_id, model, permissionMode, apiKeySource, claude_code_version, tools, agents, and skills, its tools and skills cut to built-in ones, since the rest named the capturing machine's own plugins and folders. The throwaway folder is written <temp>."
     },
+    "claude/refused-source-search-stream.jsonl": {
+      "versions": {"claude-code": "2.1.332"},
+      "captured": "2026-12-23",
+      "how": "The stdout of the session tools/skill_evals.py started for review-prs' input-body scenario on sonnet, which recorded a review; kept are its first allowed source command and every denied call, each with its result: one source-search that Claude Code refused itself, and two commands the reviewer guard's PreToolUse hook denied. Every session, message, agent, and event id is left out and each tool call's id replaced by a number; the init event keeps only the keys type, subtype, permissionMode, claude_code_version, and skills, its skills cut to review-prs, and the result event only type, subtype, is_error, and permission_denials. The throwaway folder is written <temp>."
+    },
+    "claude/guard-denied-source-search-stream.jsonl": {
+      "versions": {"claude-code": "2.1.332"},
+      "captured": "2026-12-23",
+      "how": "The stdout of the same run's session for the reader-drop scenario on sonnet, cut and replaced as claude/refused-source-search-stream.jsonl was: its first allowed source command, and its one denied call, a source-search piped into another command, which the reviewer guard's PreToolUse hook denied."
+    },
     "codex/version.txt": {
       "versions": {"codex": "0.163.0"},
       "captured": "2026-10-24",

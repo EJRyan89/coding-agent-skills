@@ -668,6 +668,7 @@ class InFolderTests(SnapshotTestCase):
             "missing_reason": lambda: reader.missing_reason(unread),
             "present": lambda: reader.present(unread),
             "contents": lambda: reader.contents(unread),
+            "replaced_file": lambda: reader.replaced_file(unread),
             "climb": lambda: list(reader.climb(unread)),
         }
         for read, call in reads.items():
