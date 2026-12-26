@@ -276,6 +276,12 @@ def refuse_pi(environ: Mapping[str, str], host: str | None) -> None:
 # The default configuration file's name; update-pr-dashboard names its tracker record after the configuration file.
 DEFAULT_CONFIG_NAME = "config.json"
 
+PLATFORM_ALLOWED = {
+    "sys.platform": "chooses the form a configured path must have, a drive-letter path on Windows and a POSIX path "
+    "elsewhere, as the documented configuration says",
+    "ntpath": "normalizes and splits a drive-letter path by Windows' rules, so a test of that form runs on every "
+    "platform",
+}
 # Why finding the home folder here is no write a skill makes there, so a skill that runs with this module is not held to
 # need write-outside-workspace for it.
 HOME_READS_ALLOWED = {

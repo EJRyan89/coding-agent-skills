@@ -237,9 +237,9 @@ PLATFORM_ALLOWANCE = "PLATFORM_ALLOWED"
 PLATFORM_POLICY_MODULE = "tests/validation/fsops_platform.py"
 # ejryan89-skill-core's seam modules, the exceptions CLAUDE.md lists, which hold the operating-system behavior a
 # skill's script needs too, some of it naming no platform token, as path_keys.py's case folding does: the policy leaves
-# each whole, as it leaves platform_support. Every other module of ejryan89-skill-core is held to its own
-# PLATFORM_ALLOWED; its suites are not read, as tools/' suites under tests/tools/ are not, and nor are other skills'
-# scripts.
+# each whole, as it leaves platform_support. Every other module a skill's scripts folder holds, ejryan89-skill-core's,
+# another shipped skill's, or a repository skill's, is held to its own PLATFORM_ALLOWED; no suite beside them is read,
+# as tools/' suites under tests/tools/ are not.
 SKILL_CORE_SEAM = frozenset(
     f"{SKILL_CORE_SCRIPTS}/{module}"
     for module in (
@@ -258,19 +258,23 @@ SKILL_CORE_SEAM = frozenset(
     )
 )
 PLATFORM_SUPPORT = "deployer/platform_support.py"
+# The folders whose skills' scripts the policy reads: the shipped skills and this repository's own.
+SKILL_FOLDERS = ("skills", ".claude/skills")
 
 
 def _platform_scanned_files(root: Path) -> list[Path]:
     """The code that runs on a user's machine or runs validation, other than platform_support itself and
     ejryan89-skill-core's seam modules: the validation programs directly under tests/, such as
-    tests/run_validation.py, beside the policies, and ejryan89-skill-core's other modules, but not the suites of
-    either."""
+    tests/run_validation.py, beside the policies, and every skill's scripts, but not the suites of either."""
     files = [root / "deploy.py", root / "conftest.py"]
     files += [path for path in file_presence.matching(root / "tests", "*.py") if not is_suite_name(path.name)]
     files += [*file_presence.matching(root / "tests" / "validation", "*.py")]
     files += [*file_presence.matching(root / "deployer", "**/*.py"), *file_presence.matching(root / "tools", "**/*.py")]
     files += [
-        path for path in file_presence.matching(root / SKILL_CORE_SCRIPTS, "*.py") if not is_suite_name(path.name)
+        path
+        for skills in SKILL_FOLDERS
+        for path in file_presence.matching(root / skills, "*/scripts/**/*.py")
+        if not is_suite_name(path.name)
     ]
     return [
         path
@@ -281,9 +285,9 @@ def _platform_scanned_files(root: Path) -> list[Path]:
 
 
 def _platform_remedy(name: str) -> str:
-    """Where a module the policy holds moves a platform token: an ejryan89-skill-core module, which a skill's script
-    imports without the deployer, into one of its own seam modules; any other behind platform_support."""
-    if path_containment.posix_within(name, SKILL_CORE_SCRIPTS, strict=True):
+    """Where a module the policy holds moves a platform token: a skill's script, which runs without the deployer, into
+    one of ejryan89-skill-core's seam modules; any other behind platform_support."""
+    if any(path_containment.posix_within(name, skills, strict=True) for skills in SKILL_FOLDERS):
         return "move it into one of ejryan89-skill-core's seam modules, or state why in its PLATFORM_ALLOWED"
     return f"move it behind {PLATFORM_SUPPORT}"
 
