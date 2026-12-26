@@ -835,8 +835,8 @@ def test_the_empty_file_a_lock_leaves_where_a_release_deletes_nothing_is_no_chan
 ) -> None:
     home = tmp_path / "home"
     path = (home / name).as_posix()
-    before = {"home": {path: old} if old is not None else {}}
-    after = {"home": {path: new} if new is not None else {}}
+    before: dict[str, dict[str, bytes | None]] = {"home": {path: old} if old is not None else {}}
+    after: dict[str, dict[str, bytes | None]] = {"home": {path: new} if new is not None else {}}
     monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", False)
     found = changes(before, less_lock_files(before, after, home), None, tmp_path)
     assert found == ([] if left_out else [f"it changed ['home/{name}'] before it refused"])
