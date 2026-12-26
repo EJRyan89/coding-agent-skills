@@ -431,6 +431,22 @@ class RuntimePromptsTestCase(unittest.TestCase):
         self.assertEqual((False, False), (first.exists(), folder.exists()))
         self.assertEqual([], runtime_prompts.problems(self.root, renderers))
 
+    def test_a_read_only_sample_among_several_is_refused_before_any_is_written_or_an_extra_removed(self) -> None:
+        renderers = {name: renderer({"reviewer": "Review it."}) for name in ("alpha", "beta", "gamma")}
+        runtime_prompts.write(self.root, renderers)
+        samples = [self.root / "docs" / "runtime-prompts" / name / "reviewer.txt" for name in renderers]
+        extra = samples[0].with_name("old.txt")
+        for path in (*samples, extra):
+            path.write_text("Stale.\n", encoding="utf-8")
+        samples[2].chmod(0o444)
+        with self.assertRaisesRegex(
+            runtime_prompts.RenderError, r"^cannot write docs/runtime-prompts/gamma/reviewer\.txt: .*read-only"
+        ):
+            runtime_prompts.write(self.root, renderers)
+        samples[2].chmod(0o644)
+        for path in (*samples, extra):
+            self.assertEqual("Stale.\n", path.read_text(encoding="utf-8"), path)
+
     def test_an_extra_whose_read_only_question_fails_is_left_to_its_removal(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."})}
         runtime_prompts.write(self.root, renderers)

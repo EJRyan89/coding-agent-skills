@@ -1,5 +1,6 @@
-"""Every place in a shipped skill's scripts that changes a file is held by a command the fault corpus drives under the
-change faults, or names why it changes no file a refusal must leave as it was.
+"""Every place in a shipped skill's scripts that changes a file, and in a repository tool that changes a tracked one, is
+held by a command the fault corpus drives under the change faults, or names why it changes no file a refusal must leave
+as it was.
 
 change_scan.py finds each function that calls a change step. A row of HELD names the commands, as their drivers name
 them, whose drivers list the files the place changes in `changes`, so test_faults_unchangeable.py and
@@ -53,6 +54,9 @@ HELD: dict[str, tuple[str, ...]] = {
     "review_synthesis.Staged.write": (f"{INSIGHTS} report",),
     "dashboard_pipeline.rewrite_config": (f"{DASHBOARD} override", f"{DASHBOARD} repository"),
     "update_pr_dashboard.update_dashboard_rows": (f"{DASHBOARD} update",),
+    "audit_rules.write": ("tools/audit_rules.py",),
+    "reader_outputs.write": ("tools/reader_outputs.py",),
+    "skill_shims.write": ("tools/skill_shims.py",),
 }
 
 RUN = "writes the review run's own files, in the run folder prepare makes and the run's end removes"
@@ -64,6 +68,11 @@ AFTER_GITHUB = (
     "starts any program but git, and its gh fault fails every gh command, which the command refuses before the write, "
     "so no fault run reaches the file; atomic_file refuses a read-only one before a copy exists, and the command's "
     "suite holds its write; a stated limit"
+)
+ONE_TRACKED = "replaces the one tracked file its command writes, which atomic_file refuses before a copy exists"
+SCAFFOLD = (
+    "writes a new skill's files where nothing is, and a write that fails part way removes them and puts the skill "
+    "reference back, as test_new_skill.py holds"
 )
 # Each place that changes no file a refused command must leave as it was, with why.
 NOT_HELD: dict[str, str] = {
@@ -166,6 +175,18 @@ NOT_HELD: dict[str, str] = {
         "deletes one orphan directory the user confirmed; each confirmation is its own step, ending in its own "
         "DELETED_DIR or PRESERVED line, as the exit table says, never one refusal for several"
     ),
+    "new_skill.scaffold": SCAFFOLD,
+    "new_skill._remove_scaffold": SCAFFOLD,
+    "new_skill.scaffold_repository": SCAFFOLD,
+    "record_job_seconds.main": ONE_TRACKED,
+    "release_notes.main": ONE_TRACKED,
+    "runtime_prompts.write": (
+        "rewrites every sample only after rendering them, which starts a program, and the harness stops a run that "
+        "starts any but git; it asks atomic_file.refuse_unreplaceable of each before the first, which "
+        "test_runtime_prompts.py holds with a read-only sample among several"
+    ),
+    "skill_evals.write_results": ONE_TRACKED,
+    "skill_reference.write": ONE_TRACKED,
 }
 
 
@@ -221,7 +242,8 @@ def test_each_command_named_as_changing_files_through_a_program_it_starts_is_one
 
 def test_every_place_that_changes_a_file_is_held_or_named_not_held_and_every_row_a_place() -> None:
     changing = {driver.name for driver in faults.DRIVERS if driver.changes}
-    assert problems(set(change_scan.skill_places()), HELD, NOT_HELD, changing) == []
+    places = {*change_scan.skill_places(), *change_scan.tool_places()}
+    assert problems(places, HELD, NOT_HELD, changing) == []
 
 
 def test_an_unlisted_place_fails_and_a_listed_one_passes() -> None:
@@ -276,6 +298,21 @@ def test_the_scan_finds_each_spelling_of_a_change_and_nothing_else() -> None:
         "module.Store.save",
         "module.promoted",
     ]
+
+
+def test_a_tool_is_read_for_the_one_write_of_a_tracked_file_and_its_throwaway_writes_are_no_places(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "generate.py").write_text(
+        "import atomic_file\nfrom atomic_file import replace_tracked as put\n"
+        "def written(root):\n    atomic_file.replace_tracked(root, NAME, '')\n"
+        "def renamed(root):\n    put(root, NAME, '')\n"
+        "def throwaway(path):\n    path.write_text('')\n    path.unlink()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tools" / "test_generate.py").write_text("def x(p):\n    put(p, NAME, '')\n", encoding="utf-8")
+    assert change_scan.tool_places(tmp_path) == ["generate.written", "generate.renamed"]
 
 
 def test_a_module_s_own_step_resolves_by_its_name_and_its_stated_limits_are_not_read() -> None:

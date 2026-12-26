@@ -37,6 +37,7 @@ from atomic_file import (
     refusal_reason_when_replaced,
     refuse_linked_folders,
     refuse_uncreatable,
+    refuse_unreplaceable,
     replace_bytes,
     replace_text,
     replace_tracked,
@@ -215,6 +216,60 @@ class ReplaceTrackedTests(unittest.TestCase):
                 with self.assertRaisesRegex(LinkedFolderError, "linked is a link, which a write of a tracked file"):
                     replace_tracked(self.root, Path(relative), "inside\n")
                 self.assertEqual([], list(self.outside.iterdir()))
+
+    def test_a_tracked_file_that_can_be_replaced_or_made_passes_and_nothing_is_left(self) -> None:
+        (self.root / "notes.md").write_text("kept\n", encoding="utf-8")
+        for relative in ("notes.md", "new.md", "docs/new/deeper/notes.md"):
+            with self.subTest(relative=relative):
+                refuse_unreplaceable(self.root, Path(relative))
+        self.assertEqual(["notes.md"], names_in(str(self.root)))
+        self.assertEqual("kept\n", (self.root / "notes.md").read_text(encoding="utf-8"))
+
+    def test_a_read_only_file_a_folder_in_its_place_and_a_linked_folder_are_refused_before_a_replace(self) -> None:
+        locked = self.root / "locked.md"
+        locked.write_text("kept\n", encoding="utf-8")
+        locked.chmod(stat.S_IRUSR)
+        self.addCleanup(locked.chmod, stat.S_IRUSR | stat.S_IWUSR)
+        (self.root / "folder.md").mkdir()
+        link_folder(self.outside, self.root / "linked")
+        for relative, refusal, named in (
+            ("locked.md", ReadOnlyTargetError, "locked.md"),
+            ("folder.md", IsADirectoryError, "folder.md"),
+            ("linked/notes.md", LinkedFolderError, "linked"),
+        ):
+            with self.subTest(relative=relative), self.assertRaisesRegex(refusal, re.escape(named)):
+                refuse_unreplaceable(self.root, Path(relative))
+        self.assertEqual(["folder.md", "linked", "locked.md"], names_in(str(self.root)))
+        self.assertEqual([], list(self.outside.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    @DENIABLE
+    def test_a_folder_that_takes_no_new_file_refuses_a_file_in_it_and_one_whose_own_folder_is_still_to_be_made(
+        self,
+    ) -> None:
+        store = self.root / "store"
+        store.mkdir()
+        (store / "notes.md").write_text("kept\n", encoding="utf-8")
+        store.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        self.addCleanup(store.chmod, stat.S_IRWXU)
+        for relative in ("store/notes.md", "store/new/deeper/notes.md"):
+            with (
+                self.subTest(relative=relative),
+                self.assertRaisesRegex(PermissionError, "its folder takes no new file"),
+            ):
+                refuse_unreplaceable(self.root, Path(relative))
+        self.assertEqual(["notes.md"], names_in(str(store)))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_link_at_the_file_s_path_passes_since_the_replace_takes_its_place(self) -> None:
+        (self.root / "dangling.md").symlink_to(self.outside / "created.md")
+        (self.root / "to-folder.md").symlink_to(self.outside, target_is_directory=True)
+        for relative in ("dangling.md", "to-folder.md"):
+            with self.subTest(relative=relative):
+                refuse_unreplaceable(self.root, Path(relative))
+                replace_tracked(self.root, Path(relative), "inside\n")
+                self.assertEqual("inside\n", (self.root / relative).read_text(encoding="utf-8"))
+        self.assertEqual([], list(self.outside.iterdir()))
 
     def test_the_root_itself_is_the_caller_s_choice_and_a_missing_folder_ends_the_walk(self) -> None:
         linked_root = self.outside.parent / "linked-root"

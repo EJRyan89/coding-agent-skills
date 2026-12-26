@@ -1,6 +1,7 @@
 """Each concept read in one helper is read only through it: the place lookups, closing references, a
 checkout's status, a checkout's changes against a commit, a pull request's files, a repository path read from a
-snapshot, an owner/name pattern, a review's identity, a Markdown escape, and a written date or time.
+snapshot, an owner/name pattern, a review's identity, a Markdown escape, a written date or time, and a suite's listing
+of the checkout.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -233,6 +234,21 @@ shows:
   imported under a name the module binds more than once.
 - A date or a time read by hand, from a match's groups or a slice of the text, is not read.
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
+
+Checkout listings. ejryan89-skill-core's file_presence.py is the one lister of a folder that holds what macOS writes:
+its matching and listed leave out the AppleDouble `._<name>` sidecar beside a file on a FAT, exFAT, or SMB volume and
+Finder's `.DS_Store`, which a suite that lists the checkout itself reads as one of its files. In the root conftest.py,
+every module under tests/ outside tests/fixtures/, and each suite of a skill's scripts, it fails a glob, rglob, iterdir,
+or walk of a path, and an os.walk, os.scandir, or os.listdir, over a folder of the checkout: a path built from the
+module's own `__file__` or from a name CHECKOUT_FOLDERS holds, imported or read from its module, through each name bound
+to one, a parameter's default and a loop over a literal included. A glob or an rglob passes when its pattern is a string
+literal whose last name opens with text no file macOS writes opens with, as `test_*.py` and `*/SKILL.md` do, so a
+listing that passes needs no reason and the rule has no allowance. Its stated limits, each one a fixture in
+tests/validation/test_one_helper.py shows:
+- A root through a parameter with no default, held in an attribute, or given by a call is not followed, and neither is
+  a folder a loop takes from a listing, or one imported under a name CHECKOUT_FOLDERS does not hold.
+- The glob module, and a path's method called unbound, as `Path.glob(ROOT, "*")`, are not read.
+- A Bash or PowerShell script is not read.
 """
 
 from __future__ import annotations
@@ -252,17 +268,23 @@ import git_client
 import git_worktrees
 import github_remote
 import working_tree_changes
+from fsops_platform import PATH_KEEPING_CALLS
 from kinds_table import LOOKUP_METHODS
-from python_checks import formatted_modules, sanctioned_problems
+from python_checks import GLOB_METHODS, formatted_modules, sanctioned_problems
+from suite_discovery import suite_python_modules
 from validation_support import (
     REPOSITORY_ROOT,
     CallableResolver,
+    bound_values,
+    call_argument,
+    is_test_script,
     nothing_read,
     parse_python,
     python_trees,
     repository_files,
     scope_problems,
     scoped_nodes,
+    under,
 )
 
 POLICY = "tests/validation/one_helper.py"
@@ -1524,6 +1546,116 @@ def time_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Checkout listings
+
+# The folders of the checkout a module names for others to import, each a path built from the module's own file.
+CHECKOUT_FOLDERS = frozenset({"FIXTURE_SOURCE", "REPOSITORY", "REPOSITORY_ROOT", "SCENARIO_ROOT", "SKILLS_ROOT"})
+# A path's listings, and os's, each with the keyword of the folder it takes first.
+LISTING_METHODS = frozenset({"glob", "iterdir", "rglob", "walk"})
+LISTING_FUNCTIONS = {"os.listdir": "path", "os.scandir": "path", "os.walk": "top"}
+# The attributes and methods that give a path on the checkout from one.
+STEP_ATTRIBUTES = frozenset({"parent", "parents"})
+STEP_METHODS = frozenset({"absolute", JOIN_METHOD, "resolve"})
+READ_LISTING = f"list it with file_presence.matching or file_presence.listed; see {POLICY}"
+
+
+def _built_from(value: ast.expr, resolver: CallableResolver) -> ast.expr | None:
+    """The path an expression joins onto, steps from, or gives in another form, or None for any other expression."""
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
+        return value.left
+    if isinstance(value, ast.Subscript):
+        return value.value
+    if isinstance(value, ast.Attribute) and value.attr in STEP_ATTRIBUTES:
+        return value.value
+    if isinstance(value, ast.Call):
+        if resolver.name(value.func) in PATH_KEEPING_CALLS:
+            return call_argument(value, 0)
+        if isinstance(value.func, ast.Attribute) and value.func.attr in STEP_METHODS:
+            return value.func.value
+    return None
+
+
+def _on_checkout(node: ast.expr, resolver: CallableResolver) -> bool:
+    """Whether an expression may be a path built from the module's own file or an imported CHECKOUT_FOLDERS name."""
+    pending = [node]
+    seen: set[int] = set()
+    while pending:
+        for value in bound_values(pending.pop(), resolver):
+            # A name a loop binds to a step from itself, as `top = top.parent`, leads back to a value read already.
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            if isinstance(value, ast.Name) and value.id == "__file__":
+                return True
+            module, _, name = resolver.name(value).rpartition(".")
+            if name in CHECKOUT_FOLDERS and not module.startswith("<local>"):
+                return True
+            base = _built_from(value, resolver)
+            if base is not None:
+                pending.append(base)
+    return False
+
+
+def _matches_system_file(pattern: ast.expr | None) -> bool:
+    """Whether a glob pattern's last name may match a file macOS writes, a `._` sidecar or a `.DS_Store`: any but a
+    string literal whose last name, up to its first wildcard, no such name starts with."""
+    if not isinstance(pattern, ast.Constant) or not isinstance(pattern.value, str):
+        return True
+    literal = re.split(r"[*?\[]", pattern.value.rsplit("/", 1)[-1], maxsplit=1)[0]
+    return literal.startswith("._") or any(name.startswith(literal) for name in ("._", ".DS_Store"))
+
+
+def _checkout_listing(call: ast.Call, resolver: CallableResolver) -> str | None:
+    """The listing a call makes of a folder of the checkout that may give a file macOS writes, or None."""
+    function = resolver.name(call.func)
+    if function in LISTING_FUNCTIONS:
+        folder = call_argument(call, 0, LISTING_FUNCTIONS[function])
+        return function if folder is not None and _on_checkout(folder, resolver) else None
+    if not isinstance(call.func, ast.Attribute) or call.func.attr not in LISTING_METHODS:
+        return None
+    method = call.func.attr
+    if method in GLOB_METHODS and not _matches_system_file(call_argument(call, 0, "pattern")):
+        return None
+    return method if _on_checkout(call.func.value, resolver) else None
+
+
+def module_checkout_listing_problems(name: str, tree: ast.Module) -> list[str]:
+    """Each call in a module that lists a folder of the checkout itself and may give a file macOS writes there."""
+    resolver = CallableResolver(tree)
+    return [
+        f"{name}:{node.lineno} {scope} lists the checkout with {listing}, which also gives the ._ sidecars and "
+        f".DS_Store macOS writes there; {READ_LISTING}"
+        for node, scope in scoped_nodes(tree.body)
+        if isinstance(node, ast.Call) and (listing := _checkout_listing(node, resolver)) is not None
+    ]
+
+
+def suite_modules(root: Path, files: Iterable[Path]) -> list[Path]:
+    """The modules the checkout-listing rule reads: the root conftest.py, every module under tests/ outside
+    tests/fixtures/, and each suite of a skill's scripts."""
+    found: list[Path] = []
+    for path in files:
+        name = path.relative_to(root).as_posix()
+        if path.suffix != ".py" or under(name, ["tests/fixtures"]):
+            continue
+        if name == "conftest.py" or under(name, ["tests"]) or is_test_script(path):
+            found.append(path)
+    return found
+
+
+def checkout_listing_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """Report each listing of the checkout a suite, or a module beside one, makes itself that may give a file macOS
+    writes there."""
+    modules = suite_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("suite", "checkout listing")]
+    problems: list[str] = []
+    for _, name, tree in python_trees(modules, root, problems):
+        problems += module_checkout_listing_problems(name, tree)
+    return problems
+
+
 class OneHelperPolicies(unittest.TestCase):
     def test_every_path_to_a_place_lookup_treats_any_git_error_as_an_unknown_place(self) -> None:
         self.assertEqual([], place_lookup_problems(REPOSITORY_ROOT))
@@ -1574,6 +1706,15 @@ class OneHelperPolicies(unittest.TestCase):
         modules = formatted_modules(REPOSITORY_ROOT, listed)
         read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in time_modules(REPOSITORY_ROOT, listed)]
         self.assertEqual([], scope_problems("the time rule", modules, read, {TIME_HELPER: "the one helper itself"}))
+
+    def test_a_suite_lists_the_checkout_only_through_its_one_helper(self) -> None:
+        self.assertEqual([], checkout_listing_problems(REPOSITORY_ROOT))
+
+    def test_the_checkout_listing_rule_reads_every_module_the_suites_run(self) -> None:
+        run = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in suite_python_modules(REPOSITORY_ROOT)]
+        modules = suite_modules(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
+        read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in modules]
+        self.assertEqual([], scope_problems("the checkout-listing rule", run, read, {}))
 
     def test_the_pull_files_snapshot_path_repository_review_identity_and_markdown_escape_rules_read_every_module(
         self,
