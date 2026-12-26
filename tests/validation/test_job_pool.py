@@ -688,7 +688,7 @@ class NotedReportFixtures(unittest.TestCase):
         jobs = [Job("tests/a.py [shard 1/2]", "tests/a.py", 2, ended_once), Job("tests/b.py", "tests/b.py", 1, failing)]
         # The first job's two attempts take 100 and 30 seconds, and the second job's one attempt 7.
         with (
-            mock.patch.object(job_pool.time, "perf_counter", side_effect=[0.0, 100.0, 130.0, 200.0, 207.0]),
+            mock.patch.object(time, "perf_counter", side_effect=[0.0, 100.0, 130.0, 200.0, 207.0]),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             result = run_jobs(jobs, verbose=False, workers=1)
