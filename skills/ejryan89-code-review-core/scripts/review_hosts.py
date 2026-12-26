@@ -28,6 +28,7 @@ from git_client import GitClient, GitError
 from job_tree import JobRefused, process_tree
 from path_containment import resolved_path, strictly_resolved_path, within
 from path_keys import name_key, opens_as
+from process_exit import stated_exit
 from process_identity import ProcessStatus, read_pid
 from review_config import REVIEWER_EFFORTS
 from review_io import (
@@ -726,7 +727,7 @@ def _copilot_version(
     exit code when it printed none."""
     version_result = _run_bounded(runner, [executable, "--version"], execution_directory, environment, diagnostic_path)
     if version_result.returncode != 0:
-        reason = reason_line(version_result.stderr) or f"exit code {version_result.returncode}"
+        reason = reason_line(version_result.stderr) or f"exit code {stated_exit(version_result.returncode)}"
         raise RuntimeContractError(f"Cannot determine GitHub Copilot CLI version: {reason}")
     version = parse_copilot_version(version_result.stdout)
     if version < MINIMUM_COPILOT_CLI_VERSION:
@@ -775,7 +776,7 @@ def _require_copilot_result(result: ProcessResult, staging_path: Path, diagnosti
     """Copilot exited cleanly and left a JSON object in the staging file."""
     if result.returncode != 0:
         raise RuntimeContractError(
-            f"GitHub Copilot CLI failed with exit code {result.returncode}; see {diagnostic_path}"
+            f"GitHub Copilot CLI failed with exit code {stated_exit(result.returncode)}; see {diagnostic_path}"
         )
     file_presence.require(
         staging_path,

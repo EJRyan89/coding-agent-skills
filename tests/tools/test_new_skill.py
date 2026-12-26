@@ -199,8 +199,8 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
         self.assertEqual(
             '{\n    "required_vars": [],\n    "shared_deps": ["runtime-compatibility.md"],\n    "tools": ["gh"],\n'
             '    "opt_in": true,\n    "runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": '
-            '{"level": "partial", "needs": ["user-only-start"], "reason": "A headless copilot -p session cannot start '
-            'it; start it from an interactive session."}}\n}\n',
+            '{"level": "partial", "needs": ["user-only-start"], "reason": "A headless session of this runtime cannot '
+            'start it; start it from an interactive session."}}\n}\n',
             (self.root / "deploy-meta" / "tidy.json").read_text(encoding="utf-8"),
         )
         self.assertIn(
@@ -460,7 +460,9 @@ class LinkedFolderTestCase(FixtureRepositoryTestCase):
         folder.symlink_to(moved, target_is_directory=True)
         return moved
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_the_repository_skills_folder_refuses_the_scaffold_and_writes_nothing_through_it(self) -> None:
         moved = self.linked(".claude/skills")
         with self.assertRaisesRegex(OSError, "skills is a link, which a write of a tracked file never goes through"):

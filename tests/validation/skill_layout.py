@@ -70,7 +70,7 @@ from validation_support import (
     skills_by_name,
 )
 
-from deployer import platform_support, tools
+from deployer import platform_support, tools, verify
 from deployer.render import shipped_files
 from tools.plugin_agents import DEPLOYED_SCRIPT
 from tools.plugin_build import README as PLUGIN_README
@@ -457,7 +457,7 @@ def runtime_support_problems(root: Path) -> list[str]:
 
 
 # Each runtime's support page: how the runtime behaves, and each skill's support on it.
-RUNTIME_PAGES = {"codex": "docs/codex-support.md", "copilot-cli": "docs/copilot-support.md"}
+RUNTIME_PAGES = verify.SUPPORT
 # Where a support page's sentence ends: after a full stop, a question mark, or an exclamation mark, at the space after.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -469,6 +469,11 @@ def page_sentences(text: str) -> Iterator[tuple[Block, str]]:
         if block.kind != CODE:
             for sentence in SENTENCE_END.split(" ".join(block.text().split())):
                 yield block, sentence
+
+
+def unlinked_runtime_pages(readme: str) -> list[str]:
+    """Report each runtime's support page the README links nowhere."""
+    return [f"README.md does not link {page}" for page in RUNTIME_PAGES.values() if f"]({page})" not in readme]
 
 
 def runtime_page_problems(root: Path) -> list[str]:
@@ -1797,6 +1802,7 @@ class SkillLayoutPolicies(unittest.TestCase):
 
     def test_runtime_pages_state_each_skills_support_as_its_metadata_declares(self) -> None:
         self.assertEqual([], runtime_page_problems(REPOSITORY_ROOT))
+        self.assertEqual([], unlinked_runtime_pages((REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")))
 
     def test_runtime_pages_link_a_source_the_guidance_record_rereads_for_each_runtime_statement(self) -> None:
         self.assertEqual([], runtime_statement_source_problems(REPOSITORY_ROOT))

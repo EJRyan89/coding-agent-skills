@@ -34,10 +34,19 @@ import text_lines
 from git_client import GitClient
 from review_config import load_config, write_config
 from review_records import ReviewRecord
+from test_permission_denial import makes_file_links
 from test_review_insights import InsightFixture
 from test_review_io import bytes_read, status_of_one_byte
 from test_steps_in_proportion import assert_steps_alike, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 CONVENTIONS = """# Conventions
 
@@ -580,7 +589,7 @@ class ReadTests(unittest.TestCase):
         self.assertEqual([], looked, "nothing outside the checkout is looked at")
         self.assertEqual(rg.WorkingCopy(None, unreadable=rg.LINK_ON_PATH), copy)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_guidance_file_that_is_a_link_out_of_the_checkout_is_never_read(self) -> None:
         outside = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, outside)

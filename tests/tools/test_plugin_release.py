@@ -315,7 +315,10 @@ def test_check_of_a_marketplace_listing_no_plugin_fails_with_its_reason(checkout
     assert (code, lines) == (1, ["FAILED .claude-plugin/marketplace.json lists no plugin, so there is no pin to check"])
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 @pytest.mark.parametrize("command", ["build", "check"])
 @pytest.mark.parametrize("place", ["marketplace", "folder"])
 def test_a_link_at_the_marketplace_or_its_folder_is_refused_before_anything_is_read_through_it_or_pinned(

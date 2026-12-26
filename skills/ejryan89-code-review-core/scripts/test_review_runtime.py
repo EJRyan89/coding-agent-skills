@@ -34,6 +34,8 @@ from review_config import is_unreviewed_suffix, verdict_policy
 from review_io import atomic_write_json
 from review_records import calculate_verdict
 from review_runtime import (
+    REVIEW_DISPATCHES,
+    RUNTIME_CAPABILITIES,
     SOURCE_SNAPSHOT_MANIFEST,
     PrepareGitRunner,
     RuntimeContractError,
@@ -51,6 +53,7 @@ from review_runtime import (
     verify_checkout_remote,
     verify_source_snapshot,
 )
+from review_vocabularies import RUNTIMES
 from test_review_archive import unstatable
 from test_review_records import field_pattern
 from test_review_runtime_validation import directory_link
@@ -176,6 +179,30 @@ class RuntimeContractTests(unittest.TestCase):
         for runtime, kind, inline, dispatch in cases:
             with self.subTest(runtime=runtime, kind=kind, inline=inline):
                 self.assertEqual(dispatch, choose_dispatch(runtime, kind, inline=inline))
+
+    def test_every_runtime_a_record_names_states_how_it_works_each_kind_of_reviewer(self) -> None:
+        # The record's runtimes are a written-out type, which this holds to the table the policy holds to the catalogue.
+        self.assertEqual(list(RUNTIMES), list(REVIEW_DISPATCHES))
+        needed = {"subagents": "agent-delegation", "copilot-host": "isolated-added-root", "inline": "write-result"}
+        for runtime, dispatches in REVIEW_DISPATCHES.items():
+            with self.subTest(runtime=runtime):
+                self.assertEqual({"generic", "specialists", "entrypoint"}, set(dispatches))
+                for dispatch in dispatches.values():
+                    self.assertIn(needed[dispatch], RUNTIME_CAPABILITIES[runtime])
+
+    def test_a_runtime_with_no_stated_dispatch_is_refused_rather_than_reviewed_inline(self) -> None:
+        offers: dict[str, set[str]] = {"example-cli": {"read-diff", "write-result"}}
+        with mock.patch.dict(RUNTIME_CAPABILITIES, offers):
+            cases: tuple[Callable[[], object], ...] = (
+                lambda: resolve_runtime("example-cli"),
+                lambda: resolve_runtime("auto", "example-cli"),
+                lambda: choose_dispatch("example-cli", "generic"),
+                lambda: choose_dispatch("example-cli", "generic", inline=True),
+            )
+            for refused in cases:
+                with self.assertRaises(RuntimeContractError) as caught:
+                    refused()
+                self.assertEqual("Unknown runtime host: example-cli", str(caught.exception))
 
     def test_runtime_auto_detection_uses_priority_and_the_shared_locator(self) -> None:
         with mock.patch(
@@ -1867,7 +1894,15 @@ class BatchFailureTests(unittest.TestCase):
             f"git cat-file ended before it answered {self.BLOB}: fatal: one fatal: two",
             self.read(b"", 128, "fatal: one\nfatal: two\n"),
         )
-        self.assertEqual(f"git cat-file ended before it answered {self.BLOB}: exit code 128", self.read(b"", 128, ""))
+        for code, stated in (
+            (128, "128"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(
+                    f"git cat-file ended before it answered {self.BLOB}: exit code {stated}", self.read(b"", code, "")
+                )
 
     def test_a_batch_answer_whose_size_has_more_digits_than_a_whole_number_holds_is_unexpected(self) -> None:
         header = f"{self.BLOB} blob {'9' * 5000}\n".encode("ascii")
@@ -1894,7 +1929,13 @@ class BatchFailureTests(unittest.TestCase):
         self.assertEqual(
             "git cat-file failed: error: one error: two", self.read(answered, 2, "error: one\nerror: two\n")
         )
-        self.assertEqual("git cat-file failed: exit code 2", self.read(answered, 2, ""))
+        for code, stated in (
+            (2, "2"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(f"git cat-file failed: exit code {stated}", self.read(answered, code, ""))
 
     def test_a_batch_s_long_stderr_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
         answered = f"{self.BLOB} blob 2\na\n\n".encode("ascii")

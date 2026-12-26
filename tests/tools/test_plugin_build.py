@@ -754,7 +754,10 @@ def test_a_source_tree_holding_a_plugin_manifest_is_refused(source: Source) -> N
         plugin_build.load_catalogue(source.root)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 def test_a_plugin_manifest_that_is_a_link_to_nothing_is_no_manifest(source: Source) -> None:
     # Nothing can be read through a link to nothing, so the source tree holds no manifest of its own.
     (source.root / ".claude-plugin" / "plugin.json").symlink_to(source.root / "nowhere.json")
@@ -840,7 +843,10 @@ def test_an_output_that_is_a_file_or_holds_files_is_refused_and_an_absent_one_is
     assert made.is_dir()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 @pytest.mark.parametrize("below", ["", "plugins", "missing/../link/plugins"])
 def test_an_output_that_is_or_lies_below_a_link_to_nothing_is_refused_and_its_target_never_made(
     tmp_path: Path, below: str
@@ -871,7 +877,10 @@ def test_an_output_it_cannot_examine_or_list_is_refused_never_taken_for_an_empty
     )
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 def test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it(tmp_path: Path) -> None:
     loop = tmp_path / "loop"
     loop.symlink_to(loop)
@@ -1109,7 +1118,10 @@ def test_a_readme_that_is_a_folder_or_cannot_be_examined_fails_the_build_never_b
     assert not (tmp_path / "out").exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 @pytest.mark.parametrize(
     "place", ["README.md", "marketplace.json", "README.md to nothing", "folder", "folder holding a manifest"]
 )

@@ -89,6 +89,10 @@ def unread_reason(finished: Finished) -> str:
             id="error-lines",
         ),
         pytest.param(Finished(1, b"", b""), "exit code 1", id="nothing-printed"),
+        pytest.param(Finished(-15, b"", b""), "exit code -15 (status SIGTERM)", id="a-signal"),
+        pytest.param(
+            Finished(3_221_225_477, b"", b""), "exit code 3221225477 (status 0xC0000005)", id="a-windows-status"
+        ),
         pytest.param(Finished(3, b"partial\n", b" \r\n\t"), "exit code 3", id="whitespace-only-stderr"),
         pytest.param(Finished(0, b"", b""), "it exited 0 and printed nothing", id="exit-0-nothing"),
         pytest.param(

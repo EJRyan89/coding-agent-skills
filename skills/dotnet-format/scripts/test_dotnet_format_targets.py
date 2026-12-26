@@ -31,8 +31,17 @@ from git_client import GitClient, GitError, GitResult
 from github_client import CommandResult
 from github_client import Runner as GhRunner
 from test_folder_walk import reached, recording
+from test_permission_denial import makes_file_links
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from tree_reader import TreeReader, TreeRefused
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 SDK_PROJECT = '<Project Sdk="Microsoft.NET.Sdk"></Project>\n'
 WEB_PROJECT = '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>\n'
@@ -261,6 +270,11 @@ class Services(targets.Services):
                 name if (name == "gh" and gh_output is not None) or (name == "dotnet" and dotnet) else None
             ),
         )
+
+
+def silent_git(code: int) -> git_client.Runner:
+    """A git that ends with `code` and prints nothing."""
+    return lambda command, timeout: GitResult(code, "", "")
 
 
 class ResolveTests(unittest.TestCase):
@@ -882,6 +896,23 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
         # Without stderr the exit code is the reason; the fixture's fetch exits 128 and says nothing.
         self.assertEqual([["git fetch origin exited with code 128"]], self.values(self.resolve(), "FETCH_FAILED"))
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            with self.subTest(code=code):
+                services.git = GitClient(silent_git(code))
+                failure = targets.fetch_failure(services, self.repository.root)
+                self.assertEqual(f"git fetch origin exited with code {stated}", failure)
+
+    def test_a_listing_git_ends_without_a_word_is_named_by_its_exit_code(self) -> None:
+        for code, stated in (
+            (129, "129"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            services = Services()
+            services.git = GitClient(silent_git(code))
+            with self.subTest(code=code), self.assertRaises(targets.Failed) as raised:
+                targets.git_paths(services, self.repository.root, "diff", "--name-only")
+            self.assertEqual(f"git diff --name-only failed: exit code {stated}", str(raised.exception))
 
     def test_fetch_errors_use_the_shared_flattener_and_keep_output_field_order(self) -> None:
         message = " \tCannot\r\n fetch  café\u00a0設計\u2003branch.\v "
@@ -1225,7 +1256,7 @@ class ResolveTests(unittest.TestCase):
         repo.write("Inside.sln", solution("Lib\\Lib.csproj", "In\\R\\R.csproj"))
         self.assertEqual(targets.SDK_FORMATTER, targets.formatter_for(repo.root, repo.root / "Inside.sln"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_listed_project_file_that_is_a_link_leading_outside_is_never_reached(self) -> None:
         # Two project files that are links out of the repository, one by an absolute target and one by a relative
         # target climbing out, each to an SDK-style project: neither is stat or opened, so the global tool formats.
@@ -1249,7 +1280,7 @@ class ResolveTests(unittest.TestCase):
             with self.subTest(link=link.name):
                 self.assertEqual(targets.TOOL_FORMATTER, targets.formatter_for(repo.root, repo.root / "Only.sln"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_or_solution_found_beside_a_changed_file_that_is_a_link_out_fails_unread(self) -> None:
         # P/P.csproj owns the changed P/Code.cs and leads outside to an ASP.NET project: read, it would make the
         # global tool skip Code.cs as SKIPPED_ASPNET; it is never stat or opened, and the run fails naming it, as for
@@ -1461,12 +1492,10 @@ class ResolveTests(unittest.TestCase):
             self.assertEqual(reason, refused.exception.reason)
         self.assertEqual([], reached(touched, [link], outside))
 
-    def test_a_solution_the_repository_search_finds_that_is_a_link_out_fails_unread(self) -> None:
-        # Run from src/Lib, whose project src/App.sln does not list, so the nearest solution owns no changed file and
-        # the search of the whole repository runs. The root's Out.sln leads outside, to a solution listing
-        # src\\Lib\\Lib.csproj: read, it would be chosen; it is never stat or opened, and the run fails naming it, as
-        # for a solution it cannot examine (not on Windows, where a link to a file needs a privilege). The folder link
-        # Elsewhere, a junction on Windows, leads outside to another such solution and is passed over unstat'd.
+    def searched_repository(self) -> tuple[Path, Path]:
+        """A repository run from src/Lib, whose project src/App.sln does not list, so the nearest solution owns no
+        changed file and the search of the whole repository runs, and an outside folder with Out.sln and Deep/Deep.sln,
+        each listing src\\Lib\\Lib.csproj, so either would be chosen if it were read."""
         repo = self.repository
         repo.write("src/Lib/Lib.csproj", SDK_PROJECT)
         repo.write("src/Lib/Code.cs")
@@ -1476,29 +1505,34 @@ class ResolveTests(unittest.TestCase):
         (outside / "Out.sln").write_text(solution("src\\Lib\\Lib.csproj"), encoding="utf-8")
         (outside / "Deep").mkdir()
         (outside / "Deep" / "Deep.sln").write_text(solution("src\\Lib\\Lib.csproj"), encoding="utf-8")
-        folder = repo.root / "Elsewhere"
+        return repo.root, outside
+
+    @LINKABLE
+    def test_a_solution_the_repository_search_finds_that_is_a_link_out_fails_unread(self) -> None:
+        # It is never stat or opened, and the run fails naming it, as for a solution it cannot examine.
+        root, outside = self.searched_repository()
+        linked = root / "Out.sln"
+        linked.symlink_to(outside / "Out.sln")
+        touched: list[tuple[str, bool]] = []
+        with recording_reaches(touched):
+            reason = self.failed(cwd=root / "src" / "Lib")
+        self.assertEqual(f"{linked} cannot be examined: {linked_out(linked, outside / 'Out.sln', root)}", reason)
+        self.assertEqual([], reached(touched, [linked], outside))
+
+    def test_a_linked_folder_the_repository_search_meets_is_passed_over_unstat_d(self) -> None:
+        root, outside = self.searched_repository()
+        folder = root / "Elsewhere"
         link_folder(outside / "Deep", folder)
         self.addCleanup(remove_link, folder)
         touched: list[tuple[str, bool]] = []
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege on Windows
-            linked = repo.root / "Out.sln"
-            linked.symlink_to(outside / "Out.sln")
-            with recording_reaches(touched):
-                reason = self.failed(cwd=repo.root / "src" / "Lib")
-            self.assertEqual(
-                f"{linked} cannot be examined: {linked_out(linked, outside / 'Out.sln', repo.root)}", reason
-            )
-            self.assertEqual([], reached(touched, [linked, folder], outside))
-            linked.unlink()
-            touched.clear()
         with recording_reaches(touched):
-            lines = self.resolve(cwd=repo.root / "src" / "Lib")
+            lines = self.resolve(cwd=root / "src" / "Lib")
         self.assertEqual(
             [["changed files do not belong to any solution found: src/App.sln"]], self.values(lines, "STOP")
         )
         self.assertEqual([], reached(touched, [folder], outside))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_changed_file_that_is_a_link_out_fails_unstat_d(self) -> None:
         # Code.cs is tracked as a link to a file outside the repository: it is judged by its own metadata and text
         # before anything stats it, and the run fails naming it, as for a changed file it cannot examine.
@@ -1654,7 +1688,7 @@ class ListedRefusalTests(unittest.TestCase):
         # Abs (a junction on Windows) leads to the root itself, so Abs/.. is the folder above the root.
         self.climbing({"Abs": self.root}, "Abs/../{outside}/Outside.cs")
 
-    @unittest.skipIf(sys.platform == "win32", "a relative symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_dot_dot_after_a_relative_link_to_the_root_is_refused(self) -> None:
         # In leads to `.`, the root, and A/Up to `..`, the root from A, so the `..` after either is the folder above.
         for links, entry in (

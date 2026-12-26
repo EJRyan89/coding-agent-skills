@@ -105,6 +105,7 @@ from github_client import Runner as GhRunner
 from name_lists import listed_names
 from ordinal_case import has_suffix, ordinal_fold
 from path_containment import resolved_path, within
+from process_exit import stated_exit
 from tree_reader import TreeReader
 from working_tree_changes import changed_since
 from xml_reader import XmlRefused, read_xml
@@ -358,7 +359,7 @@ def git(services: Services, directory: Path, *arguments: str) -> GitResult:
 def git_paths(services: Services, root: Path, *arguments: str) -> list[str]:
     result = git(services, root, *arguments)
     if result.returncode != 0:
-        reason = flat_text(result.stderr) or f"exit code {result.returncode}"
+        reason = flat_text(result.stderr) or f"exit code {stated_exit(result.returncode)}"
         raise Failed(f"git {' '.join(arguments)} failed: {reason}")
     try:
         return [name for name in nul_fields(result.stdout, f"git {arguments[0]}") if name]
@@ -447,7 +448,7 @@ def fetch_failure(services: Services, root: Path) -> str | None:
         raise Failed(f"git could not fetch origin: {flat_text(str(exc))}") from exc
     if result.returncode == 0:
         return None
-    return flat_text(result.stderr) or f"git fetch origin exited with code {result.returncode}"
+    return flat_text(result.stderr) or f"git fetch origin exited with code {stated_exit(result.returncode)}"
 
 
 def base_ref(services: Services, root: Path, emit: Callable[[str], None]) -> str:

@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import whole_number
 from bounded_process import Finished, run_bounded
 from credentials import without_credentials
+from process_exit import termination_status
 from text_lines import program_lines
 from validation_notes import NOTE_MARKER
 from validation_support import REPOSITORY_ROOT
@@ -110,7 +111,7 @@ class Terminated(Exception):
 
 def refuse_termination(arguments: Sequence[str], returncode: int, output: str | bytes) -> None:
     """Raise Terminated when a program was ended with a termination status before it wrote anything."""
-    status = platform_support.termination_status(returncode)
+    status = termination_status(returncode)
     if status is not None and not output:
         raise Terminated(status, arguments)
 
@@ -140,7 +141,7 @@ def run_process(arguments: list[str], environment: dict[str, str] | None = None,
         _keep_notes(_text(finished.stdout), _text(finished.stderr))
         return
     refuse_termination(arguments, finished.returncode, finished.stdout + finished.stderr)
-    status = platform_support.termination_status(finished.returncode)
+    status = termination_status(finished.returncode)
     ended = f" (status {status}, ended after its output began)" if status else ""
     raise AssertionError(
         f"Command failed with exit code {finished.returncode}{ended}: {command}\n"
@@ -263,11 +264,12 @@ class Retry:
 
 class PoolResult(NamedTuple):
     """The failed jobs and the retried ones, each in label order, and the notes each passing job's programs kept, by
-    the job's label in label order."""
+    the job's label in label order, with the seconds of each passing job's last attempt, by its label."""
 
     failures: list[Failure]
     retries: list[Retry]
     notes: Mapping[str, list[str]] = MappingProxyType({})
+    seconds: Mapping[str, float] = MappingProxyType({})
 
 
 # The times a job is started again when its program was ended with a termination status before its first line of
@@ -350,10 +352,10 @@ def near_limit_notes(seconds: float) -> list[str]:
     ]
 
 
-def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, list[str]]:
-    """Run a job as _attempts does and return its failure, its retry, and, when it passes, the notes its last attempt's
-    programs kept, with one more when an attempt neared the time limit. A passing job with notes prints its line, as a
-    verbose run prints every job's, and a NOTE line for each note."""
+def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, list[str], float]:
+    """Run a job as _attempts does and return its failure, its retry, the notes its last attempt's programs kept when it
+    passes, with one more when an attempt neared the time limit, and its last attempt's seconds. A passing job with
+    notes prints its line, as a verbose run prints every job's, and a NOTE line for each note."""
     started = time.perf_counter()
     try:
         outcome, endings, starts = _attempts(job, started)
@@ -373,7 +375,7 @@ def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, lis
             print(f"{status_line(failure is not None, attempts[-1], job.label)}{note}", flush=True)
             for kept in notes:
                 print(f"NOTE {job.label}: {kept}", flush=True)
-    return failure, retry, notes
+    return failure, retry, notes, attempts[-1]
 
 
 def run_jobs(jobs: list[Job], verbose: bool, workers: int) -> PoolResult:
@@ -388,12 +390,15 @@ def run_jobs(jobs: list[Job], verbose: bool, workers: int) -> PoolResult:
     failures: list[Failure] = []
     retries: list[Retry] = []
     notes: dict[str, list[str]] = {}
+    seconds: dict[str, float] = {}
 
     def run(job: Job) -> None:
-        failure, retry, kept = _run_job(job, verbose)
+        failure, retry, kept, took = _run_job(job, verbose)
         with OUTPUT_LOCK:
             if failure is not None:
                 failures.append(failure)
+            else:
+                seconds[job.label] = took
             if retry is not None:
                 retries.append(retry)
             if kept:
@@ -405,6 +410,7 @@ def run_jobs(jobs: list[Job], verbose: bool, workers: int) -> PoolResult:
         sorted(failures, key=lambda failure: failure.job.label),
         sorted(retries, key=lambda retry: retry.job.label),
         dict(sorted(notes.items())),
+        dict(sorted(seconds.items())),
     )
 
 

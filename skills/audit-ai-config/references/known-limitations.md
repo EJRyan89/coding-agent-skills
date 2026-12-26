@@ -9,6 +9,7 @@
 - Instruction-layering analysis is incomplete
 - Codex rules are read with Python's parser
 - A Codex policy file is read for one key
+- A skill's metadata is read as Codex reads it, but for anchors and tags
 - Copilot configuration is static, not operational
 - Frontmatter is read as simple YAML
 - Copilot projections are only provenance-checked
@@ -58,6 +59,12 @@ A user-only skill's `agents/openai.yaml` is read only for `policy.allow_implicit
 repository's shared frontmatter reader, so a form that reader refuses leaves the key unread and the `WARNING` stands,
 even where YAML reads the key as `false`. Two such forms are a flow `policy` mapping written over several lines and
 another top-level key that is quoted, as in `"interface": {}`.
+
+## A skill's metadata is read as Codex reads it, but for anchors and tags
+
+The `codex-skill` finding on `metadata` reads the lines as written. A `metadata` value that opens with a YAML anchor,
+alias, or tag draws no finding, even where Codex refuses it, and neither does a `short-description` given twice, which
+Codex refuses.
 
 ## Copilot configuration is static, not operational
 
@@ -110,7 +117,7 @@ schema for canonical-source mapping.
 
 ## Git repository check reads only `.git`
 
-The CLI checks that something is at `.git` in the root, `--root` or each folder its search reaches, through that folder's tree reader (not equivalent to `git rev-parse --show-toplevel`). Only a folder with no `.git` passes the search to the folder above. Each `.git` is judged the same way: a `.git` that is a link to nothing is refused as no Git repository, since nothing can be read through it, while a `.git` that is a link leading out of the repository is refused as one the audit does not follow, naming it, and a root whose `.git` cannot be examined is refused naming the reason; either refusal stops the search where it is, never passing to a repository above.
+The CLI checks that something is at `.git` in the root, `--root` or each folder its search reaches, through that folder's tree reader (not equivalent to `git rev-parse --show-toplevel`). Only a folder with no `.git` passes the search to the folder above. Each `.git` is judged the same way: a `.git` that is a link to nothing is refused as no Git repository, since nothing can be read through it, while a `.git` that is a link leading out of the repository is refused as one the audit does not follow, naming it, and a root whose `.git` cannot be examined is refused naming the reason.
 
 ## Behavioral checks are heuristics
 

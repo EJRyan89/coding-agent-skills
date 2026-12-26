@@ -17,6 +17,7 @@ from git_client import GitClient, GitError, GitResult, failure_message, output_l
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_client import Runner as GhRunner
 from github_remote import OWNER_AND_NAME
+from process_exit import stated_exit
 from pull_carried import InBase, carried
 
 LIMIT = 1000
@@ -267,7 +268,7 @@ def _gh_request[T](runner: GhRunner, request: Callable[[GitHubClient], T], failu
         if exc.kind in RUN_FAILURES:
             raise QueryError(f"could not run gh: {exc}") from exc
         # A refusal the client makes itself, such as a rate limit asking for too long a wait, has no exit status.
-        status = "" if exc.returncode is None else f" ({exc.returncode})"
+        status = "" if exc.returncode is None else f" ({stated_exit(exc.returncode)})"
         raise QueryError(f"{failure}{status}: {exc}") from exc
     except OSError as exc:
         raise QueryError(f"could not run gh: {exc}") from exc

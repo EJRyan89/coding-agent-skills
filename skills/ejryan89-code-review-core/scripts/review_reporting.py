@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 from flat_text import single_line
 from review_records import DiffRead, Review, source_parts
 from review_run import ReadCount
-from review_runtime import NATIVE_EFFORT_RUNTIMES
+from review_runtime import SUBAGENT_SETTINGS
 
 
 def reviewer_summaries(
@@ -121,5 +121,5 @@ def _print_settings(selector: str, role: dict[str, Any], runtime: str) -> None:
     run recorded for it; the orchestrator starts that role's subagent with them."""
     if role.get("model"):
         print(single_line(f"MODEL {selector} {role['id']} {role['model']}"))
-    if role.get("effort") and runtime in NATIVE_EFFORT_RUNTIMES:
+    if role.get("effort") and "effort" in SUBAGENT_SETTINGS[runtime]:
         print(single_line(f"EFFORT {selector} {role['id']} {role['effort']}"))

@@ -439,6 +439,26 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (RuntimeContractError, "Cannot determine GitHub Copilot CLI version: exit code 3", 1, None),
     ),
     (
+        "a version run a signal ends",
+        _change("version", ProcessResult(-15, "", "")),
+        (
+            RuntimeContractError,
+            "Cannot determine GitHub Copilot CLI version: exit code -15 (status SIGTERM)",
+            1,
+            None,
+        ),
+    ),
+    (
+        "a version run a Windows status ends",
+        _change("version", ProcessResult(3_221_225_477, "", "")),
+        (
+            RuntimeContractError,
+            "Cannot determine GitHub Copilot CLI version: exit code 3221225477 (status 0xC0000005)",
+            1,
+            None,
+        ),
+    ),
+    (
         "a version that cannot be parsed",
         _change("version", ProcessResult(0, "GitHub Copilot CLI\n", "")),
         (RuntimeContractError, "Cannot parse GitHub Copilot CLI version", 1, None),
@@ -479,6 +499,26 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (
             RuntimeContractError,
             "GitHub Copilot CLI failed with exit code 3; see {diagnostic}",
+            2,
+            "out\n\nSTDERR:\nerr\n",
+        ),
+    ),
+    (
+        "a review run a signal ends",
+        _change("review", ProcessResult(-15, "out\n", "err\n")),
+        (
+            RuntimeContractError,
+            "GitHub Copilot CLI failed with exit code -15 (status SIGTERM); see {diagnostic}",
+            2,
+            "out\n\nSTDERR:\nerr\n",
+        ),
+    ),
+    (
+        "a review run a Windows status ends",
+        _change("review", ProcessResult(3_221_225_477, "out\n", "err\n")),
+        (
+            RuntimeContractError,
+            "GitHub Copilot CLI failed with exit code 3221225477 (status 0xC0000005); see {diagnostic}",
             2,
             "out\n\nSTDERR:\nerr\n",
         ),

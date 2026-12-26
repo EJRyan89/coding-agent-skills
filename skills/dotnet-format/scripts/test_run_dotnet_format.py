@@ -30,6 +30,15 @@ from test_dotnet_format_targets import link_folder, recording_reaches, remove_li
 from test_folder_walk import reached
 from test_job_tree import SignalledTree
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 INSTALL_HINT = "dotnet-format is not installed; install it with: dotnet tool install -g dotnet-format"
 SDK_INSTALL_HINT = (
@@ -42,6 +51,9 @@ SDK_PROJECT = '<Project Sdk="Microsoft.NET.Sdk"></Project>\n'
 LEGACY_PROJECT = '<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></Project>\n'
 WEB_PROJECT = '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>\n'
 CSHARP_PROJECT_TYPE = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}"
+# Signal 6, which ends a .NET program an unhandled exception ends on Linux and macOS: Windows numbers SIGABRT 22, so
+# Python there has no name for 6.
+SIGNAL_6 = "signal 6" if sys.platform == "win32" else "SIGABRT"
 # A file outside the repository as dotnet-format names it on this platform, and as the formatter reports it.
 OUTSIDE_FILE, OUTSIDE_REPORTED = (
     ("C:\\elsewhere\\Generated.cs", "C:/elsewhere/Generated.cs")
@@ -490,7 +502,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(["SUMMARY", "0", "0", "-"], lines[0])
         self.assertEqual(["LOG"], [fields[0] for fields in lines[1:]])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_owning_a_listed_file_that_is_a_link_out_fails_unread_before_the_formatter_runs(self) -> None:
         # The global tool formats a solution it cannot read, so the ASP.NET skip looks for the project owning each
         # file: src/App/App.csproj leads outside the repository, so it is never opened, and the run fails naming it
@@ -662,7 +674,12 @@ class MainTests(unittest.TestCase):
             ),
             ("fix", FakeRunner(2, sample_log(self.root)), "dotnet-format exited with code 2; see the log"),
             ("check", FakeRunner(3, ""), "dotnet-format exited with code 3; see the log"),
-            ("fix", FakeRunner(-1073741819, ""), "dotnet-format exited with code -1073741819; see the log"),
+            ("fix", FakeRunner(-15, ""), "dotnet-format exited with code -15 (status SIGTERM); see the log"),
+            (
+                "fix",
+                FakeRunner(3_221_225_477, ""),
+                "dotnet-format exited with code 3221225477 (status 0xC0000005); see the log",
+            ),
         )
         for mode, runner, reason in cases:
             with self.subTest(mode=mode, reason=reason):
@@ -929,14 +946,22 @@ class MainTests(unittest.TestCase):
             "Unhandled exception: System.Reflection.ReflectionTypeLoadException: Unable to load one or more of the "
             "requested types.\nCould not load file or assembly 'Microsoft.CodeAnalysis, Version=4.14.0.0'\n"
         )
-        lines = self.assert_failed(
-            self.run_formatter("check", FakeRunner(1, crash)),
-            "dotnet-format exited with code 1: the global tool could not load the analyzers the installed .NET SDK "
-            "gives an SDK-style project (ReflectionTypeLoadException); it runs because the solution holds a project "
-            "that is not SDK-style, so convert that project to SDK-style, and the SDK's dotnet format formats the "
-            "solution; see the log",
-        )
-        self.assertEqual(crash.encode(), Path(lines[-2][1]).read_bytes())
+        for code, stated in (
+            (1, "1"),
+            (-15, "-15 (status SIGTERM)"),
+            # How a .NET program an unhandled exception ends exits, on Linux and macOS, then on Windows.
+            (-6, f"-6 (status {SIGNAL_6})"),
+            (3_762_504_530, "3762504530 (status 0xE0434352)"),
+        ):
+            with self.subTest(code=code):
+                lines = self.assert_failed(
+                    self.run_formatter("check", FakeRunner(code, crash)),
+                    f"dotnet-format exited with code {stated}: the global tool could not load the analyzers the "
+                    "installed .NET SDK gives an SDK-style project (ReflectionTypeLoadException); it runs because the "
+                    "solution holds a project that is not SDK-style, so convert that project to SDK-style, and the "
+                    "SDK's dotnet format formats the solution; see the log",
+                )
+                self.assertEqual(crash.encode(), Path(lines[-2][1]).read_bytes())
         self.assert_failed(
             self.run_formatter("check", self.sdk_services(FakeRunner(1, crash)), True, "--solution", "App.slnx"),
             "dotnet format exited with code 1; see the log",

@@ -18,7 +18,16 @@ import msbuild_evaluation
 from msbuild_evaluation import ProjectFile, Sources, Unsettled, read_project
 from msbuild_reader import PackageRef, Unreadable, parse_xml
 from test_msbuild_reader import failing_without_a_file
+from test_permission_denial import makes_file_links
 from tree_reader import TreeReader
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 LEGACY_PROJECT = """<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -407,7 +416,7 @@ class EvaluationTests(unittest.TestCase):
             (["Lantern.file", "Lantern.folder"], []), ([package.id for package in project.packages], project.reports)
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows, which makes no FIFO")
+    @LINKABLE
     def test_exists_holds_for_anything_at_the_path_as_msbuild_reads_it(self) -> None:
         # MSBuild's Exists() is FileOrDirectoryExists: GetFileAttributes on Windows, which does not follow a link, and
         # .NET's File.Exists or Directory.Exists elsewhere, where File.Exists reads the path with lstat and is true for
@@ -426,10 +435,10 @@ class EvaluationTests(unittest.TestCase):
         )
         project = self.read("src/App/App.csproj", f'<Project Sdk="Microsoft.NET.Sdk">{groups}</Project>')
         self.assertEqual(
-            (["Lantern.dangling", "Lantern.fifo"], []), ([package.id for package in project.packages], project.reports)
+            ([f"Lantern.{kind}" for kind in kinds], []), ([package.id for package in project.packages], project.reports)
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows, which makes no FIFO")
+    @LINKABLE
     def test_an_import_naming_a_link_to_nothing_is_reported_as_unreadable_never_as_not_found(self) -> None:
         # .NET's File.Exists finds a link to nothing, so MSBuild imports it and its load fails: the reader reports a
         # file it cannot read, never one that is not found.
@@ -454,7 +463,7 @@ class EvaluationTests(unittest.TestCase):
             )
         self.assertEqual([(target, "Access is denied")], [(item.file, item.reason) for item in project.reports])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows, which makes no FIFO")
+    @LINKABLE
     def test_the_nearest_props_file_stops_at_a_link_to_nothing_or_a_fifo_as_msbuilds_search_does(self) -> None:
         # MSBuild's search for Directory.Packages.props stops where File.Exists is true, a link to nothing or a FIFO
         # included, and its load of that file fails, so the central versions above it are never read.

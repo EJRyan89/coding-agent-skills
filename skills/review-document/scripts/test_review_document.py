@@ -53,6 +53,7 @@ import tree_reader
 from flat_text import flat_text
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from github_client import CommandResult
+from path_containment import without_extended_prefix
 from review_canary import fixture_change, validate_fixture_pull
 from review_config import write_config
 from review_github import GitHubClient
@@ -65,7 +66,7 @@ from review_records import (
 )
 from review_runtime import validate_adapter_manifest
 from test_path_keys import case_sensitive_folder
-from test_permission_denial import can_deny_access
+from test_permission_denial import can_deny_access, makes_file_links
 from test_review_config import pi_session_refusal
 from test_review_documents import (
     INSTALL,
@@ -82,11 +83,14 @@ from tree_reader import TreeReader, TreeRefused
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
     "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
     "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
-    "user",
+    "user; and LINKABLE a test that makes a symbolic link where test_permission_denial.makes_file_links finds that "
+    "Windows withholds the privilege it needs",
 }
 
 SCRIPT = Path(review_document.__file__).resolve()
@@ -293,6 +297,11 @@ def file_links(recorded: Path, elsewhere: Path) -> dict[str, Path]:
         "a link to an identical file": elsewhere / "same.md",
         "a link to a file it cannot read": elsewhere / "unreadable.md",
     }
+
+
+def link_target(link: Path) -> Path:
+    """Where the link leads, without the extended-length prefix Windows gives an absolute target."""
+    return without_extended_prefix(link.readlink())
 
 
 def unchanged_as(path: Path) -> tuple[int, int, int] | None:
@@ -650,9 +659,9 @@ class CheckoutTests(DocumentTestCase):
                         located = review_document.locate(note, GitClient(runner=runner))
                         self.assertEqual(review_document.Location(".GIT/note.md", checkout), located)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_tracked_spelling_whose_link_leads_out_of_the_checkout_is_never_followed_to_compare_it(self) -> None:
-        # Holds on Linux and macOS. The link leads out of the checkout and, through a second link, back to the document
+        # The link leads out of the checkout and, through a second link, back to the document
         # itself, so following it would take it for the document's own name; the reader bound to the checkout refuses
         # it unfollowed, and the name the document is reviewed under stays its own.
         checkout = self.root / "checkout"
@@ -2700,7 +2709,7 @@ class PullRequestTests(PipelineTestCase):
         first = [f"REPORT {fixtures[0].parent / 'report.md'}", f"RECORD {recorded[0].with_suffix('.json')}"]
         return listed, recorded, first, f"UNREPORTED {entry['selector']} {entry['run']}"
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_listed_runs_link_to_a_file_at_the_copys_place_is_named_as_already_there_never_followed(self) -> None:
         listed, recorded, first, unreported = self.linked_runs()
         target = self.output / "2" / "report.md"
@@ -2711,7 +2720,7 @@ class PullRequestTests(PipelineTestCase):
                 before = unchanged_as(leads_to)
                 try:
                     self.assertEqual((1, [*first, refused]), run_main("report", "--runs", listed))
-                    self.assertEqual(leads_to, target.readlink(), "the link is left as it was")
+                    self.assertEqual(leads_to, link_target(target), "the link is left as it was")
                     self.assertEqual(before, unchanged_as(leads_to), "nothing is written through the link")
                 finally:
                     target.unlink()
@@ -2892,7 +2901,7 @@ class OutputTests(DocumentTestCase):
         code, lines = run_main("build", str(document), "--output", str(self.root / "empty folder"))
         self.assertEqual((0, str(self.root / "empty folder")), (code, facts(lines)["OUTPUT"]))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_an_output_that_is_or_lies_below_a_link_to_nothing_is_refused_and_its_target_never_made(self) -> None:
         document = self.root / "plan.md"
         document.write_bytes(b"# Plan\n")
@@ -3531,7 +3540,7 @@ class OutputTests(DocumentTestCase):
                 self.assertEqual(["fixture", "report.md"], sorted(item.name for item in self.output.iterdir()))
                 target.unlink()
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_to_a_file_at_the_copys_place_is_refused_as_already_there_and_never_followed(self) -> None:
         recorded = self.recorded_report()
         target = self.output / "report.md"
@@ -3543,7 +3552,7 @@ class OutputTests(DocumentTestCase):
                 before = unchanged_as(leads_to)
                 try:
                     self.assertEqual((1, [refused]), run_main(*arguments))
-                    self.assertEqual(leads_to, target.readlink(), "the link is left as it was")
+                    self.assertEqual(leads_to, link_target(target), "the link is left as it was")
                     self.assertEqual(before, unchanged_as(leads_to), "nothing is written through the link")
                     self.assertEqual(["fixture", "report.md"], sorted(item.name for item in self.output.iterdir()))
                 finally:
@@ -3606,7 +3615,7 @@ class OutputTests(DocumentTestCase):
         target.unlink()
         self.assertEqual((0, [f"REPORT {target}", f"RECORD {recorded.with_suffix('.json')}"]), run_main(*arguments))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_to_an_empty_file_at_the_copys_place_is_refused_as_already_there_never_as_an_empty_report(
         self,
     ) -> None:
@@ -3619,7 +3628,7 @@ class OutputTests(DocumentTestCase):
         arguments = ("report", "--fixture", str(self.output / "fixture"), "--report", str(recorded))
         refused = f"FAILED {target} already exists, and is not replaced; the report is at {recorded}"
         self.assertEqual((1, [refused]), run_main(*arguments))
-        self.assertEqual(empty, target.readlink(), "the link is left as it was")
+        self.assertEqual(empty, link_target(target), "the link is left as it was")
         self.assertEqual(b"", empty.read_bytes(), "nothing is written through the link")
 
     def test_a_folder_at_the_copys_place_is_refused_as_already_there_and_never_read_as_an_empty_report(self) -> None:
@@ -3849,11 +3858,11 @@ class HoldsDigestTests(unittest.TestCase):
 
 
 class FixtureRefusalTests(DocumentTestCase):
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_in_the_fixture_leading_out_of_it_is_refused_with_the_readers_reason_and_never_followed(
         self,
     ) -> None:
-        # Holds on Linux and macOS. A link on the document's way that leads out of the fixture is judged from its
+        # A link on the document's way that leads out of the fixture is judged from its
         # text, so nothing is written where it leads; one leading inside the fixture is no refusal.
         root = self.root / "fixture" / "head"
         (root / "kept").mkdir(parents=True)
@@ -4122,7 +4131,7 @@ class ResolveTests(unittest.TestCase):
         expected = [f"FOUND {Path('docs/strasse.md')}"] if opened else ["NOT_FOUND straße.md"]
         self.assertEqual(expected, self.resolve("straße.md"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_linked_folder_and_a_link_to_a_file_are_passed_over(self) -> None:
         outside = self.top.parent / "outside"
         outside.mkdir()
@@ -4165,9 +4174,9 @@ class ResolveTests(unittest.TestCase):
             self.assertEqual((1, expected), run_main("resolve", "design.md"))
         self.assertNotIn(refused, asked)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_leading_out_of_the_working_directory_is_never_followed_to_learn_what_it_is(self) -> None:
-        # Holds on Linux and macOS. The reader's walk judges a link from its text, so neither a linked folder nor a
+        # The reader's walk judges a link from its text, so neither a linked folder nor a
         # linked file leading out is followed, not even to ask whether it leads to a folder.
         outside = self.top.parent / "outside"
         outside.mkdir()

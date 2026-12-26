@@ -24,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from folder_walk import SKIPPED_FOLDERS
 from skill_roots import sibling_scripts
 from suite_names import is_suite_name
 
@@ -1150,6 +1151,13 @@ class CrossSkillContractTests(unittest.TestCase):
                     check,
                 )
                 self.assertNotIn("if you have not already started one for it", check)
+                # A reviewer no guard held is rerun as any other is, and the user is told when that fails too.
+                self.assertIn(
+                    "A reason that starts `the reviewer ran without its guard` means no reviewer guard held that "
+                    "Claude Code subagent, as when hooks are off: if its retry fails, tell the user the settings and "
+                    "the remedy the reason names; review `--inline` only when the user asks.",
+                    check,
+                )
                 self.assertIn("`RUNNING <selector> <id> <seconds>s` means a reviewer of that run is still going", check)
                 self.assertIn("`wait-reviewers`", check)
         # wait-reviewers refuses an inline run, so review-document waits with it only for its subagents.
@@ -1162,6 +1170,40 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn(
             '"no reviewer has started this attempt; start one if you have not started it"',
             pipeline.read_text(encoding="utf-8"),
+        )
+
+    def test_every_skill_that_prepares_reviewers_keeps_the_session_out_of_a_checkout(self) -> None:
+        # A subagent starts in the shell's directory, and a session started in a checkout is given its git status.
+        texts = {
+            path.parent.name: path.read_text(encoding="utf-8-sig")
+            for path in (REPOSITORY_ROOT / "skills").glob("*/SKILL.md")
+        }
+        preparing = {name for name, text in texts.items() if '/review_pipeline.py" prepare ' in text}
+        self.assertLessEqual({"review-prs", "review-document"}, preparing)
+        for name in sorted(preparing | {"update-pr-dashboard"}):
+            with self.subTest(skill=name):
+                self.assertIn(
+                    "\nRun every pipeline command from the directory the session started in, and never `cd` into a "
+                    "repository's checkout, even to look at it between commands: the shell keeps that directory for "
+                    "the next command, and a reviewer started inside a checkout starts with the git status of that "
+                    "working copy, not of the commit it reviews. Reach a repository",
+                    texts[name],
+                )
+
+    def test_each_document_that_lists_the_folders_a_walk_skips_lists_every_one(self) -> None:
+        # The release notes say what a release did, so their lists stay as they were.
+        listed: dict[str, list[list[str]]] = {}
+        for top in ("docs", "skills"):
+            for path in file_presence.matching(REPOSITORY_ROOT / top, "**/*.md"):
+                text = " ".join(path.read_text(encoding="utf-8-sig").split())
+                if path.name != "upgrade-notes.md" and (
+                    lists := re.findall(r"build-output, and Visual Studio folders \(([^)]*)\)", text)
+                ):
+                    name = path.relative_to(REPOSITORY_ROOT).as_posix()
+                    listed[name] = [sorted(re.findall(r"`([^`]+)`", one)) for one in lists]
+        every = sorted(SKIPPED_FOLDERS)
+        self.assertEqual(
+            {"docs/skills.md": [every, every], "skills/audit-ai-config/references/audit-policy.md": [every]}, listed
         )
 
     def test_review_prs_finishes_the_workflow_path_in_the_turn_that_invoked_it(self) -> None:
@@ -1396,15 +1438,9 @@ class CrossSkillContractTests(unittest.TestCase):
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py"
         host = declared_options(pipeline, "prepare_parser")["--host"]
         # `pi` is a choice only so that prepare can refuse it as support in progress; the skill names the runtimes
-        # a review runs on, which are RUNTIME_CAPABILITIES' alone.
-        self.assertEqual("sorted({*RUNTIME_CAPABILITIES, PI_HOST})", host["choices"])
-        runtime = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_runtime.py").read_text(
-            encoding="utf-8"
-        )
-        hosts = runtime.split("RUNTIME_CAPABILITIES = {", 1)[1].split("\n}", 1)[0]
-        self.assertEqual(
-            ["claude-code", "codex", "copilot-cli"], [line.split('"')[1] for line in hosts.strip().splitlines()]
-        )
+        # a review runs on, which are REVIEW_DISPATCHES' alone.
+        self.assertEqual("sorted({*REVIEW_DISPATCHES, PI_HOST})", host["choices"])
+        self.assertEqual(["claude-code", "codex", "copilot-cli"], list(review_runtime.REVIEW_DISPATCHES))
 
     def test_review_prs_prepares_canaries_in_the_shape_the_pipeline_accepts(self) -> None:
         # The skill takes `--canary owner/repo#number`, and the pipeline's --canary once was only a bare flag before

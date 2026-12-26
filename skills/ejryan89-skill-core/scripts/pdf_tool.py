@@ -21,6 +21,7 @@ import versions
 from bounded_process import streaming
 from flat_text import flat_text
 from path_containment import resolved_path
+from process_exit import stated_exit
 from text_lines import program_lines
 
 # The vendors whose pdftotext the probe accepts.
@@ -113,7 +114,7 @@ def parse_banner(text: str, status: int) -> PdfIdentity:
     """Identify only an unambiguous vendor version banner, then enforce that vendor's own floor and status. A status
     no provider prints its banner with is refused first, naming the status."""
     if status not in BANNER_STATUSES:
-        raise PdfToolRefused(f"version probe failed with exit status {status}")
+        raise PdfToolRefused(f"version probe failed with exit status {stated_exit(status)}")
     lines = [line.strip() for line in program_lines(text) if line.strip()]
     banner = BANNER.fullmatch(lines[0]) if lines else None
     copyrights = [COPYRIGHT.fullmatch(line) for line in lines[1:]]
@@ -168,7 +169,7 @@ def probe_pdftotext(path: str) -> PdfIdentity:
     except OSError as exc:
         raise PdfToolRefused(f"version probe could not be started: {flat_text(str(exc))}") from exc
     if status not in BANNER_STATUSES:
-        raise PdfToolRefused(f"version probe failed with exit status {status}")
+        raise PdfToolRefused(f"version probe failed with exit status {stated_exit(status)}")
     try:
         text = output.decode("utf-8")
     except UnicodeDecodeError as exc:
