@@ -57,7 +57,7 @@ PROCESS_STARTS: dict[str, ProcessStart] = {
     **{f"os.{name}": ProcessStart((1, "file"), (3, "env")) for name in ("spawnve", "spawnvpe")},
     "os.posix_spawn": ProcessStart((0, "path"), (2, "env")),
     "os.posix_spawnp": ProcessStart((0, "path"), (2, "env")),
-    "os.startfile": ProcessStart((0, "path"), None),
+    "os.startfile": ProcessStart((0, "filepath"), None),
     "pty.spawn": ProcessStart((0, "argv"), None),
     **{
         f"{module}.create_subprocess_exec": ProcessStart((0, "program"), (None, "env"), popen_keywords=True)
