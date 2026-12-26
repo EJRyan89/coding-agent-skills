@@ -199,6 +199,14 @@ def line_generator(module: str, source: str, lines: frozenset[int]) -> list[str]
     return made
 
 
+def every_line_generator(module: str, source: str, lines: frozenset[int]) -> list[str]:
+    """A mutant of each given line, a comment added at its end."""
+    whole = source.splitlines()
+    return [
+        "\n".join([*whole[: line - 1], whole[line - 1] + "  # mutated", *whole[line:], ""]) for line in sorted(lines)
+    ]
+
+
 MULTILINE_CALC = (
     "def add(a, b):\n"
     "    return a + b\n"
@@ -2501,13 +2509,95 @@ class SanctionTableFixtures(unittest.TestCase):
             git = mock.create_autospec(GitClient, instance=True)
             git.output.return_value = "@@ -0,0 +4 @@\n@@ -0,0 +10 @@\n"
             gate = Gate(tree, "main", 1, 1, git, line_generator)
-            lines, found, tables = gate.select(tree, ["tools/table.py"])["tools/table.py"]
-            self.assertEqual((2, [10]), (lines, [item.line for item in found]))
+            lines, found, tables, checks = gate.select(tree, ["tools/table.py"])["tools/table.py"]
+            self.assertEqual((2, [10], ()), (lines, [item.line for item in found], checks))
             self.assertEqual((("FSOPS_ALLOWED", "tests/validation/policy.py"),), tables)
             unread = SANCTIONED_MODULE.replace("FSOPS_ALLOWED", "UNREAD_ALLOWED")
             (tree / "tools" / "table.py").write_text(unread, encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "tools/table.py changes UNREAD_ALLOWED, which no validation"):
                 gate.select(tree, ["tools/table.py"])
+
+
+OWN_CHECKS_MODULE = """import unittest
+from unittest import TestCase
+
+
+def rule_problems(tree):
+    return [name for name in tree if name == "x"]
+
+
+class RulePolicies(unittest.TestCase):
+    LIMIT = 3
+
+    def test_the_rule_holds(self):
+        self.assertEqual([], rule_problems("tree"))
+
+    def helper(self):
+        return 4
+
+    @unittest.skip("a reason")
+    def test_the_other_rule_holds(self):
+        self.assertEqual([], rule_problems("other"))
+
+
+class BuiltPolicies(TestCase):
+    def test_a_suite_builds_this_one(self):
+        self.assertEqual([], rule_problems("built"))
+
+
+class GivenPolicies(PullRequestChecks):
+    def test_the_pull_request_is_given(self):
+        self.assertEqual([], rule_problems("given"))
+"""
+# Another file constructs one class and names the other in a string alone, which runs nothing.
+BUILDS_A_CHECK = (
+    'check = rules.BuiltPolicies("test_a_suite_builds_this_one")\nNAMED = "RulePolicies.test_the_rule_holds"\n'
+)
+
+
+class OwnCheckFixtures(unittest.TestCase):
+    """A policy's own check that no suite constructs makes no mutant, since only validation runs it, and every other
+    changed line of the policy keeps its mutants."""
+
+    MODULE = "tests/validation/rules.py"
+
+    def test_a_policys_own_checks_are_the_test_methods_of_a_test_case_no_other_file_constructs(self) -> None:
+        tree = ast.parse(OWN_CHECKS_MODULE)
+        rule = {
+            "RulePolicies.test_the_rule_holds": range(13, 14),
+            "RulePolicies.test_the_other_rule_holds": range(20, 21),
+        }
+        self.assertEqual(rule, mutation_gate.own_checks(self.MODULE, tree, BUILDS_A_CHECK))
+        built = {"BuiltPolicies.test_a_suite_builds_this_one": range(25, 26)}
+        self.assertEqual({**rule, **built}, mutation_gate.own_checks(self.MODULE, tree, ""))
+        # Only a policy holds checks validation runs: the same class elsewhere is an ordinary one.
+        self.assertEqual({}, mutation_gate.own_checks("tools/rules.py", tree, ""))
+        self.assertEqual({}, mutation_gate.own_checks("tests/run_validation.py", tree, ""))
+
+    def test_a_check_line_makes_no_mutant_is_named_and_leaves_every_other_changed_line_its_own(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary)
+            (tree / "tests" / "validation").mkdir(parents=True)
+            (tree / self.MODULE).write_text(OWN_CHECKS_MODULE, encoding="utf-8")
+            (tree / "tests" / "validation" / "test_rules.py").write_text(BUILDS_A_CHECK, encoding="utf-8")
+            git = mock.create_autospec(GitClient, instance=True)
+            # The rule, the class's attribute, a check's `def` line and its body, the helper, and the checks a suite
+            # builds or is given.
+            git.output.return_value = "".join(f"@@ -0,0 +{line} @@\n" for line in (6, 10, 12, 13, 16, 25, 30))
+            gate = Gate(tree, "main", 1, 1, git, every_line_generator)
+            lines, found, tables, checks = gate.select(tree, [self.MODULE])[self.MODULE]
+            self.assertEqual((7, [6, 10, 12, 16, 25, 30], ()), (lines, [item.line for item in found], tables))
+            self.assertEqual(("RulePolicies.test_the_rule_holds",), checks)
+
+    def test_the_repositorys_own_checks_are_left_out_but_for_one_a_suite_constructs(self) -> None:
+        def checks(module: str) -> set[str]:
+            tree = ast.parse((REPOSITORY / module).read_text(encoding="utf-8"))
+            others = mutation_gate.other_sources(REPOSITORY, module)
+            return {name.partition(".")[0] for name in mutation_gate.own_checks(module, tree, others)}
+
+        self.assertEqual({"SkillLayoutPolicies"}, checks("tests/validation/skill_layout.py"))
+        self.assertEqual(set(), checks("tests/validation/job_selection.py"))
+        self.assertEqual(set(), checks("tests/validation/pull_request_body.py"))
 
 
 def test_the_cap_gives_the_reach_pass_half_of_the_run() -> None:
@@ -2590,19 +2680,55 @@ class SummaryFixtures(unittest.TestCase):
         report = self.report(outcomes)
         report.modules.append(linux_module("tools/other.py", [Outcome(mutant(2, "tools/other.py"), NOT_REACHED)], 1))
         text = summary(report)
+        # The report's leg left one suite's reach unmeasured, and another failed unmutated, so has no reach either.
+        unmeasured = "no measured suite executed its statement; not measured: 2 suites on Linux"
         self.assertTrue(
             text.endswith(
                 "### `tools/calc.py`: 1 surviving mutant\n\n"
                 "- Line 3: `line 3` became `mutated 3`; passed `t` on Linux\n\n"
                 "### `tools/calc.py`: 2 mutants not reached\n\n"
-                "- Line 5: `` `a` `` became `b`; no suite executed its statement\n"
-                "- Line 9: `line 9` became `mutated 9`; no suite executed its statement\n\n"
+                f"- Line 5: `` `a` `` became `b`; {unmeasured}\n"
+                f"- Line 9: `line 9` became `mutated 9`; {unmeasured}\n\n"
                 "### `tools/other.py`: 1 mutant not reached\n\n"
-                "- Line 2: `line 2` became `mutated 2`; no suite executed its statement\n"
+                f"- Line 2: `line 2` became `mutated 2`; {unmeasured}\n"
             ),
             text,
         )
         self.assertNotIn("not reached\n", summary(self.report([Outcome(mutant(1), KILLED, ("t",))])))
+
+    def test_a_not_reached_mutant_is_said_to_run_in_no_suite_only_where_every_suite_was_measured(self) -> None:
+        claim = "- Line 9: `line 9` became `mutated 9`; no suite executed its statement\n"
+        partial = "- Line 9: `line 9` became `mutated 9`; no measured suite executed its statement; not measured: "
+        for failed, unmeasured, said in (
+            ({}, [], claim),
+            ({}, ["tests/late.py"], partial + "1 suite on Linux\n"),
+            ({"tests/broken.py": "failed"}, [], partial + "1 suite on Linux\n"),
+        ):
+            with self.subTest(failed=failed, unmeasured=unmeasured):
+                report = self.report([Outcome(mutant(9), NOT_REACHED)])
+                report.legs[0].failed_suites = failed
+                report.legs[0].unmeasured_suites = unmeasured
+                self.assertIn(said, summary(report))
+
+    def test_a_not_reached_mutants_line_counts_the_unmeasured_suites_of_each_leg_that_ran_it(self) -> None:
+        unreached = Outcome(mutant(9), NOT_REACHED)
+        report = self.report([unreached])
+        report.modules[0].legs[WINDOWS_LEG] = [unreached]
+        windows = LegRun(WINDOWS_LEG, 40, 1.0, 4, {"tools/calc.py": [unreached]}, {}, ["tests/late.py"])
+        report.legs.append(windows)
+        line = "- Line 9: `line 9` became `mutated 9`; no measured suite executed its statement; not measured: "
+        self.assertIn(line + "2 suites on Linux, 1 suite on Windows\n", summary(report))
+        # A leg that did not run the module's mutants says nothing of them, whatever it left unmeasured.
+        del report.modules[0].legs[WINDOWS_LEG]
+        self.assertIn(line + "2 suites on Linux\n", summary(report))
+
+    def test_a_local_run_that_measured_every_suite_lets_a_not_reached_line_say_no_suite_ran_it(self) -> None:
+        unreached = Outcome(mutant(9), NOT_REACHED)
+        report = self.report([unreached])
+        report.legs[0].local = mutation_gate.LocalRun(
+            40, 60.0, 4, {"tools/calc.py": [0]}, {}, [], {"tools/calc.py": [unreached]}
+        )
+        self.assertIn("`mutated 9`; no suite executed its statement\n", summary(report))
 
     def test_a_survivor_names_how_many_of_a_suites_tests_it_ran_against_when_not_all_of_them(self) -> None:
         survivor = Outcome(mutant(4), SURVIVED, ("tests/fast.py", "tests/slow.py", "tests/one.py"), (3, 0, 1))
@@ -2641,6 +2767,24 @@ class SummaryFixtures(unittest.TestCase):
         self.assertIn(
             "`tools/calc.py` keeps no line this pull request added or changed, so it has nothing to mutate.", deleted
         )
+
+    def test_a_policys_own_check_left_unmutated_is_named_in_place_of_an_empty_selection(self) -> None:
+        report = self.report([])
+        report.modules[0].checks = ("RulePolicies.test_the_rule_holds", "RulePolicies.test_the_other_rule_holds")
+        text = summary(report)
+        self.assertIn(
+            "|\n\n`tools/calc.py`: the changed lines of its own checks made no mutant, since validation runs each on "
+            "the repository and no suite does: `RulePolicies.test_the_rule_holds`, "
+            "`RulePolicies.test_the_other_rule_holds`.\n",
+            text,
+        )
+        self.assertNotIn("mutmut made no mutant", text)
+        # A module that changed a table and a check names both.
+        report.modules[0].tables = (("FSOPS_ALLOWED", "tests/validation/fsops_platform.py"),)
+        both = summary(report)
+        self.assertIn("its sanction tables made no mutant", both)
+        self.assertIn("its own checks made no mutant", both)
+        self.assertEqual((), ModuleReport("tools/calc.py", 0).checks)
 
     def test_a_skipped_sanction_table_is_named_with_its_policy_in_place_of_an_empty_selection(self) -> None:
         report = self.report([])
@@ -2692,9 +2836,9 @@ class SummaryFixtures(unittest.TestCase):
                 report.legs[0].failed_suites.clear()
                 self.assertEqual(
                     "**Unfinished, so not a verdict:** a leg's cap cut the run short: the reach of 2 suites was not "
-                    "measured on Linux, which leaves 1 mutant that survived or no suite reached open there. Split the "
-                    "pull request, or move its module-level tables into the functions that use them, until it "
-                    "finishes.",
+                    "measured on Linux, which leaves 1 mutant that survived or no measured suite reached open "
+                    "there. Split the pull request, or move its module-level tables into the functions that use "
+                    "them, until it finishes.",
                     unfinished_line(report),
                 )
                 self.assertNotIn("leave no verdict open", summary(report))
@@ -2719,9 +2863,9 @@ class SummaryFixtures(unittest.TestCase):
                 report.legs[0].unmeasured_suites.clear()
                 self.assertEqual(
                     "**Unfinished, so not a verdict:** A suite that failed unmutated ran against no mutant, so it "
-                    "might have killed one that survived or that no suite reached: `tests/broken.py` on Linux leaves "
-                    "1 mutant that survived or no suite reached open. Fix what the log shows each suite failed on, "
-                    "then rerun the gate, or run the gate's `unrun` step on each such leg's platform.",
+                    "might have killed one that survived or that no measured suite reached: `tests/broken.py` on Linux "
+                    "leaves 1 mutant that survived or no measured suite reached open. Fix what the log shows each "
+                    "suite failed on, then rerun the gate, or run the gate's `unrun` step on each such leg's platform.",
                     unfinished_line(report),
                 )
                 self.assertIn(
@@ -2736,12 +2880,14 @@ class SummaryFixtures(unittest.TestCase):
         legs[WINDOWS_LEG].failed_suites.update(dict.fromkeys(["tests/a.py", "tests/b.py"], "failed unmutated"))
         legs[LINUX_LEG].failed_suites["tests/c.py"] = "failed unmutated"
         parts = {
-            WINDOWS_LEG: "`tests/a.py`, `tests/b.py` on Windows leave 1 mutant that survived or no suite reached open",
-            LINUX_LEG: "`tests/c.py` on Linux leaves 1 mutant that survived or no suite reached open",
+            WINDOWS_LEG: "`tests/a.py`, `tests/b.py` on Windows leave 1 mutant that survived or no measured suite "
+            "reached open",
+            LINUX_LEG: "`tests/c.py` on Linux leaves 1 mutant that survived or no measured suite reached open",
         }
         self.assertEqual(
             "**Unfinished, so not a verdict:** A suite that failed unmutated ran against no mutant, so it might have "
-            f"killed one that survived or that no suite reached: {'; '.join(parts[leg.name] for leg in report.legs)}. "
+            "killed one that survived or that no measured suite reached: "
+            f"{'; '.join(parts[leg.name] for leg in report.legs)}. "
             "Fix what the log shows each suite failed on, then rerun the gate, or run the gate's `unrun` step on each "
             "such leg's platform.",
             unfinished_line(report),
@@ -2769,15 +2915,15 @@ class SummaryFixtures(unittest.TestCase):
         survived = two_legs([Outcome(TEXTUAL, SURVIVED, ("t",))], [Outcome(TEXTUAL, SURVIVED, ("t",))])
         survived.legs[1].unmeasured_suites.append("tests/a.py")
         self.assertIn(
-            "the reach of 1 suite was not measured on Windows, which leaves 1 mutant that survived or no suite "
-            "reached open there",
+            "the reach of 1 suite was not measured on Windows, which leaves 1 mutant that survived or no measured "
+            "suite reached open there",
             str(unfinished_line(survived)),
         )
         unreached = Outcome(mutant(5, PATH_MODULE), NOT_REACHED)
         two = two_legs([Outcome(TEXTUAL, SURVIVED, ("t",)), unreached], [Outcome(TEXTUAL, SURVIVED, ("t",)), unreached])
         two.legs[1].unmeasured_suites.append("tests/a.py")
         self.assertIn(
-            "on Windows, which leaves 2 mutants that survived or no suite reached open there",
+            "on Windows, which leaves 2 mutants that survived or no measured suite reached open there",
             str(unfinished_line(two)),
         )
         # A leg's unmeasured suites leave open only the mutants of modules that leg ran.
@@ -3269,7 +3415,14 @@ class LegFixtures(unittest.TestCase):
 
     def test_a_selection_and_a_legs_run_read_back_as_they_were_written(self) -> None:
         table = Mutant(PATH_MODULE, 9, "T = 1", "T = 2", Change(0, 0, "T = 2\n"), True, frozenset({12, 14}))
-        chosen = SelectedModule(PATH_MODULE, 3, (TEXTUAL, table), (("X_ALLOWED", "tests/validation/x.py"),), True)
+        chosen = SelectedModule(
+            PATH_MODULE,
+            3,
+            (TEXTUAL, table),
+            (("X_ALLOWED", "tests/validation/x.py"),),
+            True,
+            checks=("RulePolicies.test_the_rule_holds",),
+        )
         selected = Selected("origin/main", "3.8.0", (chosen, SelectedModule("tools/none.py", 0, (), (), False)))
         leg = LegRun(
             WINDOWS_LEG,
@@ -3459,6 +3612,8 @@ OUTCOME_AT = ("outcomes", PATH_MODULE, 0)
             "record.json.modules[0].tables[0] must be an array of a table's name and its policy, found an array of 1 "
             "items",
         ),
+        (("modules", 0, "checks"), 1, "record.json.modules[0].checks must be an array, found integer 1"),
+        (("modules", 0, "checks"), [1], "record.json.modules[0].checks[0] must be a non-empty string, found integer 1"),
         (MUTANT_AT, 1, "record.json.modules[0].mutants[0] must be an object, found integer 1"),
         (
             (*MUTANT_AT, "readers"),
@@ -5352,7 +5507,7 @@ def test_a_local_runs_unjudged_suite_holds_open_only_the_mutants_it_ran(listed: 
         outcomes={"tools/calc.py": [killed, Outcome(second, SURVIVED, ("tests/h.py",))]},
     )
     held = joined(selected, [replace(ci, unmeasured_suites=["tests/u.py"], local=reran)])
-    assert "1 mutant that survived or no suite reached open" in str(unfinished_line(held))
+    assert "1 mutant that survived or no measured suite reached open" in str(unfinished_line(held))
 
 
 def test_a_local_run_that_ran_none_of_a_modules_mutants_leaves_that_modules_survivors_as_the_ci_leg_judged() -> None:
@@ -5584,7 +5739,7 @@ def test_each_leg_deals_the_reach_of_its_own_modules_by_its_own_recorded_seconds
             (tree / module).write_text(text, encoding="utf-8")
         gate = Gate(tree, "main", 40, 4, mock.create_autospec(GitClient, instance=True), stub_generator)
         gate = replace(gate, recorded=lambda: seconds)
-        made = {module: (1, [mutant(1, module)], ()) for module in texts}
+        made = {module: (1, [mutant(1, module)], (), ()) for module in texts}
         with (
             mock.patch.object(Gate, "select", return_value=made),
             mock.patch.object(

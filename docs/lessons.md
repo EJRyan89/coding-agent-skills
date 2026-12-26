@@ -162,6 +162,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_workarounds.py::test_a_policy_that_passes_an_empty_listing_is_refused`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_keeps_the_committed_row_of_a_model_no_record_of_which_counted`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_in_which_no_record_counted_keeps_every_committed_row`,
+  `tests/tools/test_mutation_gate.py::SummaryFixtures::test_a_not_reached_mutant_is_said_to_run_in_no_suite_only_where_every_suite_was_measured`,
   `skills/audit-ai-config/scripts/test_audit_ai_config.py::test_a_repository_whose_files_show_nothing_says_the_checks_did_not_run`,
   `.claude/skills/evaluate-skill/SKILL.md#5-read-the-sampled-transcript`
 - **Search for:** `rg -n "os\.walk\(" | rg -v onerror`, a walk that skips what it cannot read; `if not <input>:`

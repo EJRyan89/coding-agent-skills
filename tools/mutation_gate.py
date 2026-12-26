@@ -91,8 +91,9 @@ leg is read as timed out unconfirmed, which judges nothing, since a runner's loa
 surely as a mutant that makes a loop endless; only a local run that times out on the mutant too confirms it, under that
 run's own measured limits. A whole run in one process, without a step, runs on this machine, so its own timeouts stand
 as timed out. Each leg step refuses a HEAD that is not the commit the select step recorded. A mutant every one of those
-suites passes survived. A mutant in a statement no suite executed is not reached, and a suite that fails unmutated, or
-whose coverage data `coverage combine` or `coverage json` fails or times out on, or whose report holds no files object,
+suites passes survived. A mutant in a statement no measured suite executed is not reached, and a suite that fails
+unmutated, or whose coverage data `coverage combine` or `coverage json` fails or times out on, or whose report holds no
+files object,
 is left out and named with the step and its output, never read as a suite that reached nothing; so is one that left
 coverage data in its reach folder once its tests were listed, which a process it started wrote after `coverage
 combine` read the rest, or a reach folder that could not be removed, which such a process makes, as late_data and
@@ -116,6 +117,13 @@ does not match what the module holds, so its mutants would all survive and spend
 under tests/validation, not a suite, that binds the table's name as a string to a module-level name ending in
 ALLOWANCE, as FSOPS_ALLOWANCE = "FSOPS_ALLOWED"; the summary names each table skipped and its policy, and a changed
 table no policy reads stops the gate, since nothing would check it.
+
+The body of a policy's own check, a test method of a unittest.TestCase class in a module under tests/validation, makes
+no mutant either, unless another file constructs the class, as own_checks reads them: validation runs the check on the
+repository, which the gate does not, and no suite runs it, so its mutants would all be left not reached. Running the
+policy instead would kill only a mutant that breaks the check outright, since a check a mutant weakens still passes on a
+repository that meets it. The summary names each check skipped. The rest of the module, the functions the check calls
+included, keeps its mutants.
 
 When no changed line yields a mutant, no suite runs. Otherwise each leg is bounded by --minutes (DEFAULT_MINUTES). A
 shard the workflow runs measures no reach, since its leg's reach shards measured it, so its mutants take the whole cap,
@@ -218,7 +226,9 @@ did not end is not resumed.
 While the mutants run, the log gets a line for each one a suite ran against and each one no suite reached, with its
 outcome, module, line, and mutation. The report, each module's changed lines, counts, and kill ratio, each changed
 module with no mutant, each surviving mutant by its line, the mutation, and the suites it ran against, each with the
-count of its tests that ran when not all of them did, and each mutant not reached by its line and the mutation, goes to
+count of its tests that ran when not all of them did, and each mutant not reached by its line and the mutation, said to
+lie in a statement no suite executed only where every suite was measured, and otherwise beside the count of suites on
+each leg whose reach went unmeasured or that failed unmutated, any of which may execute it, goes to
 stdout and to the step summary GITHUB_STEP_SUMMARY names. A pull request that changes no such module writes one line
 saying so. The join's and `unrun`'s summary ends with a line naming the commit the run tested: the select step records
 the pull request's head the checked-out commit merges, its second parent, as pull_request_head reads it, so the line
@@ -694,8 +704,9 @@ class Outcome:
 @dataclass(frozen=True)
 class SelectedModule:
     """A changed module: how many lines the pull request adds or changes in it, the mutants of those lines, each
-    sanction table holding one with the policy that reads it, whether the Windows leg runs its mutants too, and the
-    SHA-256 of the text the mutants were made from, by which a step that runs them checks it rebuilds them from it."""
+    sanction table holding one with the policy that reads it, whether the Windows leg runs its mutants too, the SHA-256
+    of the text the mutants were made from, by which a step that runs them checks it rebuilds them from it, and each of
+    its own checks whose body holds a changed line, which made no mutant, by its class and method."""
 
     module: str
     lines: int
@@ -703,6 +714,7 @@ class SelectedModule:
     tables: tuple[tuple[str, str], ...]
     windows: bool
     digest: str = ""
+    checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -803,8 +815,8 @@ class LegRun:
     def failed_open(self) -> dict[str, str]:
         """The suites that failed unmutated where the leg's open mutants last ran, each with why: the local run's when
         one completed the leg, since it ran again every mutant those of the CI run could have killed. Such a suite ran
-        against no mutant, so it might have killed one that survived or that no suite reached, as an unmeasured suite
-        might."""
+        against no mutant, so it might have killed one that survived or that no measured suite reached, as an
+        unmeasured suite might."""
         return self.local.failed_suites if self.local else self.failed_suites
 
 
@@ -866,6 +878,8 @@ class ModuleReport:
     tables: tuple[tuple[str, str], ...] = ()
     # Each leg that ran the module's mutants, in LEGS order, with its outcome of each, in the order of the mutants.
     legs: dict[str, list[Outcome]] = field(default_factory=dict)
+    # Each of the module's own checks whose body holds a changed line, which made no mutant, as SelectedModule holds it.
+    checks: tuple[str, ...] = ()
 
     @property
     def outcomes(self) -> list[Outcome]:
@@ -899,8 +913,9 @@ SuiteRunner = Callable[[Path, str, float, Sequence[str]], str]
 ReachRunner = Callable[[Path, str, Sequence[str], float], "Reach | ReachTimedOut | str"]
 Clock = Callable[[], float]
 T = TypeVar("T")
-# A module's count of changed lines, the mutants of those lines, and each changed sanction table with its policy.
-Selection = tuple[int, list[Mutant], tuple[tuple[str, str], ...]]
+# A module's count of changed lines, the mutants of those lines, each changed sanction table with its policy, and each
+# changed check of its own.
+Selection = tuple[int, list[Mutant], tuple[tuple[str, str], ...], tuple[str, ...]]
 
 
 def is_gate_module(path: str) -> bool:
@@ -1105,6 +1120,26 @@ def unread_tables(module: str, tables: Iterable[str], policies: Mapping[str, str
         f"{module} changes {names}, which no validation policy under {POLICY_FOLDER} reads, so the gate would leave "
         f"it unchecked: add the policy that reads it, or rename the table so its name does not end in {SANCTION_SUFFIX}"
     )
+
+
+def own_checks(module: str, tree: ast.Module, elsewhere: str) -> dict[str, range]:
+    """The lines of the body of each check of a validation policy that no suite runs, by its class and method: the test
+    methods of a module-level class whose base is `unittest.TestCase`, in a module of POLICY_FOLDER, which only a
+    validation run starts. `elsewhere` is the text of every other Python file: a class one of them constructs has a
+    suite that runs its checks, so it has none here, and neither does one with another base, such as PullRequestChecks,
+    whose checks the suites start through the runner."""
+    if PurePosixPath(module).parent != PurePosixPath(POLICY_FOLDER):
+        return {}
+    aliases = import_aliases(tree)
+    return {
+        f"{policy.name}.{check.name}": range(check.body[0].lineno, (check.end_lineno or check.lineno) + 1)
+        for policy in tree.body
+        if isinstance(policy, ast.ClassDef)
+        and [qualified_name(base, aliases) for base in policy.bases] == ["unittest.TestCase"]
+        and not re.search(rf"\b{policy.name}\(", elsewhere)
+        for check in policy.body
+        if isinstance(check, ast.FunctionDef) and check.name.startswith("test")
+    }
 
 
 class NameReaders(ast.NodeVisitor):
@@ -2198,18 +2233,41 @@ def unconfirmed_lines(module: ModuleReport) -> list[str]:
     return unjudged_lines(module, UNCONFIRMED, "{noun} timed out in CI with no local run to confirm it")
 
 
-def unreached_lines(module: ModuleReport) -> list[str]:
-    """Each of a module's mutants that no suite executed unmutated, by its line and the mutation, so that its author
-    need not infer the line from the gaps between the mutants that ran."""
-    unreached = [outcome.mutant for outcome in module.outcomes if outcome.status == NOT_REACHED]
+def unread_suites(report: Report, module: ModuleReport, place: int) -> str:
+    """How many suites hold no measured reach on each leg that ran a module's mutant at `place`, unmeasured or failed
+    unmutated, in the run that judged it there: the local run where it ran the mutant again, else the leg's own; empty
+    when every suite was measured."""
+    counted = []
+    for leg in report.legs:
+        if leg.name not in module.legs:
+            continue
+        local = leg.local
+        judged = local if local and place in local.mutants.get(module.module, ()) else leg
+        count = len({*judged.unmeasured_suites, *judged.failed_suites})
+        if count:
+            counted.append(f"{count} {'suite' if count == 1 else 'suites'} on {leg.name}")
+    return ", ".join(counted)
+
+
+def unreached_lines(report: Report, module: ModuleReport) -> list[str]:
+    """Each of a module's mutants whose statement no suite with a measured reach executed, by its line and the mutation,
+    so that its author need not infer the line from the gaps between the mutants that ran, with the count of suites on
+    each leg whose reach is not known, any of which may execute it; only without one does no suite execute it."""
+    unreached = {
+        place: outcome.mutant for place, outcome in enumerate(module.outcomes) if outcome.status == NOT_REACHED
+    }
     if not unreached:
         return []
     noun = "mutant" if len(unreached) == 1 else "mutants"
     lines = ["", f"### `{module.module}`: {len(unreached)} {noun} not reached", ""]
-    lines.extend(
-        f"- Line {mutant.line}: {code(mutant.before)} became {code(mutant.after)}; no suite executed its statement"
-        for mutant in unreached
-    )
+    for place, mutant in unreached.items():
+        unread = unread_suites(report, module, place)
+        reason = (
+            f"no measured suite executed its statement; not measured: {unread}"
+            if unread
+            else "no suite executed its statement"
+        )
+        lines.append(f"- Line {mutant.line}: {code(mutant.before)} became {code(mutant.after)}; {reason}")
     return lines
 
 
@@ -2229,6 +2287,14 @@ def table_line(module: ModuleReport) -> str:
     return (
         f"`{module.module}`: the changed lines of its sanction tables made no mutant, since the validation policy "
         f"that reads each holds it, not the module's suites: {held}."
+    )
+
+
+def check_line(module: ModuleReport) -> str:
+    """The checks of a policy's own whose changed lines made no mutant, each by its class and method."""
+    return (
+        f"`{module.module}`: the changed lines of its own checks made no mutant, since validation runs each on the "
+        f"repository and no suite does: {', '.join(f'`{check}`' for check in module.checks)}."
     )
 
 
@@ -2296,7 +2362,8 @@ def not_run_sentences(report: Report) -> list[str]:
         if count and opened:
             parts[CAPPED].append(
                 f"the reach of {count} {'suite' if count == 1 else 'suites'} was not measured on {leg.name}, which "
-                f"leaves {opened} {'mutant' if opened == 1 else 'mutants'} that survived or no suite reached open there"
+                f"leaves {opened} {'mutant' if opened == 1 else 'mutants'} that survived or no measured suite reached "
+                "open there"
             )
     sentences = []
     if parts[STEP_STOPPED]:
@@ -2353,8 +2420,8 @@ def unfinished_line(report: Report) -> str | None:
     if failed:
         sentences.append(
             "A suite that failed unmutated ran against no mutant, so it might have killed one that survived or that "
-            f"no suite reached: {'; '.join(failed)}. Fix what the log shows each suite failed on, then rerun the gate, "
-            "or run the gate's `unrun` step on each such leg's platform."
+            f"no measured suite reached: {'; '.join(failed)}. Fix what the log shows each suite failed on, then "
+            "rerun the gate, or run the gate's `unrun` step on each such leg's platform."
         )
     if errored:
         sentences.append(
@@ -2380,7 +2447,7 @@ def failed_open_parts(report: Report) -> list[str]:
             where = f"in the local run on {leg.name}" if leg.local else f"on {leg.name}"
             parts.append(
                 f"{names} {where} {'leaves' if len(leg.failed_open) == 1 else 'leave'} {opened} "
-                f"{'mutant' if opened == 1 else 'mutants'} that survived or no suite reached open"
+                f"{'mutant' if opened == 1 else 'mutants'} that survived or no measured suite reached open"
             )
     return parts
 
@@ -2392,8 +2459,8 @@ def stopped_steps(legs: Iterable[LegRun]) -> list[str]:
 
 def left_open(report: Report, leg: LegRun) -> int:
     """How many mutants a leg ran whose verdict a suite whose reach it left unmeasured, or one that failed unmutated on
-    it, could still change: each that survived or that no suite reached, over every leg. A mutant killed or timed out
-    on any leg keeps that verdict whatever another suite would do, and one not run is counted as such.
+    it, could still change: each that survived or that no measured suite reached, over every leg. A mutant killed or
+    timed out on any leg keeps that verdict whatever another suite would do, and one not run is counted as such.
 
     Once a local run completed the leg, the suites that leave mutants open are its own, as open_suites and failed_open
     give them, and they ran against only the places it ran: a survivor the CI leg judged with every suite, which the
@@ -2526,7 +2593,9 @@ def summary(report: Report) -> str:
     for module in report.modules:
         if module.tables:
             lines += ["", table_line(module)]
-        elif not module.outcomes:
+        if module.checks:
+            lines += ["", check_line(module)]
+        if not (module.tables or module.checks or module.outcomes):
             lines += ["", empty_selection_line(module)]
     for module in report.modules:
         for cause, places in left_not_run(report, module).items():
@@ -2536,7 +2605,7 @@ def summary(report: Report) -> str:
         lines += suite_lines(report, leg)
     for module in report.modules:
         lines += survivor_lines(module) + errored_lines(module) + unconfirmed_lines(module)
-        lines += leg_kill_lines(module) + unreached_lines(module)
+        lines += leg_kill_lines(module) + unreached_lines(report, module)
     return "\n".join(lines) + "\n"
 
 
@@ -2699,6 +2768,7 @@ def joined(selected: Selected, legs: Sequence[LegRun]) -> Report:
             chosen.lines,
             chosen.tables,
             {leg.name: judged[leg.name][chosen.module] for leg in ordered if chosen.module in leg.outcomes},
+            chosen.checks,
         )
         for chosen in selected.modules
     ]
@@ -2735,6 +2805,7 @@ def selection_record(selected: Selected) -> dict[str, Any]:
                 "module": chosen.module,
                 "lines": chosen.lines,
                 "tables": [list(table) for table in chosen.tables],
+                "checks": list(chosen.checks),
                 "windows": chosen.windows,
                 "digest": chosen.digest,
                 "mutants": [mutant_record(mutant) for mutant in chosen.mutants],
@@ -2809,7 +2880,9 @@ def read_table(value: object, where: str) -> tuple[str, str]:
 
 
 def read_selected_module(value: object, where: str) -> SelectedModule:
-    entry = READ.json_object(value, where, required=("module", "lines", "tables", "windows", "digest", "mutants"))
+    entry = READ.json_object(
+        value, where, required=("module", "lines", "tables", "windows", "digest", "mutants"), optional=("checks",)
+    )
     module = READ.string(entry["module"], f"{where}.module")
     # The select step records every module's digest; a selection made without one reads back as empty, which a
     # local run refuses.
@@ -2821,6 +2894,8 @@ def read_selected_module(value: object, where: str) -> SelectedModule:
         tuple(READ.array(entry["tables"], f"{where}.tables", read_table)),
         READ.boolean(entry["windows"], f"{where}.windows"),
         digest,
+        # A selection written before the select step left a policy's own checks unmutated names none.
+        tuple(READ.array(entry.get("checks", []), f"{where}.checks", READ.string)),
     )
 
 
@@ -2974,8 +3049,8 @@ def tree_files(root: Path, git: GitClient) -> dict[str, str]:
 
 def selection_difference(earlier: Selected, selected: Selected) -> str | None:
     """What a selection makes otherwise than the one an earlier run judged, other than the commit it is made at: its
-    base, its mutmut release, a module's text, changed lines, mutants, tables, or legs, or the suites that reach the
-    modules with a mutant; None when it makes the same."""
+    base, its mutmut release, a module's text, changed lines, mutants, tables, checks, or legs, or the suites that reach
+    the modules with a mutant; None when it makes the same."""
     if (earlier.base, earlier.mutmut) != (selected.base, selected.mutmut):
         return f"its base and mutmut release were `{earlier.base}` and {earlier.mutmut}"
     before = {chosen.module: chosen for chosen in earlier.modules}
@@ -3541,8 +3616,8 @@ class Gate:
     recorded: Callable[[], Mapping[str, Mapping[str, float]]] = recorded_job_seconds
 
     def select(self, tree: Path, modules: Sequence[str]) -> dict[str, Selection]:
-        """Each module's count of changed lines, the mutants of those lines, and the sanction tables holding one, each
-        with the policy that reads it; a changed table no policy reads stops the run."""
+        """Each module's count of changed lines, the mutants of those lines, the sanction tables holding one, each with
+        the policy that reads it, and its own checks holding one; a changed table no policy reads stops the run."""
         policies = policy_tables(tree)
         selected = {}
         for module in modules:
@@ -3562,17 +3637,21 @@ class Gate:
             )
             lines = frozenset(changed_lines(diff))
             source = (tree / module).read_bytes().decode("utf-8")
-            tables = changed_tables(python_reader.parse(source), lines)
+            parsed = python_reader.parse(source)
+            tables = changed_tables(parsed, lines)
             problem = unread_tables(module, tables, policies)
             if problem:
                 raise RuntimeError(problem)
             others = other_sources(tree, module)
+            checks = {name: body for name, body in own_checks(module, parsed, others).items() if lines & set(body)}
+            mutated = lines.difference(*checks.values())
             selected[module] = (
                 len(lines),
                 module_mutants(
-                    module, source, lines, self.generate, functools.cache(functools.partial(named_in, others))
+                    module, source, mutated, self.generate, functools.cache(functools.partial(named_in, others))
                 ),
                 tuple((name, policies[name]) for name in tables),
+                tuple(checks),
             )
         return selected
 
@@ -3584,11 +3663,11 @@ class Gate:
         """Each changed module's selection, as `select` makes it, marked when the Windows leg runs it too."""
         selected = self.select(tree, modules)
         chosen = []
-        for module, (lines, mutants, tables) in selected.items():
+        for module, (lines, mutants, tables, checks) in selected.items():
             text = (tree / module).read_bytes()
             windows = runs_on_windows(module, text.decode("utf-8"))
             digest = hashlib.sha256(text).hexdigest()
-            chosen.append(SelectedModule(module, lines, tuple(mutants), tables, windows, digest))
+            chosen.append(SelectedModule(module, lines, tuple(mutants), tables, windows, digest, checks))
         mutated = [entry.module for entry in chosen if entry.mutants]
         suites = tuple(reaching_suites(self.root, mutated)) if mutated else ()
         made = Selected(self.base, self.version(), tuple(chosen), suites=suites)
@@ -3877,9 +3956,7 @@ class Gate:
             if chosen.module not in places:
                 continue
             mutants = tuple(chosen.mutants[place] for place in places[chosen.module])
-            modules.append(
-                SelectedModule(chosen.module, chosen.lines, mutants, chosen.tables, chosen.windows, chosen.digest)
-            )
+            modules.append(replace(chosen, mutants=mutants))
         left = f"{sum(map(len, places.values()))} mutants of the {name} leg are left without a verdict"
         print(
             left + (f", by the local run in {local_name(name)}, which this run resumes" if earlier else ""), flush=True
