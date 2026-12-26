@@ -6035,6 +6035,29 @@ def test_a_path_the_user_names_through_a_dot_dot_is_resolved_before_the_reader_r
     assert (code, [line for line in lines if line.startswith(("FILE", "FAILED"))]) == (0, ["FILE main 26 7 SKILL.md"])
 
 
+def test_a_path_whose_dot_dot_follows_a_link_is_the_one_the_system_opens(tmp_path: Path) -> None:
+    # Linux and macOS follow `links` before the `..`, so they open the repository beside where it leads; Windows takes
+    # the `..` by name, so it opens the one beside `links`.
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "deep").mkdir(parents=True)
+    link_folder(elsewhere / "deep", tmp_path / "links")
+    for folder in (tmp_path, elsewhere):
+        write(folder / "repo" / ".claude" / "skills" / "alpha" / "SKILL.md", "---\nname: alpha\n---\nBody.\n")
+    (tmp_path / "home").mkdir()
+    opened = (tmp_path if sys.platform == "win32" else elsewhere) / "repo"
+    spelled = str(tmp_path / "links" / ".." / "repo")
+    code, lines, _ = run("locate", "alpha", "--repo", spelled, "--home", str(tmp_path / "home"))
+    skill = opened.resolve() / ".claude" / "skills" / "alpha"
+    assert (code, lines[:3]) == (
+        0,
+        [
+            f"REPO {opened.resolve().as_posix()}",
+            f"SKILL_FILE {(skill / 'SKILL.md').as_posix()}",
+            f"SKILL_DIR {skill.as_posix()}",
+        ],
+    )
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
 def test_a_name_after_the_last_dot_dot_is_judged_by_the_reader_as_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
