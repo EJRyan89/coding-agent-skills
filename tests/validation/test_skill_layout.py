@@ -51,6 +51,7 @@ from skill_layout import (
     skill_path_problems,
     skill_tree_problems,
     trigger_scenario_problems,
+    unlinked_runtime_pages,
     unsupported_script_problems,
 )
 from skill_scripts import WORKING_FILES_DOC, skill_command_problems
@@ -2314,6 +2315,14 @@ def test_a_table_row_and_a_sentence_whose_subject_is_the_deployer_are_left_unrea
             write_fixture_tree(root, {GUIDANCE: SOURCES_RECORD, name: page})
             problems = runtime_statement_source_problems(root)
             assert [problem.split(" ", 1)[0] for problem in problems] == ([f"{name}:3"] if read else []), problems
+
+
+def test_a_support_page_the_readme_does_not_link_is_reported() -> None:
+    linked = "| [Codex support](docs/codex-support.md) |\n| [Copilot support](docs/copilot-support.md) |\n"
+    assert unlinked_runtime_pages(linked) == []
+    # A page named in text alone is not linked.
+    named = linked.replace("[Copilot support](docs/copilot-support.md)", "docs/copilot-support.md")
+    assert unlinked_runtime_pages(named) == ["README.md does not link docs/copilot-support.md"]
 
 
 def test_each_runtimes_support_page_is_the_one_verify_names() -> None:
