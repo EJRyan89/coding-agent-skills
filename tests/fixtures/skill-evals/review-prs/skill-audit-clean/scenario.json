@@ -2,7 +2,7 @@
   "skill": "review-prs",
   "mode": "initial",
   "expectations": [
-    {"kind": "no_finding_above", "severity": "SUGGESTION"},
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "source": "skill-audit"},
     {"kind": "verdict", "verdict": "APPROVED"}
   ]
 }

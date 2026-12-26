@@ -55,15 +55,16 @@ import review_synthesis
 import search_boundary
 import skill_inventory
 from checkout_fixture import PULL_REQUEST_STEP, follow, own_checkout
-from git_client import GitClient, GitError, GitResult
+from git_client import GitClient, GitError, GitResult, subprocess_runner
 from markdown_sections import markdown_section
 from presence_denial import denied
-from review_canary import FixtureError
+from review_canary import FixtureError, fixture_change
 from review_config import write_config
 from review_documents import document_format, extract, locations, split_label
 from review_github import GitHubClient
 from review_records import ReviewRecord, build_record, validate_record
-from review_runtime import validate_adapter_manifest
+from review_runtime import materialize_source_snapshot, validate_adapter_manifest
+from review_snapshot import lazy_upfront
 from test_job_tree import SignalledTree
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_documents import StubPdftotext
@@ -199,6 +200,7 @@ REVIEW_REPOSITORY_ROLES = {
     "reader-drop": (
         "documentation,documentation-drift,reader-change,sibling-search,skill-scripts,trust-boundary,untested-changes"
     ),
+    "repeated-notes": "skill-contract",
     "tested-change": "documentation-drift,generic-review,sibling-search",
     "text-read-policy": "documentation-drift,sibling-search,validation-policy",
     "token-respelling": "generic-review,workflow-token",
@@ -228,6 +230,7 @@ REVIEW_REPOSITORY_PLACED = (
     ".claude/skills/review-repository/scripts/untested_functions.py",
     "docs/design.md",
     "docs/adding-a-skill.md",
+    "skills/ejryan89-code-review-core/references/skill-audit/judgment.md",
     "skills/ejryan89-skill-core/scripts/console.py",
     "skills/ejryan89-skill-core/scripts/flat_text.py",
     "CLAUDE.md",
@@ -3151,8 +3154,13 @@ class ReviewerScenarioTests(unittest.TestCase):
                 self.assertEqual(set(), set(REVIEW_REPOSITORY_UNPLACED) & set(scenario.placed))
                 self.assertFalse(any("__pycache__" in path for path in scenario.placed))
                 # The fixtures hold no copy of the skill or of anything else the run places.
-                for tree in ("base", "head"):
-                    self.assertFalse((scenario.directory / tree / ".claude").exists())
+                for tree in (scenario.directory / "base", scenario.directory / "head"):
+                    held = {
+                        path.relative_to(tree).as_posix().removesuffix(skill_evals_scenarios.HELD)
+                        for path in file_presence.matching(tree, "**/*")
+                    }
+                    self.assertIn("README.md", held)
+                    self.assertEqual(set(), held & {".claude/skills/review-repository", *scenario.placed})
                     self.assertEqual(
                         [], [path for path in scenario.placed if (scenario.directory / tree / path).exists()]
                     )
@@ -6548,6 +6556,7 @@ REVIEW_REPOSITORY_EXPECTATIONS = {
     "misstated-exit-status": 1,
     "open-spelling": 1,
     "reader-drop": 1,
+    "repeated-notes": 3,
     "tested-change": 2,
     "text-read-policy": 1,
     "token-respelling": 1,
@@ -6602,8 +6611,9 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
         case.assertEqual([], [path for path in files if path.endswith(skill_evals_scenarios.HELD)])
     case.assertEqual([], list(copies.iterdir()), "every copy is removed")
     case.assertEqual(before, tree_bytes(REVIEW_REPOSITORY), "the fixtures are untouched")
-    # Each route's condition opens on the copy as on the fixture, with the reviewer's files beside it, and each
-    # route's scenario starts its specialist on the held files the copy restores.
+    # Each scenario starts its route's specialist on the files the copy restores. The documentation-drift condition
+    # opens on every copy whose change names something to look for, the undocumented-change control's included, since
+    # the snapshot leaves out the agent instructions the run places.
     guarded: dict[str, set[str]] = {}
     for line in lines:
         if line.startswith("GUARDED "):
@@ -6640,7 +6650,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     for skill, cases, total in (
         ("review-prs", REVIEW_PRS_EXPECTATIONS, 76),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
-        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 22),
+        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 25),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
         assert sum(cases.values()) == total
@@ -6692,15 +6702,100 @@ def test_each_expected_finding_sits_on_a_line_of_a_file_the_reviewed_copy_change
             assert [line for line in item["lines"] if not 1 <= line <= length] == []
 
 
-def test_only_python_is_held_in_review_repository_s_fixtures_and_every_python_file_is() -> None:
+def test_the_drift_condition_opens_on_the_undocumented_change_a_run_reviews_over_the_documents_left_out(
+    tmp_path: Path,
+) -> None:
+    # The route's own suite closes the route on the fixture alone. A run reviews a copy holding the reviewer's files,
+    # and its snapshot leaves out the agent instructions among them, documents no one searched: the condition names
+    # each and opens the route, with no passage, so no run of this control has the route closed.
+    (scenario,) = skill_evals_scenarios.load_scenarios("review-repository", ["undocumented-change"])
+    manifest = json.loads((skill_evals_scenarios.REPOSITORY_ROOT / MANIFEST_PATH).read_text(encoding="utf-8"))
+    condition = manifest["conditions"]["doc-passages"]
+    source, diff, output = tmp_path / "source", tmp_path / "diff.patch", tmp_path / "passages.txt"
+    with (
+        skill_evals_scenarios.reviewed_fixture(scenario) as fixture,
+        fixture_change(fixture, subprocess_runner) as change,
+    ):
+        materialize_source_snapshot(
+            change.repository,
+            change.name,
+            change.pull["headRefOid"],
+            source,
+            changed_paths=changed_files(fixture),
+            upfront=lazy_upfront(condition["reads"]),
+        )
+        diff.write_bytes(change.diff.encode("utf-8"))
+        given = {"CODE_REVIEW_DIFF_FILE": str(diff), "CODE_REVIEW_CONDITION_OUTPUT": str(output)}
+        with mock.patch.dict(os.environ, given):
+            ran = platform_support.run_tool(
+                [sys.executable, "-B", str(fixture / "base" / condition["script"]), "--source-root", str(source)],
+                timeout=120,
+            )
+    left_out = sorted(
+        path
+        for path in scenario.placed
+        if path.endswith(".md") and (path == "CLAUDE.md" or path.startswith(".claude/"))
+    )
+    assert {"CLAUDE.md", f"{REVIEWER_FOLDER}/SKILL.md"} < set(left_out)
+    assert (ran.returncode, ran.output) == (0, f"PASSAGES 0 given=0 excluded={len(left_out)}\n")
+    written = output.read_text(encoding="utf-8").splitlines()
+    assert sorted(line.split(": the snapshot leaves it out ")[0] for line in written) == [
+        f"EXCLUDED {path}" for path in left_out
+    ]
+
+
+def test_the_undocumented_change_alters_no_command_so_it_owes_no_test() -> None:
+    # The control expects approval, and the placed CLAUDE.md asks for a test of every behavior change.
+    script = Path("tools", "cache_trim.sh")
+    base, head = (
+        (REVIEW_REPOSITORY / "undocumented-change" / tree / script).read_text(encoding="utf-8").splitlines()
+        for tree in ("base", "head")
+    )
+    assert changed_files(REVIEW_REPOSITORY / "undocumented-change") == [script.as_posix()]
+    assert base != head
+    assert [line for line in base if not line.startswith("# ")] == [line for line in head if not line.startswith("# ")]
+
+
+def test_the_repeated_notes_scenario_expects_each_line_its_change_adds_to_repeat_a_step() -> None:
+    # The change adds a heading and one line per restatement, so a review that names one and leaves the rest fails,
+    # and so does one that names them all at the heading.
+    folder, path = REVIEW_REPOSITORY / "repeated-notes", ".claude/skills/triage-issues/SKILL.md"
+    base, head = (
+        (folder / tree / f"{path}{skill_evals_scenarios.HELD}").read_text(encoding="utf-8").splitlines()
+        for tree in ("base", "head")
+    )
+    added = {number: line for number, line in enumerate(head, start=1) if line and line not in base}
+    assert [line.startswith("- ") for line in added.values()] == [False, True, True, True]
+    assert json.loads((folder / "scenario.json").read_text(encoding="utf-8"))["expectations"] == [
+        {"kind": "finding", "path": path, "lines": [number], "severity": "SUGGESTION", "source": "skill-contract"}
+        for number, line in added.items()
+        if line.startswith("- ")
+    ]
+
+
+@pytest.mark.parametrize(
+    "name", ["skill-audit-clean", "skill-audit-grants", "skill-audit-re-review", "skill-audit-restatements"]
+)
+def test_each_skill_audit_scenario_judges_its_findings_by_the_skill_audit_reviewer_s_own(name: str) -> None:
+    # The generic reviewer reads the same files, so an expectation with no source would pass on its finding.
+    expectations = json.loads((REVIEW_PRS / name / "scenario.json").read_text(encoding="utf-8"))["expectations"]
+    judged = [item for item in expectations if item["kind"] in ("finding", "no_finding_above")]
+    assert judged
+    assert [item.get("source") for item in judged] == ["skill-audit"] * len(judged)
+
+
+def test_only_python_and_skill_files_are_held_in_review_repository_s_fixtures_and_every_one_is() -> None:
     # Validation lints and type-checks the Python under tests/, each module by its bare name, so a fixture's Python
-    # would shadow this repository's module of the same name; held, it is restored only in a run's copy.
+    # would shadow this repository's module of the same name, and a runtime working in the checkout would find a skill
+    # in a fixture's agent folder as one of its own; held, each is restored only in a run's copy.
     held_ending = skill_evals_scenarios.HELD
     files = [path for path in file_presence.matching(REVIEW_REPOSITORY, "**/*") if path.is_file()]
     assert [path for path in files if path.suffix == ".py"] == []
+    agent_folders = {".claude", ".agents"}
+    assert [path for path in files if path.name == "SKILL.md" and agent_folders & set(path.parts[-5:])] == []
     held = [path for path in files if path.name.endswith(held_ending)]
     assert REVIEW_REPOSITORY / "write-before-refusal" / "head" / "deployer" / f"install.py{held_ending}" in held
-    assert [path for path in held if not path.name.endswith(f".py{held_ending}")] == []
+    assert [path for path in held if not path.name.endswith((f".py{held_ending}", f"SKILL.md{held_ending}"))] == []
 
 
 def report_age(bash: str, script: Path, folder: Path) -> tuple[int, str]:

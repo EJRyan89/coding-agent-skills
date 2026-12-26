@@ -153,6 +153,56 @@ class ConditionTests(unittest.TestCase):
         after["tests/test_service.py"] = "from app.service import total\n\nassert total([]) == 0\n"
         self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(before, after))
 
+    def test_a_definition_inside_a_module_level_if_try_or_with_is_listed_as_any_other(self) -> None:
+        service = """\
+if FAST:
+    def in_if():
+        return 1
+else:
+    def in_else():
+        return 1
+
+try:
+    def in_try():
+        return 1
+except ImportError:
+    def in_handler():
+        return 1
+else:
+    def in_try_else():
+        return 1
+finally:
+    def in_finally():
+        return 1
+
+with suppress(ImportError):
+    def in_with():
+        return 1
+
+
+def outer():
+    if FAST:
+        def nested():
+            return 1
+"""
+        before = {"app/service.py": service}
+        code, _, written = self.run_condition(before, {"app/service.py": service.replace("return 1", "return 2")})
+        self.assertEqual(0, code)
+        listed = re.findall(r"^UNTESTED app/service\.py:\d+ (\w+ \w+),", written, re.MULTILINE)
+        self.assertEqual(
+            [
+                "function in_if",
+                "function in_else",
+                "function in_try",
+                "function in_handler",
+                "function in_try_else",
+                "function in_finally",
+                "function in_with",
+                "function outer",
+            ],
+            listed,
+        )
+
     def test_a_test_only_change_closes_the_route(self) -> None:
         test = "import service\n\nassert service.total([1]) == 1\n"
         after = {"app/service.py": SERVICE, "tests/test_service.py": test + "assert service.total([]) == 0\n"}

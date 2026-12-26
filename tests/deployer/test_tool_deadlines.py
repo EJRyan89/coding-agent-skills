@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import job_tree
-from harness import DeployerTestCase, Result, forward, recorded_temporary_directories
+from harness import DeployerTestCase, forward, recorded_temporary_directories
 from test_job_tree import QUICK_LAUNCHER, PausedTree, SignalledTree, ended
 
 from deployer import errors, plan, platform_support, source_ref
@@ -245,11 +245,6 @@ class DeploymentDeadlineTests(DeadlineCase):
         directory = self.make_skill("alpha", content)
         self.write(directory / "run.sh", '#!/usr/bin/env bash\nprintf "%s\\n" "alpha"\n')
 
-    def assert_lines_in_order(self, expected: list[str], result: Result) -> None:
-        lines = result.output.splitlines()
-        start = lines.index(expected[0]) if expected[0] in lines else -1
-        self.assertEqual(expected, lines[start : start + len(expected)], result.output)
-
     def test_a_validator_that_hangs_refuses_before_any_change_with_the_lock_released_and_no_journal(self) -> None:
         self.make_script_skill("Alpha")
         self.make_config()
@@ -258,7 +253,7 @@ class DeploymentDeadlineTests(DeadlineCase):
             # deploy_fails compares the home before and after: a refusal before mutation changes nothing at all.
             result = self.deploy_fails("--all", pattern="did not finish within")
         self.assertEqual(1, result.code)
-        self.assert_lines_in_order([*timed_out_lines(stub, SHORT_DEADLINE), "", RECONCILING], result)
+        self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE), "", RECONCILING)
         self.assertNotIn("Rendered and validated.", result.output)
         self.assertNotIn("Traceback", result.output)
         self.assertFalse(self.lock.exists())
@@ -291,7 +286,7 @@ class DeploymentDeadlineTests(DeadlineCase):
             result = self.deploy_fails("--all", pattern="did not finish within")
         self.assertEqual(["alpha"], changed, "the tool ran only after the deployment replaced alpha")
         self.assertEqual(1, result.code)
-        self.assert_lines_in_order([*timed_out_lines(stub, SHORT_DEADLINE), "", RECONCILING], result)
+        self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE), "", RECONCILING)
         self.assertIn("Original alpha", self.skill_text("alpha"))
         self.assertFalse((self.skills_dir / "alpha.deploying-bak").exists())
         self.assertEqual(installed, self.manifest())
@@ -307,7 +302,7 @@ class DeploymentDeadlineTests(DeadlineCase):
         with self.held_until_started(), found("git", stub), run_with_deadline(stub, SHORT_DEADLINE):
             result = self.deploy_fails("--all", pattern="did not finish within")
         self.assertEqual(1, result.code)
-        self.assert_lines_in_order([*timed_out_lines(stub, SHORT_DEADLINE), "", RECONCILING], result)
+        self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE), "", RECONCILING)
         self.assertIn("Rendered and validated.", result.output, "git reads the commit once the checks have passed")
         self.assertNotIn("Traceback", result.output)
         self.assertFalse(self.lock.exists())
@@ -348,7 +343,7 @@ class DeploymentDeadlineTests(DeadlineCase):
                 ):
                     result = self.deploy_fails("--all", "--at", "main", pattern="did not finish within")
                 self.assertEqual(1, result.code)
-                self.assert_lines_in_order(timed_out_lines(stub, SHORT_DEADLINE), result)
+                self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE))
                 self.assertNotIn("Rendered and validated.", result.output)
                 self.assertNotIn("Traceback", result.output)
                 self.assertEqual(1 if exporting else 0, len(made), "only git archive's export makes a directory")
@@ -380,8 +375,7 @@ class ReadOnlyCommandDeadlineTests(DeadlineCase):
         with self.held_until_started(), found("shellcheck", stub), run_with_deadline(stub, SHORT_DEADLINE):
             result = self.run_cli("check")
         self.assertEqual(1, result.code, result.output)
-        for line in timed_out_lines(stub, SHORT_DEADLINE):
-            self.assertIn(line, result.output.splitlines())
+        self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE))
         self.assertNotIn("Traceback", result.output)
         self.assert_ended(self.stubs.started())
 
@@ -409,8 +403,7 @@ class ReadOnlyCommandDeadlineTests(DeadlineCase):
         ):
             result = self.run_cli("check")
         self.assertEqual(1, result.code, result.output)
-        for line in timed_out_lines(stub, SHORT_DEADLINE):
-            self.assertIn(line, result.output.splitlines())
+        self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE))
         self.assertNotIn("named no sandbox mode", result.output)
         self.assertNotIn("Traceback", result.output)
         self.assert_ended(self.stubs.started())
@@ -421,7 +414,6 @@ class ReadOnlyCommandDeadlineTests(DeadlineCase):
         with self.held_until_started(), found("codex", stub), run_with_deadline(stub, SHORT_DEADLINE):
             result = self.run_cli("verify")
         self.assertEqual(1, result.code, result.output)
-        for line in timed_out_lines(stub, SHORT_DEADLINE):
-            self.assertIn(line, result.output.splitlines())
+        self.assert_refusal(result.output, *timed_out_lines(stub, SHORT_DEADLINE))
         self.assertNotIn("Traceback", result.output)
         self.assert_ended(self.stubs.started())

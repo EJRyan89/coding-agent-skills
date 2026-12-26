@@ -394,6 +394,7 @@ PROFILE_SECTIONS = {
             "Description",
         ],
         "docs/design.md": ["Tested scripts over prose", "Trust model"],
+        "skills/ejryan89-code-review-core/references/skill-audit/judgment.md": ["Token footprint"],
     },
     "trust-boundary": {
         "docs/code-review-operations-contract.md": ["## Threat model", "Formats"],
@@ -1391,7 +1392,9 @@ class DocumentationDriftTests(unittest.TestCase):
 
 class DocumentationDriftScenarioTests(unittest.TestCase):
     """The evaluation scenarios: a change the guide describes, which the condition hands the route, and one no
-    document names, which closes it. Each fixture is the reviewed repository alone; the reviewer is this skill's."""
+    document names, which hands it no passage. Each fixture is the reviewed repository alone; the reviewer is this
+    skill's. The copy a run reviews also holds agent instructions, which its snapshot leaves out, so there the route
+    never closes: tests/tools/test_skill_evals.py holds what the condition prints on it."""
 
     def scenario(self, name: str) -> tuple[Path, dict[str, Any], str]:
         directory = SCENARIOS / name
@@ -1439,7 +1442,7 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
                 self.assertNotIn(head[line - 1], base, "the expectation sits on a line the change adds")
                 self.assertEqual({"path": "docs/exports.md", "lines": passages[line]}, item["cited"])
 
-    def test_the_undocumented_change_closes_the_route(self) -> None:
+    def test_the_undocumented_change_closes_the_route_on_the_fixture_alone(self) -> None:
         directory, spec, diff = self.scenario("undocumented-change")
         self.assertIn("+++ b/tools/cache_trim.sh", diff)
         with tempfile.TemporaryDirectory() as temporary:
@@ -2446,6 +2449,19 @@ def test_the_untested_profile_reports_a_converted_call_site_whose_output_no_test
 
 def test_the_untested_route_reads_the_shared_code_rule_it_holds() -> None:
     assert "docs/implementing-changes.md" in untested_route()["resources"]
+
+
+def test_the_cost_question_judges_text_by_audit_skill_s_rules_which_each_of_its_routes_is_given() -> None:
+    rules = "skills/ejryan89-code-review-core/references/skill-audit/judgment.md"
+    brief = f"{SKILL}/references/skill-contract.md"
+    lines = (REPOSITORY / brief).read_text(encoding="utf-8").splitlines()
+    (cost,) = [line for line in lines if line.startswith("5. **Cost.**")]
+    assert f'by "Token footprint" in TRUSTED_ROOT/{rules}' in cost
+    routes = [entry for entry in MANIFEST["specialists"] if entry["profile"] == brief]
+    assert {entry["id"]: entry["resources"] for entry in routes} == {
+        "skill-contract": [rules],
+        "skill-scripts": [rules],
+    }
 
 
 @pytest.mark.parametrize("name", ["deployer.md", "skill-contract.md"])

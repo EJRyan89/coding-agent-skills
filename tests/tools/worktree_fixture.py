@@ -6,14 +6,14 @@ tests/tools/test_worktrees.py imports it from beside it; it holds no test.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar, override
+
+from fixture_template import FixtureTemplate
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 WORKTREES_SCRIPT = REPOSITORY_ROOT / "tools" / "worktrees.py"
@@ -54,8 +54,7 @@ def run_script(
 
 
 def build_hub(hub: Path, environment: dict[str, str]) -> None:
-    """A hub on main with one commit and a feat/demo task worktree made by `new`."""
-    hub.mkdir()
+    """Make the empty folder `hub` a hub on main with one commit and a feat/demo task worktree made by `new`."""
     run_git(hub, environment, "init", "-q", "-b", "main").check_returncode()
     (hub / "README.md").write_text("hub\n", encoding="utf-8")
     (hub / ".gitignore").write_text("local.json\n.claude/worktrees/\n", encoding="utf-8")
@@ -66,21 +65,13 @@ def build_hub(hub: Path, environment: dict[str, str]) -> None:
         raise AssertionError(created.stderr)
 
 
-# Building the hub starts about eight git processes and a Python one, so each process builds it once and every test
-# gets a copy. The hub and its worktree name each other by absolute path, so `git worktree repair` reconnects them.
-TEMPLATE_DIRECTORY = tempfile.TemporaryDirectory(prefix="worktrees-template.")
-TEMPLATE_LOCK = threading.Lock()
-TEMPLATE_BUILT = False
+HUB_TEMPLATE = FixtureTemplate(HUB, lambda hub: build_hub(hub, isolated_environment()))
 
 
 def copy_hub(hub: Path, environment: dict[str, str]) -> None:
-    global TEMPLATE_BUILT
-    root = Path(TEMPLATE_DIRECTORY.name).resolve()
-    with TEMPLATE_LOCK:
-        if not TEMPLATE_BUILT:
-            build_hub(root / HUB, isolated_environment())
-            TEMPLATE_BUILT = True
-    shutil.copytree(root / HUB, hub, symlinks=True)
+    """Copy the hub built once into `hub`. The hub and its worktree name each other by absolute path, so
+    `git worktree repair` reconnects the copy's."""
+    HUB_TEMPLATE.copy(hub)
     repaired = run_git(hub, environment, "worktree", "repair", str(hub / TREE))
     if repaired.returncode != 0:
         raise AssertionError(repaired.stderr)

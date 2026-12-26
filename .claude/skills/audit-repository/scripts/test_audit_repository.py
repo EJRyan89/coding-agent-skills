@@ -1983,7 +1983,7 @@ def test_a_malformed_guidance_record_fails_with_the_reason(
     path = tmp_path / "guidance.json"
     path.write_text(guidance_text(pages), encoding="utf-8")
     with pytest.raises(audit.AuditError) as caught:
-        audit.read_guidance(path, ["alpha", "python"])
+        audit.read_guidance_record(path, ["alpha", "python"])
     assert reason in str(caught.value)
 
 
@@ -1999,11 +1999,11 @@ def changelog(subject: str, **fields: str) -> dict[str, str]:
 
 def test_a_missing_or_unreadable_guidance_record_fails_with_the_reason(tmp_path: Path) -> None:
     with pytest.raises(audit.AuditError) as missing:
-        audit.read_guidance(tmp_path / "missing.json", ["alpha"])
+        audit.read_guidance_record(tmp_path / "missing.json", ["alpha"])
     assert "no guidance record at" in str(missing.value)
     (tmp_path / "broken.json").write_text("{", encoding="utf-8")
     with pytest.raises(audit.AuditError) as broken:
-        audit.read_guidance(tmp_path / "broken.json", ["alpha"])
+        audit.read_guidance_record(tmp_path / "broken.json", ["alpha"])
     assert "cannot read the guidance record" in str(broken.value)
 
 
@@ -2030,7 +2030,7 @@ class RepositoryGuidanceTests(unittest.TestCase):
 
     def pages(self) -> list[Page]:
         runtimes = audit.supported_runtimes(REPOSITORY)
-        return audit.read_guidance(REPOSITORY / GUIDANCE, [*runtimes, PYTHON_SUBJECT])
+        return audit.read_guidance_record(REPOSITORY / GUIDANCE, [*runtimes, PYTHON_SUBJECT]).pages
 
     def test_it_names_pages_for_every_supported_runtime_and_for_python(self) -> None:
         subjects = {found.subject for found in self.pages()}

@@ -110,13 +110,14 @@ LEDGER_FIELDS = frozenset({"version", "id", "severity", "category", "state", "ju
 # A ledger entry's key: the version and finding ID where the finding first appeared.
 LedgerKey = tuple[int, str]
 COMMENT_FIELDS = ("id", "author", "path", "line", "outdated", "body", "url")
-# What the reviewers were told of the head's check runs: a run failed; every run finished and none failed; none
-# failed but one has not finished or was cancelled; the head has none; or the read failed or left runs unread.
+# What the reviewers were told of the head's checks, its check runs and what they leave out: one failed; every one
+# finished and none failed; none failed but one has not finished or was cancelled; the head has none; or a read failed
+# or left some unread.
 CI_STATES = ("failing", "passing", "pending", "none", "unread")
-# The conclusions a check run fails with, each of which a reviewer accounts for. A cancelled run is not one: most are
+# The conclusions a check fails with, each of which a reviewer accounts for. A cancelled run is not one: most are
 # superseded by a later push's run, so it counts as not finished, named without a disposition.
 FAILING_CONCLUSIONS = ("failure", "timed_out", "action_required", "startup_failure")
-# How a reviewer accounts for a failing check run.
+# How a reviewer accounts for a failing check.
 CI_DISPOSITIONS = ("reported", "unrelated")
 REVIEWER_FIELDS = frozenset({"id", "category", "files", "findings", "retries", "dispositions_only"})
 # Records written before reviewer timing, model reporting, or read counts existed, or by a reviewer that does not
@@ -348,7 +349,7 @@ class ClosingIssues(TypedDict):
 
 
 class CiRun(TypedDict):
-    """A check run that failed at the reviewed head: the ID the reviewers' dispositions name it by, as in K1, its
+    """A check that failed at the reviewed head: the ID the reviewers' dispositions name it by, as in K1, its
     name, conclusion, and page on GitHub, None when it gives none."""
 
     id: str
@@ -358,8 +359,8 @@ class CiRun(TypedDict):
 
 
 class CiResults(TypedDict):
-    """The check runs of the reviewed head, as the reviewers were given them: `state` (CI_STATES), the `total`
-    GitHub counts and how many were `read`, each failing run, the names of the runs not finished and of those
+    """The checks of the reviewed head, as the reviewers were given them: `state` (CI_STATES), the `total`
+    GitHub counts and how many were `read`, each failing check, the names of the checks not finished and of those
     cancelled, and for an unread state the `reason`."""
 
     state: str
@@ -372,7 +373,7 @@ class CiResults(TypedDict):
 
 
 class CiDisposition(TypedDict):
-    """How one reviewer accounted for one failing check run: `reported` as a finding, which `finding` names, or
+    """How one reviewer accounted for one failing check: `reported` as a finding, which `finding` names, or
     `unrelated` to its files, which `rationale` explains."""
 
     check: str
@@ -1423,7 +1424,7 @@ def _add_review_fields(review: Review, request: dict[str, Any], set_aside: dict[
 
 
 def _record_ci_dispositions(accounts: list[CiDisposition], identifiers: dict[str, str]) -> list[CiDisposition]:
-    """The reviewers' accounts of failing check runs as the record keeps them: each reported one naming the record's
+    """The reviewers' accounts of failing checks as the record keeps them: each reported one naming the record's
     ID of the finding whose candidate key the result named."""
     kept: list[CiDisposition] = []
     for account in accounts:
@@ -2135,8 +2136,8 @@ RECORD_FIELDS = frozenset(
 
 def _validate_ci(value: Any) -> set[str]:
     """The record's account of the head's check runs: a state CI_STATES names, a reason only and always when it is
-    unread, failing runs only when it is failing, each with a failing conclusion and its own ID, and no more runs read
-    than GitHub counts. Returns the failing runs' IDs."""
+    unread, failing checks only when it is failing, each with a failing conclusion and its own ID, and no more runs read
+    than GitHub counts. Returns the failing checks' IDs."""
     path = "record.pull_request.ci"
     ci = READ.json_object(
         value, path, required={"state", "total", "read", "failing", "pending", "cancelled"}, optional={"reason"}
@@ -2151,7 +2152,7 @@ def _validate_ci(value: Any) -> set[str]:
         READ.json_object(run, where, required={"id", "name", "conclusion", "url"})
         identity = READ.string(run["id"], f"{where}.id")
         if identity != f"K{index + 1}":
-            raise RecordError(f"Review {where}.id must be K{index + 1}, the run's place among the failing runs")
+            raise RecordError(f"Review {where}.id must be K{index + 1}, the check's place among the failing checks")
         ids.add(identity)
         READ.string(run["name"], f"{where}.name")
         READ.one_of(run["conclusion"], f"{where}.conclusion", FAILING_CONCLUSIONS)
@@ -2159,7 +2160,7 @@ def _validate_ci(value: Any) -> set[str]:
     for field in ("pending", "cancelled"):
         READ.array(ci[field], f"{path}.{field}", lambda item, where: READ.string(item, where))
     if (state == "failing") != bool(ids):
-        raise RecordError(f"Review {path} lists failing runs only when its state is failing")
+        raise RecordError(f"Review {path} lists failing checks only when its state is failing")
     if (state == "unread") != ("reason" in ci):
         raise RecordError(f"Review {path} gives a reason only when its state is unread")
     if "reason" in ci:
@@ -2170,7 +2171,7 @@ def _validate_ci(value: Any) -> set[str]:
 def _validate_ci_dispositions(
     value: Any, path: str, findings: Set[str], checks: Set[str] | None, reader: FieldReader = READ
 ) -> None:
-    """Each reviewer's account of a failing check run: `reported` with the finding that reports it, or `unrelated`
+    """Each reviewer's account of a failing check: `reported` with the finding that reports it, or `unrelated`
     with a rationale; at most one per reviewer and run, and, with `checks`, only of the runs the record lists
     failing. `reader` reads them as the file that holds them does."""
     seen: set[tuple[str, str]] = set()
@@ -2182,7 +2183,7 @@ def _validate_ci_dispositions(
         check = reader.string(item["check"], f"{where}.check")
         reviewer = reader.string(item["reviewer"], f"{where}.reviewer")
         if checks is not None and check not in checks:
-            raise RecordError(f"Review {where}.check names {check}, which is no failing run the record lists")
+            raise RecordError(f"Review {where}.check names {check}, which is no failing check the record lists")
         if (check, reviewer) in seen:
             raise RecordError(f"Review {where} accounts for a check its reviewer already accounted for")
         seen.add((check, reviewer))
@@ -2559,7 +2560,7 @@ CI_STATE_PHRASES = {
     "failing": "failing",
     "passing": "passing",
     "pending": "not finished",
-    "none": "no check runs",
+    "none": "no checks",
     "unread": "not read",
 }
 
@@ -2570,7 +2571,7 @@ def _ci_row(pull: PullRequest) -> list[str]:
     ci = pull.get("ci")
     if ci is None:
         return []
-    parts = [f"{CI_STATE_PHRASES[ci['state']]}: {ci['read']:,} of {ci['total']:,} runs read"]
+    parts = [f"{CI_STATE_PHRASES[ci['state']]}: {ci['read']:,} of {ci['total']:,} checks read"]
     parts.extend(f"{run['id']} {run['name']} ({run['conclusion']})" for run in ci["failing"])
     if ci["pending"]:
         parts.append(f"{len(ci['pending']):,} not finished")
@@ -2607,13 +2608,13 @@ def _comments_section(record: ReviewRecord) -> list[str]:
 
 
 def _ci_section(record: ReviewRecord) -> list[str]:
-    """The report's table of how each reviewer accounted for each failing check run: the finding that reports it, or
+    """The report's table of how each reviewer accounted for each failing check: the finding that reports it, or
     why it is unrelated; none for a review whose reviewers gave no account."""
     accounts = record.get("ci_dispositions", [])
     if not accounts:
         return []
     names = {run["id"]: run["name"] for run in record["pull_request"]["ci"]["failing"]}
-    lines = ["## CI Failures", "", "| Run | Reviewer | Account |", "|-----|----------|---------|"]
+    lines = ["## CI Failures", "", "| Check | Reviewer | Account |", "|-------|----------|---------|"]
     for account in accounts:
         said = (
             f"Reported as {_code_cell(account['finding'])}"

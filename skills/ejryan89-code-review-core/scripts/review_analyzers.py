@@ -14,11 +14,11 @@ AnalyzerConfig files are read line by line as the compiler reads them: `=` or `:
 value or a header starting a comment, and keys the compiler reads as the same, in any case, merged; the format has
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
 
-Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
-configure, kept as `configured_rule` keeps one, as an identifier no longer than a finding's rule, and at most
-MAX_RULES of them, saying when there were more; `rule_owners` gives the listed analyzer a rule belongs to by a
-family the platform fixes; and `in_dotnet_build` whether a file is one those keys reach or one of the .NET build's
-own files. So the coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
+Beside the inventory, `inventory_with_rules` gives the rule IDs the .NET settings among those files configure, saying
+when they may not be all, and the rule families whose analyzer a referenced test package may bring; `rule_owners` gives
+the listed analyzer a rule belongs to by a family the platform fixes; and `in_dotnet_build` whether a file is one those
+settings reach or one of the .NET build's own files. So the coverage check can tell a rule the repository already has
+whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
+from xml.etree.ElementTree import Element
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -65,30 +66,52 @@ CODE_STYLE_ANALYZERS = {
     ".vbproj": "Microsoft.CodeAnalysis.VisualBasic.CodeStyle",
 }
 MSBUILD_SUFFIXES = frozenset({".csproj", ".vbproj", ".fsproj", ".props", ".targets"})
-# Items that put an analyzer into every build they reach; a PackageVersion only pins a version centrally.
-ANALYZER_ITEMS = frozenset({"PackageReference", "GlobalPackageReference", "Analyzer"})
+# Items that put a package, or an analyzer, into every build they reach; a PackageVersion only pins a version centrally.
+# MSBuild reads an item's or a property's name in any case, so each is matched as `ordinal_fold` folds it.
+PACKAGE_ITEMS = frozenset({"packagereference", "globalpackagereference"})
+ANALYZER_ITEMS = PACKAGE_ITEMS | {"analyzer"}
 # A package that names an analyzer, and the analyzer packages that do not, each matched against the package's
 # id as NuGet compares ids, `ordinal_fold`: .NET's ordinal comparison ignoring case, under which a letter beyond
 # ASCII never equals an ASCII one, so an id spelling AsyncFixer with a long s names another package.
 ANALYZER_PACKAGE = re.compile(r"analy[sz]er")
 OTHER_ANALYZER_PACKAGES = frozenset({"asyncfixer"})
-MSBUILD_PROPERTIES = frozenset(
-    {
-        "EnableNETAnalyzers",
-        "EnforceCodeStyleInBuild",
-        "TreatWarningsAsErrors",
-        "WarningsAsErrors",
-        "WarningsNotAsErrors",
-        "NoWarn",
-        "CodeAnalysisTreatWarningsAsErrors",
-        "CodeAnalysisRuleSet",
-        "RunAnalyzers",
-        "RunAnalyzersDuringBuild",
-        "TargetFramework",
-        "TargetFrameworks",
-    }
+# The test packages, and the project SDK, that bring an analyzer without naming one, each by its id as NuGet compares
+# ids, with the families of its analyzers' rules. Which versions bring it has changed from release to release, so no
+# version is judged: the inventory does not list the analyzer, and the coverage check refuses to call its rules `known`.
+# A package missing here is read as one that brings none. Every package of TUnit holds its analyzers or depends on one
+# that does, so any of them may bring the rules of all: its own, its assertions', its mocks', and those that move tests
+# over from other frameworks.
+TEST_PACKAGE_FAMILIES = (
+    (re.compile(r"mstest(?:\.testframework|\.sdk)?"), frozenset({"mstest"})),
+    (re.compile(r"xunit(?:\.v3(?:\.mtp-(?:off|v1|v2))?)?"), frozenset({"xunit"})),
+    (re.compile(r"tunit(?:\..+)?"), frozenset({"tm", "tums", "tunit", "tunitassertions", "tunu", "tuxu"})),
 )
-MSBUILD_PROPERTY_PREFIXES = ("AnalysisLevel", "AnalysisMode")
+# The properties whose value names rules.
+RULE_PROPERTIES = frozenset({"nowarn", "warningsaserrors", "warningsnotaserrors"})
+MSBUILD_PROPERTIES = RULE_PROPERTIES | {
+    "enablenetanalyzers",
+    "enforcecodestyleinbuild",
+    "treatwarningsaserrors",
+    "codeanalysistreatwarningsaserrors",
+    "codeanalysisruleset",
+    "runanalyzers",
+    "runanalyzersduringbuild",
+    "targetframework",
+    "targetframeworks",
+}
+MSBUILD_PROPERTY_PREFIXES = ("analysislevel", "analysismode")
+# The MSBuild items and properties that name a settings or response file of the .NET build, and the names by which the
+# inventory finds such a file by itself, wherever it is; it never looks for one under any other name.
+RULE_FILE_ITEMS = frozenset({"globalanalyzerconfigfiles", "editorconfigfiles"})
+RULE_FILE_PROPERTIES = frozenset({"codeanalysisruleset", "compilerresponsefile"})
+RULE_FILE_NAME = re.compile(r"(?:(?i:\.ruleset|\.rsp)|\.globalconfig|(?:\A|[\\/)])\.editorconfig)\Z")
+RESPONSE_FILE_SUFFIX = ".rsp"
+# The characters that make a file's name in an MSBuild item or import a pattern.
+WILDCARD = re.compile(r"[*?]")
+# A rule property's reference to one of the three, whose rules are collected where each is set, and what else in its
+# value only MSBuild could evaluate: a property, an item, an item's metadata, or an escaped character.
+RULE_PROPERTY_REFERENCE = re.compile(rf"\$\((?:{'|'.join(sorted(RULE_PROPERTIES))})\)", re.ASCII | re.IGNORECASE)
+MSBUILD_EXPRESSION = re.compile(r"[$@]\(|%")
 # A diagnostic key and the key that sets one rule's severity, whose middle part is the rule ID it configures, each
 # matched against the key as the compiler lowers it, `roslyn_lower`, and compares it, ordinally: Unicode
 # case-insensitive matching would read a long s as `s` or a dotless i as `i`, which the compiler does not.
@@ -175,10 +198,16 @@ class _Inventory:
         self.tools: dict[str, tuple[str, set[str]]] = {}  # name as NuGet compares it -> (name as first seen, files)
         self.settings: list[dict[str, str]] = []
         self.truncated = False
-        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES; past it
-        # `rules_truncated` says so, and the coverage check refuses what a rule left out might have refused.
+        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES. Past it,
+        # or where a setting or a settings file was not read, `rules_truncated` says so, and the coverage check refuses
+        # what a rule left out might have refused.
         self.rules: dict[str, str] = {}
         self.rules_truncated = False
+        self.families: set[str] = set()
+        # The last part of the path of each settings file an MSBuild file or a rule set names, which the repository may
+        # not hold, and of each file a project imports that is not read as an MSBuild file, which it may.
+        self.named: set[str] = set()
+        self.imported: set[str] = set()
 
     def tool(self, name: str, path: str) -> None:
         """A tool the repository has, merged with one NuGet's ordinal comparison ignoring case finds the same: the
@@ -253,22 +282,113 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
         if suffix in CODE_STYLE_ANALYZERS:
             found.tool(CODE_STYLE_ANALYZERS[suffix], path)
     for element in project.iter():
-        name = local_name(element)
+        _test_packages(found, element)
+        _rule_files(found, element)
+        name = ordinal_fold(local_name(element))
         if name in ANALYZER_ITEMS:
-            package = (element.get("Include") or "").strip()
-            if name == "Analyzer" and package:
-                found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
-            elif package and (
-                ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES
-            ):
-                found.tool(package, path)
+            _analyzer_items(found, path, name, element.get("Include") or "")
         elif (
             (name in MSBUILD_PROPERTIES or name.startswith(MSBUILD_PROPERTY_PREFIXES))
             and element.text
             and element.text.strip()
             and not len(element)
         ):
-            found.setting(path, f"<{name}>{element.text.strip()}</{name}>")
+            found.setting(path, f"<{local_name(element)}>{element.text.strip()}</{local_name(element)}>")
+            if name in RULE_PROPERTIES:
+                _rule_property(found, element.text)
+
+
+def _analyzer_items(found: _Inventory, path: str, name: str, include: str) -> None:
+    """List each analyzer an `Analyzer` item's Include names, or each analyzer package a package item's does."""
+    for package in filter(None, map(str.strip, include.split(";"))):
+        if name == "analyzer":
+            found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
+        elif ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES:
+            found.tool(package, path)
+
+
+def _file_name(path: str) -> str:
+    """The last part of a path an MSBuild file or a rule set names, as names are compared, without the expression it
+    may start with, as `$(MSBuildThisFileDirectory)team.ruleset` does."""
+    name = re.split(r"[\\/]", path)[-1]
+    return ordinal_fold(name.rpartition(")")[2] if MSBUILD_EXPRESSION.search(path) else name)
+
+
+def _rule_files(found: _Inventory, element: Element) -> None:
+    """Judge the settings files an MSBuild item or property names, as `_names_rule_files` does, and the files an import
+    names: one no reader takes as an MSBuild file is kept, to mark the rules when the repository holds it, and a pattern
+    that may name such a file marks them."""
+    name = ordinal_fold(local_name(element))
+    if name in RULE_FILE_ITEMS:
+        _names_rule_files(found, element.get("Include"))
+    elif name in RULE_FILE_PROPERTIES:
+        _names_rule_files(found, element.text)
+    elif name == "import":
+        for imported in map(_file_name, _listed(element.get("Project"))):
+            if PurePosixPath(imported).suffix in MSBUILD_SUFFIXES:
+                continue
+            found.imported.add(imported)
+            found.rules_truncated |= WILDCARD.search(imported) is not None
+
+
+def _listed(value: str | None) -> list[str]:
+    """The files a value separated by semicolons names."""
+    return [file for file in map(str.strip, (value or "").split(";")) if file]
+
+
+def _names_rule_files(found: _Inventory, named: str | None) -> None:
+    """Mark the rules as not known to be all where `named` holds a settings file's name that no reader takes, and keep
+    each other name, to mark them when the repository does not hold it. A pattern names only files that are read."""
+    for file in _listed(named):
+        if RULE_FILE_NAME.search(file) is None:
+            found.rules_truncated = True
+        elif not WILDCARD.search(name := _file_name(file)):
+            found.named.add(name)
+
+
+def _test_packages(found: _Inventory, element: Element) -> None:
+    """Add the rule family of each test package or SDK the element names, whose analyzer the project may have."""
+    name = local_name(element)
+    if ordinal_fold(name) in PACKAGE_ITEMS:
+        named = element.get("Include")
+    elif name == "Sdk":
+        named = element.get("Name")
+    else:
+        named = element.get("Sdk") if name in {"Project", "Import"} else None
+    for package in (named or "").split(";"):
+        # An SDK's name may carry its version, as `MSTest.Sdk/3.8.0` does; no package id holds a slash.
+        name = ordinal_fold(package.split("/")[0].strip())
+        for packages, families in TEST_PACKAGE_FAMILIES:
+            if packages.fullmatch(name):
+                found.families |= families
+
+
+def _rule_property(found: _Inventory, value: str) -> None:
+    """Add the rules a NoWarn, WarningsAsErrors, or WarningsNotAsErrors value names, whatever condition it is set under.
+    A value holding an expression only MSBuild could evaluate names none, and leaves the rules not known to be all."""
+    value = RULE_PROPERTY_REFERENCE.sub(";", value)
+    if MSBUILD_EXPRESSION.search(value):
+        found.rules_truncated = True
+        return
+    for rule in re.split("[;,]", value):
+        rule = rule.strip()
+        if rule.isascii() and rule.isdecimal():
+            # A number alone is the compiler's own warning, which C# and Visual Basic each name with their own prefix.
+            found.rule(f"CS{rule.zfill(4)}")
+            found.rule(f"BC{rule.zfill(4)}")
+        else:
+            found.rule(rule)
+
+
+def _ruleset(found: _Inventory, path: str, text: str) -> None:
+    """Add the rules a rule set names, whatever action it gives each. They are not listed as settings: a rule set may
+    name hundreds, which would leave no room for any other file's."""
+    del path
+    for element in read_xml(text).iter():
+        if local_name(element) == "Rule":
+            found.rule((element.get("Id") or "").strip())
+        elif local_name(element) == "Include":
+            _names_rule_files(found, element.get("Path"))
 
 
 def _editorconfig(found: _Inventory, path: str, text: str) -> None:
@@ -376,18 +496,32 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
 
 
 class ConfiguredRules(NamedTuple):
-    """The rule IDs a snapshot's settings configure, and whether there were more than MAX_RULES of them."""
+    """The rule IDs a snapshot's .NET settings configure; whether they may configure others, past MAX_RULES or where a
+    settings file, a response file, an imported file, or an MSBuild expression was not read; and the rule families
+    whose analyzer a test package or SDK the snapshot references may bring."""
 
     rules: list[str]
     truncated: bool
+    families: tuple[str, ...] = ()
 
 
-def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], ConfiguredRules]:
+def inventory_with_rules(
+    root: Path, paths: Iterable[str], *, left_out: Iterable[str] = ()
+) -> tuple[dict[str, Any], ConfiguredRules]:
     """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
-    `dotnet_diagnostic.<ID>.severity` key: each shaped as a rule ID, once, in the compiler's case, under its last
-    spelling, the first MAX_RULES in path order. A file left unread configures none."""
+    `dotnet_diagnostic.<ID>.severity` key and its MSBuild files with a NoWarn, WarningsAsErrors, or WarningsNotAsErrors
+    property, and that its rule sets name: each shaped as a rule ID, once, in the compiler's case, under its last
+    spelling, the first MAX_RULES in path order. One of those files left unread, or named in `left_out`, the
+    paths the snapshot holds no text of, configures none and leaves the rules not known to be all, as a response file
+    does, which is never read. So do a settings file one of them names that neither `paths` nor `left_out` holds, and a
+    file in either that an MSBuild file imports and no reader takes: both are matched by name alone, so a file outside
+    the repository that shares its name with one inside counts as that one."""
     found = _Inventory()
-    for path in sorted(paths, key=str.casefold):
+    paths, left_out = sorted(paths, key=str.casefold), list(left_out)
+    found.rules_truncated = any(_settings_handler(path) in RULE_HANDLERS for path in left_out) or any(
+        PurePosixPath(path).suffix.lower() == RESPONSE_FILE_SUFFIX for path in (*paths, *left_out)
+    )
+    for path in paths:
         posix = PurePosixPath(path)
         name, suffix = posix.name, posix.suffix.lower()
         if name in CONFIG_FILES:
@@ -406,7 +540,12 @@ def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, An
             if name in NAMED_BY_FILE:
                 found.tool(NAMED_BY_FILE[name], path)
             found.unread(path)
-    return found.result(), ConfiguredRules([found.rules[key] for key in sorted(found.rules)], found.rules_truncated)
+            found.rules_truncated |= handler in RULE_HANDLERS
+    held = {ordinal_fold(PurePosixPath(path).name) for path in (*paths, *left_out)}
+    found.rules_truncated |= not (found.named <= held and found.imported.isdisjoint(held))
+    return found.result(), ConfiguredRules(
+        [found.rules[key] for key in sorted(found.rules)], found.rules_truncated, tuple(sorted(found.families))
+    )
 
 
 def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, path: str, text: str) -> bool:
@@ -418,8 +557,8 @@ def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, 
     return True
 
 
-# The files whose text the inventory parses for settings, by name; MSBuild files are read by their suffix and
-# *.globalconfig files by their ending. The threat model's analyzer-inventory rows name each of them.
+# The files whose text the inventory parses for settings, by name; MSBuild files and rule sets are read by their
+# suffix and *.globalconfig files by their ending. The threat model's analyzer-inventory rows name each of them.
 PARSED_BY_NAME: dict[str, Callable[[_Inventory, str, str], None]] = {
     ".editorconfig": _editorconfig,
     "ruff.toml": _toml,
@@ -434,14 +573,20 @@ PARSED_BY_NAME: dict[str, Callable[[_Inventory, str, str], None]] = {
 }
 
 
+# The readers of the files that configure .NET rules.
+RULE_HANDLERS = frozenset({_msbuild, _ruleset, _editorconfig})
+
+
 def _settings_handler(path: str) -> Callable[[_Inventory, str, str], None] | None:
     """The reader of a file whose text the inventory parses for settings, by its name, or None."""
     posix = PurePosixPath(path)
     name, suffix = posix.name, posix.suffix.lower()
-    if name in CONFIG_FILES or (posix.parts[0] == ".semgrep" and suffix in {".yml", ".yaml"}):
+    if name in CONFIG_FILES or (posix.parts[:1] == (".semgrep",) and suffix in {".yml", ".yaml"}):
         return None  # named by the file alone
     if suffix in MSBUILD_SUFFIXES:
         return _msbuild
+    if suffix == ".ruleset":
+        return _ruleset
     if name.endswith(".globalconfig"):
         return _editorconfig
     return PARSED_BY_NAME.get(name)
