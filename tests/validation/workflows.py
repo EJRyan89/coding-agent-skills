@@ -2225,10 +2225,10 @@ def _deployable_runtime_lines(job: str) -> tuple[str, str]:
     """The line of deployable.yml's `job` that installs every runtime at its version, and the line that opens the loop
     checking each installed one, in the job's shell."""
     windows = job == "deployable"
-    names = [RUNTIME_NAMES[runtime] for runtime in RUNTIMES]
+    names = [RUNTIME_NAMES[runtime] for runtime in RUNTIME_PACKAGES]
     versions = [f"{'$env:' if windows else '$'}{name.upper()}_VERSION" for name in names]
     packages = " ".join(
-        f'"{RUNTIME_PACKAGES[runtime]}@{version}"' for runtime, version in zip(RUNTIMES, versions, strict=True)
+        f'"{package}@{version}"' for package, version in zip(RUNTIME_PACKAGES.values(), versions, strict=True)
     )
     if windows:
         pairs = ", ".join(f"@('{name}', {version})" for name, version in zip(names, versions, strict=True))
@@ -2283,7 +2283,7 @@ COMMAND_LINE_JOBS = {
     "command-lines": ("windows-latest", "python tools/runtime_command_lines.py --summary $env:GITHUB_STEP_SUMMARY"),
     "command-lines-linux": ("ubuntu-latest", 'python3 tools/runtime_command_lines.py --summary "$GITHUB_STEP_SUMMARY"'),
 }
-LATEST_RUNTIMES = "npm install --global " + " ".join(f"'{RUNTIME_PACKAGES[runtime]}@latest'" for runtime in RUNTIMES)
+LATEST_RUNTIMES = "npm install --global " + " ".join(f"'{package}@latest'" for package in RUNTIME_PACKAGES.values())
 
 
 def command_line_job_problems(workflow: str) -> list[str]:
