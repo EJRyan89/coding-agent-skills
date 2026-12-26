@@ -410,7 +410,7 @@ from markdown_sections import (
 )
 from module_assignments import stated_reason
 from name_lists import listed_names
-from path_containment import relative_within, resolved_path, within, written_refusal
+from path_containment import named_path, relative_within, resolved_path, within, written_refusal
 from path_keys import name_matches, opens_as, path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
 from prose_paths import PATH_CHARACTER, RELATIVE_PATH
@@ -3357,17 +3357,11 @@ def decomposes_a_value(line: str) -> bool:
 
 
 def given_path(path: Path) -> Path:
-    """A path the user names, its part up to its last `..` resolved as the system opens it
-    (`path_containment.resolved_path`), the user's own choice of where to look, and the names after it kept as named,
-    before any reader is bound to it: a reader judges each path below its tree as written, so a folder named through a
-    `..` would hold no path it lets through, and a name after the last `..`, such as a SKILL.md that is a link leading
-    out of its folder, is then judged by the reader as it would be named any other way. A path with no `..` is kept as
-    named, so the lines it prints name it as the user did."""
+    """A path the user names as the system opens it (`path_containment.named_path`), the user's own choice of where to
+    look, before any reader is bound to it: a reader judges each path below its tree as written, so a folder named
+    through a `..` would hold no path it lets through."""
     confine(path)
-    if ".." not in path.parts:
-        return path
-    last = max(index for index, part in enumerate(path.parts) if part == "..")
-    return resolved_path(Path(*path.parts[: last + 1])).joinpath(*path.parts[last + 1 :])
+    return named_path(path)
 
 
 def is_given_folder(path: Path) -> bool:

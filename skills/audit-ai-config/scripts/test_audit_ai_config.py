@@ -1200,23 +1200,25 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(0, code, lines)
         self.assertIn("RESULT COMPLIANT", lines)
 
-    def test_a_root_holding_dot_dot_is_audited_as_the_folder_it_names(self) -> None:
-        # The reader refuses a `..` that climbs above its tree, so the root is made absolute, each `..` taken as text,
-        # before a reader is bound to it.
-        # `links` leads elsewhere, beside a decoy of the root's name, so a `..` taken physically after it, as the
-        # operating system takes it, would audit the decoy.
-        (self.root / ".git").mkdir()
-        _setup_conforming_repo(self.root)
+    def test_a_root_holding_dot_dot_is_audited_as_the_folder_the_system_opens(self) -> None:
+        # `links` leads elsewhere, beside a repository of the root's name. Linux and macOS follow it before the `..`,
+        # so they open that one; Windows takes the `..` by name, so it opens the one beside `links`. The other holds a
+        # file the audit reports as an error.
         elsewhere = self.root.parent / "elsewhere"
         (elsewhere / "deep").mkdir(parents=True)
-        (elsewhere / self.root.name / ".git").mkdir(parents=True)
+        opened, other = elsewhere / self.root.name, self.root
         links = self.root.parent / "links"
         if sys.platform == "win32":  # a junction needs no privilege there
             import _winapi
 
             _winapi.CreateJunction(str(elsewhere / "deep"), str(links))
+            opened, other = other, opened
         else:
             links.symlink_to(elsewhere / "deep", target_is_directory=True)
+        for repository in (opened, other):
+            (repository / ".git").mkdir(parents=True)
+            _setup_conforming_repo(repository)
+        (other / ".mcp.json").write_text("{", encoding="utf-8")
         spelled = f"{links.as_posix()}/../{self.root.name}"
         code, lines, _ = self._main("--root", spelled)
         self.assertEqual(0, code, lines)

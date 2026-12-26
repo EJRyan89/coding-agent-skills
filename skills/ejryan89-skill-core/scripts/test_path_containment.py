@@ -19,6 +19,7 @@ import path_containment
 import path_keys
 from path_containment import (
     may_lie_in,
+    named_path,
     overlaps,
     posix_within,
     refusal,
@@ -112,6 +113,42 @@ class ResolvedPathTests(unittest.TestCase):
         self.assertEqual(target / "x", strictly_resolved_path(self.root / "link" / "x"))
         with self.assertRaises(FileNotFoundError):
             strictly_resolved_path(self.root / "link" / "missing")
+
+
+class NamedPathTests(unittest.TestCase):
+    """`links` leads to `far/deep`, so Linux and macOS open `links/..` as `far` and Windows, by name, as the root."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(os.path.realpath(temporary.name))
+        (self.root / "far" / "deep").mkdir(parents=True)
+        link_folder(self.root / "far" / "deep", self.root / "links")
+        self.stepped = self.root if sys.platform == "win32" else self.root / "far"
+
+    def test_a_dot_dot_after_a_link_steps_back_as_the_system_opens_it(self) -> None:
+        self.assertEqual(self.stepped / "repo", named_path(self.root / "links" / ".." / "repo"))
+        self.assertEqual(self.stepped, named_path(self.root / "links" / ".."))
+
+    def test_every_dot_dot_up_to_the_last_is_resolved(self) -> None:
+        spelled = self.root / "links" / ".." / "x" / ".." / "repo"
+        self.assertEqual(self.stepped / "repo", named_path(spelled))
+
+    def test_a_link_after_the_last_dot_dot_is_kept_as_named(self) -> None:
+        spelled = self.root / "far" / ".." / "links" / "x"
+        self.assertEqual(self.root / "links" / "x", named_path(spelled))
+
+    def test_a_path_with_no_dot_dot_is_kept_as_named(self) -> None:
+        for path in (self.root / "links" / "x", Path("links/x"), Path(), Path("a..b")):
+            with self.subTest(path=path):
+                self.assertEqual(path, named_path(path))
+
+    def test_a_relative_path_is_opened_from_the_working_directory(self) -> None:
+        with contextlib.chdir(self.root):
+            self.assertEqual(self.stepped / "repo", named_path(Path("links/../repo")))
+        with contextlib.chdir(self.root / "far" / "deep"):
+            self.assertEqual(self.root / "far" / "repo", named_path(Path("../repo")))
 
 
 class WithinTests(unittest.TestCase):

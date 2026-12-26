@@ -1349,36 +1349,45 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertTrue(stdout.startswith("FAILED "), stdout)
         self.assertIn("links lie on the way to it", stdout)
 
-    def test_a_memory_directory_or_repository_holding_dot_dot_is_read_as_the_folder_it_names(self) -> None:
-        # The reader refuses a `..` that climbs above its tree, so each is made absolute, each `..` taken as text,
-        # before a reader is bound to it: audit and reindex read the store, and audit the repository, as named.
-        # `links` leads elsewhere, to a folder beside a decoy store and repository, so a `..` taken physically after
-        # it would read the decoys.
-        write(self.memory_dir / "kept.md", memory("kept", "Kept body."))
-        write(self.memory_dir / "MEMORY.md", "- [Kept](kept.md) — hook\n")
+    def test_a_memory_directory_or_repository_holding_dot_dot_is_read_as_the_folder_the_system_opens(self) -> None:
+        # `links` leads to a folder beside another store and repository. Linux and macOS follow it before the `..`, so
+        # they open those; Windows takes the `..` by name, so it opens the ones beside `links`. Each command reads, and
+        # delete deletes from, the store the system opens, and an audit compares it with the repository it opens.
         elsewhere = self.root / "elsewhere"
-        write(elsewhere / "memory" / "decoy.md", memory("decoy", "Decoy body."))
-        write(elsewhere / "memory" / "MEMORY.md", "- [Decoy](decoy.md) — hook\n")
-        (elsewhere / "repo").mkdir()
-        (elsewhere / "deep").mkdir()
+        (elsewhere / "deep").mkdir(parents=True)
         directory_link(self.root / "links", elsewhere / "deep")
+        rule = "Never name the object under test sut; derive the variable name from its class instead."
+        for folder, name in ((self.root, "beside"), (elsewhere, "elsewhere")):
+            write(folder / "memory" / f"{name}.md", memory(name, rule))
+            write(folder / "memory" / "shared.md", memory("shared", "Shared body."))
+            write(folder / "memory" / "MEMORY.md", f"- [{name}]({name}.md) — hook\n")
+            write(folder / "repo" / "CLAUDE.md", f"{rule} Kept {name}.\n")
+        opened, other = ("beside", "elsewhere") if sys.platform == "win32" else ("elsewhere", "beside")
+        stores = {"beside": self.root / "memory", "elsewhere": elsewhere / "memory"}
         store = f"{(self.root / 'links').as_posix()}/../memory"
         repo = f"{(self.root / 'links').as_posix()}/../repo"
         output = self.root / "report.json"
         code, stdout, _ = run_main("audit", "--memory-dir", store, "--repo", repo, "--output", str(output))
         self.assertEqual((0, f"REPORT {output}\n"), (code, stdout))
-        self.assertEqual(["kept.md"], [entry["file"] for entry in json.loads(output.read_text("utf-8"))["memories"]])
+        found = {entry["file"]: entry for entry in json.loads(output.read_text("utf-8"))["memories"]}
+        self.assertEqual({f"{opened}.md", "shared.md"}, set(found))
+        excerpts = [overlap["excerpt"] for overlap in found[f"{opened}.md"]["overlaps"]]
+        self.assertEqual([f"{rule} Kept {opened}."], excerpts)
         code, stdout, _ = run_main("reindex", "--memory-dir", store)
         self.assertEqual(0, code, stdout)
-        self.assertIn("INDEX_LINE kept.md", stdout)
+        self.assertIn(f"INDEX_LINE {opened}.md", stdout)
+        code, stdout, _ = run_main("delete", "--memory-dir", store, "shared.md")
+        self.assertEqual((0, "DELETED shared.md\n"), (code, stdout))
+        self.assertFalse((stores[opened] / "shared.md").exists())
+        self.assertTrue((stores[other] / "shared.md").exists())
 
     def test_a_relative_memory_directory_or_repository_holding_dot_dot_is_joined_to_the_working_directory(
         self,
     ) -> None:
-        # A stated limit: a relative path is joined to the process's working directory, which on Linux and macOS has
-        # followed the link a shell came through, so `../memory` from `links` reads the decoy store beside where
-        # `links` leads, not the store beside `links` a shell's cd reaches; $PWD, which keeps the shell's path, is not
-        # read. Windows keeps the junction in the working directory, so there the two readings agree.
+        # The system opens a relative path from the process's working directory, which on Linux and macOS has followed
+        # the link a shell came through, so `../memory` from `links` reads the decoy store beside where `links` leads,
+        # as `ls ../memory` does there, not the store beside `links` that `cd ../memory` reaches by $PWD. Windows keeps
+        # the junction in the working directory and takes the `..` by name.
         write(self.memory_dir / "kept.md", memory("kept", "Kept body."))
         write(self.memory_dir / "MEMORY.md", "- [Kept](kept.md) — hook\n")
         elsewhere = self.root / "elsewhere"
@@ -3380,29 +3389,29 @@ class ResolveTests(unittest.TestCase):
                 self.assertTrue(result["exists"])
                 self.assertIn("main worktree", result["source"])
 
-    def test_a_repository_holding_dot_dot_is_resolved_as_the_folder_its_text_names(self) -> None:
-        # `links` leads elsewhere, beside a decoy repository and a decoy plain folder, so a `..` taken physically after
-        # it, as git and the operating system take it, would name the decoys.
+    def test_a_repository_holding_dot_dot_is_resolved_as_the_folder_the_system_opens(self) -> None:
+        # `links` leads elsewhere, beside a repository and a folder of the same names. Linux and macOS follow it before
+        # the `..`, so they open those; Windows takes the `..` by name, so it opens the ones beside `links`.
         elsewhere = self.root / "elsewhere"
         (elsewhere / "deep").mkdir(parents=True)
-        for decoy in ("repo", "plain"):
-            (elsewhere / decoy).mkdir()
-            git("-C", str(elsewhere / decoy), "init", "-q", "-b", "main")
-        plain = self.root / "plain"
-        plain.mkdir()
+        (elsewhere / "repo").mkdir()
+        git("-C", str(elsewhere / "repo"), "init", "-q", "-b", "main")
+        for folder in (self.root, elsewhere):
+            (folder / "plain").mkdir()
         directory_link(self.root / "links", elsewhere / "deep")
-        for name, named in {"a repository": self.repo, "a folder in no repository": plain}.items():
-            with self.subTest(name), mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root)}):
-                spelled = f"{(self.root / 'links').as_posix()}/../{named.name}"
+        opened = self.root if sys.platform == "win32" else elsewhere
+        for case, name in {"a repository": "repo", "a folder in no repository": "plain"}.items():
+            with self.subTest(case), mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root)}):
+                spelled = f"{(self.root / 'links').as_posix()}/../{name}"
                 code, stdout, stderr = run_main("resolve", "--repo", spelled, "--home", str(self.home))
                 self.assertEqual((0, ""), (code, stderr), stdout)
                 (repo,) = [line.removeprefix("REPO ") for line in stdout.splitlines() if line.startswith("REPO ")]
-                self.assertEqual(named.resolve(), Path(repo).resolve())
+                self.assertEqual((opened / name).resolve(), Path(repo).resolve())
 
     def test_a_relative_repository_holding_dot_dot_is_resolved_against_the_working_directory(self) -> None:
-        # A stated limit: `../repo` from `links` is joined to the process's working directory, which on Linux and
-        # macOS has followed the link, so resolve names the decoy repository beside where `links` leads, not the
-        # repository beside `links` a shell's cd reaches, whatever $PWD says. Windows keeps the junction there.
+        # The system opens `../repo` from the process's working directory, which on Linux and macOS has followed
+        # `links`, so resolve names the decoy repository beside where it leads, not the repository beside `links` that
+        # a shell's cd reaches, whatever $PWD says. Windows keeps the junction there and takes the `..` by name.
         elsewhere = self.root / "elsewhere"
         (elsewhere / "deep").mkdir(parents=True)
         (elsewhere / self.repo.name).mkdir()
@@ -4541,13 +4550,15 @@ class SkillSourceTests(unittest.TestCase):
         write(self.home / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
         self.assertEqual([f"SKILL_FILE {self.source_file}", f"SKILL_FILE {project}"], self.source("demo"))
 
-    def test_a_repository_holding_dot_dot_is_searched_as_the_folder_its_text_names(self) -> None:
-        # `links` leads elsewhere, beside a decoy repository with a project skill of the same name, so a `..` taken
-        # physically after it would name the decoy's.
-        project = write(self.repo / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
+    def test_a_repository_holding_dot_dot_is_searched_as_the_folder_the_system_opens(self) -> None:
+        # `links` leads elsewhere, beside a repository with a project skill of the same name. Linux and macOS follow it
+        # before the `..`, so they open that one; Windows takes the `..` by name, so it opens the one beside `links`.
         elsewhere = self.root / "elsewhere"
-        write(elsewhere / "repo" / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
-        (elsewhere / "deep").mkdir()
+        (elsewhere / "deep").mkdir(parents=True)
+        projects = [
+            write(folder / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
+            for folder in (self.repo, elsewhere / "repo")
+        ]
         directory_link(self.root / "links", elsewhere / "deep")
         spelled = f"{(self.root / 'links').as_posix()}/../repo"
         with (
@@ -4557,7 +4568,8 @@ class SkillSourceTests(unittest.TestCase):
             code, stdout, stderr = run_main("skill-source", "demo", "--repo", spelled, "--home", str(self.home))
         self.assertEqual((0, ""), (code, stderr), stdout)
         (found,) = [line.removeprefix("SKILL_FILE ") for line in stdout.splitlines()]
-        self.assertEqual(project.resolve(), Path(found).resolve())
+        opened = projects[0] if sys.platform == "win32" else projects[1]
+        self.assertEqual(opened.resolve(), Path(found).resolve())
 
     def test_without_home_the_home_folder_is_read(self) -> None:
         self.manifest(main=str(self.checkout))
