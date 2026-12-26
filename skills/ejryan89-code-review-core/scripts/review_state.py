@@ -98,17 +98,16 @@ def empty_state() -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "repositories": {}}
 
 
-def load_state(path: Path | None = None) -> dict[str, Any]:
+def load_state(path: Path) -> dict[str, Any]:
     """The validated batch state, or an empty one before the first batch run writes it. A state file it cannot stat,
     or anything else in its place, is the FileUnreadable `record_present` raises, never a first run's empty state, which
     would start every repository's watermark over. The check and the read are each marked `replaced`, since a
     concurrent batch run replaces the state, and both `update_state`'s check before it takes the lock and a batch's
     own read of the state come before any lock, so on Windows a check or a read that meets that replace waits out the
     name hidden for a moment rather than taking the state for a first run's or failing."""
-    selected = path or default_state_path()
-    if not record_present(selected, replaced=True):
+    if not record_present(path, replaced=True):
         return empty_state()
-    return validate_state(read_json(selected, replaced=True))
+    return validate_state(read_json(path, replaced=True))
 
 
 def changeable_state(path: Path) -> dict[str, Any]:
