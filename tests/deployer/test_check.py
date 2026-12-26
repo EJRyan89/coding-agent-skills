@@ -29,6 +29,7 @@ import python_floor
 import bounded_process
 import dotnet_process
 import executable_locator
+import file_presence
 import git_client
 import github_client
 import review_documents
@@ -1015,7 +1016,7 @@ class CheckCommandTests(DeployerTestCase):
         # who needs the newer Git, so the catalogue's names are held to the skills' own scripts.
         listing = {
             script.parents[1].name
-            for script in (REPOSITORY_ROOT / "skills").glob("*/scripts/*.py")
+            for script in file_presence.matching(REPOSITORY_ROOT / "skills", "*/scripts/*.py")
             if not script.name.startswith("test_")
             and script.name != "git_worktrees.py"
             and "git_worktrees.list_worktrees" in script.read_text(encoding="utf-8")
