@@ -12,11 +12,9 @@ from __future__ import annotations
 
 import sys
 
-# 3.12.0 is the first 3.12 release; every 3.12 release's tarfile has the extraction filters deploy.py --at extracts a
-# commit's tree with, and typing has override. The filters' known bypasses were fixed only in later 3.12 security
-# releases, which python.org ships as source alone, so --at refuses a link before the filter runs rather than relying
-# on one.
-MINIMUM_PYTHON = (3, 12, 0)
+# The oldest release Python's own lifecycle still gives bug fixes, at its first patch release; the Python row of
+# docs/dependency-updates.md states the policy and when it is reviewed.
+MINIMUM_PYTHON = (3, 14, 0)
 
 
 def require(version_info: tuple[int, ...] | None = None) -> None:

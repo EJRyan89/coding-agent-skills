@@ -320,7 +320,7 @@ class PythonChecksFixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configuration = root / "pyproject.toml"
-            configuration.write_text('[tool.mypy]\npython_version = "3.12"\n', encoding="utf-8")
+            configuration.write_text('[tool.mypy]\npython_version = "3.14"\n', encoding="utf-8")
             (root / "clean.py").write_text("def answer() -> int:\n    return 42\n", encoding="utf-8")
             mypy_type_check(root, ["clean.py"], configuration)
             (root / "module.py").write_text('def answer() -> int:\n    return "42"\n', encoding="utf-8")
@@ -393,7 +393,7 @@ class PythonChecksFixtures(unittest.TestCase):
             root = Path(directory) / "tree"
             root.mkdir()
             configuration = root / "pyproject.toml"
-            configuration.write_text('[tool.mypy]\npython_version = "3.12"\n', encoding="utf-8")
+            configuration.write_text('[tool.mypy]\npython_version = "3.14"\n', encoding="utf-8")
             (root / "module.py").write_text('def answer() -> int:\n    return "42"\n', encoding="utf-8")
             cache = Path(directory) / "cache"
             messages = []
@@ -454,7 +454,7 @@ class PythonChecksFixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configuration = root / "pyproject.toml"
-            configuration.write_text('[tool.mypy]\npython_version = "3.12"\n', encoding="utf-8")
+            configuration.write_text('[tool.mypy]\npython_version = "3.14"\n', encoding="utf-8")
             (root / "module.py").write_text('import os\n\nos.mkfifo("pipe")\n', encoding="utf-8")
             with mock.patch.dict("os.environ", {"VALIDATION_MYPY_PLATFORM": "linux"}):
                 mypy_type_check(root, ["module.py"], configuration)
@@ -470,7 +470,7 @@ class PythonChecksFixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configuration = root / "pyproject.toml"
-            configuration.write_text('[tool.mypy]\npython_version = "3.12"\n', encoding="utf-8")
+            configuration.write_text('[tool.mypy]\npython_version = "3.14"\n', encoding="utf-8")
             (root / "module.py").write_text("def answer(value):\n    return value\n", encoding="utf-8")
             mypy_type_check(root, ["module.py"], configuration)
             with self.assertRaises(AssertionError) as raised:
@@ -10494,6 +10494,11 @@ class CtypesCatalogueFixtures(unittest.TestCase):
         self.assertLessEqual({name for name in dir(_ctypes) if not name.startswith("__")}, owned | inert)
         self.assertLessEqual({"dlopen", "LoadLibrary", "Structure", "Array", "CFuncPtr", "get_errno"}, owned)
         self.assertLessEqual({"byref", "sizeof", "addressof", "ArgumentError"}, inert)
+        # The names only some platforms' _ctypes holds, so that a run on any platform holds each of them judged.
+        windows = {"LoadLibrary", "FreeLibrary", "FormatError", "COMError", "CopyComPointer", "_check_HRESULT"}
+        windows |= {"get_last_error", "set_last_error", "FUNCFLAG_HRESULT", "FUNCFLAG_STDCALL"}
+        self.assertLessEqual(windows | {"dlopen", "dlclose", "dlsym"}, owned)
+        self.assertLessEqual({"dllist", "_dyld_shared_cache_contains_path"}, inert)
 
     def test_every_wintypes_structure_and_its_pointers_is_owner_only(self) -> None:
         import ctypes

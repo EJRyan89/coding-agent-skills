@@ -122,7 +122,7 @@ class Machine:
         versions: dict[str, str] | None = None,
         powershell: str = "7.6.6",
         describe: str | None = None,
-        python: tuple[int, ...] = (3, 12, 1),
+        python: tuple[int, ...] = (3, 14, 1),
         settings: bool = False,
         python_command: str | None = PYTHON_COMMAND,
         pwsh_command: str | None = None,
@@ -135,7 +135,7 @@ class Machine:
         *,
         facts: platform_support.MachineFacts = TESTED_WINDOWS,
         unstartable: tuple[str, ...] = (),
-        python_command_version: str = "Python 3.12.1\n",
+        python_command_version: str = "Python 3.14.1\n",
     ) -> None:
         # describe is what git describe prints for the deployed commit, which the checkout holds; None makes git answer
         # that it holds no such commit. describe_failure is what git describe prints when it fails instead, and
@@ -296,11 +296,11 @@ class CheckCommandTests(DeployerTestCase):
             f"{after}"
             f"  {TESTED_LINE}\n"
             "  PowerShell 7.6.6 (needed to deploy)\n"
-            "  Python 3.12.1 (needed to deploy; 3.12.0 or newer)\n"
+            "  Python 3.14.1 (needed to deploy; 3.14.0 or newer)\n"
             "  ShellCheck 0.11.0 (needed to deploy)\n"
             "  dotnet-format 5.1.250801 (used by formatter)\n"
             "  gh 2.97.0 (used by operations, reporter)\n"
-            f"  {platform_support.PYTHON} command (runs {PYTHON_COMMAND}, Python 3.12.1)\n"
+            f"  {platform_support.PYTHON} command (runs {PYTHON_COMMAND}, Python 3.14.1)\n"
             "\n"
             "OPTIONAL (3):\n"
             "  Claude Code 2.1.300 (used by every skill run in Claude Code)\n"
@@ -322,7 +322,7 @@ class CheckCommandTests(DeployerTestCase):
             [" ".join(line.split()) for line in found],
         )
         self.assertIn(
-            f"{platform_support.PYTHON} command (runs {PYTHON_COMMAND}, Python 3.12.1, not an app execution alias)",
+            f"{platform_support.PYTHON} command (runs {PYTHON_COMMAND}, Python 3.14.1, not an app execution alias)",
             [" ".join(line.split()) for line in found],
         )
         self.assertNotIn("UNUSABLE", self.report_groups(result.output, "CHECK"))
@@ -429,12 +429,12 @@ class CheckCommandTests(DeployerTestCase):
             result.output,
         )
 
-    def test_a_python_before_3_12_0_is_outdated(self) -> None:
-        # Python 3.12.0 is the floor, the first 3.12 release, so the newest 3.11 release is outdated.
-        result = self.check(Machine(python=(3, 11, 18)))
+    def test_a_python_before_the_floor_is_outdated(self) -> None:
+        # The floor is the first 3.14 release, so every 3.13 release is outdated.
+        result = self.check(Machine(python=(3, 13, 18)))
         self.assertEqual(1, result.code, result.output)
         groups = self.report_groups(result.output, "CHECK")
-        self.assertEqual(["Python 3.11.18 (needed to deploy; needs 3.12.0 or newer)"], groups["OUTDATED"])
+        self.assertEqual(["Python 3.13.18 (needed to deploy; needs 3.14.0 or newer)"], groups["OUTDATED"])
         self.assertTrue(
             result.output.endswith(
                 'Update the outdated tools before deploying; see "Installing the tools" in\n'
@@ -442,10 +442,10 @@ class CheckCommandTests(DeployerTestCase):
             ),
             result.output,
         )
-        result = self.check(Machine(python=(3, 12, 0)))
+        result = self.check(Machine(python=(3, 14, 0)))
         self.assertEqual(0, result.code, result.output)
         found = self.report_groups(result.output, "CHECK")["FOUND"]
-        self.assertIn("Python 3.12.0 (needed to deploy; 3.12.0 or newer)", found)
+        self.assertIn("Python 3.14.0 (needed to deploy; 3.14.0 or newer)", found)
 
     def test_the_python_command_the_skills_run_is_held_to_the_floor_on_every_platform(self) -> None:
         # The deployer may run under a newer Python than the python3 every skill's scripts run, as a venv's
@@ -462,20 +462,20 @@ class CheckCommandTests(DeployerTestCase):
                 self.assertEqual(
                     [
                         f"{command} command (runs {PYTHON_COMMAND}, Python 3.9.6; every skill's scripts run "
-                        f"{command}, which needs 3.12.0 or newer)"
+                        f"{command}, which needs 3.14.0 or newer)"
                     ],
                     [" ".join(line.split()) for line in groups["OUTDATED"]],
                 )
-                self.assertIn("Python 3.15.2 (needed to deploy; 3.12.0 or newer)", groups["FOUND"])
+                self.assertIn("Python 3.15.2 (needed to deploy; 3.14.0 or newer)", groups["FOUND"])
                 self.assertIn(
                     "Ready to deploy. Skills cannot use a missing, outdated, or unusable tool\n", result.output
                 )
-                # 3.12.0, the floor itself, is enough.
+                # The floor itself is enough.
                 found = self.report_groups(
-                    self.check(Machine(settings=settings, python_command_version="Python 3.12.0\n")).output, "CHECK"
+                    self.check(Machine(settings=settings, python_command_version="Python 3.14.0\n")).output, "CHECK"
                 )["FOUND"]
                 self.assertIn(
-                    f"{command} command (runs {PYTHON_COMMAND}, Python 3.12.0{alias})",
+                    f"{command} command (runs {PYTHON_COMMAND}, Python 3.14.0{alias})",
                     [" ".join(line.split()) for line in found],
                 )
 
@@ -492,7 +492,7 @@ class CheckCommandTests(DeployerTestCase):
                 for machine, reason in (
                     (
                         Machine(settings=settings, python_command_version="Python\n"),
-                        "version probe printed no version, only: Python; needs 3.12.0 or newer",
+                        "version probe printed no version, only: Python; needs 3.14.0 or newer",
                     ),
                     (
                         Machine(settings=settings, unstartable=("python-command",)),
@@ -507,10 +507,10 @@ class CheckCommandTests(DeployerTestCase):
                     )
 
     def test_a_missing_and_an_outdated_deploy_tool_ask_for_both_in_one_lead(self) -> None:
-        result = self.check(Machine(missing=("shellcheck",), python=(3, 11, 18)))
+        result = self.check(Machine(missing=("shellcheck",), python=(3, 13, 18)))
         self.assertEqual(1, result.code, result.output)
         groups = self.report_groups(result.output, "CHECK")
-        self.assertEqual(["Python 3.11.18 (needed to deploy; needs 3.12.0 or newer)"], groups["OUTDATED"])
+        self.assertEqual(["Python 3.13.18 (needed to deploy; needs 3.14.0 or newer)"], groups["OUTDATED"])
         self.assertEqual(1, len(groups["MISSING"]), result.output)
         self.assertTrue(
             result.output.endswith(
@@ -559,9 +559,9 @@ class CheckCommandTests(DeployerTestCase):
         unusable = "put right what each unusable tool's line names"
         machines = [
             (Machine(missing=("shellcheck",)), f"Install the missing tools and {unusable}"),
-            (Machine(python=(3, 11, 18)), f"Update the outdated tools and {unusable}"),
+            (Machine(python=(3, 13, 18)), f"Update the outdated tools and {unusable}"),
             (
-                Machine(missing=("shellcheck",), python=(3, 11, 18)),
+                Machine(missing=("shellcheck",), python=(3, 13, 18)),
                 f"Install the missing tools, update the outdated ones, and {unusable}",
             ),
         ]
@@ -595,7 +595,7 @@ class CheckCommandTests(DeployerTestCase):
         unusable = mock.patch("deployer.platform_support.find_bash", side_effect=refused)
         for clause, machine, patch, code in (
             (failing, Machine(missing=("shellcheck",)), contextlib.nullcontext(), 1),
-            (failing, Machine(python=(3, 11, 18)), contextlib.nullcontext(), 1),
+            (failing, Machine(python=(3, 13, 18)), contextlib.nullcontext(), 1),
             (failing, Machine(), unusable, 1),
             (passing, Machine(), contextlib.nullcontext(), 0),
             (passing, Machine(missing=("gh",)), contextlib.nullcontext(), 0),
@@ -1757,13 +1757,12 @@ class VersionTests(unittest.TestCase):
                 if runtime == "copilot-cli":
                     self.assertEqual(expected, review_hosts.parse_copilot_version(output))
 
-    def test_minimum_python_is_3_12_0_and_the_deployer_reads_ejryan89_skill_core_s(self) -> None:
-        # A pinned contract value: 3.12.0 is the first 3.12 release, whose tarfile has the extraction filters --at
-        # extracts with and whose typing has override. deploy.py checks it through console, and the deployer reads
-        # the one declaration, so no copy can drift from it.
-        self.assertEqual((3, 12, 0), python_floor.MINIMUM_PYTHON)
+    def test_minimum_python_is_pinned_and_the_deployer_reads_ejryan89_skill_core_s(self) -> None:
+        # A pinned contract value. deploy.py checks it through console, and the deployer reads the one declaration,
+        # so no copy can drift from it.
+        self.assertEqual((3, 14, 0), python_floor.MINIMUM_PYTHON)
         self.assertIs(python_floor.MINIMUM_PYTHON, tools.MINIMUM_PYTHON)
-        for version, shown in (((3, 10, 9), "3.10.9"), ((3, 11, 4), "3.11.4"), ((3, 11, 18), "3.11.18")):
+        for version, shown in (((3, 11, 4), "3.11.4"), ((3, 12, 16), "3.12.16"), ((3, 13, 18), "3.13.18")):
             captured = io.StringIO()
             with (
                 self.subTest(version=version),
@@ -1773,11 +1772,11 @@ class VersionTests(unittest.TestCase):
                 python_floor.require(version)
             self.assertEqual(1, raised.exception.code)
             self.assertEqual(
-                f"\nERROR: Python 3.12.0 or newer is required; this is Python {shown}.\n"
+                f"\nERROR: Python 3.14.0 or newer is required; this is Python {shown}.\n"
                 'See "Installing the tools" in docs/installation.md.\n\n',
                 captured.getvalue(),
             )
-        python_floor.require((3, 12, 0))
+        python_floor.require((3, 14, 0))
         python_floor.require()
 
     def test_deploy_py_and_its_console_setup_parse_as_python_3_7(self) -> None:
@@ -1795,12 +1794,12 @@ class VersionTests(unittest.TestCase):
             ast.parse("if (found := 1):\n    pass\n", feature_version=(3, 7))
 
 
-# Run deploy.py as written in a child Python that reports itself as the newest 3.11 release, then name every deployer
+# Run deploy.py as written in a child Python that reports itself as a 3.13 release, then name every deployer
 # module the child imported: argv[1] is the checkout copy, and the rest deploy.py's.
 OLDER_PYTHON = r"""
 import runpy, sys
 root = sys.argv.pop(1)
-sys.version_info = (3, 11, 18, "final", 0)
+sys.version_info = (3, 13, 18, "final", 0)
 sys.argv[0] = root + "/deploy.py"
 try:
     runpy.run_path(sys.argv[0], run_name="__main__")
@@ -1812,7 +1811,7 @@ finally:
 class OlderPythonTests(DeployerTestCase):
     """deploy.py refuses a Python older than the floor before it imports the deployer, so no command runs on it."""
 
-    def test_deploy_py_refuses_python_3_11_before_it_imports_the_deployer(self) -> None:
+    def test_deploy_py_refuses_an_older_python_before_it_imports_the_deployer(self) -> None:
         environment = dict(os.environ)
         environment.update({"HOME": str(self.home), "USERPROFILE": str(self.home)})
         for arguments in (("check",), ("--all", "--dry-run"), ("--all",)):
@@ -1821,7 +1820,7 @@ class OlderPythonTests(DeployerTestCase):
                 self.assertEqual(1, result.code, result.stdout + result.stderr)
                 self.assertEqual("[]\n", result.stdout)
                 self.assertEqual(
-                    "\nERROR: Python 3.12.0 or newer is required; this is Python 3.11.18.\n"
+                    "\nERROR: Python 3.14.0 or newer is required; this is Python 3.13.18.\n"
                     'See "Installing the tools" in docs/installation.md.\n\n',
                     result.stderr,
                 )
