@@ -498,9 +498,9 @@ TREE_READ_ALLOWED = {
         ("audit_lines",),
     ),
     "given_path": (
-        "resolves a --repo or --memory-dir the user names that holds a `..`, up to its last `..`, before git or any "
-        "reader is given it, since it chooses the folder",
-        ("run",),
+        "resolves a path the user names on the command line that holds a `..`, up to its last `..`, before git, a "
+        "reader, or any other read or write is given it, since it chooses the folder or the file",
+        ("given_paths",),
     ),
     "root_folder_reason": (
         "judges the memory directory a command is given, and the --repo and --user-dir an audit is given, before a "
