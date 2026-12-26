@@ -287,6 +287,10 @@ class PackageTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.msbuild.result = Completed(1, output)
                 self.assertEqual(["unknown", reason], self.package())
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            with self.subTest(code=code):
+                self.msbuild.result = Completed(code, b"")
+                self.assertEqual(["unknown", prefix.removesuffix("1") + stated], self.package())
         self.msbuild.result = Completed(1, ("error MSB1001: " + "x" * 5000 + "\n").encode())
         state, reason = self.package()
         self.assertEqual("unknown", state)

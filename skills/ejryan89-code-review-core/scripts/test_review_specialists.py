@@ -5425,6 +5425,28 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         said = ("frame " * 100 + "ValueError: boom")[-500:].lstrip()
         self.assertEqual(f"Condition script failed: tools/window.py: ...{said}", str(raised.exception))
 
+    def test_a_condition_script_that_printed_nothing_is_named_by_its_exit_code(self) -> None:
+        for code, stated in (
+            (2, "2"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            ended = subprocess.CompletedProcess([], code, b"", b"")
+            with (
+                self.subTest(code=code),
+                mock.patch.object(rs, "run_bounded", return_value=ended),
+                self.assertRaises(rs.SpecialistError) as raised,
+            ):
+                rs.evaluate_condition(
+                    self.root,
+                    "tools/window.py",
+                    self.root,
+                    self.root,
+                    diff_file=self.root / "diff.patch",
+                    output=self.root / "out" / "condition",
+                )
+            self.assertEqual(f"Condition script failed: tools/window.py: exit code {stated}", str(raised.exception))
+
     def test_a_condition_script_reads_no_stdin_of_the_reviews(self) -> None:
         self.use_condition(
             "import sys\ngiven = sys.stdin.read()\nprint(repr(given))\nsys.exit(0 if given == '' else 2)\n",
@@ -6982,7 +7004,7 @@ class WithheldReadsTests(SpecialistFixture, unittest.TestCase):
         role: dict[str, Any] = next(role for role in self.plan()["roles"] if role["id"] == "compat-review")
         return role
 
-    def expected(self, *, closing: bool) -> list[str]:
+    def expected(self, *, closing: bool, comments: bool = False) -> list[str]:
         work = self.root / "work-initial"
         own = [
             "compat-review.prompt.md",
@@ -6997,13 +7019,14 @@ class WithheldReadsTests(SpecialistFixture, unittest.TestCase):
             "analyzers.json",
         ]
         paths = [*(work / name for name in own), self.root / "source", self.reviewer]
+        paths.extend([work / "github-comments.json"] if comments else [])
         return [str(path) for path in [*paths, *([self.closing_file] if closing else [])]]
 
-    def test_a_role_withheld_only_the_description_reads_its_files_condition_snapshot_and_reviewer(self) -> None:
+    def test_a_role_withheld_only_the_description_reads_its_files_condition_snapshot_and_comments(self) -> None:
         for closing in (False, True):
             with self.subTest(closing=closing):
                 role = self.given(["comments"], closing=closing)
-                self.assertEqual(self.expected(closing=False), role["reads"])
+                self.assertEqual(self.expected(closing=False, comments=True), role["reads"])
 
     def test_a_role_withheld_only_the_comments_reads_the_closing_issues_only_when_given_them(self) -> None:
         for inputs, closing, reads_closing in (

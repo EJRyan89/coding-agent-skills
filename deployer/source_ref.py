@@ -19,6 +19,7 @@ import file_presence
 import private_folder
 from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, GitResult
+from process_exit import stated_exit
 from release_tags import TAGS, releases_naming
 
 from . import fsops, platform_support, source
@@ -291,7 +292,7 @@ def export(source_dir: Path, commit: str) -> Path:
         result = _git(source_dir, "archive", "--format=tar", f"--output={archive}", commit)
         if result.returncode != 0:
             # git's reason on one line, or, when git printed none, as when it is killed, its exit code.
-            reason = reason_line(result.output) or f"exit code {result.returncode}"
+            reason = reason_line(result.output) or f"exit code {stated_exit(result.returncode)}"
             raise DeployError(
                 f"ERROR: git archive could not export {commit}: {reason}",
                 "Put right what Git reports in the checkout, then retry.",
