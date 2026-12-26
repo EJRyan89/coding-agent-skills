@@ -472,6 +472,99 @@ def test_the_search_pattern_finds_a_name_with_a_letter_outside_ascii_in_any_loca
     assert found.stdout.startswith("App.csproj:1:")
 
 
+# Lines a build file writes `Core.dll` in, each naming that file.
+NAMING = (
+    "Core.dll",
+    "Core.dll\r",
+    "  Core.dll  ",
+    "\tCore.dll\t\\",
+    '<None Include="lib\\x64\\Core.dll" />',
+    "<None Include='lib/Core.dll' />",
+    "<HintPath>Core.dll</HintPath>",
+    "<HintPath>$(OutDir)Core.dll</HintPath>",
+    "<Libraries>Other.dll;Core.dll;Last.dll</Libraries>",
+    "Assembly=Core.dll",
+    '"files": ["lib/Core.dll", "readme.md"]',
+    '"command": "copy \\"Core.dll\\" out"',
+    '"command": "copy \\u0022Core.dll\\u0022 out"',
+    '<Exec Command="copy &quot;Core.dll&quot; out" />',
+    "COPY lib\\CORE.DLL C:\\app\\",
+    "install(FILES ${LIBS}/Core.dll DESTINATION bin)",
+    "out/Core.dll: core.c",
+    "csc /r:Core.dll,Other.dll",
+    'Source: "{app}\\Core.dll"; DestDir: "{app}"',
+    "copy %~dp0Core.dll out",
+    "copy %LIB%Core.dll out",
+    "https://example.invalid/get?path=lib%2FCore.dll%3Bx",
+    "/p:Files=Other.dll%3BCore.dll",
+    '<None Include="lib\\*Core.dll" />',
+    '<None Include="lib\\Core.dll*" />',
+    "<!--Core.dll-->",
+    '<Error Text="Build first: it needs Core.dll." />',
+    '<Reference Include="Core.dll, Version=1.0.0.0" />',
+)
+# Lines naming only a file whose name holds `Core.dll`, or none.
+NAMING_ANOTHER = (
+    "<HintPath>lib\\MyApp.Core.dll</HintPath>",
+    "<HintPath>lib\\MyCore.dll</HintPath>",
+    "MyApp-Core.dll",
+    "MyApp_Core.dll",
+    "x64Core.dll",
+    "$(AssemblyName).Core.dll",
+    '<None Include="*.Core.dll" />',
+    '<None Include="lib\\Core.dll.config" />',
+    "Core.dll-old",
+    "Core.dll_old",
+    "Core.dll2",
+    "Core.dllx",
+    "\u00e9Core.dll",
+    "Core.dll\u00e9",
+    '<None Include="lib\\*.dll" />',
+    '<None Include="lib\\Core.*" />',
+    "Core%2Edll",
+)
+
+
+@pytest.mark.parametrize("line", NAMING)
+def test_a_line_that_writes_the_file_s_own_name_names_it(line: str) -> None:
+    assert re.search(review_binaries.search_pattern("lib/Core.dll"), line)
+
+
+@pytest.mark.parametrize("line", NAMING_ANOTHER)
+def test_a_line_that_writes_only_a_longer_name_or_a_wildcard_does_not_name_the_file(line: str) -> None:
+    assert not re.search(review_binaries.search_pattern("lib/Core.dll"), line)
+
+
+@pytest.mark.parametrize("tree", [True, False], ids=["a commit's tree", "files no repository holds"])
+def test_git_grep_finds_the_lines_that_name_the_file_and_no_other_in_the_c_locale(tmp_path: Path, tree: bool) -> None:
+    # A name at the start of a file is after its byte order mark, where the file has one.
+    lines = ("\ufeffCore.dll", *NAMING, *NAMING_ANOTHER, "Core.dll")
+    (tmp_path / "App.csproj").write_bytes("\n".join(lines).encode("utf-8"))
+    arguments = ["git", "grep", "--line-number", "-h", "-a", "-E", "-e", review_binaries.search_pattern("lib/Core.dll")]
+    if tree:
+        git(tmp_path, "init", "-q", "-b", "main")
+        git(tmp_path, "config", "core.autocrlf", "false")
+        git(tmp_path, "add", "-A")
+        git(tmp_path, "commit", "-q", "-m", "base")
+        arguments += ["HEAD", "--"]
+    else:
+        arguments += ["--no-index", "--"]
+    found = subprocess.run(
+        arguments, cwd=tmp_path, env={**os.environ, "LC_ALL": "C"}, capture_output=True, encoding="utf-8", check=False
+    )
+    assert found.returncode == 0, found.stderr
+    numbers = [int(line.partition(":")[0]) for line in found.stdout.split("\n") if line]
+    assert [lines[number - 1] for number in numbers] == ["\ufeffCore.dll", *NAMING, "Core.dll"]
+
+
+@pytest.mark.parametrize("name", ["App Logo.png", "_a-b.c.dll", "a+b (1).dll", "[x]{y}$^.so", "-.dll", "caf\u00e9.dll"])
+def test_a_name_holding_a_character_the_search_reads_as_an_edge_or_a_pattern_is_found_as_itself(name: str) -> None:
+    pattern = review_binaries.search_pattern(f"lib/{name}")
+    assert re.search(pattern, f'<None Include="lib\\{name}" />')
+    assert not re.search(pattern, f'<None Include="lib\\x{name}" />')
+    assert not re.search(pattern, f'<None Include="lib\\{name}.config" />')
+
+
 def test_a_search_that_fails_leaves_the_references_unknown_naming_why_never_none() -> None:
     def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
         raise review_binaries.SearchError("git grep could not search every file: error: unable to read 1234")
