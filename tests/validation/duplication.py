@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 import file_presence
+import folder_walk
 import whole_number
 from call_tables import PLAIN_FILE_OPENERS, TEXT_OPENERS
 from memoized_walk import MemoizedWalk
@@ -263,6 +264,38 @@ def _equals_in_importer(
     """The fact's own value as a literal in a module that imports its owner, which could import the value too. A
     short value such as a file name recurs for unrelated reasons elsewhere, so only an importer is read."""
     return imports_owner and isinstance(node, ast.Constant) and node.value in members
+
+
+def _binds_value(
+    node: ast.AST, members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
+) -> bool:
+    """The fact's own value bound to a module-level name, a second constant for it. The value written where it is used,
+    as `folder / ".git"` writes it, is not read."""
+    if not isinstance(node, ast.Constant) or node.value not in members:
+        return False
+    holder = _module_parents(resolver).get(id(node))
+    return (
+        isinstance(holder, (ast.Assign, ast.AnnAssign))
+        and holder.value is node
+        and any(statement is holder for statement in module_statements(resolver.tree.body))
+    )
+
+
+# A class of the hexadecimal digits, in either case or both and in any order, repeated forty times or from forty up. A
+# file's SHA-256 digest, of sixty-four alone, and an abbreviated name, from fewer than forty, are other formats.
+OBJECT_NAME_RUN = re.compile(r"\[(?:0-9|\\d|a-f|A-F){2,3}\]\{40(?:,[0-9]*)?\}")
+
+
+def _spells_object_name(
+    node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, _resolver: CallableResolver
+) -> bool:
+    """A text or bytes literal, or the text of an f-string, holding a run of hexadecimal digits as long as a git object
+    name, whatever pattern stands around it. A class that lists its digits one by one, a run built from pieces, and a
+    length compared by itself, as FieldReader.hex_digest is given its lengths, are not read."""
+    if not isinstance(node, ast.Constant) or not isinstance(node.value, (str, bytes)):
+        return False
+    text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
+    return OBJECT_NAME_RUN.search(text) is not None
 
 
 def _states_number(
@@ -600,8 +633,9 @@ def _compares_git_name(
     path_keys' opens_as, which asks the folder for the entry it gives under `.git`, as folder_walk's
     `is_checkout_marker` does, compares nothing and is never refused either.
 
-    `.git` is the literal, a module-level name the module binds once to it, such as `GIT = ".git"`, or an attribute
-    a module-level class binds once to it in its body, such as `Names.GIT`. The forms refused: `==` or `!=` between
+    `.git` is the literal, folder_walk's CHECKOUT_MARKER as the module imports it, a module-level name the module binds
+    once to the literal, such as `GIT = ".git"`, or an attribute a module-level class binds once to it in its body,
+    such as `Names.GIT`. The forms refused: `==` or `!=` between
     `.git` and anything but name_key's result; a membership test of anything but that result in a list, tuple, or set
     display holding `.git`, or in frozenset, set, tuple, or list called on one, or of `.git` itself in anything, as
     `".git" in parts`; str.startswith or str.endswith given `.git`, alone or in such a collection; and a match
@@ -624,8 +658,8 @@ def _compares_git_name(
     return any(_exact_git_test(test, resolver, gits) for test in _comparisons(node))
 
 
-# The Git directory's name, which _compares_git_name looks for as a literal.
-GIT_DIRECTORY = ".git"
+# The checkout marker, `.git`, which _compares_git_name looks for, by the dotted name a module imports it under.
+MARKER_NAME = f"{folder_walk.__name__}.CHECKOUT_MARKER"
 # The str methods that test a name's start or end, which a `.git` test may be written with.
 AFFIX_TESTS = frozenset({"startswith", "endswith"})
 
@@ -638,10 +672,9 @@ def _comparisons(node: ast.Compare) -> Iterator[tuple[ast.cmpop, ast.expr, ast.e
 
 
 def _is_git(node: ast.AST, gits: frozenset[str]) -> bool:
-    """Whether the node is `.git`: the literal, a module-level name the module binds once to it, or a module-level
-    class's attribute bound once to it."""
+    """Whether the node is `.git`: the literal, or one of the names `_held_git_names` gives."""
     if isinstance(node, ast.Constant):
-        return node.value == GIT_DIRECTORY
+        return node.value == folder_walk.CHECKOUT_MARKER
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
         return f"{node.value.id}.{node.attr}" in gits
     return isinstance(node, ast.Name) and node.id in gits
@@ -724,9 +757,13 @@ def _module_parents(resolver: CallableResolver) -> dict[int, ast.AST]:
 
 @functools.lru_cache(maxsize=1)
 def _held_git_names(resolver: CallableResolver) -> frozenset[str]:
-    """The module-level names the resolver's module binds once, and to the `.git` literal, and each attribute a
-    module-level class binds once to it in its body, by its dotted name, such as `Names.GIT`."""
+    """The module-level names the resolver's module binds once, and to the `.git` literal, the names it imports
+    folder_walk's CHECKOUT_MARKER by, and each attribute a module-level class binds once to the literal in its body, by
+    its dotted name, such as `Names.GIT`."""
     held = set(_bound_to_git(resolver.tree.body))
+    for name, target in import_aliases(resolver.tree).items():
+        if MARKER_NAME in {target, f"{target}.CHECKOUT_MARKER"}:
+            held.add(name if target == MARKER_NAME else f"{name}.CHECKOUT_MARKER")
     for statement in module_statements(resolver.tree.body):
         if isinstance(statement, ast.ClassDef):
             held |= {f"{statement.name}.{name}" for name in _bound_to_git(statement.body)}
@@ -756,7 +793,7 @@ def _bound_to_git(body: list[ast.stmt]) -> Iterator[str]:
     return (
         name
         for name, values in bound.items()
-        if len(values) == 1 and isinstance(values[0], ast.Constant) and values[0].value == GIT_DIRECTORY
+        if len(values) == 1 and isinstance(values[0], ast.Constant) and values[0].value == folder_walk.CHECKOUT_MARKER
     )
 
 
@@ -959,6 +996,8 @@ def _shared_facts() -> tuple[SharedFact, ...]:
     is read from its owner, never restated, and a second literal copy of it fails."""
     return (
         SharedFact(f"{SKILL_CORE_SCRIPTS}/git_client.py", "GLOBAL_VALUE_OPTIONS", _shares_members),
+        SharedFact(f"{SKILL_CORE_SCRIPTS}/git_client.py", "OBJECT_NAME", _spells_object_name),
+        SharedFact(f"{SKILL_CORE_SCRIPTS}/folder_walk.py", "CHECKOUT_MARKER", _binds_value),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/suite_names.py", "SUITE_NAME_PATTERNS", _holds_member),
         SharedFact(
             "skills/ejryan89-code-review-core/scripts/review_config.py", "DEFAULT_CONFIG_NAME", _equals_in_importer
@@ -1035,7 +1074,8 @@ def shared_fact_owner_problems(root: Path) -> list[str]:
                 f"{fact.owner} no longer holds {fact.name} as a literal or a function; name its new home in the shared "
                 "facts of tests/validation/duplication.py"
             )
-    return problems
+    # An owner of several facts that does not parse is reported once.
+    return list(dict.fromkeys(problems))
 
 
 def _restating_lines(tree: ast.Module, fact: SharedFact, members: frozenset[str]) -> list[int]:

@@ -3221,8 +3221,16 @@ class ReviewerFallbackTests(PrepareFixture):
             ),
             (failed(), "git ls-remote failed with exit code 1"),
             (GitResult(0, "", ""), "origin names no default branch"),
+            # A tip that is not a full object name is none git gives.
+            *(
+                (
+                    GitResult(0, f"ref: refs/heads/main\tHEAD\n{'a' * length}\tHEAD\n", ""),
+                    "origin names no default branch",
+                )
+                for length in (39, 41, 63, 65)
+            ),
         ):
-            with self.subTest(reason):
+            with self.subTest(reason=reason, answer=answer.stdout):
                 shutil.rmtree(self.run_dir, ignore_errors=True)
                 self.git.answers[self.LS_REMOTE] = [answer]
                 self.assertEqual(

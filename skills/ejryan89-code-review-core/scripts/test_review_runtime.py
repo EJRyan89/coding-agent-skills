@@ -1258,11 +1258,22 @@ class RuntimeContractTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeContractError, "^The base resolves to the pull-request head$"):
                 resolve_base_commit(checkout, head, head_sha=head)
 
-        def answers(command: Any, timeout: float) -> GitResult:
-            return GitResult(0, "refs/heads/main\n", "")
+    def test_the_base_git_answers_is_a_full_commit_name_too(self) -> None:
+        def resolved(answer: str) -> str:
+            def answers(command: Any, timeout: float) -> GitResult:
+                return GitResult(0, f"{answer}\n", "")
 
-        with self.assertRaisesRegex(RuntimeContractError, "^The base did not resolve to a commit$"):
-            resolve_base_commit(Path("C:/checkout"), FULL_COMMIT, head_sha="", runner=answers)
+            return resolve_base_commit(Path("C:/checkout"), FULL_COMMIT, head_sha="", runner=answers)
+
+        for length in (40, 64):
+            with self.subTest(length=length):
+                self.assertEqual("a" * length, resolved("A" * length))
+        for answer in ("refs/heads/main", *("a" * length for length in (39, 41, 63, 65))):
+            with (
+                self.subTest(answer=answer),
+                self.assertRaisesRegex(RuntimeContractError, "^The base did not resolve to a commit$"),
+            ):
+                resolved(answer)
 
 
 class AnsweringGit:

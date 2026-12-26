@@ -513,7 +513,7 @@ or removed fails validation until its pattern follows it.
   in its own code what becomes of the same state on disk; a repository walk through `file_presence.matching` or
   `os.walk` with a skip set of its own, rather than `folder_walk.walk_files`.
 - **Examples:** #1349, #1477, #1495, #1596, #1679, #2219, #2295, #2296, #2701, #2718, #2734, #2738, #2748, #2775, #2832,
-  #3242
+  #3242, #3244
 
 ### A promise in prose is held where its reader reads it
 

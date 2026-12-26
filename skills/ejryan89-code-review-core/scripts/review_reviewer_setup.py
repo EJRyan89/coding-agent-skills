@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import private_folder
 from flat_text import flat_text
-from git_client import output_lines
+from git_client import OBJECT_NAME, output_lines
 from path_containment import resolved_path
 from review_config import (
     ConfigurationError,
@@ -112,7 +112,7 @@ def _default_branch_tip(checkout: Path, services: Services) -> tuple[str, str]:
             continue
         if value.startswith("ref: refs/heads/"):
             branch = value.removeprefix("ref: refs/heads/")
-        elif re.fullmatch(r"[0-9a-fA-F]{40,64}", value):
+        elif OBJECT_NAME.fullmatch(value.lower()):
             tip = value.lower()
     if not tip:
         raise PipelineError("Cannot read origin's default branch: origin names no default branch")

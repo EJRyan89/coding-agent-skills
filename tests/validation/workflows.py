@@ -2565,6 +2565,10 @@ def uninstall_check_problems(workflow: str) -> list[str]:
 # parser finds a function by its name with StringComparer.OrdinalIgnoreCase, which takes the name in any case and
 # folds no letter outside ASCII onto it, as a long s or a dotless i, so the pattern ignores case in ASCII alone.
 AFTER_FAILURE = re.compile(r"\b(?:always|cancelled|failure)\(\s*\)", re.IGNORECASE | re.ASCII)
+DUPLICATION_ALLOWED = {
+    "OBJECT_NAME": "an action is pinned to a commit on GitHub, whose names are SHA-1, where "
+    "skills/ejryan89-skill-core/scripts/git_client.py takes a SHA-256 one too",
+}
 LANGUAGE_READER_ALLOWED = {
     "AFTER_FAILURE": "reads a status function's call in a GitHub Actions expression, such as always(), not a Bash "
     "function header",

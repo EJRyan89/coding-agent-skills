@@ -1148,7 +1148,7 @@ def git_reason(arguments: Sequence[str], result: GitResult) -> str:
 
 
 # A full object id, alone or peeled to a kind: what it names cannot change while the object exists.
-FULL_OBJECT_NAME = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{(?:commit|tree|blob)\})?")
+FULL_OBJECT_NAME = re.compile(f"(?:{GIT_OBJECT_ID.pattern})" + r"(?:\^\{(?:commit|tree|blob)\})?")
 # The git subcommands that only read: run through a PrepareGitRunner, they leave its kept answers in place.
 READ_ONLY_GIT = frozenset({"cat-file", "check-ref-format", "ls-remote", "ls-tree", "rev-parse"})
 
@@ -1269,7 +1269,7 @@ def resolve_base_commit(
     if not GIT_OBJECT_ID.fullmatch(base_sha.lower()):
         raise RuntimeContractError(f"The base {flat_text(base_sha)} is not a full commit name")
     commit = output_line(_run_git(checkout, runner, "rev-parse", "--verify", f"{base_sha}^{{commit}}"))
-    if not re.fullmatch(r"[0-9a-fA-F]{40,64}", commit):
+    if not GIT_OBJECT_ID.fullmatch(commit.lower()):
         raise RuntimeContractError("The base did not resolve to a commit")
     if commit.lower() == head_sha.lower():
         raise RuntimeContractError("The base resolves to the pull-request head")
@@ -1543,7 +1543,7 @@ def materialize_reviewer(
     if file_presence.is_directory(destination) and any(destination.iterdir()):
         raise RuntimeContractError("Reviewer materialization destination must be empty")
     if guideline_commit is not None:
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", guideline_commit):
+        if not GIT_OBJECT_ID.fullmatch(guideline_commit):
             raise RuntimeContractError("Guideline commit is invalid")
         resolved = output_line(
             _run_git(checkout, runner, "rev-parse", "--verify", f"{guideline_commit}^{{commit}}")
