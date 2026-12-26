@@ -277,6 +277,13 @@ class BackoffTests(unittest.TestCase):
             client.run(["api", "user"])
         self.assertEqual(4, context.exception.returncode)
 
+    def test_a_gh_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        for code, ended in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            client, _ = client_for(scripted(CommandResult(code, "", ""))[0])
+            with self.subTest(code=code), self.assertRaises(GitHubError) as context:
+                client.run(["api", "user"])
+            self.assertEqual(f"gh api failed with exit code {ended}", str(context.exception))
+
     def test_a_refused_api_request_carries_the_reasons_its_body_gives(self) -> None:
         reason = "The listed users cannot be searched either because the users do not exist\nor you cannot view them."
         body = json.dumps(

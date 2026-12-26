@@ -108,6 +108,7 @@ from bounded_process import (
 from executable_locator import Found, located_command
 from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
+from process_exit import stated_exit
 from text_lines import output_lines as output_lines
 from text_lines import text_lines
 
@@ -759,7 +760,10 @@ def command_name(arguments: Sequence[str]) -> str:
 def failure_message(arguments: Sequence[str], result: GitResult) -> str:
     """What a failed `git <arguments>` says, on one bounded line: git's stderr as `reason_line` gives it, or, when it
     printed none, the subcommand and the exit code. A caller that reads git's own lines reads `result.stderr`."""
-    return reason_line(result.stderr) or f"{command_name(arguments)} failed with exit code {result.returncode}"
+    return (
+        reason_line(result.stderr)
+        or f"{command_name(arguments)} failed with exit code {stated_exit(result.returncode)}"
+    )
 
 
 def failure(arguments: Sequence[str], result: GitResult, message: str | None = None) -> GitError:

@@ -604,17 +604,22 @@ class ShellCheckBatchTests(unittest.TestCase):
 
     def test_a_batch_that_fails_printing_nothing_is_named_by_its_exit_code(self) -> None:
         units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
-        for output in ("", " \r\n\t\n"):
+        for code, output, ended in (
+            (3, "", "3"),
+            (3, " \r\n\t\n", "3"),
+            (-15, "", "-15 (status SIGTERM)"),
+            (3_221_225_477, "", "3221225477 (status 0xC0000005)"),
+        ):
             with (
-                self.subTest(output=output),
-                mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(3, output)),
+                self.subTest(code=code, output=output),
+                mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(code, output)),
                 self.assertRaises(DeployError) as raised,
             ):
                 render._run_shellcheck(units, "shellcheck", WORKSPACE)
             self.assertEqual(
                 (
                     "ERROR: ShellCheck failed for rendered content",
-                    "ShellCheck exited with code 3 and printed nothing",
+                    f"ShellCheck exited with code {ended} and printed nothing",
                     render.SHELLCHECK_FAILED_REMEDY,
                 ),
                 raised.exception.lines,
@@ -716,10 +721,16 @@ class RenderedRefusalStepTests(unittest.TestCase):
     def test_a_bash_syntax_check_that_fails_printing_nothing_is_bash_s_failure_not_the_source_s(self) -> None:
         # A Bash that printed nothing has said nothing about the source, so the step is to check Bash, as ShellCheck's.
         units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
-        for output in ("", " \r\n\t\n"):
+        for code, output, ended in (
+            (2, "", "2"),
+            (2, " \r\n\t\n", "2"),
+            (-15, "", "-15 (status SIGTERM)"),
+            (3_221_225_477, "", "3221225477 (status 0xC0000005)"),
+        ):
+            result = platform_support.ToolResult(code, output)
             with (
-                self.subTest(output=output),
-                mock.patch.object(render, "run_bash_syntax_check", return_value=platform_support.ToolResult(2, output)),
+                self.subTest(code=code, output=output),
+                mock.patch.object(render, "run_bash_syntax_check", return_value=result),
                 self.assertRaises(DeployError) as raised,
             ):
                 render._check_bash_syntax(units, "/opt/my tools/bash", WORKSPACE)
@@ -727,7 +738,7 @@ class RenderedRefusalStepTests(unittest.TestCase):
             self.assertEqual(
                 (
                     f"ERROR: {platform_support.BASH_NAME} failed checking rendered Bash syntax: s/scripts/run.sh",
-                    "bash exited with code 2 and printed nothing",
+                    f"bash exited with code {ended} and printed nothing",
                     f"Check that the {platform_support.BASH_NAME} at /opt/my tools/bash runs, then retry.",
                 ),
                 raised.exception.lines,
@@ -790,11 +801,16 @@ class RenderedRefusalStepTests(unittest.TestCase):
         )
 
     def test_a_powershell_parse_that_fails_printing_nothing_is_powershell_s_failure_not_the_source_s(self) -> None:
-        for output in ("", " \r\n\t\n"):
+        for code, output, ended in (
+            (3, "", "3"),
+            (3, " \r\n\t\n", "3"),
+            (-15, "", "-15 (status SIGTERM)"),
+            (3_221_225_477, "", "3221225477 (status 0xC0000005)"),
+        ):
             with (
                 tempfile.TemporaryDirectory() as temporary,
-                self.subTest(output=output),
-                mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(3, output)),
+                self.subTest(code=code, output=output),
+                mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(code, output)),
                 self.assertRaises(DeployError) as raised,
             ):
                 render._parse_powershell({"s/run.ps1": b"function Broken {\n"}, Path(temporary), "/opt/my tools/pwsh")
@@ -802,7 +818,7 @@ class RenderedRefusalStepTests(unittest.TestCase):
             self.assertEqual(
                 (
                     "ERROR: PowerShell failed parsing rendered .ps1 files",
-                    "pwsh exited with code 3 and printed nothing",
+                    f"pwsh exited with code {ended} and printed nothing",
                     "Check that the PowerShell at /opt/my tools/pwsh runs, then retry.",
                 ),
                 raised.exception.lines,
