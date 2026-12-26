@@ -290,7 +290,7 @@ def link(target: Path, path: Path) -> None:
     try:
         path.symlink_to(target)
     except OSError as error:
-        if not _privilege_withheld(error):
+        if sys.platform != "win32" or not _privilege_withheld(error):
             raise
         folder = target.parent / f"{target.name}.folder"
         folder.mkdir(exist_ok=True)
