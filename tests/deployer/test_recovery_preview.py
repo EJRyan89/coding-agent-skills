@@ -472,8 +472,7 @@ class PreviewIOTests(unittest.TestCase):
                 )
                 # The reason is the errno's own text; the disk's may be the platform's wording of it instead.
                 self.assertEqual(os.strerror(errno.ENOENT), previewed.exception.strerror)
-        self.preview.remove(self.root / "unmade")
-        self.preview.remove(beta)
+        self.preview.remove_empty_folder(beta)
         with self.assertRaises(FileNotFoundError):
             self.preview.relocate(self.alpha, beta / "alpha")
         self.preview.relocate(self.alpha, beta)
@@ -526,6 +525,26 @@ class PreviewIOTests(unittest.TestCase):
             made.relocate(self.alpha, self.root / "run" / "alpha")
 
     @DENIABLE
+    def test_a_read_only_file_and_a_link_to_a_read_only_folder_move_to_another_folder(self) -> None:
+        # Only a folder is written in as it changes the folder that holds it: neither a file nor a link is.
+        beta = self.root / "beta"
+        beta.mkdir()
+        link, item = self.root / "link", self.root / "item.md"
+        make_directory_link(link, self.alpha)
+        item.write_text("item\n", encoding="utf-8")
+        self.laid_out()
+        with read_only(self.alpha), read_only(item):
+            for source in (link, item):
+                moved = beta / source.name
+                with self.subTest(source=source.name):
+                    preview = PreviewIO()
+                    preview.relocate(source, moved)
+                    self.assertTrue(preview.is_occupied(moved))
+                    DISK.relocate(source, moved)
+                    self.assertFalse(file_presence.is_occupied(source))
+                    DISK.relocate(moved, source)
+
+    @DENIABLE
     def test_a_journal_this_account_cannot_write_takes_no_line(self) -> None:
         journal_file = self.root / "journal.jsonl"
         journal_file.write_text("", encoding="utf-8")
@@ -555,7 +574,9 @@ class PreviewIOTests(unittest.TestCase):
 
     def test_a_removed_path_and_everything_below_it_read_as_nothing(self) -> None:
         self.preview.make_directories(self.alpha / "made")
-        self.preview.remove(self.alpha)
+        self.preview.remove_empty_folder(self.alpha / "made")
+        self.preview.remove_file(self.alpha / "SKILL.md")
+        self.preview.remove_empty_folder(self.alpha)
         for path in (self.alpha, self.alpha / "SKILL.md", self.alpha / "made"):
             self.assertFalse(self.preview.is_occupied(path))
             self.assertFalse(self.preview.is_directory(path, other_is_absent=True))
@@ -598,7 +619,7 @@ class PreviewIOTests(unittest.TestCase):
         spare = self.root / ".alpha.deploying-del.0002"
         self.preview.relocate(self.alpha, spare)
         self.assertEqual([left, spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
-        self.preview.remove(left)
+        self.preview.remove_empty_folder(left)
         self.assertEqual([spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
         # The preview refuses it itself, so a folder it made, which the disk never lists, refuses it too.
         made = self.root / "made"
@@ -681,7 +702,7 @@ class PreviewIOTests(unittest.TestCase):
             # By name, a string, so the order is one platform-wide: a Windows path sorts ignoring case.
             listed = sorted(recovery_io.listing(deletion), key=lambda path: path.name)
             journal._finish_deletion(recovery_io, deleting)
-            recovery_io.remove(self.alpha)
+            recovery_io.remove_empty_folder(self.alpha)
             refused = []
             for absent in (self.alpha, self.root / "absent"):
                 with self.assertRaises(FileNotFoundError) as raised:
@@ -702,9 +723,10 @@ class PreviewIOTests(unittest.TestCase):
         self.assertEqual(on_disk, previewed)
 
     def test_a_path_is_keyed_as_its_folder_compares_names(self) -> None:
-        self.preview.remove(self.root / "ALPHA")
+        self.preview.relocate(self.alpha, self.root / "aside")
+        self.preview.make_directories(self.root / "ALPHA")
         folds = platform_support.name_key("ALPHA", self.root) == platform_support.name_key("alpha", self.root)
-        self.assertEqual(not folds, self.preview.is_occupied(self.alpha))
+        self.assertEqual(folds, self.preview.is_occupied(self.alpha))
 
     def test_a_link_moved_into_another_folder_is_never_followed_from_where_it_stood(self) -> None:
         link = self.root / "link"

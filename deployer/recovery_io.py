@@ -47,7 +47,6 @@ class RecoveryIO(Protocol):
     def canonical_directory(self, path: Path) -> str: ...
     # fsops.move, named apart from it since the write policy reads a .move(target) on any receiver as Path.move.
     def relocate(self, source: Path, destination: Path) -> None: ...
-    def remove(self, path: Path) -> None: ...
     def remove_file(self, path: Path) -> None: ...
     def remove_empty_folder(self, path: Path) -> None: ...
     def make_directories(self, path: Path) -> None: ...
@@ -127,9 +126,6 @@ class DiskIO:
 
     def relocate(self, source: Path, destination: Path) -> None:
         fsops.move(source, destination)
-
-    def remove(self, path: Path) -> None:
-        fsops.remove(path)
 
     def remove_file(self, path: Path) -> None:
         fsops.remove_file(path)
@@ -391,9 +387,6 @@ class PreviewIO:
         for moved, entry in inside:
             self._changed[self._key(moved)] = entry
         self._set(source, _Entry(source))
-
-    def remove(self, path: Path) -> None:
-        self._set(path, _Entry(path))
 
     def remove_file(self, path: Path) -> None:
         if not self.is_occupied(path):
