@@ -1809,22 +1809,27 @@ or removed fails validation until its pattern follows it.
 ### A link to nothing is missing to a reader and taken to a writer
 
 - **Rule:** A reader answers a symbolic link whose target does not exist as the path missing, never as something of
-  another kind, and a writer that read a path as missing either asks whether anything occupies it or writes through a
-  call that replaces the link itself, never one that follows it to create the file it leads to.
+  another kind, and a writer that read a path as missing never follows the link to create the file it leads to: it asks
+  whether anything occupies the path, writes through a call that replaces the link itself, or, for a file the user
+  keeps, refuses, naming the link.
 - **Why:** Nothing can be read through such a link, so "not a file" sends a user looking for something that was never
-  there; and a write that follows it creates a file wherever the link points, outside the folder the writer owns.
+  there; a write that follows it creates a file wherever the link points, outside the folder the writer owns; and a
+  write in the place of a link the user made, to a disk that is not mounted, say, leaves the file it led to with nothing
+  leading to it, as a second flag store that starts again at the first ID did.
 - **Use:** `file_presence:is_present`, `file_presence:is_directory`, `file_presence:is_there`, and
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
-  which a writer asks of a path as given before it resolves it; `atomic_file:replace_bytes`, which replaces the
-  link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
+  which a writer asks of a path as given before it resolves it; `atomic_file:replaced_file`, which refuses one where a
+  file the user keeps is written; `atomic_file:replace_bytes`, which replaces the link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
   scripts, which also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would
   put the file wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
   first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
   nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
   which places a link to nothing at each file every driven command reads and fails a run that names it as another
-  kind, refuses it otherwise than a missing file, or creates the file it leads to,
+  kind, refuses it otherwise than a missing file, creates the file it leads to, or, at an input the driver's
+  `handed_to_writer` names, does anything but refuse it,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_to_nothing_is_refused_naming_the_link_with_the_link_kept_and_nothing_made`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::FilePresenceTests::test_a_link_to_nothing_reads_as_missing_and_occupies_its_place`,
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
   which drives each deployer write,
@@ -1899,8 +1904,8 @@ or removed fails validation until its pattern follows it.
   graph or a profile, has no such file to keep, and its path may lie in a checkout somebody else wrote, whose link may
   lead to any file of the user's: writing through it would overwrite that file. A file a checkout tracks is on that
   side too, since a branch may commit the link.
-- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and takes the link's own place
-  only where the link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
+- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and refuses a link that leads to
+  nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
   which refuses a link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with
   another hard link or one that is read-only before GitHub is asked.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to_and_the_mode_it_has`,

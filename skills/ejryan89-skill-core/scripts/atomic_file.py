@@ -31,7 +31,7 @@ replaces the first, so a refusal leaves them all as they were.
 
 A file the user names or keeps, such as a history or a configuration, may be a link the user made, into a synced or a
 dotfiles folder, so its writer replaces `replaced_file` of it: the file the link leads to is written, with the mode it
-has, and the link stays.
+has, and the link stays. While that file is not there, `replaced_file` refuses the link rather than give up its place.
 """
 
 from __future__ import annotations
