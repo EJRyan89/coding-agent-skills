@@ -26,7 +26,7 @@ import review_runtime
 import review_specialists as rs
 import skill_roots
 import snapshot_manifest
-from review_io import PersistenceError, read_json
+from review_io import PersistenceError, atomic_write_json, read_json
 from review_records import CarriedFinding, Comment, validate_adapter_result
 from review_runtime import (
     GENERIC_SPECIALIST,
@@ -2589,6 +2589,17 @@ class EntrypointAnalyzerTests(unittest.TestCase):
                         rs.entrypoint_analyzer_error(run, [self.FINDING])
                 else:
                     self.assertIsNotNone(rs.entrypoint_analyzer_error(run, [self.FINDING]))
+
+    def test_the_inventory_no_script_reads_back_is_written_past_the_bound_other_files_are_held_to(self) -> None:
+        run = self.run_folder(None)
+        source = run / "source"
+        source.mkdir()
+        (source / ".editorconfig").write_text("[*.cs]\ndotnet_diagnostic.SA1515.severity = error\n", encoding="utf-8")
+        snapshot = {"source_hashes": {".editorconfig": "0" * 64}, "excluded_paths": {}}
+        with mock.patch.dict(atomic_write_json.__kwdefaults__, {"maximum_bytes": 16}):
+            inventory = rs.write_entrypoint_analyzers(run, source, snapshot)
+        self.assertEqual("analyzers.json", inventory.name)
+        self.assertGreater(inventory.stat().st_size, 16)
 
     def test_a_listing_prepare_could_not_read_back_is_refused_where_it_is_written(self) -> None:
         run = self.run_folder(None)

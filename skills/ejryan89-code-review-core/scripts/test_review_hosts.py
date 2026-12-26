@@ -694,7 +694,7 @@ class AddedRootTests(unittest.TestCase):
         source = RuntimeHostTests._write_request_with_snapshot(run, run / "request.json")
         manifest = source / SOURCE_SNAPSHOT_MANIFEST
         text = manifest.read_text(encoding="utf-8")
-        # As the manifest of a large tree holds, within the snapshot's file-count limit.
+        # As the manifest of a large tree may hold.
         manifest.write_text(text + " " * (4 * 1024 * 1024), encoding="utf-8")
         self.review(run, reviewer)
         self.assertEqual({"protocol_version": 1}, json.loads((run / "result.json").read_text(encoding="utf-8")))
