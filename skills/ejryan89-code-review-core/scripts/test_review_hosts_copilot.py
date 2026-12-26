@@ -104,6 +104,7 @@ class Copilot:
     request: dict[str, Any] = field(default_factory=dict)  # dotted request fields replaced, values formatted
     request_text: str | None = None  # the whole request file, in place of the request
     snapshot_repository: str = "example/one"
+    held: dict[str, bytes] = field(default_factory=dict)  # code files kept in an agent folder, by held path
     stamp: bool = False  # pass the stamp prepare would take, with Example.cs dated a minute before the manifest
     after_stamp: str | None = None  # then "changed" (Example.cs), "added" (Added.cs), or "touched" (dated now)
     materialization_schema: int = 1
@@ -644,14 +645,20 @@ class CopilotHostTests(unittest.TestCase):
         for snapshot in (paths["source"], root / "outside"):
             snapshot.mkdir(parents=True)
             (snapshot / "Example.cs").write_bytes(SOURCE)
+            for held, content in copilot.held.items():
+                snapshot.joinpath(*held.split("/")).parent.mkdir(parents=True, exist_ok=True)
+                snapshot.joinpath(*held.split("/")).write_bytes(content)
+            hashes = {"Example.cs": SOURCE, **copilot.held}
+            named = {held.removeprefix("source-snapshot-text/").replace("dot-", "."): held for held in copilot.held}
             (snapshot / "source-snapshot.json").write_text(
                 json.dumps(
                     {
                         "schema_version": 1,
                         "repository": copilot.snapshot_repository,
                         "source_commit": HEAD,
-                        "source_hashes": {"Example.cs": _sha(SOURCE)},
+                        "source_hashes": {path: _sha(content) for path, content in hashes.items()},
                         "excluded_paths": {},
+                        **({"held": named} if named else {}),
                     }
                 ),
                 encoding="utf-8",
@@ -951,6 +958,31 @@ class CopilotHostTests(unittest.TestCase):
         self.assertTrue(
             {"--deny-tool=shell", "--deny-tool=url", "--deny-tool=memory", "--deny-tool=ask_user"}.issubset(command)
         )
+
+    def test_the_host_s_reviewer_is_told_where_an_agent_folder_s_code_is_held_and_may_read_it(self) -> None:
+        # The host's prompt names no command, so this sentence is all that leads its reviewer to an unchanged held
+        # file, which must lie in the one folder the command adds, under the SOURCE_ROOT the prompt names.
+        held = "source-snapshot-text/dot-claude/hooks/a.py"
+        for files, told in (({held: b"def helper():\n    return 1\n"}, 1), ({}, 0)):
+            with self.subTest(told=told):
+                copilot = Copilot(held=files)
+                paths = self.materialize(copilot)
+                events, error = self.call(copilot, paths)
+                self.assertIsNone(error)
+                command, prompt = events[1][1], events[1][4]
+                self.assertEqual(
+                    told,
+                    " ".join(prompt.split()).count(
+                        "SOURCE_ROOT holds a code file kept in an agent folder in source-snapshot-text, with each "
+                        "agent folder's dot spelled dot-: .claude/hooks/a.py as "
+                        "source-snapshot-text/dot-claude/hooks/a.py."
+                    ),
+                )
+                self.assertIn(f"\nSOURCE_ROOT={paths['source']}\n", prompt)
+                [added] = [argument for argument in command if argument.startswith("--add-dir=")]
+                self.assertTrue(paths["source"].joinpath(*held.split("/")).is_relative_to(added.partition("=")[2]))
+                self.assertIn("view", command)
+                self.assertIn("--allow-tool=read", command)
 
     def test_without_an_executable_copilot_is_found_after_the_isolation_root_is_made(self) -> None:
         copilot = Copilot(executable=None)

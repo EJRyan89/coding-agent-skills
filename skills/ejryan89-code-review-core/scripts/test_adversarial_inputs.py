@@ -301,6 +301,7 @@ class AdversarialFixture(unittest.TestCase):
     temporary folder this test owns."""
 
     maxDiff = None
+    SKILL = "review/SKILL.md"  # the entrypoint `entrypoint_reviewer` names
 
     @override
     def setUp(self) -> None:
@@ -364,6 +365,19 @@ class AdversarialFixture(unittest.TestCase):
             },
             self.config_path,
         )
+
+    def entrypoint_reviewer(self) -> None:
+        """Name a repository entrypoint reviewer, `SKILL`, with no manifest."""
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["repositories"][REPOSITORY]["reviewer"] = {
+            "id": "team",
+            "protocol_version": 1,
+            "trusted_ref": None,
+            "scope": "repository",
+            "manifest_path": None,
+            "skill": self.SKILL,
+        }
+        write_config(config, self.config_path)
 
     def pull_request(self, head: Entries, base: Entries = BASE) -> tuple[str, str]:
         """Commit the base and the head in the checkout, as main and the pull request's ref. Returns them."""
@@ -3619,21 +3633,6 @@ class ClosingIssueTests(AdversarialFixture):
 
 
 class EntrypointPromptTests(AdversarialFixture):
-    SKILL = "review/SKILL.md"
-
-    def entrypoint_reviewer(self) -> None:
-        """Name a repository entrypoint reviewer, `SKILL`, with no manifest."""
-        config = json.loads(self.config_path.read_text(encoding="utf-8"))
-        config["repositories"][REPOSITORY]["reviewer"] = {
-            "id": "team",
-            "protocol_version": 1,
-            "trusted_ref": None,
-            "scope": "repository",
-            "manifest_path": None,
-            "skill": self.SKILL,
-        }
-        write_config(config, self.config_path)
-
     def test_an_entrypoint_prompt_gives_the_request_s_facts_and_none_of_the_author_s_text(self) -> None:
         # A repository entrypoint reviewer starts from one prompt, as a specialist does, so the prompt carries the
         # request's facts. The author writes the title, the branch name, the description, and a comment: none of
