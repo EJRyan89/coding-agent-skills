@@ -136,7 +136,7 @@ def test_a_clean_push_says_what_it_read(clone: Path, listed: Path, capsys: pytes
     commit(clone, {"a.txt": "one\n", "b.txt": "two\n"})
     commit(clone, {"a.txt": "three\n"})
     found = scan(listed, clone, capsys, update(clone, "refs/heads/main", held=git(clone, "rev-parse", "origin/main")))
-    assert found == (0, ["SCANNED 2 commits, 3 file versions, 1 refs", "CLEAN"])
+    assert found == (0, ["SCANNED 2 commits, 3 file versions, 1 refs, 0 already published", "CLEAN"])
 
 
 def test_each_commit_is_read_whole_message_and_people(
@@ -150,7 +150,7 @@ def test_each_commit_is_read_whole_message_and_people(
     assert found == (
         1,
         [
-            "SCANNED 3 commits, 0 file versions, 1 refs",
+            "SCANNED 3 commits, 0 file versions, 1 refs, 0 already published",
             f"HIT {first[:12]} message:3 term 2",
             f"HIT {second[:12]} author term 1",
             f"HIT {third[:12]} committer term 1",
@@ -168,7 +168,7 @@ def test_a_file_version_a_later_commit_cleans_is_a_hit_at_the_commit_that_adds_i
     assert found == (
         1,
         [
-            "SCANNED 2 commits, 3 file versions, 1 refs",
+            "SCANNED 2 commits, 3 file versions, 1 refs, 0 already published",
             f"HIT {added[:12]} image.bin binary term 1",
             f"HIT {added[:12]} notes.txt:2 term 1",
             "MATCHED",
@@ -186,7 +186,10 @@ def test_a_path_a_push_adds_or_renames_to_is_a_hit_and_one_already_published_is_
     git(clone, "mv", "qzvone/old.txt", "docs/new.txt")
     commit(clone, {})
     main = update(clone, "refs/heads/main")
-    assert scan(listed, clone, capsys, main) == (0, ["SCANNED 2 commits, 1 file versions, 1 refs", "CLEAN"])
+    assert scan(listed, clone, capsys, main) == (
+        0,
+        ["SCANNED 2 commits, 1 file versions, 1 refs, 0 already published", "CLEAN"],
+    )
     git(clone, "mv", "docs/new.txt", "docs/QZVONE.txt")
     renamed = commit(clone, {})
     code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
@@ -206,7 +209,7 @@ def test_a_link_target_and_a_submodule_path_are_read(
     assert (code, lines) == (
         1,
         [
-            "SCANNED 1 commits, 1 file versions, 1 refs",
+            "SCANNED 1 commits, 1 file versions, 1 refs, 0 already published",
             f"HIT {head} link link term 1",
             f"HIT {head} vendor/[term 1] name term 1",
             "MATCHED",
@@ -227,13 +230,13 @@ def test_a_merge_is_read_for_what_no_parent_holds(
     merge = commit(clone, {"topic.txt": "one\nqzvone\n", "evil.txt": "qzvtwo qzvsix\n"}, "a merge")
     # A second root, as a merge of another history brings in.
     git(clone, "switch", "-q", "--orphan", "other")
-    root = commit(clone, {"root.txt": "qzvone\n"})
+    root = commit(clone, {"root.txt": "a qzvone here\n"})
     git(clone, "switch", "-q", "topic")
     git(clone, "merge", "-q", "--allow-unrelated-histories", "-m", "both", "other")
     code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/topic"))
     assert (code, lines[0], sorted(lines[1:-1])) == (
         1,
-        "SCANNED 4 commits, 4 file versions, 1 refs",
+        "SCANNED 4 commits, 4 file versions, 1 refs, 0 already published",
         sorted(
             [
                 f"HIT {merge[:12]} evil.txt:1 term 2",
@@ -249,7 +252,7 @@ def test_the_name_of_a_new_ref_is_read_and_a_published_one_is_not(
 ) -> None:
     git(clone, "branch", "fix/qzvone-setup")
     ref = "refs/heads/fix/qzvone-setup"
-    first = "SCANNED 0 commits, 0 file versions, 1 refs"
+    first = "SCANNED 0 commits, 0 file versions, 1 refs, 0 already published"
     found = scan(listed, clone, capsys, update(clone, ref))
     assert found == (1, [first, "HIT refs/heads/fix/[term 1]-setup name term 1", "MATCHED"])
     held = git(clone, "rev-parse", "main")
@@ -266,7 +269,7 @@ def test_an_annotated_tag_is_read_through_every_tag_it_names(
     assert found == (
         1,
         [
-            "SCANNED 0 commits, 0 file versions, 1 refs",
+            "SCANNED 0 commits, 0 file versions, 1 refs, 0 already published",
             f"HIT {outer} tagger term 1",
             f"HIT {inner} message:3 term 1",
             "MATCHED",
@@ -294,7 +297,7 @@ def test_a_push_to_no_named_remote_or_one_never_fetched_reads_every_commit(
 ) -> None:
     git(clone, "remote", "add", "other", "nowhere")
     found = scan(listed, clone, capsys, update(clone, "refs/heads/main"), remote=remote)
-    assert found == (0, ["SCANNED 1 commits, 1 file versions, 1 refs", "CLEAN"])
+    assert found == (0, ["SCANNED 1 commits, 1 file versions, 1 refs, 0 already published", "CLEAN"])
 
 
 @pytest.mark.parametrize("updates", [(), (f"(delete) {ABSENT} refs/heads/qzvone {'1' * 40}\n",)])
@@ -308,7 +311,10 @@ def test_a_push_that_publishes_nothing_needs_no_list_and_starts_no_git(
 
 def test_a_local_name_that_holds_a_space_is_read(clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]) -> None:
     line = f"HEAD@{{1 day ago}} {git(clone, 'rev-parse', 'HEAD')} refs/heads/old {ABSENT}\n"
-    assert scan(listed, clone, capsys, line) == (0, ["SCANNED 0 commits, 0 file versions, 1 refs", "CLEAN"])
+    assert scan(listed, clone, capsys, line) == (
+        0,
+        ["SCANNED 0 commits, 0 file versions, 1 refs, 0 already published", "CLEAN"],
+    )
 
 
 @pytest.mark.parametrize(
@@ -388,14 +394,160 @@ def test_a_push_scan_and_a_file_scan_are_two_runs(capsys: pytest.CaptureFixture[
     assert raised.value.code == 2
 
 
+def published(folder: Path, files: dict[str, str | None]) -> str:
+    """The commit of `files` on `main`, which the remote then holds."""
+    name = commit(folder, files)
+    git(folder, "push", "-q", "origin", "main")
+    return name
+
+
+def test_a_line_the_remote_already_holds_at_that_path_is_counted_and_not_reported(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published(clone, {"table.txt": "a\nan ordinary qzvone\nqzvtwo\nqzvsix\n"})
+    commit(clone, {"table.txt": "a changed line\nan ordinary qzvone\nqzvtwo\nqzvsix"})
+    first = "SCANNED 1 commits, 1 file versions, 1 refs, 2 already published"
+    assert scan(listed, clone, capsys, update(clone, "refs/heads/main")) == (0, [first, "CLEAN"])
+
+
+@pytest.mark.parametrize(
+    ("text", "hit"),
+    [
+        ("an ordinary qzvone\nqzvtwo\nqzvsix\na real qzvone\n", "4 term 1"),
+        ("  an ordinary qzvone\nqzvtwo\nqzvsix\n", "1 term 1"),
+        ("an ordinary qzvone\nqzvtwo\nqzvsix and more\n", "2 term 2"),
+        ("an ordinary qzvone\nqzvtwo\n\nqzvsix\n", "2 term 2"),
+    ],
+    ids=["new-line", "indented", "second-line-of-a-term-changed", "term-spread-further"],
+)
+def test_a_line_the_remote_does_not_hold_is_reported_in_a_file_that_holds_the_term(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str], text: str, hit: str
+) -> None:
+    published(clone, {"table.txt": "an ordinary qzvone\nqzvtwo\nqzvsix\n"})
+    head = commit(clone, {"table.txt": text})[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (1, [f"HIT {head} table.txt:{hit}", "MATCHED"])
+    assert lines[0].endswith(f", {2 if hit.startswith('4') else 1} already published")
+
+
+def test_a_published_line_is_reported_at_another_path(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published(clone, {"table.txt": "an ordinary qzvone\n"})
+    head = commit(clone, {"other.txt": "an ordinary qzvone\nand more\n"})[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (1, [f"HIT {head} other.txt:1 term 1", "MATCHED"])
+
+
+def test_a_moved_file_is_read_again_only_when_the_move_changes_it(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published(clone, {"table.txt": "an ordinary qzvone\n"})
+    commit(clone, {"table.txt": None, "moved.txt": "an ordinary qzvone\n"})
+    first = "SCANNED 1 commits, 1 file versions, 1 refs, 1 already published"
+    assert scan(listed, clone, capsys, update(clone, "refs/heads/main")) == (0, [first, "CLEAN"])
+    git(clone, "reset", "-q", "--hard", "HEAD~1")
+    head = commit(clone, {"table.txt": None, "moved.txt": "an ordinary qzvone\nand more\n"})[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (1, [f"HIT {head} moved.txt:1 term 1", "MATCHED"])
+
+
+def test_a_changed_binary_or_link_that_holds_a_term_asks_again(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def link(target: bytes) -> None:
+        name = git(clone, "hash-object", "-w", "--stdin", stdin=target)
+        git(clone, "update-index", "--add", "--cacheinfo", f"120000,{name},link")
+
+    (clone / "image.bin").write_bytes(b"\0qzvone\0")
+    git(clone, "add", "--", "image.bin")
+    link(b"../qzvone")
+    git(clone, "commit", "-q", "-m", "a change")
+    git(clone, "push", "-q", "origin", "main")
+    (clone / "image.bin").write_bytes(b"\0qzvone\0\0")
+    git(clone, "add", "--", "image.bin")
+    link(b"../../qzvone")
+    git(clone, "commit", "-q", "-m", "a change")
+    head = git(clone, "rev-parse", "HEAD")[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (1, [f"HIT {head} image.bin binary term 1", f"HIT {head} link link term 1", "MATCHED"])
+
+
+def test_the_name_of_a_published_path_is_not_reported_when_its_file_changes(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published(clone, {"qzvone/a.txt": "one\n"})
+    head = commit(clone, {"qzvone/a.txt": "two\n", "qzvone/b.txt": "three\n"})[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines) == (
+        1,
+        [
+            "SCANNED 1 commits, 2 file versions, 1 refs, 1 already published",
+            f"HIT {head} [term 1]/b.txt name term 1",
+            "MATCHED",
+        ],
+    )
+
+
+def test_a_branch_that_merged_main_is_held_to_what_main_publishes(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(clone, "switch", "-q", "-c", "topic")
+    commit(clone, {"topic.txt": "one\n"})
+    git(clone, "switch", "-q", "main")
+    published(clone, {"table.txt": "an ordinary qzvone\n"})
+    git(clone, "switch", "-q", "topic")
+    git(clone, "merge", "-q", "-m", "a merge", "main")
+    commit(clone, {"table.txt": "an ordinary qzvone\nand more\n"})
+    first = "SCANNED 3 commits, 2 file versions, 1 refs, 1 already published"
+    assert scan(listed, clone, capsys, update(clone, "refs/heads/topic")) == (0, [first, "CLEAN"])
+
+
+def test_with_no_tracking_ref_nothing_counts_as_published(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = published(clone, {"table.txt": "an ordinary qzvone\n"})[:12]
+    git(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines) == (
+        1,
+        [
+            "SCANNED 2 commits, 2 file versions, 1 refs, 0 already published",
+            f"HIT {head} table.txt:1 term 1",
+            "MATCHED",
+        ],
+    )
+
+
+def test_a_remote_whose_last_commit_holds_no_file_publishes_no_line(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published(clone, {"f.txt": None})
+    head = commit(clone, {"table.txt": "qzvone\n"})[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (1, [f"HIT {head} table.txt:1 term 1", "MATCHED"])
+
+
+def test_a_clean_push_never_reads_what_the_remote_holds(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published(clone, {"table.txt": "an ordinary qzvone\n"})
+    commit(clone, {"a.txt": "one\n"}, "a change")
+    client = CountingClient()
+    assert scan(listed, clone, capsys, update(clone, "refs/heads/main"), client=client)[0] == 0
+    assert "ls-tree" not in [subcommand(call) for call in client.calls]
+
+
 def documented_hook() -> list[str]:
     """The lines of the pre-push hook docs/releasing.md gives a clone's owner."""
     section = markdown_section(RELEASING.read_text(encoding="utf-8"), "## Before a push")
     assert section is not None
     lines = section.splitlines()
-    fence = next(each for each in find_fences(lines) if lines[each.opener + 1] == "#!/bin/sh")
-    assert fence.closer is not None
-    return lines[fence.opener + 1 : fence.closer]
+    fence = find_fences(lines)[0]
+    assert fence.closer == fence.opener + 2
+    # The first line is given in words, since a shell check of the document's fences takes none that opens with it.
+    assert "`#!/bin/sh`" in "".join(lines[: fence.opener])
+    return ["#!/bin/sh", lines[fence.opener + 1]]
 
 
 @pytest.fixture
@@ -444,12 +596,16 @@ def test_the_documented_hook_stops_a_push_from_a_linked_worktree(hooked: Path) -
     code, lines = push(folder, "lane")
     assert (code != 0, lines) == (
         True,
-        ["SCANNED 1 commits, 1 file versions, 1 refs", f"HIT {held[:12]} notes.txt:1 term 1", "MATCHED"],
+        [
+            "SCANNED 1 commits, 1 file versions, 1 refs, 0 already published",
+            f"HIT {held[:12]} notes.txt:1 term 1",
+            "MATCHED",
+        ],
     )
     assert git(hooked, "ls-remote", "origin", "lane") == ""
     git(folder, "reset", "-q", "--hard", "HEAD~1")
     commit(folder, {"notes.txt": "nothing here\n"})
-    assert push(folder, "lane") == (0, ["SCANNED 1 commits, 1 file versions, 1 refs", "CLEAN"])
+    assert push(folder, "lane") == (0, ["SCANNED 1 commits, 1 file versions, 1 refs, 0 already published", "CLEAN"])
     assert push(folder, "--delete", "lane") == (0, ["NOTHING_PUBLISHED"])
 
 
@@ -458,8 +614,8 @@ def test_a_push_leaves_out_what_another_worktree_has_just_pushed(hooked: Path) -
     commit(first, {"first.txt": "one\n"})
     second = worktree(hooked, "second", "first")
     commit(second, {"second.txt": "two\n"})
-    assert push(first, "first") == (0, ["SCANNED 1 commits, 1 file versions, 1 refs", "CLEAN"])
-    assert push(second, "second") == (0, ["SCANNED 1 commits, 1 file versions, 1 refs", "CLEAN"])
+    assert push(first, "first") == (0, ["SCANNED 1 commits, 1 file versions, 1 refs, 0 already published", "CLEAN"])
+    assert push(second, "second") == (0, ["SCANNED 1 commits, 1 file versions, 1 refs, 0 already published", "CLEAN"])
 
 
 def test_the_hook_s_documentation_says_what_a_hit_asks_of_a_session() -> None:

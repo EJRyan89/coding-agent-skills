@@ -23,6 +23,11 @@ deleted path, or the one a rename leaves, is not read, since a commit already pu
 merge brings in is read unless a tracking ref holds it, so a fetch out of date reads more, never less, and a push to an
 address no remote names reads every commit.
 
+A push reports no hit the remote already holds, and its SCANNED line counts each one left out: a file's line that holds
+a term, where the same path holds the same line in a commit the pushed ones leave the remote at; a file whose very
+contents are in such a commit, at any path; and a path's own name such a commit has. A changed line, link target, or
+binary file that holds a term is reported again, and so is a file both moved and changed.
+
 The list, `~/.coding-agent-skills/private-terms.txt` unless `--terms` names another, holds one term per line, read and
 refused as tools/context_probe.py's `numbered_terms` says. A term with a character outside ASCII is refused too, by
 its line's number, since a text can write an accented letter as one character or as two; the whole ASCII part beside
@@ -72,7 +77,7 @@ from console import run_main
 import argparse
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import file_presence
@@ -95,8 +100,9 @@ LS_TREE = [OWN_OBJECTS, "ls-tree", "-r", "-z", "--full-tree"]
 CAT_FILE = [OWN_OBJECTS, "cat-file", "--batch"]
 # How many objects one `git cat-file` is asked for, so a long history's are never all held at once.
 BATCH_OBJECTS = 2000
-# The commits a push publishes, each after its parents; the tips and what to leave out follow.
-REV_LIST = [OWN_OBJECTS, "rev-list", "--reverse", "--topo-order"]
+# The commits a push publishes, each after its parents, and the commits they leave the remote at; the tips and what to
+# leave out follow.
+REV_LIST = [OWN_OBJECTS, "rev-list", "--reverse", "--topo-order", "--boundary"]
 # Each path that differs from every parent's in each commit named on stdin, a first commit's all: with --no-renames, a
 # rename is an addition and a deletion. --always names a commit with no such path, so each one asked for is answered.
 DIFF_TREE = [
@@ -168,6 +174,19 @@ class Scanned:
     hits: list[str]
 
 
+@dataclass(frozen=True)
+class Held:
+    """What a push's remote already holds: the paths and blobs of the commits the pushed ones leave it at, and, by path,
+    each line there that holds a term, as the term's number and the text of the lines it spans."""
+
+    paths: frozenset[str] = frozenset()
+    blobs: frozenset[str] = frozenset()
+    lines: Mapping[str, frozenset[tuple[int, str]]] = field(default_factory=dict)
+
+
+NOTHING_HELD = Held()
+
+
 class Matcher:
     """The list's terms, each found and named by its line's number in the list."""
 
@@ -185,13 +204,17 @@ class Matcher:
         """The number of each term `text` holds, in order."""
         return sorted({number for _, _, number in self.spans(text)})
 
-    def lines(self, text: str) -> list[tuple[int, int]]:
-        """Each line of `text` a term starts on, with the term's number, in order."""
+    def lines(self, text: str) -> list[tuple[int, int, str]]:
+        """Each line of `text` a term starts on, with the term's number and the text of the lines it spans, in order."""
         spans = self.spans(text)
         if not spans:
             return []
-        starts = line_starts(text)
-        return sorted({(line_index(starts, start) + 1, number) for start, _, number in spans})
+        starts = [*line_starts(text), len(text)]
+        found = set()
+        for start, end, number in spans:
+            first, last = line_index(starts, start), line_index(starts, end - 1)
+            found.add((first + 1, number, text[starts[first] : starts[last + 1]].rstrip("\r\n")))
+        return sorted(found)
 
     def shown(self, text: str) -> str:
         """`text` on one line, with `[term <n>]` in place of each term it holds or its one line would show."""
@@ -249,8 +272,7 @@ def head_commit(repository: Path, client: GitClient, matcher: Matcher) -> str:
 
 
 def entries(repository: Path, client: GitClient, matcher: Matcher, commit: str) -> list[Entry]:
-    """Every entry of `commit`'s tree, in git's order, or a ScanError for one this cannot read or when it lists none,
-    since a scan that read nothing found nothing."""
+    """Every entry of `commit`'s tree, in git's order, or a ScanError for one this cannot read."""
     try:
         records = client.names([*LS_TREE, commit], directory=repository)
     except GitError as error:
@@ -261,8 +283,6 @@ def entries(repository: Path, client: GitClient, matcher: Matcher, commit: str) 
         if found is None:
             raise ScanError(f"git ls-tree printed an entry this cannot read: {matcher.shown(record)[:200]}")
         listed.append(Entry(found["mode"], found["kind"], found["name"], found["path"]))
-    if not listed:
-        raise ScanError(f"the commit {commit} holds no file to scan")
     return listed
 
 
@@ -314,16 +334,25 @@ def matched_blobs(
     return len(ordered), {name: text for name, _, text in read if matcher.terms(text)}
 
 
-def content_hits(matcher: Matcher, place: str, each: Entry, matched: Mapping[str, str]) -> list[str]:
-    """The HIT lines of the file or link target `each` names, shown at `place`."""
+def content_hits(
+    matcher: Matcher, place: str, each: Entry, matched: Mapping[str, str], held: Held = NOTHING_HELD
+) -> list[str]:
+    """The HIT lines of the file or link target `each` names, shown at `place`, but those `held` has."""
     text = matched.get(each.name)
-    if each.kind != "blob" or text is None:
+    if each.kind != "blob" or text is None or each.name in held.blobs:
         return []
     if each.mode == LINK_MODE:
         return [f"HIT {place} link term {number}" for number in matcher.terms(text)]
     if "\0" in text[:BINARY_PROBE_CHARACTERS]:
         return [f"HIT {place} binary term {number}" for number in matcher.terms(text)]
-    return [f"HIT {place}:{line} term {number}" for line, number in matcher.lines(text)]
+    known = held.lines.get(each.path, frozenset())
+    asked = {(line, number) for line, number, spanned in matcher.lines(text) if (number, spanned) not in known}
+    return [f"HIT {place}:{line} term {number}" for line, number in sorted(asked)]
+
+
+def term_lines(matcher: Matcher, text: str) -> list[tuple[int, int]]:
+    """Each line of `text` a term starts on, once for each term, with the term's number, in order."""
+    return sorted({(line, number) for line, number, _ in matcher.lines(text)})
 
 
 def name_hits(matcher: Matcher, place: str, name: str) -> list[str]:
@@ -336,6 +365,8 @@ def scan_commit(repository: Path, client: GitClient, matcher: Matcher) -> Scanne
     tree's order."""
     commit = head_commit(repository, client, matcher)
     listed = entries(repository, client, matcher, commit)
+    if not listed:
+        raise ScanError(f"the commit {commit} holds no file to scan")
     _, matched = matched_blobs(repository, client, matcher, listed)
     links = [each for each in listed if each.kind == "blob" and each.mode == LINK_MODE]
     files = [each for each in listed if each.kind == "blob" and each.mode != LINK_MODE]
@@ -372,7 +403,7 @@ def object_hits(matcher: Matcher, name: str, text: str) -> list[str]:
         for header in re.split(r"\n(?! )", headers)
         for number in matcher.terms(header)
     ]
-    return found + [f"HIT {place} message:{line} term {number}" for line, number in matcher.lines(message)]
+    return found + [f"HIT {place} message:{line} term {number}" for line, number in term_lines(matcher, message)]
 
 
 def pushed_tips(
@@ -399,18 +430,35 @@ def pushed_tips(
 
 def pushed_commits(
     repository: Path, client: GitClient, matcher: Matcher, tips: Sequence[str], remote: str
-) -> list[str]:
-    """Each commit `tips` reach that no tracking ref of `remote` holds, parents first."""
+) -> tuple[list[str], list[str]]:
+    """Each commit `tips` reach that no tracking ref of `remote` holds, parents first, and each parent of one that a
+    tracking ref does hold, where the pushed commits leave the remote."""
     if not tips:
-        return []
+        return [], []
     # An address, which no configured remote is named, has no tracking ref, and may hold a character --remotes globs.
     named = remote in git_output(repository, client, matcher, ["remote"]).splitlines()
     left_out = ["--not", f"--remotes={remote}"] if named else []
-    commits = git_output(repository, client, matcher, [*REV_LIST, *tips, *left_out]).splitlines()
-    unread = next((each for each in commits if not OBJECT_NAME.fullmatch(each)), None)
+    printed = git_output(repository, client, matcher, [*REV_LIST, *tips, *left_out]).splitlines()
+    unread = next((each for each in printed if not OBJECT_NAME.fullmatch(each.removeprefix("-"))), None)
     if unread is not None:
         raise ScanError(f"git rev-list printed a commit this cannot read: {matcher.shown(unread)[:200]}")
-    return commits
+    # git marks a boundary commit with a leading `-`.
+    commits = [each for each in printed if not each.startswith("-")]
+    return commits, [each.removeprefix("-") for each in printed if each.startswith("-")]
+
+
+def held_by_remote(
+    repository: Path, client: GitClient, matcher: Matcher, boundary: Sequence[str], asked: frozenset[str]
+) -> Held:
+    """What the `boundary` commits hold, with the lines that hold a term at each path of `asked`."""
+    listed = [each for commit in boundary for each in entries(repository, client, matcher, commit)]
+    versions = [each for each in listed if each.path in asked]
+    _, matched = matched_blobs(repository, client, matcher, versions)
+    lines: dict[str, frozenset[tuple[int, str]]] = {}
+    for each in versions:
+        found = matcher.lines(matched.get(each.name, ""))
+        lines[each.path] = lines.get(each.path, frozenset()) | {(number, spanned) for _, number, spanned in found}
+    return Held(frozenset(each.path for each in listed), frozenset(each.name for each in listed), lines)
 
 
 def added_entries(
@@ -420,20 +468,20 @@ def added_entries(
     if not commits:
         return {}
     request = "".join(f"{commit}\n" for commit in commits).encode("ascii")
-    fields = iter(git_output(repository, client, matcher, DIFF_TREE, request).split("\0"))
+    records = iter(git_output(repository, client, matcher, DIFF_TREE, request).split("\0"))
     added: dict[str, list[Entry]] = {}
     commit = None
-    for field in fields:
-        if OBJECT_NAME.fullmatch(field):
-            commit = field
+    for record in records:
+        if OBJECT_NAME.fullmatch(record):
+            commit = record
             added[commit] = []
             continue
-        found = CHANGE.fullmatch(field)
-        path = next(fields, "") if found else ""
+        found = CHANGE.fullmatch(record)
+        path = next(records, "") if found else ""
         if found is None or commit is None or not path:
-            if field == "" and next(fields, None) is None:
+            if record == "" and next(records, None) is None:
                 break  # what follows the last NUL
-            raise ScanError(f"git diff-tree printed an entry this cannot read: {matcher.shown(field)[:200]}")
+            raise ScanError(f"git diff-tree printed an entry this cannot read: {matcher.shown(record)[:200]}")
         if found["mode"] != ABSENT_MODE:
             kind = "commit" if found["mode"] == SUBMODULE_MODE else "blob"
             added[commit].append(Entry(found["mode"], kind, found["name"], path))
@@ -444,19 +492,31 @@ def added_entries(
 
 def scan_push(repository: Path, client: GitClient, matcher: Matcher, updates: Sequence[Update], remote: str) -> Scanned:
     """The scan of what `updates` publish to `remote`: the HIT lines of the names of its new refs, then its tags', then
-    each commit's, parents first."""
+    each commit's, parents first, but those the remote already holds, which are counted."""
     tips, tag_hits = pushed_tips(repository, client, matcher, updates)
-    commits = pushed_commits(repository, client, matcher, tips, remote)
+    commits, boundary = pushed_commits(repository, client, matcher, tips, remote)
     added = added_entries(repository, client, matcher, commits)
-    versions, matched = matched_blobs(repository, client, matcher, [each for some in added.values() for each in some])
+    entered = [each for some in added.values() for each in some]
+    versions, matched = matched_blobs(repository, client, matcher, entered)
+    asked = frozenset(each.path for each in entered if each.name in matched or matcher.terms(each.path))
+    held = held_by_remote(repository, client, matcher, boundary, asked) if asked else NOTHING_HELD
     hits = [hit for each in updates if each.new for hit in name_hits(matcher, matcher.shown(each.ref), each.ref)]
     hits += tag_hits
+    left_out = 0
     for commit, _, text in read_objects(repository, client, matcher, dict.fromkeys(commits, "a commit"), "commit"):
         hits += object_hits(matcher, commit, text)
         for each in added[commit]:
             place = f"{commit[:SHOWN_NAME]} {matcher.shown(each.path)}"
-            hits += [*name_hits(matcher, place, each.path), *content_hits(matcher, place, each, matched)]
-    counts = f"SCANNED {len(commits)} commits, {versions} file versions, {len(updates)} refs"
+            names = name_hits(matcher, place, each.path)
+            new = [
+                *([] if each.path in held.paths else names),
+                *content_hits(matcher, place, each, matched, held),
+            ]
+            left_out += len(names) + len(content_hits(matcher, place, each, matched)) - len(new)
+            hits += new
+    counts = (
+        f"SCANNED {len(commits)} commits, {versions} file versions, {len(updates)} refs, {left_out} already published"
+    )
     return Scanned([counts], hits)
 
 
@@ -484,7 +544,7 @@ def scan_files(paths: Sequence[Path], matcher: Matcher) -> Scanned:
     hits = [
         f"HIT {matcher.shown(str(path))}:{line} term {number}"
         for path, text in texts
-        for line, number in matcher.lines(text)
+        for line, number in term_lines(matcher, text)
     ]
     return Scanned([f"SCANNED {len(texts)} files"], hits)
 
