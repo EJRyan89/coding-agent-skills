@@ -11,6 +11,7 @@ from unittest import mock
 from harness import DeployerTestCase, forward
 
 from deployer import config, configure, platform_support
+from deployer.arguments import CONFIGURE_COMMAND_LINE
 
 
 class ConfigureTests(DeployerTestCase):
@@ -162,7 +163,10 @@ class ConfigureTests(DeployerTestCase):
         target = self.config_file()
         target.parent.mkdir(parents=True)
         target.symlink_to(self.root / "away" / target.name)
-        reason = f"{forward(target)}: a link to a file that is not there; bring the file back, or remove the link\n"
+        reason = (
+            f"{forward(target)}: a link to a file that is not there; bring the file back, or remove the link\n"
+            f"Once the file is back, retry; once the link is removed, run '{CONFIGURE_COMMAND_LINE}'.\n"
+        )
         for arguments in ((), ("--reset",)):
             with self.subTest(arguments=arguments):
                 result = self.configure(*arguments, stdin=f"{forward(self.repos)}\n\n\n\n\n")
