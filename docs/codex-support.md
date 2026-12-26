@@ -40,6 +40,12 @@ Codex's Windows sandbox has the implementations that OpenAI's [Windows sandbox](
 - **Elevated** is OpenAI's fallback. It runs commands as dedicated lower-privilege Windows users, which a one-time setup creates with an administrator's approval ([Windows sandbox](https://learn.chatgpt.com/docs/windows/windows-sandbox)): Codex asks for it, through a Windows administrator prompt, the first time it needs the sandbox. If that prompt was dismissed, type `/setup-default-sandbox` in Codex to run the setup later: the command appears on Windows while Codex is using the degraded sandbox, and it follows the same administrator setup ([developer commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)). The setup is per machine: the credentials it stores are bound to the machine, so a `~/.codex` folder copied from another one needs it again, as [Setting up a machine](setting-up-a-machine.md) shows. On a managed machine where you are not an administrator, IT runs that setup for your account with `codex sandbox setup --elevated --user '<domain>\<user>' --codex-home '<your .codex folder>'`, which also saves the setting.
 - **Unelevated** is a weaker legacy fallback, for a machine whose policy allows neither of the others.
 
+To try an implementation before you save it, name it for one command, here MXC, which prints `MXC_OK` where the device supports it ([Windows sandbox](https://learn.chatgpt.com/docs/windows/windows-sandbox)):
+
+```powershell
+codex -c windows.sandbox=mxc sandbox --include-managed-config --permission-profile :workspace -- cmd.exe /d /c echo MXC_OK
+```
+
 For MXC with the elevated fallback, add this to `~/.codex/config.toml`:
 
 ```toml
