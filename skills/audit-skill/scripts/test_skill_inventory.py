@@ -1762,6 +1762,26 @@ class ScanTests(TemporaryTestCase):
                 self.assertEqual(0, code, error)
                 self.assertEqual(["generated-code"] if cued else [], [entry.split()[3] for entry in lines if entry])
 
+    def test_a_runtime_prompt_s_writer_is_the_nearest_script_of_any_suffix_and_never_a_data_file(self) -> None:
+        # A script whose suffix the search lacked was passed over for an earlier one, which wrote no prompt, and a
+        # data file whose suffix starts with a script's was cut short and named.
+        for name in ("write.rb", "write.pl", "write.php", "write.ts", "write.cjs", "write.py"):
+            with self.subTest(name):
+                skill = write(
+                    self.root / "SKILL.md",
+                    "```bash\n"
+                    'python -B "${CLAUDE_SKILL_DIR}/scripts/list.py"\n'
+                    f'run "${{CLAUDE_SKILL_DIR}}/scripts/{name}"\n'
+                    "cp ${CLAUDE_SKILL_DIR}/scripts/roles.json .\n"
+                    "```\n"
+                    "Start one subagent with this prompt: `Read <prompt file> and follow it.`\n",
+                )
+                _, lines, _ = run("scan", str(skill))
+                self.assertEqual(
+                    [f"RUNTIME_PROMPT {skill.as_posix()} 6 ${{CLAUDE_SKILL_DIR}}/scripts/{name}"],
+                    [line for line in lines if line.startswith("RUNTIME_PROMPT ")],
+                )
+
     def test_per_item_commands_relayed_output_replies_and_runtime_prompts(self) -> None:
         delegation = "Start one subagent per role with this prompt: `Read <prompt file> and follow it.`\n"
         skill = write(
@@ -10686,7 +10706,7 @@ def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
             id="a-script-s-name",
         ),
         pytest.param(
-            r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)",
+            r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs|cjs|ts|rb|pl|php)(?![\w-])",
             skill_inventory.SCRIPT_PATH,
             "search",
             short_texts(["scripts/", "a", ".", "/", " ", ".py", "-", "$"], 5),

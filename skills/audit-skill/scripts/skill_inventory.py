@@ -564,11 +564,10 @@ SKILL_DIR_SCRIPT = re.compile(
 )
 # A command's words: a quoted string, or a run of other text up to a space or a quote.
 COMMAND_WORD = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s\"']+")
+# The end of a script's name: its suffix, whichever of HELPER_SUFFIXES it is.
+SCRIPT_SUFFIX = rf"\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})"
 # A script's path, as a command or a grant names the file it runs.
-SCRIPT_FILE = re.compile(
-    rf"(?<![^\s;&|<>()*`])[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})",
-    re.IGNORECASE,
-)
+SCRIPT_FILE = re.compile(rf"(?<![^\s;&|<>()*`])[^\s;&|<>()*`]+{SCRIPT_SUFFIX}", re.IGNORECASE)
 # The programs a grant may name by a subcommand, which must follow the program directly.
 SUBCOMMAND_PROGRAMS = frozenset({"git", "gh"})
 # The programs that read or list files, which a skill's own tools do instead.
@@ -1053,7 +1052,7 @@ CLAUSE_START = re.compile(r"[,;:\u2014]")
 RUNTIME_PROMPT = re.compile(
     r"(?i)(?<![^>])(?:(?!\bread <)[^>])*+\bread <(?=[^>]*+>)(?:[^>]*\bprompt\b|[^>]++>,?\s+and follow it\b)"
 )
-SCRIPT_PATH = re.compile(r"(?<![\w./{}$-])[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
+SCRIPT_PATH = re.compile(rf"(?<![\w./{{}}$-])[\w./{{}}$-]*scripts/[\w.-]+{SCRIPT_SUFFIX}(?![\w-])")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
 # in capitals; a word of a status value such as MUST_FIX or NOT_FOUND is not emphasis.
 OUTPUT_CONTRACT = re.compile(r"(?i)^\s*(?:output contract\b|write (?:exactly )?one\b.*\b(?:object|file|line)\b)")
