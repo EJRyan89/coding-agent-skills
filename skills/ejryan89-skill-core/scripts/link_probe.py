@@ -28,6 +28,13 @@ def is_link_or_junction(path: StrPath, metadata: os.stat_result | None = None) -
     return stat.S_ISLNK(metadata.st_mode) or bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
 
 
+def is_link_kept_as_folder(path: StrPath, metadata: os.stat_result) -> bool:
+    """Whether `path`, whose own `lstat` result is `metadata`, is a link Windows keeps as a folder, as it keeps one made
+    to a folder, which no rename there replaces with a file. No link is one on Linux and macOS."""
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    return is_link_or_junction(path, metadata) and bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+
+
 class UnreadableLink(OSError):
     """A link whose text cannot be read: Windows's os.readlink reads only a symbolic link or a junction, and raises
     ValueError for another reparse point, such as an app execution alias or a WSL link, whose target cannot be told.

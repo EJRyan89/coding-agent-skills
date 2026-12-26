@@ -33,6 +33,11 @@ def test_the_catalogue_names_each_runtime_and_its_title() -> None:
     }
 
 
+def test_the_catalogue_names_each_runtime_by_the_program_that_starts_it() -> None:
+    assert runtime_support.RUNTIME_NAMES == {"claude-code": "claude", "codex": "codex", "copilot-cli": "copilot"}
+    assert runtime_support.NAMED_RUNTIMES == {"claude": "claude-code", "codex": "codex", "copilot": "copilot-cli"}
+
+
 def test_the_declaration_shape_names_the_catalogued_runtimes_as_a_sentence_lists_them() -> None:
     assert runtime_support.SHAPE.startswith(
         "runtime_support, where present, must name each of claude-code, codex, and copilot-cli once: "

@@ -83,6 +83,7 @@ import json_writer
 import private_folder
 import whole_number
 from markdown_literal import markdown_line
+from runtime_support import RUNTIME_NAMES, RUNTIME_TITLES
 from text_lines import program_lines
 
 from deployer import discovery, journal, manifest, platform_support, tools, verify
@@ -108,7 +109,7 @@ WRITE_STEP = "Check that you can write --results and the folder that holds it, t
 LIST_STEP = "Check that the folder exists and that you can read it, then run the command again."
 # The exit code of a results file the tool cannot read or write, apart from the 1 a check's failure returns.
 INPUT_ERROR = 2
-CLAUDE = "claude"
+CLAUDE = RUNTIME_NAMES["claude-code"]
 # What a runtime says when it will not list skills for want of a sign-in. Anything else is a failure.
 SIGN_IN = re.compile(r"\b(?:log(?:ged)?[ -]?in|sign(?:ed)?[ -]?in|authenticat\w*|unauthori[sz]ed|401)\b", re.IGNORECASE)
 # The programs whose versions the summary records, by the name a person knows them by.
@@ -119,9 +120,7 @@ VERSIONED = (
     ("GitHub CLI", "gh"),
     ("Node.js", "node"),
     ("npm", "npm"),
-    ("Claude Code", "claude"),
-    ("Codex CLI", "codex"),
-    ("Copilot CLI", "copilot"),
+    *((RUNTIME_TITLES[runtime], name) for runtime, name in RUNTIME_NAMES.items()),
 )
 # What a directory items deploy to holds after the uninstall by design, beside nothing else: the manifest, which keeps
 # the source's entry with no items, and the backups a run retained (docs/installation.md, "Uninstalling").
