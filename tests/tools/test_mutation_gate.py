@@ -8418,7 +8418,10 @@ def test_a_run_file_a_stat_cannot_examine_is_refused_naming_the_reason() -> None
     )
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 def test_a_run_file_that_is_a_link_to_nothing_is_one_the_job_never_wrote() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)

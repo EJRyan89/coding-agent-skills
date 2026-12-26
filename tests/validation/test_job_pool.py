@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import job_pool
+import job_selection
 import validation_notes
 from job_pool import (
     OUTPUT_LOCK,
@@ -162,7 +163,7 @@ class JobPoolFixtures(unittest.TestCase):
 
         jobs = [Job("waits", "waits", 1, job), Job("fails", "fails", 2, lambda: self.fail("2 suite failures"))]
         with contextlib.redirect_stdout(io.StringIO()):
-            result, (failures, _, _) = run_beside(foreground, jobs, verbose=False, workers=2)
+            result, (failures, _, *_) = run_beside(foreground, jobs, verbose=False, workers=2)
         self.assertEqual("policies passed", result)
         self.assertEqual(["fails"], [failure.job.label for failure in failures])
 
@@ -182,7 +183,9 @@ class JobPoolFixtures(unittest.TestCase):
                 return printed.getvalue()
 
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            during, (failures, _, _) = run_beside(foreground, [Job("fails", "fails", 1, job)], verbose=False, workers=1)
+            during, (failures, _, *_) = run_beside(
+                foreground, [Job("fails", "fails", 1, job)], verbose=False, workers=1
+            )
         self.assertEqual("", during)
         self.assertEqual(["fails"], [failure.job.label for failure in failures])
         self.assertRegex(printed.getvalue(), r"\AFAIL +[0-9.]+s fails\n\Z")
@@ -307,7 +310,7 @@ class TerminationFixtures(unittest.TestCase):
     def test_a_job_ended_before_output_is_started_once_more_and_reported_when_it_passes(self) -> None:
         job, started = job_running("bash suite", ENDED, PASSES)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            failures, retries, _ = run_jobs([job], verbose=False, workers=1)
+            failures, retries, *_ = run_jobs([job], verbose=False, workers=1)
         self.assertEqual([ENDED, PASSES], started)
         self.assertEqual([], failures)
         ending = f"{Path(sys.executable).name} was ended with status {STATUS} before its first line of output: "
@@ -349,7 +352,7 @@ class TerminationFixtures(unittest.TestCase):
     def test_a_second_ending_is_a_failed_job_that_names_each_status(self) -> None:
         job, started = job_running("bash suite", ENDED)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            failures, retries, _ = run_jobs([job], verbose=False, workers=1)
+            failures, retries, *_ = run_jobs([job], verbose=False, workers=1)
         self.assertEqual([ENDED, ENDED], started, "started once more, and no more")
         self.assertEqual(["bash suite"], [failure.job.label for failure in failures])
         failure = failures[0]
@@ -368,7 +371,7 @@ class TerminationFixtures(unittest.TestCase):
         failing, failing_started = job_running("fails", FAILS_AFTER_OUTPUT, PASSES)
         ended, ended_started = job_running("ended after output", ENDED_AFTER_OUTPUT, PASSES)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            failures, retries, _ = run_jobs([failing, ended], verbose=False, workers=1)
+            failures, retries, *_ = run_jobs([failing, ended], verbose=False, workers=1)
         self.assertEqual(([FAILS_AFTER_OUTPUT], [ENDED_AFTER_OUTPUT]), (failing_started, ended_started))
         self.assertEqual(["ended after output", "fails"], [failure.job.label for failure in failures])
         self.assertEqual([(False, False), (False, False)], [(f.terminated, f.raised) for f in failures])
@@ -379,7 +382,7 @@ class TerminationFixtures(unittest.TestCase):
     def test_a_retry_that_fails_reports_the_ending_and_the_retry_s_result(self) -> None:
         job, started = job_running("bash suite", ENDED, FAILS_AFTER_OUTPUT)
         with contextlib.redirect_stdout(io.StringIO()):
-            failures, retries, _ = run_jobs([job], verbose=False, workers=1)
+            failures, retries, *_ = run_jobs([job], verbose=False, workers=1)
         self.assertEqual([ENDED, FAILS_AFTER_OUTPUT], started)
         self.assertEqual(["failed"], [retry.result for retry in retries])
         report = failures[0].report
@@ -400,7 +403,7 @@ class TerminationFixtures(unittest.TestCase):
                 raise attempts.pop(0)
 
             with self.subTest(raised=type(raised).__name__), contextlib.redirect_stdout(io.StringIO()):
-                failures, retries, _ = run_jobs([Job("bash suite", "bash suite", 1, run)], verbose=False, workers=1)
+                failures, retries, *_ = run_jobs([Job("bash suite", "bash suite", 1, run)], verbose=False, workers=1)
                 self.assertEqual(["failed"], [retry.result for retry in retries])
                 self.assertEqual([flags], [(f.timed_out, f.raised, f.terminated) for f in failures])
 
@@ -640,7 +643,7 @@ class NoteFixtures(unittest.TestCase):
 class NotedReportFixtures(unittest.TestCase):
     """The runner's report of a run whose jobs kept notes: report_run's output and its step summary."""
 
-    def report(self, pool: PoolResult) -> tuple[bool, str, str]:
+    def report(self, pool: PoolResult, leg: str | None = None) -> tuple[bool, str, str]:
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as temporary:
             summary = Path(temporary) / "summary.md"
@@ -648,7 +651,7 @@ class NotedReportFixtures(unittest.TestCase):
                 unittest.TestResult(),
                 pool,
                 2,
-                run_validation.Run("Mode.", None, {}, 1.0),
+                run_validation.Run("Mode.", leg, {}, 1.0),
                 out,
                 {"GITHUB_STEP_SUMMARY": str(summary)},
             )
@@ -666,6 +669,30 @@ class NotedReportFixtures(unittest.TestCase):
             "- Noted: `tests/a.py`\n\n  ```text\n  ERROR: a volume stays attached\n  a second note\n  ```\n", summary
         )
         self.assertIn("**validation passed**", summary)
+
+    def test_a_leg_names_a_job_far_over_its_recorded_seconds_beside_its_other_notes_and_still_passes(self) -> None:
+        seconds = {"static lint check": 1.0}
+        table = job_selection.JobTable({platform_support.PLATFORM_NAME: seconds}, {platform_support.PLATFORM_NAME: {}})
+        pool = PoolResult([], [], {"static lint check": ["a note"]}, {"static lint check": 90.0, "suite x.py": 900.0})
+        with mock.patch.object(job_selection, "job_table", return_value=table):
+            passed, out, summary = self.report(pool, "1/2")
+            self.assertNotIn("took 90 seconds", self.report(pool)[1], "only a leg's runner is the kind recorded")
+        self.assertTrue(passed, "a slow job is no failure")
+        self.assertIn(f"\nNOTED static lint check\n{'-' * 70}\n  a note\n  took 90 seconds on ", out)
+        self.assertNotIn("suite x.py", out)
+        self.assertIn("- Noted: `static lint check`\n\n  ```text\n  a note\n  took 90 seconds on ", summary)
+
+    def test_the_pool_gives_each_passing_job_s_last_attempt_s_seconds_and_no_failing_job_s(self) -> None:
+        ended_once = mock.Mock(side_effect=[job_pool.Terminated("0xC0000005", ["bash"]), None])
+        failing = mock.Mock(side_effect=AssertionError("1 test failed"))
+        jobs = [Job("tests/a.py [shard 1/2]", "tests/a.py", 2, ended_once), Job("tests/b.py", "tests/b.py", 1, failing)]
+        # The first job's two attempts take 100 and 30 seconds, and the second job's one attempt 7.
+        with (
+            mock.patch.object(time, "perf_counter", side_effect=[0.0, 100.0, 130.0, 200.0, 207.0]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            result = run_jobs(jobs, verbose=False, workers=1)
+        self.assertEqual({"tests/a.py [shard 1/2]": 30.0}, result.seconds)
 
     def test_a_failing_job_s_output_is_reported_whole_as_before_and_never_as_notes(self) -> None:
         failing, _ = job_running(

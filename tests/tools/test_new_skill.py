@@ -460,7 +460,9 @@ class LinkedFolderTestCase(FixtureRepositoryTestCase):
         folder.symlink_to(moved, target_is_directory=True)
         return moved
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_the_repository_skills_folder_refuses_the_scaffold_and_writes_nothing_through_it(self) -> None:
         moved = self.linked(".claude/skills")
         with self.assertRaisesRegex(OSError, "skills is a link, which a write of a tracked file never goes through"):

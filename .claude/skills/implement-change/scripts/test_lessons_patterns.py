@@ -646,7 +646,10 @@ def test_the_script_runs_as_a_program_from_any_folder(tmp_path: Path) -> None:
     assert (finished.returncode, finished.stdout, finished.stderr) == (0, "NEW\tno/such/file.txt\n", "")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege Windows grants few accounts")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a symbolic link needs a privilege there, and only work on this repository runs this",
+)
 def test_a_tracked_link_out_of_the_repository_is_never_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # Nine other walkers and the catalogue, which names the form, keep it at ten, the floor; the link out of the
     # repository would make it eleven if it were read.
