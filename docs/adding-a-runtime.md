@@ -2,7 +2,7 @@
 
 This is how to add a coding-agent runtime to the ones [Runtime support](skills.md#runtime-support) lists. Work through it in order: what to find out first, the decisions the answers force, and then the changes. [One catalogue of runtimes](design.md#one-catalogue-of-runtimes) says why the catalogue comes first.
 
-A runtime is supported skill by skill, never as a whole, and three claims about it need three kinds of evidence:
+A runtime is supported skill by skill, never as a whole, and each claim about it needs its own kind of evidence:
 
 - **The runtime finds a skill.** Its own listing names the deployed copy, which `python deploy.py verify` reads without a model.
 - **The runtime runs a skill.** The [runtime canary](../tools/runtime_canary.py) saw it start a script from the canary's copy.
@@ -24,7 +24,7 @@ Answer these before changing code. Prefer an answer that needs no model: a listi
 
 **Instructions.** Find which instruction files it loads by itself, from the user's folder, the repository, and the folders above it, and which it reads only when something tells it to. A file it later opened is not a file it loaded. `AGENTS.md` here is a thin wrapper that points at `CLAUDE.md`; use it, and add no copied projection of the instructions for a runtime.
 
-**Isolation.** Show these three separately, on Windows too. Moving the configuration folder proves only the first:
+**Isolation.** Show each of these separately, on Windows too. Moving the configuration folder proves only the first:
 
 - its configuration comes from the folder it is given;
 - its skills, instructions, and agents come from the throwaway home alone, with nothing from the real home or from a folder above the working directory;
@@ -53,13 +53,13 @@ Start with the catalogue entry, then run the policy checks: they name most of wh
    - *Evidence:* the listing's real output as a captured sample under `tests/fixtures/captured-output/`, with its version and how it was captured in `provenance.json`.
 3. **Skill metadata.** Give every file in `deploy-meta/`, and in the canary fixture's `deploy-meta/`, a value for the runtime, as [Metadata](adding-a-skill.md#metadata) describes. A hidden skill is `none` everywhere. Then run `python tools/skill_reference.py --write`.
    - *What fails:* any command that reads the metadata, and the check that holds each declaration to what the skill needs.
-4. **Code review.** Decide how the runtime works each kind of reviewer: as subagents, on a bounded host, or inline. That is its row of `REVIEW_DISPATCHES` in `review_runtime.py`, beside its capabilities and what its subagents can be started with. If its reviews are not supported yet, give it no row and say why in that module's `RUNTIME_ALLOWED`: code review then refuses it. Where the user should be told more than that the host is unknown, refuse it by name in `review_config.py`, as `refuse_pi` does. If its reviews are supported, add its id to `Runtime` in `review_vocabularies.py` too, and name it where `skills/review-prs/SKILL.md` lists what `--host` takes.
-   - *What fails:* the runtime-table policy for the three tables, `test_review_runtime.py` where `Runtime` and the rows differ, and `tests/ai-config/test_cross_skill_contracts.py`, which holds that sentence and the capabilities.
+4. **Code review.** Decide how the runtime works each kind of reviewer: as subagents, on a bounded host, or inline. That is its row of `REVIEW_DISPATCHES` in `review_runtime.py`, beside its capabilities and what its subagents can be started with. If its reviews are not supported yet, give it no row and say why in that module's `RUNTIME_ALLOWED`: code review then refuses it. Where the user should be told more than that the host is unknown, refuse it by name as Pi is refused: write the refusal in `review_config.py` beside `refuse_pi`, call it wherever `refuse_pi` is called, and add the runtime's id wherever `PI_HOST` is added to the `--host` choices, in `review_pipeline.py` and `review_insights.py`. Without the choice, the command line rejects the id before the refusal runs. If its reviews are supported, add its id to `Runtime` in `review_vocabularies.py` too, and name it where `skills/review-prs/SKILL.md` lists what `--host` takes.
+   - *What fails:* the runtime-table policy for `RUNTIME_CAPABILITIES`, `REVIEW_DISPATCHES`, and `SUBAGENT_SETTINGS`, `test_review_runtime.py` where `Runtime` and the rows differ, and `tests/ai-config/test_cross_skill_contracts.py`, which holds that sentence and the capabilities.
    - *Evidence:* a review of a fixture pull request, finished on that runtime, with its record. A changed review skill also owes the runs `change_skill.py gates` names.
 5. **The guidance record.** Add its documentation pages and its changelog to `.claude/skills/audit-repository/references/guidance.json`, and the files that state facts about it to `RUNTIME_FACTS` in that skill's script. The weekly changelog watch reads its source from there.
    - *What fails:* that skill's own suite, and `tools/runtime_changelogs.py`, which refuses to start.
 6. **The tools.** In `tools/runtime_canary.py`, add how a prompt names a skill, what the runtime still loads from the real home, and the command that starts it. In `tools/runtime_command_lines.py`, add the command lines the repository starts it with, taken from the functions that build them for real runs, and what it prints once it is past its arguments, signed out.
-   - *What fails:* the runtime-table policy for the tables. Both tools stop at a runtime they have no command for.
+   - *What fails:* the runtime-table policy for the tables. Each tool stops at a runtime it has no command for.
    - *Evidence:* a canary run whose record block goes in the pull request. It calls a model, so ask before running it.
 7. **The workflows.** Install it in `deployable.yml`, with its version input and the same default in each job, and in `runtime-command-lines.yml`. The policies in `tests/validation/workflows.py` hold the install line and compare each version with the README, for the runtimes they name, so add this one there.
    - *Evidence:* a dispatched run of each.
@@ -81,7 +81,7 @@ Nothing fails when one of these is missed. They were found by adding an invented
 | `AGENT_FOLDERS` in ejryan89-skill-core's `agent_configuration.py` | A review reads the runtime's configuration folder as ordinary source |
 | `tools/context_probe.py` | A profile leaves out the runtime's instruction files |
 
-Two places are left out because each is a decision of its own, not a part of adding a runtime: which runtimes' configuration `audit-ai-config` audits, and which runtimes make the outside review in `tools/outside_review.py`.
+The table leaves out what is a decision of its own, not a part of adding a runtime: which runtimes' configuration `audit-ai-config` audits, and which runtimes make the outside review in `tools/outside_review.py`.
 
 ## What stays the user's
 
