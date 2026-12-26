@@ -148,7 +148,9 @@ class AuditRulesTestCase(unittest.TestCase):
         )
         self.assertFalse((self.root / JUDGMENT_COPY).exists())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_copy_that_is_a_link_to_nothing_is_written_in_the_link_s_place_never_through_it(self) -> None:
         target = self.root.parent / "elsewhere" / "judgment.md"
         target.parent.mkdir()
@@ -159,7 +161,9 @@ class AuditRulesTestCase(unittest.TestCase):
         self.assertEqual(RULES, self.read(JUDGMENT_COPY))
         self.assertFalse(target.exists())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_copy_that_is_a_link_to_a_file_is_written_in_the_link_s_place_never_through_it(self) -> None:
         # A link a branch commits at a copy's path, leading to a file outside the checkout, was written through, so
         # --write overwrote that file wherever it was.
@@ -174,7 +178,9 @@ class AuditRulesTestCase(unittest.TestCase):
         self.assertEqual(b"not the rules\n", target.read_bytes())
         self.assertEqual((0, ""), self.run_main())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_a_folder_on_a_copy_s_path_fails_the_run_and_nothing_is_written_through_it(self) -> None:
         # A copy is written beside the others in its folder, so a link at that folder, or one above it, would put
         # every copy wherever it leads; --write names the link and writes nothing.

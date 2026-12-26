@@ -196,7 +196,7 @@ from review_runtime import (
     CLOSING_ISSUES_FILE,
     CLOSING_ISSUES_MAXIMUM,
     PULL_REQUEST_BODY_FILE,
-    RUNTIME_CAPABILITIES,
+    REVIEW_DISPATCHES,
     SNAPSHOT_FETCHABLE,
     SNAPSHOT_HELD,
     PrepareGitRunner,
@@ -1523,7 +1523,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     prepare_parser.add_argument(
         "--host",
-        choices=sorted({*RUNTIME_CAPABILITIES, PI_HOST}),
+        choices=sorted({*REVIEW_DISPATCHES, PI_HOST}),
         help="the runtime this session runs in; decides an auto runtime before PATH does",
     )
     prepare_parser.add_argument(
@@ -1582,7 +1582,7 @@ def _build_parser() -> argparse.ArgumentParser:
     validate_parser.add_argument("--ref", help="commit to read the reviewer from when no --pull is given")
     validate_parser.add_argument(
         "--host",
-        choices=sorted({*RUNTIME_CAPABILITIES, PI_HOST}),
+        choices=sorted({*REVIEW_DISPATCHES, PI_HOST}),
         help="the runtime prepare would run in; decides an auto runtime before PATH does, as prepare's --host does",
     )
     return parser

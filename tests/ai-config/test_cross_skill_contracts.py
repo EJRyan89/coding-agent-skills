@@ -1396,15 +1396,9 @@ class CrossSkillContractTests(unittest.TestCase):
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py"
         host = declared_options(pipeline, "prepare_parser")["--host"]
         # `pi` is a choice only so that prepare can refuse it as support in progress; the skill names the runtimes
-        # a review runs on, which are RUNTIME_CAPABILITIES' alone.
-        self.assertEqual("sorted({*RUNTIME_CAPABILITIES, PI_HOST})", host["choices"])
-        runtime = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_runtime.py").read_text(
-            encoding="utf-8"
-        )
-        hosts = runtime.split("RUNTIME_CAPABILITIES = {", 1)[1].split("\n}", 1)[0]
-        self.assertEqual(
-            ["claude-code", "codex", "copilot-cli"], [line.split('"')[1] for line in hosts.strip().splitlines()]
-        )
+        # a review runs on, which are REVIEW_DISPATCHES' alone.
+        self.assertEqual("sorted({*REVIEW_DISPATCHES, PI_HOST})", host["choices"])
+        self.assertEqual(["claude-code", "codex", "copilot-cli"], list(review_runtime.REVIEW_DISPATCHES))
 
     def test_review_prs_prepares_canaries_in_the_shape_the_pipeline_accepts(self) -> None:
         # The skill takes `--canary owner/repo#number`, and the pipeline's --canary once was only a bare flag before

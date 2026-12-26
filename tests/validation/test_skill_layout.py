@@ -56,7 +56,7 @@ from skill_layout import (
 from skill_scripts import WORKING_FILES_DOC, skill_command_problems
 from validation_support import REPOSITORY_SKILLS, SKILL_GUIDE, write_fixture_tree
 
-from deployer import platform_support
+from deployer import platform_support, verify
 
 # The AppleDouble header macOS opens each `._<name>` sidecar with on a FAT, exFAT, or SMB volume, written out
 # independently of apple_double.HEADER, and a sidecar's first bytes, planted so a test holds on every platform.
@@ -1074,7 +1074,9 @@ class SkillLayoutFixtures(unittest.TestCase):
                 deploy_variable_problems(root, set(), set(), set()),
             )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_plugin_policy_reads_a_plugin_manifest_that_is_a_link_to_nothing_as_none(self) -> None:
         # Nothing can be read through a link to nothing, so the checkout's skills never read as a plugin's.
         with tempfile.TemporaryDirectory() as temporary:
@@ -1083,7 +1085,9 @@ class SkillLayoutFixtures(unittest.TestCase):
             (root / ".claude-plugin" / "plugin.json").symlink_to(root / "nowhere.json")
             self.assertEqual([], plugin_tree_problems(root, {"suite": plugin_files()}, VERSION))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_declared_shared_asset_that_is_a_link_to_nothing_is_not_there(self) -> None:
         # Nothing can be read through a link to nothing, so the asset is named as not held, never read.
         with tempfile.TemporaryDirectory() as temporary:
@@ -2314,6 +2318,11 @@ def test_a_table_row_and_a_sentence_whose_subject_is_the_deployer_are_left_unrea
             write_fixture_tree(root, {GUIDANCE: SOURCES_RECORD, name: page})
             problems = runtime_statement_source_problems(root)
             assert [problem.split(" ", 1)[0] for problem in problems] == ([f"{name}:3"] if read else []), problems
+
+
+def test_each_runtimes_support_page_is_the_one_verify_names() -> None:
+    # A reader who follows verify's line and the policy that holds a page to the metadata read the same page.
+    assert skill_layout.RUNTIME_PAGES is verify.SUPPORT
 
 
 def test_the_runtime_page_policy_reads_no_skill_support_in_the_installation_guide(tmp_path: Path) -> None:

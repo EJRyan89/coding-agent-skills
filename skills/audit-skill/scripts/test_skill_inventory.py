@@ -43,10 +43,19 @@ from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
+from test_permission_denial import makes_file_links
 from test_powershell_commands import unhurried
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from text_lines import text_lines
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -3780,7 +3789,7 @@ class AgentTests(SourceTreeTestCase):
         )
         self.assertIsNone(skill_inventory.declared_agents(skill.parent))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_dependencys_metadata_that_is_a_link_to_nothing_is_no_metadata_never_unreadable(self) -> None:
         # Nothing can be read through a link to nothing, so the dependency has no metadata, as with no file at all.
         skill = self.skill("Body.\n", {"skill_deps": ["beta"]})
@@ -5139,7 +5148,7 @@ class SourcePluginTests(SourceTreeTestCase):
         self.assertEqual(1, len(lines), lines)
         self.assertTrue(lines[0].startswith("PLUGINS_UNREADABLE ") and "names no source ID" in lines[0], lines)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_metadata_entry_whose_stat_fails_makes_the_plugins_unreadable_and_the_inventory_goes_on(self) -> None:
         # A link to itself fails its stat with ELOOP: the inventory names it and goes on, never ending FAILED.
         self.source()
@@ -5149,7 +5158,7 @@ class SourcePluginTests(SourceTreeTestCase):
         self.assertEqual(1, len(plugins), plugins)
         self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "deploy-meta/x.json" in plugins[0], plugins)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_source_file_that_is_a_link_out_of_the_tree_makes_the_plugins_unreadable(self) -> None:
         # The examined repository's authors choose what a link reaches, so its source is never read through one.
         self.source()
@@ -5881,7 +5890,7 @@ def outside_link_skill(tmp_path: Path) -> tuple[Path, Path]:
     return skill, outside
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_a_file_of_the_skill_that_is_a_link_leading_out_is_passed_over_and_a_path_through_it_is_an_outside_read(
     tmp_path: Path,
 ) -> None:
@@ -5898,7 +5907,7 @@ def test_a_file_of_the_skill_that_is_a_link_leading_out_is_passed_over_and_a_pat
     ]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_scan_reads_no_file_of_the_skill_through_a_link_leading_out(tmp_path: Path) -> None:
     # scan read each linked file's text, printing its lines as cues, and the skill's own scripts through their links.
     skill, outside = outside_link_skill(tmp_path)
@@ -5913,7 +5922,7 @@ def test_scan_reads_no_file_of_the_skill_through_a_link_leading_out(tmp_path: Pa
     assert not skill_inventory.runs_repository_code(skill / "scripts" / "tool.py", skill)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_a_skill_md_that_is_a_link_leading_out_of_its_folder_is_no_main_file(tmp_path: Path) -> None:
     write(tmp_path / "outside" / "SKILL.md", "---\nname: alpha\n---\nBody.\n")
     skill = tmp_path / "skills" / "alpha"
@@ -5976,7 +5985,7 @@ def examined_source(tmp_path: Path) -> Path:
     return root
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_a_plugin_manifest_that_is_a_link_or_at_a_linked_folder_names_no_plugin(tmp_path: Path) -> None:
     # The examined repository's authors choose what a link reaches, so its manifest is never read through one.
     outside = write(tmp_path / "outside" / "plugin.json", json.dumps({"name": "secret"}))
@@ -6005,7 +6014,7 @@ def test_a_plugin_manifest_over_the_readers_bound_names_no_plugin(tmp_path: Path
     assert skill_inventory.manifest_name(tmp_path) == "example"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_a_trigger_scenario_that_is_a_link_is_unreadable_naming_the_link(tmp_path: Path) -> None:
     root = examined_source(tmp_path)
     outside = write(tmp_path / "outside.json", json.dumps({"mode": "trigger", "requests": [], "near_misses": []}))
@@ -6140,7 +6149,7 @@ def test_a_path_whose_dot_dot_follows_a_link_is_the_one_the_system_opens(tmp_pat
     )
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_a_name_after_the_last_dot_dot_is_judged_by_the_reader_as_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6166,7 +6175,7 @@ def test_scan_fails_on_a_script_of_the_skill_over_the_readers_bound(tmp_path: Pa
     assert (code, lines[-1]) == (1, f"FAILED cannot read {script.resolve().as_posix()}: {reason}")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_a_script_a_link_leads_out_of_is_passed_over_in_a_skill_reached_through_a_linked_folder(tmp_path: Path) -> None:
     # The skill is audited through a link to its folder, and its command names the script from the repository root,
     # which is the resolved checkout: only the folder as it opens holds that spelling, so passed_over judges it there.
@@ -6443,7 +6452,7 @@ class MainFileCaseTests(TemporaryTestCase):
         self.assertEqual(expected, (code, lines[1]))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_each_path_refusal_names_a_link_to_nothing_as_not_found_never_as_the_wrong_kind(tmp_path: Path) -> None:
     # Nothing can be read through a link to nothing, so each refusal reads it as the path not there.
     link, folder_link = tmp_path / "link.md", tmp_path / "folder link"
@@ -8045,7 +8054,7 @@ def test_errexit_starts_passes_over_a_script_not_among_found(tmp_path: Path) -> 
     assert skill_inventory.errexit_starts(skill, None, markdown, []) == []
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_errexit_starts_passes_over_a_script_a_link_leads_out_of_the_folder_even_among_found(tmp_path: Path) -> None:
     # The skill's reader never reads through such a link, so the script is passed over as command_scripts passes it.
     skill, script, markdown = errexit_skill(tmp_path)
@@ -8072,7 +8081,7 @@ def test_errexit_starts_reads_each_command_past_one_it_passes_over(tmp_path: Pat
     assert started == [(found[0], "<started with errexit: SKILL.md line 8>")]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_command_scripts_reads_each_command_past_a_script_it_passes_over(tmp_path: Path) -> None:
     skill, _, _ = errexit_skill(tmp_path)
     write(tmp_path / "outside" / "out.sh", "exit 0\n")
@@ -9845,7 +9854,7 @@ def test_status_lines_read_a_package_beside_a_script_a_command_runs_outside_scri
     assert [line.split()[0] for line in lines] == ["EXIT_UNREAD", "UNREAD_EXIT"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_status_lines_pass_over_a_link_out_of_the_skill_beside_a_script_a_command_runs(tmp_path: Path) -> None:
     folder = tmp_path / "skills" / "demo"
     (folder / "bin").mkdir(parents=True)

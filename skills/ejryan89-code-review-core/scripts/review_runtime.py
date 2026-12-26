@@ -80,6 +80,7 @@ from review_records import (
 )
 from review_shared_paths import SharedPathLeads
 from review_vocabularies import DispatchMode
+from runtime_support import RUNTIME_NAMES, RuntimeTable
 from snapshot_manifest import (
     CONFIGURED_EXCLUSION,
     SOURCE_SNAPSHOT_SCHEMA_VERSION,
@@ -167,10 +168,19 @@ LONG_PATH_UNITS = 32_767  # an NT path with long-path support, counted with the 
 # What each runtime gives a review, which is not everything it can do: Copilot CLI starts subagents, but its hooks let a
 # tool call through when they time out, so its reviewers stay inline under the seal rather than start as subagents
 # whose guard holds only when it runs (the fail-closed decision in docs/design.md).
-RUNTIME_CAPABILITIES = {
+RUNTIME_CAPABILITIES: RuntimeTable[set[str]] = {
     "claude-code": {"agent-delegation", "read-diff", "write-result"},
     "codex": {"agent-delegation", "read-diff", "write-result"},
     "copilot-cli": {"isolated-added-root", "read-diff", "write-result"},
+}
+# How each runtime works a review's roles unless the review is asked for inline, by the kind of its reviewer: the
+# suite's own roles, generic and specialists, and a repository's entrypoint. The rows are in the order an `auto`
+# configuration looks for their programs. Code review refuses a runtime with no row, so one added to the catalogue is
+# never reviewed inline without someone deciding it.
+REVIEW_DISPATCHES: RuntimeTable[Mapping[str, DispatchMode]] = {
+    "claude-code": {"generic": "subagents", "specialists": "subagents", "entrypoint": "subagents"},
+    "codex": {"generic": "subagents", "specialists": "subagents", "entrypoint": "subagents"},
+    "copilot-cli": {"generic": "inline", "specialists": "inline", "entrypoint": "copilot-host"},
 }
 # An inline reviewer is the orchestrating session: it reads the run and writes its result, and it starts no agent
 # and has no isolated host, so a manifest that needs either cannot run inline.
@@ -219,7 +229,7 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # Optional per-specialist settings a manifest may give. `model` takes the aliases every way of starting a Claude
 # subagent accepts (the Agent tool takes no other value; on Bedrock a bare model name can be silently ignored), or
 # `inherit` to use the session's model whatever the profile says. `effort` reaches reviewers the Workflow tool starts
-# and those a runtime in NATIVE_EFFORT_RUNTIMES starts.
+# and those a runtime whose SUBAGENT_SETTINGS hold it starts.
 # Either may be null, which validates to an absent key, so a maintainer can keep both keys in the manifest and set or
 # clear them without removing them; the configuration's own `reviewer_effort` takes null the same way.
 # `shares_files`, when true, has the specialist review its matched files beside whoever else reviews them: its matches
@@ -257,14 +267,16 @@ SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
 MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
 DEFAULT_PULL_REQUEST_INPUTS = ("description", "comments")
-# The runtimes whose native delegation starts a subagent on one of MODEL_ALIASES. Codex's takes only its own model
-# identifiers, so there a reviewer starts on the session's model.
-MODEL_ALIAS_RUNTIMES = frozenset({"claude-code"})
-# The runtimes whose native delegation starts a subagent at a reasoning effort it is given, in the values
-# REVIEWER_EFFORTS names: Claude Code's Agent tool takes `effort`, over the agent's own, and Codex's spawn_agent takes
-# `reasoning_effort`. The Workflow tool reads a role's effort from the run, and the Copilot CLI host takes
-# `--reasoning-effort`.
-NATIVE_EFFORT_RUNTIMES = frozenset({"claude-code", "codex"})
+# What each runtime's native delegation starts a subagent with when the pipeline gives it: `model`, one of
+# MODEL_ALIASES, and `effort`, a reasoning effort in the values REVIEWER_EFFORTS names. Codex's takes only its own model
+# identifiers, so there a reviewer starts on the session's model. Claude Code's Agent tool takes `effort`, over the
+# agent's own, and Codex's spawn_agent takes `reasoning_effort`. The Workflow tool reads a role's effort from the run,
+# and the Copilot CLI host, which is no native delegation, takes `--reasoning-effort`.
+SUBAGENT_SETTINGS: RuntimeTable[set[str]] = {
+    "claude-code": {"model", "effort"},
+    "codex": {"effort"},
+    "copilot-cli": set(),
+}
 GENERIC_SPECIALIST = "generic-review"
 # Profiles the suite ships, which a specialist names as `suite:<name>` in place of a repository path. Each is read from
 # this skill's references folder, never from the repository, and only the names here resolve, so a manifest can reach
@@ -1089,16 +1101,19 @@ def negotiate_capabilities(runtime: str, required: Iterable[str], *, dispatch: D
     return available & INLINE_CAPABILITIES
 
 
+def _stated_dispatches(runtime: str) -> Mapping[str, DispatchMode]:
+    """A runtime's row of REVIEW_DISPATCHES; a runtime with none is refused."""
+    dispatches = REVIEW_DISPATCHES.get(runtime)
+    if dispatches is None:
+        raise RuntimeContractError(f"Unknown runtime host: {runtime}")
+    return dispatches
+
+
 def choose_dispatch(runtime: str, kind: str, *, inline: bool = False) -> DispatchMode:
-    """How a run's roles are worked: inline when asked, or when the runtime cannot start the subagents the suite's
-    own roles need; a Copilot CLI entrypoint reviewer on its bounded host; otherwise as subagents."""
-    if inline:
-        return "inline"
-    if runtime == "copilot-cli" and kind == "entrypoint":
-        return "copilot-host"
-    if "agent-delegation" not in RUNTIME_CAPABILITIES[runtime]:
-        return "inline"
-    return "subagents"
+    """How a run's roles are worked: inline when asked, otherwise as REVIEW_DISPATCHES states for the runtime and the
+    reviewer's kind."""
+    dispatches = _stated_dispatches(runtime)
+    return "inline" if inline else dispatches[kind]
 
 
 def resolve_runtime(configured: str, host: str | None = None) -> str:
@@ -1108,17 +1123,13 @@ def resolve_runtime(configured: str, host: str | None = None) -> str:
     What is installed does not say which CLI is orchestrating, so it is only the fallback.
     """
     if configured != "auto":
-        negotiate_capabilities(configured, ())
+        _stated_dispatches(configured)
         return configured
     if host is not None:
-        negotiate_capabilities(host, ())
+        _stated_dispatches(host)
         return host
-    for runtime, command in (
-        ("claude-code", "claude"),
-        ("codex", "codex"),
-        ("copilot-cli", "copilot"),
-    ):
-        if find_executable(command):
+    for runtime in REVIEW_DISPATCHES:
+        if find_executable(RUNTIME_NAMES[runtime]):
             return runtime
     raise RuntimeContractError("No supported local runtime host is available")
 
