@@ -3493,7 +3493,7 @@ def _resolve_repeats(merged: list[dict[str, Any]], prior_severities: dict[str, s
 def _drop_links_across_categories(findings: Iterable[dict[str, Any]], prior_categories: Mapping[str, str]) -> None:
     """Drop each reviewer's link to a finding of another category than its own, letter case aside, as the record does.
     It is judged before a merge, which may give the finding another reviewer's category. A link to a prior finding the
-    request does not hold is left for the record to judge."""
+    request gives no category for is left for the record to judge."""
     for finding in findings:
         link = finding.get("link")
         target = prior_categories.get(link) if isinstance(link, str) else link["category"] if link else None
@@ -3638,7 +3638,11 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
         )
-    prior_categories = {finding["id"]: finding["category"] for finding in request.get("prior_findings") or []}
+    prior_categories = {
+        finding["id"]: finding["category"]
+        for finding in request.get("prior_findings") or []
+        if isinstance(finding.get("category"), str)
+    }
     _drop_links_across_categories(findings, prior_categories)
     merged, landed = _merge_findings(findings)
     links = _resolve_repeats(merged, prior_severities)
