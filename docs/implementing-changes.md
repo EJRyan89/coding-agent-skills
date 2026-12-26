@@ -598,6 +598,7 @@ Each fact has one owner; update the owner in the same change.
 | `docs/skills.md` | Each skill's reference. Generated blocks come from `python tools/skill_reference.py --write`. |
 | `README.md` | The "Included skills" table and the front-door summary. |
 | `docs/adding-a-skill.md` | The skill contract. |
+| `docs/adding-a-runtime.md` | The steps to add an agent runtime, the evidence each needs, and the places no check asks for. |
 | `docs/parallel-sessions.md` | Worktrees and the hub-state check. |
 | `docs/releasing.md` | Versioning, contracts, and the release procedure. |
 | `docs/code-review-operations.md` | Code-review configuration and records. |
