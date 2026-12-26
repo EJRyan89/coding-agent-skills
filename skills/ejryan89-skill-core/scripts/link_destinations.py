@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from urllib.parse import quote, unquote
 
+from frontmatter import BLANKS
 from markdown_sections import code_block_lines, without_code_spans
 
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
@@ -60,8 +61,6 @@ URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{1,31}:|//")
 # How deep a bare destination's parentheses may nest. CommonMark lets an implementation set a limit, and this is the one
 # GitHub's sets: it reads a destination nested one deeper as text.
 NESTED_PARENTHESES = 32
-# The blanks after a destination.
-BLANKS = re.compile(r"[ \t]*")
 # What may open the title after a destination and the spaces or tabs before it; an inline link may instead close with
 # its `)`, and a definition end its line.
 TITLE_OPENERS = frozenset("\"'(")
@@ -159,8 +158,9 @@ def _destination(text: str, start: int, *, inline: bool) -> tuple[int, str] | No
     if read is None:
         return None
     end, url = read
-    blanks = BLANKS.match(text, end)
-    after = blanks.end() if blanks else end
+    after = end
+    while after < len(text) and text[after] in BLANKS:
+        after += 1
     titled = after > end and text[after : after + 1] in TITLE_OPENERS
     closes = text.startswith(")", after) if inline else after == len(text)
     return (end, url) if (closes or titled) and url else None
