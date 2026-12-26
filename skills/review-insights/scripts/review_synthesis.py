@@ -514,10 +514,10 @@ def _digest(body: str, context: str) -> str:
 def seal(directory: Path) -> str:
     """The hash `report` sealed the input with: of every input line after the first, the seal line, and of the
     context. A changed input or context no longer matches the hash the seal line and the report hold."""
-    first, _, body = (directory / INPUT_NAME).read_text(encoding="utf-8").partition("\n")
+    first, _, body = file_presence.read_regular_text(directory / INPUT_NAME).partition("\n")
     head = json_reader.loads(first) if first else None
     sealed = head.get("input_sha256") if isinstance(head, dict) else None
-    actual = _digest(body, (directory / CONTEXT_NAME).read_text(encoding="utf-8"))
+    actual = _digest(body, file_presence.read_regular_text(directory / CONTEXT_NAME))
     return actual if sealed == actual else ""
 
 

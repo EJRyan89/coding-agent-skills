@@ -158,6 +158,7 @@ def _full_record() -> Any:
             "coverage": {
                 "unavailable_sources": [],
                 "uncovered_files": ["docs/notes.md"],
+                "documents_without_reviewer": ["docs/plan.md"],
                 "unreviewed_files": {"dist/Setup.MSI": ".msi"},
             },
             "reviewers": [
