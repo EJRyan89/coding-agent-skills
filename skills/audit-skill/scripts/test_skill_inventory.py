@@ -1771,14 +1771,14 @@ class ScanTests(TemporaryTestCase):
                     self.root / "SKILL.md",
                     "```bash\n"
                     'python -B "${CLAUDE_SKILL_DIR}/scripts/list.py"\n'
-                    f'run "${{CLAUDE_SKILL_DIR}}/scripts/{name}"\n'
+                    f'run "{skill_inventory.SKILL_DIR_PREFIX}scripts/{name}"\n'
                     "cp ${CLAUDE_SKILL_DIR}/scripts/roles.json .\n"
                     "```\n"
                     "Start one subagent with this prompt: `Read <prompt file> and follow it.`\n",
                 )
                 _, lines, _ = run("scan", str(skill))
                 self.assertEqual(
-                    [f"RUNTIME_PROMPT {skill.as_posix()} 6 ${{CLAUDE_SKILL_DIR}}/scripts/{name}"],
+                    [f"RUNTIME_PROMPT {skill.as_posix()} 6 {skill_inventory.SKILL_DIR_PREFIX}scripts/{name}"],
                     [line for line in lines if line.startswith("RUNTIME_PROMPT ")],
                 )
 
@@ -2807,7 +2807,7 @@ class StatusLineTests(TemporaryTestCase):
             ("php", "check.php", '<?php\necho "BROKEN $x";\nexit(3);\n'),
         ):
             with self.subTest(name):
-                command = f"{program} ${{CLAUDE_SKILL_DIR}}/scripts/{name}"
+                command = f"{program} {skill_inventory.SKILL_DIR_PREFIX}scripts/{name}"
                 folder = self.skill(
                     f"Run `{command}`. It prints `BROKEN` and exits 3 when a widget is broken.\n\n"
                     "Then run `python3 ${CLAUDE_SKILL_DIR}/scripts/list.py`, whose `SEEN` lines need nothing.\n",
