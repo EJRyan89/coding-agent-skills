@@ -1925,6 +1925,16 @@ def copilot_project_paths() -> list[str]:
     return re.findall(r"`([^`]+)`", listed)
 
 
+class AgentFolderTests(unittest.TestCase):
+    def test_the_contract_names_the_folders_the_snapshot_takes_for_agent_configuration(self) -> None:
+        contract = (REPOSITORY_ROOT / "docs/code-review-operations-contract.md").read_text(encoding="utf-8")
+        rows = [line for line in contract.splitlines() if line.startswith("| Agent-configuration paths: ")]
+        self.assertEqual(1, len(rows))
+        listed = re.findall(r"A code file kept in a ((?:`[^`]+`(?:, or |, )?)+) folder at any depth", rows[0])
+        self.assertEqual(1, len(listed), "the row no longer lists the folders in the form this test reads")
+        self.assertEqual(sorted(agent_configuration.AGENT_FOLDERS), sorted(re.findall(r"`([^`]+)`", listed[0])))
+
+
 class CopilotProjectPathTests(unittest.TestCase):
     """Copilot's project paths are typed by hand in the snapshot's rule and the audit's inventory, so each is held to
     the sentence that states them, with a stated allowance for what one leaves out on purpose."""

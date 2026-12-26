@@ -340,6 +340,12 @@ def folder_at(root: Path, path: Path, *, other_is_absent: bool = False) -> bool:
     return tree_reader(root).folder(path, other_is_absent=other_is_absent)
 
 
+def config_at(root: Path, path: Path) -> bool:
+    """`file_at` of a configuration file, which raises for something else in its folder's place too: file_at answers
+    that nothing is there, and a reader that reports only the file would pass by it."""
+    return folder_at(root, path.parent) and file_at(root, path)
+
+
 def anything_at(root: Path, path: Path) -> bool:
     """`file_presence.is_there` of `path` through the root's reader, a path behind a link that leads out of the root
     answering as `file_at` answers."""
@@ -763,9 +769,17 @@ GENERATOR_CANDIDATES: list[str] = [".github/scripts/ai_config.py", "scripts/ai_c
 GENERATOR_TARGETS = frozenset({"TARGET_RUNTIMES", "TARGET_SURFACES", "TARGET_FEATURES"})
 # The text a CLAUDE.md's level-two heading opens with when it holds the generated layout's maintenance section.
 MAINTAINING_SECTION = re.compile(r"Maintaining[ \t]+AI[ \t]+Agent[ \t]+Config", re.IGNORECASE | re.ASCII)
-# The folders whose presence alone a check reads, as the scope a repository's files show reads .codex and .github; the
-# inventory reports one it cannot examine, or a file in its place.
-INVENTORY_FOLDERS: list[str] = [".codex", ".copilot", ".github"]
+# Each folder the checks read files or folders in, which read one with a file in its place as holding nothing; the
+# inventory reports that file, and a folder it cannot examine. The folders below these report their own.
+INVENTORY_FOLDERS: list[str] = [
+    ".agents",
+    ".claude",
+    ".codex",
+    ".copilot",
+    ".github",
+    ".github/copilot",
+    ".vscode",
+]
 
 
 # The fixed files a check reads with no finding of its own when it cannot read or decode one, or with only a WARNING:
@@ -2806,7 +2820,7 @@ def read_mcp_json(root: Path, rel_path: str) -> tuple[dict[str, Any], list[Findi
     wrapper_key = MCP_JSON_FILES[rel_path]
     findings: list[Finding] = []
     try:
-        if not file_at(root, path):
+        if not config_at(root, path):
             return {}, findings
         data = json_reader.loads(read_text(root, path))
     # ValueError covers the decode errors, UnicodeError, an over-long integer, and nesting json_reader refuses
@@ -2944,7 +2958,7 @@ def codex_mcp_entries(root: Path) -> tuple[dict[str, Any], list[Finding]]:
     rel = CODEX_CONFIG
     path = root / rel
     try:
-        if not file_at(root, path):
+        if not config_at(root, path):
             return {}, []
         config = tomllib.loads(read_bytes(root, path).decode())
     # ValueError covers the decode errors, UnicodeError, and an over-long integer; RecursionError, deep TOML
@@ -3132,6 +3146,11 @@ class InstructionSources:
         Claude Code's memory page reads it from, and so a CLAUDE.md for a redirect or a root file to stand beside."""
         return self.claude_md or self.dot_claude_md
 
+    @property
+    def redirects_to_nothing(self) -> bool:
+        """Whether the root AGENTS.md only redirects to a CLAUDE.md the repository does not hold."""
+        return self.agents_md and self.agents_redirects and not self.project_claude_md
+
 
 def _instruction_sources(root: Path) -> InstructionSources:
     agents_md = found_file(root, root / "AGENTS.md")
@@ -3291,6 +3310,14 @@ def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -
     ]
 
 
+def _effective_sources(agent: str, names: list[str], sources: InstructionSources) -> Finding:
+    """The sources a surface combines, and a root AGENTS.md that redirects to nothing beside them, which no other
+    finding names where Codex loads an override in its place."""
+    redirect = " — AGENTS.md redirects to CLAUDE.md, which is missing, so it adds none"
+    message = f"{agent}: effective sources: {', '.join(names)}{redirect if sources.redirects_to_nothing else ''}"
+    return Finding("INFO", "layering", message=message)
+
+
 def _codex_root_selection(
     sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
 ) -> list[Finding]:
@@ -3421,13 +3448,12 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
 def _copilot_cli_sources(sources: InstructionSources) -> list[str]:
     """The instruction files and folders Copilot CLI and the Copilot app load, in the order their finding names them:
     a root AGENTS.md that only redirects to a CLAUDE.md the repository does not hold is none."""
-    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     return [
         name
         for name, present in (
             ("CLAUDE.md", sources.claude_md),
             (".claude/CLAUDE.md", sources.dot_claude_md),
-            ("AGENTS.md", sources.agents_md and not broken_redirect),
+            ("AGENTS.md", sources.agents_md and not sources.redirects_to_nothing),
             (".github/copilot-instructions.md", sources.copilot_instructions),
             ("GEMINI.md", sources.gemini_md),
             (".github/instructions", sources.path_instructions),
@@ -3442,16 +3468,11 @@ def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[F
     .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
     repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
     finding of severity `no_source`, as for Codex."""
-    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     effective = _copilot_cli_sources(sources)
-    if broken_redirect and not effective:
+    if sources.redirects_to_nothing and not effective:
         first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
     elif effective:
-        first = Finding(
-            severity="INFO",
-            check="layering",
-            message=f"Copilot CLI/app: effective sources: {', '.join(effective)}",
-        )
+        first = _effective_sources("Copilot CLI/app", effective, sources)
     else:
         first = Finding(
             severity=no_source, check="layering", message="Copilot CLI/app: no instruction sources available"
@@ -3493,7 +3514,12 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
 
 
 def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
-    """The one root instruction file the cloud agent selects."""
+    """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
+    Copilot's own it reads beside one."""
+    no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
+    copilot_files = _copilot_files(sources)
+    if copilot_files and (sources.redirects_to_nothing or no_agent_file):
+        return _effective_sources("Cloud agent", copilot_files, sources)
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
     if not scheme and sources.agents_md and not sources.project_claude_md:
@@ -3519,7 +3545,7 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
     return Finding(
         severity=no_source,
         check="layering",
-        message="Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available",
+        message="Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
     )
 
 
@@ -3597,17 +3623,19 @@ def _codex_sources(root: Path, sources: InstructionSources) -> list[str]:
 
 def _cloud_agent_sources(sources: InstructionSources) -> list[str]:
     """The root file the cloud agent selects, as its layering finding does: AGENTS.md, with the CLAUDE.md a redirecting
-    one sends it to, else CLAUDE.md, else GEMINI.md."""
+    one sends it to, else CLAUDE.md, else GEMINI.md; and Copilot's own files, which it reads beside that one."""
+    copilot_files = _copilot_files(sources)
     if sources.agents_md:
-        return ["AGENTS.md", *(_claude_md_files(sources) if sources.agents_redirects else [])]
-    return next(
+        return ["AGENTS.md", *(_claude_md_files(sources) if sources.agents_redirects else []), *copilot_files]
+    selected = next(
         ([name] for name, present in (("CLAUDE.md", sources.claude_md), ("GEMINI.md", sources.gemini_md)) if present),
         [],
     )
+    return [*selected, *copilot_files]
 
 
-def _jetbrains_sources(sources: InstructionSources) -> list[str]:
-    """The repository files JetBrains reads, Copilot's own; never CLAUDE.md or AGENTS.md."""
+def _copilot_files(sources: InstructionSources) -> list[str]:
+    """The instruction file and folder of Copilot's own, which are all JetBrains reads."""
     return [
         name
         for name, present in (
@@ -3620,10 +3648,10 @@ def _jetbrains_sources(sources: InstructionSources) -> list[str]:
 
 def _vscode_sources(sources: InstructionSources) -> list[str]:
     """The repository files VS Code reads, each behind a setting: CLAUDE.md, AGENTS.md, and Copilot's own files, as
-    generated-layout.md's surface table gives them."""
+    check 7's table in audit-policy.md gives them."""
     return [
         name for name, present in (("CLAUDE.md", sources.claude_md), ("AGENTS.md", sources.agents_md)) if present
-    ] + _jetbrains_sources(sources)
+    ] + _copilot_files(sources)
 
 
 def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
@@ -3646,7 +3674,7 @@ def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
     if "vscode" in surfaces:
         names.update(_vscode_sources(sources))
     if "jetbrains" in surfaces:
-        names.update(_jetbrains_sources(sources))
+        names.update(_copilot_files(sources))
     if "cloud_agent" in surfaces:
         names.update(_cloud_agent_sources(sources))
     if "code_review" in surfaces:
@@ -3688,11 +3716,7 @@ def _layering_code_review(root: Path, sources: InstructionSources) -> list[Findi
     CLAUDE.md it names is read directly."""
     review_sources = _code_review_sources(root, sources)
     if review_sources:
-        first = Finding(
-            severity="INFO",
-            check="layering",
-            message=f"Code review: effective sources: {', '.join(review_sources)}",
-        )
+        first = _effective_sources("Code review", review_sources, sources)
     else:
         first = Finding(
             severity="ERROR",

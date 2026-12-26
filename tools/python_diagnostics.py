@@ -74,6 +74,7 @@ import private_folder
 from bounded_process import run_bounded
 from flat_text import fact_line, flat_text
 from job_tree import process_tree
+from process_exit import stated_exit
 from suite_discovery import PYTEST_ENVIRONMENT, pytest_base, pytest_command
 from text_lines import program_lines
 
@@ -191,7 +192,8 @@ def probe_problem(environment: Mapping[str, str], record: Path) -> tuple[str, st
     finished = run_bounded([sys.executable, "-B", "-c", PROBE], PROBE_SECONDS, env=environment)
     recorded = taken_records(record)
     if finished.returncode != 0:
-        return "", f"the probe exited {finished.returncode}: {flat_text(finished.stderr.decode(errors='replace'))}"
+        said = flat_text(finished.stderr.decode(errors="replace"))
+        return "", f"the probe exited {stated_exit(finished.returncode)}: {said}"
     try:
         shown = json_reader.loads(finished.stdout)
     except ValueError as error:
@@ -225,7 +227,7 @@ def run_suite(suite: str, environment: Mapping[str, str], record: Path) -> Outco
             failure = f"it ran past {SUITE_SECONDS:.0f} seconds"
         else:
             if finished.returncode != 0:
-                failure = f"pytest exited {finished.returncode}"
+                failure = f"pytest exited {stated_exit(finished.returncode)}"
         written.seek(0)
         output = written.read().decode("utf-8", errors="replace")
     if failure is None and not file_presence.is_directory(record):

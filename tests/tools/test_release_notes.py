@@ -1380,12 +1380,14 @@ class GitOutputTests(unittest.TestCase):
     nothing."""
 
     def test_a_failed_git_is_named_by_its_reason_on_one_line_or_its_exit_code(self) -> None:
-        for stderr, reason in (
-            ("fatal: bad revision 'x'\nhint: fetch it\n", "fatal: bad revision 'x' hint: fetch it"),
-            ("", "exit code 128"),
-            (" \n", "exit code 128"),
+        for code, stderr, reason in (
+            (128, "fatal: bad revision 'x'\nhint: fetch it\n", "fatal: bad revision 'x' hint: fetch it"),
+            (128, "", "exit code 128"),
+            (128, " \n", "exit code 128"),
+            (-15, "", "exit code -15 (status SIGTERM)"),
+            (3_221_225_477, "", "exit code 3221225477 (status 0xC0000005)"),
         ):
-            failed = git_client.GitResult(128, "", stderr)
+            failed = git_client.GitResult(code, "", stderr)
             with self.subTest(reason=reason), mock.patch.object(release_notes, "git", return_value=failed):
                 with self.assertRaises(release_notes.ReleaseNotesError) as raised:
                     release_notes.git_output(Path("checkout"), "log", "x")

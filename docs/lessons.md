@@ -211,8 +211,9 @@ or removed fails validation until its pattern follows it.
   `path_containment:resolved_path`, which follows a path taken from input or the environment and leaves a symbolic link
   loop to the caller's own refusal, and `path_containment:strictly_resolved_path`, its strict counterpart, which raises
   OSError on a loop; `flat_text:reason_line`, what a failed command printed as its reason on one bounded line, or ""
-  so the caller names the exit code; an entry point states its codes in its docstring's exit table, in the form
-  "Script results" in the skill contract settles.
+  so the caller names the exit code; `process_exit:stated_exit`, that exit code as a message gives it, with the signal
+  or the Windows status beside a number that is no program's own exit; an entry point states its codes in its
+  docstring's exit table, in the form "Script results" in the skill contract settles.
 - **Guard:** `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_no_data_is_read_as_reaching_nothing_only_from_coverage_json_exiting_1_with_that_message_alone`,
@@ -258,7 +259,10 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_failure_names_the_reason_it_gave`, which
   refuses a formatted string that names a command's exit status without its output or the reason line of it, but as
   the fallback for a command that printed nothing, and a handler of an OSError that answers with a message of its own
-  dropping the error's text, unless the module states why in REASON_ALLOWED
+  dropping the error's text, unless the module states why in REASON_ALLOWED,
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_exit_code_a_message_gives_is_stated_with_its_status`,
+  which refuses a formatted string that gives an exit code as the number alone, unless the module states in
+  EXIT_FIELD_ALLOWED why the code is a field of a line
 - **Search for:** `rg -nU "except (OSError|ValueError|UnicodeDecodeError)[^\n]*:\n\s+(print\([^\n]*\)\n\s+)?return 1\b"`,
   a handler that ends every failure in one code; two probes under one `except` that print one message; an `except`
   around a `git` or `gh` call that drops the exception's text; `FAILED KeyError`, `FAILED TypeError`, or
@@ -274,13 +278,16 @@ or removed fails validation until its pattern follows it.
   folder it lies in, such as `.git/`, where the caller can ask git for its git directory;
   `rg -nU "returncode != 0[^\n]*:\n\s+(raise \w+\(|return )f?\"[^\"\n]*\"" -g '*.py'`, a failed command raised or
   returned by its name or exit code alone, dropping the stderr or output that says why; an `except` that returns or
-  raises fixed text in place of the exception's; a measurement printed for a file beside the line that says it could
+  raises fixed text in place of the exception's;
+  `rg -n "(exits|exited|exit code|status)[^\"]*\{\w*(code|status)\}" -g '*.py'`, a message that gives an exit code its
+  function was handed or a helper returned, which the policy does not read, so `-15` or `3221225477` reads as a code the program chose;
+  a measurement printed for a file beside the line that says it could
   not be measured, or a file a reader skips where its docstring says the command fails on one;
   an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program
   missing, where a temporary file the runner cannot make or a working folder that does not exist raises it too, and
   only `executable_locator:located_command` decides that a program is missing.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
-  #2766, #2794, #2805, #2824, #2754, #3186, #4205
+  #2766, #2794, #2805, #2824, #2754, #3186, #3373, #4205
 
 ### A refusal ends with the step to take
 
@@ -965,7 +972,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** `path_containment:refusal`, which judges an entry from input as written, as resolved, and through the link
   probe, and names why; `path_containment:within`, the one comparison of a path with its tree, which every other
   containment test calls on paths it has made absolute or resolved; `path_containment:relative_within`, the path
-  relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:refused_in` and `path_containment:overlaps`, the form such a check takes, which judge a path as given and as resolved, so a refusal by containment calls one of them, never the spelling comparison `path_containment:within`; `path_containment:posix_within` for a repository
+  relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:may_begin_as`, for one that also refuses whatever is kept beside a file under its name and more; `path_containment:refused_in` and `path_containment:overlaps`, the form such a check takes, which judge a path as given and as resolved, so a refusal by containment calls one of them, never the spelling comparison `path_containment:within`; `path_containment:posix_within` for a repository
   path a listing gives; `diff_paths:snapshot_path` and `diff_paths:unsafe_snapshot_name`, which hold a snapshot's
   readers and its writer to the same written rules; `path_containment:named_path`, which reads a parent
   segment in a path the user names as the system opens it, before a tree is chosen from it; `dotnet_solution:refusal` and

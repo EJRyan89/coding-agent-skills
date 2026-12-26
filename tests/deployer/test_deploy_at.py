@@ -34,6 +34,7 @@ from harness import (
     make_directory_link,
     recorded_temporary_directories,
 )
+from test_installed_update import latest_release
 from test_private_folder import recording_temporary_folders
 from test_special_files import make_fifo
 
@@ -888,11 +889,17 @@ class DeployAtTests(DeployerTestCase):
 
     def test_the_update_skill_reads_the_pin_from_the_deployers_refusal(self) -> None:
         # When check names no pin, update-coding-agent-skills reads the ref and the commit from this refusal, between
-        # these two fixed parts, and ends with DEPLOY_PINNED <ref> <commit>.
-        script = REPOSITORY_ROOT / "skills" / "update-coding-agent-skills" / "scripts" / "update.sh"
-        text = script.read_text(encoding="utf-8")
-        self.assertIn('PIN_REFUSAL="ERROR: Refusing to replace the deployment pinned with --at "', text)
-        self.assertIn('PIN_REFUSAL_END=" without --unpin."', text)
+        # these two fixed parts, and ends with DEPLOY_PINNED <ref> <commit>. An installation runs its
+        # release's copy against the newer deployer, so the latest release's copy is held to the refusal too.
+        script = "skills/update-coding-agent-skills/scripts/update.sh"
+        release = latest_release()
+        for holder, text in (
+            ("this checkout", (REPOSITORY_ROOT / script).read_text(encoding="utf-8")),
+            (release, git(REPOSITORY_ROOT, "show", f"refs/tags/{release}:{script}")),
+        ):
+            with self.subTest(holder=holder):
+                self.assertIn('PIN_REFUSAL="ERROR: Refusing to replace the deployment pinned with --at "', text)
+                self.assertIn('PIN_REFUSAL_END=" without --unpin."', text)
         self.deploy_ok("--all", "--at", "v1.0.0")
         result = self.deploy_fails("--all", pattern=r"ERROR: Refusing to replace the deployment pinned")
         self.assertEqual(1, result.code)

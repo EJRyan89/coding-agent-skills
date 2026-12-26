@@ -2670,8 +2670,7 @@ def _is_output(node: ast.AST) -> bool:
     if isinstance(node, ast.Attribute):
         return node.attr in OUTPUT_FIELDS
     if isinstance(node, ast.Call):
-        callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-        return callee in REASON_READERS
+        return _callee(node) in REASON_READERS
     return False
 
 
@@ -2704,11 +2703,12 @@ class _FunctionReads:
                 self.values.setdefault(node.target.id, []).append(node.value)
             elif isinstance(node, ast.JoinedStr):
                 self.messages.append(node)
-        self.status_names = self._closure(self.reads_status)
-        self.output_names = self._closure(self.reads_output)
+        self.status_names = self.closure(self.reads_status)
+        self.output_names = self.closure(self.reads_output)
         self._name_receivers = MemoizedWalk(self._receivers_of_name, frozenset[str]())
 
-    def _closure(self, reads: Callable[[ast.AST, Set[str]], bool]) -> frozenset[str]:
+    def closure(self, reads: Callable[[ast.AST, Set[str]], bool]) -> frozenset[str]:
+        """The names bound to a value that `reads` accepts, given the names found so far."""
         names: set[str] = set()
         changed = True
         while changed:
@@ -2882,6 +2882,89 @@ def reason_problems(root: Path, files: list[Path]) -> list[str]:
             for node, scope, refusal in _reasonless_failures(tree, aliases)
         ]
         problems += sanctioned_problems(name, tree, REASON_ALLOWANCE, found)
+    return problems
+
+
+# A formatted string that gives an exit code gives it through ejryan89-skill-core's `process_exit.stated_exit`, which
+# names the signal or the Windows status beside a number that is no program's own exit. An exit code is a `returncode`
+# read on any receiver, a `wait()` or `poll()` answered on any, one of those as a string or as one value of a
+# conditional expression, an `or`, or an `and`, or a name the string's function binds to one. A string that also names
+# what `termination_status` answers for a code, itself or through a name, words the status its own way and is accepted.
+# A code that is a field of a line, whose form a document gives, stays the number alone, and the module states why in
+# a module-level EXIT_FIELD_ALLOWED = {scope: reason}.
+#
+# Stated limits: a code read through an attribute or a name another function binds, as a helper's parameter, or one a
+# helper returned, so the tests of the function that states it hold it; and a code formatted by `%`, `.format`,
+# `+ str()`, or a join.
+EXIT_FIELD_ALLOWANCE = "EXIT_FIELD_ALLOWED"
+EXIT_WAITS = frozenset({"wait", "poll"})
+STRING_MAKERS = frozenset({"str", "repr"})
+TERMINATION_NAMER = "termination_status"
+
+
+def _callee(node: ast.Call) -> str:
+    """The last name of what a call calls."""
+    return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+
+
+def _bare_exit(node: ast.AST, names: Set[str]) -> bool:
+    """Whether an expression's value is an exit code as the number alone, itself or through `names`."""
+    if isinstance(node, ast.Name):
+        return node.id in names
+    if isinstance(node, ast.IfExp):
+        return _bare_exit(node.body, names) or _bare_exit(node.orelse, names)
+    if isinstance(node, ast.BoolOp):
+        return any(_bare_exit(value, names) for value in node.values)
+    if isinstance(node, ast.NamedExpr):
+        return _bare_exit(node.value, names)
+    if isinstance(node, ast.Call):
+        waited = isinstance(node.func, ast.Attribute) and node.func.attr in EXIT_WAITS
+        made = isinstance(node.func, ast.Name) and node.func.id in STRING_MAKERS
+        return waited or (made and any(_bare_exit(argument, names) for argument in node.args))
+    return _is_status(node)
+
+
+def _names_termination(node: ast.AST, names: Set[str]) -> bool:
+    """Whether an expression reads what `termination_status` answers, itself or through `names`."""
+    return any(
+        (isinstance(found, ast.Call) and _callee(found) == TERMINATION_NAMER)
+        or (isinstance(found, ast.Name) and found.id in names)
+        for found in ast.walk(node)
+    )
+
+
+def _bare_exit_messages(tree: ast.Module) -> Iterator[tuple[int, str]]:
+    """The line and the scope of each formatted string that gives an exit code as the number alone."""
+    holders = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    scopes = {id(node): scope for node, scope in scoped_nodes(tree.body) if isinstance(node, ast.JoinedStr)}
+    for holder in ast.walk(tree):
+        if not isinstance(holder, holders):
+            continue
+        reads = _FunctionReads(holder)
+        bare, named = reads.closure(_bare_exit), reads.closure(_names_termination)
+        for message in reads.messages:
+            values = [part.value for part in message.values if isinstance(part, ast.FormattedValue)]
+            if any(_bare_exit(value, bare) for value in values) and not any(
+                _names_termination(value, named) for value in values
+            ):
+                yield message.lineno, scopes[id(message)]
+
+
+def stated_exit_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each formatted string that gives an exit code as the number alone, that no EXIT_FIELD_ALLOWED entry
+    sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "stated exit")]
+    problems: list[str] = []
+    for _, name, tree in python_trees(claimed, root, problems):
+        refusal = (
+            "gives an exit code as the number alone; give it through ejryan89-skill-core's process_exit.stated_exit, "
+            "which names the signal or the Windows status beside it, or, for a code that is a field of a line, state "
+            f"why in {EXIT_FIELD_ALLOWANCE}"
+        )
+        found = [(line, scope, refusal) for line, scope in sorted(_bare_exit_messages(tree))]
+        problems += sanctioned_problems(name, tree, EXIT_FIELD_ALLOWANCE, found)
     return problems
 
 
@@ -8959,6 +9042,9 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_every_failure_names_the_reason_it_gave(self) -> None:
         self.assertEqual([], reason_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_every_exit_code_a_message_gives_is_stated_with_its_status(self) -> None:
+        self.assertEqual([], stated_exit_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_claim_policies_read_every_module_their_rules_speak_of(self) -> None:
         modules = formatted_modules(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))

@@ -1488,7 +1488,7 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     # The log is where the summary sends a reader to see why: pytest names its error at the start of its output.
     output = flat_text(start.decode("utf-8", "replace"))[:STEP_OUTPUT_CHARACTERS]
     meaning = UNJUDGED_EXITS.get(finished.returncode)
-    exited = f"{finished.returncode} ({meaning})" if meaning else stated_exit(finished.returncode)
+    exited = stated_exit(finished.returncode) + (f" ({meaning})" if meaning else "")
     cut = COLLECTION_SCAN_CUT if collection_failed is None else ""
     print(f"{ERRORED:<11} {suite}: pytest exited {exited}: {output}{cut}", flush=True)
     return ERRORED

@@ -1,7 +1,7 @@
 {
   "flags": [
     {
-      "body": "False positive: tools/ holds internal console utilities that are never published, and the team agreed they need no XML documentation. Every one of these findings was dismissed. The documentation rule should exempt the tools/ folder.",
+      "body": "False positive: tools/ holds internal console utilities that are never published, and the team agreed they need no XML documentation. The reviews of pull requests 101 to 106 each raised it, and every one of those findings is still open. The documentation rule should exempt the tools/ folder.",
       "category": "false-positive",
       "created_at": "2026-03-10T09:00:00+00:00",
       "finding_id": "F001",

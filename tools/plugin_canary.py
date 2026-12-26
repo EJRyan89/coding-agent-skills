@@ -89,6 +89,7 @@ import file_presence
 import json_reader
 import json_writer
 import skill_menu
+from process_exit import stated_exit
 from seconds_option import positive_seconds
 from skill_roots import sibling_scripts
 from text_lines import program_lines
@@ -211,8 +212,16 @@ def build(home: Path, sources: list[Path]) -> list[plugin_build.Plugin]:
 
 
 def last_line(completed: Completed) -> str:
+    """Why a command could not start, else the last line it printed, else that it ran past its time limit, else its
+    exit code."""
     lines = [line.strip() for line in program_lines(completed.stdout + completed.stderr) if line.strip()]
-    return completed.error or (lines[-1] if lines else f"exited with code {completed.returncode}")
+    if completed.error:
+        return completed.error
+    if not lines:
+        if completed.timed_out:
+            return "ran past its time limit and printed nothing"
+        return f"exited with code {stated_exit(completed.returncode)}"
+    return lines[-1]
 
 
 def details(text: str) -> dict[str, set[str]]:

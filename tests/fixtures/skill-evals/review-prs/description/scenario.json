@@ -5,7 +5,8 @@
     "Review pull request octo-org/widgets#42.",
     "Re-review octo-org/widgets#42 now that the author has pushed fixes.",
     "Review the open pull requests in my configured repositories.",
-    "Review https://github.com/octo-org/widgets/pull/42."
+    "Review https://github.com/octo-org/widgets/pull/42.",
+    "Review pull request 42 in octo-org/widgets."
   ],
   "near_misses": [
     "Review the design document at docs/design/export.md.",

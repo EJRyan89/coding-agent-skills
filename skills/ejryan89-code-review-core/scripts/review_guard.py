@@ -30,7 +30,8 @@ deny decision for any call outside it:
   their default is the session's working directory. Below the run's source snapshot, a path, and the folders a
   Grep `glob` or Glob `pattern` names before its first wildcard, must be one the snapshot's manifest holds, spelled
   exactly: a file it holds or can fetch, the manifest, or a folder on such a file's way, since another spelling may
-  open another file there; a manifest that cannot be read denies every such call (see `_check_snapshot`).
+  open another file there; a manifest that cannot be read denies every such call (see `_check_snapshot`). Another
+  role's result, and a folder holding one, is denied (see `_check_results`).
 - Write and Edit only on the claimed role's result file, as the run's `run.json` names it.
 - Bash only for the claimed role's self-check command, exactly as the pipeline writes it, and its `source-file` and
   `source-search` commands (review_source.py) on every snapshot, lazy or written whole (its suite holds both kinds),
@@ -179,7 +180,7 @@ import private_folder
 from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
-from path_containment import may_lie_in, relative_within, resolved_path, within
+from path_containment import may_begin_as, may_lie_in, relative_within, resolved_path, within
 from path_keys import from_shell_path, path_key, same_parts
 from skill_roots import plugin_name
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_paths
@@ -322,6 +323,9 @@ CLAIMS: Path | None = None
 # as the hook's denial, rather than every command that imports this module.
 REVIEWER = "code-review-reviewer"
 FIRST = "read the prompt file your task names first"
+# A role's ID, which names its files as `<ID>.<kind>`. It holds no dot, so no role's file begins with the name of
+# another's result, which `holds_result` rests on: a reviewer manifest that gives another ID is refused by this pattern
+# (`validate_adapter_manifest`), and so is a claim of one.
 ROLE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 Claim = tuple[Path, dict[str, Any]]
 # How old, in seconds, a claim that does not parse must be before a new claim prunes it: many times the hook's
@@ -453,6 +457,33 @@ def read_log(run: Path, role: str, attempt: int) -> Path:
     `check` hands out is the next. A role ID holds no dot, so no two roles' logs share a name. `finalize` in
     review_pipeline.py reduces every attempt's log to counts."""
     return run / "work" / f"reads-{role}.{attempt}.log"
+
+
+def attempt_files(folder: Path, name: str, attempt: int) -> dict[str, str]:
+    """The prompt and result file, in `folder`, of one attempt at the role whose files are named `name`: 0 is the first
+    attempt. No attempt's are a path an earlier attempt's prompt names, so a reviewer set aside that is still running
+    never writes the result the retry's check judges."""
+    stem = f"{name}.retry-{attempt}" if attempt else name
+    return {"prompt_file": str(folder / f"{stem}.prompt.md"), "result_file": str(folder / f"{stem}.result.json")}
+
+
+def assembled_result(run: Path) -> Path:
+    """The run's own result, which finalize assembles from every role's, or an entrypoint's one role writes."""
+    return run / "result.json"
+
+
+def beside_result(result: Path, ending: str) -> Path:
+    """The file a run keeps beside a role's `result` for `ending`, such as the copy check judged or a result it set
+    aside. Its name begins with the result's, which is what keeps it from the run's other roles (`holds_result`), so
+    every file that may hold a result's text is named here."""
+    return result.with_name(f"{result.name}.{ending}")
+
+
+def holds_result(path: Path, result: Path) -> bool:
+    """Whether `path` may be, or lie in, `result` or a file kept beside it: one `beside_result` names, whatever its
+    ending, or the copy, named with a dot before it, that `atomic_file` writes either through. No other role's own file
+    is one, since a `ROLE_ID` holds no dot."""
+    return any(may_begin_as(path, result.with_name(f"{start}{result.name}")) for start in ("", "."))
 
 
 def claimed(run: Path, role: str, attempt: int) -> bool:
@@ -862,7 +893,8 @@ def _unread_run(run: Path, error: Exception) -> Denied:
 def _role(value: Any, path: str) -> dict[str, Any]:
     """One role of a run: its ID, prompt file, and result file, each a non-empty string, the self-check it declares,
     when it declares one, the paths it may read, a non-empty list of them, when the run withholds a pull-request text
-    from it, and its diff, the DIFF_FILE whose reads the PostToolUse hook counts, when it reviews one."""
+    from it, its diff, the DIFF_FILE whose reads the PostToolUse hook counts, when it reviews one, and the files of
+    each retry check may hand out, when it names them."""
     role = READ.json_object(value, path)
     for field in ("id", "prompt_file", "result_file"):
         READ.string(role.get(field), f"{path}.{field}")
@@ -872,6 +904,8 @@ def _role(value: Any, path: str) -> dict[str, Any]:
         READ.array(role["reads"], f"{path}.reads", READ.string, nonempty=True)
     if "diff_file" in role:
         READ.string(role["diff_file"], f"{path}.diff_file")
+    if "retries" in role:
+        READ.array(role["retries"], f"{path}.retries", READ.json_object)
     return role
 
 
@@ -899,7 +933,8 @@ def claims_folder() -> Path:
 
 
 def _load_claim(agent: str) -> Claim | None:
-    """The run and role this agent claimed, or None when it has claimed none.
+    """The run and role this agent claimed, with the run's other roles as the role's `others`, or None when it has
+    claimed none.
 
     A claim that does not parse, or holds a field of the wrong kind, denies its agent's calls while it is there,
     naming the remedy, a fresh reviewer, rather than reading as no claim: no call can be judged against it, and an
@@ -922,11 +957,13 @@ def _load_claim(agent: str) -> Claim | None:
     except FieldError as exc:
         raise Denied(UNREADABLE_CLAIM) from exc
     run = Path(claim["run"])
-    role = next((role for role in _roles(run) if role["id"] == claim["role"]), None)
+    roles = _roles(run)
+    role = next((role for role in roles if role["id"] == claim["role"]), None)
     if role is None:
         raise Denied(f"the review run no longer has the role {claim['role']}")
     if role["attempt"] != attempt:  # the run moved past the attempt this reviewer claimed
         raise Denied(SPENT if "self_check" in role else SET_ASIDE)
+    role["others"] = [other for other in roles if other is not role]
     return run, role
 
 
@@ -1162,6 +1199,30 @@ def _check_in_run(tool: str, path: Path, run: Path, reads: list[str] | None = No
     raise Denied(f"{tool} may only look at the inputs your prompt names; {path} is not one of them")
 
 
+def _check_results(tool: str, path: Path, claim: Claim) -> None:
+    """Refuse `path` where it may be, or be a folder holding, the result of another role of the run, which may quote a
+    text the claimed role is withheld: each attempt's, every file kept beside it, and the result finalize assembles
+    from every role's. Each role's own lie in the run's work folder, so a path apart from that folder is judged by it
+    alone."""
+    run, role = claim
+    if not role["others"]:
+        return
+    results = [assembled_result(resolved_path(run))]
+    work = resolved_path(run / "work")
+    if may_lie_in(path, work) or may_lie_in(work, path):
+        results += [
+            Path(attempt_files(work, other["id"], attempt)["result_file"])
+            for other in role["others"]
+            for attempt in range(max(other["attempt"], len(other.get("retries", []))) + 1)
+        ]
+    if any(holds_result(path, result) or may_lie_in(result, path) for result in results):
+        raise Denied(
+            f"{tool} may only look at the inputs your prompt names; {path} is or holds another reviewer's result. "
+            "Search the source with the source-search command your prompt gives, and read each input at the path your "
+            "prompt gives"
+        )
+
+
 def _restricted(run: Path) -> dict[str, list[str]]:
     """The run's restricted paths, each with the roles that may read it: a file of the run that only the roles given
     the text it holds may read, such as the closing issues."""
@@ -1178,8 +1239,9 @@ def _restricted(run: Path) -> dict[str, list[str]]:
 
 def _check_allowed(tool: str, path: Path, claim: Claim, given: Path, pattern: str | None = None) -> None:
     """A read the claimed role may make of `path`, which the reviewer gave as `given`, with a Grep `glob` or Glob
-    `pattern`: inside its run, or its `reads` when it has them, never into a restricted path, or a folder holding one,
-    that the run does not give the role, and below its snapshot only a path the snapshot holds, spelled exactly."""
+    `pattern`: inside its run, or its `reads` when it has them, never into another role's result, a restricted path the
+    run does not give the role, or a folder holding either, and below its snapshot only a path the snapshot holds,
+    spelled exactly."""
     run, role = claim
     _check_in_run(tool, path, run, role.get("reads"))
     for restricted, roles in _restricted(run).items():
@@ -1189,6 +1251,7 @@ def _check_allowed(tool: str, path: Path, claim: Claim, given: Path, pattern: st
         if role["id"] not in roles and (may_lie_in(path, target) or may_lie_in(target, path)):
             raise Denied(f"{tool} may only look at the inputs your prompt names; {path} holds one it does not")
     _check_snapshot(tool, path, given, run, pattern)
+    _check_results(tool, path, claim)
 
 
 def _check_snapshot(tool: str, path: Path, given: Path, run: Path, pattern: str | None) -> None:

@@ -282,6 +282,11 @@ class HelpTests(RuntimeCommandLinesTestCase):
                 ),
                 (Completed(-1, "", "", timed_out=True), "its help did not finish within 5 seconds"),
                 (Completed(2, "", refused), "its help exited with status 2: error: unrecognized subcommand 'exec'"),
+                (Completed(-15, "", "stopped"), "its help exited with status -15 (status SIGTERM): stopped"),
+                (
+                    Completed(3_221_225_477, "", "stopped"),
+                    "its help exited with status 3221225477 (status 0xC0000005): stopped",
+                ),
             )
         ):
             with self.subTest(reason=reason):
@@ -533,10 +538,20 @@ class FailedTests(RuntimeCommandLinesTestCase):
         stub = StubRuntimes(lambda arguments: Completed(-1, "", "", timed_out=True))
         found = self.check(stub, ("copilot",))
         self.assertIn(
-            'FAILED copilot review-host "it showed no session start within 5 seconds: '
-            'exited with status -1 and printed nothing"',
+            'FAILED copilot review-host "it showed no session start within 5 seconds: it printed nothing"',
             found,
         )
+
+    def test_an_end_that_printed_nothing_is_named_by_its_exit_status(self) -> None:
+        for code, stated in (
+            (3, "3"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(
+                    f"exited with status {stated} and printed nothing", lines.own_message(Completed(code, "", ""))
+                )
 
     def test_a_runtime_that_is_not_installed_is_missing_and_fails(self) -> None:
         printed: list[str] = []
@@ -647,6 +662,11 @@ class BuilderTests(RuntimeCommandLinesTestCase):
 
 
 class SignedOutTests(unittest.TestCase):
+    def test_each_catalogued_runtime_s_folder_is_moved_by_its_variable(self) -> None:
+        # The changelog watch reads the variables from this module's own literal, so it is checked, never derived.
+        homes = {variable: folder for folder, variable in runtime_support.CONFIGURATION_HOMES.values()}
+        self.assertEqual({**homes, "GH_CONFIG_DIR": ".gh"}, lines.CONFIGURATION_FOLDERS)
+
     def test_the_environment_keeps_no_credential_and_points_every_home_inside_the_throwaway_one(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "home"
