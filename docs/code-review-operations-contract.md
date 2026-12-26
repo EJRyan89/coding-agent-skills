@@ -893,7 +893,7 @@ The flag store shared by `flag-review-finding` and `review-insights`, validated 
 
 ### Review state
 
-The mutable state `review-prs` keeps per repository, at `~/.coding-agent-skills/code-review/state.json` unless the `CODE_REVIEW_STATE` environment variable names another file, validated by `validate_state` in `review_state.py` whenever it is read or written. A missing file is an empty state. `advance` changes it under the state lock and only ever moves a watermark forward, and refuses a state file inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before it takes the lock.
+The mutable state `review-prs` keeps per repository, at `~/.coding-agent-skills/code-review/state.json` unless the `CODE_REVIEW_STATE` environment variable names another file, validated by `validate_state` in `review_state.py` whenever it is read or written. A missing file is an empty state, and where the path is a link to a state, a change is written to the file it leads to. `advance` changes it under the state lock and only ever moves a watermark forward, and refuses a state file inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before it takes the lock.
 
 #### Review state (`state`)
 
