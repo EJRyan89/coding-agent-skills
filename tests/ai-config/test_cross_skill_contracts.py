@@ -63,7 +63,10 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # module-level dictionary literal names a file and runs nothing.
 CANARY = "runtime_canary"
 CANARY_SUITE = "tests/tools/test_runtime_canary.py"
-CANARY_CATALOGUES = {"tests/validation/tree_readers.py": "TREE_READERS"}
+CANARY_CATALOGUES = {
+    "tests/validation/runtime_tables.py": "MARKED_TABLES",
+    "tests/validation/tree_readers.py": "TREE_READERS",
+}
 
 
 def _catalogue_keys(tree: ast.Module, name: str) -> list[ast.Constant]:
