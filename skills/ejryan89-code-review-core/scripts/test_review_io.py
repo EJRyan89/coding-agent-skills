@@ -42,6 +42,7 @@ from review_io import (
 from review_json import CONTENT_ERRORS, content_reason, parse_json
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import writers_opened
+from test_file_presence import link_directory_to_nothing
 
 # JSON a reviewer, adapter, or earlier step might leave in a file the pipeline reads, each refused by json itself for
 # its own reason. The other suites import it for their readers.
@@ -391,7 +392,7 @@ class RequireFolderAboveTests(unittest.TestCase):
         for place in (self.path.parent.parent, self.path.parent):
             with self.subTest(place=place.name):
                 place.parent.mkdir(parents=True, exist_ok=True)
-                place.symlink_to(self.root / "away", target_is_directory=True)
+                link_directory_to_nothing(self.root / "away", place)
                 with self.assertRaises(review_io.FileUnreadable) as unreadable:
                     record_present(self.path)
                 self.assertEqual(

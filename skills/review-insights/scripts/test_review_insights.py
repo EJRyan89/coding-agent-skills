@@ -44,6 +44,7 @@ from review_flags import FlagError, add_flag, load_store, resolve_flag
 from review_io import PersistenceError, ResourceLock
 from review_records import LedgerEntry, ReviewRecord, build_record, carried_findings, validate_adapter_result
 from test_atomic_file import hidden_for_a_moment, without_waits
+from test_file_presence import link_directory_to_nothing
 from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
 
@@ -2792,7 +2793,7 @@ class KeptDecisionTests(InsightFixture):
                     if in_its_place == "a file":
                         place.write_text("not a folder", encoding="utf-8")
                     elif in_its_place == "a link to nothing":
-                        place.symlink_to(self.root / "away", target_is_directory=True)
+                        link_directory_to_nothing(self.root / "away", place)
                     result = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
                     if in_its_place == "a file":
                         self.assertFailed(result, f"not a directory: {str(place)!r}")
