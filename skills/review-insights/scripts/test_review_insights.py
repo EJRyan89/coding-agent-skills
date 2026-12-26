@@ -693,6 +693,16 @@ class ReportTests(InsightFixture):
         code, out, err = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
         self.assertEqual(0, code, out + err)
 
+    def test_the_records_are_read_in_one_order_on_every_platform(self) -> None:
+        # A separator sorts before a digit in a POSIX path and after it in a Windows one, so a path ordered as text
+        # puts pull request 10 before 1 there, and a dash before a separator puts `app-two` first on both.
+        expected = [("owner/app", 1), ("owner/app", 10), ("owner/app-two", 1), ("owner/app2", 1)]
+        for repository, number in reversed(expected):
+            self.commit(repository, number, ["Correctness"])
+        repositories = ["owner/app2", "owner/app-two", "owner/app"]
+        records = ri.collect_records(self.archive, repositories, date(2026, 1, 1), date(2026, 1, 31), ri.RecordPairs())
+        self.assertEqual(expected, [(record["repository"], record["pull_request"]["number"]) for _, record in records])
+
     def test_a_record_whose_json_cannot_be_read_fails_as_an_invalid_pair_in_each_stage(self) -> None:
         # review_io.read_json raises PersistenceError for each way its file holds no JSON it reads; each stage that
         # reads a pair through it names the pair, or the pull request's history, as the skill says.

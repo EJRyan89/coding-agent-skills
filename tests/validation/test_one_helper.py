@@ -2269,9 +2269,13 @@ REFUSED_SORTS = {
     "a key of None": "def files(root):\n    return sorted(root.iterdir(), key=None)\n",
     "reversed": "def files(root):\n    return sorted(root.iterdir(), reverse=True)\n",
     "a set of the listing": "def files(root):\n    return sorted(set(root.iterdir()))\n",
+    "a tuple of the listing": "def files(root):\n    return sorted(tuple(root.iterdir()))\n",
+    "a frozenset of the listing": "def files(root):\n    return sorted(frozenset(root.iterdir()))\n",
+    "two listings united": "def files(a, b):\n    return sorted(set(a.iterdir()) | set(b.iterdir()))\n",
     "two listings unpacked": 'def files(root):\n    return sorted([*root.glob("a/*"), *root.glob("b/*")])\n',
     "two listings added": "def files(a, b):\n    return sorted(list(a.iterdir()) + list(b.iterdir()))\n",
     "a conditional listing": "def files(root):\n    return sorted(root.iterdir() if root.is_dir() else ())\n",
+    "a listing in the else alone": "def files(root):\n    return sorted(() if root.is_file() else root.iterdir())\n",
     "a filtered listing": "def files(root):\n    return sorted(path for path in root.iterdir() if path.is_file())\n",
     "each listing of a loop": (
         'def files(roots):\n    return sorted(path for root in roots for path in root.glob("*.md"))\n'

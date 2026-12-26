@@ -90,7 +90,7 @@ from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 from markdown_literal import markdown_line
 from path_containment import resolved_path, within
-from path_keys import name_key
+from path_keys import name_key, path_order
 from review_archive import ArchiveError, every_version, pull_directory, record_files, record_paths
 from review_config import (
     PI_HOST,
@@ -454,7 +454,7 @@ def collect_records(
                 raise InsightError(f"Invalid review pair {json_path}: {exc}") from exc
             if start <= reviewed <= end:
                 records.append((json_path, record))
-    return sorted(records, key=lambda item: str(item[0]).casefold())
+    return sorted(records, key=lambda item: path_order(item[0]))
 
 
 def _finding_key(record: ReviewRecord, finding: Finding) -> FindingKey:

@@ -1332,7 +1332,7 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     problems += [
         f"{path.relative_to(root).as_posix()} is a pytest configuration file pytest may read for "
         f"{suite.relative_to(root).as_posix()} instead of the root's pyproject.toml; keep the configuration there"
-        for path, suite in sorted(below.items())
+        for path, suite in sorted(below.items(), key=lambda found: path_order(found[0]))
     ]
     configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     table = configuration.get("tool", {}).get("pytest", {})
