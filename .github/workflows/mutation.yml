@@ -115,8 +115,8 @@ jobs:
     name: Mutation gate reach on Linux
     needs: select
     if: needs.select.outputs.linux_reach != '[]'
-    # One job for each shard the select job dealt the leg's reaching suites into, by their recorded time, each
-    # run to its end whatever another does, so the deal reads what each measured.
+    # One job for each shard the select job dealt the leg's reaching suites into, by what each is expected to cost,
+    # each run to its end whatever another does, so the deal reads what each measured.
     strategy:
       fail-fast: false
       matrix:

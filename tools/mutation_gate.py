@@ -2382,9 +2382,10 @@ def not_run_sentences(report: Report) -> list[str]:
     """A sentence for each cause that left mutants not run, each naming only its own mutants, with its own advice: the
     leg steps that stopped before their end, the local runs that did, and a leg's cap; then each leg's count of suites
     whose reach was not measured where they leave a mutant open, as left_open counts them, which a smaller change would
-    not shorten, so its advice is the run that measures them."""
+    not shorten, so its advice is the run that measures them, as run_again words it, the legs it words alike in one
+    sentence."""
     parts: dict[str, list[str]] = {cause: [] for cause in NOT_RUN_CAUSES}
-    unmeasured: list[str] = []
+    unmeasured: dict[str, list[str]] = {}
     steps: set[str] = set()
     for module in report.modules:
         for cause, places in left_not_run(report, module).items():
@@ -2393,8 +2394,11 @@ def not_run_sentences(report: Report) -> list[str]:
     for leg in report.legs:
         count, opened = len(leg.open_suites), left_open(report, leg)
         if count and opened:
-            unmeasured.append(
-                f"the reach of {count} {'suite' if count == 1 else 'suites'} was not measured on {leg.name}, which "
+            # A local run took the cap it was given, so only a longer one measures more.
+            local = leg.confirms or leg.local
+            advice = run_again(leg) + (" with a longer `--minutes`" if local else ", which measures them there")
+            unmeasured.setdefault(advice, []).append(
+                f"the reach of {count} {'suite' if count == 1 else 'suites'} was not measured {where_ran(leg)}, which "
                 f"leaves {opened} {'mutant' if opened == 1 else 'mutants'} that survived or no measured suite reached "
                 "open there"
             )
@@ -2419,11 +2423,8 @@ def not_run_sentences(report: Report) -> list[str]:
             f"a leg's cap cut the run short: {'; '.join(parts[CAPPED])}. Split the pull request, or move its "
             "module-level tables into the functions that use them, until it finishes."
         )
-    if unmeasured:
-        sentences.append(
-            f"{'; '.join(unmeasured)}. Run the gate's `unrun` step on each such leg's platform, which measures them "
-            "there, with a longer `--minutes` where a run on that machine left them."
-        )
+    for advice, legs in unmeasured.items():
+        sentences.append(f"{'; '.join(legs)}. {advice[0].upper()}{advice[1:]}.")
     return [sentence if index == 0 else sentence[0].upper() + sentence[1:] for index, sentence in enumerate(sentences)]
 
 
@@ -2456,10 +2457,11 @@ def unfinished_line(report: Report) -> str | None:
     sentences = not_run_sentences(report)
     failed = failed_open_parts(report)
     if failed:
+        advice = list(dict.fromkeys(["rerun the gate", *failed.values()]))
         sentences.append(
             "A suite that failed unmutated ran against no mutant, so it might have killed one that survived or that "
             f"no measured suite reached: {'; '.join(failed)}. Fix what the log shows each suite failed on, then "
-            "rerun the gate, or run the gate's `unrun` step on each such leg's platform."
+            f"{', or '.join(advice)}."
         )
     if errored:
         sentences.append(
@@ -2474,19 +2476,37 @@ def unfinished_line(report: Report) -> str | None:
     return f"**Unfinished, so not a verdict:** {' '.join(sentences)}" if sentences else None
 
 
-def failed_open_parts(report: Report) -> list[str]:
+def where_ran(leg: LegRun) -> str:
+    """Where a leg's open mutants last ran, as a sentence names it."""
+    return f"in the local run on {leg.name}" if leg.local else f"on {leg.name}"
+
+
+def run_again(leg: LegRun) -> str:
+    """What runs a leg's open mutants again on a contributor's machine, by the run that left them: a whole local run
+    leaves no folder for the unrun step to complete, and the step refuses a leg whose local run ended until its file is
+    removed, and resumes one that stopped before its end."""
+    if leg.confirms:
+        return "rerun the gate"
+    if leg.local is None:
+        return "run the gate's `unrun` step on each such leg's platform"
+    if leg.local.ended:
+        return f"remove `{local_name(leg.name)}` from the run's folder and run the `unrun` step again"
+    return "run the `unrun` step again to resume the local run"
+
+
+def failed_open_parts(report: Report) -> dict[str, str]:
     """For each leg whose suites that failed unmutated, where its open mutants last ran, leave a mutant open, as
-    left_open counts them, those suites and that count."""
-    parts = []
+    left_open counts them, those suites and that count, with what runs those mutants again, as run_again words it."""
+    parts = {}
     for leg in report.legs:
         opened = left_open(report, leg)
         if leg.failed_open and opened:
             names = ", ".join(f"`{suite}`" for suite in leg.failed_open)
-            where = f"in the local run on {leg.name}" if leg.local else f"on {leg.name}"
-            parts.append(
-                f"{names} {where} {'leaves' if len(leg.failed_open) == 1 else 'leave'} {opened} "
+            part = (
+                f"{names} {where_ran(leg)} {'leaves' if len(leg.failed_open) == 1 else 'leave'} {opened} "
                 f"{'mutant' if opened == 1 else 'mutants'} that survived or no measured suite reached open"
             )
+            parts[part] = run_again(leg)
     return parts
 
 

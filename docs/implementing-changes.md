@@ -288,7 +288,9 @@ short, leaving a mutant not run, or a suite's reach unmeasured on a leg where a 
 unreached, is unfinished: its summary's first line says so, naming each module's mutants not run and how many lie on
 lines that run at import, and the job fails. So is a run with a suite that failed unmutated on such a leg, which ran
 against no mutant there; fix what the log shows it failed on, then rerun the gate. A suite whose reach was not measured
-asks for no smaller change: run the `unrun` step, which measures it on your machine, as below. A suite named for coverage data
+asks for no smaller change: run the `unrun` step, which measures it on your machine, as below. Where a run on your
+machine left it, run that step again, or the whole gate where that was the run, with a longer `--minutes`, first
+removing the local file of an `unrun` step that ended. A suite named for coverage data
 written after `coverage combine`, or a reach folder left behind, started a process that outlived it: end that process
 within its test. A suite left unmeasured or failed
 beside only mutants killed on either leg opens no

@@ -1454,6 +1454,21 @@ def test_a_suite_the_reach_deadline_leaves_no_time_is_unmeasured_without_running
     assert (found, asked) == (({}, {}, ["tests/x.py"]), [])
 
 
+def test_a_part_of_a_suite_starts_by_its_share_of_the_suites_recorded_seconds() -> None:
+    # Looked up by its whole label the part would start last, and by its suite's undivided seconds first.
+    started: list[str] = []
+
+    def reach(tree: Path, suite: str, modules: Sequence[str], timeout: float) -> str:
+        started.append(suite)
+        return "failed unmutated with exit code 1"
+
+    recorded = {"tests/test_split.py": 90.0, "tests/test_longer.py": 60.0, "tests/test_shorter.py": 10.0}
+    suites = ["tests/test_shorter.py", "tests/test_split.py [shard 2/3]", "tests/test_longer.py"]
+    with mock.patch.object(mutation_gate, "host_job_seconds", return_value=recorded):
+        mutation_gate.measure_reach(Workers([Path("tree")], lambda: 0.0), suites, ["tools/calc.py"], 100.0, reach)
+    assert started == ["tests/test_longer.py", "tests/test_split.py [shard 2/3]", "tests/test_shorter.py"]
+
+
 def test_an_errored_run_whose_output_is_not_utf_8_logs_it_with_the_bytes_replaced(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -2847,11 +2862,36 @@ class SummaryFixtures(unittest.TestCase):
                 self.assertEqual(
                     "**Unfinished, so not a verdict:** the reach of 2 suites was not measured on Linux, which leaves 1 "
                     "mutant that survived or no measured suite reached open there. Run the gate's `unrun` step on "
-                    "each such leg's platform, which measures them there, with a longer `--minutes` where a run on "
-                    "that machine left them.",
+                    "each such leg's platform, which measures them there.",
                     unfinished_line(report),
                 )
                 self.assertNotIn("leave no verdict open", summary(report))
+
+    def test_each_legs_open_suites_get_the_advice_of_the_run_that_left_them(self) -> None:
+        # The Linux leg's are the CI run's own, and the Windows leg's a local run's, which stopped before its end.
+        report = two_legs([Outcome(TEXTUAL, SURVIVED, ("t",))], [Outcome(TEXTUAL, SURVIVED, ("t",))])
+        for leg in report.legs:
+            leg.unmeasured_suites.append("tests/late.py")
+            leg.failed_suites["tests/broken.py"] = "failed unmutated"
+        (linux, windows) = sorted(report.legs, key=lambda leg: leg.name)
+        windows.local = mutation_gate.LocalRun(
+            5, 1.0, 1, {PATH_MODULE: [0]}, {"tests/here.py": "failed unmutated"}, ["tests/slow.py"], ended=False
+        )
+        line = str(unfinished_line(report))
+        self.assertEqual((LINUX_LEG, WINDOWS_LEG), (linux.name, windows.name))
+        self.assertIn(
+            "was not measured on Linux, which leaves 1 mutant that survived or no measured suite reached open there. "
+            "Run the gate's `unrun` step on each such leg's platform, which measures them there.",
+            line,
+        )
+        self.assertIn(
+            "was not measured in the local run on Windows, which leaves 1 mutant that survived or no measured suite "
+            "reached open there. Run the `unrun` step again to resume the local run with a longer `--minutes`.",
+            line,
+        )
+        self.assertIn("Fix what the log shows each suite failed on, then rerun the gate, or ", line)
+        self.assertIn(", or run the gate's `unrun` step on each such leg's platform", line)
+        self.assertIn(", or run the `unrun` step again to resume the local run", line)
 
     def test_a_reach_the_cap_left_unmeasured_beside_only_killed_mutants_leaves_the_run_finished(self) -> None:
         report = self.report([Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), TIMED_OUT, ("t",))])
@@ -3944,6 +3984,15 @@ def measured(reach: object) -> None:
 def stub_reach(tree: Path, suite: str, modules: object, timeout: float) -> Reach:
     lines = frozenset(range(1, CALC.count("\n") + 1))
     return Reach(1.0, {"tools/calc.py": lines})
+
+
+def reach_giving(result: str | mutation_gate.ReachTimedOut) -> mutation_gate.ReachRunner:
+    """A reach run that gives `result` for every suite."""
+
+    def reach(tree: Path, suite: str, modules: Sequence[str], timeout: float) -> str | mutation_gate.ReachTimedOut:
+        return result
+
+    return reach
 
 
 def refuse_reach(tree: Path, suite: str, modules: object, timeout: float) -> Reach:
@@ -5080,6 +5129,82 @@ class UnrunFixtures(unittest.TestCase):
         result = mutation_gate.join(self.folder)
         self.assertFalse(result.finished)
         self.assertIn("`tests/tools/test_calc.py` in the local run on Linux leaves 2 mutants", result.text)
+
+    def ending_local_run(self, result: str | mutation_gate.ReachTimedOut) -> str:
+        """The advice of the join's first line once a local run whose every reach gave `result` ended, checked by
+        following it: the step refuses the ended run's leg, and completes it with its local file removed."""
+        ci_run(
+            self.root,
+            self.folder,
+            lambda mutants: [Outcome(mutant, SURVIVED, ("tests/tools/test_calc.py",)) for mutant in mutants],
+            ["tests/tools/test_other.py"],
+        )
+        gate = Gate(
+            self.root,
+            "main",
+            5,
+            2,
+            GitClient(),
+            stub_generator,
+            reach_giving(result),
+            self.run_suite,
+            measure=measured,
+        )
+        self.unrun(gate)
+        first = mutation_gate.join(self.folder).text.splitlines()[0]
+        with self.assertRaisesRegex(RuntimeError, r"^local-linux.json already completes the Linux leg: remove it"):
+            self.unrun()
+        (self.folder / "local-linux.json").unlink()
+        self.unrun()
+        self.assertTrue(mutation_gate.join(self.folder).finished)
+        return first
+
+    def test_a_reach_an_ended_local_run_left_unmeasured_is_advised_to_remove_its_file_and_run_longer(self) -> None:
+        self.assertEqual(
+            "**Unfinished, so not a verdict:** the reach of 1 suite was not measured in the local run on Linux, which "
+            "leaves 2 mutants that survived or no measured suite reached open there. Remove `local-linux.json` from "
+            "the run's folder and run the `unrun` step again with a longer `--minutes`.",
+            self.ending_local_run(REACH_TIMED_OUT),
+        )
+
+    def test_a_suite_that_failed_unmutated_in_an_ended_local_run_is_advised_to_remove_its_file(self) -> None:
+        self.assertEqual(
+            "**Unfinished, so not a verdict:** A suite that failed unmutated ran against no mutant, so it might have "
+            "killed one that survived or that no measured suite reached: `tests/tools/test_calc.py` in the local run "
+            "on Linux leaves 2 mutants that survived or no measured suite reached open. Fix what the log shows each "
+            "suite failed on, then rerun the gate, or remove `local-linux.json` from the run's folder and run the "
+            "`unrun` step again.",
+            self.ending_local_run("failed unmutated with exit code 2"),
+        )
+
+    def test_a_whole_local_run_is_advised_to_run_again_and_never_to_run_the_unrun_step(self) -> None:
+        for result, advice in (
+            (
+                REACH_TIMED_OUT,
+                "the reach of 1 suite was not measured on Linux, which leaves 2 mutants that survived or no measured "
+                "suite reached open there. Rerun the gate with a longer `--minutes`.",
+            ),
+            (
+                "failed unmutated with exit code 2",
+                "A suite that failed unmutated ran against no mutant, so it might have killed one that survived or "
+                "that no measured suite reached: `tests/tools/test_calc.py` on Linux leaves 2 mutants that survived "
+                "or no measured suite reached open. Fix what the log shows each suite failed on, then rerun the gate.",
+            ),
+        ):
+            with self.subTest(result=result), mock.patch("sys.stdout", io.StringIO()):
+                gate = Gate(
+                    self.root,
+                    "main",
+                    5,
+                    2,
+                    GitClient(),
+                    stub_generator,
+                    reach_giving(result),
+                    self.run_suite,
+                    measure=measured,
+                )
+                text = gate.report().text
+                self.assertEqual(f"**Unfinished, so not a verdict:** {advice}", text.splitlines()[0])
 
     def test_a_leg_with_nothing_left_runs_nothing_and_is_written_back_as_it_was(self) -> None:
         ci_run(
