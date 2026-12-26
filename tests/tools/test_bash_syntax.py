@@ -511,7 +511,6 @@ def test_every_step_the_reader_takes_is_counted() -> None:
     class Counted(bash_syntax.Looks):
         def __init__(self, text: str) -> None:
             super().__init__(text)
-            self.given = self.left
             counts.append(self)
 
     def read(text: str) -> None:
@@ -527,8 +526,9 @@ def test_every_step_the_reader_takes_is_counted() -> None:
             counts.clear()
             taken = steps(read, text)
             [_, count] = counts
+            given = bash_syntax.LOOKS_PER_CHARACTER * len(text) + bash_syntax.LOOKS_BESIDE
             # The reading numbers each character's line once, too, a step for each.
-            assert taken <= 45 * (count.given - count.left) + len(text) + 200, text[:20]
+            assert taken <= 45 * (given - count.left) + len(text) + 200, text[:20]
 
 
 @pytest.mark.parametrize("text", ["'" + "a" * 1600 + "'", "((" + "'" + "a" * 1600 + "'))", "((" * 9 + "'" + "a" * 1600])
