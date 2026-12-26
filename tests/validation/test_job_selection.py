@@ -47,6 +47,7 @@ from job_selection import (
     REVIEW_PIPELINE_MODULES,
     SHELL_JOB,
     WHOLE_TREE_SUITES,
+    JobTable,
     change_reach_problems,
     changed_jobs,
     changed_paths,
@@ -56,6 +57,7 @@ from job_selection import (
     job_seconds,
     leg_jobs,
     leg_policies,
+    outgrown_notes,
     pre_push_direct_suites,
     pre_push_jobs,
     pre_push_wide_reason,
@@ -392,6 +394,61 @@ class JobSecondsFixtures(unittest.TestCase):
         # macOS's legs are measured at the first refresh from push runs that hold them; until then each of its suites
         # is dealt by its test count.
         self.assertTrue(recorded["Linux"] and recorded["Windows"])
+
+    def outgrown(self, platform: str, took: dict[str, float], recorded: float, slowest: float | None) -> list[str]:
+        """The labels outgrown_notes names on `platform`, where tests/test_a.py is recorded at `recorded` seconds and,
+        when given, its slowest shard at `slowest`."""
+        shards = {} if slowest is None else {"tests/test_a.py": slowest}
+        others: dict[str, dict[str, float]] = {name: {} for name in ("Linux", "Windows", "macOS") if name != platform}
+        table = JobTable({**others, platform: {"tests/test_a.py": recorded}}, {**others, platform: shards})
+        return list(outgrown_notes(took, platform, table))
+
+    def test_a_job_far_over_its_recorded_seconds_is_named_with_both_numbers_and_what_to_run(self) -> None:
+        # What merge train 39's own run took on Windows, where the suite's tests had been skipped until then.
+        link = "tests/malformed_input/test_faults_link.py"
+        table = JobTable({"Linux": {link: 219.6}, "Windows": {link: 3.8}, "macOS": {}}, {"Windows": {}})
+        self.assertEqual(
+            {
+                link: [
+                    "took 290 seconds on Windows, over 4 times the 3.8 tests/validation/job_seconds.json records: once "
+                    "the change that slowed it is on main, run `python -B tools/record_job_seconds.py` with the IDs "
+                    "of main's runs that hold it"
+                ]
+            },
+            outgrown_notes({link: 289.7}, "Windows", table),
+        )
+        # The same seconds are what the suite takes on Linux, and a platform is judged by its own record alone.
+        self.assertEqual({}, outgrown_notes({link: 289.7}, "Linux", table))
+        self.assertEqual({}, outgrown_notes({link: 289.7}, "macOS", table))
+
+    def test_a_slow_runner_s_job_is_named_only_past_both_the_factor_and_the_minute(self) -> None:
+        suite = "tests/test_a.py"
+        for took, recorded, named in (
+            (400.0, 100.0, False),
+            (400.1, 100.0, True),
+            (61.0, 1.0, False),
+            (61.1, 1.0, True),
+            # As far over as hosted runners took a job in main's runs, by a minute or more and by less.
+            (156.4, 55.2, False),
+            (59.6, 11.8, False),
+        ):
+            with self.subTest(took=took, recorded=recorded):
+                self.assertEqual([suite] if named else [], self.outgrown("Windows", {suite: took}, recorded, None))
+
+    def test_a_shard_is_held_to_its_suites_slowest_or_else_to_its_share_of_the_suites_seconds(self) -> None:
+        shard = "tests/test_a.py [shard 2/4]"
+        self.assertEqual([], self.outgrown("Linux", {shard: 400.0}, 200.0, 100.0))
+        self.assertEqual([shard], self.outgrown("Linux", {shard: 401.0}, 200.0, 100.0))
+        self.assertEqual([], self.outgrown("Linux", {shard: 200.0}, 200.0, None))
+        self.assertEqual([shard], self.outgrown("Linux", {shard: 201.0}, 200.0, None))
+        # Each note names the record it was held to.
+        for slowest in ({"tests/test_a.py": 50.0}, {}):
+            table = JobTable({"Linux": {"tests/test_a.py": 200.0}}, {"Linux": slowest})
+            ((note,),) = outgrown_notes({"tests/test_new.py": 900.0, shard: 300.0}, "Linux", table).values()
+            held = "for its suite's slowest shard" if slowest else "for its suite, shared among its shards"
+            self.assertIn(f"over 4 times the 50.0 tests/validation/job_seconds.json records {held}: once", note)
+        # A suite that runs whole is held to its whole seconds, though an earlier run dealt it in shards.
+        self.assertEqual([], self.outgrown("Linux", {"tests/test_a.py": 401.0}, 200.0, 100.0))
 
     def test_a_table_from_one_run_is_refused_with_the_step_that_rewrites_it(self) -> None:
         path = self.write_table('{"run": 7, "seconds": {"tests/test_a.py": 1}}\n')

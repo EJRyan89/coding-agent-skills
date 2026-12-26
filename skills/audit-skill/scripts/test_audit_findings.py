@@ -31,6 +31,15 @@ import skill_inventory
 from git_client import GitClient, GitError
 from review_records import validate_adapter_result
 from test_pattern_shapes import THEMATIC_BREAK, assert_known_shapes, assert_matched_alike, short_texts
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 SKILLS = Path(__file__).resolve().parents[2]
 
@@ -614,7 +623,7 @@ def test_a_finding_on_a_file_the_folder_lacks_fails(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_a_finding_on_a_link_out_of_the_folder_fails_unread(tmp_path: Path) -> None:
     skill = committed_skill(tmp_path / "repo")
     (tmp_path / "secret.md").write_text("classified\n", encoding="utf-8")
@@ -626,7 +635,7 @@ def test_a_finding_on_a_link_out_of_the_folder_fails_unread(tmp_path: Path) -> N
     assert "classified" not in lines[0]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@LINKABLE
 def test_a_finding_in_a_folder_linked_out_of_the_skill_fails_unread(tmp_path: Path) -> None:
     # The anchored file is read through a reader bound to the skill folder, which follows no link out of it, never
     # through one bound to the folder holding the file, which is the link.

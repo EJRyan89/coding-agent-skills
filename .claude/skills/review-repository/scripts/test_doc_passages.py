@@ -1009,7 +1009,9 @@ class ConditionTests(unittest.TestCase):
         listed = [relative for relative, _ in doc_passages.documents(self.root)]
         self.assertEqual(["docs/archive.md/old.md", "docs/guide.md"], listed)
 
-    @unittest.skipIf(sys.platform == "win32", "creating a symbolic link on Windows needs a privilege a run may lack")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_to_a_folder_is_not_followed_into_its_documents(self) -> None:
         # A `**` step reaches the folders below, as a glob does, but never through a link out of the snapshot.
         self.document("docs/guide.md", "# Guide\n")

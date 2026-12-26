@@ -187,7 +187,7 @@ DEFAULT_REASONS = {
         "This runtime lets a tool call through when a hook times out, so its subagent runs without its agent "
         "definition's guard and its prompt is its only boundary."
     ),
-    "user-only-start": "A headless copilot -p session cannot start it; start it from an interactive session.",
+    "user-only-start": "A headless session of this runtime cannot start it; start it from an interactive session.",
     "sandbox-network": "Its network calls need network access, which this runtime's default sandbox turns off.",
     "write-outside-workspace": (
         "It writes outside the working directory and the temporary folder, or in a repository's .git, which this "
