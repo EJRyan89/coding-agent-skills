@@ -2029,6 +2029,7 @@ def write_graph(text: str, requested: Path | None, fmt: str) -> Path:
     file it leads to is the one replaced. A requested path whose stat fails for any reason but nothing being there, or
     that is a link to anything but a file, is refused naming it, before anything is written."""
     if requested is not None:
+        target = requested
         try:
             target = replaced_file(requested)
             mode = stat.S_IMODE(requested.stat().st_mode)
