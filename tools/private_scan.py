@@ -61,8 +61,10 @@ from dataclasses import dataclass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import file_presence
+import whole_number
 from flat_text import flat_text
-from git_client import GitClient, GitError, failure
+from git_client import GitClient, GitError
+from text_lines import line_index, line_starts
 
 from tools import context_probe
 from tools.context_probe import ProbeError, numbered_terms, term_pattern
@@ -85,6 +87,8 @@ ENTRY = re.compile(
     re.DOTALL,
 )
 LINK_MODE = "120000"
+# More than the longest first line of a `git cat-file --batch` answer: an object's name, its type, and its size.
+HEADER_BYTES = 200
 # How far into a file git looks for the NUL that makes it binary.
 BINARY_PROBE_CHARACTERS = 8000
 MASK = re.compile(r"(\[term \d+\])")
@@ -131,7 +135,11 @@ class Matcher:
 
     def lines(self, text: str) -> list[tuple[int, int]]:
         """Each line of `text` a term starts on, with the term's number, in order."""
-        return sorted({(text.count("\n", 0, start) + 1, number) for start, _, number in self.spans(text)})
+        spans = self.spans(text)
+        if not spans:
+            return []
+        starts = line_starts(text)
+        return sorted({(line_index(starts, start) + 1, number) for start, _, number in spans})
 
     def shown(self, text: str) -> str:
         """`text` on one line, with `[term <n>]` in place of each term it holds or its one line would show."""
@@ -211,19 +219,20 @@ def blob_texts(repository: Path, client: GitClient, matcher: Matcher, listed: Se
         return {}
     request = "".join(f"{name}\n" for name in names).encode("ascii")
     try:
-        result = client.run(CAT_FILE, directory=repository, timeout=CAT_FILE_SECONDS, input_bytes=request)
-        if result.returncode != 0:
-            raise failure(CAT_FILE, result)
+        printed = client.output(CAT_FILE, directory=repository, timeout=CAT_FILE_SECONDS, input_bytes=request)
     except GitError as error:
         raise ScanError(f"git cat-file failed: {matcher.shown(str(error))}") from None
-    output, position, texts = result.output_bytes(), 0, {}
+    # Each answer is a line `<name> blob <size>`, that many bytes, and a line break.
+    output, position, texts = printed.encode("utf-8", "surrogateescape"), 0, {}
     for name in names:
-        header = re.compile(rb"%s blob (\d+)\n" % name.encode("ascii")).match(output, position)
-        end = header.end() + int(header[1]) if header else 0
-        if header is None or output[end : end + 1] != b"\n":
-            raise ScanError(f"git cat-file printed no blob for {matcher.shown(paths[name])} that this can read")
-        texts[name] = output[header.end() : end].decode("utf-8", "surrogateescape")
-        position = end + 1
+        unread = ScanError(f"git cat-file printed no blob for {matcher.shown(paths[name])} that this can read")
+        header, _, _ = output[position : position + HEADER_BYTES].partition(b"\n")
+        size = whole_number.read(header.decode("ascii", "replace").removeprefix(f"{name} blob "), unread)
+        start = position + len(header) + 1
+        position = start + size + 1
+        if header != f"{name} blob {size}".encode("ascii") or output[position - 1 : position] != b"\n":
+            raise unread
+        texts[name] = output[start : position - 1].decode("utf-8", "surrogateescape")
     if position != len(output):
         raise ScanError("git cat-file printed more than it was asked for")
     return texts

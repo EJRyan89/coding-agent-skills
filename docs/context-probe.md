@@ -114,9 +114,9 @@ written:
    field that came to echo the repository would stop the run with `FAILED`, naming the field and never the value.
 2. **The private-term scan.** Each key and value is matched against every term in the list, as
    `tools/private_scan.py` matches a commit or a file: ignoring case, as whole words, so a term inside a longer word is
-   not matched, and across any whitespace where the term holds a space. A match prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by
-   the keys above it that matched no term, so no line repeats a term, then `STOPPED private term`, and nothing of the
-   profile is printed or written. A list that is missing, cannot be read, holds no term, or holds a byte-order mark
+   not matched, and across any whitespace where the term holds a space. A match prints `PRIVATE_TERM <field> key` or
+   `PRIVATE_TERM <field> value`, naming the field by the keys above it that matched no term, so no line repeats a
+   term, then `STOPPED private term`, and nothing of the profile is printed or written. A list that is missing, cannot be read, holds no term, or holds a byte-order mark
    stops the run: the scan never runs without a term to check, nor with a term a mark would leave unmatched.
 3. **The preview.** `preview` prints the whole profile, and `write` writes only a profile whose digest you previewed.
 
