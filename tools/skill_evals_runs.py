@@ -477,6 +477,12 @@ def run_environment(base: Mapping[str, str], run: Path, config: Path) -> dict[st
     }
 
 
+def _key(line: str) -> str | None:
+    """The top-level key a frontmatter line opens, as the frontmatter reader reads it, or None."""
+    match = frontmatter.KEY.match(line)
+    return match.group(1) if match else None
+
+
 def set_reviewer_model(home: Path, model: str) -> str | None:
     """Put the model's ID in the home's copy of the reviewer agent in place of `model: inherit`, and its reviewer
     effort on the line after, in place of any effort the agent states; return why it could not, or None."""
@@ -489,7 +495,7 @@ def set_reviewer_model(home: Path, model: str) -> str | None:
         return f"{runtime_canary.forward(path)} is not UTF-8 text"
     try:
         end = lines.index("---", 1)
-        head = [line for line in lines[1:end] if not line.startswith("effort:")]
+        head = [line for line in lines[1:end] if _key(line) != "effort"]
         at = head.index("model: inherit")
     except ValueError:
         return f"{runtime_canary.forward(path)} has no frontmatter line `model: inherit` to set"
@@ -677,9 +683,10 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
         name = values.string("name")
         if name != path.stem:
             raise AgentError(f"it is named {name}, not {path.stem}")
-        if "hooks:" not in head:
+        keys = [_key(line) for line in head]
+        if "hooks" not in keys:
             raise AgentError("it has no hooks")
-        after = head[head.index("hooks:") + 1 :]
+        after = head[keys.index("hooks") + 1 :]
         hook_lines = list(itertools.takewhile(lambda line: not line or line[0] == " ", after))
         blocks = _event_blocks(hook_lines)
         definition: dict[str, Any] = {

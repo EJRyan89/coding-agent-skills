@@ -4,6 +4,7 @@ failures, and its bound."""
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import stat
 import sys
@@ -340,9 +341,10 @@ class RecordedEntry:
 
 @contextlib.contextmanager
 def recording(touched: list[tuple[str, bool]]) -> Iterator[None]:
-    """Record each path `os.stat`, `os.lstat`, `os.scandir`, `os.readlink`, and a listed entry's metadata calls reach,
-    with whether the call follows a link there."""
+    """Record each path `os.stat`, `os.lstat`, `os.scandir`, `os.readlink`, `os.open`, `open`, and a listed entry's
+    metadata calls reach, with whether the call follows a link there."""
     real_scandir, real_stat, real_lstat, real_readlink = os.scandir, os.stat, os.lstat, os.readlink
+    real_os_open, real_open = os.open, io.open
 
     @contextlib.contextmanager
     def scandir(path: Any = ".") -> Iterator[Iterator[RecordedEntry]]:
@@ -362,11 +364,23 @@ def recording(touched: list[tuple[str, bool]]) -> Iterator[None]:
         touched.append((os.fsdecode(path), False))
         return real_readlink(path, *rest, **options)
 
+    def os_open(path: Any, *rest: Any, **options: Any) -> int:
+        touched.append((os.fsdecode(path), True))
+        return real_os_open(path, *rest, **options)
+
+    def opened(path: Any, *rest: Any, **options: Any) -> Any:
+        if not isinstance(path, int):
+            touched.append((os.fsdecode(path), True))
+        return real_open(path, *rest, **options)
+
     with (
         mock.patch.object(os, "scandir", scandir),
         mock.patch.object(os, "stat", stat),
         mock.patch.object(os, "lstat", lstat),
         mock.patch.object(os, "readlink", readlink),
+        mock.patch.object(os, "open", os_open),
+        mock.patch.object(io, "open", opened),
+        mock.patch("builtins.open", opened),
     ):
         yield
 
@@ -422,6 +436,29 @@ class OutsideLinkTests(WalkTestCase):
             with self.subTest(path=path):
                 self.assertEqual((inside, None), followed_inside(path, self.root))
                 self.assertIsNone(outside_link_refusal(path, self.root))
+
+    def test_the_recorder_sees_a_file_read_through_a_link_however_it_is_opened(self) -> None:
+        # What holds the cases below to "opened": a reader that opens a file behind a link is seen by each way Python
+        # opens one.
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "F.csproj").write_text("x\n", encoding="utf-8")
+        link = self.root / "F.csproj"
+        link.symlink_to(outside / "F.csproj")
+
+        def built_in(path: Path) -> None:
+            with open(path, "rb") as handle:  # noqa: PTH123 - the built-in is one of the ways recorded
+                handle.read()
+
+        def descriptor(path: Path) -> None:
+            os.close(os.open(path, os.O_RDONLY))
+
+        for name, read in (("open", built_in), ("os.open", descriptor), ("Path.read_bytes", Path.read_bytes)):
+            with self.subTest(name):
+                touched: list[tuple[str, bool]] = []
+                with recording(touched):
+                    read(link)
+                self.assertEqual([str(link)], reached(touched, [link], outside))
 
     def test_a_link_leading_outside_the_tree_is_refused_naming_the_link_whose_text_leads_out(self) -> None:
         # An absolute target, a relative one climbing out with `..`, a `..` after a folder link that leads outside
