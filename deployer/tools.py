@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import versions
 from flat_text import reason_line
+from git_worktrees import LIST_Z_GIT
 from pdf_tool import (
     MINIMUMS,
     PdfIdentity,
@@ -95,6 +96,9 @@ class Tool:
     minimum: tuple[int, ...] = ()
     optional: bool = False
     other_uses: tuple[str, ...] = ()
+    # The skills that need a newer release of a tool other skills run on an older one, each with the release it needs.
+    # A tool older than one stays usable, and its line in `deploy.py check` names the skill.
+    newer_for: dict[str, tuple[int, ...]] | None = None
     # The PDF parser floors, by provider, for a tool pdf_tool probes; it owns the probe, its arguments, and the exit
     # statuses each provider is allowed, so such a tool sets nothing else about its version. It chooses among every
     # program the locator finds by the tool's name, as the extraction does, so `locate` only says one is installed.
@@ -311,8 +315,15 @@ SKILL_TOOLS = {
 # Codex CLI, so only this catalogue names it.
 VERIFY_TOOLS = {tool.name: tool for tool in (CODEX, COPILOT_RUNTIME)}
 
-# Git, which every skill runs and a deployment from a Git checkout needs to record its commit. It has no floor.
-GIT = Tool("git", "Git", lambda: platform_support.find_program("git"), other_uses=("every skill",))
+# Git, which every skill runs and a deployment from a Git checkout needs to record its commit. It has no floor:
+# repo-cleanup alone lists a repository's worktrees through git_worktrees, which needs the release it names.
+GIT = Tool(
+    "git",
+    "Git",
+    lambda: platform_support.find_program("git"),
+    other_uses=("every skill",),
+    newer_for={"repo-cleanup": LIST_Z_GIT},
+)
 
 # Tools `deploy.py check` reports so that its output alone answers a bug report: Git, and Claude Code, which no
 # deployment needs. 2.1.295 is the first Claude Code that honors a hook's
@@ -359,6 +370,13 @@ class Probe:
         if self.pdf_identity is not None:
             return self.pdf_identity.outdated
         return bool(self.tool.minimum) and self.version is not None and self.version < self.tool.minimum
+
+    @property
+    def too_old_for(self) -> dict[str, tuple[int, ...]]:
+        """The skills `newer_for` names whose release is newer than the version read, each with that release."""
+        if self.version is None:
+            return {}
+        return {skill: needed for skill, needed in (self.tool.newer_for or {}).items() if self.version < needed}
 
 
 def probe(tool: Tool) -> Probe:

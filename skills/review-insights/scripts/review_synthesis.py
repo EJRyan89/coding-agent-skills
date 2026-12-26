@@ -1382,7 +1382,7 @@ class _Checker:
                 key = custom_rule_key(*rule.split(" ", 1)) if isinstance(rule, str) and " " in rule else None
                 if key not in expected or key in placed:
                     self.problem(f"{where}.rules", f"names {rule!r}, which is not a custom-rule line or repeats one")
-                elif key is not None:
+                else:
                     placed.add(key)
         missing = [expected[key] for key in sorted(set(expected) - placed)]
         if missing and value:

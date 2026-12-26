@@ -1354,6 +1354,59 @@ class SpecialistTests(PlanFixture):
         roles = self.design_plan(design_pass={"include": [r"\.cs$"]}, options={"review_files": {"src/A.cs"}})
         self.assertNotIn("generic-review", roles)
 
+    def test_a_re_review_hands_the_generic_reviewer_its_own_finding_in_a_design_file(self) -> None:
+        # The file's owner reports in its own category, so its repeat of this finding would be of another, which the
+        # record unlinks, and only the generic reviewer, which reviews the file for its design, may raise it again.
+        design = {"include": [r"\.cs$"]}
+        for category in (rs.GENERIC_CATEGORY, "GENERAL"):
+            with self.subTest(category=category):
+                self.work_reset()
+                found = {**PRIOR_DB, "path": "src/Generated/G.cs", "category": category}
+                self.request("re-review", prior=[found], comments=[{**COMMENT_CS, "path": "src/Generated/G.cs"}])
+                roles = self.design_plan(design_pass=design)
+                self.assertEqual([found["id"]], roles["generic-review"]["prior_ids"])
+                self.assertEqual([], roles["csharp-review"]["prior_ids"])
+                self.assertEqual([], roles["generic-review"]["comment_ids"], "a comment stays with the file's owner")
+                self.assertEqual([COMMENT_CS["id"]], roles["csharp-review"]["comment_ids"])
+
+    def test_every_other_prior_finding_in_a_design_file_stays_with_the_file_s_owner(self) -> None:
+        design = {"include": [r"\.cs$"]}
+        general = {**PRIOR_DB, "path": "src/Generated/G.cs", "category": rs.GENERIC_CATEGORY}
+        holder = {**COMPAT, "category": "general"}
+        cases: dict[str, tuple[dict[str, Any], tuple[dict[str, Any], ...], dict[str, Any]]] = {
+            "the owner's own": ({**general, "category": CSHARP["category"]}, (COMPAT,), {}),
+            "in a file the design pass does not give": ({**general, "path": "src/A.cs"}, (COMPAT,), {}),
+            "in a design file this run does not review": (
+                general,
+                (COMPAT,),
+                {"options": {"review_files": {"src/A.cs"}}},
+            ),
+            "where every role reports in the manifest's categories": (
+                general,
+                (COMPAT,),
+                {"finding_categories": [rs.GENERIC_CATEGORY]},
+            ),
+            "where a specialist, not run, has the generic reviewer's category": (general, (holder,), {}),
+            "where a specialist that shares its files has it": (
+                general,
+                ({**holder, "shares_files": True},),
+                {},
+            ),
+        }
+        for name, (found, others, settings) in cases.items():
+            with self.subTest(name):
+                self.work_reset()
+                self.request("re-review", prior=[found])
+                self.diff(*CHANGED)
+                options = settings.get("options", {})
+                kept = {key: value for key, value in settings.items() if key != "options"}
+                reviewer = manifest(DB, {**CSHARP, "exclude": []}, *others, design_pass=design, **kept)
+                roles = {
+                    role["id"]: role["prior_ids"] for role in self.build(self.reviewer(reviewer), **options)["roles"]
+                }
+                self.assertEqual([found["id"]], roles["csharp-review"])
+                self.assertEqual([], roles.get("generic-review", []))
+
     def work_reset(self) -> None:
         if self.work.exists():
             shutil.rmtree(self.work)
