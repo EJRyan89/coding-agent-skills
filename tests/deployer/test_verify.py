@@ -1174,6 +1174,14 @@ class ConverseTests(DeployerTestCase):
             self.talk(silent, requests, answered=lambda line: False)
         self.assertEqual("it exited before answering with exit code 0", str(caught.exception))
 
+    def test_a_program_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            with self.subTest(code=code):
+                self.assertEqual(f"it failed with exit code {stated}", discovery._ended("it failed", code, ""))
+                self.assertEqual(
+                    f"it failed with exit code {stated}: refused", discovery._ended("it failed", code, "refused\n")
+                )
+
     def test_the_timeout_is_named_as_given(self) -> None:
         arguments = self.program("import time\ntime.sleep(60)\n")
         for timeout, shown in ((0.5, "0.5"), (1.0, "1")):

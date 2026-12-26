@@ -26,6 +26,7 @@ from typing import IO
 import json_reader
 import json_writer
 from bounded_process import KILL_WAIT_SECONDS, ProcessTree, read_back, without_repository_variables
+from process_exit import stated_exit
 from text_lines import program_lines
 
 from . import platform_support
@@ -303,9 +304,11 @@ def _kill(process: subprocess.Popen[str]) -> None:
         process.wait(timeout=KILL_WAIT_SECONDS)
 
 
-def _ended(what: str, code: int, stderr: str) -> str:
+def _ended(what: str, code: int | None, stderr: str) -> str:
+    """How a program ended, its code None when it was killed and never reported gone."""
     last = program_lines(stderr)[-1] if stderr else ""
-    return f"{what} with exit code {code}" + (f": {last}" if last else "")
+    stated = "None" if code is None else stated_exit(code)
+    return f"{what} with exit code {stated}" + (f": {last}" if last else "")
 
 
 def _directory(path: str) -> str:
