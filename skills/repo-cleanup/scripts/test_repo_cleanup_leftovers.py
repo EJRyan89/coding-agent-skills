@@ -806,6 +806,18 @@ class LeftoverTests(Fixture):
         self.preserved(lines, (stale, "it resolves outside the worktree areas"))
         self.assertTrue((moved / "stale wt" / "file.txt").is_file())
 
+    def test_a_confirmed_orphan_that_is_a_file_now_is_kept_and_named_as_one_and_exits_1(self) -> None:
+        stale = self.area / "stale wt"
+        stale.mkdir(parents=True)
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        stale.rmdir()
+        stale.write_text("text of the user's\n", encoding="utf-8")
+        code, lines = self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", str(stale))
+        self.assertEqual(1, code, lines)
+        self.preserved(lines, (stale, "it is not a directory any more"))
+        self.assertEqual("text of the user's\n", stale.read_text(encoding="utf-8"))
+
     def test_an_entry_whose_name_does_not_survive_one_line_is_not_offered_and_says_why(self) -> None:
         separator = "\u2028"
         branch = f"odd{separator}gone"

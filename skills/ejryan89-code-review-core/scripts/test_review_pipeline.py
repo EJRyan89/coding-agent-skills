@@ -10821,7 +10821,7 @@ class BatchTests(PipelineFixture):
         state = {"schema_version": 1, "repositories": {other: {"merged_since": "not-a-date"}}}
         self.github.listing = [rest_pull(12, self.head, self.base)]
         batch_path = self.root / "batch.json"
-        with mock.patch.object(review_batches, "load_state", return_value=state):
+        with mock.patch.object(review_batches, "changeable_state", return_value=state):
             code, out, err = self.run_main("enumerate", "--output", str(batch_path))
         self.assertEqual((1, ""), (code, err))
         lines = out.splitlines()

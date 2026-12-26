@@ -108,12 +108,13 @@ or removed fails validation until its pattern follows it.
   suite runs with a folder, a link to nothing, and a link loop in deploy.py's place,
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`,
   `tests/malformed_input/test_faults_special.py::test_each_command_refuses_a_fifo_in_a_file_s_place_without_opening_it`,
+  `tests/malformed_input/test_faults_folder.py::test_each_command_refuses_a_file_in_a_folder_s_place_and_keeps_it`,
   `tests/malformed_input/test_faults_missing.py::test_each_command_refuses_a_missing_file_it_reads`,
   `tests/malformed_input/test_faults_stat.py::test_each_command_refuses_a_file_whose_stat_fails`, and
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
   which run every command each area's driver table drives, with a file it reads unreadable, a directory, a FIFO, missing,
-  or unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
-  what failed; a command a table names in NOT_RUN, with its reason, is not run, and
+  or unstatable, with a regular file in the place of a folder the driver names, and with git exiting 128, git
+  timing out, and gh failing, and fail a run that exits 0 or never names what failed; a command a table names in NOT_RUN, with its reason, is not run, and
   `tests/malformed_input/test_faults.py::test_every_command_of_every_entry_point_is_driven_or_named_not_run` fails a
   command neither driven nor named
 - **Search for:** `returncode == 0` or `returncode != 0` beside a `git` or `gh` command outside `git_client.py` and
@@ -1417,12 +1418,17 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_a_pin_whose_tags_git_cannot_read_is_refused_with_gits_reason`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::AdmissionTest`,
   `skills/repo-cleanup/scripts/test_repo_cleanup_stops.py::StopAndRefusalTests::test_no_planned_action_lets_a_deleting_command_act_without_the_offer_the_apply_wrote`,
-  `tests/deployer/test_recovery_migration.py::ReplayedRollbackTests::test_a_replayed_rollback_of_an_adopted_skill_keeps_the_copy_the_first_rollback_restored`
+  `tests/deployer/test_recovery_migration.py::ReplayedRollbackTests::test_a_replayed_rollback_of_an_adopted_skill_keeps_the_copy_the_first_rollback_restored`,
+  `tests/malformed_input/test_faults_folder.py::test_each_command_refuses_a_file_in_a_folder_s_place_and_keeps_it`,
+  `skills/ejryan89-code-review-core/scripts/test_review_state.py::ResourceFileLockTests::test_a_file_in_the_lock_s_place_is_refused_at_once_and_kept`
 - **Search for:** `"pr", "merge"`, `"--auto"`, `"pr", "edit"`, or `"pr", "close"` with no check of who owns the pull
   request; an `is_<owner>` function that returns `False` from an `except`; a confirmed deletion admitted by what a
   plan planned to offer rather than by the offer it recorded, such as `branch["action"] ==` in an eligibility set; a
   deletion decided by a match with one of two recorded hashes that can be equal, such as `staged_hash` beside
-  `backup_hash`, tested before the state that tells the two copies apart.
+  `backup_hash`, tested before the state that tells the two copies apart; an `OSError` subclass such as
+  `NotADirectoryError` or `FileNotFoundError` read as nothing there on a path a later step removes, with no
+  `S_ISDIR` or `S_ISREG` check on an `lstat` first, which takes a user's file in a folder's place for a folder left
+  behind.
 - **Examples:** #1686, #1719, #1778, #2209, #3814
 
 ### A lock is one the operating system releases

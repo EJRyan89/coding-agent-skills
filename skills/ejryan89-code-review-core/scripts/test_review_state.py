@@ -45,6 +45,7 @@ from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import make_socket, writers_opened
 from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+from test_review_io import made_once_found_missing
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -753,6 +754,82 @@ class ResourceFileLockTests(unittest.TestCase):
     def probe(pid: int) -> ProcessStatus:
         """The stale holder 4242 has exited; every other process runs."""
         return ProcessStatus(pid != 4242, 1)
+
+    def test_a_file_in_the_lock_s_place_is_refused_at_once_and_kept(self) -> None:
+        # Windows answers a stat below a file as not found, so the file once read there as a lock with no owner, which
+        # a take past the grace period moved aside under another name.
+        real_stat = os.stat
+
+        def windows_stat(path: Any, *arguments: Any, **options: Any) -> os.stat_result:
+            try:
+                return real_stat(path, *arguments, **options)
+            except NotADirectoryError as exc:
+                raise FileNotFoundError(errno.ENOENT, "The system cannot find the path", str(path)) from exc
+
+        self.path.write_text("text of the user's\n", encoding="utf-8")
+        long_ago = time.time() - 2 * review_io.OWNER_GRACE_SECONDS
+        os.utime(self.path, (long_ago, long_ago))
+        for name, answer in (("this platform", real_stat), ("Windows", windows_stat)):
+            with (
+                self.subTest(name),
+                mock.patch.object(os, "stat", answer),
+                mock.patch.object(time, "sleep", side_effect=AssertionError("it waited")),
+            ):
+                with self.assertRaises(PersistenceError) as refused:
+                    ResourceLock(self.path, place=PLACE, probe=self.probe).__enter__()
+                self.assertEqual(
+                    f"Cannot acquire lock {self.path}: {file_presence.NotADirectory(self.path)}", str(refused.exception)
+                )
+                self.assertEqual("text of the user's\n", self.path.read_text(encoding="utf-8"))
+                self.assertEqual([self.path], kept_out(self.folder.iterdir()))
+
+    def test_a_stale_lock_whose_place_cannot_be_examined_is_judged_by_its_owner_and_reclaimed(self) -> None:
+        self.stale_lock()
+        real = file_presence.is_directory
+        refused: list[Path] = []
+
+        def is_directory(path: Path, *, other_is_absent: bool = False) -> bool:
+            if path == self.path:
+                refused.append(path)
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real(path, other_is_absent=other_is_absent)
+
+        errors = io.StringIO()
+        with (
+            mock.patch.object(file_presence, "is_directory", is_directory),
+            contextlib.redirect_stderr(errors),
+            ResourceLock(self.path, place=PLACE, probe=self.probe) as lock,
+        ):
+            self.assertEqual(lock.token, read_json(self.path / "owner.json")["token"])
+        self.assertEqual([self.path], refused)
+        self.assertEqual(
+            f"WARNING: Reclaimed the stale lock {self.path}: PID 4242 is not running.\n", errors.getvalue()
+        )
+
+    def test_a_lock_folder_another_taker_makes_while_it_is_checked_is_used(self) -> None:
+        path = self.folder / "store" / ".locks" / "resource.lock"
+        with made_once_found_missing(path.parent), ResourceLock(path, place=PLACE) as lock:
+            self.assertEqual(lock.token, read_json(path / "owner.json")["token"])
+
+    def test_what_is_in_the_place_of_a_folder_above_the_lock_is_refused_as_what_it_is(self) -> None:
+        above = self.folder / "store"
+        lock = above / ".locks" / "resource.lock"
+        above.write_text("text of the user's\n", encoding="utf-8")
+        with self.assertRaises(PersistenceError) as refused:
+            ResourceLock(lock, place=PLACE).__enter__()
+        self.assertEqual(
+            f"Cannot prepare lock parent {lock.parent}: {file_presence.NotADirectory(above)}", str(refused.exception)
+        )
+        self.assertEqual("text of the user's\n", above.read_text(encoding="utf-8"))
+        above.unlink()
+        above.symlink_to(self.folder / "away")
+        with self.assertRaises(PersistenceError) as refused:
+            ResourceLock(lock, place=PLACE).__enter__()
+        self.assertEqual(
+            f"Cannot prepare lock parent {lock.parent}: {file_presence.LinkToNothing(above, directory=True)}",
+            str(refused.exception),
+        )
+        self.assertFalse((self.folder / "away").exists())
 
     def test_no_session_takes_the_lock_while_another_reclaims_a_stale_one(self) -> None:
         """Two reclaimers must never both hold the lock: A judges a dead PID's lock stale; B enters just before A moves

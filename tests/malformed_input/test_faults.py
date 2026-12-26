@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ import exit_tables
 import fault_check
 import fault_runner
 import faults
+import file_lock
 import known_failures
 from fault_check import (
     REPOSITORY,
@@ -43,6 +45,7 @@ from fault_check import (
     environment,
     evidence,
     judged,
+    less_lock_files,
     named_another_kind,
     nowhere,
     placed,
@@ -60,6 +63,8 @@ from fault_table import (
     FAULTS,
     FIFO,
     FILE_FAULTS,
+    FILE_FOR_FOLDER,
+    FOLDER_FAULTS,
     GH_FAILURE,
     GH_FAULTS,
     GIT_EXIT,
@@ -312,6 +317,7 @@ def could_run(driver: Driver, fault: str, path: str) -> bool:
     places = [
         *(driver.inputs if fault in FILE_FAULTS else ()),
         *((driver.changes[1:] or driver.changes) if fault in CHANGE_FAULTS else ()),
+        *(driver.folders if fault in FOLDER_FAULTS else ()),
     ]
     if path:
         return path in places
@@ -342,6 +348,19 @@ def test_a_change_fault_is_placed_once_at_each_file_a_driver_changes_but_the_fir
     assert excused.runs() == [(READ_ONLY, "{work}/b.json")]
     alone = Driver("tools/one.py", "", (), changes=("{work}/a.json",))
     assert alone.runs() == [(fault, "{work}/a.json") for fault in CHANGE_FAULTS]
+
+
+def test_the_folder_s_place_fault_is_placed_at_each_folder_a_driver_names_and_no_other() -> None:
+    driver = Driver("tools/one.py", "", (), folders=("{home}/store", "{home}/store/.locks"))
+    assert driver.runs() == [(FILE_FOR_FOLDER, "{home}/store"), (FILE_FOR_FOLDER, "{home}/store/.locks")]
+    excused = Driver(
+        "tools/one.py",
+        "",
+        (),
+        folders=("{home}/store", "{home}/store/.locks"),
+        not_run={f"{FILE_FOR_FOLDER} {{home}}/store": "why"},
+    )
+    assert excused.runs() == [(FILE_FOR_FOLDER, "{home}/store/.locks")]
 
 
 def test_every_fault_has_the_same_runs_for_root_as_for_any_other_user(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -378,6 +397,63 @@ def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_bac
         (target.parent / "new").write_bytes(b"")
     assert stat.S_IMODE(target.parent.stat().st_mode) == mode
     assert target.read_bytes() == b"{}"
+
+
+def test_a_file_in_a_folder_s_place_is_there_while_the_run_lasts_and_the_folder_is_back_afterwards(
+    tmp_path: Path,
+) -> None:
+    store = tmp_path / "store"
+    (store / "below").mkdir(parents=True)
+    (store / "below" / "a.json").write_bytes(b"{}")
+    with placed(FILE_FOR_FOLDER, store):
+        assert store.read_text(encoding="utf-8") == fault_check.KEPT_TEXT
+        assert list(tmp_path.iterdir()) == [store]
+        assert store.stat().st_mtime < time.time() - fault_check.KEPT_AGE_SECONDS / 2
+    assert (store / "below" / "a.json").read_bytes() == b"{}"
+    # A run that took the file for a folder it may remove, and made its own there, leaves none of it behind.
+    with placed(FILE_FOR_FOLDER, store):
+        store.unlink()
+        store.mkdir()
+        (store / "own").write_bytes(b"")
+    assert [entry.name for entry in store.iterdir()] == ["below"]
+
+
+def test_a_file_in_the_place_of_a_folder_a_run_would_make_is_gone_afterwards(tmp_path: Path) -> None:
+    lock = tmp_path / ".locks" / "resource.lock"
+    with placed(FILE_FOR_FOLDER, lock):
+        assert lock.read_text(encoding="utf-8") == fault_check.KEPT_TEXT
+    assert list(lock.parent.iterdir()) == []
+    lock.write_bytes(b"{}")
+    with pytest.raises(AssertionError, match="is a file already"), placed(FILE_FOR_FOLDER, lock):
+        pass
+    assert lock.read_bytes() == b"{}"
+
+
+# A fixture command that takes what is at the lock's place for a folder it left, removing it, and one that refuses it.
+REMOVES = "import os\nif os.path.lexists('store'):\n    os.unlink('store')\nprint('FAILED store is stale')\nreturn 1"
+REFUSES = "import os\nos.stat('store')\nprint('FAILED store is not a directory')\nreturn 1"
+
+
+@pytest.mark.parametrize(("body", "problem"), [(REMOVES, "it changed ['work/store']"), (REFUSES, None)])
+def test_a_run_that_removes_the_file_in_a_folder_s_place_fails_though_it_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, problem: str | None
+) -> None:
+    main = "".join(f"    {line}\n" for line in body.splitlines())
+    (tmp_path / "entry.py").write_text(
+        f'"""{FIXTURE_DOCSTRING}"""\n{FIXTURE_HEADER}def main() -> int:\n{main}\n'
+        'if __name__ == "__main__":\n    run_main(main)\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fault_check, "REPOSITORY", tmp_path)
+    monkeypatch.setattr(fault_check, "SKILL_CORE", REPOSITORY / fault_check.SKILL_CORE)
+    monkeypatch.setattr(fault_check, "shared_checkout", lambda: tmp_path / "checkout")
+    driver = Driver("entry.py", "", (), folders=("{work}/store",))
+    if problem is None:
+        fault_check.check(driver, FILE_FOR_FOLDER, "{work}/store")
+        return
+    with pytest.raises(AssertionError) as failed:
+        fault_check.check(driver, FILE_FOR_FOLDER, "{work}/store")
+    assert problem in str(failed.value)
 
 
 # The harness itself: a fixture entry point, run through fault_runner.py, shows each stop and each injected fault.
@@ -741,6 +817,34 @@ def test_changes_names_a_write_and_leaves_the_faults_own_path_aside() -> None:
     assert changes(before, before, None, root) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "old", "new", "left_out"),
+    [
+        pytest.param(".claude/deployer/.deploy.lock", None, b"", True, id="the deployment lock's file"),
+        pytest.param("store/.locks/state.lock.held", None, b"", True, id="a review lock's file"),
+        pytest.param("store/.locks/state.lock.held", None, b"text", False, id="a lock's file that holds something"),
+        pytest.param("store/.locks/state.lock.held", b"text", b"", False, id="a lock's file the run emptied"),
+        pytest.param("store/.locks/state.lock.held", b"", None, False, id="a lock's file the run removed"),
+        pytest.param("store/.locks/state.lock", None, b"", False, id="a file in the lock's folder's place"),
+        pytest.param("store/.deploy.lock", None, b"", False, id="the deployment lock's name in another folder"),
+        pytest.param("store/state.json", None, b"", False, id="a file no lock names"),
+    ],
+)
+def test_the_empty_file_a_lock_leaves_where_a_release_deletes_nothing_is_no_change_and_nothing_else_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, old: bytes | None, new: bytes | None, left_out: bool
+) -> None:
+    home = tmp_path / "home"
+    path = (home / name).as_posix()
+    before: dict[str, dict[str, bytes | None]] = {"home": {path: old} if old is not None else {}}
+    after: dict[str, dict[str, bytes | None]] = {"home": {path: new} if new is not None else {}}
+    monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", False)
+    found = changes(before, less_lock_files(before, after, home), None, tmp_path)
+    assert found == ([] if left_out else [f"it changed ['home/{name}'] before it refused"])
+    # Where a release deletes the file, as on Linux and macOS, one left behind is a change like any other.
+    monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", True)
+    assert less_lock_files(before, after, home) == after
+
+
 @pytest.mark.parametrize("fault", [UNREADABLE, DIRECTORY, MISSING, STAT_RAISES, READ_ONLY])
 def test_placed_puts_the_file_back_as_it_was(fault: str) -> None:
     with tempfile.TemporaryDirectory() as temporary:
@@ -1084,6 +1188,8 @@ def test_a_snapshot_refuses_a_path_it_cannot_stat_or_a_folder_it_cannot_list(
     (tmp_path / "shut").mkdir()
     (tmp_path / "shut" / "b").write_bytes(b"2")
     assert fault_check.tree(tmp_path / "absent") == {}
+    # A path below a file, as every one below a folder is while a file is in the folder's place.
+    assert fault_check.tree(tmp_path / "shut" / "b" / "below") == {}
     assert fault_check.tree(tmp_path)[(tmp_path / "shut" / "b").as_posix()] == b"2"
     with corpus.unlistable(tmp_path / "shut"), pytest.raises(PermissionError):
         fault_check.tree(tmp_path)
