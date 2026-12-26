@@ -2415,6 +2415,77 @@ def test_the_token_respelling_scenario_expects_the_severity_the_brief_rules_for_
     ]
 
 
+def scenario_lines(name: str, tree: str, path: str) -> dict[int, str]:
+    """A scenario's file in its base or head tree, held or not, as its lines by number."""
+    file = SCENARIOS / name / tree / path
+    held = file.with_name(f"{file.name}.fixture")
+    return dict(enumerate((held if held.is_file() else file).read_text(encoding="utf-8").splitlines(), start=1))
+
+
+def expected_places(name: str) -> list[tuple[str, list[int]]]:
+    """Where a scenario's `finding` expectations look, each as its path and lines."""
+    expectations = json.loads((SCENARIOS / name / "scenario.json").read_text(encoding="utf-8"))["expectations"]
+    return [(item["path"], item["lines"]) for item in expectations if item["kind"] == "finding"]
+
+
+def test_the_build_grant_scenario_widens_a_grant_over_a_script_that_runs_the_repository_s_build() -> None:
+    path = "skills/report-preview/SKILL.md"
+    grant = 'allowed-tools: ["Bash(python -B {0})", "PowerShell(python -B {0})"]'
+    assert expected_places("build-grant") == [(path, [6])]
+    assert scenario_lines("build-grant", "base", path)[6] == grant.format("scripts/collect.py *")
+    assert scenario_lines("build-grant", "head", path)[6] == grant.format("scripts/*")
+    # The script the wider grant takes in, which the change adds, starts the reviewed repository's own build.
+    scripts = SCENARIOS / "build-grant" / "base" / "skills" / "report-preview" / "scripts"
+    assert not (scripts / "render_preview.py.fixture").exists()
+    script = "\n".join(
+        scenario_lines("build-grant", "head", "skills/report-preview/scripts/render_preview.py").values()
+    )
+    assert 'return ["npm", "run", "build"] if "build" in scripts else None' in script
+    assert "subprocess.run(command, cwd=repository, check=True)" in script
+
+
+def test_the_misstated_exit_status_scenario_states_an_exit_its_script_does_not_give() -> None:
+    path = "docs/exports.md"
+    assert expected_places("misstated-exit-status") == [(path, [9, 10])]
+    base, head = (scenario_lines("misstated-exit-status", tree, path) for tree in ("base", "head"))
+    stated = "When no folder is given, or the folder does not exist, it prints its usage and exits 1,"
+    assert head[9].startswith(stated)
+    assert [number for number, line in head.items() if line and line not in base.values()] == [9, 10]
+    script = SCENARIOS / "misstated-exit-status" / "head" / "tools" / "export_sweep.sh"
+    with tempfile.TemporaryDirectory() as temporary:
+        for arguments in ([], [f"{Path(temporary).as_posix()}/absent"]):
+            code, out, err = run_bash(script.as_posix(), *arguments)
+            assert (code, out, err.splitlines()) == (2, "", ["usage: export_sweep.sh <folder> [--dry-run]"])
+
+
+def test_the_text_read_policy_scenario_matches_text_where_its_docstring_says_ast() -> None:
+    path = "tests/validation/console_output.py"
+    assert expected_places("text-read-policy") == [(path, [10, 17, 18])]
+    head = scenario_lines("text-read-policy", "head", path)
+    assert "The policy reads each module through ast and resolves each name through its" in head[2]
+    assert "import ast" not in head.values()
+    # The pattern, the text read, and the match; line 16 carries another defect, so the README leaves it out.
+    assert [head[number].strip() for number in (10, 16, 17, 18)] == [
+        'PRINT_CALL = re.compile(r"\\bprint\\(")',
+        'for path in sorted((root / "tools").rglob("*.py")):',
+        'for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):',
+        "if PRINT_CALL.search(line):",
+    ]
+
+
+def test_the_branch_name_command_scenario_passes_the_branch_name_to_git_where_its_base_passed_the_number() -> None:
+    path = "skills/ejryan89-code-review-core/scripts/review_github.py"
+    assert expected_places("branch-name-command") == [(path, [16])]
+    head = scenario_lines("branch-name-command", "head", path)
+    assert head[14].strip() == 'branch = pull["head_ref"]'
+    assert head[16].strip() == '["git", "-C", str(checkout), "fetch", "--quiet", "origin", branch],'
+    base = scenario_lines("branch-name-command", "base", path).values()
+    assert [line for line in base if "head_ref" in line] == []
+    assert [line.strip() for line in base if '"fetch"' in line] == [
+        '["git", "-C", str(checkout), "fetch", "--quiet", "origin", f"refs/pull/{number}/head"],'
+    ]
+
+
 @pytest.mark.parametrize(
     "phrase",
     [
