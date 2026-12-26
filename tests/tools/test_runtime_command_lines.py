@@ -647,6 +647,11 @@ class BuilderTests(RuntimeCommandLinesTestCase):
 
 
 class SignedOutTests(unittest.TestCase):
+    def test_each_catalogued_runtime_s_folder_is_moved_by_its_variable(self) -> None:
+        # The changelog watch reads the variables from this module's own literal, so it is checked, never derived.
+        homes = {variable: folder for folder, variable in runtime_support.CONFIGURATION_HOMES.values()}
+        self.assertEqual({**homes, "GH_CONFIG_DIR": ".gh"}, lines.CONFIGURATION_FOLDERS)
+
     def test_the_environment_keeps_no_credential_and_points_every_home_inside_the_throwaway_one(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "home"

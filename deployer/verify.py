@@ -277,7 +277,8 @@ def _verify(names: list[str], paths: Paths, environment: dict[str, str]) -> int:
         print("")
         return 1
     if not verified:
-        print("Neither Codex CLI nor Copilot CLI is installed, so nothing was verified.")
+        listed = " nor ".join(discovery.LABELS[runtime] for runtime in discovery.RUNTIMES)
+        print(f"Neither {listed} is installed, so nothing was verified.")
         print("")
         return 1
     found = " and ".join(discovery.LABELS[runtime] for runtime in verified)
