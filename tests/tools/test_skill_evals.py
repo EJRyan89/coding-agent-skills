@@ -74,6 +74,7 @@ from deployer import fsops, platform_support
 from tools import (
     claude_stream,
     runtime_canary,
+    runtime_prompts,
     skill_evals,
     skill_evals_judging,
     skill_evals_records,
@@ -2767,6 +2768,30 @@ def byte_lines_of(path: Path) -> list[bytes]:
     return path.read_bytes().splitlines()
 
 
+def reviewed_files(scenario: str) -> dict[str, bytes]:
+    """What a run of a review-prs scenario reviews: its pull request and each file of its base and head trees."""
+    directory = REVIEW_PRS / scenario
+    paths = [path for tree in ("base", "head") for path in file_presence.matching(directory / tree, "**/*")]
+    return {
+        path.relative_to(directory).as_posix(): path.read_bytes()
+        for path in [directory / "pull.json", *paths]
+        if path.is_file()
+    }
+
+
+def differing(first: dict[str, bytes], second: dict[str, bytes]) -> list[str]:
+    return sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
+
+
+def prompt_block(scenario: str, start: str, end: str) -> str:
+    """The lines of the generic reviewer's prompt for a review-prs scenario from the one that is `start` to the one
+    that is `end`, as `prepare` writes it, with no model."""
+    with tempfile.TemporaryDirectory(prefix="scenario prompt ") as folder:
+        root = Path(folder).resolve()
+        lines = runtime_prompts._prepared_prompts(REVIEW_PRS / scenario, root)["generic-review"].splitlines()
+    return "\n".join(lines[lines.index(start) : lines.index(end) + 1])
+
+
 def prior_of(scenario: Scenario) -> Any:
     if scenario.prior is None:
         raise AssertionError(f"{scenario.name} has no prior record")
@@ -2887,6 +2912,71 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                     self.assertEqual(first[1], path.read_bytes(), f"differs from {first[0]}'s")
             with self.subTest(scenario=name):
                 self.assertEqual([], [path for path in LENDING_SETUP if not (base / path).is_file()])
+
+    def test_a_finding_on_any_line_of_the_decoy_s_statement_fails_its_scenario(self) -> None:
+        name, path = "documented-convention-decoy", "db/procedures/members_loan_history.sql"
+        lines = lines_of(REVIEW_PRS / name / "head" / path)
+        first = next(number for number, line in enumerate(lines, 1) if line.lstrip().startswith("SELECT "))
+        last = next(number for number, line in enumerate(lines, 1) if number >= first and line.endswith(";"))
+        self.assertGreater(last, first)
+        for number in range(first, last + 1):
+            with self.subTest(line=number):
+                raised = record([finding(path, number, "SHOULD_FIX", source="sql-review")], reviewers=["sql-review"])
+                self.assertNotIn(None, [item.check(raised) for item in self.scenarios[name].expectations])
+
+    def test_the_binary_scenarios_differ_only_in_the_build_file_naming_the_binary(self) -> None:
+        named, unnamed = reviewed_files("binary-referenced"), reviewed_files("binary-from-package")
+        project = "head/src/Imaging/Imaging.csproj"
+        self.assertEqual([project], differing(named, unnamed))
+        kept = unnamed[project].decode().splitlines()
+        added = [line.strip() for line in named[project].decode().splitlines() if line not in kept]
+        self.assertEqual(
+            ['<None Include="native\\x64\\Foo.Interop.dll" CopyToOutputDirectory="PreserveNewest" />'], added
+        )
+
+    def test_only_the_reference_fact_keeps_a_finding_away_from_the_referenced_binary(self) -> None:
+        # Without the fact, the reviewer is asked for the finding binary-from-package expects, which this scenario
+        # refuses: the rest of what the two prompts say of the binary, the release branch included, is the same.
+        named, unnamed = (
+            prompt_block(
+                name,
+                "Binary files in your scope that the review cannot read (their bytes are not in SOURCE_ROOT):",
+                review_specialists.BINARY_RULE,
+            )
+            for name in ("binary-referenced", "binary-from-package")
+        )
+        fact = 'named by "src/Imaging/Imaging.csproj"'
+        self.assertIn(fact, named)
+        self.assertEqual(unnamed, named.replace(fact, "named by no build or installer file"))
+        asked = self.ideal("binary-from-package")
+        self.assertNotIn(None, [item.check(asked) for item in self.scenarios["binary-referenced"].expectations])
+
+    def test_the_shared_path_scenarios_differ_only_in_the_gate_and_its_tests(self) -> None:
+        gated, ungated = reviewed_files("shared-path-gated"), reviewed_files("shared-path-ungated")
+        self.assertEqual(["head/orders.go", "head/orders_test.go"], differing(gated, ungated))
+        gate = b"WholesaleHolds && "
+        self.assertEqual(1, gated["head/orders.go"].count(gate))
+        self.assertEqual(ungated["head/orders.go"], gated["head/orders.go"].replace(gate, b""))
+
+    def test_the_gated_change_s_reviewer_is_given_the_lead_the_ungated_one_s_is(self) -> None:
+        # The count of the places that name the function is left out: the gated change's extra test is one more.
+        gated, ungated = (
+            re.sub(
+                r"\b\d+ places\b",
+                "<count> places",
+                prompt_block(name, review_specialists.SHARED_PATH_INTRO, review_specialists.SHARED_PATH_RULE),
+            )
+            for name in ("shared-path-gated", "shared-path-ungated")
+        )
+        self.assertIn('- "orders.go" "CanCancel" ', gated)
+        self.assertEqual(ungated, gated)
+
+    def test_the_gated_change_may_draw_a_suggestion_and_never_the_ungated_one_s_finding(self) -> None:
+        expectations = self.scenarios["shared-path-gated"].expectations
+        suggested = record([finding("orders.go", 17, "SUGGESTION")])
+        self.assertEqual([None] * len(expectations), [item.check(suggested) for item in expectations])
+        alarm = self.ideal("shared-path-ungated")
+        self.assertNotIn(None, [item.check(alarm) for item in expectations])
 
     def test_planted_defects_are_one_per_severity(self) -> None:
         planted = [
