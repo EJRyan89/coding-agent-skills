@@ -1806,7 +1806,8 @@ class SkillAuditRouteTests(unittest.TestCase):
                                 inner = path.startswith(f"{skill}/skills/inner/")
                                 self.assertEqual([f"{skill}/skills/inner" if inner else skill], claimed(path))
                                 self.assertTrue(routed(path), "the condition measures a file its route never sends it")
-                        # What the route's `exclude` leaves out of a skill the condition would measure whole.
+                        # What the route's `exclude` leaves out of a skill, as "Skill folders" in
+                        # docs/code-review-operations.md says of each form.
                         for path in (f"{skill}/{item}" for item in self.LEFT_OUT):
                             with self.subTest(left_out=path):
                                 self.assertEqual(([skill], False), (claimed(path), routed(path)))
