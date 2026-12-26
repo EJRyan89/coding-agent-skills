@@ -2486,6 +2486,57 @@ def test_the_branch_name_command_scenario_passes_the_branch_name_to_git_where_it
     ]
 
 
+def test_the_limit_wrong_result_scenario_documents_a_double_count_its_script_makes() -> None:
+    path = "docs/exports.md"
+    assert expected_places("limit-wrong-result") == [(path, [8])]
+    limit = (
+        "Stated limit: an export the listing names twice is counted twice, so its rows are added to the total again."
+    )
+    assert scenario_lines("limit-wrong-result", "head", path)[8] == limit
+    assert limit not in scenario_lines("limit-wrong-result", "base", path).values()
+    script = SCENARIOS / "limit-wrong-result" / "head" / "tools" / "export_totals.sh"
+    with tempfile.TemporaryDirectory() as temporary:
+        export, listing = Path(temporary) / "a.csv", Path(temporary) / "listing.txt"
+        export.write_bytes(b"id\n1\n2\n")
+        listing.write_bytes(f"{export.as_posix()}\n{export.as_posix()}\n".encode())
+        assert run_bash(script.as_posix(), listing.as_posix()) == (0, "TOTAL 4\n", "")
+
+
+def test_the_reader_drop_scenario_stops_reading_the_list_item_its_docstring_promises() -> None:
+    path = "skills/audit-ai-config/scripts/audit_ai_config.py"
+    assert expected_places("reader-drop") == [(path, [37])]
+    base, head = (scenario_lines("reader-drop", tree, path) for tree in ("base", "head"))
+    # The one line the change rewrites, which no longer reads past a list item's marker.
+    assert [number for number, line in head.items() if line != base[number]] == [37]
+    assert base[37].strip() == "match = IMPORT.match(_content(line))"
+    assert head[37].strip() == "match = IMPORT.match(line.lstrip())"
+    assert "item's marker, such as `- @notes.md`." in head[4]
+
+
+def test_the_unnoted_flag_rename_scenario_renames_a_flag_under_an_upgrade_note_of_none() -> None:
+    path = "deployer/arguments.py"
+    assert expected_places("unnoted-flag-rename") == [(path, [11, 12, 13])]
+    base, head = (scenario_lines("unnoted-flag-rename", tree, path) for tree in ("base", "head"))
+    assert [line for line in base.values() if '"--dry-run", action="store_true"' in line]
+    assert [line for line in head.values() if "--dry-run" in line] == []
+    assert [head[number].strip() for number in (11, 13)] == ["parser.add_argument(", ")"]
+    assert head[12].strip().startswith('"--preview", dest="dry_run"')
+    body = json.loads((SCENARIOS / "unnoted-flag-rename" / "pull.json").read_text(encoding="utf-8"))["body"]
+    assert (markdown_section(body, "## Upgrade note") or "").strip() == "None."
+
+
+def test_the_write_before_refusal_scenario_copies_a_skill_before_it_refuses_it() -> None:
+    path = "deployer/install.py"
+    assert expected_places("write-before-refusal") == [(path, [27, 28, 29, 30, 31])]
+    base, head = (scenario_lines("write-before-refusal", tree, path) for tree in ("base", "head"))
+    copied, refused = "fsops.copy_tree(source / name, target)", "raise Refusal("
+    order = [[text for text in (copied, refused) if text in line] for line in base.values()]
+    assert [found for found in order if found] == [[refused], [copied]]
+    places = {text: number for number, line in head.items() for text in (copied, refused) if text in line}
+    # The refusal the change moves past the copy, on the last of the lines a finding may sit on.
+    assert places == {copied: 26, refused: 31}
+
+
 @pytest.mark.parametrize(
     ("profile", "rule", "scenario", "source"),
     [
