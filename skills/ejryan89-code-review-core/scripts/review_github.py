@@ -261,7 +261,7 @@ query($owner: String!, $name: String!, $head: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     object(oid: $head) {
       ... on Commit {
-        status { contexts { context state targetUrl } }
+        status { contexts { context state } }
         checkSuites(first: 100) {
           totalCount
           nodes {
@@ -1107,13 +1107,14 @@ def _without_run(kind: str, name: str, state: tuple[str, str | None], url: str |
 
 
 def _commit_status(value: Any, path: str) -> dict[str, Any]:
-    """One commit status of GitHub's GraphQL answer, as `list_checks_without_runs` gives it."""
+    """One commit status of GitHub's GraphQL answer, as `list_checks_without_runs` gives it, without its address,
+    which whoever posts the status chooses."""
     status = READ.json_object(value, path)
     return _without_run(
         "status",
         READ.string(status.get("context"), f"{path}.context"),
         COMMIT_STATUS_STATES[READ.one_of(status.get("state"), f"{path}.state", tuple(COMMIT_STATUS_STATES))],
-        READ.optional(READ.string, status.get("targetUrl"), f"{path}.targetUrl", empty=True) or None,
+        None,
         "A commit status, whose description is not read",
     )
 

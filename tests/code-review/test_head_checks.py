@@ -194,8 +194,8 @@ def test_a_listing_github_refuses_beside_a_failing_check_is_counted_as_one_check
 
 
 def test_statuses_past_the_first_100_are_unread_never_passing_though_one_of_them_failed() -> None:
-    passed = [{"context": f"ci/{number}", "state": "SUCCESS", "targetUrl": None} for number in range(100)]
+    passed = [{"context": f"ci/{number}", "state": "SUCCESS"} for number in range(100)]
     assert said(head(passed, []))[0] == "passing"
-    failed = {"context": "ci/last", "state": "FAILURE", "targetUrl": None}
+    failed = {"context": "ci/last", "state": "FAILURE"}
     state, sentence, _ = said(head([*passed, failed], []))
     assert (state, sentence) == ("unread", "The checks were not all read, as the file's reason says.")

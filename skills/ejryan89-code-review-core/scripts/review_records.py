@@ -2152,7 +2152,7 @@ def _validate_ci(value: Any) -> set[str]:
         READ.json_object(run, where, required={"id", "name", "conclusion", "url"})
         identity = READ.string(run["id"], f"{where}.id")
         if identity != f"K{index + 1}":
-            raise RecordError(f"Review {where}.id must be K{index + 1}, the run's place among the failing runs")
+            raise RecordError(f"Review {where}.id must be K{index + 1}, the check's place among the failing checks")
         ids.add(identity)
         READ.string(run["name"], f"{where}.name")
         READ.one_of(run["conclusion"], f"{where}.conclusion", FAILING_CONCLUSIONS)
@@ -2160,7 +2160,7 @@ def _validate_ci(value: Any) -> set[str]:
     for field in ("pending", "cancelled"):
         READ.array(ci[field], f"{path}.{field}", lambda item, where: READ.string(item, where))
     if (state == "failing") != bool(ids):
-        raise RecordError(f"Review {path} lists failing runs only when its state is failing")
+        raise RecordError(f"Review {path} lists failing checks only when its state is failing")
     if (state == "unread") != ("reason" in ci):
         raise RecordError(f"Review {path} gives a reason only when its state is unread")
     if "reason" in ci:
@@ -2183,7 +2183,7 @@ def _validate_ci_dispositions(
         check = reader.string(item["check"], f"{where}.check")
         reviewer = reader.string(item["reviewer"], f"{where}.reviewer")
         if checks is not None and check not in checks:
-            raise RecordError(f"Review {where}.check names {check}, which is no failing run the record lists")
+            raise RecordError(f"Review {where}.check names {check}, which is no failing check the record lists")
         if (check, reviewer) in seen:
             raise RecordError(f"Review {where} accounts for a check its reviewer already accounted for")
         seen.add((check, reviewer))

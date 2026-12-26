@@ -535,10 +535,7 @@ class GitHubTests(unittest.TestCase):
 
     def test_the_checks_without_runs_are_read_in_one_query_of_the_head_in_a_check_run_s_shape(self) -> None:
         calls: list[list[str]] = []
-        contexts = [
-            {"context": "ci/build", "state": "FAILURE", "targetUrl": "https://ci.example.com/1"},
-            {"context": "ci/lint", "state": "SUCCESS", "targetUrl": ""},
-        ]
+        contexts = [{"context": "ci/build", "state": "FAILURE"}]
         answer = self.head_checks([self.suite("STARTUP_FAILURE")], contexts)
 
         def runner(arguments: Sequence[str]) -> CommandResult:
@@ -556,15 +553,6 @@ class GitHubTests(unittest.TestCase):
                     "name": "ci/build",
                     "status": "completed",
                     "conclusion": "failure",
-                    "url": "https://ci.example.com/1",
-                    "title": "A commit status, whose description is not read",
-                },
-                {
-                    **unrun,
-                    "kind": "status",
-                    "name": "ci/lint",
-                    "status": "completed",
-                    "conclusion": "success",
                     "url": None,
                     "title": "A commit status, whose description is not read",
                 },
@@ -597,7 +585,8 @@ class GitHubTests(unittest.TestCase):
                 rf"{alias}: checkRuns\( ?first: 1,? "
                 rf"filterBy: \{{checkType: LATEST, conclusions: \[{conclusions}\]\}} ?\)",
             )
-        self.assertNotIn("description", query, "a status's description is a service's text, which no review reads")
+        for field in ("description", "targetUrl"):
+            self.assertNotIn(field, query, "a status's description and address are a service's, which no review reads")
 
     def test_each_commit_status_state_github_gives_is_read_as_the_check_it_is(self) -> None:
         for state, status, conclusion in (
@@ -608,7 +597,7 @@ class GitHubTests(unittest.TestCase):
             ("EXPECTED", "pending", None),
         ):
             with self.subTest(state=state):
-                contexts = [{"context": "ci/build", "state": state, "targetUrl": None}]
+                contexts = [{"context": "ci/build", "state": state}]
                 self.assertEqual(
                     ([("status", "ci/build", status, conclusion)], 0),
                     self.without_runs(self.head_checks(contexts=contexts)),
@@ -711,7 +700,7 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(3, len(read))
 
     def test_what_lies_past_the_page_of_suites_or_statuses_is_counted_unread(self) -> None:
-        contexts = [{"context": f"ci/{number}", "state": "SUCCESS", "targetUrl": None} for number in range(103)]
+        contexts = [{"context": f"ci/{number}", "state": "SUCCESS"} for number in range(103)]
         read, unread = self.without_runs(self.head_checks([self.suite("SUCCESS")], contexts, total=121))
         self.assertEqual((100, 120 + 3), (len(read), unread))
         exact, none = self.without_runs(self.head_checks([self.suite("SUCCESS")] * 100, contexts[:100]))
@@ -719,14 +708,13 @@ class GitHubTests(unittest.TestCase):
 
     def test_each_malformed_status_or_suite_is_refused_by_its_whole_path(self) -> None:
         commit = "graphql response.data.repository.object"
-        context = {"context": "ci/build", "state": "FAILURE", "targetUrl": None}
+        context = {"context": "ci/build", "state": "FAILURE"}
         suite = self.suite("FAILURE")
         started = suite["workflowRun"]
         nodes = f"{commit}.checkSuites.nodes[0]"
         for answer, message in (
             (self.head_checks(contexts=[{**context, "state": "BROKEN"}]), f"{commit}.status.contexts[0].state must be"),
             (self.head_checks(contexts=[{**context, "context": 3}]), f"{commit}.status.contexts[0].context must be"),
-            (self.head_checks(contexts=[{**context, "targetUrl": 3}]), f"{commit}.status.contexts[0].targetUrl must"),
             (self.head_checks([{**suite, "conclusion": "BROKEN"}]), f"{nodes}.conclusion must be"),
             (self.head_checks([{**suite, "status": "BROKEN"}]), f"{nodes}.status must be"),
             (self.head_checks([{**suite, "checkRuns": None}]), f"{nodes}.checkRuns must be"),

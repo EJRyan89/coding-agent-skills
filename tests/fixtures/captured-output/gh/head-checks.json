@@ -43,7 +43,7 @@
      "object": {
       "status": {
        "contexts": [
-        {"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}
+        {"context": "status 1", "state": "SUCCESS"}
        ]
       },
       "checkSuites": {
@@ -117,8 +117,8 @@
      "object": {
       "status": {
        "contexts": [
-        {"context": "status 1", "state": "SUCCESS", "targetUrl": null},
-        {"context": "status 2", "state": "SUCCESS", "targetUrl": "https://example.com/status/2"}
+        {"context": "status 1", "state": "SUCCESS"},
+        {"context": "status 2", "state": "SUCCESS"}
        ]
       },
       "checkSuites": {
@@ -146,7 +146,7 @@
      "object": {
       "status": {
        "contexts": [
-        {"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}
+        {"context": "status 1", "state": "SUCCESS"}
        ]
       },
       "checkSuites": {
@@ -189,19 +189,19 @@
      "object": {
       "status": {
        "contexts": [
-        {"context": "status 1", "state": "PENDING", "targetUrl": "https://example.com/status/1"},
-        {"context": "status 2", "state": "SUCCESS", "targetUrl": "https://example.com/status/2"},
-        {"context": "status 3", "state": "SUCCESS", "targetUrl": "https://example.com/status/3"},
-        {"context": "status 4", "state": "SUCCESS", "targetUrl": "https://example.com/status/4"},
-        {"context": "status 5", "state": "SUCCESS", "targetUrl": "https://example.com/status/5"},
-        {"context": "status 6", "state": "SUCCESS", "targetUrl": "https://example.com/status/6"},
-        {"context": "status 7", "state": "SUCCESS", "targetUrl": "https://example.com/status/7"},
-        {"context": "status 8", "state": "SUCCESS", "targetUrl": "https://example.com/status/8"},
-        {"context": "status 9", "state": "SUCCESS", "targetUrl": "https://example.com/status/9"},
-        {"context": "status 10", "state": "SUCCESS", "targetUrl": "https://example.com/status/10"},
-        {"context": "status 11", "state": "SUCCESS", "targetUrl": "https://example.com/status/11"},
-        {"context": "status 12", "state": "SUCCESS", "targetUrl": "https://example.com/status/12"},
-        {"context": "status 13", "state": "SUCCESS", "targetUrl": "https://example.com/status/13"}
+        {"context": "status 1", "state": "PENDING"},
+        {"context": "status 2", "state": "SUCCESS"},
+        {"context": "status 3", "state": "SUCCESS"},
+        {"context": "status 4", "state": "SUCCESS"},
+        {"context": "status 5", "state": "SUCCESS"},
+        {"context": "status 6", "state": "SUCCESS"},
+        {"context": "status 7", "state": "SUCCESS"},
+        {"context": "status 8", "state": "SUCCESS"},
+        {"context": "status 9", "state": "SUCCESS"},
+        {"context": "status 10", "state": "SUCCESS"},
+        {"context": "status 11", "state": "SUCCESS"},
+        {"context": "status 12", "state": "SUCCESS"},
+        {"context": "status 13", "state": "SUCCESS"}
        ]
       },
       "checkSuites": {
@@ -224,7 +224,7 @@
      "object": {
       "status": {
        "contexts": [
-        {"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}
+        {"context": "status 1", "state": "SUCCESS"}
        ]
       },
       "checkSuites": {
