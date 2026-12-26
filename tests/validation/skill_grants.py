@@ -68,6 +68,7 @@ import review_runtime
 import skill_inventory
 from module_assignments import assigned_names
 from path_containment import relative_within
+from path_keys import path_order
 from review_records import SUITE_PROFILE_PREFIX
 
 GRANTS_DOC = '"Granting tools" in docs/adding-a-skill.md'
@@ -752,7 +753,8 @@ def repository_code_declaration_problems(root: Path) -> list[str]:
         [
             *file_presence.matching(root / "skills", "**/*.py"),
             *file_presence.matching(root / REPOSITORY_SKILLS, "**/*.py"),
-        ]
+        ],
+        key=path_order,
     )
     if not scripts:
         return [nothing_read("skill script", "repository code declaration")]
@@ -837,7 +839,8 @@ def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_
         [
             *file_presence.matching(root / "skills", "**/*.py"),
             *file_presence.matching(root / REPOSITORY_SKILLS, "**/*.py"),
-        ]
+        ],
+        key=path_order,
     )
     if not scripts:
         return [nothing_read("skill script", "repository code tool")]

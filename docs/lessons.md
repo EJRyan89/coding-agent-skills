@@ -1248,8 +1248,10 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** Two spellings of one thing are compared as the program that consumes them compares them: versions by
   number, URLs and paths in canonical form, a path's or a file's name folded as its directory's file system
-  folds it, never as the platform's name says, and environment names folded as the platform folds them.
-- **Why:** A text comparison takes `1.10` for older than `1.9`, or two spellings of one path for two paths.
+  folds it, never as the platform's name says, and environment names folded as the platform folds them. A listing is
+  sorted by one key on every platform, never by `Path`'s own comparison, which ignores case on Windows alone.
+- **Why:** A text comparison takes `1.10` for older than `1.9`, or two spellings of one path for two paths, and a listing
+  sorted by `Path`'s own comparison is written and reported in another order on Windows.
 - **Use:** `versions:find`, `versions:read`, and `versions:latest`, the one version reader, which reads a version's
   numbers and orders by them; `release_tags:release_order` and `release_tags:highest_release`, a release tag through
   it; `path_keys:path_key`, the one form a path is compared in, which the deployer reaches as
@@ -1257,7 +1259,9 @@ or removed fails validation until its pattern follows it.
   a listed name against a glob pattern as its directory compares names, and
   `path_keys:same_parts`, a path against a trusted one, asking only the trusted one's directories;
   `path_keys:opens_as`, whether a folder gives an entry when a program opens a fixed name there, which asks the
-  folder's file system rather than any key, and `agent_skills:is_skill_file`, a skill's main file through it;
+  folder's file system rather than any key; `path_keys:path_order`, the one key a listing is sorted by, which
+  `file_presence:matching` and `file_presence:listed` already use; and `agent_skills:is_skill_file`, a skill's main
+  file through it;
   `guidance_record:canonical_url`; `deployer.source:any_case` and
   `deployer.source:refuse_other_spellings`, which find a name the deployer reads spelled in any case on every
   platform and refuse one spelled otherwise; `review_config:validate_repository_identity`, the one form a
@@ -1269,6 +1273,7 @@ or removed fails validation until its pattern follows it.
   the path key, and os.path.normcase of a path or a name anywhere outside the path key's module, and a name compared
   with the Git directory's name by equality other than through the name key, and fnmatch.fnmatch or fnmatch.filter
   anywhere;
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_listing_is_sorted_only_by_its_one_key`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_matched_as_the_platform_compares_names_fails_and_one_its_folder_compares_passes`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_compared_with_git_by_hand_fails_and_one_keyed_by_its_folder_passes`,
   `skills/ejryan89-skill-core/scripts/test_versions.py::OrderTests::test_versions_order_by_number_never_as_text`,
@@ -1304,8 +1309,8 @@ or removed fails validation until its pattern follows it.
   also give; `name_key` compared with a fixed name a program opens, such as `SKILL.md` or `AGENTS.md`, which merges
   names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a URL's user or
   host matched by a character class such as `[^@/]` that lets a `?` or `#` through, which ends the authority where git
-  and `urllib.parse.urlsplit` read it.
-- **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753
+  and `urllib.parse.urlsplit` read it; `sorted(` of a list of paths bound earlier, with no `key=`.
+- **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753, #4710
 
 ### A child process starts from an environment built for it
 

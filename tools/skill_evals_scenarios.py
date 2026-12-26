@@ -39,6 +39,7 @@ from agent_configuration import held_code_path, is_agent_instruction_path
 from bash_syntax import BashSyntaxError
 from git_client import NO_HOOKS, GitClient, subprocess_runner
 from path_containment import resolved_path, within
+from path_keys import path_order
 from review_binaries import BINARY_ANCHOR_LINE
 from review_canary import FixtureError, fixture_change
 from review_config import ConfigurationError, validate_repository_identity
@@ -962,7 +963,7 @@ def _files_below(folder: Path) -> list[Path]:
             found += [Path(base, name) for name in names if name in own]
     except OSError as exc:
         raise ScenarioError(f"cannot read {folder}: {exc}") from exc
-    return sorted(found)
+    return sorted(found, key=path_order)
 
 
 def _occupied(path: Path) -> bool:
@@ -1829,7 +1830,7 @@ def load_scenarios(
     try:
         there = file_presence.is_directory(folder)
         # Listed with iterdir, which raises for a folder it cannot list, where glob would match nothing.
-        entries = sorted(folder.iterdir()) if there else []
+        entries = sorted(folder.iterdir(), key=path_order) if there else []
         found = [entry.name for entry in entries if file_presence.is_present(entry / "scenario.json")]
     except OSError as exc:
         raise ScenarioError(f"cannot read the scenarios for {skill} at {folder}: {exc}") from exc

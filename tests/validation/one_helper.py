@@ -1,7 +1,7 @@
 """Each concept read in one helper is read only through it: the place lookups, closing references, a
 checkout's status, a checkout's changes against a commit, a pull request's files, a repository path read from a
-snapshot, an owner/name pattern, a review's identity, a Markdown escape, a written date or time, and a suite's listing
-of the checkout.
+snapshot, an owner/name pattern, a review's identity, a Markdown escape, a written date or time, a suite's listing of
+the checkout, and the order a listing is sorted in.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -249,6 +249,20 @@ tests/validation/test_one_helper.py shows:
   a folder a loop takes from a listing, or one imported under a name CHECKOUT_FOLDERS does not hold.
 - The glob module, and a path's method called unbound, as `Path.glob(ROOT, "*")`, are not read.
 - A Bash or PowerShell script is not read.
+
+Listing order. ejryan89-skill-core's path_keys.py holds the one key a listing is sorted by, path_order, and
+file_presence's matching and listed give their paths in it. `Path` objects compare as their platform does, on Windows
+without regard to case, so paths sorted without a key print, write, and report in another order there. In every non-test
+module ruff formats, it fails a call of `sorted` with no key, or a key of None, over the paths of a listing called
+there: file_presence's matching or listed, or a glob, rglob, iterdir, or listing method; in a call of list, tuple, set,
+or frozenset, unpacked in a literal, on either side of `+` or `|`, or in a conditional expression; and through a
+comprehension whose element is the listing's path or a parent of it. A listing that needs no other order needs no sort,
+and any key passes, so the rule has no allowance. Its stated limits, each one a fixture in
+tests/validation/test_one_helper.py shows:
+- A listing bound to a name first, or given by a function of the repository's own, is not followed.
+- A list's own sort method, and min and max, are not read.
+- An element that only holds the path, as a tuple of it and a number, is not read.
+- os.walk, os.scandir, and os.listdir, and the glob module, whose results are no Path, are not read.
 """
 
 from __future__ import annotations
@@ -268,6 +282,7 @@ import git_client
 import git_worktrees
 import github_remote
 import working_tree_changes
+from duplication import COLLECTION_CALLS
 from fsops_platform import PATH_KEEPING_CALLS
 from kinds_table import LOOKUP_METHODS
 from python_checks import GLOB_METHODS, formatted_modules, sanctioned_problems
@@ -1648,6 +1663,81 @@ def checkout_listing_problems(root: Path, files: Iterable[Path] | None = None) -
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Listing order
+
+# The calls that give a listing's paths: file_presence's, and a path's or a tree reader's method.
+PATH_LISTERS = frozenset({"file_presence.listed", "file_presence.matching"})
+PATH_LISTING_METHODS = GLOB_METHODS | {"iterdir", "listing"}
+COMPREHENSIONS = (ast.GeneratorExp, ast.ListComp, ast.SetComp)
+SORT_LISTING = f"sort it by path_keys.path_order, or leave out a sort file_presence already made; see {POLICY}"
+
+
+def _own_path(element: ast.expr) -> str | None:
+    """The name of the path an element is, or is a parent of, or None for any other element."""
+    while isinstance(element, ast.Attribute) and element.attr == "parent":
+        element = element.value
+    return element.id if isinstance(element, ast.Name) else None
+
+
+def _gives_paths(node: ast.expr, resolver: CallableResolver) -> bool:
+    """Whether an expression gives the paths of a listing it calls."""
+    if isinstance(node, ast.Call):
+        function = resolver.name(node.func)
+        if function in COLLECTION_CALLS:
+            return any(_gives_paths(argument, resolver) for argument in node.args)
+        if isinstance(node.func, ast.Attribute) and node.func.attr in PATH_LISTING_METHODS:
+            return function != f"glob.{node.func.attr}"
+        return function in PATH_LISTERS
+    if isinstance(node, COMPREHENSIONS):
+        name = _own_path(node.elt)
+        return any(
+            isinstance(loop.target, ast.Name) and loop.target.id == name and _gives_paths(loop.iter, resolver)
+            for loop in node.generators
+        )
+    if isinstance(node, ast.List | ast.Tuple | ast.Set):
+        return any(isinstance(item, ast.Starred) and _gives_paths(item.value, resolver) for item in node.elts)
+    if isinstance(node, ast.BinOp):
+        return _gives_paths(node.left, resolver) or _gives_paths(node.right, resolver)
+    if isinstance(node, ast.IfExp):
+        return _gives_paths(node.body, resolver) or _gives_paths(node.orelse, resolver)
+    return False
+
+
+def _sorts_without_key(call: ast.Call, resolver: CallableResolver) -> bool:
+    """Whether a call sorts by the values' own comparison."""
+    key = call_argument(call, None, "key")
+    return resolver.name(call.func) == "sorted" and (
+        key is None or (isinstance(key, ast.Constant) and key.value is None)
+    )
+
+
+def module_listing_order_problems(name: str, tree: ast.Module) -> list[str]:
+    """Each sort in a module of a listing's paths by their own comparison."""
+    resolver = CallableResolver(tree)
+    return [
+        f"{name}:{node.lineno} {scope} sorts a listing's paths without a key, which orders them another way on "
+        f"Windows; {SORT_LISTING}"
+        for node, scope in scoped_nodes(tree.body)
+        if isinstance(node, ast.Call)
+        and node.args
+        and _sorts_without_key(node, resolver)
+        and _gives_paths(node.args[0], resolver)
+    ]
+
+
+def listing_order_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """Report each sort of a listing's paths by their own comparison in a non-test module ruff formats."""
+    listed = repository_files(root) if files is None else list(files)
+    modules = [root / name for name in formatted_modules(root, listed)]
+    if not modules:
+        return [nothing_read("module this policy reads", "listing order")]
+    problems: list[str] = []
+    for _, name, tree in python_trees(modules, root, problems):
+        problems += module_listing_order_problems(name, tree)
+    return problems
+
+
 class OneHelperPolicies(unittest.TestCase):
     def test_every_path_to_a_place_lookup_treats_any_git_error_as_an_unknown_place(self) -> None:
         self.assertEqual([], place_lookup_problems(REPOSITORY_ROOT))
@@ -1701,6 +1791,9 @@ class OneHelperPolicies(unittest.TestCase):
 
     def test_a_suite_lists_the_checkout_only_through_its_one_helper(self) -> None:
         self.assertEqual([], checkout_listing_problems(REPOSITORY_ROOT))
+
+    def test_a_listing_is_sorted_only_by_its_one_key(self) -> None:
+        self.assertEqual([], listing_order_problems(REPOSITORY_ROOT))
 
     def test_the_checkout_listing_rule_reads_every_module_the_suites_run(self) -> None:
         run = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in suite_python_modules(REPOSITORY_ROOT)]

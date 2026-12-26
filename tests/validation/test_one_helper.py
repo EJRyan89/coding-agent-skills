@@ -2257,6 +2257,107 @@ class CheckoutListingTests(unittest.TestCase):
         self.assertTrue(problems[0].startswith("tests/x/test_broken.py"), problems)
 
 
+IMPORTED = "import file_presence\nfrom file_presence import listed\n\n\n"
+# Each form the listing-order rule refuses, all in a function `files`.
+REFUSED_SORTS = {
+    "matching": IMPORTED + 'def files(root):\n    return sorted(file_presence.matching(root, "*.md"))\n',
+    "listed, imported by name": IMPORTED + "def files(root):\n    return sorted(listed(root))\n",
+    "iterdir": "def files(root):\n    return sorted(root.iterdir())\n",
+    "glob": 'def files(root):\n    return sorted(root.glob("*.md"))\n',
+    "rglob": 'def files(root):\n    return sorted(root.rglob("*.md"))\n',
+    "a tree reader's listing": "def files(reader, root):\n    return sorted(reader.listing(root))\n",
+    "a key of None": "def files(root):\n    return sorted(root.iterdir(), key=None)\n",
+    "reversed": "def files(root):\n    return sorted(root.iterdir(), reverse=True)\n",
+    "a set of the listing": "def files(root):\n    return sorted(set(root.iterdir()))\n",
+    "two listings unpacked": 'def files(root):\n    return sorted([*root.glob("a/*"), *root.glob("b/*")])\n',
+    "two listings added": "def files(a, b):\n    return sorted(list(a.iterdir()) + list(b.iterdir()))\n",
+    "a conditional listing": "def files(root):\n    return sorted(root.iterdir() if root.is_dir() else ())\n",
+    "a filtered listing": "def files(root):\n    return sorted(path for path in root.iterdir() if path.is_file())\n",
+    "each listing of a loop": (
+        'def files(roots):\n    return sorted(path for root in roots for path in root.glob("*.md"))\n'
+    ),
+    "a parent of each path": 'def files(root):\n    return sorted(path.parent for path in root.glob("*/SKILL.md"))\n',
+}
+# Each form it passes: a key, values that are no Path, and a listing left in its own order.
+PASSED_SORTS = {
+    "the one key": (
+        "from path_keys import path_order\n\n\ndef files(root):\n    return sorted(root.iterdir(), key=path_order)\n"
+    ),
+    "another key": "def files(root):\n    return sorted(root.iterdir(), key=lambda path: path.name)\n",
+    "the names": "def files(root):\n    return sorted(path.name for path in root.iterdir())\n",
+    "no sort": IMPORTED + 'def files(root):\n    return file_presence.matching(root, "*.md")\n',
+    "other values": "def files(names):\n    return sorted(names)\n",
+    "a set of names": "def files(root):\n    return sorted({path.stem for path in root.iterdir()})\n",
+    "a name spelled alike": "def files(sorted, root):\n    return sorted(root.iterdir())\n",
+}
+
+
+class ListingOrderTests(unittest.TestCase):
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture_tree(root, dict(files))
+            return one_helper.listing_order_problems(root, [root / name for name in files])
+
+    def test_each_refused_form_fails(self) -> None:
+        for name, text in REFUSED_SORTS.items():
+            with self.subTest(name):
+                problems = self.problems({"tools/lister.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn(" files sorts a listing's paths without a key", problems[0])
+
+    def test_each_passed_form_passes(self) -> None:
+        for name, text in PASSED_SORTS.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/lister.py": text}))
+
+    def test_a_refusal_names_the_module_line_scope_and_remedy(self) -> None:
+        self.assertEqual(
+            [
+                "tools/lister.py:2 files sorts a listing's paths without a key, which orders them another way on "
+                "Windows; sort it by path_keys.path_order, or leave out a sort file_presence already made; see "
+                "tests/validation/one_helper.py"
+            ],
+            self.problems({"tools/lister.py": REFUSED_SORTS["iterdir"]}),
+        )
+
+    def test_the_rule_reads_every_module_but_the_suites(self) -> None:
+        read = [
+            ".claude/skills/x/scripts/x.py",
+            "deployer/x.py",
+            "skills/x/scripts/x.py",
+            "tests/validation/x.py",
+            "tools/x.py",
+        ]
+        problems = self.problems(dict.fromkeys([*read, "skills/x/scripts/test_x.py"], REFUSED_SORTS["iterdir"]))
+        self.assertEqual(read, sorted(problem.split(":")[0] for problem in problems))
+
+    def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
+        limits = {
+            "a listing bound first": "def files(root):\n    found = list(root.iterdir())\n    return sorted(found)\n",
+            "a function of its own": (
+                "def below(root):\n    return list(root.iterdir())\n\n\n"
+                "def files(root):\n    return sorted(below(root))\n"
+            ),
+            "a list's sort": "def files(root):\n    found = list(root.iterdir())\n    found.sort()\n    return found\n",
+            "min": "def files(root):\n    return min(root.iterdir())\n",
+            "max": "def files(root):\n    return max(root.iterdir())\n",
+            "a tuple holding the path": "def files(root):\n    return sorted((path, 1) for path in root.iterdir())\n",
+            "os.listdir": "import os\n\n\ndef files(root):\n    return sorted(os.listdir(root))\n",
+            "os.scandir": "import os\n\n\ndef files(root):\n    return sorted(os.scandir(root))\n",
+            "os.walk": "import os\n\n\ndef files(root):\n    return sorted(os.walk(root))\n",
+            "the glob module": 'import glob\n\n\ndef files(root):\n    return sorted(glob.glob("*", root_dir=root))\n',
+        }
+        for name, text in limits.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/lister.py": text}))
+
+    def test_a_module_that_does_not_parse_is_named(self) -> None:
+        problems = self.problems({"tools/lister.py": "def f(:\n"})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tools/lister.py"), problems)
+
+
 # A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
 # listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
 @pytest.mark.parametrize(
@@ -2279,6 +2380,12 @@ class CheckoutListingTests(unittest.TestCase):
             "README.md",
             "no module this policy reads was read, so the working-tree diff policy could not judge anything",
             id="working-tree diff",
+        ),
+        pytest.param(
+            one_helper.listing_order_problems,
+            "README.md",
+            "no module this policy reads was read, so the listing order policy could not judge anything",
+            id="listing order",
         ),
         pytest.param(
             one_helper.markdown_escape_problems,

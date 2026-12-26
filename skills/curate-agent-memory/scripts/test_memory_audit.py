@@ -48,6 +48,7 @@ from git_client import MISSING_GIT, GitClient, GitError, GitResult
 from prose_paths import PATH_CHARACTER
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_path_containment import resolving_as_python_312
+from test_path_keys import comparing_paths_as_windows
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from tree_reader import TreeReader
 
@@ -1553,6 +1554,15 @@ class MemoryAuditTests(unittest.TestCase):
             (self.memory_dir / "MEMORY.md").touch()
             self.assertEqual(0, memory_audit.main(["audit", "--memory-dir", str(self.memory_dir), *arguments]))
         return captured.getvalue()
+
+    def test_the_report_lists_the_memories_in_one_order_on_every_platform(self) -> None:
+        for name in ("alpha", "local", "Zeta", "local-two"):
+            write(self.memory_dir / f"{name}.md", memory(name, "Body."))
+        output = self.root / "ordered report.json"
+        with comparing_paths_as_windows():
+            self.main_output("--output", str(output))
+        read = [entry["file"] for entry in json.loads(output.read_text("utf-8"))["memories"]]
+        self.assertEqual(["Zeta.md", "alpha.md", "local-two.md", "local.md"], read)
 
     def test_command_line_writes_the_report_to_a_new_temporary_file(self) -> None:
         write(self.memory_dir / "one.md", memory("one", "Body."))

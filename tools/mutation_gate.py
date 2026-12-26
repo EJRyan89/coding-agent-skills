@@ -304,6 +304,7 @@ from job_selection import (
     recorded_job_seconds,
 )
 from path_containment import relative_within, resolved_path
+from path_keys import path_order
 from suite_discovery import PYTEST_ENVIRONMENT, pytest_base, pytest_command
 from suite_names import is_suite_name
 from text_lines import program_lines, text_lines
@@ -1286,7 +1287,7 @@ def left_entries(folder: Path) -> str:
     """What a scratch folder that could not be removed still holds, each entry by name and modification time, at most
     SCRATCH_ENTRIES_SHOWN of them, or why it cannot be listed."""
     try:
-        entries = sorted(folder.iterdir())
+        entries = sorted(folder.iterdir(), key=path_order)
         shown = [
             f"{entry.name} (modified {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(entry.lstat().st_mtime))})"
             for entry in entries[:SCRATCH_ENTRIES_SHOWN]
@@ -2551,9 +2552,7 @@ def no_module_line(base: str) -> str:
 def other_sources(tree: Path, module: str) -> str:
     """The text of every Python file in a worktree but one module, read so that a name the module binds can be looked
     for in them; a byte that does not decode is replaced."""
-    files = sorted(
-        path for path in file_presence.matching(tree, "**/*.py") if path.relative_to(tree).as_posix() != module
-    )
+    files = [path for path in file_presence.matching(tree, "**/*.py") if path.relative_to(tree).as_posix() != module]
     return "\n".join(path.read_bytes().decode("utf-8", "replace") for path in files)
 
 
@@ -4004,16 +4003,19 @@ def run_files(folder: Path) -> dict[str, Path]:
         [
             folder,
             *sorted(
-                path
-                for path in folder.iterdir()
-                if not is_run_file(path.name) and file_presence.is_directory(path, other_is_absent=True)
+                (
+                    path
+                    for path in folder.iterdir()
+                    if not is_run_file(path.name) and file_presence.is_directory(path, other_is_absent=True)
+                ),
+                key=path_order,
             ),
         ]
         if file_presence.is_directory(folder)
         else []
     )
     for place in places:
-        for path in sorted(place.iterdir()):
+        for path in sorted(place.iterdir(), key=path_order):
             if not is_run_file(path.name):
                 continue
             reason = file_presence.refusal_reason(path)

@@ -411,7 +411,7 @@ from markdown_sections import (
 from module_assignments import stated_reason
 from name_lists import listed_names
 from path_containment import relative_within, resolved_path, within, written_refusal
-from path_keys import name_matches, opens_as, path_key
+from path_keys import name_matches, opens_as, path_key, path_order
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
 from prose_paths import PATH_CHARACTER, RELATIVE_PATH
 from python_names import (
@@ -2280,11 +2280,14 @@ def listed_in_folders(folder: Path, name: str) -> list[Path]:
     children = list(folder.iterdir())
     confine_listing(folder, [child.name for child in children])
     return sorted(
-        path
-        for child in children
-        if is_directory(child, other_is_absent=True)
-        for path in confined_entries(child)
-        if opens_as(path, name)
+        (
+            path
+            for child in children
+            if is_directory(child, other_is_absent=True)
+            for path in confined_entries(child)
+            if opens_as(path, name)
+        ),
+        key=path_order,
     )
 
 
@@ -2296,7 +2299,7 @@ def main_files(directory: Path) -> list[Path]:
         # Under a review's confinement, a folder every file of which the snapshot leaves unread is withheld.
         confine_listing(directory)
         return []
-    return sorted(path for path in reader.listing(directory) if is_main_name(path) and is_listed_file(reader, path))
+    return [path for path in reader.listing(directory) if is_main_name(path) and is_listed_file(reader, path)]
 
 
 def skill_roots(home: Path, repo: Path | None) -> list[tuple[str, Path]]:
@@ -6826,7 +6829,7 @@ def skill_folders(skills: Path) -> list[Path]:
     examined folder, listed by design, as TREE_READ_ALLOWED states; each folder's own files are read through a reader
     bound to it."""
     confine(skills)
-    entries = sorted(skills.iterdir())
+    entries = sorted(skills.iterdir(), key=path_order)
     confine_listing(skills, [entry.name for entry in entries])
     return [child for child in entries if is_directory(child, other_is_absent=True)]
 

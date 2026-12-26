@@ -58,6 +58,7 @@ from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within, relative_within
+from path_keys import path_order
 from python_names import TYPE_PARAMETERS, chosen_callee, parent_nodes, string_literal
 from runtime_support import names_git
 from text_lines import text_lines
@@ -102,7 +103,6 @@ from validation_support import (
     module_imports,
     nothing_read,
     parse_source,
-    path_order,
     place_key,
     python_source,
     python_trees,
@@ -218,7 +218,7 @@ def noqa_without_reason(root: Path, files: list[Path]) -> list[str]:
     if not any(path.suffix == ".py" for path in files):
         return [nothing_read("Python file", "noqa reason")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         found.extend(
@@ -234,7 +234,7 @@ def ceiling_noqa(root: Path, files: list[Path]) -> list[str]:
     if not any(path.suffix == ".py" for path in files):
         return [nothing_read("Python file", "ceiling noqa")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         for token in file_comments(root, path, found):
@@ -275,7 +275,7 @@ BLIND_EXCEPT = "BLE001"
 def blind_except_noqa(root: Path, files: list[Path]) -> list[str]:
     """Each noqa comment that keeps a blind except, as path:line."""
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         found.extend(
@@ -358,7 +358,7 @@ def type_ignore_without_reason(root: Path, files: list[Path]) -> list[str]:
     if not any(path.suffix == ".py" for path in files):
         return [nothing_read("Python file", "type-ignore reason")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         if path.suffix != ".py":
             continue
         found.extend(
@@ -386,7 +386,7 @@ def issue_numbers_in_comments(root: Path, files: list[Path]) -> list[str]:
     """Each comment or docstring line under the checked roots that cites an issue number, as path:line."""
     read = [
         path
-        for path in sorted(files)
+        for path in sorted(files, key=path_order)
         if path.suffix == ".py"
         and any(posix_within(path.relative_to(root).as_posix(), prefix) for prefix in FORMAT_ROOTS)
         and not any(
@@ -396,7 +396,7 @@ def issue_numbers_in_comments(root: Path, files: list[Path]) -> list[str]:
     if not read:
         return [nothing_read("Python file under the format roots", "issue-number comment")]
     found: list[str] = []
-    for path in sorted(files):
+    for path in sorted(files, key=path_order):
         name = path.relative_to(root).as_posix()
         if (
             path.suffix != ".py"
@@ -484,7 +484,9 @@ def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:
     expected: dict[str, str] = {}
     unreadable: list[str] = []
     skill_scripts = set(skill_script_directories(root))
-    for path, _, tree in python_trees(sorted(path for path in files if path.suffix == ".py"), root, unreadable):
+    for path, _, tree in python_trees(
+        sorted((path for path in files if path.suffix == ".py"), key=path_order), root, unreadable
+    ):
         relative_path = path.relative_to(root)
         for name in scripts_put_on_path(tree):
             expected.setdefault(
@@ -577,7 +579,7 @@ def claim_files(root: Path, files: list[Path]) -> list[Path]:
         for path in files
         if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), roots)
     ]
-    return sorted(found, key=lambda path: path_order(path.relative_to(root)))
+    return sorted(found, key=path_order)
 
 
 def formatted_modules(root: Path, files: list[Path]) -> list[str]:
@@ -3831,9 +3833,7 @@ def encoding_problems(root: Path, files: list[Path]) -> list[str]:
         " without an encoding, which reads the locale's before Python 3.15 and UTF-8 from it; pass encoding=, "
         f'"locale" where the locale\'s is meant, or state why in {ENCODING_ALLOWANCE}'
     )
-    for _, name, tree in python_trees(
-        sorted(paths, key=lambda path: path_order(path.relative_to(root))), root, problems
-    ):
+    for _, name, tree in python_trees(sorted(paths, key=path_order), root, problems):
         aliases = import_aliases(tree)
         found = [
             (node.lineno, scope, f"{refusal}{remedy}")
