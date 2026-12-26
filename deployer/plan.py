@@ -317,6 +317,19 @@ def _renames(context: Context, entries: list[PlanEntry]) -> list[PlanEntry]:
     ]
 
 
+def left_installed(context: Context, entries: list[PlanEntry], kind: ItemKind) -> set[str]:
+    """The items of `kind` this source owns once the run has carried the entries out, as the manifest then records
+    them: what it installed, and what it kept or left in place."""
+    names = set(context.owned.of(kind))
+    for entry in entries:
+        if entry.kind is not kind or entry.action in ("SKIP", "PRESERVE", "KEEP"):
+            continue
+        names -= {entry.name, entry.previous}
+        if entry.action not in ("REMOVE", "DROP"):
+            names.add(entry.name)
+    return names
+
+
 def check_source_forced_items(src: Source, force_items: list[str]) -> None:
     """Reject names no selection can install, without reading ownership or prompting for a selection.
 

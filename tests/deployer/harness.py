@@ -118,6 +118,10 @@ def assert_refusal(lines: Sequence[str], error: str, *steps: str) -> None:
     )
 
 
+# The variables that move a runtime's configuration folder, which deploy.py reads.
+RUNTIME_FOLDER_VARIABLES = ("CLAUDE_CONFIG_DIR", "COPILOT_HOME")
+
+
 def make_directory_link(link: Path, target: Path) -> None:
     """A link to a directory, of the kind each platform makes without privileges: a junction on Windows, a symbolic
     link elsewhere. The deployer refuses both as a link."""
@@ -158,9 +162,12 @@ def lock_entries(paths: Paths) -> list[Path]:
     """Each `.deploy.lock*` entry in the deployer's folder, sorted, less a lock file as a release keeps it
     (`lock_file_released`)."""
     return sorted(
-        path
-        for path in paths.deployer_dir.glob(".deploy.lock*")
-        if not (path == paths.lock_file and lock_file_released(path))
+        (
+            path
+            for path in paths.deployer_dir.glob(".deploy.lock*")
+            if not (path == paths.lock_file and lock_file_released(path))
+        ),
+        key=platform_support.path_order,
     )
 
 
@@ -582,6 +589,7 @@ class Deployment:
         refusal_home: Path | None = None,
         changes_home: str = "",
         copilot_home: Path | None = None,
+        claude_config: str | None = None,
         unreadable: Mapping[Path, str] | None = None,
         **options: Any,
     ) -> Result:
@@ -590,10 +598,10 @@ class Deployment:
         Templates are immutable: the deployer renders in memory and writes only under the home, so the source tree is
         compared, file by file and byte for byte, before and after every deployment a test runs. refusal_home checks
         a --canary-home destination without changing the Paths passed to the entry point. copilot_home is the
-        COPILOT_HOME deploy.py would read. unreadable names each folder the test makes unlistable, with why, which
-        the comparison records as unreadable rather than refusing.
+        COPILOT_HOME deploy.py would read, and claude_config the CLAUDE_CONFIG_DIR. unreadable names each folder the
+        test makes unlistable, with why, which the comparison records as unreadable rather than refusing.
         """
-        paths = Paths(source or self.source, home or self.home, copilot_home=copilot_home)
+        paths = Paths(source or self.source, home or self.home, copilot_home=copilot_home, claude_config=claude_config)
         return self.run_command(
             lambda: pipeline.run(list(arguments), paths, stdin=io.StringIO(stdin), **options),
             source=source,
@@ -950,6 +958,10 @@ class DeployerTestCase(unittest.TestCase, Deployment):
     @override
     def setUp(self) -> None:
         self.start(Path(self.enterContext(tempfile.TemporaryDirectory(prefix="deploy-test."))))
+        # A contributor's own runtime folders are no fixture: a run a test starts would warn of them.
+        self.enterContext(mock.patch.dict(os.environ))
+        for name in RUNTIME_FOLDER_VARIABLES:
+            os.environ.pop(name, None)
         # check and verify meet a home with no manifest in many tests, and on Windows they wait out its name for a
         # replace that never comes: zero-length waits keep their tries and spend no time. A test that counts tries
         # sets the waits itself.

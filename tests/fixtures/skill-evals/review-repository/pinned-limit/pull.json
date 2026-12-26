@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/report-exports",
+  "number": 21,
+  "title": "Print the total of the exports a listing names",
+  "base_ref": "main",
+  "head_ref": "export-totals",
+  "threads": [],
+  "body": "`export_totals.py` now ends with `TOTAL <rows>`, the data rows of the exports the listing names.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

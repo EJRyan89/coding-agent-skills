@@ -38,7 +38,7 @@ from dotnet_solution import same_path
 from flat_text import flat_text
 from sdk_why import DEFAULT_TIMEOUT_SECONDS, Completed, SdkPath, Services
 from test_msbuild_reader import failing_without_a_file, stat_failing_at
-from test_path_containment import resolving_as_python_312
+from test_path_keys import comparing_paths_as_windows
 
 SCRIPT = Path(__file__).resolve().parent / "dependency_graph.py"
 CSHARP = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}"
@@ -694,6 +694,14 @@ class GraphTests(Fixture):
             self.lines(rows, "PROJECT"),
         )
 
+    def test_two_solutions_are_named_in_one_order_on_every_platform(self) -> None:
+        for name in ("app.sln", "Zoo.sln"):
+            self.write(name, solution())
+        with comparing_paths_as_windows():
+            code, rows = self.run_main("where", "Lantern.Json", "--root", str(self.root))
+        self.assertEqual(1, code)
+        self.assertIn("more than one solution (Zoo.sln, app.sln)", rows[-1][0])
+
     def test_root_takes_a_slnx_a_directory_with_one_solution_or_a_directory_to_search(self) -> None:
         root = self.mixed_solution()
         root.unlink()
@@ -824,6 +832,37 @@ class GraphTests(Fixture):
             self.assertEqual(0, self.run_main("graph", "--output", str(target), "--root", str(root))[0])
         self.assertEqual([0o644, kept], [call.kwargs["mode"] for call in replace.call_args_list])
         self.assertTrue(target.read_text(encoding="utf-8").startswith("graph LR\n"))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_the_output_is_replaced_and_what_it_leads_to_is_never_written(self) -> None:
+        # The examined tree may be one somebody else wrote, and may hold a link at the output's path to any file.
+        root = self.mixed_solution()
+        kept = self.root / "home" / "kept.txt"
+        kept.parent.mkdir()
+        kept.write_bytes(b"kept\n")
+        for leads_to in (kept, kept.parent):
+            with self.subTest(leads_to=leads_to.name):
+                target = root.parent / "graph.mmd"
+                target.unlink(missing_ok=True)
+                target.symlink_to(leads_to, target_is_directory=leads_to.is_dir())
+                code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+                self.assertEqual((0, "WROTE", target.as_posix()), (code, *rows[-2][:2]))
+                self.assertFalse(target.is_symlink())
+                self.assertTrue(target.read_text(encoding="utf-8").startswith("graph LR\n"))
+                self.assertEqual([kept], list(kept.parent.iterdir()))
+                self.assertEqual(b"kept\n", kept.read_bytes())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_an_output_that_leads_into_a_skills_directory_through_a_link_is_refused(self) -> None:
+        root = self.mixed_solution()
+        inside = SCRIPT.parent / "graph.mmd"
+        target = self.root / "graph.mmd"
+        target.symlink_to(inside)
+        code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+        self.assertEqual(1, code)
+        self.assertIn("inside the skills directory", rows[-1][0])
+        self.assertTrue(target.is_symlink())
+        self.assertFalse(inside.exists())
 
     def test_a_read_only_graph_file_is_refused_and_left_as_it_was(self) -> None:
         root = self.mixed_solution()
@@ -5876,46 +5915,27 @@ class PresenceReadTests(Fixture):
             self.assertEqual(b"graph LR\n  kept\n", target.read_bytes())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it_on_every_python_version(self) -> None:
-        # The skills-directory check resolved the output with Path.resolve, whose RuntimeError on Python 3.12 ended the
-        # run FAILED RuntimeError instead of the refusal of a path the run cannot examine.
+    def test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it(self) -> None:
         root = self.mixed_solution()
         loop = self.root / "loop.mmd"
         loop.symlink_to(loop)
-        versions: tuple[tuple[str, Callable[[], contextlib.AbstractContextManager[None]]], ...] = (
-            ("this Python", contextlib.nullcontext),
-            ("Python 3.12", resolving_as_python_312),
+        code, rows = self.run_main("graph", "--output", str(loop), "--root", str(root))
+        self.assertEqual(
+            (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
         )
-        for version, resolving in versions:
-            with self.subTest(version):
-                with resolving():
-                    code, rows = self.run_main("graph", "--output", str(loop), "--root", str(root))
-                self.assertEqual(
-                    (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
-                )
-                self.assertTrue(loop.is_symlink(), "the loop is left as it was")
+        self.assertTrue(loop.is_symlink(), "the loop is left as it was")
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_a_root_or_project_that_is_a_symbolic_link_loop_is_refused_naming_it(self) -> None:
-        # Python 3.12's Path.resolve raises RuntimeError for a loop, and later versions answer the path unresolved; the
-        # run refuses either way, naming the link.
         solution_file = self.mixed_solution()
         loop = self.root / "Loop"
         loop.symlink_to(loop)
-        versions: tuple[tuple[str, Callable[[], contextlib.AbstractContextManager[None]]], ...] = (
-            ("this Python", contextlib.nullcontext),
-            ("Python 3.12", resolving_as_python_312),
+        code, rows = self.run_main("conflicts", "--root", str(loop))
+        self.assertEqual(
+            (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
         )
-        for version, resolving in versions:
-            with self.subTest(version):
-                with resolving():
-                    code, rows = self.run_main("conflicts", "--root", str(loop))
-                self.assertEqual(
-                    (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
-                )
-                with resolving():
-                    code, rows = self.run_main("conflicts", "--root", str(solution_file), "--project", str(loop))
-                self.assertEqual((1, f"FAILED {loop} is not a project of {solution_file}"), (code, rows[-1][0]))
+        code, rows = self.run_main("conflicts", "--root", str(solution_file), "--project", str(loop))
+        self.assertEqual((1, f"FAILED {loop} is not a project of {solution_file}"), (code, rows[-1][0]))
 
     def test_the_cache_keeps_a_folder_drops_a_file_or_nothing_and_refuses_one_it_cannot_stat(self) -> None:
         home = self.root / "home"

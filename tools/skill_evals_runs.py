@@ -122,6 +122,12 @@ REPORT_PATTERN = f"{SUMMARIES}/*/*/insights.json"
 RECORDING = re.compile(r"review_insights\.py\S*\s+synthesize\b")
 GUARDED_HOST = re.compile(r"--host[= ]+[\"']?claude-code\b")
 INLINE = re.compile(r"--inline\b")
+# A reviewer's source command, in any form a prompt has given it: its role, and the words that name its path or pattern.
+SOURCE_COMMAND = re.compile(
+    r"""review_source\.py["']?\s+(?P<command>source-file|source-search)\s.*?"""
+    r"""--role[= ]["']?(?P<role>[a-z0-9][a-z0-9-]*)["']?\s+(?P<value>.*)""",
+    re.DOTALL,
+)
 RunKey = tuple[str, str, Index]
 # A run waiting for its turn: its scenario, its model, the model's home, and which run it is.
 Queued = tuple[Scenario, str, Path, Index]
@@ -150,6 +156,16 @@ def run_token(index: Index) -> str:
 
 
 @dataclass(frozen=True)
+class RefusedSource:
+    """A reviewer's source command that Claude Code itself refused: the reviewer's role, `source-file` or
+    `source-search`, and the words that name its path or pattern, as the command wrote them."""
+
+    role: str
+    command: str
+    value: str
+
+
+@dataclass(frozen=True)
 class Run:
     """One scenario run on one model: the record it wrote, or why it counts for nothing, and the models it used.
     `recorded` is that reason as the results file records it, in fixed phrases that name no path of the machine.
@@ -165,6 +181,8 @@ class Run:
     # A by-name run that recorded no review: the session's own tool calls when unrecorded_calls finds them in its
     # stream, which the `resolved` kind still judges; None otherwise.
     calls: list[dict[str, Any]] | None = None
+    # The source commands Claude Code itself refused the run's reviewers, whether or not the run counts.
+    refused: tuple[RefusedSource, ...] = ()
 
 
 def review_config(directory: Path) -> dict[str, Any]:
@@ -218,7 +236,7 @@ def find_synthesis(run: Path, scenario: Scenario) -> Record:
     """The insights report a synthesis run wrote in its summaries folder, when it covers the scenario's period and
     repository and its synthesis is recorded. Raise RecordError when it wrote none or more than one, or the one it
     wrote is not the scenario's or its synthesis is not recorded."""
-    reports = sorted(file_presence.matching(run, REPORT_PATTERN))
+    reports = file_presence.matching(run, REPORT_PATTERN)
     if not reports:
         raise RecordError(f"{NO_SYNTHESIS}: it wrote no insights report")
     if len(reports) > 1:
@@ -477,6 +495,12 @@ def run_environment(base: Mapping[str, str], run: Path, config: Path) -> dict[st
     }
 
 
+def _key(line: str) -> str | None:
+    """The top-level key a frontmatter line opens, as the frontmatter reader reads it, or None."""
+    match = frontmatter.KEY.match(line)
+    return match.group(1) if match else None
+
+
 def set_reviewer_model(home: Path, model: str) -> str | None:
     """Put the model's ID in the home's copy of the reviewer agent in place of `model: inherit`, and its reviewer
     effort on the line after, in place of any effort the agent states; return why it could not, or None."""
@@ -489,7 +513,7 @@ def set_reviewer_model(home: Path, model: str) -> str | None:
         return f"{runtime_canary.forward(path)} is not UTF-8 text"
     try:
         end = lines.index("---", 1)
-        head = [line for line in lines[1:end] if not line.startswith("effort:")]
+        head = [line for line in lines[1:end] if _key(line) != "effort"]
         at = head.index("model: inherit")
     except ValueError:
         return f"{runtime_canary.forward(path)} has no frontmatter line `model: inherit` to set"
@@ -677,9 +701,10 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
         name = values.string("name")
         if name != path.stem:
             raise AgentError(f"it is named {name}, not {path.stem}")
-        if "hooks:" not in head:
+        keys = [_key(line) for line in head]
+        if "hooks" not in keys:
             raise AgentError("it has no hooks")
-        after = head[head.index("hooks:") + 1 :]
+        after = head[keys.index("hooks") + 1 :]
         hook_lines = list(itertools.takewhile(lambda line: not line or line[0] == " ", after))
         blocks = _event_blocks(hook_lines)
         definition: dict[str, Any] = {
@@ -734,11 +759,11 @@ def find_record(directory: Path, version: int) -> Record:
     """The record a run wrote: the latest record of the pull request under the canary roots in its temporary
     directory, which must be this review version. Raise RecordError when none is, saying what each pull request's
     latest record is instead, or when more than one is, since which is the run's own is then unknown."""
-    pulls = sorted(
+    pulls = [
         path
         for path in file_presence.matching(directory, "code-review-canary-*/*/*/pulls/*")
         if file_presence.is_directory(path, other_is_absent=True)
-    )
+    ]
     if not pulls:
         raise RecordError("the run recorded no review")
     latest = [latest_review(pull, version) for pull in pulls]
@@ -814,8 +839,44 @@ def session_problems(output: str, skill: str, recorded: bool = False) -> list[st
     return problems
 
 
+def refused_sources(output: str) -> tuple[RefusedSource, ...]:
+    """The source commands Claude Code itself refused, in the order the stream names their refusals. A refusal is a
+    `permission_denied` event, which Claude Code documents as best-effort and never writes for a hook's denial, or an
+    entry of the result's `permission_denials`, which lists every denial
+    (https://code.claude.com/docs/en/agent-sdk/typescript, "SDKPermissionDeniedMessage"), less each call whose result
+    names a hook, the reviewer guard here, as what decided. A denial the stream attributes to nothing is a refusal. A
+    stream in a shape this does not read raises StreamError."""
+    commands: dict[str, object] = {}
+    refused: dict[str, None] = {}
+    hooked: set[str] = set()
+    for event in claude_stream.events(output):
+        for block in _content(event):
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                commands[str(block.get("id"))] = _command(block.get("input"))
+        if event.get("subtype") == "permission_denied":
+            refused[str(event.get("tool_use_id"))] = None
+        denials = event.get("permission_denials") if event.get("type") == "result" else None
+        for denial in denials if isinstance(denials, list) else []:
+            if isinstance(denial, dict):
+                call = str(denial.get("tool_use_id"))
+                commands.setdefault(call, _command(denial.get("tool_input")))
+                refused.setdefault(call)
+        results = event.get("tool_result_meta")
+        for result in results if isinstance(results, list) else []:
+            decision = result.get("permission_decision") if isinstance(result, dict) else None
+            if isinstance(decision, dict) and decision.get("source") == "hook":
+                hooked.add(str(result.get("id")))
+    found = [SOURCE_COMMAND.search(str(commands.get(call))) for call in refused if call not in hooked]
+    return tuple(RefusedSource(match["role"], match["command"], match["value"]) for match in found if match)
+
+
+def _command(tool_input: object) -> object:
+    """The command a shell call's input gives, or None."""
+    return tool_input.get("command") if isinstance(tool_input, dict) else None
+
+
 def _content(event: Mapping[str, Any]) -> list[Any]:
-    """A user event's message content blocks, or none when its content is text, such as the prompt."""
+    """An event's message content blocks, or none when its content is text, such as the prompt."""
     message = event.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     return content if isinstance(content, list) else []
@@ -988,6 +1049,7 @@ def _session_run(
         failure = run_failure(model, completed, session.timeout, scenario.skill, missing, pins=scenario.pins)
         recorded = run_failure(model, completed, session.timeout, scenario.skill, missing, True, scenario.pins, absent)
         orchestrators, reviewers = stream_models(completed.stdout)
+        refused = refused_sources(completed.stdout)
         calls = session_tool_calls(completed.stdout) if scenario.by_name else None
         # A session that ran as a counted run's must but recorded no review is still judged on where it looked.
         ran = not (completed.error or completed.timed_out or completed.returncode)
@@ -1005,7 +1067,8 @@ def _session_run(
     if record is not None and calls is not None:
         record = {**record, SESSION_CALLS: calls}
     kind = None if failure is None else RUN if missing is not None else RECORD
-    return Run(None if failure else record, failure, reviewers, orchestrators, recorded, kind, unrecorded), transcript
+    counted = None if failure else record
+    return Run(counted, failure, reviewers, orchestrators, recorded, kind, unrecorded, refused), transcript
 
 
 def run_keys(scenarios: Sequence[Scenario], models: Sequence[str], runs: Mapping[RunKey, Run]) -> list[RunKey]:
@@ -1020,8 +1083,11 @@ def run_keys(scenarios: Sequence[Scenario], models: Sequence[str], runs: Mapping
     ]
 
 
-def run_lines(scenarios: Sequence[Scenario], models: Sequence[str], runs: Mapping[RunKey, Run]) -> list[str]:
-    """The REVIEWER line of each model, then the GUARDED lines of each run."""
+def run_lines(
+    scenarios: Sequence[Scenario], models: Sequence[str], runs: Mapping[RunKey, Run], *, cited: bool = False
+) -> list[str]:
+    """The REVIEWER line of each model, then the GUARDED and REFUSED lines of each run, those a citation holds with
+    `cited`, which name no path of the machine."""
     keys = run_keys(scenarios, models, runs)
     lines = []
     for model in models:
@@ -1029,6 +1095,7 @@ def run_lines(scenarios: Sequence[Scenario], models: Sequence[str], runs: Mappin
         lines.append(f"REVIEWER {model} {','.join(used) or 'none'}")
     for key in keys:
         lines += guarded_lines(*key, runs[key])
+        lines += refused_lines(*key, runs[key], cited=cited)
     return lines
 
 
@@ -1090,6 +1157,16 @@ def prepare_home(
     json_writer.write(home / STATE / AGENTS, agents, indent=2)
     json_writer.write(home / STATE / "config.json", review_config(home / STATE), indent=2)
     return None
+
+
+def refused_lines(scenario: str, model: str, index: Index, run: Run, *, cited: bool) -> list[str]:
+    """One line per source command Claude Code itself refused, without its path or pattern when `cited`: the reviewer
+    chose it, so it may name a path of the machine."""
+    return [
+        f"REFUSED {scenario} {model}{run_token(index)} {refused.role} {refused.command}"
+        + ("" if cited else f" {quote(refused.value)}")
+        for refused in run.refused
+    ]
 
 
 def run_all(

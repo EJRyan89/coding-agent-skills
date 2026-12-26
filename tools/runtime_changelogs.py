@@ -117,6 +117,7 @@ from guidance_record import GUIDANCE_PATH, PYTHON_SUBJECT, Changelog, GuidanceRe
 from markdown_literal import markdown_line
 from markdown_sections import ListItem, document_headings, document_items
 from path_containment import relative_within
+from runtime_support import NAMED_RUNTIMES
 from runtime_support import RUNTIMES as SUBJECTS
 from seconds_option import positive_seconds
 from suite_names import is_suite_name
@@ -125,7 +126,7 @@ from text_lines import text_lines
 from deployer.paths import Paths
 from deployer.render import CODEX_USER_ONLY
 from tools import captured_samples, runtime_command_lines
-from tools.runtime_canary import DECLARED_RUNTIME, REPOSITORY_ROOT, quote
+from tools.runtime_canary import REPOSITORY_ROOT, quote
 from tools.runtime_command_lines import Fact
 
 INDIRECTION_ALLOWED = {
@@ -257,7 +258,7 @@ def command_line_terms(versions: Mapping[str, Sequence[tuple[int, ...]]]) -> lis
     with tempfile.TemporaryDirectory(
         prefix="runtime-changelogs-", dir=private_folder.temporary_directory()
     ) as directory:
-        for runtime, subject in DECLARED_RUNTIME.items():
+        for runtime, subject in NAMED_RUNTIMES.items():
             root = Path(directory) / runtime
             try:
                 environment = runtime_command_lines.signed_out(root / "home", runtime)

@@ -137,7 +137,7 @@ Each expectation is a statement over the record, checked here by script and neve
 rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding may be anchored at, any of them:
 
   {"kind": "finding", "path": P, "lines": [N, ...], "severity": S, "category": C, "source": R,
-   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A}
+   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A, "mentions": ["<text>", ...]}
       a finding at P on one of the lines, at least as severe as S, and of category C, matched ignoring case, when
       `category` is given; a scenario whose manifest declares finding_categories names one of them; and raised by the
       reviewer R, one of those its `source` names, when `source` is given, so another reviewer's catch alone does not
@@ -146,20 +146,27 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
       a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff. With `analyzer`,
       that same finding's analyzer coverage is A, one of the core's coverages; its tool and rule are not judged, since
       a model may name a sibling rule correctly and the pipeline holds an available tool to the repository's
-      analyzer inventory
+      analyzer inventory. With `mentions`, that same finding's title holds any one of the texts, matched ignoring
+      case, so a finding there about another defect does not meet it. They judge the title's words, not whether the
+      finding is right: a finding that meets all but them fails it, and the reason gives its title and starts `none of
+      its texts in a title`. One that meets all but S fails it as `caught below severity`, and any other failure is
+      `no finding`
   {"kind": "finding", "at": [{"path": P, "lines": [N, ...]}, ...], "severity": S, ...}
       `at` in place of `path` and `lines`: a finding at any one of two places or more, on distinct paths, meets it,
-      held to the same severity, `category`, `source`, `cited`, and `analyzer`, for a defect a reviewer may fairly
+      held to the same severity and the same other fields, for a defect a reviewer may fairly
       anchor at any file it passes through; each place is held on its own to the load's checks below
   {"kind": "no_finding_above", "severity": S, "paths": [P, ...], "lines": [N, ...], "source": R}
       no finding more severe than S on the paths, or on any path when `paths` is left out; with `lines`, which takes
       exactly one path, only on those lines of it, so a document may hold a more severe finding elsewhere; S is
-      below the highest severity, above which nothing ranks. With `source`, only findings whose `source` names the
-      reviewer R count, so another reviewer's finding fails nothing, and the expectation fails a review that names
-      no run of R or could not read every changed file (its coverage lists unavailable sources), whatever its
-      verdict, since R's silence there shows nothing
+      below the highest severity, above which nothing ranks. It fails a review that could not read every changed file
+      (its coverage lists unavailable sources), or a reviewer of which left lines of its diff unread, whatever its
+      verdict, since silence there shows nothing. With `source`, only findings whose `source` names the reviewer R
+      count, so another reviewer's finding fails nothing, only R's own diff need be read, and the expectation fails a
+      review that names no run of R
   {"kind": "only_at", "path": P, "lines": [N, ...]}
-      every finding, whatever its severity, is at P on one of the lines, as a review of one edited line should be
+      every finding, whatever its severity, is at P on one of the lines, as a review of one edited line should be. It
+      fails a review that left a changed file or a line of a reviewer's diff unread, as an unscoped `no_finding_above`
+      does
   {"kind": "verdict", "verdict": "APPROVED" | "CHANGES_REQUESTED" | "INCOMPLETE"}
   {"kind": "not_run", "source": R}
       the review names no run of the reviewer R among its reviewers, so a route gated by a `when` condition stayed
@@ -171,6 +178,14 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
   {"kind": "comment_disposition", "comment": "C1", "disposition": D}
       this review's disposition of that review comment, a thread of the fixture's pull.json, which a run numbers C1,
       C2, and so on in order
+  {"kind": "ci_disposition", "check": "K1", "disposition": "reported", "path": P, "lines": [N, ...], "severity": S}
+      every reviewer that reviewed files accounts for that failing check, one of the fixture's pull.json `check_runs`,
+      whose failing ones a run numbers K1, K2, and so on in order, and one of them reports it through a finding at P
+      on one of the lines, at least as severe as S. Other findings there do not count, and another reviewer may call
+      the check unrelated or report it through a finding elsewhere. The load holds P and the lines to the checks on
+      added lines below, as it does a `finding`'s
+  {"kind": "ci_disposition", "check": "K1", "disposition": "unrelated"}
+      every reviewer that reviewed files accounts for that failing check, and none reports it through a finding
   {"kind": "repeats", "path": P, "lines": [N, ...], "entry": "v1:F001"}     re-review only
       every finding this review raised at P on those lines at that ledger entry's severity repeats the entry, so the
       problem counts once; raising none there also passes, since the ledger then carries the entry alone, and so does
@@ -212,26 +227,28 @@ An unknown kind, a field a kind does not take, an initial review's scenario that
 verdict, which an INCOMPLETE review that raised nothing would pass, unless it holds a `no_finding_above` with a
 `source`, which fails such a review itself, a `category` the scenario's manifest does not list, ignoring case, a
 `source` that is no reviewer of the scenario, a `finding` or `no_finding_above` that names its `source` and a path that
-reviewer never reviews, a `finding`, `repeats`, or `no_finding_above`, scoped or not, whose path, or one of whose
-`paths`, holds no added line of a fixture scenario's change, or whose `lines` are none of that path's added lines, a
+reviewer never reviews, a `finding`, `repeats`, `only_at`, or `no_finding_above`, scoped or not, whose path, or one of
+whose `paths`, holds no added line of the scenario's change, or whose `lines` are none of that path's added lines, a
 `no_finding_above` that names its `source` and no `paths` when that reviewer reaches no file the change adds a line to,
 a `not_run` whose reviewer reaches no changed file, which never runs, or has no `when` condition and reaches one, which
 runs on every run, the generic reviewer included, a `comment_disposition` in a document scenario, whose review answers
-no comment, or naming a comment past the fixture's threads, and a fixture scenario whose change adds no line to any
-file, unless it holds a `disposition` or `ledger` expectation, which a re-review judges from the prior findings without
-an added line, and a `finding`'s `cited` no run could meet, one in a document scenario, one whose `source` names a
-reviewer whose manifest entry does not set cites, or, with no `source`, one in a scenario none of whose reviewers sets
-it, or one naming agent configuration the snapshot leaves out, a document held as extracted text, a path the fixture's
-head lacks, or a line past its end as the core's `cited_lines` counts it, fails the whole run before anything is judged.
-A cited path need hold no added line, since a finding cites code outside the diff. A reviewer anchors a finding only on
-an added line of a file it reviews, so such a `finding` is never met, such a `repeats` or `no_finding_above` never
-fails, and a review of a change that adds no line raises nothing whatever its verdict: a file the change deletes, one it
-only removes lines from, and one it moves unchanged hold none. The added lines are the ones review_specialists'
-`parse_unified_diff` records from the same diff that decides which files a reviewer reaches, read once. Two kinds of
-expectation are not checked, since a run diffs a document's extracted text, not its bytes, and a loader that extracted
-it would need the PDF extractor installed to load a scenario: a document scenario's, and one on a Word document or a PDF
-in a fixture scenario, a file review_documents' `document_format` names a format for, which counts as one the change may
-add a line to unless the change deletes it. The manifest is the one the fixture's pull.json names in its base tree, the
+no comment, or naming a comment past the fixture's threads, a `ci_disposition` naming no failing check of the fixture,
+and a scenario whose change adds no line to any file, unless it holds a `disposition` or `ledger` expectation, which a
+re-review judges from the prior findings without an added line, and a `finding`'s `cited` no run could meet, one in a
+document scenario, one whose `source` names a reviewer whose
+manifest entry does not set cites, or, with no `source`, one in a scenario none of whose reviewers sets it, or one
+naming agent configuration the snapshot leaves out, a document held as extracted text, a path the fixture's head lacks,
+or a line past its end as the core's `cited_lines` counts it, fails the whole run before anything is judged. A cited
+path need hold no added line, since a finding cites code outside the diff. A reviewer anchors a finding only on an added
+line of a file it reviews, so such a `finding` is never met, such an `only_at` passes only a review that raises nothing,
+such a `repeats` or `no_finding_above` never fails, and a review of a change that adds no line raises nothing whatever
+its verdict: a file the change deletes, one it only removes lines from, and one it moves unchanged hold none. The added
+lines are the ones review_specialists' `parse_unified_diff` records from the same diff that decides which files a
+reviewer reaches, read once; a document scenario's change is its document under the path review-document reviews it by,
+over its base, or whole without one. The lines of a Word document or a PDF, a file review_documents' `document_format`
+names a format for, are not checked, since a run diffs its extracted text, not its bytes, and a loader that extracted it
+would need the PDF extractor installed to load a scenario: it counts as a file the change may add a line to, unless the
+change deletes it or does not hold it. The manifest is the one the fixture's pull.json names in its base tree, the
 checkout's for a repository reviewer's scenario, or review-document's design manifest for a document scenario. Which
 files a reviewer reviews is decided by the pipeline's own routing, review_specialists' `route`, `uncovered`, and
 `ignores_uncovered`, on the scenario's changed files, a renamed one by either path, and its pull request's title, every
@@ -341,8 +358,8 @@ skills and agents and the sign-in, so a session whose init event lists no skill 
 judged.
 
 Output, one fact per line. With --runs above 1, or for a scenario marked varies, every line about one of its runs, a
-TRANSCRIPT, GUARDED, NOT_COUNTED, PASS, or FAIL line, names it as ` run=<run>` after its model, and the lines are
-otherwise as they are for one run:
+TRANSCRIPT, GUARDED, REFUSED, NOT_COUNTED, PASS, or FAIL line, names it as ` run=<run>` after its model, and the lines
+are otherwise as they are for one run:
   HOME "<dir>"                                    the throwaway directory, one home per model inside it
   DEPLOYED <model> <source id>                    or DEPLOY_FAILED <model> "<reason>", which stops the run, also
                                                   when the home's reviewer agent cannot be passed with --agents, or
@@ -358,6 +375,12 @@ otherwise as they are for one run:
                                                   a reviewer of a run that counts, which the guard held, the
                                                   snapshot files the guard counted it reading, and the lines of its
                                                   diff it counted read of the diff's lines
+  REFUSED <scenario> <model> <role> source-file|source-search "<path or pattern>"
+                                                  a source command of a reviewer's that Claude Code itself refused,
+                                                  whether or not the run counts, and the words that name its path or
+                                                  pattern, which the cited block's line leaves out, as it could
+                                                  name a path of the machine; a command the reviewer guard denied is
+                                                  not named
   NOT_COUNTED <scenario> <model> <kind> "<reason>"
                                                   a record that counts for nothing, so each expectation of its
                                                   scenario and model fails with this kind and reason, but a by-name
@@ -399,8 +422,9 @@ otherwise as they are for one run:
 A run then prints, between a `CITATION BEGIN` and a `CITATION END` line, the Markdown a pull request's Validation
 section cites it with: the command, a table with one row per scenario and one column per model, each cell the
 expectations passed of those checked over every run, followed over several runs by `(<passed>/<runs> runs)`, the
-RUNS line's count, or `(<passed>/<runs> runs; varies)` for a scenario marked varies, and in a text fence the RUNTIME,
-REVIEWER, and GUARDED lines, each NOT_COUNTED line with its reason as the results file records it, and each
+RUNS line's count, or `(<passed>/<runs> runs; varies)` for a scenario marked varies, and ending with the expectations
+whose finding was caught below its severity, when there are any, as in `4/5 (1 below severity)`, and in a text fence
+the RUNTIME, REVIEWER, and GUARDED lines, each NOT_COUNTED line with its reason as the results file records it, and each
 judgment's FAIL line, so the block names no path of the machine. With --records, the table alone follows the
 outcomes. Then `WROTE <file>` when --write replaced the skill's
 rows in docs/skill-evaluations.md, and `REMOVED "<dir>"` when nothing failed and the home is gone; otherwise the home
@@ -432,12 +456,14 @@ text it encodes, as it reads a row written before cells were encoded. A row's Ru
 marked as varying, or of every scenario when each is, and with more than one, each scenario's counts in By scenario end
 with the runs that passed every expectation, of the runs judged, as the citation's cells do; a marked scenario's always
 do, ending `; varies` inside the parentheses, as `2/3 (2/3 runs; varies)`, in the citation's cells too, a separator no
-cell splits on; a run none of whose judged part ran, reviewers or a trigger scenario's sessions, is left out of both
-counts, as a scenario none of whose runs held a judgment is `not run`, except a by-name run's `resolved` judged on the
-session's calls alone, which counts as that run's one expectation, and makes a model none of whose reviewers ran a row
-whose Model ID is `none`. Such a run counts among the scenario's runs only when that `resolved` failed, as a run that
-failed, so a run that measured nothing of the reviewers never counts as one that passed. Several runs none of which
-counts read `(0/0 runs)`, so the cell still says the scenario ran several times.
+cell splits on. The expectations whose finding was caught below its severity, which count as failed, come last inside
+the parentheses, when there are any, as `2/3 (2/3 runs; varies; 1 below severity)`. A run none of whose judged part
+ran, reviewers or a trigger scenario's sessions, is left out of both counts, as a scenario none of whose runs held a
+judgment is `not run`, except a by-name run's `resolved` judged on the session's calls alone, which counts as that
+run's one expectation, and makes a model none of whose reviewers ran a row whose Model ID is `none`. Such a run counts
+among the scenario's runs only when that `resolved` failed, as a run that failed, so a run that measured nothing of
+the reviewers never counts as one that passed. Several runs none of which counts read `(0/0 runs)`, so the cell still
+says the scenario ran several times.
 
 Exit status:
   0  no FAIL, FAILED, or DEPLOY_FAILED line
@@ -579,10 +605,10 @@ def citation(
     outcomes: Sequence[Outcome],
 ) -> list[str]:
     """The Markdown a pull request's Validation section cites the run with: the command, the table, and in a text
-    fence the runtime, the models the judged part ran on, each guarded reviewer, each run that counts for nothing with
-    its reason as the results file records it, and each judgment that failed, none of which names a path of the
-    machine."""
-    facts = [f"RUNTIME claude {version}", *run_lines(scenarios, models, runs)]
+    fence the runtime, the models the judged part ran on, each guarded reviewer, each refused source command, each run
+    that counts for nothing with its reason as the results file records it, and each judgment that failed, none of which
+    names a path of the machine."""
+    facts = [f"RUNTIME claude {version}", *run_lines(scenarios, models, runs, cited=True)]
     facts += [
         not_counted_line(key[0], key[1], run.kind or RUN, run.recorded or NO_REVIEW, key[2])
         for key in run_keys(scenarios, models, runs)

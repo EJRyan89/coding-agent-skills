@@ -58,7 +58,9 @@ or removed fails validation until its pattern follows it.
 - **Why:** An unreadable path, a failed command, or a git error read as "not found" otherwise reads as a clean pass.
 - **Use:** `file_presence:is_present`, which tells a file, nothing, a link to nothing included, and something else
   apart, and lets a stat that fails with anything but "not found" through as the error the stat raised;
-  `file_presence:is_directory`, which answers the same for a folder; `file_presence:refusal_reason` and
+  `file_presence:is_directory`, which answers the same for a folder; `file_presence:read_regular` and
+  `file_presence:read_regular_text`, which read a file only once they know it is one, so a FIFO in its place is
+  refused, never opened and waited on; `file_presence:refusal_reason` and
   `file_presence:require`, which name a file or folder a caller needs as missing, of another kind, or not examinable,
   never the last two as missing; `file_presence:is_there`, which a reader asks in place of exists, whether anything it
   meets is at a path, a link to nothing read as nothing there; `file_presence:is_occupied`, in place of lexists,
@@ -103,11 +105,12 @@ or removed fails validation until its pattern follows it.
   update-coding-agent-skills' update script names what is there through its own presence function, which its exit
   suite runs with a folder, a link to nothing, and a link loop in deploy.py's place,
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`,
+  `tests/malformed_input/test_faults_special.py::test_each_command_refuses_a_fifo_in_a_file_s_place_without_opening_it`,
   `tests/malformed_input/test_faults_missing.py::test_each_command_refuses_a_missing_file_it_reads`,
   `tests/malformed_input/test_faults_stat.py::test_each_command_refuses_a_file_whose_stat_fails`, and
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
-  which run every command each area's driver table drives, with a file it reads unreadable, a directory, missing, or
-  unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
+  which run every command each area's driver table drives, with a file it reads unreadable, a directory, a FIFO, missing,
+  or unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
   what failed; a command a table names in NOT_RUN, with its reason, is not run, and
   `tests/malformed_input/test_faults.py::test_every_command_of_every_entry_point_is_driven_or_named_not_run` fails a
   command neither driven nor named
@@ -144,7 +147,9 @@ or removed fails validation until its pattern follows it.
   pipeline whose status no branch reads, which a script without `set -e` reads as an empty answer, and a
   `rev-parse --verify --quiet` whose exit 1 is not told from any other failure; in a shipped `.sh`,
   `rg -n '(\[\[?|test) +! +-[a-zA-Z] ' skills --glob '*.sh'` before a FAILED line, a folder, a link to nothing, or a
-  path a stat cannot examine named as missing.
+  path a stat cannot examine named as missing; `read_text(`, `read_bytes(`, or `open(` of a path the user, the
+  repository, or an earlier step gives, where nothing first says the path is a regular file, which waits for as long as
+  nothing writes to a FIFO in the file's place, and where `read_regular` should read.
 - **Examples:** #1320, #1365, #1599, #1601, #1887, #1888, #2090, #2091, #2131, #2133, #2182, #2185, #2205, #2218, #2236,
   #2245, #2727, #2301, #3185
 
@@ -162,6 +167,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_workarounds.py::test_a_policy_that_passes_an_empty_listing_is_refused`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_keeps_the_committed_row_of_a_model_no_record_of_which_counted`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_in_which_no_record_counted_keeps_every_committed_row`,
+  `tests/tools/test_mutation_gate.py::SummaryFixtures::test_a_not_reached_mutant_is_said_to_run_in_no_suite_only_where_every_suite_was_measured`,
   `skills/audit-ai-config/scripts/test_audit_ai_config.py::test_a_repository_whose_files_show_nothing_says_the_checks_did_not_run`,
   `.claude/skills/evaluate-skill/SKILL.md#5-read-the-sampled-transcript`
 - **Search for:** `rg -n "os\.walk\(" | rg -v onerror`, a walk that skips what it cannot read; `if not <input>:`
@@ -202,14 +208,12 @@ or removed fails validation until its pattern follows it.
   which tells a remote's failure from one of the local repository or of a git that never ran, given the git directory
   `git_client:GitClient.common_git_directory` names, so a fault git names only by a path inside a git directory of
   any name is the local repository's;
-  `path_containment:resolved_path`, which follows a path taken from input or the environment as Python 3.13's path
-  resolution does, leaving a symbolic link loop to the caller's own refusal where Python 3.12's raises
-  RuntimeError, and `path_containment:strictly_resolved_path`, its strict counterpart, which raises OSError on a loop
-  on every version; `flat_text:reason_line`, what a failed command printed as its reason on one bounded line, or ""
+  `path_containment:resolved_path`, which follows a path taken from input or the environment and leaves a symbolic link
+  loop to the caller's own refusal, and `path_containment:strictly_resolved_path`, its strict counterpart, which raises
+  OSError on a loop; `flat_text:reason_line`, what a failed command printed as its reason on one bounded line, or ""
   so the caller names the exit code; an entry point states its codes in its docstring's exit table, in the form
   "Script results" in the skill contract settles.
 - **Guard:** `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
-  `tests/validation/python_checks.py::PythonChecksPolicies::test_path_containment_is_the_one_resolution_of_a_path`,
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_no_data_is_read_as_reaching_nothing_only_from_coverage_json_exiting_1_with_that_message_alone`,
   `skills/repo-cleanup/scripts/test_repo_cleanup.py::SyncTests::test_each_stop_is_returned_as_the_state_it_stopped_in_never_read_back_from_the_lines`,
@@ -229,12 +233,13 @@ or removed fails validation until its pattern follows it.
   `skills/dotnet-format/scripts/test_dotnet_format_targets.py::ResolveTests::test_a_git_that_could_not_fetch_fails_by_name_never_as_a_failed_fetch`,
   `skills/dotnet-format/scripts/test_dotnet_format_targets.py::ResolveTests::test_a_failed_git_command_fails_with_the_reason_git_gave`,
   `skills/audit-skill/scripts/test_skill_inventory.py::InventoryTests::test_markdown_the_skill_loads_that_is_not_utf8_is_unreadable_and_fails_the_inventory`,
-  `skills/ejryan89-skill-core/scripts/test_skill_roots.py::SkillsDirectoryHoldingTests::test_a_symbolic_link_loop_is_compared_as_written_on_every_python_version`,
-  `skills/dotnet-dependencies/scripts/test_dependency_graph.py::PresenceReadTests::test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it_on_every_python_version`,
+  `skills/ejryan89-skill-core/scripts/test_skill_roots.py::SkillsDirectoryHoldingTests::test_a_symbolic_link_loop_is_compared_as_written`,
+  `skills/dotnet-dependencies/scripts/test_dependency_graph.py::PresenceReadTests::test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::CommittedReadTests::test_a_failed_cat_file_is_named_with_the_reason_git_gave_and_a_wrong_answer_apart_from_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::BatchFailureTests::test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code`,
   `skills/dotnet-format/scripts/test_msbuild_packages.py::PackageTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_a_suite_failed_unmutated_is_named_by_the_end_of_pytest_s_output_or_its_exit_code`,
+  `tests/tools/test_mutation_gate.py::SummaryFixtures::test_a_reach_the_cap_left_unmeasured_leaves_the_run_unfinished_while_a_mutant_it_ran_is_open`,
   `skills/audit-skill/scripts/test_skill_inventory.py::SubagentSettingTests::test_a_doc_that_is_not_utf8_text_fails_tools_whether_the_skill_or_a_dependency_holds_it`,
   `tests/tools/test_worktrees.py::NewWorktreeTests::test_a_check_ignore_that_fails_is_named_by_git_s_reason_never_as_an_unignored_folder`,
   `skills/repo-cleanup/scripts/test_pr_status.py::BranchTipListingTests::test_a_listing_that_failed_or_holds_no_nul_is_named_by_git_s_reason_on_one_line_or_its_exit_code`,
@@ -271,12 +276,9 @@ or removed fails validation until its pattern follows it.
   returned by its name or exit code alone, dropping the stderr or output that says why; an `except` that returns or
   raises fixed text in place of the exception's; a measurement printed for a file beside the line that says it could
   not be measured, or a file a reader skips where its docstring says the command fails on one;
-  `rg -n "\.resolve\(" -g '*.py'` on a path taken from input or the environment, never `__file__`, under a handler of
-  `OSError` alone, whose RuntimeError on Python 3.12 for a symbolic link loop ends the run in `FAILED RuntimeError`,
-  outside the modules the resolve policy reads, such as a test suite's helper; an `except FileNotFoundError` around a
-  program's start, `run_bounded`, `streaming`, or `Popen`, read as the program missing, where a temporary file the
-  runner cannot make or a working folder that does not exist raises it too, and only
-  `executable_locator:located_command` decides that a program is missing.
+  an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program
+  missing, where a temporary file the runner cannot make or a working folder that does not exist raises it too, and
+  only `executable_locator:located_command` decides that a program is missing.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
   #2766, #2794, #2805, #2824, #2754, #3186, #4205
 
@@ -732,7 +734,7 @@ or removed fails validation until its pattern follows it.
   writes, never by waiting for the serializer's `RecursionError`.
 - **Why:** Nesting past Python's recursion limit escapes the reader as an unhandled error instead of its refusal, and
   the C JSON scanner and the XML parser nest far deeper than a Python walk over what they read can recurse. Where a C
-  serializer stops is no contract either: Python 3.15's `json.dumps` writes a list nested 100,000 deep that 3.12's
+  serializer stops is no contract either: Python 3.15's `json.dumps` writes a list nested 100,000 deep that 3.14's
   stops with a `RecursionError`, so a handler of it refuses on one version and passes the value on another.
 - **Use:** `nesting_depth:deeper`, the check a recursive parser makes at each level, raising its own error, against
   `nesting_depth:DEPTH_LIMIT`; `json_reader:loads` and `xml_reader:read_xml`, which refuse a value nested past the
@@ -1123,12 +1125,14 @@ or removed fails validation until its pattern follows it.
 ### What one step accepts, every later step can read and write
 
 - **Rule:** A value a step accepts is one every later step can write and read back, so a reader refuses what the
-  writer cannot hold, such as a non-finite number or text UTF-8 cannot encode.
+  writer cannot hold, such as a non-finite number or text UTF-8 cannot encode, and a writer refuses a file larger than
+  its reader reads.
 - **Why:** A value the first step accepted and a later one cannot write ends the run part-way, after state has
   changed.
 - **Use:** `json_writer:dumps` for JSON text and `json_writer:write` for a JSON file, which refuse a non-finite
   number, a lone surrogate, and what `json_reader:loads` refuses on the read-back, by name, at the write;
-  `review_io:atomic_write_json`, which writes through them, `review_io:read_json`, `typed_fields:FieldReader`, and
+  `review_io:atomic_write_json`, which writes through them and refuses a file larger than the bound its
+  reader gives `review_io:read_json`, the same one when neither names it; `typed_fields:FieldReader`; and
   `json_reader:loads`, which refuses a number too large for a float before it becomes an infinity the writer refuses,
   and a lone surrogate the writer cannot encode.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_json_writer.py::RefusalTests`,
@@ -1136,10 +1140,11 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::AcceptanceTests::test_what_the_reader_accepts_the_writer_writes`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_writer_is_the_one_writer_of_json`,
   `tests/validation/test_python_checks.py::test_json_write_policy_refuses_a_json_write_outside_json_writer`,
-  `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_content_the_parser_refuses_or_utf8_cannot_hold_is_a_persistence_error`
+  `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_content_the_parser_refuses_or_utf8_cannot_hold_is_a_persistence_error`,
+  `skills/ejryan89-code-review-core/scripts/test_review_io.py::AtomicWriteTests::test_what_atomic_write_json_writes_read_json_reads_and_a_byte_more_is_refused_leaving_the_file`
 - **Search for:** `rg -n "json\.dumps?\(" | rg -v allow_nan=False`; `write_text(json.dumps(`; input written back
   without the later reader's pass.
-- **Examples:** #1552, #1634, #1874, #1906, #2006, #2039
+- **Examples:** #1552, #1634, #1874, #1906, #2006, #2039, #3909
 
 ### A record separator is one the data cannot hold
 
@@ -1256,8 +1261,10 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** Two spellings of one thing are compared as the program that consumes them compares them: versions by
   number, URLs and paths in canonical form, a path's or a file's name folded as its directory's file system
-  folds it, never as the platform's name says, and environment names folded as the platform folds them.
-- **Why:** A text comparison takes `1.10` for older than `1.9`, or two spellings of one path for two paths.
+  folds it, never as the platform's name says, and environment names folded as the platform folds them. A listing is
+  sorted by one key on every platform, never by `Path`'s own comparison, which ignores case on Windows alone.
+- **Why:** A text comparison takes `1.10` for older than `1.9`, or two spellings of one path for two paths, and a listing
+  sorted by `Path`'s own comparison is written and reported in another order on Windows.
 - **Use:** `versions:find`, `versions:read`, and `versions:latest`, the one version reader, which reads a version's
   numbers and orders by them; `release_tags:release_order` and `release_tags:highest_release`, a release tag through
   it; `path_keys:path_key`, the one form a path is compared in, which the deployer reaches as
@@ -1265,7 +1272,9 @@ or removed fails validation until its pattern follows it.
   a listed name against a glob pattern as its directory compares names, and
   `path_keys:same_parts`, a path against a trusted one, asking only the trusted one's directories;
   `path_keys:opens_as`, whether a folder gives an entry when a program opens a fixed name there, which asks the
-  folder's file system rather than any key, and `agent_skills:is_skill_file`, a skill's main file through it;
+  folder's file system rather than any key; `path_keys:path_order`, the one key a listing is sorted by, which
+  `file_presence:matching` and `file_presence:listed` already use; and `agent_skills:is_skill_file`, a skill's main
+  file through it;
   `guidance_record:canonical_url`; `deployer.source:any_case` and
   `deployer.source:refuse_other_spellings`, which find a name the deployer reads spelled in any case on every
   platform and refuse one spelled otherwise; `review_config:validate_repository_identity`, the one form a
@@ -1277,6 +1286,7 @@ or removed fails validation until its pattern follows it.
   the path key, and os.path.normcase of a path or a name anywhere outside the path key's module, and a name compared
   with the Git directory's name by equality other than through the name key, and fnmatch.fnmatch or fnmatch.filter
   anywhere;
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_listing_is_sorted_only_by_its_one_key`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_matched_as_the_platform_compares_names_fails_and_one_its_folder_compares_passes`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_compared_with_git_by_hand_fails_and_one_keyed_by_its_folder_passes`,
   `skills/ejryan89-skill-core/scripts/test_versions.py::OrderTests::test_versions_order_by_number_never_as_text`,
@@ -1312,8 +1322,8 @@ or removed fails validation until its pattern follows it.
   also give; `name_key` compared with a fixed name a program opens, such as `SKILL.md` or `AGENTS.md`, which merges
   names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a URL's user or
   host matched by a character class such as `[^@/]` that lets a `?` or `#` through, which ends the authority where git
-  and `urllib.parse.urlsplit` read it.
-- **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753
+  and `urllib.parse.urlsplit` read it; `sorted(` of a list of paths bound earlier, with no `key=`.
+- **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753, #4710
 
 ### A child process starts from an environment built for it
 
@@ -1878,6 +1888,35 @@ or removed fails validation until its pattern follows it.
   `validation_support`.
 - **Examples:** #3109, #3111, #3131, #3176, #4260, #4353
 
+### A user's file reached through a link is written where the link leads
+
+- **Rule:** A writer that replaces a file the user keeps replaces the file a link there leads to, with the mode that
+  file has, once it has read the file as the command's own kind, or unread where the path can only be the user's own,
+  as `deploy.py configure --reset`'s in the home folder is. Any other writer that never reads the file at its path
+  replaces the link itself, never what it leads to.
+- **Why:** An atomic replace puts the new file in the link's own place, so a run that read through the link leaves the
+  file in the synced or dotfiles folder stale, with nothing to say so. An output made again on each run, such as a
+  graph or a profile, has no such file to keep, and its path may lie in a checkout somebody else wrote, whose link may
+  lead to any file of the user's: writing through it would overwrite that file. A file a checkout tracks is on that
+  side too, since a branch may commit the link.
+- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and takes the link's own place
+  only where the link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
+  which refuses a link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with
+  another hard link or one that is read-only before GitHub is asked.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to_and_the_mode_it_has`,
+  a test of each writer that calls it, such as
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::ReindexTests::test_an_index_linked_to_a_memory_is_refused_by_the_preview_and_the_write_and_the_memory_kept`
+  and
+  `skills/ejryan89-code-review-core/scripts/test_review_config.py::ConfigCommandTests::test_write_refuses_a_link_to_a_file_that_is_no_configuration_and_changes_nothing`,
+  and, for an output,
+  `skills/dotnet-dependencies/scripts/test_dependency_graph.py::GraphTests::test_a_link_at_the_output_is_replaced_and_what_it_leads_to_is_never_written`
+- **Search for:** `replace_text(`, `replace_bytes(`, `atomic_write_json(`, or `fsops.write_atomic(` given a path an
+  argument, a variable, or a default in the home folder names: a file the command reads first, with no `replaced_file`
+  or `replacement` before the write, or a `replaced_file(` whose file nothing has read as the command's own and whose
+  path may lie outside the home folder (a file only the suite writes, such as a run's record, a lock, or a manifest,
+  is innocent).
+- **Examples:** #4349
+
 ### A grant is earned by a step that names its tool
 
 - **Rule:** A skill's `allowed-tools` grant counts only for a tool one of its steps names.
@@ -2272,7 +2311,7 @@ brief repeats or stands in for.
   `.claude/skills/review-repository/references/sibling-spellings.md`
 - **Guard:** `tests/fixtures/skill-evals/review-repository/input-body`, which evaluate-skill runs on each model
   and which fails a review in which sibling-spellings raises no MUST_FIX Missed sibling on the fix's added lines whose
-  cited code starts at a line the open form passes through; it does not read which form the finding's text names.
+  cited code starts at a line the open form passes through and whose title names that form, by its option or by what it sends.
   Whether the rest of an instruction still matches the code it describes is a judgment no policy can read:
   validation compares each rendered reviewer prompt with its sample under docs/runtime-prompts, which shows a change
   in the prompt but not drift in the code it describes. The release audit and the twin sweep before each tag read the

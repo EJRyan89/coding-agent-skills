@@ -51,11 +51,12 @@ from command_wrappers import (
     unwrapped,
     wrapper_name,
 )
-from dealing import deal
+from dealing import deal, shard_of
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job, run_process
 from memoized_walk import MemoizedWalk
 from option_reader import OptionTable, option_table
 from path_containment import posix_within, relative_within, within, written_refusal
+from path_keys import path_order
 from python_command_line import (
     INTERPRETER_PROGRAMS,
     INTERPRETER_SHORT_FLAGS,
@@ -140,8 +141,10 @@ RECORDED_TEST_SECONDS: dict[str, dict[str, float]] = {
     "tests/deployer/test_installed_update.py": {
         # Each clones this repository twice, deploys the latest release with its configure and deployer, and runs that
         # installed update.sh, which checks and redeploys every skill with this checkout's deployer. Measured on
-        # 2026-10-24 on the same kind of machine.
+        # 2026-10-24 on the same kind of machine, but for the main channel's, which does the first one's work and takes
+        # as long beside it, so it is given that one's seconds.
         "test_an_update_with_no_later_release_redeploys_the_release": 43,
+        "test_an_update_on_the_main_channel_replaces_the_release_channels_own_pin": 43,
         "test_a_patch_release_updates_to_it": 43,
         "test_a_breaking_release_stops_until_crossed_then_deploys_moving_renamed_skills": 50,
         "test_the_update_fails_when_a_commit_moves_a_path_the_release_reads": 26,
@@ -323,6 +326,31 @@ def shard_options(index: int, count: int, recorded: Mapping[str, float]) -> list
     return ["--suite-shard", f"{index + 1}/{count}", *costs]
 
 
+# What follows a suite's path in the name of one of its shards.
+SHARD_LABEL = " [shard "
+
+
+def shard_label(suite: str, index: int, count: int) -> str:
+    """The name of shard `index` (from 0) of `count` of a suite, as labelled_shard reads it back."""
+    return f"{suite}{SHARD_LABEL}{index + 1}/{count}]"
+
+
+def labelled_shard(label: str) -> tuple[str, tuple[int, int] | None]:
+    """The suite a name shard_label gives stands for, with the shard's index, from 1, and count, or a name of any other
+    form as a whole suite's, with neither. A shard that is not `<index>/<count>` raises ValueError."""
+    suite, separator, shard = label.partition(SHARD_LABEL)
+    if not separator or not shard.endswith("]"):
+        return label, None
+    return suite, shard_of(shard.removesuffix("]"))
+
+
+def labelled_options(label: str, recorded: Mapping[str, Mapping[str, float]] = RECORDED_TEST_SECONDS) -> list[str]:
+    """The options that run what a name shard_label gives stands for, one shard of its suite, and none for a whole
+    suite's name."""
+    suite, shard = labelled_shard(label)
+    return shard_options(shard[0] - 1, shard[1], recorded.get(suite, {})) if shard else []
+
+
 def run_shard(suite: Path, index: int, count: int, recorded: Mapping[str, float]) -> None:
     with pytest_base() as basetemp:
         options = shard_options(index, count, recorded)
@@ -348,7 +376,7 @@ def suite_jobs(
             continue
         jobs.extend(
             Job(
-                f"{label} [shard {index + 1}/{count}]",
+                shard_label(label, index, count),
                 label,
                 cost / count,
                 functools.partial(run_shard, suite, index, count, seconds),
@@ -993,11 +1021,11 @@ def unsuited_script_problems(root: Path) -> list[str]:
     if not folders:
         return [nothing_read("skill's scripts folder", "script suite")]
     for scripts in folders:
-        files = sorted(
+        files = [
             path
             for path in file_presence.matching(scripts, "**/*")
             if file_presence.is_present(path, other_is_absent=True)
-        )
+        ]
         if any(is_executable_script(path) and not is_test_script(path) for path in files) and not any(
             is_test_script(path) for path in files
         ):
@@ -1212,13 +1240,16 @@ def _suite_python_files(root: Path) -> list[Path]:
     """The Python under tests/, outside tests/fixtures/, and under each shipped or repository skill's scripts/."""
     tops = [root / "tests", *skill_script_directories(root)]
     return sorted(
-        path
-        for top in tops
-        if file_presence.is_directory(top, other_is_absent=True)
-        for path in file_presence.matching(
-            top, "**/*.py", skip=lambda folder: folder == root / FIXTURE_ROOT or folder.name == "__pycache__"
-        )
-        if not within(path, root / FIXTURE_ROOT) and "__pycache__" not in path.parts
+        (
+            path
+            for top in tops
+            if file_presence.is_directory(top, other_is_absent=True)
+            for path in file_presence.matching(
+                top, "**/*.py", skip=lambda folder: folder == root / FIXTURE_ROOT or folder.name == "__pycache__"
+            )
+            if not within(path, root / FIXTURE_ROOT) and "__pycache__" not in path.parts
+        ),
+        key=path_order,
     )
 
 
@@ -1330,7 +1361,7 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     problems += [
         f"{path.relative_to(root).as_posix()} is a pytest configuration file pytest may read for "
         f"{suite.relative_to(root).as_posix()} instead of the root's pyproject.toml; keep the configuration there"
-        for path, suite in sorted(below.items())
+        for path, suite in sorted(below.items(), key=lambda found: path_order(found[0]))
     ]
     configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     table = configuration.get("tool", {}).get("pytest", {})

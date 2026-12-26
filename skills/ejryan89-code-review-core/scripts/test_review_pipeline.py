@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -31,6 +32,7 @@ import review_canary
 import review_dispatch
 import review_documents
 import review_guard as guard
+import review_io
 import review_languages
 import review_pipeline as rp
 import review_reporting
@@ -65,7 +67,6 @@ from review_runtime import RuntimeContractError, RuntimeContractFieldError, vali
 from review_state import load_state
 from test_atomic_file import without_waits
 from test_job_tree import SHORT_LIMIT_SECONDS, SignalledTree, ended
-from test_path_containment import resolving_as_python_312
 from test_permission_denial import can_deny_access
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_archive import unstatable
@@ -1061,6 +1062,31 @@ class GenericReviewTests(PipelineFixture):
         self.assertEqual("F001", record["findings"][0]["id"])
         self.assertFalse(run.exists(), "a finalized run directory is removed")
 
+    def test_a_run_no_later_step_could_read_back_fails_prepare_and_publishes_no_run(self) -> None:
+        manifest = self.local_manifest()
+        bounded = functools.partial(review_io.atomic_write_json, maximum_bytes=512)
+        for name, reviewer, patch in (
+            ("run.json", None, mock.patch.object(review_run, "atomic_write_json", bounded)),
+            (
+                "plan.json",
+                self.skill_reviewer(".claude/agents/team-review.md", manifest=str(manifest)),
+                mock.patch.object(review_specialists, "PLAN_BYTES", 512),
+            ),
+        ):
+            self.configure(reviewer)
+            with self.subTest(name), patch:
+                code, out, _ = self.run_main("prepare", "--pull", SELECTOR)
+                self.assertEqual(1, code)
+                [failed] = out.splitlines()
+                found = re.fullmatch(
+                    rf"FAILED {re.escape(SELECTOR)} Cannot write (.+): it would hold \d+ bytes, more than the 512 a "
+                    r"later step reads; its largest fields are .+",
+                    failed,
+                )
+                assert found is not None, failed
+                self.assertEqual(name, Path(found[1]).name)
+                self.assertFalse(Path(found[1]).parent.exists(), "the run is removed")
+
     def test_reviewed_head_is_skipped_unless_forced(self) -> None:
         ready = self.prepare()
         self.write_role_result(ready["roles"][0])
@@ -1426,16 +1452,13 @@ class SymbolicLinkTests(PipelineFixture):
         return head
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_finalize_of_a_run_that_is_a_symbolic_link_loop_fails_naming_it_on_every_python_version(self) -> None:
-        # Python 3.12's Path.resolve raised RuntimeError for the loop, which ended the run FAILED RuntimeError.
+    def test_finalize_of_a_run_that_is_a_symbolic_link_loop_fails_naming_it(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to(loop)
-        for version, resolving in (("this Python", contextlib.nullcontext), ("Python 3.12", resolving_as_python_312)):
-            with self.subTest(version), resolving():
-                code, out, err = self.run_main("finalize", "--run", str(loop))
-            self.assertEqual((1, ""), (code, err))
-            self.assertTrue(out.startswith(f"FAILED {loop} [Errno {errno.ELOOP}] "), out)
-            self.assertEqual(1, len(out.splitlines()), out)
+        code, out, err = self.run_main("finalize", "--run", str(loop))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"FAILED {loop} [Errno {errno.ELOOP}] "), out)
+        self.assertEqual(1, len(out.splitlines()), out)
 
     def test_a_pull_request_that_adds_a_link_is_reviewed_and_the_link_named(self) -> None:
         self.add_link()
@@ -2875,6 +2898,30 @@ class CheckedResultTests(PipelineFixture):
         self.write_role_result(role, claimed=False)  # a late rewrite that drops the finding
         rp.finalize(ready["run"])
         self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
+
+    def test_a_review_too_large_to_read_back_is_not_archived_and_keeps_every_reviewer_s_result(self) -> None:
+        ready = self.prepare()
+        run, role = ready["run"], ready["roles"][0]
+        # A result just within the bound it is read at makes a record past the same bound, by what the record adds.
+        finding = {**self.finding(), "body": "x" * (4 * 1024 * 1024 - 2_000)}
+        self.write_role_result(role, findings=[finding])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        accepted = review_run.accepted_result(role)
+        held = {path: path.read_bytes() for path in (Path(role["result_file"]), accepted)}
+        code, out, _ = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(1, code)
+        [line] = out.splitlines()
+        self.assertRegex(
+            line,
+            rf"\AFAILED {re.escape(str(run))} Cannot write .+review\.json: it would hold \d+ bytes, more than the "
+            r"4194304 a later step reads; its largest fields are .*; nothing was archived, "
+            rf"and the reviewers' results stay in {re.escape(str(run))}\Z",
+        )
+        self.assertEqual(
+            [], [path for path in self.archive.rglob("*") if path.is_file() and ".locks" not in path.parts]
+        )
+        self.assertEqual(held, {path: path.read_bytes() for path in held})
+        self.assertEqual(1, self.run_main("unfinalized", "--run", str(run))[0], "the run can still be finalized")
 
     def test_an_entrypoint_result_changed_after_check_is_recorded_as_check_accepted_it(self) -> None:
         self.configure(self.repository_reviewer("review/entrypoint.json"))
@@ -7206,6 +7253,95 @@ class ProfileModelTests(PipelineFixture):
         prompt = (run / "work" / "generic-review.prompt.md").read_text(encoding="utf-8")
         self.assertIn(f"\nDESIGN_FILES_LIST={run / 'work' / 'generic-review.design-files.txt'}\n", prompt)
         self.assertEqual("app/report.py\n", (run / "work" / "generic-review.design-files.txt").read_text("utf-8"))
+
+    def raised_again(
+        self, raiser: str, manifest: dict[str, Any], *, owner_too: bool = False, flagged: bool = False
+    ) -> ReviewRecord:
+        """The second review's record when `raiser` raises its finding in app/report.py, which python-review owns, in
+        both reviews, linking the second to the first. With `owner_too`, python-review reports the same issue in the
+        second, with the longer body a merge keeps. With `flagged`, a flag says the first review's finding is wrong."""
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "a second reviewer of the file")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        self.push({"app/report.py": "class Report:\n    pass\n"})
+        body = "The Report class owns nothing"
+        found = {**self.finding(), "path": "app/report.py", "line": 1, "title": "Report owns nothing", "body": body}
+        first = self.prepare()
+        for role in first["roles"]:
+            self.write_role_result(role, findings=[found] if role["id"] == raiser else [])
+        rp.finalize(first["run"])
+        if flagged:
+            add_flag(
+                self.flags_path,
+                category="false-positive",
+                body="Report is a plain value.",
+                repository=REPOSITORY,
+                pull_number=12,
+                review_version=1,
+                finding_id="F001",
+                review_sha256=payload_hash(archived_record(self.archive, 12)),
+            )
+        self.push({"app/report.py": "class Report:\n    title = ''\n"})
+        again = self.prepare(re_review=True, scope="full")
+        judged = {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "It still owns nothing."}
+        longer = {**found, "body": f"{body}, so no caller can tell who closes it."}
+        for role in again["roles"]:
+            own = role["id"] == raiser
+            self.write_role_result(
+                role,
+                findings=[{**found, "repeats": "v1:F001"}]
+                if own
+                else [longer]
+                if owner_too and role["id"] == "python-review"
+                else [],
+                dispositions=[judged] if own else [],
+            )
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(again["run"])))
+        rp.finalize(again["run"])
+        return archived_record(self.archive, 12)
+
+    def assert_counted_once(self, record: ReviewRecord, source: str, category: str) -> None:
+        (entry,) = record["ledger"]
+        self.assertEqual(
+            (1, "F001", "open", [{"version": 2, "id": "F001"}]),
+            (entry["version"], entry["id"], entry["state"], entry["repeats"]),
+        )
+        (finding,) = record["findings"]
+        self.assertEqual(
+            (source, "SHOULD_FIX", category), (finding["source"], finding["severity"], finding["category"])
+        )
+
+    @staticmethod
+    def design_manifest() -> dict[str, Any]:
+        return {**json.loads(json.dumps(SPECIALIST_MANIFEST)), "design_pass": {"include": [r"\.py$"]}}
+
+    def test_a_design_finding_the_generic_reviewer_raises_again_is_counted_once(self) -> None:
+        # The generic reviewer's finding is handed back to it on a re-review, so its repeat links to it and the ledger
+        # holds one entry; handed to the owner, it opened a second one.
+        record = self.raised_again("generic-review", self.design_manifest())
+        self.assert_counted_once(record, "generic-review", "General")
+
+    def test_a_design_finding_raised_again_that_the_owner_reports_too_is_counted_once(self) -> None:
+        # The merge keeps the owner's finding, of another category than the one the generic reviewer's link names.
+        record = self.raised_again("generic-review", self.design_manifest(), owner_too=True)
+        self.assert_counted_once(record, "python-review + generic-review", "General")
+
+    def test_a_sharing_specialist_s_finding_raised_again_that_the_owner_reports_too_is_counted_once(self) -> None:
+        manifest = json.loads(json.dumps(SPECIALIST_MANIFEST))
+        (python,) = manifest["specialists"]
+        manifest["specialists"].append({**python, "id": "names-review", "category": "Names", "shares_files": True})
+        record = self.raised_again("names-review", manifest, owner_too=True)
+        self.assert_counted_once(record, "python-review + names-review", "Names")
+
+    def test_a_flag_on_a_design_finding_sets_aside_the_repeat_the_owner_reports_too(self) -> None:
+        record = self.raised_again("generic-review", self.design_manifest(), owner_too=True, flagged=True)
+        self.assert_counted_once(record, "python-review + generic-review", "General")
+        self.assertEqual({"v1:F001": ["RF-000001"]}, record["review"].get("flagged"))
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md").read_text(encoding="utf-8")
+        self.assertIn("each is still listed below: v1 F001 (RF&#45;000001; repeated here as v2 F001).\n", report)
 
     def test_validate_reviewer_counts_a_design_file_as_reviewed_though_uncovered_files_are_ignored(self) -> None:
         # The manifest ignores uncovered files but selects added Markdown for the design pass: the pull request

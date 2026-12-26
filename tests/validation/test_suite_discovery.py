@@ -39,6 +39,8 @@ from suite_discovery import (
     assertion_holder_problems,
     defined_tests,
     git_isolation_problems,
+    labelled_options,
+    labelled_shard,
     pipe_race_problems,
     pool_shared_state_problems,
     pytest_base,
@@ -48,6 +50,7 @@ from suite_discovery import (
     recorded_shard_problems,
     regression_suites,
     shard_count,
+    shard_label,
     shard_options,
     suite_discovery_documentation_problems,
     suite_jobs,
@@ -55,6 +58,7 @@ from suite_discovery import (
     unsuited_script_problems,
     untested_module_problems,
 )
+from test_path_keys import comparing_paths_as_windows
 from toolchain import find_git_bash
 from validation_support import REPOSITORY_ROOT, SUITE_NAME_PATTERNS, is_test_script, write_fixture_tree
 
@@ -312,6 +316,21 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
             ["--suite-shard", "1/4", "--test-seconds", "A::test_a=13", "--test-seconds", "B::test_b=4.5"],
             shard_options(0, 4, {"B::test_b": 4.5, "A::test_a": 13}),
         )
+
+    def test_a_shards_name_reads_back_as_the_shard_the_runner_starts(self) -> None:
+        name = shard_label("tests/test_a.py", 1, 3)
+        self.assertEqual("tests/test_a.py [shard 2/3]", name)
+        self.assertEqual(("tests/test_a.py", (2, 3)), labelled_shard(name))
+        self.assertEqual(("tests/test_a.py", None), labelled_shard("tests/test_a.py"))
+        # A bracket the name never closes, or a folder's own, is a path.
+        for path in ("tests/test_a.py [shard 2/3", "tests/[shard]/test_a.py"):
+            self.assertEqual((path, None), labelled_shard(path))
+        for refused in ("4/3", "0/3", "two"):
+            with self.subTest(shard=refused), self.assertRaisesRegex(ValueError, "<index>/<count>"):
+                labelled_shard(f"tests/test_a.py [shard {refused}]")
+        recorded = {"tests/test_a.py": {"A::test_a": 13.0}}
+        self.assertEqual(shard_options(1, 3, {"A::test_a": 13.0}), labelled_options(name, recorded))
+        self.assertEqual([], labelled_options("tests/test_a.py", recorded))
 
     def test_large_python_suites_are_sharded_and_others_run_whole(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1684,6 +1703,14 @@ class PytestConfigurationPolicy(unittest.TestCase):
                 )
         # A folder no suite sits in or below is never searched.
         self.assertEqual([], self.problems({**suites, "docs/pytest.ini": ""}))
+
+    def test_the_files_below_the_root_are_named_in_one_order_on_every_platform(self) -> None:
+        files = {"pyproject.toml": PINNED_TABLE}
+        for folder in ("alpha", "Zeta"):
+            files |= {f"tests/{folder}/test_a.py": "def test_a():\n    pass\n", f"tests/{folder}/pytest.ini": ""}
+        with comparing_paths_as_windows():
+            named = [problem.split()[0] for problem in self.problems(files)]
+        self.assertEqual(["tests/Zeta/pytest.ini", "tests/alpha/pytest.ini"], named)
 
     def test_the_walk_up_from_a_suite_stops_below_the_root(self) -> None:
         beside = (

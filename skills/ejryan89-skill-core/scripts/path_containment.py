@@ -61,22 +61,23 @@ UNC_PREFIX = "UNC\\"
 def without_extended_prefix(path: Path) -> Path:
     """`path` without Windows' extended-length or device-namespace prefix, when one comes before a drive letter or a
     UNC share; any other path, such as a volume's GUID path or a pipe that no drive letter names, is kept as it is."""
-    if not path.drive:
-        return path
-    text = str(path)
+    return Path(text_without_extended_prefix(str(path))) if path.drive else path
+
+
+def text_without_extended_prefix(text: str) -> str:
+    """`text`, a path's or a link's, without the prefix `without_extended_prefix` leaves out, and otherwise exactly as
+    written: a `Path` would drop a `.` part and a repeated or trailing separator."""
     prefix = next((prefix for prefix in EXTENDED_PREFIXES if text.startswith(prefix)), None)
-    if prefix is None:
-        return path
+    if prefix is None or not Path(text).drive:
+        return text
     rest = text[len(prefix) :]
-    plain = Path("\\\\" + rest[len(UNC_PREFIX) :]) if rest[: len(UNC_PREFIX)].upper() == UNC_PREFIX else Path(rest)
-    return plain if plain.drive else path
+    plain = "\\\\" + rest[len(UNC_PREFIX) :] if rest[: len(UNC_PREFIX)].upper() == UNC_PREFIX else rest
+    return plain if Path(plain).drive else text
 
 
 def resolved_path(path: StrPath) -> Path:
-    """`path` made absolute with every link and `..` followed, as `Path.resolve` answers from Python 3.13 on: a
-    symbolic link loop is left unresolved, where Python 3.12's `Path.resolve` raises RuntimeError, which no caller's
-    handler of OSError catches, so a later stat or write of the path refuses the loop in the caller's own words, the
-    same on every supported version."""
+    """`path` made absolute with every link and `..` followed. A symbolic link loop is left unresolved, so a later
+    stat or write of the path refuses it in the caller's own words."""
     return Path(os.path.realpath(path))
 
 
@@ -92,10 +93,8 @@ def named_path(path: Path) -> Path:
 
 
 def strictly_resolved_path(path: StrPath) -> Path:
-    """`path` made absolute with every link and `..` followed, as `Path.resolve(strict=True)` answers, raising OSError
-    for a part that is not there or cannot be followed, a symbolic link loop included, on every supported version:
-    Python 3.12's `Path.resolve(strict=True)` raises RuntimeError on a loop, which no caller's handler of OSError
-    catches, where `os.path.realpath(strict=True)` raises OSError on each."""
+    """`path` made absolute with every link and `..` followed, raising OSError for a part that is not there or cannot
+    be followed, a symbolic link loop included."""
     return Path(os.path.realpath(path, strict=True))
 
 
@@ -208,8 +207,8 @@ def refusal(entry: str, tree: Path) -> str | None:
     target = tree.joinpath(*parts)
     try:
         leaves = not within(target.resolve(), tree.resolve())
-    except (OSError, RuntimeError) as error:
-        return f"the entry cannot be resolved: {getattr(error, 'strerror', None) or error}"
+    except OSError as error:
+        return f"the entry cannot be resolved: {error.strerror or error}"
     if leaves:
         return "a symbolic link or junction leads the entry outside the tree"
     current = tree

@@ -109,6 +109,7 @@ Working on this repository:
 | [Design](docs/design.md) | Why the repository is built as it is: the trust model, the invariants, and the decisions with their reasons |
 | [Implementing changes](docs/implementing-changes.md) | The implementation profile: size gate, contract files, validation, and which document owns what |
 | [Adding a skill](docs/adding-a-skill.md) | The skill template and metadata contract |
+| [Adding a runtime](docs/adding-a-runtime.md) | Supporting another agent runtime: what to find out first, each change in order, and the evidence it needs |
 | [Code-review operations contract](docs/code-review-operations-contract.md) | Behavior the code-review bundle must keep |
 | [Parallel sessions](docs/parallel-sessions.md) | Worktrees for concurrent agent sessions |
 | [Dependency updates](docs/dependency-updates.md) | Every pinned or floor-checked dependency, and the steps after a Dependabot pull request |

@@ -114,19 +114,21 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   decided by what other reviewers notice in its fixture. `review-repository`'s `closed-spellings` control expects no
   finding above SHOULD_FIX from `sibling-spellings` and names no verdict: other reviewers may flag the fixture's
   private flattener as a copy of a shared helper and request changes, which says nothing about whether the
-  specialist blocks a complete fix. A scoped `no_finding_above` fails a review that names no run of its reviewer, or
-  that could not read every changed file (its coverage lists unavailable sources), whatever its verdict, since
-  another reviewer's blocking finding records `CHANGES_REQUESTED` over `INCOMPLETE` and that reviewer's silence there
-  shows nothing. So it stands in for the verdict a scenario expecting no finding otherwise names. `open-spelling` likewise expects the specialist's own catch and no verdict,
+  specialist blocks a complete fix. A scoped `no_finding_above` fails a review that names no run of its reviewer, and
+  one its reviewer read only part of, as below. So it stands in for the verdict a scenario expecting no finding otherwise names. `open-spelling` likewise expects the specialist's own catch and no verdict,
   since other reviewers' findings could bring `CHANGES_REQUESTED` without it. A scoped expectation's `path`, or each
   of its `paths`, must be a changed file its reviewer's route reaches, decided by the pipeline's own routing on the
   scenario's changed files and title with every `when` condition taken as open, and giving the generic reviewer no
   file once a specialist matches one when the manifest sets `uncovered` to `ignore`; a scenario naming a file that
   reviewer never reviews fails to load, since nothing the reviewer raises would ever be judged there.
+- **Silence on what nobody read:** a `no_finding_above`, scoped or not, and an `only_at` each fail a review that could
+  not read every changed file (its coverage lists unavailable sources), and one a reviewer of which left lines of its
+  diff unread, a scoped one's own reviewer alone. The verdict does not decide it, since a blocking finding records
+  `CHANGES_REQUESTED` over `INCOMPLETE`, and a reviewer's silence on what it never read shows nothing.
 - **A defect with several fair anchors:** a `finding` may give `at`, two places or more on distinct paths, in place
   of `path` and `lines`, when a defect passes through several files and a reviewer may fairly anchor it at any of
   them, such as the statement that writes a new value and each reader that cannot read it. One finding at any place
-  meets it, held to the same severity, category, source, cited code, and analyzer coverage, and each place is held on its own to the
+  meets it, held to the same severity and other fields, and each place is held on its own to the
   load's checks on scoped and added lines below.
 - **A reviewer that must not run:** a `not_run` expectation names a reviewer the review must not name among the
   reviewers that ran, for a scenario whose point is that a route gated by a `when` condition stayed closed. A
@@ -137,20 +139,30 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   the threads of its `pull.json`, which a run numbers C1, C2, and so on in order, and the disposition the review must
   give it. It fails to load in a document scenario, whose review answers no comment, and when it names a comment past
   the fixture's threads.
+- **A failing check's account:** a `ci_disposition` expectation names one of the failing checks a fixture's
+  `pull.json` gives in `check_runs`, which a run numbers K1, K2, and so on in order, leaving out the checks that
+  passed, were cancelled, or have not finished. Every reviewer that reviewed files must account for it. For `reported`,
+  the expectation gives a `path`, `lines`, and a `severity` too, and at least one reviewer must report the check through
+  a finding there, at least that severe: a finding there that no account names does not meet it. Another reviewer may
+  call the check unrelated to its own files, or report it through another finding. For `unrelated`, no reviewer may
+  report it. It fails to load when it names no failing check of the fixture, as in a document scenario, which has none,
+  and when its `path` or `lines` hold no added line, as below. `review-prs`' `failing-checks` scenario is the worked
+  example.
 - **An expectation on added lines:** a reviewer anchors a finding only on an added line of a file it reviews, so a
-  fixture scenario's `finding`, `repeats`, or `no_finding_above`, scoped or not, fails to load when its path, or one
+  scenario's `finding`, `repeats`, `only_at`, or `no_finding_above`, scoped or not, fails to load when its path, or one
   of its `paths`, holds no added line of the scenario's change, such as a file the change deletes, only removes lines
   from, or moves unchanged, or when its `lines` are none of that path's added lines. A scoped `no_finding_above` that
-  names no `paths` fails to load when its reviewer's route reaches no file with an added line, and so does a fixture
-  scenario whose change adds no line to any file, which no review could raise a finding in, unless it holds a
-  `disposition` or `ledger` expectation, which a re-review judges from the prior findings without an added line, as
-  when an author withdraws the lines a finding was on. Such a `finding` could
-  never be met and such a `repeats` or `no_finding_above` could never fail. The added lines come from the same diff that
-  decides a reviewer's reach, as the pipeline parses it. Two kinds of expectation are not held to them, since a run
-  diffs a Word document's or a PDF's extracted text rather than its bytes, and loading a scenario would then need the
-  PDF extractor: a document scenario's, and one on a Word document or a PDF in a fixture scenario, which counts as a
-  file the change may add a line to unless the change deletes it. A `finding`'s `cited` is the exception: its path
-  need hold no added line, since it names the code the finding is about, which may lie outside the diff.
+  names no `paths` fails to load when its reviewer's route reaches no file with an added line, and so does a scenario
+  whose change adds no line to any file, which no review could raise a finding in, unless it holds a `disposition` or
+  `ledger` expectation, which a re-review judges from the prior findings without an added line, as when an author
+  withdraws the lines a finding was on. Such a `finding` could never be met and such a `repeats` or `no_finding_above`
+  could never fail. The added lines come from the same diff that decides a reviewer's reach, as the pipeline parses it.
+  A document scenario's change is its document under the path the review names it by, its file name, or `drafts/` and
+  its file name for a `by_name` one, whole or, with a base, as an edit of it. A Word document's or a PDF's lines are not
+  checked, since a run diffs its extracted text rather than its bytes, and loading a scenario would then need the PDF
+  extractor: it counts as a file the change may add a line to, unless the change deletes it or does not hold it. A
+  `finding`'s `cited` is the exception: its path need hold no added line, since it names the code the finding is about,
+  which may lie outside the diff.
 - **An expectation on cited code:** a `finding` that gives `cited`, a path and the lines its cite may start at, holds
   only when the finding it matches by anchor, severity, category, and source names that path from one of those lines
   in its record's `cited`, so the code a reviewer whose manifest sets `cites` says the finding is about is judged by
@@ -164,6 +176,20 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   could catch the defect, and whether the repository already has that analyzer, is judged by script. The tool and
   rule are not judged: a model may name a sibling rule correctly, and the pipeline refuses an `available` tool the
   repository's analyzer inventory does not list before the record is written.
+- **An expectation on what a finding is about:** a `finding` that gives `mentions`, a list of one text or more, holds
+  only when the title of the finding it matches holds any one of them, matched ignoring case. The title alone is read,
+  since a body often names a neighbouring defect too, and a finding with no title never matches. Give it to a scenario
+  whose expected lines carry a second defect a reviewer could report as severely. Take several texts from the titles
+  recorded runs gave the planted one, since a model may word it another way, and leave out a text other words hold, as
+  `last` holds `ast`. The scenario's `README.md` says what they are for.
+  Limit: the texts judge the title's words, not whether the finding is right. A finding of the planted defect in words
+  the list lacks therefore fails, and one of another defect that uses a listed word passes. So a finding that meets
+  everything but the texts fails with a reason of its own, `none of its texts in a title`, which gives its title: when
+  the title is of the planted defect, the list is at fault, and is widened, not the reviewer.
+- **Caught below severity:** a `finding` that no finding meets, but that one meets in everything except its severity,
+  fails with a reason that starts `caught below severity` rather than `no finding`. It is a failed judgment like any
+  other. The two call for different fixes: a miss is about what a reviewer looks for, and this one about the guidance
+  on how severe a finding is.
 - **A `repeats` expectation** names a ledger entry and the lines it was raised on, and holds when every finding the
   re-review raises there is linked to that entry, so a still-present problem counts once. It considers only findings
   at the entry's severity: restating the entry at that severity without the link fails, since that is the double
@@ -182,7 +208,11 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   never is. A run whose reviewers did not all run on that ID, a dated suffix allowed, or whose session ran on another,
   counts for nothing, and so does one whose record shows a reviewer the guard did not hold (`files_read` null) or
   whose diff reads it did not count (`diff_read` null). Each `GUARDED` line gives a reviewer's
-  `diff_read=<n>/<lines>`, which shows the count ran in the subagent. The record is
+  `diff_read=<n>/<lines>`, which shows the count ran in the subagent. Each `REFUSED` line names a reviewer's
+  `source-file` or `source-search` command that Claude Code itself refused, with its path or pattern, whether or not
+  the run recorded a review: a reviewer can finish without the command, so the verdicts alone would not show it. A
+  command the reviewer guard denied is not named there, and the cited block leaves out the path or pattern, which the
+  reviewer chose and which could name a path of the machine. The record is
   the pull request's latest in the run's canary root, read and validated by ejryan89-code-review-core's archive, and must be
   the version the run writes: 2 for a re-review, whose canary root first holds the prior record as version 1, and 1
   otherwise, so a run whose own record is missing or unreadable fails rather than being judged by the prior. The
@@ -232,7 +262,10 @@ of every scenario the judged part ran on: the reviewers, or a trigger scenario's
 scenario; with more than one, each scenario's counts end with the runs that passed every expectation, as
 `7/9 (2/3 runs)`, and a run whose reviewers never started is left out of both counts. A scenario known to vary
 always ends so, with `varies` after its runs, as `2/3 (2/3 runs; varies)`, and "Runs" counts the
-other scenarios' runs. Read such a cell against the scenario's spread, the counts its earlier rows in this file's
+other scenarios' runs. Counts end with `<n> below severity`, as `4/5 (1 below severity)`, when that many of the failed
+expectations had their finding caught below its severity; the other failed ones are misses or another kind of
+expectation. A failure in a cell without it was no such catch, or its row was recorded before the count was. A model
+whose cell gains the count found the defect as before and rated it lower. Read a `varies` cell against the scenario's spread, the counts its earlier rows in this file's
 history recorded: some of its runs failing is within it, while none passing, or a fall below its usual count that a
 rerun repeats, is a regression to look into. A cell without `varies` is a
 scenario not known to vary, so a single failing run of it is worth a rerun with `--runs 3` before it is called a
@@ -323,7 +356,8 @@ scenario every row for that skill ran. A note about model behavior can name the 
 - **Haiku as a reviewer:** its misses are judgment misses that recur on a rerun and with the earlier wording of the
   shared reviewer guidance, so they are the model's, not the guidance's: it raises should-fix findings on a clean
   design document, misses a wrong value in an error message that the other models report, and, as `review-repository`'s
-  reviewer, misses the must-fix missed sibling its `input-body` scenario plants. The suite supports it for finding most
+  reviewer, missed the must-fix missed sibling its `input-body` scenario plants on earlier runs, though it raised it on
+  the run its row records. The suite supports it for finding most
   planted must-fix and should-fix defects and for re-review, not for approving a clean design, for suggestion-level
   detail, or for a repository reviewer's sibling search.
 - **Haiku starting `audit-skill`:** on the cost and status-line requests it searches for the named skill's folder
@@ -331,9 +365,9 @@ scenario every row for that skill ran. A note about model behavior can name the 
   wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
   on the slowness request on most runs, where the current wording, and the same wording moved after the "Use it when"
   clause, started it on none.
-- **Sonnet and opus starting `audit-skill`:** sonnet missed the cost request on an earlier run, searching for the
-  dotnet-format skill's files rather than starting the skill, the miss haiku makes, and started the skill on every
-  request on the run its row records; opus starts it on every request.
+- **Sonnet and opus starting `audit-skill`:** sonnet starts no skill for some requests, on the run its row records
+  too. The one it misses most often is the cost request, where it searches for the dotnet-format skill's files, the
+  miss haiku makes; it has missed the allowed-tools grants request too. Opus starts the skill on every request.
 
 ## Transcript samples
 

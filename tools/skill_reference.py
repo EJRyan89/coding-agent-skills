@@ -135,7 +135,7 @@ def _stored(root: Path, path: Path) -> str:
     """A file the reference is made from or checked against, decoded with its line endings as they are; one that is
     not UTF-8 is a SkillReferenceError naming it, which ends the run as FAILED rather than as a stale reference."""
     try:
-        return path.read_bytes().decode("utf-8")
+        return file_presence.read_regular(path).decode("utf-8")
     except UnicodeError as exc:
         raise SkillReferenceError(f"{path.relative_to(root).as_posix()} is not UTF-8: {exc}") from exc
 
@@ -349,7 +349,8 @@ def regenerate(document: str, skills: list[Entry]) -> str:
 def readme_problems(readme: str, roots: list[str], skills: list[str]) -> list[str]:
     """What keeps the README's 'Included skills' table from having one row per menu item, linked to live sections.
 
-    Limit: a link shown inside a code span counts as the table's link."""
+    Limit: a link shown inside a code span counts as the table's link, and so does a row or a link an HTML comment
+    hides, which the README holds none of."""
     # markdown_section reads a fenced `## ` line as the fence's text, never as the section's end.
     section = markdown_section(readme, "## Included skills")
     if section is None:

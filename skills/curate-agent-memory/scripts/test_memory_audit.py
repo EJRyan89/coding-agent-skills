@@ -47,7 +47,7 @@ from flat_text import flat_text
 from git_client import MISSING_GIT, GitClient, GitError, GitResult
 from prose_paths import PATH_CHARACTER
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
-from test_path_containment import resolving_as_python_312
+from test_path_keys import comparing_paths_as_windows
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from tree_reader import TreeReader
 
@@ -1243,6 +1243,28 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual(memory_audit.OVERLAP_LIMIT, len(entry["overlaps"]))
         self.assertEqual(1, entry["overlaps_omitted"])
 
+    def test_equal_overlaps_past_the_limit_are_cut_in_one_order_on_every_platform(self) -> None:
+        # A separator sorts before a digit in a POSIX path and after it in a Windows one, and after a dash in both, so
+        # a path ordered as text puts another folder first on each.
+        rule = "- Name the object under test after its class, never the generic sut variable name.\n"
+        folders = ("api", "api-two", "api2", "api3")
+        user_dir = self.root / "user-config"
+        for base in (self.repo / "docs", user_dir / "rules"):
+            with self.subTest(base=base.name):
+                for folder in folders:
+                    write(base / folder / "guidelines.md", rule)
+                write(
+                    self.memory_dir / "sut.md",
+                    memory("sut", "Never name the object under test sut; derive the variable name from its class."),
+                )
+                entry = self.by_file(self.run_audit(user_dir=user_dir))["sut.md"]
+                self.assertEqual(
+                    [str(base / folder / "guidelines.md") for folder in folders[:3]],
+                    [str(Path(overlap["file"])) for overlap in entry["overlaps"]],
+                )
+                self.assertEqual(1, entry["overlaps_omitted"])
+                shutil.rmtree(base)
+
     def test_a_memory_too_short_to_overlap_leaves_no_overlap_out(self) -> None:
         rule = "- Name the object under test after its class, never the generic sut variable name.\n\n"
         write(self.repo / "docs" / "guidelines.md", "# Tests\n\n" + rule * (memory_audit.OVERLAP_LIMIT + 1))
@@ -1612,6 +1634,15 @@ class MemoryAuditTests(unittest.TestCase):
             self.assertEqual(0, memory_audit.main(["audit", "--memory-dir", str(self.memory_dir), *arguments]))
         return captured.getvalue()
 
+    def test_the_report_lists_the_memories_in_one_order_on_every_platform(self) -> None:
+        for name in ("alpha", "local", "Zeta", "local-two"):
+            write(self.memory_dir / f"{name}.md", memory(name, "Body."))
+        output = self.root / "ordered report.json"
+        with comparing_paths_as_windows():
+            self.main_output("--output", str(output))
+        read = [entry["file"] for entry in json.loads(output.read_text("utf-8"))["memories"]]
+        self.assertEqual(["Zeta.md", "alpha.md", "local-two.md", "local.md"], read)
+
     def test_command_line_writes_the_report_to_a_new_temporary_file(self) -> None:
         write(self.memory_dir / "one.md", memory("one", "Body."))
         first, second = (self.main_output().strip() for _ in range(2))
@@ -1652,19 +1683,16 @@ class MemoryAuditTests(unittest.TestCase):
                     self.assertFalse(target.exists())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_an_output_through_a_symbolic_link_loop_is_a_failed_line_on_every_python_version(self) -> None:
-        # Python 3.12's Path.resolve raised RuntimeError for the loop, which ended the run FAILED RuntimeError.
+    def test_an_output_through_a_symbolic_link_loop_is_a_failed_line(self) -> None:
         write(self.memory_dir / "MEMORY.md", "")
         write(self.memory_dir / "one.md", memory("one", "Body."))
         loop = self.root / "loop"
         loop.symlink_to(loop)
         target = loop / "report.json"
-        for version, resolving in (("this Python", nullcontext), ("Python 3.12", resolving_as_python_312)):
-            with self.subTest(version), resolving():
-                code, stdout, stderr = run_main("audit", "--memory-dir", str(self.memory_dir), "--output", str(target))
-            self.assertEqual(
-                (1, f"FAILED cannot write {target}: Too many levels of symbolic links\n", ""), (code, stdout, stderr)
-            )
+        code, stdout, stderr = run_main("audit", "--memory-dir", str(self.memory_dir), "--output", str(target))
+        self.assertEqual(
+            (1, f"FAILED cannot write {target}: Too many levels of symbolic links\n", ""), (code, stdout, stderr)
+        )
 
     @unittest.skipIf(sys.platform == "win32", "Windows mode bits say nothing about who may write a folder")
     def test_a_default_report_in_a_temporary_directory_another_account_could_rename_is_a_failed_line(self) -> None:
@@ -2298,6 +2326,38 @@ class ReindexTests(unittest.TestCase):
 
     def snapshot(self) -> dict[str, bytes]:
         return {path.name: path.read_bytes() for path in self.memory_dir.iterdir() if path.name != "MEMORY.md"}
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_index_linked_to_a_file_of_the_store_is_written_there_and_stays_linked(self) -> None:
+        write(self.memory_dir / "a.md", memory("a", "Body."))
+        kept = self.memory_dir / "shared" / "index.md"
+        kept.parent.mkdir()
+        write(kept, "# Memory Index\n")
+        kept.chmod(0o640)
+        self.index.unlink()
+        self.index.symlink_to(Path("shared") / "index.md")
+        self.assertEqual(["INDEX_LINE a.md", "ADDED a.md", f"WROTE {self.index.as_posix()}"], self.reindex("--write"))
+        self.assertEqual("# Memory Index\n- [a](a.md) — a description\n", kept.read_text(encoding="utf-8"))
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
+        self.assertTrue(self.index.is_symlink())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_index_linked_to_a_memory_is_refused_by_the_preview_and_the_write_and_the_memory_kept(self) -> None:
+        # Written through, the index would take the memory's place, and no command here changes a memory.
+        write(self.memory_dir / "a.md", memory("a", "Body."))
+        write(self.memory_dir / "b.md", memory("b", "Body."))
+        self.index.unlink()
+        self.index.symlink_to("a.md")
+        before = self.snapshot()
+        refusal = (
+            f"FAILED cannot write {self.index.as_posix()}: it is a link to a.md, which is one of the store's "
+            "memories; make MEMORY.md a file of its own, or link it to a file in the store that is no memory"
+        )
+        for extra in ((), ("--write",)):
+            with self.subTest(extra=extra):
+                self.assertEqual(refusal, self.reindex(*extra, code=1)[-1])
+                self.assertEqual(before, self.snapshot())
+                self.assertTrue(self.index.is_symlink())
 
     def test_index_is_rebuilt_in_place_from_frontmatter(self) -> None:
         write(self.memory_dir / "kept.md", memory("kept", "Body."))
@@ -3483,6 +3543,13 @@ class ResolveTests(unittest.TestCase):
         result = self.resolve()
         self.assertFalse(result["exists"])
         self.assertEqual([str(other)], result["candidates"])
+
+    def test_the_candidates_are_named_in_one_order_on_every_platform(self) -> None:
+        projects = self.home / ".claude" / "projects"
+        expected = [str(projects / name / "memory") for name in ("C--app", "C--app-two", "C--app2")]
+        for path in expected:
+            Path(path).mkdir(parents=True)
+        self.assertEqual(expected, self.resolve()["candidates"])
 
     def test_auto_memory_directory_follows_settings_precedence(self) -> None:
         scopes = {

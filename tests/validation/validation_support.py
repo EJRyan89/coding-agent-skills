@@ -420,7 +420,7 @@ def python_source(path: Path) -> str:
     """A Python file's text, decoded the one way every policy decodes one: UTF-8 without a byte-order mark, its line
     endings read as newlines. A file in any other encoding raises UnreadablePython, so every policy that reads it gives
     the same answer instead of one crashing, one substituting, and one stripping a mark the others refuse."""
-    data = path.read_bytes()
+    data = file_presence.read_regular(path)
     if data.startswith(codecs.BOM_UTF8):
         raise UnreadablePython("starts with a UTF-8 byte-order mark; save it as UTF-8 without one")
     try:
@@ -2130,12 +2130,6 @@ def scope_problems(policy: str, modules: Iterable[str], roots: Sequence[str], om
         if not reason.strip() or not any(under(name, [part]) for name in unread)
     ]
     return problems
-
-
-def path_order(path: PurePath) -> tuple[str, ...]:
-    """A path's place in a listing that is the same on every platform: its parts compared without regard to case, as
-    Windows compares paths, so a policy reports in one order wherever it runs."""
-    return tuple(part.casefold() for part in path.parts)
 
 
 def relative(path: Path) -> str:

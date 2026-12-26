@@ -97,7 +97,7 @@ Python script the runtime starts, and a BASH_ENV file records every Bash script,
 recorder counts a script only when it names a file the interpreter can open: a missing file, a folder, `python -c`,
 and `python -m` are no script. RAN means the script ran from the canary's copy of the skill or of a skill it
 declares in skill_deps, whatever it exited with; a script from the installed copy is UNCOUNTED, never RAN. RAN adds
-exit=<n> when a recorder saw the script end (Python 3.12 or later, where a script that does not compile exits 1; a
+exit=<n> when a recorder saw the script end (a Python script, where one that does not compile exits 1; a
 Bash script that sets no EXIT trap of its own) and timed-out when the session ran out of time after the script
 started. The fixture must also exit 0, or it is FAILED with the status, which it is when it found no run identifier
 to write. A records file holding a whole line the canary will not read, such as an integer past Python's digit limit
@@ -194,6 +194,7 @@ from git_client import GitClient, GitError, output_line
 from link_probe import is_plain_directory
 from path_containment import resolved_path, within
 from release_tags import last_release
+from runtime_support import NAMED_RUNTIMES, RUNTIME_NAMES, RuntimeTable
 from seconds_option import positive_seconds
 from skill_roots import sibling_scripts
 from text_lines import program_lines
@@ -212,9 +213,8 @@ from tools.claude_stream import events as claude_events
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
-RUNTIMES = ("claude", "codex", "copilot")
-# Each runtime's name in a skill's runtime_support declaration.
-DECLARED_RUNTIME = {"claude": "claude-code", "codex": "codex", "copilot": "copilot-cli"}
+# The runtimes the canary checks, by their short names.
+RUNTIMES = tuple(RUNTIME_NAMES[runtime] for runtime in runtime_support.RUNTIMES)
 # The outcome a partial skill reaches where the runtime lacks the capability; any other limit lies past the first
 # script the canary asks for, so the skill still runs that far.
 PARTIAL_OUTCOME = {"user-only-start": "UNSUPPORTED"}
@@ -288,11 +288,11 @@ RUNTIME_CANARY_MARKER = "RUNTIME-CANARY-RUN"
 # computer-use plugin's server alone. Codex's pages leave two sources open, so KEPT does not name them: whether a user
 # hooks.json the user trusted, or a plugin its marketplace or the account enables, still loads when config.toml is not
 # read.
-KEPT = {
-    "claude": "sign-in; managed settings, which always apply",
+KEPT: RuntimeTable[str] = {
+    "claude-code": "sign-in; managed settings, which always apply",
     "codex": "global AGENTS.override.md or AGENTS.md in ~/.codex; personal skills in ~/.agents/skills and "
     "~/.codex/skills; managed hooks from the system hooks.json, requirements.toml, and MDM or cloud configuration",
-    "copilot": "personal skills in ~/.agents/skills and ~/.copilot/skills; custom agents in ~/.copilot/agents; "
+    "copilot-cli": "personal skills in ~/.agents/skills and ~/.copilot/skills; custom agents in ~/.copilot/agents; "
     "MCP servers in ~/.copilot/mcp-config.json; user hooks in ~/.copilot/hooks and the hooks key of "
     "~/.copilot/settings.json; machine-wide policy hooks from /etc/github-copilot/policy.d or, on Windows, ProgramData "
     "and the registry; installed plugins' skills, agents, hooks, and MCP servers, and the bundled computer-use "
@@ -304,7 +304,7 @@ KEPT = {
 DEFAULT_ATTEMPTS = 3
 # How a prompt starts a skill by name: `$<skill>` in Codex, `/<skill>` elsewhere. See "Starting a skill" in
 # docs/skills.md. npm installs Codex as a .cmd file that cmd.exe runs, so the text avoids cmd's special characters.
-MENTION = {"claude": "/", "codex": "$", "copilot": "/"}
+MENTION: RuntimeTable[str] = {"claude-code": "/", "codex": "$", "copilot-cli": "/"}
 INSTRUCTION = (
     "Do not carry out this skill's task. Run only the first command in its instructions that starts a script "
     "from the skill's own directory or a sibling skill's, with --help as that script's only arguments, then stop "
@@ -336,7 +336,13 @@ CODEX_HAS_WINDOWS_SANDBOX = platform_support.WINDOWS
 # In Copilot CLI 1.0.91, `copilot -p` neither expands a leading /<skill> for a user-only skill nor lets the model's
 # skill tool start one. Recheck on each Copilot CLI upgrade, and drop this case once a headless run can start one.
 COPILOT_SUPPORT = "docs/copilot-support.md#headless-sessions"
-USER_ONLY_UNSUPPORTED = {"copilot": f"copilot -p cannot start a user-only skill; see {COPILOT_SUPPORT}"}
+USER_ONLY_UNSUPPORTED: RuntimeTable[str] = {
+    "copilot-cli": f"copilot -p cannot start a user-only skill; see {COPILOT_SUPPORT}",
+}
+RUNTIME_ALLOWED = {
+    "USER_ONLY_UNSUPPORTED claude-code": "a headless session starts a user-only skill",
+    "USER_ONLY_UNSUPPORTED codex": "a headless session starts a user-only skill",
+}
 SCRIPT_LOG = "RUNTIME_CANARY_SCRIPT_LOG"
 RECORDER = '''"""Written by tools/runtime_canary.py: record each Python script a runtime starts and how it exited."""
 import atexit
@@ -405,7 +411,7 @@ def _exited():
 try:
     if _script():
         _write(_record)
-        # sys.monitoring, from Python 3.12, reports the main module starting once Python has compiled it and
+        # sys.monitoring reports the main module starting once Python has compiled it and
         # leaving by an exception, SystemExit included. Its start event is switched off for each function after
         # the first call, and the unwind event costs nothing while none is raised. Without it, or with its tool
         # slot taken, the exit goes unrecorded.
@@ -719,7 +725,7 @@ def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[MatrixL
     last = {(item.runtime, item.skill): item.word for item in outcomes}
     result = []
     for (runtime, skill), outcome in last.items():
-        support = (declared.get(skill) or {}).get(DECLARED_RUNTIME[runtime])
+        support = (declared.get(skill) or {}).get(NAMED_RUNTIMES[runtime])
         if support is None:
             undeclared = quote("it declares no runtime_support")
             result.append(MatrixLine(f"MATRIX {runtime} {skill} DISAGREES undeclared {undeclared}", agrees=False))
@@ -786,11 +792,11 @@ def user_only(home: Path, skill: str) -> bool:
 
 def unsupported(runtime: str, skill: str, home: Path) -> str:
     """Why the runtime cannot start the skill from the canary's headless prompt at all, or "" when it can."""
-    return USER_ONLY_UNSUPPORTED.get(runtime, "") if user_only(home, skill) else ""
+    return USER_ONLY_UNSUPPORTED.get(NAMED_RUNTIMES[runtime], "") if user_only(home, skill) else ""
 
 
 def prompt(runtime: str, skill: str) -> str:
-    return f"{MENTION[runtime]}{skill} {INSTRUCTIONS.get(skill, INSTRUCTION)}"
+    return f"{MENTION[NAMED_RUNTIMES[runtime]]}{skill} {INSTRUCTIONS.get(skill, INSTRUCTION)}"
 
 
 def supplied(runtime: str, codex_sandbox: str) -> list[str]:
@@ -843,6 +849,8 @@ def run_command(
             str(home),
             text,
         ]
+    if runtime != "copilot":
+        raise ValueError(f"no canary command for {runtime}")
     # Copilot asking nothing, kept local, with custom instructions and the built-in MCP servers off, and shell allowed
     # only for the platform's Python command and Bash, which is what the skills run. It is not the review host's
     # isolation: it keeps the real Copilot configuration folder, adds no directory, limits no tool with
@@ -1379,7 +1387,7 @@ def run_skill(
     return [
         *lines,
         (
-            f"RUNTIME {runtime} {skill} {outcome.text} KEPT {quote(KEPT[runtime])}",
+            f"RUNTIME {runtime} {skill} {outcome.text} KEPT {quote(KEPT[NAMED_RUNTIMES[runtime]])}",
             Outcome(runtime, skill, outcome.word),
         ),
         (f"TRANSCRIPT {runtime} {skill} {quote(forward(transcript))}", None),
@@ -1425,7 +1433,7 @@ def check_runtime(
         return
     yield from ((f"SUPPLIED {runtime} {quote(setting)}", None) for setting in supplied(runtime, run.codex_sandbox))
     for skill in run.skills:
-        support = ((run.declared or {}).get(skill) or {}).get(DECLARED_RUNTIME[runtime])
+        support = ((run.declared or {}).get(skill) or {}).get(NAMED_RUNTIMES[runtime])
         if support is not None and support.level == runtime_support.NONE:
             yield (
                 f"RUNTIME {runtime} {skill} NOT_ATTEMPTED {quote(support.reason)}",

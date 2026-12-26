@@ -113,6 +113,21 @@ def is_present(path: Path, *, other_is_absent: bool = False) -> bool:
     raise NotAFile(path, directory=stat.S_ISDIR(mode))
 
 
+def read_regular(path: Path) -> bytes:
+    """The bytes of the regular file at `path`: `NotAFile`, before anything opens the path, when something else is
+    there, such as a FIFO, whose open would wait for a writer, and otherwise the error `Path.read_bytes` raises, one for
+    a missing file included."""
+    is_present(path)
+    return path.read_bytes()
+
+
+def read_regular_text(path: Path) -> str:
+    """The UTF-8 text of the regular file at `path`, its line endings read as newlines, as `Path.read_text` reads it,
+    refused as `read_regular` refuses one, and with a `UnicodeDecodeError` when it is not UTF-8."""
+    is_present(path)
+    return path.read_text(encoding="utf-8")
+
+
 def is_directory(path: Path, *, other_is_absent: bool = False) -> bool:
     """Whether a folder is at `path`, following links: False when nothing is, a link to nothing included,
     `NotADirectory` when something else is, or False then too for a caller that passes `other_is_absent`, such as one
@@ -209,14 +224,14 @@ def _never(path: Path) -> bool:
 
 
 def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _never) -> list[Path]:
-    """The paths below `folder` a relative glob pattern matches, in path order, as `Path.glob` matches them: `*`, `?`,
-    and `[...]` within one name, and a `**` part before another any depth of folders, the folder itself included,
-    without entering a symbolic link to a folder. A name is compared as the folder that lists it compares names,
-    through path_keys' `name_matches`, so `*.md` matches `Notes.MD` on NTFS and macOS's default APFS and not on a
-    case-sensitive file system, whatever the platform, where `Path.glob` folds case on Windows alone. Nothing when
-    nothing is at `folder`, a link to nothing included, `NotADirectory` when something else is, and the `OSError` of a
-    folder it cannot list, where `Path.glob` matches nothing in it from Python 3.15 on. A pattern not of the one form
-    `_pattern_parts` accepts raises ValueError, so a pattern it never looked for is never read as matching
+    """The paths below `folder` a relative glob pattern matches, sorted by `path_keys.path_order`, as `Path.glob`
+    matches them: `*`, `?`, and `[...]` within one name, and a `**` part before another any depth of folders, the
+    folder itself included, without entering a symbolic link to a folder. A name is compared as the folder that lists
+    it compares names, through path_keys' `name_matches`, so `*.md` matches `Notes.MD` on NTFS and macOS's default
+    APFS and not on a case-sensitive file system, whatever the platform, where `Path.glob` folds case on Windows alone.
+    Nothing when nothing is at `folder`, a link to nothing included, `NotADirectory` when something else is, and the
+    `OSError` of a folder it cannot list, where `Path.glob` matches nothing in it from Python 3.15 on. A pattern not of
+    the one form `_pattern_parts` accepts raises ValueError, so a pattern it never looked for is never read as matching
     nothing.
 
     `skip` names the folders below `folder` a caller leaves out, such as `node_modules` or a folder of fixtures: one it
@@ -253,7 +268,7 @@ def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _neve
             if path_keys.name_matches(entry.name, part, base)
             and (last or (entry.is_dir() and not skip(Path(entry.path))))
         ]
-    return sorted({os.fspath(path): path for path in found}.values())
+    return sorted({os.fspath(path): path for path in found}.values(), key=path_keys.path_order)
 
 
 def _pattern_parts(pattern: str) -> tuple[str, ...]:
@@ -279,11 +294,11 @@ def _is_one_name(part: str) -> bool:
 
 
 def listed(folder: Path) -> list[Path]:
-    """The entries of `folder`, in path order, as `Path.iterdir` lists them, raising its `OSError` for a folder it
-    cannot list, a missing one included, but the AppleDouble sidecars and Finder's `.DS_Store` the module names, which
-    are the system's, not the folder's. An entry is examined only when its name starts with `._` and its sibling is
-    listed, or it is named exactly `.DS_Store`."""
-    return sorted(Path(entry.path) for entry in _without_system_files(_entries(folder)))
+    """The entries of `folder`, sorted by `path_keys.path_order`, as `Path.iterdir` lists them, raising its `OSError`
+    for a folder it cannot list, a missing one included, but the AppleDouble sidecars and Finder's `.DS_Store` the
+    module names, which are the system's, not the folder's. An entry is examined only when its name starts with `._` and
+    its sibling is listed, or it is named exactly `.DS_Store`."""
+    return sorted((Path(entry.path) for entry in _without_system_files(_entries(folder))), key=path_keys.path_order)
 
 
 def sidecars(folder: str | os.PathLike[str], names: Iterable[str]) -> set[str]:

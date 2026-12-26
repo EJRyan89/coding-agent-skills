@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -21,7 +20,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from test_permission_denial import can_deny_access
+from path_keys import path_order
+from test_permission_denial import can_deny_access, link_privilege_withheld
 
 # Past the int-to-string limit Python applies to a decimal integer, 4300 digits by default.
 LONG_INTEGER = b"9" * 5000
@@ -36,8 +36,6 @@ NOT_UTF8 = b"\xff\xfe\xc3\x28"
 # The shapes that are not bytes, which place() builds at the path.
 DIRECTORY = "directory"
 LINK = "link"
-# ERROR_PRIVILEGE_NOT_HELD, which Windows answers a symbolic link with where the account may not make one.
-WINDOWS_PRIVILEGE_NOT_HELD = 1314
 UNREADABLE = "unreadable"
 
 # The field change that gives a field a value of another type, which a reader refuses unless it documents taking it.
@@ -262,24 +260,6 @@ def cases(format_name: str, valid: bytes | None = None) -> list[Case]:
     return FORMATS[format_name](VALID[format_name] if valid is None else valid)
 
 
-def _privilege_withheld(error: OSError) -> bool:
-    """Whether Windows refused a symbolic link because the account may not make one."""
-    return sys.platform == "win32" and getattr(error, "winerror", None) == WINDOWS_PRIVILEGE_NOT_HELD
-
-
-def makes_file_links() -> bool:
-    """Whether this process can make a symbolic link to a file: on every platform but Windows, and there where the
-    account holds the privilege, as continuous integration's runners do. Any other failure to make one is raised."""
-    with tempfile.TemporaryDirectory(prefix="link-probe ") as folder:
-        try:
-            (Path(folder) / "link").symlink_to(Path(folder) / "nothing")
-        except OSError as error:
-            if not _privilege_withheld(error):
-                raise
-            return False
-    return True
-
-
 def link(target: Path, path: Path) -> None:
     """A symbolic link at path to the well-formed file target, which a reader that followed it would read and accept,
     so only a reader that refuses links refuses it. Where Windows withholds the privilege a file link needs, as it does
@@ -290,7 +270,7 @@ def link(target: Path, path: Path) -> None:
     try:
         path.symlink_to(target)
     except OSError as error:
-        if sys.platform != "win32" or not _privilege_withheld(error):
+        if sys.platform != "win32" or not link_privilege_withheld(error):
             raise
         folder = target.parent / f"{target.name}.folder"
         folder.mkdir(exist_ok=True)
@@ -309,7 +289,7 @@ def entries(folder: Path) -> list[Path]:
     found: list[Path] = []
     for directory, folders, files in os.walk(folder, onerror=failed):
         found.extend(Path(directory) / name for name in [*folders, *files])
-    return sorted(found)
+    return sorted(found, key=path_order)
 
 
 @contextmanager

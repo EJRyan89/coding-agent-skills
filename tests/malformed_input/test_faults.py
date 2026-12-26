@@ -58,6 +58,7 @@ from fault_table import (
     CHANGE_FAULTS,
     DIRECTORY,
     FAULTS,
+    FIFO,
     FILE_FAULTS,
     GH_FAILURE,
     GH_FAULTS,
@@ -75,17 +76,18 @@ from fault_table import (
     git_environment,
 )
 from module_assignments import sole_assignment
-from test_permission_denial import can_deny_access
+from test_permission_denial import can_deny_access, makes_file_links
 
 # Leaves out a run whose fault refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
-LINKABLE = pytest.mark.skipif(not corpus.makes_file_links(), reason="Windows withholds the privilege a link needs")
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
     "<module>": "DENIABLE leaves out, for root on Linux and macOS, a run whose fault refuses root nothing there, so "
     "that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the user; and "
-    "LINKABLE a test that makes a link where corpus.makes_file_links finds that Windows withholds the privilege",
+    "LINKABLE a test that makes a link where test_permission_denial.makes_file_links finds that Windows withholds the "
+    "privilege",
 }
 
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
@@ -351,11 +353,6 @@ def test_every_fault_has_the_same_runs_for_root_as_for_any_other_user(monkeypatc
         found.append({fault: fault_check.runs_of(fault) for fault in FAULTS})
     assert found[0] == found[1]
     assert all(found[0].values()), found[0]
-
-
-def test_the_link_runs_are_left_out_on_windows_alone_and_never_in_continuous_integration() -> None:
-    # A skip fails nothing, so runners that lost the privilege would drop every one of these runs unseen.
-    assert corpus.makes_file_links() or (sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") != "true")
 
 
 def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(tmp_path: Path) -> None:
@@ -757,6 +754,22 @@ def test_placed_puts_the_file_back_as_it_was(fault: str) -> None:
         assert fault != READ_ONLY or stat.S_IMODE(path.stat().st_mode) == mode
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO to put in a file's place")
+def test_a_fifo_is_placed_and_the_file_put_back(tmp_path: Path) -> None:
+    path = tmp_path / "input.json"
+    path.write_bytes(b"{}")
+    with placed(FIFO, path):
+        assert stat.S_ISFIFO(path.lstat().st_mode)
+    assert path.read_bytes() == b"{}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO to put in a file's place")
+def test_a_run_that_opens_a_fifo_fails_naming_the_time_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fault_check, "FIFO_TIMEOUT", 2)
+    with pytest.raises(AssertionError, match="under fifo was still running after 2 seconds"):
+        fixture_run("Path('input.txt').read_text()", FIFO, "input.txt")
+
+
 def test_a_read_only_file_is_placed_without_its_owner_s_write_permission(tmp_path: Path) -> None:
     # Windows keeps the owner's read bit alone of a file whose read-only attribute is set, as here.
     path = tmp_path / "changed.json"
@@ -860,6 +873,20 @@ def test_an_input_handed_to_a_writer_is_never_one_whose_absence_is_an_answer() -
     assert driver.absent_is_an_answer("a.json")
     assert not driver.absent_is_an_answer("b.json")
     assert not Driver("e.py", "", (), inputs=("a.json",)).absent_is_an_answer("a.json")
+
+
+def test_a_run_is_held_to_its_end_alone_only_where_the_driver_reads_what_the_fault_puts_there_as_an_answer() -> None:
+    driver = Driver(
+        "e.py",
+        "",
+        (),
+        inputs=("a.json", "b.json", "c.json"),
+        not_run={f"{DIRECTORY} a.json": "why", f"{MISSING} b.json": "why"},
+    )
+    held = {(fault, path) for fault in FAULTS for path in driver.inputs if fault_check.answers(driver, fault, path)}
+    assert held == {(FIFO, "a.json"), (LINK_TO_NOTHING, "b.json")}
+    everywhere = Driver("e.py", "", (), inputs=("a.json",), not_run={DIRECTORY: "why"})
+    assert fault_check.answers(everywhere, FIFO, "a.json")
 
 
 def test_each_input_a_driver_hands_to_a_writer_is_one_of_its_inputs() -> None:

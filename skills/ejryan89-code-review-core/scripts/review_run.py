@@ -26,7 +26,7 @@ from git_client import Runner, subprocess_runner
 from github_client import UNKNOWN_OUTCOME, GitHubError
 from link_probe import is_plain_file
 from path_containment import resolved_path, within
-from path_keys import path_key
+from path_keys import path_key, path_order
 from process_identity import ProcessStatus, process_status
 from review_archive import ArchiveError
 from review_canary import FixtureError
@@ -224,6 +224,8 @@ class RunState(TypedDict):
     patches: dict[str, dict[str, Any]]
     scope: Scope | None
     uncovered_files: list[str]
+    # An entrypoint run's changed documents, which no document reviewer is given.
+    documents_without_reviewer: NotRequired[list[str]]
     archive_base: NotRequired[dict[str, Any]]
     documents: NotRequired[dict[str, list[str]]]
     # Each file only some roles are given, such as the closing issues, with the roles given it.
@@ -460,6 +462,10 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["archive_base"] = READ.json_object(state["archive_base"], "run.archive_base")
     if "documents" in state:
         read["documents"] = _object_of(state["documents"], "run.documents", _document_places)
+    if "documents_without_reviewer" in state:
+        read["documents_without_reviewer"] = READ.array(
+            state["documents_without_reviewer"], "run.documents_without_reviewer", READ.repository_path
+        )
     if "restricted" in state:
         read["restricted"] = _object_of(
             state["restricted"], "run.restricted", lambda value, path: READ.array(value, path, READ.string)
@@ -672,7 +678,7 @@ def sealed_files(run: Path, state: RunState) -> dict[str, str]:
     skipped = {(result.parent, result.name) for result in results}
     rejected = {(result.parent, f"{result.name}.rejected-") for result in results}
     digests = {}
-    for path in sorted(_files_below(run)):
+    for path in sorted(_files_below(run), key=path_order):
         relative = path.relative_to(run)
         if relative.parts[0] in {"source", SOURCE_REPOSITORY, RUN_FILE, RECORDED_FILE}:
             continue

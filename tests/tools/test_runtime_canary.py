@@ -71,8 +71,8 @@ UNLISTED_DENIALS = (
 HIDDEN_REASON = "A hidden dependency no runtime starts."
 # What the canary says of a skill the deployer gave no adapter, pinned here rather than read from the tool.
 NO_ADAPTER = "the deployer gave it no runtime adapter, so deploy.py verify expects no runtime to list it"
-# What a RAN line adds for a Python script that exits 0: the recorder sees a Python script end only from 3.12.
-PYTHON_EXIT = " exit=0" if sys.version_info >= (3, 12) else ""
+# What a RAN line adds for a Python script that exits 0.
+PYTHON_EXIT = " exit=0"
 # The platform's Python command, which the fixture renders and Copilot is granted, written here as a literal.
 PYTHON = "python" if sys.platform == "win32" else "python3"
 # Real output, captured with its provenance in tests/fixtures/captured-output/provenance.json: the line Codex 0.160
@@ -565,7 +565,7 @@ class RuntimeCanaryTestCase(unittest.TestCase):
         return forward(self.home / ".claude" / "skills" / name)
 
     def kept(self, runtime: str) -> str:
-        return f"KEPT {json.dumps(runtime_canary.KEPT[runtime])}"
+        return f"KEPT {json.dumps(runtime_canary.KEPT[runtime_support.NAMED_RUNTIMES[runtime]])}"
 
 
 class DeploymentTests(RuntimeCanaryTestCase):
@@ -1143,10 +1143,8 @@ class RunTests(RuntimeCanaryTestCase):
                     [sys.executable, "-B", str(path)], cwd=self.root, env=environment, capture_output=True, check=False
                 )
                 self.assertEqual(status, process.returncode)
-                # sys.monitoring, which reports the exit, arrived in Python 3.12; before it the start alone is kept.
-                recorded = status if sys.version_info >= (3, 12) else None
                 self.assertEqual(
-                    [(forward(path), forward(self.root), recorded)],
+                    [(forward(path), forward(self.root), status)],
                     runtime_canary.recorded_scripts(runtime_canary.read_records(log)),
                 )
 
@@ -1734,6 +1732,14 @@ class RunTests(RuntimeCanaryTestCase):
         )
         self.assertFalse([word for word in codex if "windows.sandbox" in word])
 
+    def test_a_catalogued_runtime_with_no_command_is_refused_rather_than_given_copilots(self) -> None:
+        with (
+            mock.patch.dict(runtime_support.NAMED_RUNTIMES, {"pi": "pi"}),
+            mock.patch.dict(runtime_canary.MENTION, {"pi": "/"}),
+            self.assertRaisesRegex(ValueError, "no canary command for pi"),
+        ):
+            runtime_canary.run_command("pi", "pi", FIXTURE, self.home)
+
     def test_the_codex_sandbox_option_defaults_to_elevated_and_takes_only_known_modes(self) -> None:
         for arguments, expected in (
             ([], "elevated"),
@@ -2158,20 +2164,20 @@ class MatrixTests(RuntimeCanaryTestCase):
     def test_every_shipped_skill_and_the_fixture_declare_what_the_canary_compares(self) -> None:
         declared = runtime_canary.declarations([REPOSITORY_ROOT, runtime_canary.FIXTURE_SOURCE])
         self.assertEqual([], sorted(name for name, support in declared.items() if support is None))
-        self.assertEqual(set(runtime_canary.DECLARED_RUNTIME.values()), set(runtime_support.RUNTIMES))
+        self.assertEqual(set(runtime_support.NAMED_RUNTIMES.values()), set(runtime_support.RUNTIMES))
         # Pinned against literal outcomes, not read back from the declarations.
         self.assertEqual(
             {"claude": "RAN", "codex": "RAN", "copilot": "UNSUPPORTED"},
             {
                 runtime: runtime_canary.expected((declared["repo-cleanup"] or {})[name])
-                for runtime, name in runtime_canary.DECLARED_RUNTIME.items()
+                for runtime, name in runtime_support.NAMED_RUNTIMES.items()
             },
         )
         self.assertEqual(
             {"claude": "RAN", "codex": "RAN", "copilot": "RAN"},
             {
                 runtime: runtime_canary.expected((declared["review-prs"] or {})[name])
-                for runtime, name in runtime_canary.DECLARED_RUNTIME.items()
+                for runtime, name in runtime_support.NAMED_RUNTIMES.items()
             },
         )
 
@@ -3329,7 +3335,7 @@ class KeptTests(unittest.TestCase):
             ("claude", "managed settings, which always apply"),
         ):
             with self.subTest(runtime=runtime, loaded=loaded):
-                self.assertIn(loaded, runtime_canary.KEPT[runtime].split("; "))
+                self.assertIn(loaded, runtime_canary.KEPT[runtime_support.NAMED_RUNTIMES[runtime]].split("; "))
 
 
 class RecordRefusalTests(RuntimeCanaryTestCase):

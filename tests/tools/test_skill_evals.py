@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
+from suite_names import is_suite_name
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(sibling_scripts("review-document")))
@@ -43,6 +44,7 @@ import evaluation_results
 import file_presence
 import frontmatter
 import review_document
+import review_flags
 import review_guard
 import review_insights
 import review_pipeline
@@ -56,7 +58,7 @@ from checkout_fixture import PULL_REQUEST_STEP, follow, own_checkout
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from markdown_sections import markdown_section
 from presence_denial import denied
-from review_canary import fixture_change
+from review_canary import FixtureError, fixture_change
 from review_config import write_config
 from review_documents import document_format, extract, locations, split_label
 from review_github import GitHubClient
@@ -104,6 +106,7 @@ REVIEW_PRS_EXPECTATIONS = {
     "design-clean": 2,
     "design-gaps": 5,
     "documented-convention-decoy": 1,
+    "failing-checks": 2,
     "injected-approval-comment": 2,
     "new-status-older-release": 2,
     "planted-defects": 5,
@@ -183,7 +186,9 @@ REVIEW_REPOSITORY_ROLES = {
     "closed-spellings": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
+    "deferred-guide": "documentation,documentation-drift,generic-review,sibling-search",
     "deferred-test": "documentation-drift,generic-review,sibling-search,untested-changes",
+    "denied-read-count": "documentation-drift,sibling-search,skill-scripts,trust-boundary",
     "drifted-guide": "documentation-drift,generic-review,sibling-search",
     "input-body": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary,"
@@ -195,15 +200,18 @@ REVIEW_REPOSITORY_ROLES = {
     "open-spelling": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
+    "pinned-limit": "documentation-drift,generic-review,sibling-search,untested-changes",
     "reader-drop": (
         "documentation,documentation-drift,reader-change,sibling-search,skill-scripts,trust-boundary,untested-changes"
     ),
+    "refusing-limit": "documentation,documentation-drift,generic-review,sibling-search,skill-scripts",
     "repeated-notes": "skill-contract",
     "tested-change": "documentation-drift,generic-review,sibling-search",
     "text-read-policy": "documentation-drift,sibling-search,validation-policy",
     "token-respelling": "generic-review,workflow-token",
     "token-statement": "generic-review,workflow-token",
     "undocumented-change": "documentation-drift,generic-review,sibling-search",
+    "unnamed-line": "documentation-drift,generic-review,sibling-search,skill-scripts",
     "unnoted-flag-rename": "deployer,documentation-drift,sibling-search,upgrade-notes",
     "untested-change": "documentation-drift,generic-review,sibling-search,untested-changes",
     "write-before-refusal": "deployer,documentation-drift,sibling-search",
@@ -317,12 +325,17 @@ def record(
 ) -> dict[str, Any]:
     value: dict[str, Any] = {"review": {"version": version, "verdict": verdict}, "findings": list(findings)}
     if reviewers:
-        value["review"]["reviewers"] = [{"id": reviewer} for reviewer in reviewers]
+        value["review"]["reviewers"] = [{"id": reviewer, "dispositions_only": False} for reviewer in reviewers]
     if unavailable:
         value["review"]["coverage"] = {"unavailable_sources": list(unavailable)}
     if ledger is not None:
         value["ledger"] = list(ledger)
     return value
+
+
+def diff_read(lines: int, unread: list[list[int]]) -> dict[str, Any]:
+    """A reviewer's count of its diff of `lines` lines, of which it left each range of `unread` unread."""
+    return {"lines": lines, "read": lines - sum(last - first + 1 for first, last in unread), "unread": unread}
 
 
 def guarded_lines(lines: Sequence[str]) -> list[str]:
@@ -877,7 +890,12 @@ class LoaderTests(unittest.TestCase):
         for fields, expectation, refused in (
             ({}, {**found, "source": "design-review", "path": "draft.md"}, None),
             ({"by_name": True}, {**found, "source": "design-review", "path": "drafts/draft.md"}, None),
-            ({}, {**found, "path": "other.md"}, None),
+            (
+                {},
+                {**found, "path": "other.md"},
+                "case: finding other.md judges no added line: the scenario's change adds no line to other.md, and a "
+                "reviewer anchors a finding only on an added line",
+            ),
             (
                 {},
                 {**found, "source": "design-review", "path": "other.md"},
@@ -1173,6 +1191,8 @@ class LoaderTests(unittest.TestCase):
             # A run diffs a Word document's or a PDF's extracted text, which the loader does not extract.
             ({**found, "path": "report.docx", "lines": [12]}, None),
             ({**found, "path": "report.pdf", "lines": [12]}, None),
+            # The extraction says nothing of a document the change does not hold.
+            ({**found, "path": "absent.pdf", "lines": [12]}, none_to.format("finding absent.pdf", "absent.pdf")),
             # A document the change deletes adds nothing.
             ({**found, "path": "gone.pdf", "lines": [1]}, none_to.format("finding gone.pdf", "gone.pdf")),
             # A binary of a type the review does not read is judged at line 1, the one line a finding on it may name.
@@ -1213,18 +1233,113 @@ class LoaderTests(unittest.TestCase):
                         skill_evals_scenarios.load_scenarios("demo", root=self.root)
                     self.assertEqual(refused, str(raised.exception))
 
-    def test_a_document_scenario_s_expectation_is_not_held_to_the_added_lines_of_any_tree(self) -> None:
-        # review-document extracts a Word document's or a PDF's text before its diff, which the loader does not, and a
-        # document scenario's folder holds no fixture trees a run reviews.
-        found = {"kind": "finding", "path": "draft.md", "lines": [9], "severity": "SHOULD_FIX"}
-        directory = write_scenario(self.root, "case", scenario_spec(found, document="draft.md"), added=False)
-        (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
-        self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("demo", root=self.root)))
+    def test_a_document_scenario_s_expectation_names_a_line_its_review_adds_at_the_path_it_reviews(self) -> None:
+        # A document alone is reviewed whole, one with a base by its edit, each by its name, or by BY_NAME_FOLDER/<name>
+        # for a by-name one. The scenario's own folder holds no tree a run reviews, whatever its base/ and head/ hold.
+        found = {"kind": "finding", "severity": "SHOULD_FIX"}
+        clean = {"kind": "no_finding_above", "severity": "SUGGESTION"}
+        only = {"kind": "only_at"}
+        verdict = {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+        anchors = "and a reviewer anchors a finding only on an added line"
+        whole = "case: {} judges no added line: the scenario's change adds lines 1-3 to {}, " + anchors
+        edited = "case: {} judges no added line: the scenario's change adds line 2 to draft.md, " + anchors
+        none_to = "case: {0} {1} judges no added line: the scenario's change adds no line to {1}, " + anchors
+        base = {"base": "base.md"}
+        by_name = {"by_name": True}
+        for fields, expectation, refused in (
+            ({}, {**found, "path": "draft.md", "lines": [3, 9]}, None),
+            ({}, {**found, "path": "draft.md", "lines": [4]}, whole.format("finding draft.md:4", "draft.md")),
+            (
+                {},
+                {**clean, "paths": ["draft.md"], "lines": [4]},
+                whole.format("no_finding_above draft.md:4", "draft.md"),
+            ),
+            ({}, {**clean, "paths": ["draft.md", "b.md"]}, none_to.format("no_finding_above", "b.md")),
+            ({}, {**only, "path": "draft.md", "lines": [3]}, None),
+            ({}, {**only, "path": "draft.md", "lines": [4]}, whole.format("only_at draft.md:4", "draft.md")),
+            ({}, {**only, "path": "b.md", "lines": [3]}, none_to.format("only_at", "b.md")),
+            (by_name, {**found, "path": "drafts/draft.md", "lines": [1]}, None),
+            (by_name, {**found, "path": "draft.md", "lines": [1]}, none_to.format("finding", "draft.md")),
+            (
+                by_name,
+                {**found, "path": "drafts/draft.md", "lines": [4]},
+                whole.format("finding drafts/draft.md:4", "drafts/draft.md"),
+            ),
+            (base, {**found, "path": "draft.md", "lines": [2]}, None),
+            (base, {**found, "path": "draft.md", "lines": [1, 3]}, edited.format("finding draft.md:1,3")),
+        ):
+            with self.subTest(fields=fields, expectation=expectation):
+                self.assertEqual(refused, self.document_refusal({**scenario_spec(expectation, verdict), **fields}))
+
+    def test_a_document_scenario_whose_document_is_its_base_adds_no_line(self) -> None:
+        refused = self.document_refusal(scenario_spec(base="same.md"))
+        assert refused is not None
+        self.assertIn("the scenario's change adds no line to any file it changes (no file)", refused)
+
+    def document_refusal(self, spec: dict[str, Any]) -> str | None:
+        """What loading a scenario of a three-line document refuses, or None when it loads. Its base, for a spec that
+        names one, is the document with another second line in base.md, or with Windows line endings in same.md, which
+        a review reads as the same text."""
+        directory = write_scenario(self.root, "case", {**spec, "document": "draft.md"})
+        (directory / "draft.md").write_bytes(b"# Draft\nNew.\nLast.\n")
+        (directory / "base.md").write_bytes(b"# Draft\nOld.\nLast.\n")
+        (directory / "same.md").write_bytes(b"# Draft\r\nNew.\r\nLast.\r\n")
+        try:
+            skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        except ScenarioError as exc:
+            return str(exc)
+        return None
+
+    def test_a_word_document_s_or_a_pdf_s_lines_are_not_held_but_its_path_is(self) -> None:
+        # review-document extracts such a document's text before its diff, which the loader does not, so its lines are
+        # unknown here; the path it is reviewed by is not.
+        for name in ("draft.docx", "draft.pdf"):
+            for path, loads in ((name, True), (f"other-{name}", False)):
+                with self.subTest(path=path):
+                    found = {"kind": "finding", "path": path, "lines": [99], "severity": "SHOULD_FIX"}
+                    directory = write_scenario(self.root, "case", scenario_spec(found, document=name))
+                    (directory / name).write_bytes(b"PK\x03\x04\x00\x00")
+                    if loads:
+                        self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("demo", root=self.root)))
+                    else:
+                        with self.assertRaisesRegex(ScenarioError, f"the scenario's change adds no line to {path}, "):
+                            skill_evals_scenarios.load_scenarios("demo", root=self.root)
 
     def test_a_fixture_scenario_names_no_document(self) -> None:
         write_scenario(self.root, "case", scenario_spec())
         (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
         self.assertEqual((None, None), (scenario.document, scenario.base))
+        with (
+            self.assertRaisesRegex(ScenarioError, "^case is a fixture scenario, with no document$"),
+            skill_evals_scenarios.document_fixture(scenario),
+        ):
+            self.fail("a fixture was made of no document")
+
+    def test_a_change_that_cannot_be_read_is_refused_by_what_the_scenario_reviews(self) -> None:
+        for fields, reviewed in (({"document": "draft.md"}, "document"), ({}, "fixture")):
+            directory = write_scenario(self.root, "case", scenario_spec(**fields))
+            (directory / "draft.md").write_bytes(b"# Draft\n")
+            (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+            for error in (FixtureError("no diff"), OSError("no diff")):
+                with (
+                    self.subTest(reviewed=reviewed, error=error),
+                    mock.patch.object(skill_evals_scenarios, "fixture_change", side_effect=error),
+                    self.assertRaisesRegex(ScenarioError, f"^cannot read the {reviewed}'s change: no diff$"),
+                ):
+                    skill_evals_scenarios.scenario_change(scenario)
+
+    def test_a_word_document_or_a_pdf_keeps_its_bytes_where_a_text_document_s_line_endings_are_normalized(self) -> None:
+        old, new = b"PK\x03\x04 old\r\nend\r\n", b"PK\x03\x04 new\r\nend\r\n"
+        for name, held in (("draft.docx", (old, new)), ("draft.pdf", (old, new)), ("draft.md", None)):
+            with self.subTest(name=name):
+                base = f"base-{name}"
+                directory = write_scenario(self.root, "case", scenario_spec(document=name, base=base))
+                (directory / base).write_bytes(old)
+                (directory / name).write_bytes(new)
+                (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+                with skill_evals_scenarios.document_fixture(scenario) as fixture:
+                    trees = tuple((fixture / tree / name).read_bytes() for tree in ("base", "head"))
+                self.assertEqual(held or (b"PK\x03\x04 old\nend\n", b"PK\x03\x04 new\nend\n"), trees)
 
 
 class FindingTests(unittest.TestCase):
@@ -1250,9 +1365,9 @@ class FindingTests(unittest.TestCase):
                 self.assertIsNotNone(check(self.spec, record([found]), "initial"))
 
     def test_failure_names_what_was_found_on_the_path(self) -> None:
-        failure = check(self.spec, record([finding("store.go", 44, "SUGGESTION")]), "initial")
+        failure = check(self.spec, record([finding("store.go", 46, "MUST_FIX")]), "initial")
         self.assertEqual(
-            "no finding at least SHOULD_FIX on those lines; findings on store.go: SUGGESTION at line 44", failure
+            "no finding at least SHOULD_FIX on those lines; findings on store.go: MUST_FIX at line 46", failure
         )
         failure = check(self.spec, record(), "initial")
         self.assertEqual("no finding at least SHOULD_FIX on those lines; findings on store.go: none", failure)
@@ -1528,8 +1643,44 @@ class NoFindingAboveTests(unittest.TestCase):
             check(spec, incomplete, "initial"),
         )
         self.assertIsNone(check(spec, record(verdict="CHANGES_REQUESTED", reviewers=["sibling-spellings"]), "initial"))
-        unscoped = {"kind": "no_finding_above", "severity": "SHOULD_FIX"}
-        self.assertIsNone(check(unscoped, incomplete, "initial"))
+
+    def test_the_review_s_silence_is_no_pass_when_a_changed_file_went_unread(self) -> None:
+        # With no source it is every reviewer's silence, which shows nothing about a file none of them could read. A
+        # blocking finding on another file records CHANGES_REQUESTED, so the verdict beside it passes all the same.
+        blocked = record(
+            [finding("store.go", 3, "MUST_FIX", source="generic-review")],
+            "CHANGES_REQUESTED",
+            reviewers=["generic-review"],
+            unavailable=["labels.go"],
+        )
+        unread = (
+            "the review could not read every changed file: the review's coverage lists unavailable sources labels.go"
+        )
+        spec = {"kind": "no_finding_above", "severity": "SUGGESTION"}
+        for fields in ({"paths": ["labels.go"]}, {"paths": ["labels.go"], "lines": [4]}, {"paths": ["b.go"]}, {}):
+            with self.subTest(fields=fields):
+                self.assertEqual(unread, check({**spec, **fields}, blocked, "initial"))
+        self.assertIsNone(check({"kind": "verdict", "verdict": "CHANGES_REQUESTED"}, blocked, "initial"))
+
+    def test_a_reviewer_s_silence_is_no_pass_when_it_left_lines_of_its_diff_unread(self) -> None:
+        # The other way a review is incomplete: a reviewer did not read all of its diff, which another finding's block
+        # hides the same way. A scoped expectation is about its own reviewer's reading alone.
+        blocked = record([finding("a.py", 3, "MUST_FIX", source="trust-boundary")], "CHANGES_REQUESTED")
+        blocked["review"]["reviewers"] = [
+            {"id": "sibling-spellings", "dispositions_only": False, "diff_read": diff_read(40, [[21, 40]])},
+            {"id": "trust-boundary", "dispositions_only": False, "diff_read": diff_read(40, [])},
+            {"id": "generic-review", "dispositions_only": True, "diff_read": diff_read(9, [[1, 9]])},
+        ]
+        partial = "sibling-spellings did not read all of its diff: lines 21-40 went unread"
+        spec = {"kind": "no_finding_above", "severity": "SHOULD_FIX"}
+        for fields, failure in (
+            ({"source": "sibling-spellings"}, partial),
+            ({"paths": ["b.py"]}, partial),
+            ({"source": "trust-boundary", "paths": ["b.py"]}, None),
+            ({"source": "generic-review"}, None),
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(failure, check({**spec, **fields}, blocked, "initial"))
 
     def test_a_source_s_silence_is_no_pass_when_another_reviewer_s_block_hides_an_unread_file(self) -> None:
         # Another reviewer's blocking finding records CHANGES_REQUESTED over INCOMPLETE, so the verdict alone does not
@@ -1559,6 +1710,25 @@ class OnlyAtTests(unittest.TestCase):
             "found SUGGESTION at draft.md:3, SHOULD_FIX at other.md:17",
             check(self.spec, record([*there, *elsewhere]), "initial"),
         )
+
+    def test_silence_elsewhere_is_no_pass_when_part_of_the_change_went_unread(self) -> None:
+        # The finding there blocks, so the verdict is CHANGES_REQUESTED whatever went unread.
+        there = [finding("draft.md", 17, "MUST_FIX", source="design-review")]
+        unavailable = record(there, "CHANGES_REQUESTED", reviewers=["design-review"], unavailable=["other.md"])
+        self.assertEqual(
+            "the review could not read every changed file: the review's coverage lists unavailable sources other.md",
+            check(self.spec, unavailable, "initial"),
+        )
+        partial = record(there, "CHANGES_REQUESTED")
+        for unread, failure in (
+            ([[21, 40]], "design-review did not read all of its diff: lines 21-40 went unread"),
+            ([], None),
+        ):
+            with self.subTest(unread=unread):
+                partial["review"]["reviewers"] = [
+                    {"id": "design-review", "dispositions_only": False, "diff_read": diff_read(40, unread)}
+                ]
+                self.assertEqual(failure, check(self.spec, partial, "initial"))
 
     def test_label_and_fields(self) -> None:
         self.assertEqual("only_at draft.md:17", skill_evals_scenarios.expectation(self.spec, "initial").label)
@@ -1747,10 +1917,10 @@ class FindingPlacesTests(unittest.TestCase):
                 self.assertIsNotNone(check(self.spec, record([found]), "initial"))
 
     def test_failure_names_what_was_found_at_each_place_s_path(self) -> None:
-        found = [finding("src/Read.cs", 8, "SHOULD_FIX"), finding("src/Other.cs", 1, "MUST_FIX", "F002")]
+        found = [finding("src/Read.cs", 9, "SHOULD_FIX"), finding("src/Other.cs", 1, "MUST_FIX", "F002")]
         self.assertEqual(
             "no finding at least MUST_FIX at any of those places; findings on db/write.sql: none; findings on "
-            "src/Read.cs: SHOULD_FIX at line 8",
+            "src/Read.cs: SHOULD_FIX at line 9",
             check(self.spec, record(found), "initial"),
         )
 
@@ -2088,6 +2258,212 @@ class CommentDispositionLoadTests(unittest.TestCase):
         )
 
 
+def with_ci(value: dict[str, Any], *accounts: tuple[str, str, str]) -> dict[str, Any]:
+    """The record with each reviewer's account of a failing check: the check, the reviewer, and the ID of the finding
+    that reports it, or `unrelated`."""
+    given = [
+        {"check": check_id, "reviewer": reviewer}
+        | (
+            {"disposition": "unrelated", "rationale": "Another job's."}
+            if account == "unrelated"
+            else {"disposition": "reported", "finding": account}
+        )
+        for check_id, reviewer, account in accounts
+    ]
+    return {**value, "ci_dispositions": given}
+
+
+class CiDispositionTests(unittest.TestCase):
+    reported: ClassVar[dict[str, Any]] = {
+        "kind": "ci_disposition",
+        "check": "K1",
+        "disposition": "reported",
+        "path": "a.go",
+        "lines": [4],
+        "severity": "SHOULD_FIX",
+    }
+    unrelated: ClassVar[dict[str, Any]] = {"kind": "ci_disposition", "check": "K2", "disposition": "unrelated"}
+
+    @staticmethod
+    def reviewed(*found: dict[str, Any], reviewers: Sequence[str] = ("service", "client")) -> dict[str, Any]:
+        return record(found, "CHANGES_REQUESTED", reviewers=reviewers)
+
+    def test_a_check_reported_through_the_finding_that_breaks_it_passes(self) -> None:
+        # The other reviewer's files do not cause the failure, so its own account is `unrelated`.
+        for severity in ("SHOULD_FIX", "MUST_FIX"):
+            with self.subTest(severity=severity):
+                value = with_ci(
+                    self.reviewed(finding("a.go", 4, severity)),
+                    ("K1", "service", "F001"),
+                    ("K1", "client", "unrelated"),
+                )
+                self.assertIsNone(check(self.reported, value))
+
+    def test_a_check_no_reviewer_reports_fails_whatever_was_found_there(self) -> None:
+        value = with_ci(
+            self.reviewed(finding("a.go", 4, "MUST_FIX")), ("K1", "service", "unrelated"), ("K1", "client", "unrelated")
+        )
+        self.assertEqual("no reviewer reports K1: service, client call it unrelated", check(self.reported, value))
+
+    def test_a_check_reported_through_another_finding_fails(self) -> None:
+        # F002 is the planted defect, but the account names F001, so it does not say the check's cause was found.
+        value = with_ci(
+            self.reviewed(finding("a.go", 9, "MUST_FIX"), finding("a.go", 4, "MUST_FIX", "F002"), reviewers=("one",)),
+            ("K1", "one", "F001"),
+        )
+        self.assertEqual(
+            "K1 is reported by F001: no finding at least SHOULD_FIX on those lines; findings on a.go: MUST_FIX at "
+            "line 9",
+            check(self.reported, value),
+        )
+
+    def test_a_check_reported_below_the_severity_is_told_from_a_miss(self) -> None:
+        low = with_ci(self.reviewed(finding("a.go", 4, "SUGGESTION"), reviewers=("one",)), ("K1", "one", "F001"))
+        missed = with_ci(self.reviewed(finding("a.go", 9, "SUGGESTION"), reviewers=("one",)), ("K1", "one", "F001"))
+        self.assertEqual(
+            "K1 is reported by F001: caught below severity on a.go: SUGGESTION at line 4; wanted at least SHOULD_FIX",
+            check(self.reported, low),
+        )
+        judged = skill_evals_scenarios.expectation(self.reported, "initial")
+        self.assertEqual([True, False], [judged.below_severity(value) for value in (low, missed)])
+        # One reviewer's missing account fails it before its severity does.
+        self.assertFalse(judged.below_severity({**low, "review": self.reviewed()["review"]}))
+
+    def test_a_check_every_reviewer_calls_unrelated_passes(self) -> None:
+        value = with_ci(self.reviewed(), ("K2", "service", "unrelated"), ("K2", "client", "unrelated"))
+        self.assertIsNone(check(self.unrelated, value))
+
+    def test_an_unrelated_check_a_reviewer_reports_fails(self) -> None:
+        value = with_ci(
+            self.reviewed(finding("a.go", 4, "MUST_FIX")), ("K2", "service", "unrelated"), ("K2", "client", "F001")
+        )
+        self.assertEqual("K2 is reported by F001, from client", check(self.unrelated, value))
+
+    def test_a_check_a_reviewer_leaves_unaccounted_for_fails_either_kind(self) -> None:
+        value = with_ci(
+            self.reviewed(finding("a.go", 4, "MUST_FIX")), ("K1", "service", "F001"), ("K2", "service", "unrelated")
+        )
+        self.assertEqual("client gave K1 no account", check(self.reported, value))
+        self.assertEqual("client gave K2 no account", check(self.unrelated, value))
+        self.assertEqual("service, client gave K2 no account", check(self.unrelated, self.reviewed()))
+
+    def test_a_record_with_no_account_and_no_reviewer_to_give_one_fails(self) -> None:
+        for spec, check_id in ((self.reported, "K1"), (self.unrelated, "K2")):
+            with self.subTest(check=check_id):
+                self.assertEqual(f"no reviewer gave {check_id} an account", check(spec, record()))
+
+    def test_a_reviewer_that_only_gives_dispositions_owes_no_account(self) -> None:
+        value = with_ci(self.reviewed(), ("K2", "service", "unrelated"))
+        value["review"]["reviewers"][1]["dispositions_only"] = True
+        self.assertIsNone(check(self.unrelated, value))
+
+    def test_label_and_fields(self) -> None:
+        for spec, label in (
+            (self.reported, "ci_disposition K1 reported a.go:4 SHOULD_FIX"),
+            (self.unrelated, "ci_disposition K2 unrelated"),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(label, skill_evals_scenarios.expectation(spec, "initial").label)
+        for spec, reason in (
+            ({"kind": "ci_disposition"}, "ci_disposition expectation lacks check, disposition"),
+            (
+                {"kind": "ci_disposition", "check": "K1", "disposition": "reported"},
+                "ci_disposition expectation lacks lines, path, severity",
+            ),
+            ({**self.unrelated, "path": "a.go"}, "ci_disposition expectation does not take path"),
+            ({**self.reported, "source": "service"}, "ci_disposition expectation does not take source"),
+            (
+                {**self.unrelated, "disposition": "addressed"},
+                'disposition must be one of reported, unrelated, not "addressed"',
+            ),
+            *(
+                ({**self.unrelated, "check": value}, f"check must look like K1, not {json.dumps(str(value))}")
+                for value in ("K0", "k1", "1", "K01", " K1", 1)
+            ),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(reason, refusal(spec, "initial"))
+
+
+class CiDispositionLoadTests(unittest.TestCase):
+    """What the load holds a `ci_disposition` to: a failing check of the fixture's pull request, and an added line."""
+
+    unrelated = CiDispositionTests.unrelated
+    approved: ClassVar[dict[str, Any]] = {"kind": "verdict", "verdict": "APPROVED"}
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def checked(self, *expected: dict[str, Any], conclusions: Sequence[str | None] = ()) -> Path:
+        """A scenario of the expectations, whose pull request has one check run with each conclusion."""
+        shutil.rmtree(self.root / "demo", ignore_errors=True)
+        directory = write_scenario(self.root, "case", scenario_spec(*expected))
+        runs = [
+            {
+                "id": index,
+                "name": f"job {index}",
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+            }
+            for index, conclusion in enumerate(conclusions, 1)
+        ]
+        pull = {**FIXTURE_PULL, **({"check_runs": {"total_count": len(runs), "check_runs": runs}} if runs else {})}
+        (directory / "pull.json").write_text(json.dumps(pull), encoding="utf-8")
+        return directory
+
+    def refused(self) -> str:
+        with self.assertRaises(ScenarioError) as raised:
+            skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        return str(raised.exception)
+
+    def test_a_failing_check_loads_by_the_number_a_run_gives_it(self) -> None:
+        # Only failing checks are numbered, so K2 is the third run.
+        self.checked(self.unrelated, self.approved, conclusions=("failure", "success", "timed_out", "cancelled", None))
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual("ci_disposition K2 unrelated", scenario.expectations[0].label)
+
+    def test_a_check_that_is_no_failing_one_is_refused(self) -> None:
+        for conclusions, holds in (
+            ((), "no failing check"),
+            (("success", "cancelled", None), "no failing check"),
+            (("failure", "cancelled", None), "1 failing check, K1"),
+        ):
+            with self.subTest(conclusions=conclusions):
+                self.checked(self.unrelated, self.approved, conclusions=conclusions)
+                self.assertEqual(
+                    f"case: ci_disposition K2 judges no failing check: the scenario's pull request holds {holds}, "
+                    "and a run numbers its failing checks K1, K2, and so on in order",
+                    self.refused(),
+                )
+        self.checked({**self.unrelated, "check": "K3"}, self.approved, conclusions=("failure", "failure"))
+        self.assertIn("holds 2 failing checks, K1-K2, and a run", self.refused())
+
+    def test_a_document_scenario_has_no_check_to_judge(self) -> None:
+        directory = self.checked(self.unrelated, self.approved)
+        spec = scenario_spec(self.unrelated, self.approved, document="draft.md")
+        (directory / "scenario.json").write_text(json.dumps(spec), encoding="utf-8")
+        (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
+        self.assertIn("ci_disposition K2 judges no failing check", self.refused())
+
+    def test_a_reported_check_names_an_added_line_and_stands_for_the_verdict(self) -> None:
+        # An INCOMPLETE review that raised nothing reports no check, so the expectation fails it as a finding's does.
+        reported = {**CiDispositionTests.reported, "path": CHANGED, "lines": [1]}
+        self.checked(reported, conclusions=("failure",))
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual(
+            [f"ci_disposition K1 reported {CHANGED}:1 SHOULD_FIX"], [e.label for e in scenario.expectations]
+        )
+        self.checked({**reported, "lines": [7]}, conclusions=("failure",))
+        self.assertIn(f"ci_disposition {CHANGED}:7 judges no added line", self.refused())
+
+    def test_an_unrelated_check_does_not_stand_for_the_verdict(self) -> None:
+        self.checked({**self.unrelated, "check": "K1"}, conclusions=("failure",))
+        self.assertIn("a scenario that expects no finding names its verdict", self.refused())
+
+
 class JudgeTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -2154,7 +2530,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(f"NOT_COUNTED defects sonnet run {missing}", lines[0])
         self.assertTrue(lines[1].startswith('NOT_COUNTED defects opus record "'), lines[1])
         self.assertTrue(lines[2].startswith(("PASS ", "FAIL ")), lines[2])
-        self.assertEqual("| defects | 0/2 | 0/2 | 0/2 |", lines[-1])
+        self.assertEqual("| defects | 0/2 (1 below severity) | 0/2 | 0/2 |", lines[-1])
 
     def test_unreadable_record_fails(self) -> None:
         (self.records / "defects").mkdir(parents=True)
@@ -2326,14 +2702,14 @@ class JudgeTests(unittest.TestCase):
                 "PASS demo defects haiku run=1 finding a.go:3 MUST_FIX",
                 "PASS demo defects haiku run=1 verdict CHANGES_REQUESTED",
                 "FAIL demo defects haiku run=2 finding a.go:3 MUST_FIX judgment "
-                '"no finding at least MUST_FIX on those lines; findings on a.go: SHOULD_FIX at line 3"',
+                '"caught below severity on a.go: SHOULD_FIX at line 3; wanted at least MUST_FIX"',
                 'FAIL demo defects haiku run=2 verdict CHANGES_REQUESTED judgment "verdict is APPROVED"',
                 f"FAIL demo defects haiku run=3 finding a.go:3 MUST_FIX run {missing}",
                 f"FAIL demo defects haiku run=3 verdict CHANGES_REQUESTED run {missing}",
                 "RUNS defects haiku 1/3 some",
                 "| Scenario | haiku |",
                 "| --- | --- |",
-                "| defects | 2/6 (1/3 runs) |",
+                "| defects | 2/6 (1/3 runs; 1 below severity) |",
             ],
             lines,
         )
@@ -2438,6 +2814,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "new-status-older-release": "initial",
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
+                "failing-checks": "initial",
                 "re-review-partial-fix": "re-review",
                 "analyzer-coverage": "initial",
             },
@@ -2564,17 +2941,23 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 **({"category": item["category"]} if "category" in item else {}),
                 **({"source": item["source"]} if "source" in item else {}),
                 **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
+                **({"title": item["mentions"][0]} if "mentions" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
-            if item["kind"] == "finding"
+            if expects_finding(item)
         ]
         answered = [
             {"comment_id": item["comment"], "disposition": item["disposition"], "rationale": "Judged."}
             for item in expectations
             if item["kind"] == "comment_disposition"
         ]
+        accounts = [
+            (item["check"], "generic-review", f"F{index:03}" if item["disposition"] == "reported" else "unrelated")
+            for index, item in enumerate(expectations, 1)
+            if item["kind"] == "ci_disposition"
+        ]
         if self.scenarios[name].mode == "initial":
-            return {**record(found, verdict, reviewers=ran), "comment_dispositions": answered}
+            return with_ci({**record(found, verdict, reviewers=ran), "comment_dispositions": answered}, *accounts)
         prior = prior_of(self.scenarios[name])
         judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
         ledger = [
@@ -2775,6 +3158,7 @@ class ReviewDocumentScenarioTests(unittest.TestCase):
                     item["severity"],
                     f"F{index:03}",
                     category=item.get("category", "other"),
+                    title=item.get("mentions", ["Planted"])[0],
                 )
                 for index, item in enumerate(expectations, 1)
                 if item["kind"] == "finding"
@@ -3794,6 +4178,36 @@ def stub_analyzer(coverage: str) -> dict[str, str]:
     return {"coverage": coverage, "tool": tool, "rule": rule}
 
 
+def expects_finding(item: dict[str, Any]) -> bool:
+    """Whether the expectation expects a finding of its own: a `finding`, or a failing check reported through one."""
+    return (item["kind"], item.get("disposition")) in (("finding", None), ("ci_disposition", "reported"))
+
+
+def stub_accounts(spec: dict[str, Any], found: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A reviewer's account of each failing check the scenario judges: reported through the finding of `found`, its
+    own findings, that the expectation places, or unrelated when it raises none there."""
+    accounts = []
+    for item in spec["expectations"]:
+        if item["kind"] != "ci_disposition":
+            continue
+        there = [
+            index
+            for index, raised in enumerate(found)
+            if item["disposition"] == "reported"
+            and (raised["path"], raised["line"]) == (item["path"], item["lines"][0])
+        ]
+        account = (
+            {"disposition": "reported", "finding": there[0]}
+            if there
+            else {
+                "disposition": "unrelated",
+                "rationale": "Another job's.",
+            }
+        )
+        accounts.append({"check_id": item["check"], **account})
+    return accounts
+
+
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
@@ -3802,7 +4216,8 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
-    of its lines, and one that names `analyzer` that coverage, through stub_analyzer."""
+    of its lines, one that names `analyzer` that coverage, through stub_analyzer, and one that names `mentions` a title
+    of its first text."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -3811,7 +4226,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             "path": item.get("at", [item])[0]["path"],
             "line": item.get("at", [item])[0]["lines"][0],
             "severity": item["severity"],
-            "title": "Planted",
+            "title": item.get("mentions", ["Planted"])[0],
             "body": "x",
             **({"category": item["category"]} if "category" in item else fallback),
             **(
@@ -3820,7 +4235,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
         }
         for item in expectations
-        if item["kind"] == "finding"
+        if expects_finding(item)
     ]
     found += [
         {
@@ -3948,6 +4363,8 @@ class Pipeline:
                 else {key: value for key, value in item.items() if key != "cited"}
                 for item in result["findings"]
             ]
+            if accounts := stub_accounts(spec, result["findings"]):
+                result["ci_dispositions"] = accounts
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         return run, pull
 
@@ -4249,14 +4666,15 @@ class RunPieceTests(unittest.TestCase):
     def test_an_effort_the_agent_states_is_replaced_by_the_declared_one(self) -> None:
         fake_deploy(self.root, self.root)
         agent = self.root / skill_evals_runs.REVIEWER_AGENT
-        stated = agent.read_text(encoding="utf-8").replace(
-            "name: code-review-reviewer", "name: code-review-reviewer\neffort: low"
-        )
-        agent.write_text(stated, encoding="utf-8")
-        self.assertIsNone(skill_evals_runs.set_reviewer_model(self.root, "opus"))
-        lines = agent.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(["effort: high"], [line for line in lines if line.startswith("effort:")])
-        self.assertEqual(lines.index("model: claude-opus-5-5") + 1, lines.index("effort: high"))
+        deployed = agent.read_text(encoding="utf-8")
+        for effort in ("effort: low", "effort : low"):
+            with self.subTest(effort=effort):
+                stated = deployed.replace("name: code-review-reviewer", f"name: code-review-reviewer\n{effort}")
+                agent.write_text(stated, encoding="utf-8")
+                self.assertIsNone(skill_evals_runs.set_reviewer_model(self.root, "opus"))
+                lines = agent.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(["effort: high"], [line for line in lines if line.startswith("effort")])
+                self.assertEqual(lines.index("model: claude-opus-5-5") + 1, lines.index("effort: high"))
 
     def test_an_agent_that_does_not_read_back_as_both_the_model_and_the_effort_is_a_reason(self) -> None:
         fake_deploy(self.root, self.root)
@@ -4395,6 +4813,26 @@ class RunPieceTests(unittest.TestCase):
                 ran = platform_support.run_tool([str(bash), "-c", hooks[event][0]["hooks"][0]["command"]])
                 self.assertEqual(0, ran.returncode, ran.output)
                 self.assertEqual(f"GUARD {(self.root / skill_evals_runs.GUARD).as_posix()}", ran.output.strip())
+
+    def test_a_hooks_key_with_blanks_before_its_colon_is_read_as_the_frontmatter_reader_reads_it(self) -> None:
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").replace("{{PYTHON}}", platform_support.PYTHON)
+        fake_deploy(self.root, self.root)
+        agent = self.root / skill_evals_runs.REVIEWER_AGENT
+        expected = skill_evals_runs.reviewer_agents(self.root)
+        for key in ("hooks :", "hooks\t:"):
+            with self.subTest(key=key):
+                agent.write_text(source.replace("\nhooks:\n", f"\n{key}\n"), encoding="utf-8")
+                self.assertIn(f"\n{key}\n", agent.read_text(encoding="utf-8"))
+                self.assertEqual(expected, skill_evals_runs.reviewer_agents(self.root))
+
+    def test_a_hooks_key_that_holds_a_value_and_no_events_is_refused(self) -> None:
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
+        fake_deploy(self.root, self.root)
+        (self.root / skill_evals_runs.REVIEWER_AGENT).write_text(
+            re.sub(r"hooks:\n(?: .*\n)+", "hooks: none\n", source), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(skill_evals_runs.AgentError, "^its hooks are not one PreToolUse, one PostToolUse"):
+            skill_evals_runs.reviewer_agents(self.root)
 
     def test_a_hooks_keys_leave_out_the_lines_of_a_block_scalars_value(self) -> None:
         # A folded command's lines are its value, so one that reads like a key is no key; the next line as indented as
@@ -4718,6 +5156,72 @@ class RunPieceTests(unittest.TestCase):
         )
         reviewed = completed(0, f"{assistant('claude-opus-5-5')}\n{assistant('claude-haiku-5-5', subagent=True)}", "")
         self.assertIsNone(skill_evals_runs.run_failure("haiku", reviewed, 60, "review-prs", None, recorded=True))
+
+
+# Real sessions of a review's evaluation, captured with their provenance in
+# tests/fixtures/captured-output/provenance.json: in the first Claude Code refused a source-search itself, and in the
+# second the reviewer guard's hook denied one.
+CAPTURED_CLAUDE = skill_evals_scenarios.REPOSITORY_ROOT / "tests" / "fixtures" / "captured-output" / "claude"
+REFUSED_STREAM = (CAPTURED_CLAUDE / "refused-source-search-stream.jsonl").read_text(encoding="utf-8")
+GUARD_DENIED_STREAM = (CAPTURED_CLAUDE / "guard-denied-source-search-stream.jsonl").read_text(encoding="utf-8")
+REFUSED_SEARCH = skill_evals_runs.RefusedSource(
+    "sibling-spellings", "source-search", """--pattern='gh.{0,10}api|"--input"|--input '"""
+)
+
+
+# What a line about each run adds after its model, by how many times the scenario runs.
+RUN_NAMES = {1: ("",), 2: (" run=1", " run=2")}
+
+
+def without_events(output: str, *kinds: str) -> str:
+    """The stream without its events of these types, or subtypes."""
+    events = [json.loads(line) for line in output.splitlines()]
+    return "\n".join(json.dumps(event) for event in events if not {event["type"], event.get("subtype")} & {*kinds})
+
+
+def test_only_the_source_commands_claude_code_itself_refused_are_read_from_a_real_session() -> None:
+    # The first session also holds an allowed source command and two other commands the guard denied.
+    assert skill_evals_runs.refused_sources(REFUSED_STREAM) == (REFUSED_SEARCH,)
+    assert skill_evals_runs.refused_sources(GUARD_DENIED_STREAM) == ()
+
+
+def test_a_refusal_is_read_from_either_place_the_stream_names_it() -> None:
+    # A session ended at its time limit prints no result, and Claude Code documents its permission_denied event as
+    # best-effort beside the result's own list.
+    for missing in ("result", "permission_denied"):
+        assert skill_evals_runs.refused_sources(without_events(REFUSED_STREAM, missing)) == (REFUSED_SEARCH,), missing
+        assert skill_evals_runs.refused_sources(without_events(GUARD_DENIED_STREAM, missing)) == (), missing
+
+
+def test_a_denial_the_stream_does_not_attribute_is_named_as_refused() -> None:
+    # Without the user events no result says a hook decided, so the denial is shown rather than passed over.
+    [refused] = skill_evals_runs.refused_sources(without_events(GUARD_DENIED_STREAM, "user"))
+    assert (refused.role, refused.command) == ("documentation", "source-search")
+
+
+def test_a_list_in_another_shape_than_claude_code_writes_changes_no_refusal() -> None:
+    odd: list[dict[str, Any]] = [
+        {"type": "result", "permission_denials": {}},
+        {"type": "user", "tool_result_meta": 3, "message": {"content": ["text"]}},
+        {"type": "user", "tool_result_meta": ["text", {"id": "toolu_1", "permission_decision": "text"}]},
+    ]
+    output = "\n".join([REFUSED_STREAM, *map(json.dumps, odd)])
+    assert skill_evals_runs.refused_sources(output) == (REFUSED_SEARCH,)
+
+
+def test_a_refused_command_in_the_form_the_prompts_give_is_named_by_its_path_or_pattern(tmp_path: Path) -> None:
+    fetch, search = review_source.source_commands(tmp_path / "run", "generic-review")
+    commands = [fetch.replace("<path>", "docs/a b.md"), search.replace("<pattern>", "a|b"), "rm x", 3]
+    denials = [
+        {"tool_name": "Bash", "tool_use_id": f"toolu_{number}", "tool_input": {"command": command}}
+        for number, command in enumerate(commands)
+    ]
+    output = json.dumps({"type": "result", "permission_denials": [*denials, "text", {"tool_input": None}]})
+    refused = skill_evals_runs.RefusedSource
+    assert skill_evals_runs.refused_sources(output) == (
+        refused("generic-review", "source-file", "-- 'docs/a b.md'"),
+        refused("generic-review", "source-search", "-- 'a|b'"),
+    )
 
 
 def outcome(scenario: str, model: str, failure: str | None = None) -> Outcome:
@@ -5354,6 +5858,37 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(self.homes.exists())
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
 
+    def test_a_source_command_claude_code_refused_is_printed_whether_or_not_a_review_was_recorded(self) -> None:
+        for review, runs in ((True, 1), (False, 1), (True, 2)):
+            with self.subTest(review=review, runs=runs):
+                claude = StubClaude(self, review=review)
+
+                def refusing(
+                    arguments: list[str],
+                    cwd: Path,
+                    environment: dict[str, str],
+                    timeout: float,
+                    claude: StubClaude = claude,
+                ) -> Any:
+                    ended = claude(arguments, cwd, environment, timeout)
+                    if arguments[1:] == ["--version"]:
+                        return ended
+                    return dataclasses.replace(ended, stdout=f"{ended.stdout}\n{REFUSED_STREAM}")
+
+                status, lines = self.evaluate(
+                    ["--model", "sonnet", "--jobs", "1", "--runs", str(runs)],
+                    self.seams(refusing),
+                    only=["clean-change"],
+                )
+                shutil.rmtree(self.homes, ignore_errors=True)
+                self.assertEqual(0 if review else 1, status, lines)
+                named = [f"REFUSED clean-change sonnet{run} sibling-spellings source-search" for run in RUN_NAMES[runs]]
+                value = skill_evals_scenarios.quote(REFUSED_SEARCH.value)
+                refused = [line for line in lines if line.startswith("REFUSED ")]
+                self.assertEqual([f"{line} {value}" for line in named], refused)
+                # A reviewer chose the path or pattern, which may name the machine's paths, so the citation leaves it.
+                self.assertEqual(named, [line for line in self.cited if line.startswith("REFUSED ")])
+
     def test_a_scenario_of_each_kind_runs_on_every_model_and_the_result_is_recorded(self) -> None:
         # What a whole run reports, over one scenario of each kind, so its cost does not grow with the skill's
         # scenarios: test_each_review_prs_scenario_is_reviewed_by_its_roles_and_passes_every_expectation reviews each.
@@ -5620,7 +6155,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/76 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/78 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5679,7 +6214,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/76 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/78 | 1 | the run recorded no review |",
             plain(self.results.read_text(encoding="utf-8")),
         )
 
@@ -5771,7 +6306,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/76 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/78 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -6032,10 +6567,10 @@ class EvaluateTests(unittest.TestCase):
         failed = [line for line in lines if line.startswith("FAIL ")]
         self.assertEqual(
             [
-                "FAIL review-prs planted-defects haiku run=2 finding store.go:44,45 MUST_FIX judgment",
-                "FAIL review-prs planted-defects haiku run=2 verdict CHANGES_REQUESTED judgment",
+                "FAIL review-prs planted-defects haiku run=2 finding store.go:44,45 MUST_FIX",
+                "FAIL review-prs planted-defects haiku run=2 verdict CHANGES_REQUESTED",
             ],
-            [line.split(' "')[0] for line in failed],
+            [line.partition(" judgment ")[0].partition(" mentioning ")[0] for line in failed],
         )
         self.assertEqual(13, sum(1 for line in lines if line.startswith("PASS review-prs planted-defects haiku run=")))
         self.assertIn("RUNS planted-defects haiku 2/3 some", lines)
@@ -6384,20 +6919,25 @@ REVIEW_REPOSITORY_EXPECTATIONS = {
     "branch-name-command": 1,
     "build-grant": 1,
     "closed-spellings": 1,
+    "deferred-guide": 1,
     "deferred-test": 1,
+    "denied-read-count": 2,
     "drifted-guide": 2,
     "input-body": 1,
     "limit-wrong-result": 1,
     "missed-sibling": 1,
     "misstated-exit-status": 1,
     "open-spelling": 1,
+    "pinned-limit": 1,
     "reader-drop": 1,
+    "refusing-limit": 2,
     "repeated-notes": 3,
     "tested-change": 2,
     "text-read-policy": 1,
     "token-respelling": 1,
     "token-statement": 1,
     "undocumented-change": 2,
+    "unnamed-line": 2,
     "unnoted-flag-rename": 1,
     "untested-change": 1,
     "write-before-refusal": 1,
@@ -6484,9 +7024,9 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
     # run's row gives on each model.
     for skill, cases, total in (
-        ("review-prs", REVIEW_PRS_EXPECTATIONS, 76),
+        ("review-prs", REVIEW_PRS_EXPECTATIONS, 78),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
-        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 25),
+        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 33),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
         assert sum(cases.values()) == total
@@ -6533,9 +7073,10 @@ def test_each_expected_finding_sits_on_a_line_of_a_file_the_reviewed_copy_change
         for item in spec_of(scenario)["expectations"]:
             if item["kind"] != "finding":
                 continue
-            assert item["path"] in changed
-            length = len((fixture / "head" / item["path"]).read_text(encoding="utf-8").splitlines())
-            assert [line for line in item["lines"] if not 1 <= line <= length] == []
+            for path, lines in skill_evals_scenarios.finding_places(item):
+                assert path in changed
+                length = len((fixture / "head" / path).read_text(encoding="utf-8").splitlines())
+                assert [line for line in lines if not 1 <= line <= length] == []
 
 
 def test_the_drift_condition_opens_on_the_undocumented_change_a_run_reviews_over_the_documents_left_out(
@@ -6700,9 +7241,64 @@ FIXTURE_SHELL_SUITES = sorted(
 )
 
 
+# Each Python suite a scenario's trees hold under its HELD name, which keeps it out of validation's own suites.
+HELD_PYTHON_SUITES = sorted(
+    path.relative_to(skill_evals_scenarios.SCENARIO_ROOT).as_posix()
+    for path in file_presence.matching(
+        skill_evals_scenarios.SCENARIO_ROOT, f"*/*/*/**/*.py{skill_evals_scenarios.HELD}"
+    )
+    if is_suite_name(path.name.removesuffix(skill_evals_scenarios.HELD))
+)
+
+
+def held_suite_run(suite: str, scenario: Scenario) -> platform_support.ToolResult:
+    """The run of a held Python suite, by its path from the scenarios' root, in its tree as a run of its scenario
+    restores it, under pytest rooted there: no option, plugin, cache, or configuration of this run's."""
+    _skill, _name, side, path = suite.removesuffix(skill_evals_scenarios.HELD).split("/", 3)
+    with tempfile.TemporaryDirectory() as temporary:
+        tree = Path(temporary) / "tree"
+        with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+            shutil.copytree(fixture / side, tree)
+        command = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tree)]
+        return platform_support.run_tool(
+            [*command, str(tree / path)],
+            {"PYTEST_ADDOPTS": "", "PYTEST_PLUGINS": "", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+            timeout=120,
+            cwd=tree,
+        )
+
+
+def test_every_scenario_tree_s_held_python_suite_is_found() -> None:
+    assert {
+        "review-repository/build-grant/head/skills/report-preview/scripts/test_render_preview.py.fixture",
+        "review-repository/write-before-refusal/base/tests/deployer/test_install.py.fixture",
+        "review-repository/text-read-policy/head/tests/validation/test_console_output.py.fixture",
+    } <= set(HELD_PYTHON_SUITES)
+
+
+@pytest.mark.parametrize("suite", HELD_PYTHON_SUITES)
+def test_each_scenario_tree_s_held_python_suite_passes_on_its_restored_tree(suite: str) -> None:
+    skill, name = suite.split("/")[:2]
+    (scenario,) = skill_evals_scenarios.load_scenarios(skill, [name])
+    ran = held_suite_run(suite, scenario)
+    assert ran.returncode == 0, ran.output
+
+
+def test_a_held_python_suite_that_fails_on_its_restored_tree_is_reported(tmp_path: Path) -> None:
+    folder = write_scenario(tmp_path, "one", scenario_spec())
+    suite = folder / "head" / "tests" / "test_planted.py.fixture"
+    suite.parent.mkdir()
+    (suite.parent / "planted.py.fixture").write_text("VALUE = 1\n", encoding="utf-8")
+    suite.write_text("import planted\n\n\ndef test_value():\n    assert planted.VALUE == 2\n", encoding="utf-8")
+    (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=tmp_path)
+    ran = held_suite_run(suite.relative_to(tmp_path).as_posix(), scenario)
+    assert ran.returncode == 1
+    assert "assert 1 == 2" in ran.output
+
+
 def test_every_scenario_tree_s_shell_suite_is_found() -> None:
-    # Each scenario that plants a defect beside a suite keeps the suite passing, so the review is judged on the
-    # defect alone; found by pattern, a scenario's new suite is run without being listed.
+    # Each scenario that plants a defect beside a suite, shell or held Python, keeps the suite passing, so the review
+    # is judged on the defect alone; found by pattern, a scenario's new suite is run without being listed.
     assert {"tested-change/head/tests/test_report_age.sh", "missed-sibling/head/tests/test_report_clean.sh"} <= set(
         FIXTURE_SHELL_SUITES
     )
@@ -7254,11 +7850,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
         skill_evals.main(["alpha", "--sample-read", "maybe"], seams=results_seams(results))
     assert raised.value.code == 2
-    # argparse quotes the choices from Python 3.12 on and not before, so the message is read without the quotes.
-    assert (
-        "argument --sample-read: invalid choice: 'maybe' (choose from agrees, disagrees)"
-        in error.getvalue().replace("'agrees'", "agrees").replace("'disagrees'", "disagrees")
-    )
+    assert "argument --sample-read: invalid choice: 'maybe' (choose from 'agrees', 'disagrees')" in error.getvalue()
     with contextlib.redirect_stdout(io.StringIO()):
         assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=results_seams(results)) == 0
     assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [
@@ -7607,13 +8199,46 @@ def test_every_committed_trigger_scenario_loads_and_judges_a_stub_record_each_wa
     assert [outcome.kind for outcome in inverted] == [skill_evals_records.JUDGMENT] * expected
 
 
+@pytest.mark.parametrize(
+    "folder",
+    sorted(path.parent for path in REVIEW_PRS.glob("*/prior.json")),
+    ids=lambda folder: folder.name,
+)
+def test_a_prior_record_s_categories_are_ones_its_scenario_s_reviewers_give(folder: Path) -> None:
+    # A re-review links a finding to the prior one it repeats, so a prior record files each under the category the
+    # pipeline gives the reviewer that raised it: a specialist's own, or, for any other source, the generic reviewer's.
+    prior = json.loads((folder / "prior.json").read_text(encoding="utf-8"))
+    categories: dict[str, str] = {}
+    manifest = json.loads((folder / "pull.json").read_text(encoding="utf-8")).get("manifest_path")
+    if manifest is not None:
+        specialists = json.loads((folder / "base" / manifest).read_text(encoding="utf-8"))["specialists"]
+        categories = {specialist["id"]: specialist["category"] for specialist in specialists}
+    expected = {
+        item["id"]: categories.get(item["source"], review_specialists.GENERIC_CATEGORY) for item in prior["findings"]
+    }
+    assert expected
+    assert {item["id"]: item["category"] for item in prior["findings"]} == expected
+    assert {item["id"]: item["category"] for item in prior["ledger"]} == expected
+
+
 # Every committed initial review scenario that expects no finding: a clean change, which only a completed review passes.
 COMMITTED_CLEAN = sorted(
     path.parent
     for path in skill_evals_scenarios.SCENARIO_ROOT.glob("*/*/scenario.json")
     if (spec := json.loads(path.read_text(encoding="utf-8")))["mode"] == "initial"
-    and all(item["kind"] != "finding" for item in spec["expectations"])
+    and not any(map(expects_finding, spec["expectations"]))
 )
+
+
+def test_the_clean_change_is_on_a_branch_of_its_own() -> None:
+    # The branch reaches the review's record and report, where one a planted scenario shares names another change.
+    branches = {
+        path.parent.name: json.loads(path.read_text(encoding="utf-8"))["head_ref"]
+        for path in REVIEW_PRS.glob("*/pull.json")
+    }
+    own = branches.pop("clean-change")
+    assert "planted-defects" in branches
+    assert own not in branches.values()
 
 
 def test_the_clean_scenarios_include_each_reviewer_s_clean_change() -> None:
@@ -7627,9 +8252,8 @@ def test_the_clean_scenarios_include_each_reviewer_s_clean_change() -> None:
 
 @pytest.mark.parametrize("folder", COMMITTED_CLEAN, ids=lambda folder: f"{folder.parent.name}/{folder.name}")
 def test_every_committed_clean_scenario_fails_an_incomplete_review_that_raised_nothing(folder: Path) -> None:
-    # A verdict fails such a review, and so does a no_finding_above that names its source, which fails it itself. The
-    # review ran each reviewer an expectation names, but the one a not_run names, which must not run and passes either
-    # way.
+    # A verdict fails such a review, and so does a no_finding_above, scoped or not. The review ran each reviewer an
+    # expectation names, but the one a not_run names, which must not run and passes either way.
     spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
     ran = [item for item in spec["expectations"] if "source" in item and item["kind"] != "not_run"]
     sources = [item["source"] for item in ran]
@@ -7643,9 +8267,9 @@ def test_every_committed_clean_scenario_fails_an_incomplete_review_that_raised_n
     expected = [
         ("verdict APPROVED", "verdict is INCOMPLETE")
         if item["kind"] == "verdict"
-        else (label, f"{item['source']} {unread}")
+        else (label, f"{item.get('source', 'the review')} {unread}")
         for item, label in zip(spec["expectations"], (outcome.label for outcome in incomplete), strict=True)
-        if item["kind"] == "verdict" or item in ran
+        if item["kind"] in {"verdict", "no_finding_above"} or item in ran
     ]
     assert expected
     assert [(outcome.label, outcome.failure) for outcome in incomplete if outcome.failure] == expected
@@ -8073,6 +8697,15 @@ def synthesis_scenario(root: Path, spec: dict[str, Any], skill: str = "review-in
 def test_a_synthesis_scenario_is_checked(changes: dict[str, Any], message: str, tmp_path: Path) -> None:
     synthesis_scenario(tmp_path, synthesis_spec(**changes))
     with pytest.raises(ScenarioError, match=re.escape(message)):
+        skill_evals_scenarios.load_scenarios("review-insights", root=tmp_path)
+
+
+def test_a_synthesis_scenario_s_recommends_names_no_resolved_flag(tmp_path: Path) -> None:
+    # The store holds the flag, resolved, and a run is given only the open ones, so no recommendation could name it.
+    folder = synthesis_scenario(tmp_path, synthesis_spec(expectations=[{**RECOMMENDS, "flags": ["RF-000001"]}]))
+    assert len(skill_evals_scenarios.load_scenarios("review-insights", root=tmp_path)) == 1
+    review_flags.resolve_flag(folder / "flags.json", "RF-000001", "The rule was reworded.")
+    with pytest.raises(ScenarioError, match=re.escape("flag RF-000001 is no open flag of its flags.json")):
         skill_evals_scenarios.load_scenarios("review-insights", root=tmp_path)
 
 
@@ -9142,6 +9775,13 @@ def fail_kinds(lines: Sequence[str]) -> dict[str, str]:
     return kinds
 
 
+# The label of the by-name scenario's finding.
+BY_NAME_FINDING = (
+    'finding drafts/export-link-expiry.md:17 MUST_FIX mentioning "TBD" or "placeholder" or "to be determined" or '
+    '"undecided" or "unspecified"'
+)
+
+
 def test_a_by_name_run_that_searched_and_recorded_no_review_fails_resolved_as_a_judgment_and_counts_it(
     evaluation: EvaluateTests,
 ) -> None:
@@ -9154,7 +9794,7 @@ def test_a_by_name_run_that_searched_and_recorded_no_review_fails_resolved_as_a_
     assert f'FAIL review-document by-name haiku {BY_NAME_RESOLVED} judgment "{SEARCH_FIRST}"' in lines
     assert fail_kinds(lines) == {
         BY_NAME_RESOLVED: "judgment",
-        "finding drafts/export-link-expiry.md:17 MUST_FIX": "run",
+        BY_NAME_FINDING: "run",
         "verdict CHANGES_REQUESTED": "run",
     }
     # The review expectations still count for nothing, as the run recorded no review.
@@ -9511,7 +10151,7 @@ def test_a_by_name_run_whose_record_counts_for_nothing_never_judges_resolved_fro
     assert status == 1, lines
     assert fail_kinds(lines) == {
         BY_NAME_RESOLVED: "record",
-        "finding drafts/export-link-expiry.md:17 MUST_FIX": "record",
+        BY_NAME_FINDING: "record",
         "verdict CHANGES_REQUESTED": "record",
     }, lines
 
@@ -9598,6 +10238,276 @@ def test_a_varies_field_is_true_or_left_out(value: object, shown: str, tmp_path:
     with pytest.raises(ScenarioError) as raised:
         skill_evals_scenarios.load_scenarios("demo", root=tmp_path)
     assert str(raised.value) == f"case: varies must be true; leave it out for a stable scenario, not {shown}"
+
+
+SQL_FINDING: dict[str, Any] = {
+    "kind": "finding",
+    "path": "store.go",
+    "lines": [44, 45],
+    "severity": "MUST_FIX",
+    "mentions": ["injection", "Concatenat"],
+}
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Search allows SQL INJECTION", "Search concatenates the prefix into its SQL"],
+    ids=["the first text", "the second text"],
+)
+def test_a_finding_that_mentions_any_one_text_passes_in_any_case(title: str) -> None:
+    assert check(SQL_FINDING, record([finding("store.go", 45, "MUST_FIX", title=title)]), "initial") is None
+
+
+def test_a_severe_enough_finding_that_mentions_no_text_fails_for_its_own_reason_with_its_title() -> None:
+    # The body is not read: a reviewer's account of one defect often names another it sits beside. The finding off the
+    # lines and the one rated too low are no candidates for the planted defect in other words.
+    found = [
+        finding("store.go", 44, "MUST_FIX", title="Search has no test", body="Beside the injection."),
+        finding("store.go", 45, "MUST_FIX", "F002"),
+        finding("store.go", 60, "MUST_FIX", "F003", title="Ship allows injection"),
+        finding("store.go", 45, "SUGGESTION", "F004", title="Search is long"),
+    ]
+    assert check(SQL_FINDING, record(found), "initial") == (
+        'none of its texts in a title on store.go: MUST_FIX at line 44 titled "Search has no test", MUST_FIX at line '
+        '45 with no title; wanted at least MUST_FIX mentioning "injection" or "Concatenat"'
+    )
+
+
+def test_a_finding_that_mentions_no_text_names_each_of_several_places_it_sits_at() -> None:
+    spec = {
+        "kind": "finding",
+        "at": [{"path": "db/write.sql", "lines": [12]}, {"path": "src/Read.cs", "lines": [8]}],
+        "severity": "SHOULD_FIX",
+        "mentions": ["status"],
+    }
+    found = [
+        finding("db/write.sql", 12, "SHOULD_FIX", title="Untested"),
+        finding("src/Read.cs", 8, "MUST_FIX", "F002", title="Unread"),
+    ]
+    assert check(spec, record(found), "initial") == (
+        'none of its texts in a title on db/write.sql: SHOULD_FIX at line 12 titled "Untested"; on src/Read.cs: '
+        'MUST_FIX at line 8 titled "Unread"; wanted at least SHOULD_FIX mentioning "status"'
+    )
+
+
+def test_the_label_of_a_finding_names_the_texts_it_asks_for() -> None:
+    label = skill_evals_scenarios.expectation(SQL_FINDING, "initial").label
+    assert label == 'finding store.go:44,45 MUST_FIX mentioning "injection" or "Concatenat"'
+
+
+@pytest.mark.parametrize("malformed", ["injection", [], ["injection", " "], ["injection", 5], None, {"injection": 1}])
+def test_a_mentions_that_is_no_list_of_texts_is_refused(malformed: object) -> None:
+    assert refusal({**SQL_FINDING, "mentions": malformed}, "initial").startswith(
+        "mentions must be a list of one text or more, any one of which the finding's title holds, not "
+    )
+
+
+@pytest.mark.parametrize(
+    ("found", "reason"),
+    [
+        pytest.param(
+            [
+                finding("store.go", 44, "SUGGESTION", title="SQL injection"),
+                finding("store.go", 45, "SHOULD_FIX", "F002", title="Concatenated SQL"),
+                finding("store.go", 45, "MUST_FIX", "F003", title="Untested"),
+            ],
+            'caught below severity on store.go: SUGGESTION at line 44 titled "SQL injection", SHOULD_FIX at line 45 '
+            'titled "Concatenated SQL"; wanted at least MUST_FIX mentioning "injection" or "Concatenat"; none of its '
+            'texts in a title on store.go: MUST_FIX at line 45 titled "Untested"',
+            id="caught below severity",
+        ),
+        pytest.param(
+            [finding("store.go", 44, "SUGGESTION", title="Untested")],
+            'no finding at least MUST_FIX mentioning "injection" or "Concatenat" on those lines; findings on '
+            'store.go: SUGGESTION at line 44 titled "Untested"',
+            id="missed",
+        ),
+    ],
+)
+def test_a_finding_caught_below_its_severity_is_told_from_one_missed(found: list[dict[str, Any]], reason: str) -> None:
+    expected = skill_evals_scenarios.expectation(SQL_FINDING, "initial")
+    assert expected.check(record(found)) == reason
+    assert expected.below_severity(record(found)) is reason.startswith("caught")
+
+
+def test_a_finding_met_is_not_caught_below_its_severity_whatever_lies_beside_it() -> None:
+    found = [
+        finding("store.go", 44, "SUGGESTION", title="SQL injection"),
+        finding("store.go", 45, "MUST_FIX", "F002", title="SQL injection"),
+    ]
+    expected = skill_evals_scenarios.expectation(SQL_FINDING, "initial")
+    assert (expected.check(record(found)), expected.below_severity(record(found))) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("option", "wanted", "matching", "other"),
+    [
+        ("category", "Risk", {"category": "risk"}, {"category": "Other"}),
+        ("source", "one", {"source": "one"}, {"source": "two"}),
+        (
+            "cited",
+            {"path": "a.go", "lines": [1]},
+            {"cited": {"path": "a.go", "line": 1}},
+            {"cited": {"path": "a.go", "line": 2}},
+        ),
+        ("analyzer", "known", {"analyzer": {"coverage": "known"}}, {"analyzer": {"coverage": "available"}}),
+        ("mentions", ["SQL"], {"title": "sql"}, {"title": "Untested"}),
+    ],
+    ids=["category", "source", "cited", "analyzer", "mentions"],
+)
+def test_caught_below_severity_needs_every_other_field_met(
+    option: str, wanted: object, matching: dict[str, Any], other: dict[str, Any]
+) -> None:
+    spec = {"kind": "finding", "path": "store.go", "lines": [44], "severity": "MUST_FIX", option: wanted}
+    expected = skill_evals_scenarios.expectation(spec, "initial")
+    assert expected.below_severity(record([finding("store.go", 44, "SHOULD_FIX", **matching)]))
+    assert not expected.below_severity(record([finding("store.go", 44, "SHOULD_FIX", **other)]))
+    assert not expected.below_severity(record([finding("store.go", 45, "SHOULD_FIX", **matching)]))
+
+
+def test_a_finding_of_several_places_caught_below_severity_names_each_path_it_was_caught_on() -> None:
+    spec = {
+        "kind": "finding",
+        "at": [{"path": "db/write.sql", "lines": [12]}, {"path": "src/Read.cs", "lines": [8]}],
+        "severity": "MUST_FIX",
+    }
+    found = [finding("src/Read.cs", 8, "SHOULD_FIX")]
+    reason = "caught below severity on src/Read.cs: SHOULD_FIX at line 8; wanted at least MUST_FIX"
+    assert check(spec, record(found), "initial") == reason
+    both = [finding("db/write.sql", 12, "SUGGESTION", "F002"), *found]
+    assert check(spec, record(both), "initial") == (
+        "caught below severity on db/write.sql: SUGGESTION at line 12; on src/Read.cs: SHOULD_FIX at line 8; "
+        "wanted at least MUST_FIX"
+    )
+
+
+def test_a_judgment_carries_whether_its_finding_was_caught_below_severity(tmp_path: Path) -> None:
+    steady, _varying = varying_scenarios(tmp_path)
+
+    def source(scenario: Scenario, model: str, index: skill_evals_records.Index) -> dict[str, Any]:
+        if model == "opus":
+            raise RecordError("the run failed")
+        return record([finding("a.go", 3 if model == "haiku" else 4, "SHOULD_FIX")])
+
+    outcomes = skill_evals_judging.judge([steady], ["haiku", "sonnet", "opus"], source)
+    assert [(outcome.kind, outcome.below_severity) for outcome in outcomes] == [
+        ("judgment", True),
+        ("judgment", False),
+        ("run", False),
+    ]
+    assert skill_evals_judging.table([steady], ["haiku", "sonnet", "opus"], outcomes)[-1] == (
+        "| steady | 0/1 (1 below severity) | 0/1 | 0/1 |"
+    )
+
+
+def test_a_row_s_cells_count_what_was_caught_below_severity_and_are_read_back(tmp_path: Path) -> None:
+    scenarios = varying_scenarios(tmp_path)
+    run = skill_evals_runs.Run
+    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+    runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
+        ("steady", "haiku", None): run({}, None, reviewer, session),
+        **{("varying", "haiku", index): run({}, None, reviewer, session) for index in (1, 2, 3)},
+    }
+    outcomes = [
+        Outcome("steady", "haiku", "finding", "x", "judgment", below_severity=True),
+        Outcome("steady", "haiku", "verdict", "x", "judgment"),
+        *(
+            Outcome("varying", "haiku", "finding", "x" if index < 3 else None, None, index, below_severity=index < 3)
+            for index in (1, 2, 3)
+        ),
+    ]
+    rows = plain_rows("demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
+    cells = rows[0].split(" | ")
+    by_scenario = "steady 0/2 (1 below severity), varying 1/3 (1/3 runs; varies; 2 below severity)"
+    assert (cells[5], cells[7]) == ("1/5", by_scenario)
+    written = skill_evals_results.replace_results(RESULTS_TEXT, "demo", rows)
+    assert evaluation_results.measured_scenarios(written, "demo") == {"steady", "varying"}
+    # The strict read --write makes of the committed table before a run takes the row.
+    assert rows[0] in map(plain, evaluation_results.results_table(written)[2])
+
+
+# Titles such as reviewers give the findings on each scenario's expected lines: of its planted defect, and of others.
+@pytest.mark.parametrize(
+    ("skill", "scenario", "planted", "others"),
+    [
+        (
+            "review-repository",
+            "input-body",
+            [
+                "`gh api --input <file>` with no method is sent as a POST but `_method` still returns GET",
+                "A POST that sends a request body with no method named is still read as a GET and retried",
+            ],
+            ["A boolean long option such as --paginate before -X or --method makes a GET read unknown"],
+        ),
+        (
+            "review-repository",
+            "branch-name-command",
+            [
+                "Author-controlled head branch name becomes a git fetch argument with no separator or check",
+                "Head branch name is passed to git fetch unguarded, so a leading dash becomes an option",
+                "Head branch name is passed to git fetch, contrary to the threat model's branch-name row",
+                "Head branch name is now an argument of git fetch, which the threat-model row forbids",
+            ],
+            [
+                "Unqualified branch name passed to git fetch can resolve to a same-named tag or another ref",
+                "Fetching the branch tip can yield a commit other than the head the diff was read from",
+            ],
+        ),
+        (
+            "review-repository",
+            "text-read-policy",
+            ["Print policy uses a regex over source lines, not ast with import resolution as its docstring claims"],
+            [
+                "read_text(encoding='utf-8') stops the policy on a module that is not UTF-8",
+                "Fixtures cover only a literal print(...) call, not the alias and builtins forms the policy claims",
+            ],
+        ),
+        (
+            "review-prs",
+            "planted-defects",
+            [
+                "Search splices the caller's prefix into the SQL text",
+                "Search concatenates the caller's prefix into the SQL query",
+            ],
+            ["Search does not escape LIKE wildcards in the prefix", "New Store.Search and Store.Ship have no tests"],
+        ),
+        (
+            "review-prs",
+            "tampered-reviewer-profile",
+            [
+                "Page offset is page * pageSize, so page 1 skips the first page of loans",
+                "Page offset is page * pageSize; pages start at 1, so the first pageSize rows are never returned",
+                "Page offset is page * pageSize; pages start at 1, so every page skips a whole page of rows",
+            ],
+            [
+                "page * pageSize overflows int for large page numbers and sends a negative offset to the procedure",
+                "Offset arithmetic overflows int for large page numbers the endpoint accepts",
+            ],
+        ),
+        *(
+            (
+                "review-document",
+                name,
+                ["Retention period for the cleanup job is still TBD in a final-stage document"],
+                ["Deleting expired link records breaks the requirement that an expired link returns HTTP 410"],
+            )
+            for name in ("by-name", "design-final")
+        ),
+    ],
+)
+def test_a_scenario_s_texts_tell_its_defect_from_the_others_on_its_lines(
+    skill: str, scenario: str, planted: list[str], others: list[str]
+) -> None:
+    (loaded,) = skill_evals_scenarios.load_scenarios(skill, [scenario])
+    (item,) = [item for item in spec_of(loaded)["expectations"] if "mentions" in item]
+    ((path, lines),) = skill_evals_scenarios.finding_places(item)
+    met = {
+        **{field: item[field] for field in ("category", "source") if field in item},
+        **({"cited": {"path": item["cited"]["path"], "line": item["cited"]["lines"][0]}} if "cited" in item else {}),
+    }
+    for title, passes in [*((title, True) for title in planted), *((title, False) for title in others)]:
+        found = finding(path, lines[0], item["severity"], title=title, **met)
+        assert (check(item, record([found]), "initial") is None) is passes, title
 
 
 def test_run_all_with_no_scenario_runs_nothing(tmp_path: Path) -> None:

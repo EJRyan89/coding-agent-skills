@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from duplication import PATTERN_CALLS
+from path_keys import path_order
 from python_checks import FORMAT_ROOTS, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
@@ -154,11 +155,12 @@ ESCAPE_SUFFIXES = (".py", ".pyi")
 def escape_files(root: Path, files: list[Path]) -> list[Path]:
     """The Python the policy reads: every module and stub ruff formats, suites included, since a test is where the
     slip hides."""
-    return sorted(
+    read = (
         path
         for path in files
         if path.suffix in ESCAPE_SUFFIXES and under(path.relative_to(root).as_posix(), FORMAT_ROOTS)
     )
+    return sorted(read, key=path_order)
 
 
 def unread_python(root: Path, files: list[Path]) -> list[str]:

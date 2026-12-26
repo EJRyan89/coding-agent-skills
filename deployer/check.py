@@ -12,8 +12,17 @@ from pdf_tool import skipped_text
 from . import manifest, platform_support, source, source_commit, tools
 from .arguments import CHECK_COMMAND, parse_command
 from .errors import DeployError, debug_requested, fail, os_error
+from .kinds import AGENT_KIND, SKILL
 from .paths import Paths
-from .report import ReportLine, currently_chosen, paragraph, print_report, warn_ignored_home
+from .report import (
+    WHOLE_FOLDER,
+    ReportLine,
+    currently_chosen,
+    paragraph,
+    print_report,
+    warn_claude_config,
+    warn_ignored_home,
+)
 
 # UNTESTED marks a machine outside tools.TESTED_PLATFORMS: a warning, never a reason check exits 1.
 CHECK_ACTIONS = ("MISSING", "OUTDATED", "UNUSABLE", "UNTESTED", "FOUND", "OPTIONAL")
@@ -37,6 +46,12 @@ def _version_text(probe: tools.Probe) -> str:
     if probe.pdf_identity is not None:
         return f" {probe.pdf_identity.provider} {probe.pdf_identity.version_text}"
     return f" {tools.format_version(probe.version)}" if probe.version else ""
+
+
+def _newer_needs(probe: tools.Probe) -> str:
+    """What a usable tool's line adds for each skill that needs a newer release of it, or nothing."""
+    needs = (f"; {skill} needs {tools.format_version(needed)} or newer" for skill, needed in probe.too_old_for.items())
+    return "".join(needs)
 
 
 def platform_line(facts: platform_support.MachineFacts) -> ReportLine:
@@ -93,7 +108,7 @@ def _git_deploy_line() -> ReportLine:
         return ReportLine(tools.GIT.label, "MISSING", detail)
     if probe.refusal is not None:
         return ReportLine(tools.GIT.label, "UNUSABLE", f"{detail}; {probe.refusal}")
-    return ReportLine(f"{tools.GIT.label}{_version_text(probe)}", "FOUND", detail)
+    return ReportLine(f"{tools.GIT.label}{_version_text(probe)}", "FOUND", f"{detail}{_newer_needs(probe)}")
 
 
 def _deploy_lines(checkout: bool) -> list[ReportLine]:
@@ -288,7 +303,7 @@ def _tool_line(
         return ReportLine(f"{tool.label}{_version_text(probe)}", "OUTDATED", f"{lead}needs {minimum} or newer")
     found = "OPTIONAL" if optional else "FOUND"
     detail = f"{used_by}; {skipped_text(probe.skipped)}" if probe.skipped else used_by
-    return ReportLine(f"{tool.label}{_version_text(probe)}", found, detail)
+    return ReportLine(f"{tool.label}{_version_text(probe)}", found, f"{detail}{_newer_needs(probe)}")
 
 
 def run(arguments: list[str], paths: Paths) -> int:
@@ -326,6 +341,11 @@ def execute(namespace: argparse.Namespace, paths: Paths) -> int:
     print(f"Deployed commit: {deployed}" + (f", pinned with --at {pinned}" if pinned is not None else ""))
     print(f"Home: {platform_support.normalize(paths.home)}")
     warn_ignored_home(paths.home)
+    skills, agents = owned.of(SKILL), owned.of(AGENT_KIND)
+    if skills or agents:
+        warn_claude_config(paths, skills, agents)
+    else:
+        warn_claude_config(paths, WHOLE_FOLDER, WHOLE_FOLDER)
     print_report("CHECK", CHECK_ACTIONS, [*deploy_lines, *skill_lines])
     actions = {line.action for line in deploy_lines}
     lead = BLOCKED_LEADS.get(("MISSING" in actions, "UNUSABLE" in actions))

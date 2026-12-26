@@ -673,13 +673,13 @@ class SkillLayoutFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     f"agents/b.md:1 finds a file through $HOME; see {agents_doc}",
-                    "skills/alpha/references/deep/notes.md:1 reaches ../stranger without declaring it in skill_deps",
-                    "skills/alpha/references/deep/notes.md:1 names ${CLAUDE_SKILL_DIR}/../stranger/x.md, "
-                    "which does not exist",
                     f"skills/alpha/SKILL.md:1 names `scripts/` by a bare relative path; see {doc}",
                     f"skills/alpha/SKILL.md:3 names skill inner by its install path; see {doc}",
                     f"skills/alpha/SKILL.md:7 runs a script by a bare relative path; see {doc}",
                     f"skills/alpha/SKILL.md:13 runs a script by a bare relative path; see {doc}",
+                    "skills/alpha/references/deep/notes.md:1 reaches ../stranger without declaring it in skill_deps",
+                    "skills/alpha/references/deep/notes.md:1 names ${CLAUDE_SKILL_DIR}/../stranger/x.md, "
+                    "which does not exist",
                     f"skills/inner/SKILL.md:1 names `scripts/run.py` by a bare relative path; see {doc}",
                 ],
                 skill_path_problems(root),
@@ -1423,6 +1423,15 @@ def test_plugin_policy_reads_an_agents_frontmatter_and_hooks_where_yaml_ends_a_l
     built = "---\nname: helper\ntools: Read\ndescription: Under your repositories root.\n---\n\nHelp.\n"
     files["agents/helper.md"] = built.replace("\n", "\r").encode()
     assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == []
+
+
+@pytest.mark.parametrize("key", ["hooks :", "hooks\t:"])
+def test_plugin_policy_reads_an_agents_hooks_key_as_the_frontmatter_reader_does(key: str, tmp_path: Path) -> None:
+    # The build moves the hooks of an agent whose key has blanks before its colon, so the policy expects them moved.
+    agent = PLUGIN_SOURCES["agents/helper.md"].replace("hooks:\n  PreToolUse", f"{key}\n  PreToolUse")
+    assert key in agent
+    write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
+    assert plugin_tree_problems(tmp_path, {"suite": plugin_files()}, VERSION) == []
 
 
 HELPER_STOP = (

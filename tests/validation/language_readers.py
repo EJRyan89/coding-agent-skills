@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from duplication import DUPLICATION_ROOTS, PATTERN_CALLS, duplication_omissions
+from path_keys import path_order
 from python_checks import SKILL_CORE_SCRIPTS, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
@@ -251,7 +252,7 @@ def line_span_reads(tree: ast.Module, resolver: CallableResolver) -> Iterator[tu
 
 def reader_files(root: Path, files: list[Path]) -> list[Path]:
     """The Python the policy reads: every module under DUPLICATION_ROOTS but a suite and a fixture."""
-    return sorted(
+    read = (
         path
         for path in files
         if path.suffix == ".py"
@@ -259,6 +260,7 @@ def reader_files(root: Path, files: list[Path]) -> list[Path]:
         and not under(path.relative_to(root).as_posix(), (FIXTURES,))
         and not is_test_script(path)
     )
+    return sorted(read, key=path_order)
 
 
 def language_reader_problems(root: Path, files: list[Path]) -> list[str]:

@@ -1026,7 +1026,7 @@ def _run() -> int:
         print(unset)
         return FAILURE_STATUS
     require_snapshot(arguments.source_root)
-    diff = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
+    diff = file_presence.read_regular(Path(os.environ[DIFF_VARIABLE])).decode("utf-8", errors="replace")
     changes, refused = read_diff(diff, arguments.source_root)
     unreadable: dict[str, str] = {}
     found = entries(arguments.source_root, changes, unreadable)

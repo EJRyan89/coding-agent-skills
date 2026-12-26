@@ -10,28 +10,30 @@ draft is marked ready, never on a push to it, where requirements/requirements-mu
 coverage.py; it is not a required check, and it calls no model and reads no secret. Without a step it runs a whole run
 in one process, as one leg on this platform. The workflow splits the run across jobs, each step handing on files in
 FOLDER: `select`, on Linux, since mutmut refuses Windows, makes the mutants and writes them to mutants.json, with each
-leg's reaching suites dealt by their recorded seconds into reach shards, as dealt_reach deals them, and step outputs
-listing, as a JSON list of their numbers, each leg's reach shards; `reach`, on each leg's platform, measures the reach
-of its shard's suites, unmutated, for at most REACH_MINUTES, and writes it to reach-<platform>-<shard>.json before its
-first suite and after each, marked as not ended until its last write; `deal`, after every reach shard, reads their
-records, a shard that left none read as having measured none of its suites, and deals each leg's mutants into shards by
-what each costs when it survives every suite planned for it, as dealt_mutants deals them, into deal.json, with step
-outputs listing each leg's shards; `leg`, on Linux and on Windows, runs that platform's leg of them, or with --shard
-that shard's share of the deal on the reach its leg's reach shards recorded, its mutants taking the whole cap, never
-running mutmut, and writes its outcomes to outcomes-<platform>.json, or outcomes-<platform>-<shard>.json, replacing the
-file whole before its reach pass, after it, and after each mutant, each mutant not yet reached written as not run and
-the record marked as not ended until its last write, so a step that failed, was cancelled, or ran past its own time
-limit partway leaves the outcomes it reached for its upload, which runs whatever the step did; a runner's shutdown, or a
-job past its own time limit, runs no later step, the upload included, so its shard leaves no record; and `join` reports
-them, reading each leg's whole record, or each shard the deal deals and no other, joined into the leg's, a record not
-ended, or a shard that left none, read as a step stopped before its end, whose mutants it had not reached did not run,
-as is a leg with neither a deal nor a record, which a deal step that stopped leaves. The Linux leg runs every module's
-mutants, and the Windows leg those of each module whose behavior differs on Windows by design, as runs_on_windows
-selects it: one of PLATFORM_MODULES, one holding a PLATFORM_ALLOWED table, one importing one of PLATFORM_MODULES, or one
-whose code reads the platform in any expression: a token of any kind the platform policy's PLATFORM_TOKENS catalogues,
-such as sys.platform, msvcrt, or creationflags, or one of PLATFORM_VALUES, such as os.altsep. A mutant either leg killed
-counts as killed, and the summary names the legs that ran each module and each mutant one leg alone killed, so a mutant
-whose effect shows only on Windows is judged where it shows. It mutates the lines the pull request's commits add or
+leg's reaching suites dealt into reach shards by what each is expected to cost there, a long suite in the shards
+Validation runs it in, as dealt_reach deals them, and step outputs listing, as a JSON list of their numbers, each leg's
+reach shards; `reach`, on each leg's platform, measures the reach of its shard's suites, unmutated, for at most
+REACH_MINUTES, and writes it to reach-<platform>-<shard>.json before its first suite and after each, marked as not ended
+until its last write; `deal`, after every reach shard, reads their records, a shard that left none read as having
+measured none of its suites, and a suite dealt in shards as measured only when each of them was, as joined_suites joins
+them, and deals each leg's mutants into shards by what each costs when it survives every suite planned for it, as
+dealt_mutants deals them, into deal.json, with step outputs listing each leg's shards; `leg`, on Linux and on Windows,
+runs that platform's leg of them, or with --shard that shard's share of the deal on the reach its leg's reach shards
+recorded, its mutants taking the whole cap, never running mutmut, and writes its outcomes to outcomes-<platform>.json,
+or outcomes-<platform>-<shard>.json, replacing the file whole before its reach pass, after it, and after each mutant,
+each mutant not yet reached written as not run and the record marked as not ended until its last write, so a step that
+failed, was cancelled, or ran past its own time limit partway leaves the outcomes it reached for its upload, which runs
+whatever the step did; a runner's shutdown, or a job past its own time limit, runs no later step, the upload included,
+so its shard leaves no record; and `join` reports them, reading each leg's whole record, or each shard the deal deals
+and no other, joined into the leg's, a record not ended, or a shard that left none, read as a step stopped before its
+end, whose mutants it had not reached did not run, as is a leg with neither a deal nor a record, which a deal step that
+stopped leaves. The Linux leg runs every module's mutants, and the Windows leg those of each module whose behavior
+differs on Windows by design, as runs_on_windows selects it: one of PLATFORM_MODULES, one holding a PLATFORM_ALLOWED
+table, one importing one of PLATFORM_MODULES, or one whose code reads the platform in any expression: a token of any
+kind the platform policy's PLATFORM_TOKENS catalogues, such as sys.platform, msvcrt, or creationflags, or one of
+PLATFORM_VALUES, such as os.altsep. A mutant either leg killed counts as killed, and the summary names the legs that ran
+each module and each mutant one leg alone killed, so a mutant whose effect shows only on Windows is judged where it
+shows. It mutates the lines the pull request's commits add or
 change since the base (`origin/<GITHUB_BASE_REF>`, or origin/main, unless --base names another), as `git diff -U0` names
 them, in each module under deployer/, tools/, a skill's scripts/, or a repository skill's scripts/, in each validation
 policy directly under tests/validation/, whose fixture suite, tests/validation/test_<module>.py, reaches it as any suite
@@ -91,8 +93,9 @@ leg is read as timed out unconfirmed, which judges nothing, since a runner's loa
 surely as a mutant that makes a loop endless; only a local run that times out on the mutant too confirms it, under that
 run's own measured limits. A whole run in one process, without a step, runs on this machine, so its own timeouts stand
 as timed out. Each leg step refuses a HEAD that is not the commit the select step recorded. A mutant every one of those
-suites passes survived. A mutant in a statement no suite executed is not reached, and a suite that fails unmutated, or
-whose coverage data `coverage combine` or `coverage json` fails or times out on, or whose report holds no files object,
+suites passes survived. A mutant in a statement no measured suite executed is not reached, and a suite that fails
+unmutated, or whose coverage data `coverage combine` or `coverage json` fails or times out on, or whose report holds no
+files object,
 is left out and named with the step and its output, never read as a suite that reached nothing; so is one that left
 coverage data in its reach folder once its tests were listed, which a process it started wrote after `coverage
 combine` read the rest, or a reach folder that could not be removed, which such a process makes, as late_data and
@@ -117,6 +120,13 @@ under tests/validation, not a suite, that binds the table's name as a string to 
 ALLOWANCE, as FSOPS_ALLOWANCE = "FSOPS_ALLOWED"; the summary names each table skipped and its policy, and a changed
 table no policy reads stops the gate, since nothing would check it.
 
+The body of a policy's own check, a test method of a unittest.TestCase class in a module under tests/validation, makes
+no mutant either, unless another file constructs the class, as own_checks reads them: validation runs the check on the
+repository, which the gate does not, and no suite runs it, so its mutants would all be left not reached. Running the
+policy instead would kill only a mutant that breaks the check outright, since a check a mutant weakens still passes on a
+repository that meets it. The summary names each check skipped. The rest of the module, the functions the check calls
+included, keeps its mutants.
+
 When no changed line yields a mutant, no suite runs. Otherwise each leg is bounded by --minutes (DEFAULT_MINUTES). A
 shard the workflow runs measures no reach, since its leg's reach shards measured it, so its mutants take the whole cap,
 and a suite its reach shard left unmeasured or saw fail is its leg's as if the leg had measured it; a run of a whole
@@ -139,10 +149,11 @@ the CI leg's verdict. A mutant killed on either leg keeps its verdict, so such s
 the run finished, and the summary says so beside their names. An unfinished run's summary says so on its first line,
 naming each module's mutants not run and how many of them lie on lines that run at import, in a sentence for each cause,
 with its own advice: a leg step that stopped before its end, as LegRun.stopped records it, a local run that stopped
-before its end, or a cap, which alone leaves mutants not run where a step reached its end, its sentence also naming each
-such leg's count of unmeasured suites and of the mutants they leave open; then each leg's suites that failed unmutated
-and the mutants they leave open; then each module's mutants a CI leg timed out on with no local run to confirm it, which
-leave the run unfinished too, and each module's line names the cause of its own mutants not run. The summary's table
+before its end, or a cap, which alone leaves mutants not run where a step reached its end; then each leg's count of
+unmeasured suites and of the mutants they leave open, with the run that measures them as its advice, since a smaller
+change measures the same suites; then each leg's suites that failed unmutated and the mutants they leave open; then each
+module's mutants a CI leg timed out on with no local run to confirm it, which leave the run unfinished too, and each
+module's line names the cause of its own mutants not run. The summary's table
 counts confirmed and unconfirmed timeouts apart, and each module's kill ratio is its killed and confirmed timed-out
 mutants over every mutant it judged. Any exit but a pass whose output shows a MemoryError raised, as MEMORY_ERROR reads
 its lines, kills a mutant, the log saying so; otherwise pytest's exit for a failed test kills a mutant, and so does its
@@ -218,7 +229,9 @@ did not end is not resumed.
 While the mutants run, the log gets a line for each one a suite ran against and each one no suite reached, with its
 outcome, module, line, and mutation. The report, each module's changed lines, counts, and kill ratio, each changed
 module with no mutant, each surviving mutant by its line, the mutation, and the suites it ran against, each with the
-count of its tests that ran when not all of them did, and each mutant not reached by its line and the mutation, goes to
+count of its tests that ran when not all of them did, and each mutant not reached by its line and the mutation, said to
+lie in a statement no suite executed only where every suite was measured, and otherwise beside the count of suites on
+each leg whose reach went unmeasured or that failed unmutated, any of which may execute it, goes to
 stdout and to the step summary GITHUB_STEP_SUMMARY names. A pull request that changes no such module writes one line
 saying so. The join's and `unrun`'s summary ends with a line naming the commit the run tested: the select step records
 the pull request's head the checked-out commit merges, its second parent, as pull_request_head reads it, so the line
@@ -304,7 +317,17 @@ from job_selection import (
     recorded_job_seconds,
 )
 from path_containment import relative_within, resolved_path
-from suite_discovery import PYTEST_ENVIRONMENT, pytest_base, pytest_command
+from path_keys import path_order
+from suite_discovery import (
+    PYTEST_ENVIRONMENT,
+    RECORDED_TEST_SECONDS,
+    labelled_options,
+    labelled_shard,
+    pytest_base,
+    pytest_command,
+    shard_count,
+    shard_label,
+)
 from suite_names import is_suite_name
 from text_lines import program_lines, text_lines
 from type_check_roots import REPOSITORY_SKILLS
@@ -323,15 +346,15 @@ REACH_SHARE = 0.5
 SUITE_TIME_FACTOR = 3
 MINIMUM_SUITE_SECONDS = 60.0
 # Each leg's reaching suites run once unmutated under coverage in reach shards of their own, before any mutant runs,
-# each shard capped at an hour, which holds the longest suite recorded on either leg. A suite recorded past it is
-# never measured. The select step deals them by their recorded seconds, a suite with none weighing
-# MINIMUM_SUITE_SECONDS, into one shard for each REACH_FILL of what an hour of LEG_WORKERS workers holds, which
-# leaves room for a suite that runs longer than recorded, and at most MAX_REACH_SHARDS.
+# each shard capped at an hour. The select step deals them by what each is expected to cost there, as reach_cost gives
+# it, into one shard for each REACH_FILL of what an hour of LEG_WORKERS workers holds, which leaves room for a suite
+# that runs longer than expected, and at most MAX_REACH_SHARDS, the most either leg needs when a change reaches every
+# suite: a reach shard holds a hosted runner every pull request's checks wait for.
 REACH_MINUTES = 60
 # The cores of the hosted runners the legs run on, whose workers each leg starts one of per core.
 LEG_WORKERS = 4
 REACH_FILL = 0.8
-MAX_REACH_SHARDS = 8
+MAX_REACH_SHARDS = 4
 # How long past the cap a suite already running may go on: every suite's bound is clipped to what is left before
 # this stop, which .github/workflows/mutation.yml sets each leg's "Run the mutants" step's own time limit beyond,
 # so the step ends, and its record is uploaded, before its job's time limit, which would run no later step.
@@ -443,9 +466,9 @@ NOT_READ = {
 # transient OSError, reads as a kill, as such a conftest.py's does under CONFTEST_ERROR.
 COLLECTION_ERROR = re.compile(rb"_+ ERROR collecting .+ _+\r?\n")
 # What turns color off in every process of a suite's run, over a FORCE_COLOR or NO_COLOR the environment holds: pytest
-# reads PY_COLORS before either, and Python, which colors a traceback from 3.13, reads PYTHON_COLORS before either. A
-# colored line, wrapped in escape codes, would not match COLLECTION_ERROR, CONFTEST_ERROR, or MEMORY_ERROR, each of
-# which reads a line whole, so its mutant would error rather than be killed.
+# reads PY_COLORS before either, and Python, which colors a traceback, reads PYTHON_COLORS before either. A colored
+# line, wrapped in escape codes, would not match COLLECTION_ERROR, CONFTEST_ERROR, or MEMORY_ERROR, each of which reads
+# a line whole, so its mutant would error rather than be killed.
 NO_COLOR_ENVIRONMENT = {"PY_COLORS": "0", "PYTHON_COLORS": "0"}
 # How many bytes from the start of a suite's output are read for COLLECTION_ERROR, a line at a time, each line read at
 # most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first can match, so a suite that floods its
@@ -528,6 +551,16 @@ VALIDATION_FOLDER = "tests"
 LINUX_LEG = "Linux"
 WINDOWS_LEG = "Windows"
 LEGS = (LINUX_LEG, WINDOWS_LEG)
+# What a suite's reach costs beyond its recorded seconds, as the reach jobs' logs show it: each run of a suite starts
+# its processes under coverage.py and has its data combined and reported and its tests listed, a time no suite is too
+# short to need, and coverage.py slows what the suite runs, more on Windows, where each process a suite starts costs
+# more.
+REACH_START_SECONDS = 6.0
+REACH_SLOWDOWN = {LINUX_LEG: 1.25, WINDOWS_LEG: 1.6}
+# A suite expected to cost more than this is measured in the shards Validation runs it in, each part dealt on its own,
+# since a long suite's cost varies most and one worker measures it alone: at a quarter of the hour, one that takes
+# three times what it is expected to still ends inside it.
+REACH_PART_SECONDS = 15 * 60.0
 # The modules a module's behavior differs on Windows through by design: the platform seam, and the ejryan89-skill-core
 # modules CLAUDE.md names as its exceptions, which find a program, hold a process tree, probe a process, hold every
 # ctypes binding, name a reserved device, probe a link or a junction, key a path by asking each directory on it whether
@@ -694,8 +727,9 @@ class Outcome:
 @dataclass(frozen=True)
 class SelectedModule:
     """A changed module: how many lines the pull request adds or changes in it, the mutants of those lines, each
-    sanction table holding one with the policy that reads it, whether the Windows leg runs its mutants too, and the
-    SHA-256 of the text the mutants were made from, by which a step that runs them checks it rebuilds them from it."""
+    sanction table holding one with the policy that reads it, whether the Windows leg runs its mutants too, the SHA-256
+    of the text the mutants were made from, by which a step that runs them checks it rebuilds them from it, and each of
+    its own checks whose body holds a changed line, which made no mutant, by its class and method."""
 
     module: str
     lines: int
@@ -703,6 +737,7 @@ class SelectedModule:
     tables: tuple[tuple[str, str], ...]
     windows: bool
     digest: str = ""
+    checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -803,8 +838,8 @@ class LegRun:
     def failed_open(self) -> dict[str, str]:
         """The suites that failed unmutated where the leg's open mutants last ran, each with why: the local run's when
         one completed the leg, since it ran again every mutant those of the CI run could have killed. Such a suite ran
-        against no mutant, so it might have killed one that survived or that no suite reached, as an unmeasured suite
-        might."""
+        against no mutant, so it might have killed one that survived or that no measured suite reached, as an
+        unmeasured suite might."""
         return self.local.failed_suites if self.local else self.failed_suites
 
 
@@ -866,6 +901,8 @@ class ModuleReport:
     tables: tuple[tuple[str, str], ...] = ()
     # Each leg that ran the module's mutants, in LEGS order, with its outcome of each, in the order of the mutants.
     legs: dict[str, list[Outcome]] = field(default_factory=dict)
+    # Each of the module's own checks whose body holds a changed line, which made no mutant, as SelectedModule holds it.
+    checks: tuple[str, ...] = ()
 
     @property
     def outcomes(self) -> list[Outcome]:
@@ -899,8 +936,9 @@ SuiteRunner = Callable[[Path, str, float, Sequence[str]], str]
 ReachRunner = Callable[[Path, str, Sequence[str], float], "Reach | ReachTimedOut | str"]
 Clock = Callable[[], float]
 T = TypeVar("T")
-# A module's count of changed lines, the mutants of those lines, and each changed sanction table with its policy.
-Selection = tuple[int, list[Mutant], tuple[tuple[str, str], ...]]
+# A module's count of changed lines, the mutants of those lines, each changed sanction table with its policy, and each
+# changed check of its own.
+Selection = tuple[int, list[Mutant], tuple[tuple[str, str], ...], tuple[str, ...]]
 
 
 def is_gate_module(path: str) -> bool:
@@ -1107,6 +1145,26 @@ def unread_tables(module: str, tables: Iterable[str], policies: Mapping[str, str
     )
 
 
+def own_checks(module: str, tree: ast.Module, elsewhere: str) -> dict[str, range]:
+    """The lines of the body of each check of a validation policy that no suite runs, by its class and method: the test
+    methods of a module-level class whose base is `unittest.TestCase`, in a module of POLICY_FOLDER, which only a
+    validation run starts. `elsewhere` is the text of every other Python file: a class one of them constructs has a
+    suite that runs its checks, so it has none here, and neither does one with another base, such as PullRequestChecks,
+    whose checks the suites start through the runner."""
+    if PurePosixPath(module).parent != PurePosixPath(POLICY_FOLDER):
+        return {}
+    aliases = import_aliases(tree)
+    return {
+        f"{policy.name}.{check.name}": range(check.body[0].lineno, (check.end_lineno or check.lineno) + 1)
+        for policy in tree.body
+        if isinstance(policy, ast.ClassDef)
+        and [qualified_name(base, aliases) for base in policy.bases] == ["unittest.TestCase"]
+        and not re.search(rf"\b{policy.name}\(", elsewhere)
+        for check in policy.body
+        if isinstance(check, ast.FunctionDef) and check.name.startswith("test")
+    }
+
+
 class NameReaders(ast.NodeVisitor):
     """The lines that load any of some names, and whether any load runs at import: outside a function's body, in a
     decorator, a default, or an annotation."""
@@ -1286,7 +1344,7 @@ def left_entries(folder: Path) -> str:
     """What a scratch folder that could not be removed still holds, each entry by name and modification time, at most
     SCRATCH_ENTRIES_SHOWN of them, or why it cannot be listed."""
     try:
-        entries = sorted(folder.iterdir())
+        entries = sorted(folder.iterdir(), key=path_order)
         shown = [
             f"{entry.name} (modified {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(entry.lstat().st_mtime))})"
             for entry in entries[:SCRATCH_ENTRIES_SHOWN]
@@ -1627,11 +1685,12 @@ def late_data(folder: Path) -> str | None:
 
 
 def coverage_reach(tree: Path, suite: str, modules: Sequence[str], timeout: float) -> Reach | ReachTimedOut | str:
-    """Run a suite unmutated under coverage.py and give the lines of the changed modules it executed and the tests that
-    ran each, REACH_TIMED_OUT when the suite ran past `timeout`, or why not. A Reach is marked late, as late_data
-    finds it, when a measured process wrote coverage data into the reach folder after `coverage combine` read it, or
-    when the folder could not be removed afterwards, as a process still writing into it makes it, since what that
-    process ran is missing from the reach either way."""
+    """Run a suite, or the one shard of it a name shard_label gives stands for, dealt as Validation deals it, unmutated
+    under coverage.py and give the lines of the changed modules it executed and the tests that ran each,
+    REACH_TIMED_OUT when the suite ran past `timeout`, or why not. A Reach is marked late, as late_data finds it, when
+    a measured process wrote coverage data into the reach folder after `coverage combine` read it, or when the folder
+    could not be removed afterwards, as a process still writing into it makes it, since what that process ran is
+    missing from the reach either way."""
     scratch = tempfile.TemporaryDirectory(prefix="mutation-reach-", dir=private_folder.temporary_directory())
     try:
         result = measured_reach(Path(scratch.name), tree, suite, modules, timeout)
@@ -1654,6 +1713,7 @@ def measured_reach(
 ) -> Reach | ReachTimedOut | str:
     """coverage_reach's run of the suite and its coverage steps, with `folder` holding its data."""
     python = [sys.executable, "-B", "-m"]
+    path, _ = labelled_shard(suite)
     settings = folder / "coveragerc"
     settings.write_text(coverage_settings(folder, (tree / module for module in modules)), encoding="utf-8")
     rcfile = f"--rcfile={settings}"
@@ -1668,7 +1728,9 @@ def measured_reach(
         # gives its summary however long the output before it.
         with pytest_base() as basetemp, (folder / "suite-output").open("w+b") as written:
             finished = run_bounded(
-                platform_support.memory_bounded(pytest_command(suite, "-q", basetemp=basetemp), MEMORY_BOUND),
+                platform_support.memory_bounded(
+                    pytest_command(path, "-q", *labelled_options(suite), basetemp=basetemp), MEMORY_BOUND
+                ),
                 timeout,
                 stdout=written,
                 stderr=written,
@@ -1714,11 +1776,11 @@ def measured_reach(
     recorded = read_report(report)
     if isinstance(recorded, str):
         return f"failed in {code('coverage json')}, whose report {recorded}"
-    collected = suite_tests(tree, suite, folder / "collected.txt")
+    collected = suite_tests(tree, path, folder / "collected.txt")
     return Reach(
         seconds,
         executed_lines(recorded, tree, modules),
-        executed_tests(recorded, tree, modules, suite, collected) if collected else {},
+        executed_tests(recorded, tree, modules, path, collected) if collected else {},
         len(collected),
     )
 
@@ -1818,7 +1880,12 @@ def measure_reach(
     reached the time that share left it. Only REACH_TIMED_OUT is the cap's; a failure is named whenever it ends. Each
     suite's reach, failure, or None for one left unmeasured is handed to `done` as soon as it is known."""
     recorded = host_job_seconds()
-    ordered = sorted(suites, key=lambda suite: (-recorded.get(suite, 0.0), suite))
+
+    def seconds(suite: str) -> float:
+        path, shard = labelled_shard(suite)
+        return recorded.get(path, 0.0) / (shard[1] if shard else 1)
+
+    ordered = sorted(suites, key=lambda suite: (-seconds(suite), suite))
 
     def measure(tree: Path, index: int) -> Reach | str | None:
         left = deadline - workers.clock()
@@ -2198,18 +2265,41 @@ def unconfirmed_lines(module: ModuleReport) -> list[str]:
     return unjudged_lines(module, UNCONFIRMED, "{noun} timed out in CI with no local run to confirm it")
 
 
-def unreached_lines(module: ModuleReport) -> list[str]:
-    """Each of a module's mutants that no suite executed unmutated, by its line and the mutation, so that its author
-    need not infer the line from the gaps between the mutants that ran."""
-    unreached = [outcome.mutant for outcome in module.outcomes if outcome.status == NOT_REACHED]
+def unread_suites(report: Report, module: ModuleReport, place: int) -> str:
+    """How many suites hold no measured reach on each leg that ran a module's mutant at `place`, unmeasured or failed
+    unmutated, in the run that judged it there: the local run where it ran the mutant again, else the leg's own; empty
+    when every suite was measured."""
+    counted = []
+    for leg in report.legs:
+        if leg.name not in module.legs:
+            continue
+        local = leg.local
+        judged = local if local and place in local.mutants.get(module.module, ()) else leg
+        count = len({*judged.unmeasured_suites, *judged.failed_suites})
+        if count:
+            counted.append(f"{count} {'suite' if count == 1 else 'suites'} on {leg.name}")
+    return ", ".join(counted)
+
+
+def unreached_lines(report: Report, module: ModuleReport) -> list[str]:
+    """Each of a module's mutants whose statement no suite with a measured reach executed, by its line and the mutation,
+    so that its author need not infer the line from the gaps between the mutants that ran, with the count of suites on
+    each leg whose reach is not known, any of which may execute it; only without one does no suite execute it."""
+    unreached = {
+        place: outcome.mutant for place, outcome in enumerate(module.outcomes) if outcome.status == NOT_REACHED
+    }
     if not unreached:
         return []
     noun = "mutant" if len(unreached) == 1 else "mutants"
     lines = ["", f"### `{module.module}`: {len(unreached)} {noun} not reached", ""]
-    lines.extend(
-        f"- Line {mutant.line}: {code(mutant.before)} became {code(mutant.after)}; no suite executed its statement"
-        for mutant in unreached
-    )
+    for place, mutant in unreached.items():
+        unread = unread_suites(report, module, place)
+        reason = (
+            f"no measured suite executed its statement; not measured: {unread}"
+            if unread
+            else "no suite executed its statement"
+        )
+        lines.append(f"- Line {mutant.line}: {code(mutant.before)} became {code(mutant.after)}; {reason}")
     return lines
 
 
@@ -2229,6 +2319,14 @@ def table_line(module: ModuleReport) -> str:
     return (
         f"`{module.module}`: the changed lines of its sanction tables made no mutant, since the validation policy "
         f"that reads each holds it, not the module's suites: {held}."
+    )
+
+
+def check_line(module: ModuleReport) -> str:
+    """The checks of a policy's own whose changed lines made no mutant, each by its class and method."""
+    return (
+        f"`{module.module}`: the changed lines of its own checks made no mutant, since validation runs each on the "
+        f"repository and no suite does: {', '.join(f'`{check}`' for check in module.checks)}."
     )
 
 
@@ -2282,10 +2380,12 @@ def not_run_part(module: ModuleReport, places: Mapping[int, Sequence[tuple[str, 
 
 def not_run_sentences(report: Report) -> list[str]:
     """A sentence for each cause that left mutants not run, each naming only its own mutants, with its own advice: the
-    leg steps that stopped before their end, the local runs that did, and a leg's cap, under which each leg's count of
-    suites whose reach was not measured where they leave a mutant open, as left_open counts them, goes too, since only
-    the cap leaves a reach unmeasured."""
+    leg steps that stopped before their end, the local runs that did, and a leg's cap; then each leg's count of suites
+    whose reach was not measured where they leave a mutant open, as left_open counts them, which a smaller change would
+    not shorten, so its advice is the run that measures them, as run_again words it, the legs it words alike in one
+    sentence."""
     parts: dict[str, list[str]] = {cause: [] for cause in NOT_RUN_CAUSES}
+    unmeasured: dict[str, list[str]] = {}
     steps: set[str] = set()
     for module in report.modules:
         for cause, places in left_not_run(report, module).items():
@@ -2294,9 +2394,13 @@ def not_run_sentences(report: Report) -> list[str]:
     for leg in report.legs:
         count, opened = len(leg.open_suites), left_open(report, leg)
         if count and opened:
-            parts[CAPPED].append(
-                f"the reach of {count} {'suite' if count == 1 else 'suites'} was not measured on {leg.name}, which "
-                f"leaves {opened} {'mutant' if opened == 1 else 'mutants'} that survived or no suite reached open there"
+            # A local run took the cap it was given, so only a longer one measures more.
+            local = leg.confirms or leg.local
+            advice = run_again(leg) + (" with a longer `--minutes`" if local else ", which measures them there")
+            unmeasured.setdefault(advice, []).append(
+                f"the reach of {count} {'suite' if count == 1 else 'suites'} was not measured {where_ran(leg)}, which "
+                f"leaves {opened} {'mutant' if opened == 1 else 'mutants'} that survived or no measured suite reached "
+                "open there"
             )
     sentences = []
     if parts[STEP_STOPPED]:
@@ -2319,6 +2423,8 @@ def not_run_sentences(report: Report) -> list[str]:
             f"a leg's cap cut the run short: {'; '.join(parts[CAPPED])}. Split the pull request, or move its "
             "module-level tables into the functions that use them, until it finishes."
         )
+    for advice, legs in unmeasured.items():
+        sentences.append(f"{'; '.join(legs)}. {advice[0].upper()}{advice[1:]}.")
     return [sentence if index == 0 else sentence[0].upper() + sentence[1:] for index, sentence in enumerate(sentences)]
 
 
@@ -2351,10 +2457,11 @@ def unfinished_line(report: Report) -> str | None:
     sentences = not_run_sentences(report)
     failed = failed_open_parts(report)
     if failed:
+        advice = list(dict.fromkeys(["rerun the gate", *failed.values()]))
         sentences.append(
             "A suite that failed unmutated ran against no mutant, so it might have killed one that survived or that "
-            f"no suite reached: {'; '.join(failed)}. Fix what the log shows each suite failed on, then rerun the gate, "
-            "or run the gate's `unrun` step on each such leg's platform."
+            f"no measured suite reached: {'; '.join(failed)}. Fix what the log shows each suite failed on, then "
+            f"{', or '.join(advice)}."
         )
     if errored:
         sentences.append(
@@ -2369,19 +2476,37 @@ def unfinished_line(report: Report) -> str | None:
     return f"**Unfinished, so not a verdict:** {' '.join(sentences)}" if sentences else None
 
 
-def failed_open_parts(report: Report) -> list[str]:
+def where_ran(leg: LegRun) -> str:
+    """Where a leg's open mutants last ran, as a sentence names it."""
+    return f"in the local run on {leg.name}" if leg.local else f"on {leg.name}"
+
+
+def run_again(leg: LegRun) -> str:
+    """What runs a leg's open mutants again on a contributor's machine, by the run that left them: a whole local run
+    leaves no folder for the unrun step to complete, and the step refuses a leg whose local run ended until its file is
+    removed, and resumes one that stopped before its end."""
+    if leg.confirms:
+        return "rerun the gate"
+    if leg.local is None:
+        return "run the gate's `unrun` step on each such leg's platform"
+    if leg.local.ended:
+        return f"remove `{local_name(leg.name)}` from the run's folder and run the `unrun` step again"
+    return "run the `unrun` step again to resume the local run"
+
+
+def failed_open_parts(report: Report) -> dict[str, str]:
     """For each leg whose suites that failed unmutated, where its open mutants last ran, leave a mutant open, as
-    left_open counts them, those suites and that count."""
-    parts = []
+    left_open counts them, those suites and that count, with what runs those mutants again, as run_again words it."""
+    parts = {}
     for leg in report.legs:
         opened = left_open(report, leg)
         if leg.failed_open and opened:
             names = ", ".join(f"`{suite}`" for suite in leg.failed_open)
-            where = f"in the local run on {leg.name}" if leg.local else f"on {leg.name}"
-            parts.append(
-                f"{names} {where} {'leaves' if len(leg.failed_open) == 1 else 'leave'} {opened} "
-                f"{'mutant' if opened == 1 else 'mutants'} that survived or no suite reached open"
+            part = (
+                f"{names} {where_ran(leg)} {'leaves' if len(leg.failed_open) == 1 else 'leave'} {opened} "
+                f"{'mutant' if opened == 1 else 'mutants'} that survived or no measured suite reached open"
             )
+            parts[part] = run_again(leg)
     return parts
 
 
@@ -2392,8 +2517,8 @@ def stopped_steps(legs: Iterable[LegRun]) -> list[str]:
 
 def left_open(report: Report, leg: LegRun) -> int:
     """How many mutants a leg ran whose verdict a suite whose reach it left unmeasured, or one that failed unmutated on
-    it, could still change: each that survived or that no suite reached, over every leg. A mutant killed or timed out
-    on any leg keeps that verdict whatever another suite would do, and one not run is counted as such.
+    it, could still change: each that survived or that no measured suite reached, over every leg. A mutant killed or
+    timed out on any leg keeps that verdict whatever another suite would do, and one not run is counted as such.
 
     Once a local run completed the leg, the suites that leave mutants open are its own, as open_suites and failed_open
     give them, and they ran against only the places it ran: a survivor the CI leg judged with every suite, which the
@@ -2526,7 +2651,9 @@ def summary(report: Report) -> str:
     for module in report.modules:
         if module.tables:
             lines += ["", table_line(module)]
-        elif not module.outcomes:
+        if module.checks:
+            lines += ["", check_line(module)]
+        if not (module.tables or module.checks or module.outcomes):
             lines += ["", empty_selection_line(module)]
     for module in report.modules:
         for cause, places in left_not_run(report, module).items():
@@ -2536,7 +2663,7 @@ def summary(report: Report) -> str:
         lines += suite_lines(report, leg)
     for module in report.modules:
         lines += survivor_lines(module) + errored_lines(module) + unconfirmed_lines(module)
-        lines += leg_kill_lines(module) + unreached_lines(module)
+        lines += leg_kill_lines(module) + unreached_lines(report, module)
     return "\n".join(lines) + "\n"
 
 
@@ -2551,9 +2678,7 @@ def no_module_line(base: str) -> str:
 def other_sources(tree: Path, module: str) -> str:
     """The text of every Python file in a worktree but one module, read so that a name the module binds can be looked
     for in them; a byte that does not decode is replaced."""
-    files = sorted(
-        path for path in file_presence.matching(tree, "**/*.py") if path.relative_to(tree).as_posix() != module
-    )
+    files = [path for path in file_presence.matching(tree, "**/*.py") if path.relative_to(tree).as_posix() != module]
     return "\n".join(path.read_bytes().decode("utf-8", "replace") for path in files)
 
 
@@ -2699,6 +2824,7 @@ def joined(selected: Selected, legs: Sequence[LegRun]) -> Report:
             chosen.lines,
             chosen.tables,
             {leg.name: judged[leg.name][chosen.module] for leg in ordered if chosen.module in leg.outcomes},
+            chosen.checks,
         )
         for chosen in selected.modules
     ]
@@ -2735,6 +2861,7 @@ def selection_record(selected: Selected) -> dict[str, Any]:
                 "module": chosen.module,
                 "lines": chosen.lines,
                 "tables": [list(table) for table in chosen.tables],
+                "checks": list(chosen.checks),
                 "windows": chosen.windows,
                 "digest": chosen.digest,
                 "mutants": [mutant_record(mutant) for mutant in chosen.mutants],
@@ -2809,7 +2936,9 @@ def read_table(value: object, where: str) -> tuple[str, str]:
 
 
 def read_selected_module(value: object, where: str) -> SelectedModule:
-    entry = READ.json_object(value, where, required=("module", "lines", "tables", "windows", "digest", "mutants"))
+    entry = READ.json_object(
+        value, where, required=("module", "lines", "tables", "windows", "digest", "mutants"), optional=("checks",)
+    )
     module = READ.string(entry["module"], f"{where}.module")
     # The select step records every module's digest; a selection made without one reads back as empty, which a
     # local run refuses.
@@ -2821,6 +2950,8 @@ def read_selected_module(value: object, where: str) -> SelectedModule:
         tuple(READ.array(entry["tables"], f"{where}.tables", read_table)),
         READ.boolean(entry["windows"], f"{where}.windows"),
         digest,
+        # A selection written before the select step left a policy's own checks unmutated names none.
+        tuple(READ.array(entry.get("checks", []), f"{where}.checks", READ.string)),
     )
 
 
@@ -2849,12 +2980,30 @@ def read_suites_of(suites: Collection[str]) -> Callable[[object, str], str]:
     return read
 
 
+def read_parts_of(suites: Collection[str]) -> Callable[[object, str], str]:
+    """A reader of a suite the selection names, or of one shard of one by the name shard_label gives it, for an array's
+    items."""
+
+    def read(value: object, where: str) -> str:
+        label = READ.string(value, where)
+        try:
+            suite, shard = labelled_shard(label)
+        except ValueError as error:
+            raise READ.fail(where, "a suite of the selection or a shard of one", str(error)) from error
+        # Only the form shard_label writes names a shard, so one shard never goes by two names.
+        if suite not in suites or (shard and (shard[1] == 1 or shard_label(suite, shard[0] - 1, shard[1]) != label)):
+            raise READ.fail(where, "a suite of the selection", label)
+        return label
+
+    return read
+
+
 def read_reach_deal(
     reach: object, unmeasurable: object, where: str, suites: Collection[str]
 ) -> tuple[dict[str, tuple[tuple[str, ...], ...]], dict[str, tuple[str, ...]]]:
     """Each leg's reach shards and its unmeasurable suites as selection_record writes them: at most MAX_REACH_SHARDS
-    shards of at least one suite each, every suite one of the selection's, and none dealt twice or both dealt and
-    named unmeasurable, so each suite's reach comes from one shard alone."""
+    shards of at least one suite each, every suite one of the selection's, dealt whole or as every shard of one count,
+    and none dealt twice or both dealt and named unmeasurable, so each suite's reach is measured once."""
     dealt: dict[str, tuple[tuple[str, ...], ...]] = {}
     for leg, shards in READ.json_object(reach, f"{where}.reach").items():
         at = f"{where}.reach.{read_leg_name(leg, f'{where}.reach')}"
@@ -2863,7 +3012,7 @@ def read_reach_deal(
             raise READ.fail(at, f"at most {MAX_REACH_SHARDS} shards", str(len(listed)))
         found = []
         for index, shard in enumerate(listed):
-            named = tuple(READ.array(shard, f"{at}[{index}]", read_suites_of(suites)))
+            named = tuple(READ.array(shard, f"{at}[{index}]", read_parts_of(suites)))
             if not named:
                 raise READ.fail(f"{at}[{index}]", "a shard of at least one suite", "none")
             found.append(named)
@@ -2879,6 +3028,19 @@ def read_reach_deal(
         twice = sorted(suite for suite, count in counted.items() if count > 1)
         if twice:
             raise READ.fail(f"{where}.reach.{leg}", "a deal of each suite once", f"{twice[0]} twice")
+        counts: dict[str, set[int]] = {}
+        for label in counted:
+            suite, shard = labelled_shard(label)
+            counts.setdefault(suite, set()).add(shard[1] if shard else 1)
+        for suite, split in counts.items():
+            wanted = [shard_label(suite, index, count) for count in split if count > 1 for index in range(count)]
+            missing = [label for label in wanted if label not in counted]
+            if len(split) > 1 or missing:
+                raise READ.fail(
+                    f"{where}.reach.{leg}",
+                    f"a deal of {suite} whole or as every shard of one count",
+                    f"none of {missing[0]}" if len(split) == 1 else "more than one of these",
+                )
     return dealt, named_unmeasurable
 
 
@@ -2974,8 +3136,8 @@ def tree_files(root: Path, git: GitClient) -> dict[str, str]:
 
 def selection_difference(earlier: Selected, selected: Selected) -> str | None:
     """What a selection makes otherwise than the one an earlier run judged, other than the commit it is made at: its
-    base, its mutmut release, a module's text, changed lines, mutants, tables, or legs, or the suites that reach the
-    modules with a mutant; None when it makes the same."""
+    base, its mutmut release, a module's text, changed lines, mutants, tables, checks, or legs, or the suites that reach
+    the modules with a mutant; None when it makes the same."""
     if (earlier.base, earlier.mutmut) != (selected.base, selected.mutmut):
         return f"its base and mutmut release were `{earlier.base}` and {earlier.mutmut}"
     before = {chosen.module: chosen for chosen in earlier.modules}
@@ -3096,25 +3258,71 @@ def read_deal(path: Path, selected: Selected) -> dict[str, tuple[int, dict[str, 
     return dealt
 
 
+def joined_parts(parts: Sequence[Reach]) -> Reach:
+    """A suite's reach from the reach of each of its shards, every one measured: each line any of them ran; a line's
+    tests from all that ran it, only where each names the tests that did, since one that ran it outside its tests'
+    own functions leaves the line to the whole suite, as the suite's one run would; and their seconds together."""
+    lines: dict[str, frozenset[int]] = {}
+    tests: dict[str, dict[int, frozenset[str]]] = {}
+    for module in dict.fromkeys(module for part in parts for module in part.lines):
+        ran = [(part.lines.get(module, frozenset[int]()), part.tests.get(module, {})) for part in parts]
+        lines[module] = frozenset().union(*(executed for executed, _ in ran))
+        tests[module] = {
+            line: frozenset().union(*(named[line] for executed, named in ran if line in executed))
+            for line in sorted(lines[module])
+            if all(line in named for executed, named in ran if line in executed)
+        }
+    # A shard pytest could list no test for names none, so its lines run the whole suite, and the count is no test's.
+    return Reach(sum(part.seconds for part in parts), lines, tests, min(part.collected for part in parts))
+
+
+def joined_suites(run: ReachRun, dealt: Iterable[str]) -> ReachRun:
+    """A run whose suites are named as they were `dealt`, a long one by its shards, with each named by its own path: a
+    suite dealt in shards is measured only when each of them is, failed when any failed, naming the shard, and
+    unmeasured otherwise."""
+    parts: dict[str, list[str]] = {}
+    for label in dealt:
+        parts.setdefault(labelled_shard(label)[0], []).append(label)
+    reach: dict[str, Reach] = {}
+    failed: dict[str, str] = {}
+    unmeasured = []
+    for suite, labels in parts.items():
+        broken = [label for label in labels if label in run.failed_suites]
+        if broken == [suite]:
+            failed[suite] = run.failed_suites[suite]
+        elif broken:
+            shard = broken[0].removeprefix(suite).strip(" []")
+            failed[suite] = f"in its {shard} {run.failed_suites[broken[0]]}"
+        elif all(label in run.reach for label in labels):
+            measured = [run.reach[label] for label in labels]
+            reach[suite] = measured[0] if labels == [suite] else joined_parts(measured)
+        else:
+            unmeasured.append(suite)
+    return replace(run, reach=reach, failed_suites=failed, unmeasured_suites=unmeasured)
+
+
 def joined_reach(folder: Path, selected: Selected, leg: str) -> ReachRun:
     """A leg's reach from each of its reach shards' records in `folder`, a shard with none read as unwritten_reach
-    reads it: every suite each measured, each one's failed and unmeasured suites, and the suites the selection names
-    unmeasurable, as one run of shard 0 that reached its end only if every shard did."""
+    reads it: every suite each measured, each one's failed and unmeasured suites, a suite dealt in shards joined as
+    joined_suites joins it, and the suites the selection names unmeasurable, as one run of shard 0 that reached its end
+    only if every shard did."""
     runs = []
     for shard in range(1, len(selected.reach.get(leg, ())) + 1):
         path = folder / reach_name(leg, shard)
         present = file_presence.is_present(path)
         runs.append(read_reach(path, selected, leg, shard) if present else unwritten_reach(leg, selected, shard))
-    return ReachRun(
+    whole = ReachRun(
         leg,
         0,
         len(runs),
         selected.head,
         {suite: measured for run in runs for suite, measured in run.reach.items()},
         {suite: reason for run in runs for suite, reason in run.failed_suites.items()},
-        [*(suite for run in runs for suite in run.unmeasured_suites), *selected.unmeasurable.get(leg, ())],
+        [suite for run in runs for suite in run.unmeasured_suites],
         all(run.ended for run in runs),
     )
+    joined = joined_suites(whole, (label for shard in selected.reach.get(leg, ()) for label in shard))
+    return replace(joined, unmeasured_suites=[*joined.unmeasured_suites, *selected.unmeasurable.get(leg, ())])
 
 
 def measured_record(measured: Reach) -> dict[str, Any]:
@@ -3492,25 +3700,46 @@ def reaching_suites(root: Path, modules: Sequence[str]) -> list[str]:
     ]
 
 
+def reach_cost(leg: str, seconds: float) -> float:
+    """What one run of a suite, or of one shard of it, recorded at `seconds` is expected to cost a leg's reach."""
+    return REACH_START_SECONDS + REACH_SLOWDOWN[leg] * seconds
+
+
+def validation_shards(root: Path, suite: str) -> int:
+    """How many shards Validation runs a suite of a checkout in."""
+    return shard_count(root / suite, RECORDED_TEST_SECONDS.get(suite, {}))
+
+
 def dealt_reach(
-    suites: Sequence[str], seconds: Mapping[str, float]
+    leg: str, suites: Sequence[str], seconds: Mapping[str, float], shards_of: Callable[[str], int]
 ) -> tuple[tuple[tuple[str, ...], ...], tuple[str, ...]]:
-    """A leg's reaching suites dealt into its reach shards by their recorded `seconds`, each shard's in path order, the
-    heaviest first onto the lightest as dealing.deal deals Validation's, and those recorded past REACH_MINUTES, which
-    no shard measures: one shard for each REACH_FILL of what REACH_MINUTES of LEG_WORKERS workers hold, at most
-    MAX_REACH_SHARDS, and none when no suite is dealt."""
-    cost = {suite: seconds.get(suite, MINIMUM_SUITE_SECONDS) for suite in suites}
+    """A leg's reaching suites dealt into its reach shards by what reach_cost expects of their recorded `seconds`, a
+    suite with none recorded read as MINIMUM_SUITE_SECONDS, each shard's in name order, the heaviest first onto the
+    lightest as dealing.deal deals Validation's, and those no shard measures: one shard for each REACH_FILL of what
+    REACH_MINUTES of LEG_WORKERS workers hold, at most MAX_REACH_SHARDS, and none when no suite is dealt.
+
+    A suite expected to cost more than REACH_PART_SECONDS is dealt as the shards `shards_of` says Validation runs it
+    in, each by the name shard_label gives it, and measured by none when one of them is expected past REACH_MINUTES."""
     limit = REACH_MINUTES * 60
-    dealt = [suite for suite in suites if cost[suite] <= limit]
-    unmeasurable = tuple(sorted(suite for suite in suites if cost[suite] > limit))
-    if not dealt:
-        return (), unmeasurable
-    # Each dealt suite weighs at most an hour, less than a shard holds, so no shard is dealt none.
-    count = min(MAX_REACH_SHARDS, math.ceil(sum(cost[suite] for suite in dealt) / (limit * LEG_WORKERS * REACH_FILL)))
-    shards = deal(dealt, count, cost)
-    return tuple(
-        tuple(sorted(suite for suite in dealt if shards[suite] == index)) for index in range(count)
-    ), unmeasurable
+    cost: dict[str, float] = {}
+    unmeasurable = []
+    for suite in suites:
+        recorded = seconds.get(suite, MINIMUM_SUITE_SECONDS)
+        count = shards_of(suite) if reach_cost(leg, recorded) > REACH_PART_SECONDS else 1
+        each = reach_cost(leg, recorded / count)
+        if each > limit:
+            unmeasurable.append(suite)
+        elif count == 1:
+            cost[suite] = each
+        else:
+            cost.update((shard_label(suite, index, count), each) for index in range(count))
+    if not cost:
+        return (), tuple(sorted(unmeasurable))
+    # Each part weighs at most an hour, less than a shard holds, so no shard is dealt none.
+    count = min(MAX_REACH_SHARDS, math.ceil(sum(cost.values()) / (limit * LEG_WORKERS * REACH_FILL)))
+    shards = deal(list(cost), count, cost)
+    dealt = tuple(tuple(sorted(part for part in cost if shards[part] == index)) for index in range(count))
+    return dealt, tuple(sorted(unmeasurable))
 
 
 @dataclass(frozen=True)
@@ -3541,8 +3770,8 @@ class Gate:
     recorded: Callable[[], Mapping[str, Mapping[str, float]]] = recorded_job_seconds
 
     def select(self, tree: Path, modules: Sequence[str]) -> dict[str, Selection]:
-        """Each module's count of changed lines, the mutants of those lines, and the sanction tables holding one, each
-        with the policy that reads it; a changed table no policy reads stops the run."""
+        """Each module's count of changed lines, the mutants of those lines, the sanction tables holding one, each with
+        the policy that reads it, and its own checks holding one; a changed table no policy reads stops the run."""
         policies = policy_tables(tree)
         selected = {}
         for module in modules:
@@ -3562,17 +3791,21 @@ class Gate:
             )
             lines = frozenset(changed_lines(diff))
             source = (tree / module).read_bytes().decode("utf-8")
-            tables = changed_tables(python_reader.parse(source), lines)
+            parsed = python_reader.parse(source)
+            tables = changed_tables(parsed, lines)
             problem = unread_tables(module, tables, policies)
             if problem:
                 raise RuntimeError(problem)
             others = other_sources(tree, module)
+            checks = {name: body for name, body in own_checks(module, parsed, others).items() if lines & set(body)}
+            mutated = lines.difference(*checks.values())
             selected[module] = (
                 len(lines),
                 module_mutants(
-                    module, source, lines, self.generate, functools.cache(functools.partial(named_in, others))
+                    module, source, mutated, self.generate, functools.cache(functools.partial(named_in, others))
                 ),
                 tuple((name, policies[name]) for name in tables),
+                tuple(checks),
             )
         return selected
 
@@ -3584,11 +3817,11 @@ class Gate:
         """Each changed module's selection, as `select` makes it, marked when the Windows leg runs it too."""
         selected = self.select(tree, modules)
         chosen = []
-        for module, (lines, mutants, tables) in selected.items():
+        for module, (lines, mutants, tables, checks) in selected.items():
             text = (tree / module).read_bytes()
             windows = runs_on_windows(module, text.decode("utf-8"))
             digest = hashlib.sha256(text).hexdigest()
-            chosen.append(SelectedModule(module, lines, tuple(mutants), tables, windows, digest))
+            chosen.append(SelectedModule(module, lines, tuple(mutants), tables, windows, digest, checks))
         mutated = [entry.module for entry in chosen if entry.mutants]
         suites = tuple(reaching_suites(self.root, mutated)) if mutated else ()
         made = Selected(self.base, self.version(), tuple(chosen), suites=suites)
@@ -3600,7 +3833,9 @@ class Gate:
             if modules:
                 # The Linux leg runs every module with a mutant, whose reaching suites are the selection's.
                 reaching = suites if modules == mutated else tuple(reaching_suites(self.root, modules))
-                reach[leg], unmeasurable[leg] = dealt_reach(reaching, seconds.get(leg, {}))
+                reach[leg], unmeasurable[leg] = dealt_reach(
+                    leg, reaching, seconds.get(leg, {}), functools.partial(validation_shards, self.root)
+                )
         return replace(made, reach=reach, unmeasurable=unmeasurable)
 
     def mutate(self, trees: Sequence[Path], modules: Sequence[str], started: float) -> Report:
@@ -3877,9 +4112,7 @@ class Gate:
             if chosen.module not in places:
                 continue
             mutants = tuple(chosen.mutants[place] for place in places[chosen.module])
-            modules.append(
-                SelectedModule(chosen.module, chosen.lines, mutants, chosen.tables, chosen.windows, chosen.digest)
-            )
+            modules.append(replace(chosen, mutants=mutants))
         left = f"{sum(map(len, places.values()))} mutants of the {name} leg are left without a verdict"
         print(
             left + (f", by the local run in {local_name(name)}, which this run resumes" if earlier else ""), flush=True
@@ -4009,16 +4242,19 @@ def run_files(folder: Path) -> dict[str, Path]:
         [
             folder,
             *sorted(
-                path
-                for path in folder.iterdir()
-                if not is_run_file(path.name) and file_presence.is_directory(path, other_is_absent=True)
+                (
+                    path
+                    for path in folder.iterdir()
+                    if not is_run_file(path.name) and file_presence.is_directory(path, other_is_absent=True)
+                ),
+                key=path_order,
             ),
         ]
         if file_presence.is_directory(folder)
         else []
     )
     for place in places:
-        for path in sorted(place.iterdir()):
+        for path in sorted(place.iterdir(), key=path_order):
             if not is_run_file(path.name):
                 continue
             reason = file_presence.refusal_reason(path)
@@ -4213,7 +4449,7 @@ def select_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> Non
         count = len(reach[leg])
         print(f"The {leg} leg's reach runs in {count} {'shard' if count == 1 else 'shards'}", flush=True)
         for suite in selected.unmeasurable.get(leg, ()):
-            print(f"The {leg} leg never measures {suite}, recorded past {REACH_MINUTES} minutes", flush=True)
+            print(f"The {leg} leg never measures {suite}, expected past {REACH_MINUTES} minutes", flush=True)
 
 
 def deal_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> None:
