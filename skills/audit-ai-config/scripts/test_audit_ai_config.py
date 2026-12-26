@@ -334,6 +334,10 @@ UNKNOWN_HOOK_EVENT = '{"hooks": {"NoSuchEvent": [{"hooks": [{"type": "command", 
 AGENTS_TEXT = "# Instructions\n\nRun the tests before a pull request.\n"
 
 
+# What a surface's effective sources add beside a root AGENTS.md that only redirects to a CLAUDE.md that is not there.
+REDIRECT_TO_NOTHING = " — AGENTS.md redirects to CLAUDE.md, which is missing, so it adds none"
+
+
 class LayoutsOutsideTheSchemeTests(unittest.TestCase):
     """The generator scheme's classification selects only the scheme's own checks: every agent-support check runs on
     any repository with configuration to read, whatever its layout."""
@@ -778,9 +782,31 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                         _write_fixture(root, {**files, **({"AGENTS.md": REDIRECTING_AGENTS} if redirect else {})})
                         found = audit.check_instruction_layering(root, {"surfaces": ["cloud_agent"]}, scheme=scheme)
                         self.assertEqual(
-                            [("INFO", None, f"Cloud agent: effective sources: {names}")],
+                            [
+                                (
+                                    "INFO",
+                                    None,
+                                    f"Cloud agent: effective sources: {names}{REDIRECT_TO_NOTHING * redirect}",
+                                )
+                            ],
                             [(f.severity, f.path, f.message) for f in found if f.message.startswith("Cloud agent")],
                         )
+
+    def test_a_redirect_to_nothing_is_named_where_an_override_leaves_codex_silent_about_it(self) -> None:
+        # Codex loads the override and never meets the redirect, so only the Copilot surfaces' findings can name it.
+        result = self._audit(
+            {
+                "AGENTS.md": REDIRECTING_AGENTS,
+                "AGENTS.override.md": AGENTS_TEXT,
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                ".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n",
+            }
+        )
+        effective = f"effective sources: .github/copilot-instructions.md{REDIRECT_TO_NOTHING}"
+        self.assertEqual(
+            [f"Cloud agent: {effective}", f"Copilot CLI/app: {effective}"],
+            sorted(f.message for f in result.findings if "redirect" in f.message),
+        )
 
     def test_copilots_own_files_leave_the_cloud_agents_choice_of_agent_file_named(self) -> None:
         for name, message in (
@@ -959,7 +985,10 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             "Copilot CLI/app: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Copilot CLI/app "
             "loads",
         )
-        beside = ("INFO", "Copilot CLI/app: effective sources: .github/copilot-instructions.md")
+        beside = (
+            "INFO",
+            f"Copilot CLI/app: effective sources: .github/copilot-instructions.md{REDIRECT_TO_NOTHING}",
+        )
         held = ("INFO", "Copilot CLI/app: effective sources: CLAUDE.md, AGENTS.md")
         for extra, claude, expected in ((mcp, False, alone), (instructions, False, beside), (mcp, True, held)):
             with self.subTest(extra=extra, claude=claude), tempfile.TemporaryDirectory() as folder:

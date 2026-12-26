@@ -3146,6 +3146,11 @@ class InstructionSources:
         Claude Code's memory page reads it from, and so a CLAUDE.md for a redirect or a root file to stand beside."""
         return self.claude_md or self.dot_claude_md
 
+    @property
+    def redirects_to_nothing(self) -> bool:
+        """Whether the root AGENTS.md only redirects to a CLAUDE.md the repository does not hold."""
+        return self.agents_md and self.agents_redirects and not self.project_claude_md
+
 
 def _instruction_sources(root: Path) -> InstructionSources:
     agents_md = found_file(root, root / "AGENTS.md")
@@ -3305,6 +3310,14 @@ def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -
     ]
 
 
+def _effective_sources(agent: str, names: list[str], sources: InstructionSources) -> Finding:
+    """The sources a surface combines, and a root AGENTS.md that redirects to nothing beside them, which no other
+    finding names where Codex loads an override in its place."""
+    redirect = " — AGENTS.md redirects to CLAUDE.md, which is missing, so it adds none"
+    message = f"{agent}: effective sources: {', '.join(names)}{redirect if sources.redirects_to_nothing else ''}"
+    return Finding("INFO", "layering", message=message)
+
+
 def _codex_root_selection(
     sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
 ) -> list[Finding]:
@@ -3435,13 +3448,12 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
 def _copilot_cli_sources(sources: InstructionSources) -> list[str]:
     """The instruction files and folders Copilot CLI and the Copilot app load, in the order their finding names them:
     a root AGENTS.md that only redirects to a CLAUDE.md the repository does not hold is none."""
-    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     return [
         name
         for name, present in (
             ("CLAUDE.md", sources.claude_md),
             (".claude/CLAUDE.md", sources.dot_claude_md),
-            ("AGENTS.md", sources.agents_md and not broken_redirect),
+            ("AGENTS.md", sources.agents_md and not sources.redirects_to_nothing),
             (".github/copilot-instructions.md", sources.copilot_instructions),
             ("GEMINI.md", sources.gemini_md),
             (".github/instructions", sources.path_instructions),
@@ -3456,16 +3468,11 @@ def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[F
     .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
     repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
     finding of severity `no_source`, as for Codex."""
-    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     effective = _copilot_cli_sources(sources)
-    if broken_redirect and not effective:
+    if sources.redirects_to_nothing and not effective:
         first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
     elif effective:
-        first = Finding(
-            severity="INFO",
-            check="layering",
-            message=f"Copilot CLI/app: effective sources: {', '.join(effective)}",
-        )
+        first = _effective_sources("Copilot CLI/app", effective, sources)
     else:
         first = Finding(
             severity=no_source, check="layering", message="Copilot CLI/app: no instruction sources available"
@@ -3509,11 +3516,10 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
 def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
     """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
     Copilot's own it reads beside one."""
-    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
     copilot_files = _copilot_files(sources)
-    if copilot_files and (broken_redirect or no_agent_file):
-        return Finding("INFO", "layering", message=f"Cloud agent: effective sources: {', '.join(copilot_files)}")
+    if copilot_files and (sources.redirects_to_nothing or no_agent_file):
+        return _effective_sources("Cloud agent", copilot_files, sources)
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
     if not scheme and sources.agents_md and not sources.project_claude_md:
