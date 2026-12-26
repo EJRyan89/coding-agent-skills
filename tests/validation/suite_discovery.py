@@ -51,7 +51,7 @@ from command_wrappers import (
     unwrapped,
     wrapper_name,
 )
-from dealing import deal
+from dealing import deal, shard_of
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job, run_process
 from memoized_walk import MemoizedWalk
 from option_reader import OptionTable, option_table
@@ -326,6 +326,31 @@ def shard_options(index: int, count: int, recorded: Mapping[str, float]) -> list
     return ["--suite-shard", f"{index + 1}/{count}", *costs]
 
 
+# What follows a suite's path in the name of one of its shards.
+SHARD_LABEL = " [shard "
+
+
+def shard_label(suite: str, index: int, count: int) -> str:
+    """The name of shard `index` (from 0) of `count` of a suite, as labelled_shard reads it back."""
+    return f"{suite}{SHARD_LABEL}{index + 1}/{count}]"
+
+
+def labelled_shard(label: str) -> tuple[str, tuple[int, int] | None]:
+    """The suite a name shard_label gives stands for, with the shard's index, from 1, and count, or a name of any other
+    form as a whole suite's, with neither. A shard that is not `<index>/<count>` raises ValueError."""
+    suite, separator, shard = label.partition(SHARD_LABEL)
+    if not separator or not shard.endswith("]"):
+        return label, None
+    return suite, shard_of(shard.removesuffix("]"))
+
+
+def labelled_options(label: str, recorded: Mapping[str, Mapping[str, float]] = RECORDED_TEST_SECONDS) -> list[str]:
+    """The options that run what a name shard_label gives stands for, one shard of its suite, and none for a whole
+    suite's name."""
+    suite, shard = labelled_shard(label)
+    return shard_options(shard[0] - 1, shard[1], recorded.get(suite, {})) if shard else []
+
+
 def run_shard(suite: Path, index: int, count: int, recorded: Mapping[str, float]) -> None:
     with pytest_base() as basetemp:
         options = shard_options(index, count, recorded)
@@ -351,7 +376,7 @@ def suite_jobs(
             continue
         jobs.extend(
             Job(
-                f"{label} [shard {index + 1}/{count}]",
+                shard_label(label, index, count),
                 label,
                 cost / count,
                 functools.partial(run_shard, suite, index, count, seconds),

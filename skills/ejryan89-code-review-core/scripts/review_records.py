@@ -387,6 +387,7 @@ class Coverage(TypedDict):
     unavailable_sources: list[str]
     uncovered_files: NotRequired[list[str]]
     unreviewed_files: NotRequired[dict[str, str]]
+    documents_without_reviewer: NotRequired[list[str]]
 
 
 class DiffRead(TypedDict):
@@ -1459,7 +1460,8 @@ def _record_coverage(request: dict[str, Any]) -> Coverage | None:
     unavailable = sorted(request.get("unavailable_sources", []))
     uncovered = sorted(request.get("uncovered_files", []))
     unreviewed = dict(sorted(request.get("unreviewed_files", {}).items()))
-    if not (unavailable or uncovered or unreviewed):
+    documents = sorted(request.get("documents_without_reviewer", []))
+    if not (unavailable or uncovered or unreviewed or documents):
         return None
     coverage: Coverage = {"unavailable_sources": unavailable}
     if uncovered:
@@ -1470,6 +1472,10 @@ def _record_coverage(request: dict[str, Any]) -> Coverage | None:
         # Binary files of a type the review does not read, with the suffix that matched; they do not make the review
         # INCOMPLETE either.
         coverage["unreviewed_files"] = unreviewed
+    if documents:
+        # Documents a repository's own entrypoint reviewer was given and no document reviewer; they do not make the
+        # review INCOMPLETE either.
+        coverage["documents_without_reviewer"] = documents
     return coverage
 
 
@@ -2250,17 +2256,19 @@ def _validate_pull_request(pull: dict[str, Any]) -> None:
 
 
 def _validate_coverage(review: dict[str, Any], version: int) -> None:
-    """The sources a review could not reach, the files no reviewer covered, and, from version 2, the files of a type
-    the review does not read; an INCOMPLETE review names a source."""
-    # Records written before uncovered files were recorded omit them, and version 1 records have no unreviewed files.
+    """The sources a review could not reach, the files no reviewer covered, the documents no document reviewer read,
+    and, from version 2, the files of a type the review does not read; an INCOMPLETE review names a source."""
+    # Records written before uncovered files or documents without a reviewer were recorded omit them, and version 1
+    # records have no unreviewed files.
     coverage = READ.json_object(
         review.get("coverage", {"unavailable_sources": []}),
         "record.review.coverage",
         required={"unavailable_sources"},
-        optional={"uncovered_files", *(["unreviewed_files"] if version >= 2 else [])},
+        optional={"uncovered_files", "documents_without_reviewer", *(["unreviewed_files"] if version >= 2 else [])},
     )
     unavailable = _read_path_set(coverage["unavailable_sources"], "record.review.coverage.unavailable_sources")
     _read_path_set(coverage.get("uncovered_files", []), "record.review.coverage.uncovered_files")
+    _read_path_set(coverage.get("documents_without_reviewer", []), "record.review.coverage.documents_without_reviewer")
     _validate_unreviewed(coverage.get("unreviewed_files", {}), set(unavailable))
     partial = version >= DIFF_READ_VERSION and partial_diff_readers(review.get("reviewers") or [])
     if review["verdict"] == "INCOMPLETE" and not unavailable and not partial:
@@ -2944,6 +2952,17 @@ def render_markdown(
                 "> **Not reviewed:** no specialist covers these changed files, and the reviewer manifest sets "
                 "`uncovered` to `ignore`, so no reviewer saw them: "
                 + ", ".join(code_span(path) for path in uncovered)
+                + ".",
+                "",
+            ]
+        )
+    documents = coverage.get("documents_without_reviewer", [])
+    if documents:
+        lines.extend(
+            [
+                "> **No document reviewer:** the repository's own reviewer was given these changed documents with the "
+                "rest of the change, and no document reviewer read them: "
+                + ", ".join(code_span(path) for path in documents)
                 + ".",
                 "",
             ]

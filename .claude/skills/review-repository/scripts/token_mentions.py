@@ -75,6 +75,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+import file_presence
 from conditions import (
     DIFF_VARIABLE,
     FAILURE_STATUS,
@@ -273,7 +274,7 @@ def _run() -> int:
     if unset:
         print(unset)
         return FAILURE_STATUS
-    diff = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
+    diff = file_presence.read_regular(Path(os.environ[DIFF_VARIABLE])).decode("utf-8", errors="replace")
     files, refused = read_files(diff, arguments.source_root)
     # The snapshot's recorded exclusions are read only when the diff holds a copy, the one entry they change.
     held = any(file.copied_from is not None for file in files)

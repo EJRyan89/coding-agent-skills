@@ -93,6 +93,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import file_presence
 import frontmatter
 import json_writer
 import skill_inventory
@@ -746,7 +747,7 @@ def _run(arguments: list[str] | None) -> int:
     if missing:
         print(single_line(f"FAILED {' and '.join(missing)} not set; a review sets them for a condition"))
         return FAILURE_STATUS
-    text = Path(os.environ[CONDITION_DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
+    text = file_presence.read_regular(Path(os.environ[CONDITION_DIFF_VARIABLE])).decode("utf-8", errors="replace")
     root = Path(given.source_root).absolute()
     return run(root, text, Path(os.environ[CONDITION_OUTPUT_VARIABLE]), clock=time.monotonic)
 

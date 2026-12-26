@@ -1340,6 +1340,31 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(RecordError, "must list its unavailable sources"):
             validate_record(broken)
 
+    def test_a_malformed_list_of_documents_without_a_reviewer_is_refused_naming_its_place(self) -> None:
+        from review_records import RecordError, RecordFieldError, validate_record
+
+        request, _ = self.request()
+        request["coverage"] = cast(RequestCoverage, {"unavailable_sources": []})
+        record = self.record(request, [self.finding("SUGGESTION")], uncovered=["README.md"])
+        field = "record.review.coverage.documents_without_reviewer"
+        documents: Any
+        for documents, path, expected, found in (
+            ("README.md", field, "an array", 'string "README.md"'),
+            ([""], f"{field}[0]", "a non-empty string", "an empty string"),
+            ([3], f"{field}[0]", "a non-empty string", "integer 3"),
+        ):
+            broken = json.loads(json.dumps(record))
+            broken["review"]["coverage"]["documents_without_reviewer"] = documents
+            with (
+                self.subTest(documents=documents),
+                self.assertRaisesRegex(RecordFieldError, field_pattern(path, expected, found)),
+            ):
+                validate_record(broken)
+        broken = json.loads(json.dumps(record))
+        broken["review"]["coverage"]["documents_without_reviewer"] = ["a.md", "a.md"]
+        with self.assertRaisesRegex(RecordError, "coverage is malformed"):
+            validate_record(broken)
+
     def test_uncovered_files_a_manifest_ignores_are_listed_without_making_the_review_incomplete(self) -> None:
         from review_records import RecordError, RecordFieldError, render_markdown, validate_record
 

@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import file_presence
 import json_reader
 from diff_paths import DRIVE
 from typed_fields import FieldError, FieldReader
@@ -225,7 +226,7 @@ def shipped_files(path: Path | None = None) -> tuple[RegenerableFile, ...]:
 @functools.cache
 def _read(path: Path) -> tuple[tuple[Regenerable, ...], tuple[RegenerableFile, ...], tuple[str, ...]]:
     try:
-        document = json_reader.loads(path.read_text(encoding="utf-8"))
+        document = json_reader.loads(file_presence.read_regular_text(path))
     except (OSError, ValueError) as exc:
         raise PolicyError(f"cannot read the cleanup policy {path.as_posix()}: {exc}") from exc
     fields = READ.json_object(

@@ -623,6 +623,7 @@ def record_fixtures() -> list[ReviewRecord]:
             ci=CI_FAILING,
             unavailable_sources=["assets/large.txt"],
             uncovered_files=["build/settings.props"],
+            documents_without_reviewer=["docs/plan.md"],
             unreviewed_files={"assets/setup.msi": ".msi"},
             github_comments=COMMENTS,
             reviewers=[
