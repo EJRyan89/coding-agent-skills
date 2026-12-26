@@ -2270,7 +2270,7 @@ brief repeats or stands in for.
   `.claude/skills/review-repository/references/sibling-spellings.md`
 - **Guard:** `tests/fixtures/skill-evals/review-repository/input-body`, which evaluate-skill runs on each model
   and which fails a review in which sibling-spellings raises no MUST_FIX Missed sibling on the fix's added lines whose
-  cited code starts at a line the open form passes through; it does not read which form the finding's text names.
+  cited code starts at a line the open form passes through and whose title names that form, by its option or by what it sends.
   Whether the rest of an instruction still matches the code it describes is a judgment no policy can read:
   validation compares each rendered reviewer prompt with its sample under docs/runtime-prompts, which shows a change
   in the prompt but not drift in the code it describes. The release audit and the twin sweep before each tag read the

@@ -137,7 +137,7 @@ Each expectation is a statement over the record, checked here by script and neve
 rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding may be anchored at, any of them:
 
   {"kind": "finding", "path": P, "lines": [N, ...], "severity": S, "category": C, "source": R,
-   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A}
+   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A, "mentions": ["<text>", ...]}
       a finding at P on one of the lines, at least as severe as S, and of category C, matched ignoring case, when
       `category` is given; a scenario whose manifest declares finding_categories names one of them; and raised by the
       reviewer R, one of those its `source` names, when `source` is given, so another reviewer's catch alone does not
@@ -146,10 +146,14 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
       a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff. With `analyzer`,
       that same finding's analyzer coverage is A, one of the core's coverages; its tool and rule are not judged, since
       a model may name a sibling rule correctly and the pipeline holds an available tool to the repository's
-      analyzer inventory
+      analyzer inventory. With `mentions`, that same finding's title holds any one of the texts, matched ignoring
+      case, so a finding there about another defect does not meet it. They judge the title's words, not whether the
+      finding is right: a finding that meets all but them fails it, and the reason gives its title and starts `none of
+      its texts in a title`. One that meets all but S fails it as `caught below severity`, and any other failure is
+      `no finding`
   {"kind": "finding", "at": [{"path": P, "lines": [N, ...]}, ...], "severity": S, ...}
       `at` in place of `path` and `lines`: a finding at any one of two places or more, on distinct paths, meets it,
-      held to the same severity, `category`, `source`, `cited`, and `analyzer`, for a defect a reviewer may fairly
+      held to the same severity and the same other fields, for a defect a reviewer may fairly
       anchor at any file it passes through; each place is held on its own to the load's checks below
   {"kind": "no_finding_above", "severity": S, "paths": [P, ...], "lines": [N, ...], "source": R}
       no finding more severe than S on the paths, or on any path when `paths` is left out; with `lines`, which takes
@@ -403,8 +407,9 @@ otherwise as they are for one run:
 A run then prints, between a `CITATION BEGIN` and a `CITATION END` line, the Markdown a pull request's Validation
 section cites it with: the command, a table with one row per scenario and one column per model, each cell the
 expectations passed of those checked over every run, followed over several runs by `(<passed>/<runs> runs)`, the
-RUNS line's count, or `(<passed>/<runs> runs; varies)` for a scenario marked varies, and in a text fence the RUNTIME,
-REVIEWER, and GUARDED lines, each NOT_COUNTED line with its reason as the results file records it, and each
+RUNS line's count, or `(<passed>/<runs> runs; varies)` for a scenario marked varies, and ending with the expectations
+whose finding was caught below its severity, when there are any, as in `4/5 (1 below severity)`, and in a text fence
+the RUNTIME, REVIEWER, and GUARDED lines, each NOT_COUNTED line with its reason as the results file records it, and each
 judgment's FAIL line, so the block names no path of the machine. With --records, the table alone follows the
 outcomes. Then `WROTE <file>` when --write replaced the skill's
 rows in docs/skill-evaluations.md, and `REMOVED "<dir>"` when nothing failed and the home is gone; otherwise the home
@@ -436,12 +441,14 @@ text it encodes, as it reads a row written before cells were encoded. A row's Ru
 marked as varying, or of every scenario when each is, and with more than one, each scenario's counts in By scenario end
 with the runs that passed every expectation, of the runs judged, as the citation's cells do; a marked scenario's always
 do, ending `; varies` inside the parentheses, as `2/3 (2/3 runs; varies)`, in the citation's cells too, a separator no
-cell splits on; a run none of whose judged part ran, reviewers or a trigger scenario's sessions, is left out of both
-counts, as a scenario none of whose runs held a judgment is `not run`, except a by-name run's `resolved` judged on the
-session's calls alone, which counts as that run's one expectation, and makes a model none of whose reviewers ran a row
-whose Model ID is `none`. Such a run counts among the scenario's runs only when that `resolved` failed, as a run that
-failed, so a run that measured nothing of the reviewers never counts as one that passed. Several runs none of which
-counts read `(0/0 runs)`, so the cell still says the scenario ran several times.
+cell splits on. The expectations whose finding was caught below its severity, which count as failed, come last inside
+the parentheses, when there are any, as `2/3 (2/3 runs; varies; 1 below severity)`. A run none of whose judged part
+ran, reviewers or a trigger scenario's sessions, is left out of both counts, as a scenario none of whose runs held a
+judgment is `not run`, except a by-name run's `resolved` judged on the session's calls alone, which counts as that
+run's one expectation, and makes a model none of whose reviewers ran a row whose Model ID is `none`. Such a run counts
+among the scenario's runs only when that `resolved` failed, as a run that failed, so a run that measured nothing of
+the reviewers never counts as one that passed. Several runs none of which counts read `(0/0 runs)`, so the cell still
+says the scenario ran several times.
 
 Exit status:
   0  no FAIL, FAILED, or DEPLOY_FAILED line

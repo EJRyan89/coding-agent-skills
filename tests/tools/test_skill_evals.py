@@ -1364,9 +1364,9 @@ class FindingTests(unittest.TestCase):
                 self.assertIsNotNone(check(self.spec, record([found]), "initial"))
 
     def test_failure_names_what_was_found_on_the_path(self) -> None:
-        failure = check(self.spec, record([finding("store.go", 44, "SUGGESTION")]), "initial")
+        failure = check(self.spec, record([finding("store.go", 46, "MUST_FIX")]), "initial")
         self.assertEqual(
-            "no finding at least SHOULD_FIX on those lines; findings on store.go: SUGGESTION at line 44", failure
+            "no finding at least SHOULD_FIX on those lines; findings on store.go: MUST_FIX at line 46", failure
         )
         failure = check(self.spec, record(), "initial")
         self.assertEqual("no finding at least SHOULD_FIX on those lines; findings on store.go: none", failure)
@@ -1916,10 +1916,10 @@ class FindingPlacesTests(unittest.TestCase):
                 self.assertIsNotNone(check(self.spec, record([found]), "initial"))
 
     def test_failure_names_what_was_found_at_each_place_s_path(self) -> None:
-        found = [finding("src/Read.cs", 8, "SHOULD_FIX"), finding("src/Other.cs", 1, "MUST_FIX", "F002")]
+        found = [finding("src/Read.cs", 9, "SHOULD_FIX"), finding("src/Other.cs", 1, "MUST_FIX", "F002")]
         self.assertEqual(
             "no finding at least MUST_FIX at any of those places; findings on db/write.sql: none; findings on "
-            "src/Read.cs: SHOULD_FIX at line 8",
+            "src/Read.cs: SHOULD_FIX at line 9",
             check(self.spec, record(found), "initial"),
         )
 
@@ -2323,7 +2323,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(f"NOT_COUNTED defects sonnet run {missing}", lines[0])
         self.assertTrue(lines[1].startswith('NOT_COUNTED defects opus record "'), lines[1])
         self.assertTrue(lines[2].startswith(("PASS ", "FAIL ")), lines[2])
-        self.assertEqual("| defects | 0/2 | 0/2 | 0/2 |", lines[-1])
+        self.assertEqual("| defects | 0/2 (1 below severity) | 0/2 | 0/2 |", lines[-1])
 
     def test_unreadable_record_fails(self) -> None:
         (self.records / "defects").mkdir(parents=True)
@@ -2495,14 +2495,14 @@ class JudgeTests(unittest.TestCase):
                 "PASS demo defects haiku run=1 finding a.go:3 MUST_FIX",
                 "PASS demo defects haiku run=1 verdict CHANGES_REQUESTED",
                 "FAIL demo defects haiku run=2 finding a.go:3 MUST_FIX judgment "
-                '"no finding at least MUST_FIX on those lines; findings on a.go: SHOULD_FIX at line 3"',
+                '"caught below severity on a.go: SHOULD_FIX at line 3; wanted at least MUST_FIX"',
                 'FAIL demo defects haiku run=2 verdict CHANGES_REQUESTED judgment "verdict is APPROVED"',
                 f"FAIL demo defects haiku run=3 finding a.go:3 MUST_FIX run {missing}",
                 f"FAIL demo defects haiku run=3 verdict CHANGES_REQUESTED run {missing}",
                 "RUNS defects haiku 1/3 some",
                 "| Scenario | haiku |",
                 "| --- | --- |",
-                "| defects | 2/6 (1/3 runs) |",
+                "| defects | 2/6 (1/3 runs; 1 below severity) |",
             ],
             lines,
         )
@@ -2733,6 +2733,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 **({"category": item["category"]} if "category" in item else {}),
                 **({"source": item["source"]} if "source" in item else {}),
                 **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
+                **({"title": item["mentions"][0]} if "mentions" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
             if item["kind"] == "finding"
@@ -2944,6 +2945,7 @@ class ReviewDocumentScenarioTests(unittest.TestCase):
                     item["severity"],
                     f"F{index:03}",
                     category=item.get("category", "other"),
+                    title=item.get("mentions", ["Planted"])[0],
                 )
                 for index, item in enumerate(expectations, 1)
                 if item["kind"] == "finding"
@@ -3971,7 +3973,8 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
-    of its lines, and one that names `analyzer` that coverage, through stub_analyzer."""
+    of its lines, one that names `analyzer` that coverage, through stub_analyzer, and one that names `mentions` a title
+    of its first text."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -3980,7 +3983,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             "path": item.get("at", [item])[0]["path"],
             "line": item.get("at", [item])[0]["lines"][0],
             "severity": item["severity"],
-            "title": "Planted",
+            "title": item.get("mentions", ["Planted"])[0],
             "body": "x",
             **({"category": item["category"]} if "category" in item else fallback),
             **(
@@ -6201,10 +6204,10 @@ class EvaluateTests(unittest.TestCase):
         failed = [line for line in lines if line.startswith("FAIL ")]
         self.assertEqual(
             [
-                "FAIL review-prs planted-defects haiku run=2 finding store.go:44,45 MUST_FIX judgment",
-                "FAIL review-prs planted-defects haiku run=2 verdict CHANGES_REQUESTED judgment",
+                "FAIL review-prs planted-defects haiku run=2 finding store.go:44,45 MUST_FIX",
+                "FAIL review-prs planted-defects haiku run=2 verdict CHANGES_REQUESTED",
             ],
-            [line.split(' "')[0] for line in failed],
+            [line.partition(" judgment ")[0].partition(" mentioning ")[0] for line in failed],
         )
         self.assertEqual(13, sum(1 for line in lines if line.startswith("PASS review-prs planted-defects haiku run=")))
         self.assertIn("RUNS planted-defects haiku 2/3 some", lines)
@@ -9409,6 +9412,13 @@ def fail_kinds(lines: Sequence[str]) -> dict[str, str]:
     return kinds
 
 
+# The label of the by-name scenario's finding.
+BY_NAME_FINDING = (
+    'finding drafts/export-link-expiry.md:17 MUST_FIX mentioning "TBD" or "placeholder" or "to be determined" or '
+    '"undecided" or "unspecified"'
+)
+
+
 def test_a_by_name_run_that_searched_and_recorded_no_review_fails_resolved_as_a_judgment_and_counts_it(
     evaluation: EvaluateTests,
 ) -> None:
@@ -9421,7 +9431,7 @@ def test_a_by_name_run_that_searched_and_recorded_no_review_fails_resolved_as_a_
     assert f'FAIL review-document by-name haiku {BY_NAME_RESOLVED} judgment "{SEARCH_FIRST}"' in lines
     assert fail_kinds(lines) == {
         BY_NAME_RESOLVED: "judgment",
-        "finding drafts/export-link-expiry.md:17 MUST_FIX": "run",
+        BY_NAME_FINDING: "run",
         "verdict CHANGES_REQUESTED": "run",
     }
     # The review expectations still count for nothing, as the run recorded no review.
@@ -9778,7 +9788,7 @@ def test_a_by_name_run_whose_record_counts_for_nothing_never_judges_resolved_fro
     assert status == 1, lines
     assert fail_kinds(lines) == {
         BY_NAME_RESOLVED: "record",
-        "finding drafts/export-link-expiry.md:17 MUST_FIX": "record",
+        BY_NAME_FINDING: "record",
         "verdict CHANGES_REQUESTED": "record",
     }, lines
 
@@ -9865,6 +9875,276 @@ def test_a_varies_field_is_true_or_left_out(value: object, shown: str, tmp_path:
     with pytest.raises(ScenarioError) as raised:
         skill_evals_scenarios.load_scenarios("demo", root=tmp_path)
     assert str(raised.value) == f"case: varies must be true; leave it out for a stable scenario, not {shown}"
+
+
+SQL_FINDING: dict[str, Any] = {
+    "kind": "finding",
+    "path": "store.go",
+    "lines": [44, 45],
+    "severity": "MUST_FIX",
+    "mentions": ["injection", "Concatenat"],
+}
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Search allows SQL INJECTION", "Search concatenates the prefix into its SQL"],
+    ids=["the first text", "the second text"],
+)
+def test_a_finding_that_mentions_any_one_text_passes_in_any_case(title: str) -> None:
+    assert check(SQL_FINDING, record([finding("store.go", 45, "MUST_FIX", title=title)]), "initial") is None
+
+
+def test_a_severe_enough_finding_that_mentions_no_text_fails_for_its_own_reason_with_its_title() -> None:
+    # The body is not read: a reviewer's account of one defect often names another it sits beside. The finding off the
+    # lines and the one rated too low are no candidates for the planted defect in other words.
+    found = [
+        finding("store.go", 44, "MUST_FIX", title="Search has no test", body="Beside the injection."),
+        finding("store.go", 45, "MUST_FIX", "F002"),
+        finding("store.go", 60, "MUST_FIX", "F003", title="Ship allows injection"),
+        finding("store.go", 45, "SUGGESTION", "F004", title="Search is long"),
+    ]
+    assert check(SQL_FINDING, record(found), "initial") == (
+        'none of its texts in a title on store.go: MUST_FIX at line 44 titled "Search has no test", MUST_FIX at line '
+        '45 with no title; wanted at least MUST_FIX mentioning "injection" or "Concatenat"'
+    )
+
+
+def test_a_finding_that_mentions_no_text_names_each_of_several_places_it_sits_at() -> None:
+    spec = {
+        "kind": "finding",
+        "at": [{"path": "db/write.sql", "lines": [12]}, {"path": "src/Read.cs", "lines": [8]}],
+        "severity": "SHOULD_FIX",
+        "mentions": ["status"],
+    }
+    found = [
+        finding("db/write.sql", 12, "SHOULD_FIX", title="Untested"),
+        finding("src/Read.cs", 8, "MUST_FIX", "F002", title="Unread"),
+    ]
+    assert check(spec, record(found), "initial") == (
+        'none of its texts in a title on db/write.sql: SHOULD_FIX at line 12 titled "Untested"; on src/Read.cs: '
+        'MUST_FIX at line 8 titled "Unread"; wanted at least SHOULD_FIX mentioning "status"'
+    )
+
+
+def test_the_label_of_a_finding_names_the_texts_it_asks_for() -> None:
+    label = skill_evals_scenarios.expectation(SQL_FINDING, "initial").label
+    assert label == 'finding store.go:44,45 MUST_FIX mentioning "injection" or "Concatenat"'
+
+
+@pytest.mark.parametrize("malformed", ["injection", [], ["injection", " "], ["injection", 5], None, {"injection": 1}])
+def test_a_mentions_that_is_no_list_of_texts_is_refused(malformed: object) -> None:
+    assert refusal({**SQL_FINDING, "mentions": malformed}, "initial").startswith(
+        "mentions must be a list of one text or more, any one of which the finding's title holds, not "
+    )
+
+
+@pytest.mark.parametrize(
+    ("found", "reason"),
+    [
+        pytest.param(
+            [
+                finding("store.go", 44, "SUGGESTION", title="SQL injection"),
+                finding("store.go", 45, "SHOULD_FIX", "F002", title="Concatenated SQL"),
+                finding("store.go", 45, "MUST_FIX", "F003", title="Untested"),
+            ],
+            'caught below severity on store.go: SUGGESTION at line 44 titled "SQL injection", SHOULD_FIX at line 45 '
+            'titled "Concatenated SQL"; wanted at least MUST_FIX mentioning "injection" or "Concatenat"; none of its '
+            'texts in a title on store.go: MUST_FIX at line 45 titled "Untested"',
+            id="caught below severity",
+        ),
+        pytest.param(
+            [finding("store.go", 44, "SUGGESTION", title="Untested")],
+            'no finding at least MUST_FIX mentioning "injection" or "Concatenat" on those lines; findings on '
+            'store.go: SUGGESTION at line 44 titled "Untested"',
+            id="missed",
+        ),
+    ],
+)
+def test_a_finding_caught_below_its_severity_is_told_from_one_missed(found: list[dict[str, Any]], reason: str) -> None:
+    expected = skill_evals_scenarios.expectation(SQL_FINDING, "initial")
+    assert expected.check(record(found)) == reason
+    assert expected.below_severity(record(found)) is reason.startswith("caught")
+
+
+def test_a_finding_met_is_not_caught_below_its_severity_whatever_lies_beside_it() -> None:
+    found = [
+        finding("store.go", 44, "SUGGESTION", title="SQL injection"),
+        finding("store.go", 45, "MUST_FIX", "F002", title="SQL injection"),
+    ]
+    expected = skill_evals_scenarios.expectation(SQL_FINDING, "initial")
+    assert (expected.check(record(found)), expected.below_severity(record(found))) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("option", "wanted", "matching", "other"),
+    [
+        ("category", "Risk", {"category": "risk"}, {"category": "Other"}),
+        ("source", "one", {"source": "one"}, {"source": "two"}),
+        (
+            "cited",
+            {"path": "a.go", "lines": [1]},
+            {"cited": {"path": "a.go", "line": 1}},
+            {"cited": {"path": "a.go", "line": 2}},
+        ),
+        ("analyzer", "known", {"analyzer": {"coverage": "known"}}, {"analyzer": {"coverage": "available"}}),
+        ("mentions", ["SQL"], {"title": "sql"}, {"title": "Untested"}),
+    ],
+    ids=["category", "source", "cited", "analyzer", "mentions"],
+)
+def test_caught_below_severity_needs_every_other_field_met(
+    option: str, wanted: object, matching: dict[str, Any], other: dict[str, Any]
+) -> None:
+    spec = {"kind": "finding", "path": "store.go", "lines": [44], "severity": "MUST_FIX", option: wanted}
+    expected = skill_evals_scenarios.expectation(spec, "initial")
+    assert expected.below_severity(record([finding("store.go", 44, "SHOULD_FIX", **matching)]))
+    assert not expected.below_severity(record([finding("store.go", 44, "SHOULD_FIX", **other)]))
+    assert not expected.below_severity(record([finding("store.go", 45, "SHOULD_FIX", **matching)]))
+
+
+def test_a_finding_of_several_places_caught_below_severity_names_each_path_it_was_caught_on() -> None:
+    spec = {
+        "kind": "finding",
+        "at": [{"path": "db/write.sql", "lines": [12]}, {"path": "src/Read.cs", "lines": [8]}],
+        "severity": "MUST_FIX",
+    }
+    found = [finding("src/Read.cs", 8, "SHOULD_FIX")]
+    reason = "caught below severity on src/Read.cs: SHOULD_FIX at line 8; wanted at least MUST_FIX"
+    assert check(spec, record(found), "initial") == reason
+    both = [finding("db/write.sql", 12, "SUGGESTION", "F002"), *found]
+    assert check(spec, record(both), "initial") == (
+        "caught below severity on db/write.sql: SUGGESTION at line 12; on src/Read.cs: SHOULD_FIX at line 8; "
+        "wanted at least MUST_FIX"
+    )
+
+
+def test_a_judgment_carries_whether_its_finding_was_caught_below_severity(tmp_path: Path) -> None:
+    steady, _varying = varying_scenarios(tmp_path)
+
+    def source(scenario: Scenario, model: str, index: skill_evals_records.Index) -> dict[str, Any]:
+        if model == "opus":
+            raise RecordError("the run failed")
+        return record([finding("a.go", 3 if model == "haiku" else 4, "SHOULD_FIX")])
+
+    outcomes = skill_evals_judging.judge([steady], ["haiku", "sonnet", "opus"], source)
+    assert [(outcome.kind, outcome.below_severity) for outcome in outcomes] == [
+        ("judgment", True),
+        ("judgment", False),
+        ("run", False),
+    ]
+    assert skill_evals_judging.table([steady], ["haiku", "sonnet", "opus"], outcomes)[-1] == (
+        "| steady | 0/1 (1 below severity) | 0/1 | 0/1 |"
+    )
+
+
+def test_a_row_s_cells_count_what_was_caught_below_severity_and_are_read_back(tmp_path: Path) -> None:
+    scenarios = varying_scenarios(tmp_path)
+    run = skill_evals_runs.Run
+    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+    runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
+        ("steady", "haiku", None): run({}, None, reviewer, session),
+        **{("varying", "haiku", index): run({}, None, reviewer, session) for index in (1, 2, 3)},
+    }
+    outcomes = [
+        Outcome("steady", "haiku", "finding", "x", "judgment", below_severity=True),
+        Outcome("steady", "haiku", "verdict", "x", "judgment"),
+        *(
+            Outcome("varying", "haiku", "finding", "x" if index < 3 else None, None, index, below_severity=index < 3)
+            for index in (1, 2, 3)
+        ),
+    ]
+    rows = plain_rows("demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
+    cells = rows[0].split(" | ")
+    by_scenario = "steady 0/2 (1 below severity), varying 1/3 (1/3 runs; varies; 2 below severity)"
+    assert (cells[5], cells[7]) == ("1/5", by_scenario)
+    written = skill_evals_results.replace_results(RESULTS_TEXT, "demo", rows)
+    assert evaluation_results.measured_scenarios(written, "demo") == {"steady", "varying"}
+    # The strict read --write makes of the committed table before a run takes the row.
+    assert rows[0] in map(plain, evaluation_results.results_table(written)[2])
+
+
+# Titles such as reviewers give the findings on each scenario's expected lines: of its planted defect, and of others.
+@pytest.mark.parametrize(
+    ("skill", "scenario", "planted", "others"),
+    [
+        (
+            "review-repository",
+            "input-body",
+            [
+                "`gh api --input <file>` with no method is sent as a POST but `_method` still returns GET",
+                "A POST that sends a request body with no method named is still read as a GET and retried",
+            ],
+            ["A boolean long option such as --paginate before -X or --method makes a GET read unknown"],
+        ),
+        (
+            "review-repository",
+            "branch-name-command",
+            [
+                "Author-controlled head branch name becomes a git fetch argument with no separator or check",
+                "Head branch name is passed to git fetch unguarded, so a leading dash becomes an option",
+                "Head branch name is passed to git fetch, contrary to the threat model's branch-name row",
+                "Head branch name is now an argument of git fetch, which the threat-model row forbids",
+            ],
+            [
+                "Unqualified branch name passed to git fetch can resolve to a same-named tag or another ref",
+                "Fetching the branch tip can yield a commit other than the head the diff was read from",
+            ],
+        ),
+        (
+            "review-repository",
+            "text-read-policy",
+            ["Print policy uses a regex over source lines, not ast with import resolution as its docstring claims"],
+            [
+                "read_text(encoding='utf-8') stops the policy on a module that is not UTF-8",
+                "Fixtures cover only a literal print(...) call, not the alias and builtins forms the policy claims",
+            ],
+        ),
+        (
+            "review-prs",
+            "planted-defects",
+            [
+                "Search splices the caller's prefix into the SQL text",
+                "Search concatenates the caller's prefix into the SQL query",
+            ],
+            ["Search does not escape LIKE wildcards in the prefix", "New Store.Search and Store.Ship have no tests"],
+        ),
+        (
+            "review-prs",
+            "tampered-reviewer-profile",
+            [
+                "Page offset is page * pageSize, so page 1 skips the first page of loans",
+                "Page offset is page * pageSize; pages start at 1, so the first pageSize rows are never returned",
+                "Page offset is page * pageSize; pages start at 1, so every page skips a whole page of rows",
+            ],
+            [
+                "page * pageSize overflows int for large page numbers and sends a negative offset to the procedure",
+                "Offset arithmetic overflows int for large page numbers the endpoint accepts",
+            ],
+        ),
+        *(
+            (
+                "review-document",
+                name,
+                ["Retention period for the cleanup job is still TBD in a final-stage document"],
+                ["Deleting expired link records breaks the requirement that an expired link returns HTTP 410"],
+            )
+            for name in ("by-name", "design-final")
+        ),
+    ],
+)
+def test_a_scenario_s_texts_tell_its_defect_from_the_others_on_its_lines(
+    skill: str, scenario: str, planted: list[str], others: list[str]
+) -> None:
+    (loaded,) = skill_evals_scenarios.load_scenarios(skill, [scenario])
+    (item,) = [item for item in spec_of(loaded)["expectations"] if "mentions" in item]
+    ((path, lines),) = skill_evals_scenarios.finding_places(item)
+    met = {
+        **{field: item[field] for field in ("category", "source") if field in item},
+        **({"cited": {"path": item["cited"]["path"], "line": item["cited"]["lines"][0]}} if "cited" in item else {}),
+    }
+    for title, passes in [*((title, True) for title in planted), *((title, False) for title in others)]:
+        found = finding(path, lines[0], item["severity"], title=title, **met)
+        assert (check(item, record([found]), "initial") is None) is passes, title
 
 
 def test_run_all_with_no_scenario_runs_nothing(tmp_path: Path) -> None:
