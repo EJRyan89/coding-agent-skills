@@ -1033,18 +1033,24 @@ or removed fails validation until its pattern follows it.
   before its lock whatever the flag. For the recovery step itself, `deployer.journal:pending_runs` runs recovery's own
   steps, in recovery's order, against `deployer.recovery_io:PreviewIO`, which holds each move and deletion in memory,
   so a run recovery would stop on is refused, with the lines its recovery will print, before
-  `deployer.report:stop_for_pending_recovery` promises it.
+  `deployer.report:stop_for_pending_recovery` promises it. For the writes, `deployer.platform_support:refused_write`
+  asks whether this account can write at a path, writing nothing: `deployer.lock:check_holder` asks it of the lock,
+  `deployer.journal:refuse_unwritable` of every other place whose refusal would stop the run, in the order it writes
+  them, and `deployer.recovery_io:PreviewIO` and `deployer.journal:pending_runs` of those that would stop a recovery.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   a table of each state the deployment refuses before it recovers, each with a pending recovery beside it and without,
   `tests/deployer/test_source_validation.py::OtherCheckoutTests::test_a_dry_run_with_take_over_source_from_a_linked_worktree_is_refused_as_the_deployment_refuses_it`,
   and `tests/deployer/test_recovery_preview.py::PendingRunPreviewTests`, each form recovery refuses after a step that
-  changes the tree, refused by the dry run with recovery's own lines and the home unchanged
+  changes the tree, refused by the dry run with recovery's own lines and the home unchanged, and
+  `tests/deployer/test_write_access.py::WriteAccessTests`, each place this account cannot write, refused by the dry run
+  with the deployment's line
 - **Search for:** a `return` in `_dry_run` or another preview before a check its run makes first, such as
   `stop_for_pending_recovery(` before `check_holder(` or `_reject_other_checkout(`, or a preview of a step that judges
   each step against the tree as it stands rather than the tree the steps before it would leave; a `--dry-run` branch
   taken before a check the full run takes, such as the lock a preview never acquires but must still judge; an option a
-  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
-- **Examples:** #2293, #2313, #3377
+  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s; a
+  preview of a run that writes, made without asking whether it can write there.
+- **Examples:** #2293, #2313, #3377, #3387
 
 ### A re-check compares with the first read its answer rests on
 
@@ -1416,7 +1422,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `pull_carried:carried`, `review_insights:decide_custom`, which decides only the custom-candidate rules
   whose IDs the user was shown, `review_records:review_identity`, a review's repository, number, head, base tip, and
   version, so a reader that groups, compares, or relays reviews never takes a later review of one head, as a
-  re-review on another base is, for the one before
+  re-review on another base is, for the one before, `github_remote:remote_repository`, the GitHub repository git
+  fetches a remote from, so a pull request that decides a branch's deletion is the one its commits went to
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_pull_carried.py::CarriedTests`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_a_worktree_at_main_that_reuses_a_merged_branch_s_name_is_not_named`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_a_worktree_with_its_own_commit_that_reuses_a_merged_branch_s_name_is_not_named`,
@@ -1425,7 +1432,9 @@ or removed fails validation until its pattern follows it.
   `skills/review-insights/scripts/test_review_insights.py::AnalyzerTests::test_custom_candidates_a_regenerated_report_added_are_refused_and_nothing_is_decided`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_reviews_are_keyed_only_by_their_one_helper_s_identity`,
   `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`,
-  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::PriorJudgeTests::test_a_category_other_reviewers_share_changes_nothing`
+  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::PriorJudgeTests::test_a_category_other_reviewers_share_changes_nothing`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_remote_s_url_is_read_only_through_its_one_helper`,
+  `skills/repo-cleanup/scripts/test_repo_cleanup.py::SweepTests::test_a_pull_request_merged_only_in_the_repository_origin_was_rewritten_from_deletes_nothing`
 - **Search for:** a branch, a ref, or a path compared by name, `== branch` or `in branches`, in a decision that a
   pull request is merged, a worktree retired, or a file owned; a `headRefName` read where a `headRefOid` or a commit
   is meant; a name or a head read from another repository's pull request, `isCrossRepository` true, in a decision
@@ -1433,9 +1442,11 @@ or removed fails validation until its pattern follows it.
   as the union of the flags or the count of the items a question named, rather than the items' own IDs, so an item
   added since passes as confirmed; a review keyed, relayed, or retried by its head alone, `["pull_request"]["head_sha"]`
   as a key, "once per head", or a fake change detector's `since_sha == head_sha`, where the same head on another base
-  is another review; the reviewer that raised a finding read from the finding's `category`, which several reviewers may
-  hold and a merge may take from another, where its `source` names each.
-- **Examples:** #1901, #2238, #2722, #3182, #4744
+  is another review; `"--get-all"`, `"--get"`, or `"get-url"` of a remote's URL outside `github_remote.py`, where the
+  configured URL and the one `insteadOf` makes of it can name two repositories; the reviewer that raised a finding read
+  from the finding's `category`, which several reviewers may hold and a merge may take from another, where its `source`
+  names each.
+- **Examples:** #1901, #2238, #2722, #3182, #3244, #4744
 
 ### A time option is a positive finite number of seconds
 
@@ -1704,18 +1715,18 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** A Bash suite that sets `pipefail` reads text it matches from a here-string, and a first line by parameter
   expansion, never through a pipe into a reader that exits early: `grep -q`, `-m`, `-l`, or `-L`, `rg -q`, `-m`, or
-  `-l`, or `head`.
-- **Why:** `grep -q` exits at its match and `head` at its count, the writer then fails with `SIGPIPE`, and `pipefail`
-  makes that an intermittent failure.
+  `-l`, `head`, an `awk` program whose `exit` stands outside `END`, or a `sed` script with `q` or `Q`.
+- **Why:** `grep -q` exits at its match, `head` at its count, and `awk` at its `exit`, the writer then fails with
+  `SIGPIPE`, and `pipefail` makes that an intermittent failure.
 - **Guard:** `tests/validation/suite_discovery.py::SuiteDiscoveryPolicies::test_no_bash_suite_pipes_into_a_reader_that_ends_early`
-- **Search for:** `| grep -q`, `| grep -m`, `| grep -l`, `| grep -L`, `| rg -q`, or `| head` in any form, `-n`, `-c`,
-  `-1`, or alone, in a `.sh` file that turns `pipefail` on by `set`, `shopt -so`, `builtin set`, `bash -o pipefail`, or
-  `SHELLOPTS`; the reader also in a `{ ...; }` or `( ... )` group or an `if`, `while`, `until`, `for`, `select`, or
+- **Search for:** `| grep -q`, `| grep -m`, `| grep -l`, `| grep -L`, `| rg -q`, `| awk` with `exit`,
+  `| sed` with `q` or `Q`, or `| head` in any form, `-n`, `-c`, `-1`, or alone, in a `.sh` file that turns `pipefail`
+  on by `set`, `shopt -so`, `builtin set`, `bash -o pipefail`, or `SHELLOPTS`; the reader also in a `{ ...; }` or `( ... )` group or an `if`, `while`, `until`, `for`, `select`, or
   `case` after the pipe, in a function the pipe runs, in a `bash -c` or `eval` script, in a `$(...)` or backtick
   substitution, whether the pipe stands inside it or feeds the command, function, or `bash -c` or `eval` script that
   holds it, as in `seq 9 | echo $(head -n 1)` or `f() { echo $(head -n 1); }; seq 9 | f`, by a path such as `/usr/bin/head`, or behind `env` (and `env -S`), `exec`, `timeout`, `command`, or `sudo`, each by a
   path or not, and `head` whose last count is positive, as in `head -n -1 -n 1`.
-- **Examples:** #1557, #1602, #2151, #2417
+- **Examples:** #1557, #1602, #2151, #2417, #4784
 
 ### A program whose status is the verdict starts with no shell above it
 
@@ -1845,6 +1856,21 @@ or removed fails validation until its pattern follows it.
   reader that names what is there, where `is_there(` answers; and a listing that counts an entry by its name alone, such
   as `_version_from_name(path)` in a comprehension over `iterdir()`.
 - **Examples:** #2716, #2771, #3452
+
+### A deletion tried again changes only the entry it was refused for
+
+- **Rule:** A step that makes a file writable to delete it adds the owner's write permission to the mode the file has,
+  and never asks it of a link, which hands the change to whatever the link leads to.
+- **Why:** The deletion may be refused again, and what is left must still be readable, while a link in a folder being
+  removed may lead to a file outside it that the step does not own.
+- **Use:** `tree_removal:remove_tree`, the removal of a folder, and `tree_removal:retry_writable`, the one retry under
+  it, which `deployer.fsops:remove` and `deployer.fsops:remove_file` give a single file too.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_tree_removal.py::RemoveTreeTests`,
+  `tests/deployer/test_fsops.py::FilesystemOperationTests::test_remove_never_changes_what_a_link_it_cannot_delete_leads_to`,
+  and `skills/repo-cleanup/scripts/test_repo_cleanup_leftovers.py::LeftoverTests::test_an_orphan_whose_deletion_is_refused_keeps_its_permissions_and_those_of_what_it_links_to`
+- **Search for:** `onexc=` or `onerror=` on a `shutil.rmtree(` outside `tree_removal.py`; `.chmod(stat.S_IWRITE)` or
+  another mode given whole before an `unlink`; a `.chmod(` of a path no link test read first.
+- **Examples:** #115, #822
 
 ### A walk of a folder a user names leaves out what the operating system writes there itself
 

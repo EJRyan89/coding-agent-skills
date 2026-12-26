@@ -345,6 +345,10 @@ TRAIN_ENTRY_OPENING = re.compile(rf"- {OWNER_AND_NAME}#[0-9]+ at `")
 TRAIN_ENTRY = re.compile(
     rf"- (?P<repository>{OWNER_AND_NAME})#(?P<pull>[0-9]+) at `(?P<head>[0-9a-f]{{7,64}})`: (?P<title>\S.*)"
 )
+REMOTE_URL_READ_ALLOWED = {
+    "remote_naming": "names the remote member_commit fetches from, by the URL git fetches from alone, so a github.com "
+    "URL that git rewrites to a mirror or a path never names one",
+}
 # Readers of one form this repository writes, not of Markdown, where markdown_sections owns reading a document's spans.
 LANGUAGE_READER_ALLOWED = {
     "TRAIN_ENTRY": "reads the head in the one place a train's entry writes it, and refuses an entry of any other form",

@@ -106,6 +106,9 @@ MACOS_NAMES = frozenset({"MACOS", "platform_support.MACOS"})
 SKIP_WHEN = frozenset({"skipif", "skipIf"})
 RUN_WHEN = frozenset({"skipUnless"})
 
+PLATFORM_ALLOWED = {
+    "/proc": "is a word of the patterns that find code and prose about Linux; nothing here opens the path",
+}
 LANGUAGE_READER_ALLOWED = {
     "markdown_facts": (
         "reads the code spans of one sentence of a block the blocks walk gives as prose, never a code block's line, "

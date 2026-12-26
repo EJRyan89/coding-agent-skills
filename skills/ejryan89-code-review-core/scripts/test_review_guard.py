@@ -1170,6 +1170,18 @@ class LocalPathTests(GuardFixture):
             self.decide("Read", file_path=str(core / "scripts" / ".." / "references" / "generic-reviewer.md"))
         )
 
+    def test_a_git_bash_drive_path_is_judged_as_the_drive_it_names_on_windows_alone(self) -> None:
+        # Joined to the working directory, a drive path is itself on Windows, and on macOS and Linux, where no path has
+        # a drive, a name under it: either way the spelling the guard read is seen.
+        cwd = self.outside_cwd
+        for platform, given, read in (
+            ("win32", "/c/Review Runs/prompt.md", "C:/Review Runs/prompt.md"),
+            ("win32", "/cd/Review Runs/prompt.md", "/cd/Review Runs/prompt.md"),
+            ("linux", "/c/Review Runs/prompt.md", "/c/Review Runs/prompt.md"),
+        ):
+            with self.subTest(platform=platform, given=given), mock.patch.object(sys, "platform", platform):
+                self.assertEqual((cwd / read, cwd / read), guard._given(given, cwd))
+
     def test_a_segment_windows_reads_as_dot_dot_is_denied_by_its_text_everywhere(self) -> None:
         # Windows drops a path segment's trailing dots and spaces, so `.. `, `...`, and `.. .` step back out of the
         # folder before them there, while the guard's text reading takes each for a name. Each is denied by its text,
