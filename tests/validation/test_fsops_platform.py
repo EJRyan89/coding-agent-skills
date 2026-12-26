@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -2864,3 +2865,33 @@ def test_tree_read_policy_reads_no_suite_in_a_policed_folder() -> None:
     reads = "def listing(path):\n    return list(path.iterdir())\n"
     files = {f"{SCRIPTS}/placeholder.py": "VALUE = 1\n", **{f"{SCRIPTS}/{name}": reads for name in SUITE_NAMES}}
     assert tree_read_findings(files) == []
+
+
+# Each file a row writes is one its policy's own filter leaves out.
+@pytest.mark.parametrize(
+    ("policy", "left_out", "line"),
+    [
+        pytest.param(
+            platform_code_problems,
+            (
+                "deployer/platform_support.py",
+                "skills/ejryan89-skill-core/scripts/job_tree.py",
+                "tests/test_tool.py",
+                "skills/alpha/scripts/run.py",
+            ),
+            "no module this policy reads was read, so the platform code policy could not judge anything",
+            id="platform code",
+        ),
+        pytest.param(
+            filesystem_write_problems,
+            ("deployer/fsops.py", "tools/tool.py"),
+            "no module this policy reads was read, so the filesystem write policy could not judge anything",
+            id="filesystem write",
+        ),
+    ],
+)
+def test_a_policy_that_walks_the_repository_and_keeps_none_of_its_files_says_so(
+    policy: Callable[[Path], list[str]], left_out: tuple[str, ...], line: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, dict.fromkeys(left_out, "x = 1\n"))
+    assert policy(tmp_path) == [line]

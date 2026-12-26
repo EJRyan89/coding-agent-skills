@@ -1135,6 +1135,8 @@ def duplicated_definition_problems(root: Path) -> list[str]:
         if not is_test_script(path)
     ]
     ordered = sorted(files, key=lambda path: path.relative_to(root).as_posix())
+    if not ordered:
+        return [nothing_read("module under the duplication roots", "duplicated definition")]
     trees: list[tuple[str, ast.Module]] = []
     found: list[str] = []
     for path, name, tree in python_trees(ordered, root, problems):
@@ -1204,18 +1206,21 @@ def skill_core_copy_problems(root: Path) -> list[str]:
     """
     shared = skill_core_modules(root)
     problems: list[str] = []
-    for top in DUPLICATION_ROOTS:
-        for path in file_presence.matching(root / top, "**/*.py"):
-            name = path.relative_to(root).as_posix()
-            if (
-                path.stem in shared
-                and not is_test_script(path)
-                and not posix_within(name, SKILL_CORE_SCRIPTS, strict=True)
-            ):
-                problems.append(
-                    f"{name} has the name of {SKILL_CORE_SCRIPTS}/{path.stem}.py; import {path.stem} from "
-                    f"{SKILL_CORE} instead of keeping another copy; see {SKILL_CORE_DOC}"
-                )
+    outside = [
+        (path, name)
+        for top in DUPLICATION_ROOTS
+        for path in file_presence.matching(root / top, "**/*.py")
+        if not is_test_script(path)
+        and not posix_within(name := path.relative_to(root).as_posix(), SKILL_CORE_SCRIPTS, strict=True)
+    ]
+    if not outside:
+        return [nothing_read(f"module outside {SKILL_CORE}", "shared module copy")]
+    for path, name in outside:
+        if path.stem in shared:
+            problems.append(
+                f"{name} has the name of {SKILL_CORE_SCRIPTS}/{path.stem}.py; import {path.stem} from "
+                f"{SKILL_CORE} instead of keeping another copy; see {SKILL_CORE_DOC}"
+            )
     return sorted(problems)
 
 
@@ -1328,18 +1333,20 @@ def skill_script_import_problems(root: Path) -> list[str]:
     allowed = set(sys.stdlib_module_names) | skill_core_modules(root)
     problems: list[str] = []
     skills = root / "skills"
-    for scripts in sorted(
-        path
-        for path in file_presence.matching(skills, "*/scripts")
-        if file_presence.is_present(path.parent / "SKILL.md", other_is_absent=True)
-    ):
+    held = [
+        (scripts, files)
+        for scripts in sorted(file_presence.matching(skills, "*/scripts"))
+        if scripts.parent.name != SKILL_CORE
+        and file_presence.is_present(scripts.parent / "SKILL.md", other_is_absent=True)
+        and (files := sorted(path for path in file_presence.matching(scripts, "*.py") if not is_test_script(path)))
+    ]
+    if not held:
+        return [nothing_read("shipped skill's script", "skill script import")]
+    for scripts, files in held:
         skill = scripts.parent.name
-        if skill == SKILL_CORE:
-            continue
         reachable = allowed | _module_names(scripts)
         for dependency in skill_dependency_closure(root, skill):
             reachable |= _module_names(skills / dependency / "scripts")
-        files = sorted(path for path in file_presence.matching(scripts, "*.py") if not is_test_script(path))
         for _, name, tree in python_trees(files, root, problems):
             for line, module in _imported_modules(tree):
                 if not module:

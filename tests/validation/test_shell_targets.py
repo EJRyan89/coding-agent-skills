@@ -186,6 +186,29 @@ class ShellTargetsFixtures(unittest.TestCase):
             markdown_shell_check(REPOSITORY_ROOT, [])
         self.assertIn("ShellCheck was not found: winget install --id koalaman.shellcheck", str(raised.exception))
 
+    def test_each_shell_check_that_finds_nothing_to_check_fails(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(shell_targets, "find_psscriptanalyzer", return_value="PSScriptAnalyzer.psd1"),
+            mock.patch.object(shell_targets, "find_shellcheck", return_value="shellcheck"),
+        ):
+            root = Path(directory)
+            write_fixture_tree(root, {"docs/guide.md": "No fence.\n"})
+            for check, line in (
+                (
+                    script_analyzer_check,
+                    "no PowerShell script or fence was read, so the PSScriptAnalyzer policy could not judge anything",
+                ),
+                (
+                    markdown_shell_check,
+                    "no Bash fence in Markdown was read, so the Markdown ShellCheck policy could not judge anything",
+                ),
+            ):
+                for files in ([], [root / "docs" / "guide.md"]):
+                    with self.subTest(line=line, files=files), self.assertRaises(AssertionError) as raised:
+                        check(root, files)
+                    self.assertEqual(line, str(raised.exception))
+
     def test_a_token_that_may_render_empty_joins_its_option_rather_than_standing_as_an_argument(self) -> None:
         # Windows PowerShell 5.1 drops an empty argument, so --protected "" lets --protected take the next word.
         lone = '--protected "{{REPO_CLEANUP_PROTECTED}}" "t"'
@@ -1508,3 +1531,28 @@ def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
     if kept_out is not None:
         write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
     assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]
+
+
+# Each file a row writes is one its policy's own filter leaves out.
+@pytest.mark.parametrize(
+    ("policy", "left_out", "line"),
+    [
+        pytest.param(
+            shell_token_problems,
+            ("skills/alpha/scripts/run.py", "skills/alpha/table.json", "docs/guide.md"),
+            "no shipped shell script or Markdown was read, so the shell token policy could not judge anything",
+            id="shell token",
+        ),
+        pytest.param(
+            interpreter_problems,
+            ("skills/alpha/scripts/run.py", "docs/guide.md"),
+            "no shipped skill's Markdown was read, so the interpreter policy could not judge anything",
+            id="interpreter",
+        ),
+    ],
+)
+def test_a_policy_that_walks_the_repository_and_keeps_none_of_its_files_says_so(
+    policy: Callable[[Path], list[str]], left_out: tuple[str, ...], line: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, dict.fromkeys(left_out, "x = 1\n"))
+    assert policy(tmp_path) == [line]

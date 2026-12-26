@@ -174,13 +174,14 @@ class SkillTreeFixtures(unittest.TestCase):
             )
 
     def test_a_skill_tree_that_is_absent_holds_no_misspelled_skill_file(self) -> None:
-        # A tree that does not exist holds no file to refuse, so the policy passes with any or all of them missing.
-        trees = ("skills", REPOSITORY_SKILLS, REPOSITORY_SKILL_SHIMS)
-        for present in ((), *((tree,) for tree in trees)):
-            with self.subTest(present=present), tempfile.TemporaryDirectory() as temporary:
+        # A tree that does not exist holds no file to refuse, so the policy passes with any of them missing, but not
+        # with all, since it then judged nothing.
+        unread = ["no skill's main file was read, so the skill file spelling policy could not judge anything"]
+        for tree, problems in ((None, unread), ("skills", []), (REPOSITORY_SKILLS, []), (REPOSITORY_SKILL_SHIMS, [])):
+            with self.subTest(tree=tree), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                write_fixture_tree(root, {f"{tree}/alpha/SKILL.md": "" for tree in present})
-                self.assertEqual([], skill_file_spelling_problems(root))
+                write_fixture_tree(root, {} if tree is None else {f"{tree}/alpha/SKILL.md": ""})
+                self.assertEqual(problems, skill_file_spelling_problems(root))
 
     def test_a_repository_skill_or_shim_must_be_named_as_a_skill_and_as_its_folder(self) -> None:
         def skill(name: str) -> str:
@@ -346,6 +347,8 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "tests/fixtures/clash: skills/suite/SKILL.md:2 runs a script by a bare relative path; see "
                     '"Paths to a skill\'s own files" in docs/adding-a-skill.md',
                     "tests/fixtures/same/source.json reuses the shipped source ID",
+                    "tests/fixtures/same: no skill or agent document was read, so the skill path policy could not "
+                    "judge anything",
                     "skills/alpha/notes.md names tests/fixtures, which never ships",
                 ],
                 fixture_source_problems(root),
@@ -386,6 +389,8 @@ class SkillLayoutFixtures(unittest.TestCase):
                         "deploy-meta/alpha.json": "{}",
                         "skills/alpha/SKILL.md": "# alpha\n",
                         "tests/fixtures/odd/source.json": text,
+                        "tests/fixtures/odd/deploy-meta/beta.json": "{}",
+                        "tests/fixtures/odd/skills/beta/SKILL.md": "# beta\n",
                     },
                 )
                 problems = fixture_source_problems(root)
@@ -830,9 +835,6 @@ class SkillLayoutFixtures(unittest.TestCase):
                     **{f"skills/{name}/SKILL.md": bodies.get(name, plain_md).format(name) for name in metadata},
                     "agents/guarded-reviewer.md": hooked_agent,
                     "skills/fetches/scripts/update.sh": 'git -C "$CLONE" fetch --quiet origin\n',
-                    "skills/fetches-in-a-substitution/scripts/sync.sh": (
-                        "if ! OUTPUT=$(git -c core.quotepath=off ls-remote --tags \\\n  origin 2>&1); then exit 1; fi\n"
-                    ),
                     "skills/reads-git-locally/scripts/status.sh": 'git -C "$CLONE" status --porcelain  # fetch later\n',
                     # Bash ends a line at LF alone, so a lone CR keeps the fetch inside the comment.
                     "skills/reads-git-locally/scripts/notes.sh": "# notes\rgit fetch origin\n",
@@ -845,6 +847,9 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "skills/stores-from-a-capital-suffix/scripts/store.PY": 'WRITES_OUTSIDE_WORKSPACE = "the store"\n',
                 },
             )
+            # Bash continues a line only where the backslash stands before a LF.
+            continued = "if ! OUTPUT=$(git -c core.quotepath=off ls-remote --tags \\\n  origin 2>&1); then exit 1; fi\n"
+            write_fixture_tree(root, {"skills/fetches-in-a-substitution/scripts/sync.sh": continued}, newline="\n")
             doc = '"Metadata" in docs/adding-a-skill.md'
             hidden_rule = "but a hidden skill is none on every runtime"
             self.assertEqual(
@@ -1013,6 +1018,7 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "deploy-meta/fetcher.json": json.dumps(
                         {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}}
                     ),
+                    "docs/codex-support.md": "",
                     "docs/copilot-support.md": page,
                 },
             )
@@ -1102,6 +1108,7 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "deploy-meta/beta.json": json.dumps({"required_vars": None, "skill_deps": None}),
                     "skills/alpha/SKILL.md": "# alpha\n",
                     "skills/beta/SKILL.md": "# beta\n",
+                    "skills/beta/scripts/run.py": "x = 1\n",
                 },
             )
             self.assertEqual(
@@ -1902,8 +1909,9 @@ def test_a_runtime_page_statement_is_read_from_the_lines_commonmark_breaks(separ
         },
     )
     assert runtime_page_problems(tmp_path) == [
+        "could not measure: docs/codex-support.md, codex's support page, is missing",
         "docs/copilot-support.md says fetcher is partial lacking sandbox-network on copilot-cli, but its "
-        'deploy-meta declares full; see "Metadata" in docs/adding-a-skill.md'
+        'deploy-meta declares full; see "Metadata" in docs/adding-a-skill.md',
     ]
 
 
@@ -1939,6 +1947,7 @@ def test_a_runtime_page_statement_is_a_sentence_of_one_block(page: str, read: bo
             "deploy-meta/fetcher.json": json.dumps(
                 {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}}
             ),
+            "docs/codex-support.md": "",
             "docs/copilot-support.md": page,
         },
     )
@@ -2307,6 +2316,8 @@ def test_the_runtime_page_policy_reads_no_skill_support_in_the_installation_guid
             "deploy-meta/fetcher.json": json.dumps(
                 {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}}
             ),
+            "docs/codex-support.md": "",
+            "docs/copilot-support.md": "",
             "docs/installation.md": "`fetcher` is `none`.\n",
         },
     )
@@ -2316,3 +2327,22 @@ def test_the_runtime_page_policy_reads_no_skill_support_in_the_installation_guid
 def test_the_runtime_programs_a_code_span_may_start_are_each_runtimes_command() -> None:
     # Derived from the deployer's tool catalogue by leaving Git out, so pinned against each runtime's own command.
     assert {"claude", "codex", "copilot"} == skill_layout.RUNTIME_PROGRAMS
+
+
+def test_the_script_dependency_policy_says_so_when_the_declared_skills_hold_no_script(tmp_path: Path) -> None:
+    line = "no skill script was read, so the script dependency policy could not judge anything"
+    alpha = {"skills/alpha/SKILL.md": "# alpha\n", "skills/alpha/scripts/test_run.py": "x = 1\n"}
+    write_fixture_tree(tmp_path, {**alpha, "deploy-meta/alpha.json": "{}"})
+    assert script_dependency_problems(tmp_path) == [line]
+    write_fixture_tree(tmp_path, {"deploy-meta/alpha.json": '{"skill_deps": "beta"}'})
+    assert script_dependency_problems(tmp_path) == [
+        "deploy-meta/alpha.json skill_deps is not a list of names, which the deployer refuses",
+        line,
+    ]
+
+
+def test_the_sibling_path_policy_says_so_when_it_reads_no_module(tmp_path: Path) -> None:
+    write_fixture_tree(tmp_path, {"tests/fixtures/run.py": "x = 1\n", "tools/run.sh": "x=1\n"})
+    assert sibling_path_problems(tmp_path) == [
+        "no module this policy reads was read, so the sibling path policy could not judge anything"
+    ]

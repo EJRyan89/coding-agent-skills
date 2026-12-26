@@ -49,6 +49,14 @@ CONFIGURED = '{"<module>": "starts the command the repository configures"}'
 
 
 class SkillGrantsFixtures(unittest.TestCase):
+    def test_a_stray_shim_alone_is_reported_as_the_one_problem(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            write_fixture_tree(Path(temporary), {".agents/skills/gone/SKILL.md": "# gone\n"})
+            self.assertEqual(
+                [".agents/skills/gone/SKILL.md has no .claude/skills/gone/SKILL.md; delete it"],
+                repository_skill_problems(Path(temporary)),
+            )
+
     def test_repository_skill_shim_check_detects_each_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1855,3 +1863,22 @@ def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
     if kept_out is not None:
         write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
     assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]
+
+
+# Each file a row writes is one its policy's own filter leaves out.
+@pytest.mark.parametrize(
+    ("policy", "left_out", "line"),
+    [
+        pytest.param(
+            tool_grant_problems,
+            ("tools/tool.sh", "deployer/run.py"),
+            "no module under tools/ was read, so the tool grant policy could not judge anything",
+            id="tool grant",
+        ),
+    ],
+)
+def test_a_policy_that_walks_the_repository_and_keeps_none_of_its_files_says_so(
+    policy: Callable[[Path], list[str]], left_out: tuple[str, ...], line: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, dict.fromkeys(left_out, "x = 1\n"))
+    assert policy(tmp_path) == [line]

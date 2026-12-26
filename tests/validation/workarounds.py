@@ -125,6 +125,8 @@ from validation_support import (
     repository_files,
 )
 
+from tools.release_notes import git_output
+
 ALLOWANCE = "SKIP_ALLOWED"
 # The table of the entries of a published catalogue a reader leaves unread, each with why. It stands beside the reader
 # or the policy it excuses, in the repository's own Python but its suites and fixtures, DUPLICATION_ROOTS; a suite and
@@ -777,7 +779,7 @@ INDIRECTION_ALLOWED = {
     "takes its message, and runs no code by its name",
     "policy_modules": "imports each policy module by the name POLICY_MODULES gives it in the runner, the module the "
     "runner itself imports, so the empty-listing policy calls the policies the runner runs",
-    "listing_policies": "reads the functions a policy module defines, which the empty-listing policy exists to call",
+    "_verdicts": "reads the functions a policy module defines, which the empty-listing policy exists to call",
     "_module_table": "reads a policy module's own EMPTY_LISTING_ALLOWED or EMPTY_LISTING_SEEDS table by its name",
 }
 
@@ -1099,8 +1101,10 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
 # nothing, so it says so in place of the pass a clean listing gets. Each function a policy module defines whose first
 # parameter is root, whose second is a list, Sequence, or Iterable of Path, whose every later parameter has a default,
 # and which returns list[str], the lines a verdict gives, is called with an empty listing in a throwaway root, whatever
-# its name. A function that takes only root walks the repository itself and is not called, nor one whose listing names
-# no Path in its annotation, nor a selector that returns the paths it keeps.
+# its name. One that takes no listing walks the repository itself, so each such function whose name ends in `_problems`
+# is called on an empty repository in its place, and one that stops there at a file it reads by a fixed name refuses it,
+# since a run that lacks the file never passes. A function whose listing names no Path in its annotation is not called,
+# nor a selector that returns the paths it keeps, or, taking only root, the names it finds.
 # A module states an empty answer that is right beside the code, as EMPTY_LISTING_ALLOWED = {function: reason}, and
 # each repository file a policy reads by its fixed name before its listing as EMPTY_LISTING_SEEDS =
 # {function: (path, ...)}, which the probe copies from the checkout into the throwaway root. A table that is not a
@@ -1109,11 +1113,16 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
 # Stated limit: the probe gives each policy the empty listing only, so a policy that refuses an empty listing before
 # its filter and passes one its filter empties is not seen here; that case is held by each policy's own filter row,
 # a row in its suite listing a file its filter leaves out, and a new policy over a listing adds one.
-# Stated limit: a policy that raises on the empty listing leaves this with a note naming it rather than giving a
-# line of its own, so the check fails at the first such policy and reads the ones after it once that is fixed.
+# Stated limit: a policy that raises on the empty listing, or raises anything but a missing file on the empty
+# repository, leaves this with a note naming it rather than giving a line of its own, so the check fails at the first
+# such policy and reads the ones after it once that is fixed.
+# Stated limits: a policy that walks the repository itself and refuses an empty one for a fixed file it lacks is not
+# seen to pass a listing it walks later, and one that needs another argument, as script_language_problems does, is not
+# called.
 EMPTY_LISTING_ALLOWANCE = "EMPTY_LISTING_ALLOWED"
 EMPTY_LISTING_SEEDS_TABLE = "EMPTY_LISTING_SEEDS"
 VERDICT = "list[str]"
+ROOT_POLICY_SUFFIX = "_problems"
 PATH_LISTING = re.compile(
     r"(?:list|(?:collections\.abc\.|typing\.)?(?:Sequence|Iterable))\[(?:pathlib\.)?Path\](?: \| None)?"
 )
@@ -1129,23 +1138,51 @@ def _annotation(annotation: object) -> str:
     return annotation if isinstance(annotation, str) else repr(annotation)
 
 
-def listing_policies(module: ModuleType) -> list[tuple[str, Callable[..., object]]]:
-    """Each policy over a listing of files that a module defines, by its name, in the module's order."""
-    found: list[tuple[str, Callable[..., object]]] = []
+def _verdicts(module: ModuleType) -> Iterator[tuple[str, Callable[..., object], list[inspect.Parameter]]]:
+    """Each function a module defines that takes root first and returns a verdict's lines, by its name, in the module's
+    order, with the parameters after root."""
     for name, value in vars(module).items():
         if not (inspect.isfunction(value) and value.__module__ == module.__name__):
             continue
         signature = inspect.signature(value)
         parameters = list(signature.parameters.values())
-        if (
-            _annotation(signature.return_annotation) == VERDICT
-            and len(parameters) >= 2
-            and parameters[0].name == "root"
-            and PATH_LISTING.fullmatch(_annotation(parameters[1].annotation))
-            and all(parameter.default is not inspect.Parameter.empty for parameter in parameters[2:])
-        ):
-            found.append((name, value))
-    return found
+        if _annotation(signature.return_annotation) == VERDICT and parameters and parameters[0].name == "root":
+            yield name, value, parameters[1:]
+
+
+def _defaulted(parameters: Iterable[inspect.Parameter]) -> bool:
+    return all(parameter.default is not inspect.Parameter.empty for parameter in parameters)
+
+
+def listing_policies(module: ModuleType) -> list[tuple[str, Callable[..., object]]]:
+    """Each policy over a listing of files that a module defines, by its name, in the module's order."""
+    return [
+        (name, policy)
+        for name, policy, rest in _verdicts(module)
+        if rest and PATH_LISTING.fullmatch(_annotation(rest[0].annotation)) and _defaulted(rest[1:])
+    ]
+
+
+def root_policies(module: ModuleType) -> list[tuple[str, Callable[..., object]]]:
+    """Each policy a module defines that walks the repository itself, by its name, in the module's order."""
+    listing = dict(listing_policies(module))
+    return [
+        (name, policy)
+        for name, policy, rest in _verdicts(module)
+        if name not in listing and name.endswith(ROOT_POLICY_SUFFIX) and _defaulted(rest)
+    ]
+
+
+def _empty_repository_answer(policy: Callable[..., object]) -> object:
+    """What a policy that walks the repository itself answers an empty one with, or None when it stops at a file it
+    reads by a fixed name, which an empty repository lacks."""
+    with tempfile.TemporaryDirectory(prefix="empty-repository-") as temporary:
+        probe = Path(temporary).resolve()
+        git_output(probe, "init", "--quiet")
+        try:
+            return policy(probe)
+        except FileNotFoundError:
+            return None
 
 
 def _empty_listing_answer(root: Path, policy: Callable[..., object], seeds: Iterable[str]) -> object:
@@ -1169,15 +1206,16 @@ def _module_table(module: ModuleType, table: str, problems: list[str]) -> dict[s
 
 
 def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = None) -> list[str]:
-    """Each policy over a listing of files, in the runner's policy modules or the modules given, that answers an empty
-    listing with no problem, the answer a listing it read in full and found clean gets, unless its module's
-    EMPTY_LISTING_ALLOWED states why, and each entry of either table that sanctions nothing. A policy that raises
-    there raises out of this, with a note naming it, so the check fails rather than passes."""
+    """Each policy, in the runner's policy modules or the modules given, that answers an empty listing of files, or an
+    empty repository it walks itself, with no problem, the answer files it read in full and found clean get, unless its
+    module's EMPTY_LISTING_ALLOWED states why, and each entry of either table that sanctions nothing. A policy over a
+    listing that raises there raises out of this, with a note naming it, so the check fails rather than passes."""
     problems: list[str] = []
     for module in policy_modules(root) if modules is None else modules:
         allowed = _module_table(module, EMPTY_LISTING_ALLOWANCE, problems)
         seeds = _module_table(module, EMPTY_LISTING_SEEDS_TABLE, problems)
         policies = dict(listing_policies(module))
+        walkers = dict(root_policies(module))
         where = module.__name__
         problems += [
             f"{where}: {EMPTY_LISTING_ALLOWANCE} gives {name} no reason, so it sanctions nothing"
@@ -1214,24 +1252,42 @@ def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = No
                     f"reads by a fixed name in {EMPTY_LISTING_SEEDS_TABLE}"
                 )
                 raise
-            if answer == [] and name not in allowed:
-                problems.append(
-                    f"{where}.{name} answers an empty listing with no problem, as it answers a listing it read and "
-                    "found clean; return validation_support.nothing_read once its filter keeps nothing, or state why "
-                    f"in {EMPTY_LISTING_ALLOWANCE}"
-                )
-            elif answer != [] and name in allowed:
-                problems.append(
-                    f"{where}: {EMPTY_LISTING_ALLOWANCE} names {name}, which refuses an empty listing, so the entry "
-                    "sanctions nothing"
-                )
+            problems += _answer_problems(where, name, answer, "listing", name in allowed)
+        for name, policy in walkers.items():
+            try:
+                answer = _empty_repository_answer(policy)
+            except Exception as error:
+                error.add_note(f"{where}.{name} raised on an empty repository in a throwaway root")
+                raise
+            problems += _answer_problems(where, name, answer, "repository", name in allowed)
         problems += [
-            f"{where}: {table} names {name}, which is no policy over a listing of files"
-            for table, entries in ((EMPTY_LISTING_ALLOWANCE, allowed), (EMPTY_LISTING_SEEDS_TABLE, seeds))
-            for name in entries
+            f"{where}: {EMPTY_LISTING_ALLOWANCE} names {name}, which is no policy this check calls"
+            for name in allowed
+            if name not in policies and name not in walkers
+        ]
+        problems += [
+            f"{where}: {EMPTY_LISTING_SEEDS_TABLE} names {name}, which is no policy over a listing of files"
+            for name in seeds
             if name not in policies
         ]
     return problems
+
+
+def _answer_problems(where: str, name: str, answer: object, given: str, allowed: bool) -> list[str]:
+    """The problem with a policy's answer to an empty listing or repository, `given`: no problem with no allowance, or a
+    refusal with one."""
+    if answer == [] and not allowed:
+        return [
+            f"{where}.{name} answers an empty {given} with no problem, as it answers a {given} it read and found "
+            "clean; return validation_support.nothing_read once its filter keeps nothing, or state why in "
+            f"{EMPTY_LISTING_ALLOWANCE}"
+        ]
+    if answer != [] and allowed:
+        return [
+            f"{where}: {EMPTY_LISTING_ALLOWANCE} names {name}, which refuses an empty {given}, so the entry "
+            "sanctions nothing"
+        ]
+    return []
 
 
 class WorkaroundPolicies(unittest.TestCase):
