@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Collection, Mapping, Sequence
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, cast, override
 from unittest import mock
@@ -5761,10 +5762,13 @@ class PriorJudgeTests(unittest.TestCase):
         unreviewed: Collection[str] = (),
         generic: bool = False,
         finding_categories: list[str] | None = None,
+        path: str = SKILL,
+        renamed: Mapping[str, Sequence[str]] | None = None,
     ) -> list[str]:
-        """The roles handed a finding on SKILL that `sources` raised, in `category`. Each specialist matches SKILL but
-        an `idle` one, whose route is closed, and reviews it in this run but an `unreviewed` one; the generic reviewer
-        reviews it with `generic`, as a design pass has it, or when no specialist owns it."""
+        """The roles handed a finding on `path` that `sources` raised, in `category`, in a change of SKILL alone, whose
+        earlier paths `renamed` gives. Each specialist matches SKILL but an `idle` one, whose route is closed, and
+        reviews it in this run but an `unreviewed` one; the generic reviewer reviews it with `generic`, as a design
+        pass has it, or when no specialist owns it."""
         manifest: dict[str, Any] = {"specialists": [{"shares_files": False, **item} for item in specialists]}
         if finding_categories is not None:
             manifest["finding_categories"] = finding_categories
@@ -5772,10 +5776,14 @@ class PriorJudgeTests(unittest.TestCase):
         owners = [item["id"] for item in specialists if not item.get("shares_files") and item["id"] in routes]
         reviewing = {identity: [] if identity in unreviewed else [self.SKILL] for identity in routes}
         reviewing["generic-review"] = [self.SKILL] if generic or not owners else []
-        finding = {"id": "v1:F001", "path": self.SKILL, "category": category, "sources": list(sources)}
-        request = {"prior_findings": [finding], "github_comments": [{"id": 7, "path": self.SKILL}]}
-        assigned, comments, unowned, unowned_comments = rs._assign(request, manifest, routes, reviewing)
-        owner = owners[0] if owners else "generic-review"
+        finding = {"id": "v1:F001", "path": path, "category": category, "sources": list(sources)}
+        request = {"prior_findings": [finding], "github_comments": [{"id": 7, "path": path}]}
+        earlier = renamed or {}
+        assigned, comments, unowned, unowned_comments = rs._assign(
+            request, manifest, routes, reviewing, [self.SKILL], earlier
+        )
+        named = path in (self.SKILL, *earlier.get(self.SKILL, ()))
+        owner = owners[0] if owners and named else "generic-review"
         commented = [identity for identity, items in comments.items() if items]
         self.assertEqual(
             [owner], commented or ["generic-review"] * len(unowned_comments), "a comment goes to the file's owner"
@@ -5818,6 +5826,51 @@ class PriorJudgeTests(unittest.TestCase):
         self.assertEqual(
             ["skill-audit"], self.judges(["skill-audit"], "Skill audit", self.AUDIT, self.DOCS, unreviewed=names)
         )
+
+    def test_one_on_a_renamed_file_goes_to_the_reviewers_of_the_file_it_became(self) -> None:
+        # So does an open comment, whose owner `judges` checks.
+        earlier = {self.SKILL: ["skills/a/OLDER.md", "skills/a/OLD.md"]}
+        judges = partial(self.judges, path="skills/a/OLD.md", renamed=earlier)
+        self.assertEqual(["docs-review"], judges(["docs-review"], "Documentation", self.AUDIT, self.DOCS))
+        both = judges(["skill-audit", "docs-review"], "Skill audit", self.AUDIT, self.DOCS)
+        self.assertEqual(["skill-audit", "docs-review"], both)
+        self.assertEqual(["docs-review"], judges(["gone"], "Old", self.AUDIT, self.DOCS))
+        skipped = judges(
+            ["skill-audit"], "Skill audit", self.AUDIT, self.DOCS, unreviewed=["skill-audit", "docs-review"]
+        )
+        self.assertEqual(["skill-audit"], skipped)
+
+    def test_one_on_a_file_the_diff_does_not_name_goes_to_each_running_reviewer_that_raised_it(self) -> None:
+        # A file the pull request added and has renamed since, or one renamed twice, leaves its old path nowhere.
+        judges = partial(self.judges, path="skills/a/LOST.md")
+        raised = ["skill-audit", "docs-review"]
+        self.assertEqual(raised, judges(raised, "Skill audit", self.AUDIT, self.DOCS))
+        self.assertEqual(["docs-review"], judges(["docs-review"], "Documentation", self.AUDIT, self.DOCS))
+        # No role owns it, so one that did not raise it is not handed it, though the generic reviewer runs and every
+        # role reports in the finding's category.
+        shared = judges(["skill-audit"], "Design", self.AUDIT, self.DOCS, generic=True, finding_categories=["Design"])
+        self.assertEqual(["skill-audit"], shared)
+        partly = judges(raised, "Skill audit", self.AUDIT, self.DOCS, unreviewed=["skill-audit"])
+        self.assertEqual(["docs-review"], partly)
+        skipped = judges(raised, "Skill audit", self.AUDIT, self.DOCS, unreviewed=raised)
+        self.assertEqual(["skill-audit"], skipped)
+        for sources, idle in ((["gone"], []), (["skill-audit"], ["skill-audit"])):
+            with self.subTest(sources=sources, idle=idle):
+                given = judges(sources, "Skill audit", self.AUDIT, self.DOCS, idle=idle)
+                self.assertEqual(["generic-review"], given)
+
+    def test_a_prompt_lists_a_finding_in_its_reviewer_s_own_category_only_where_its_link_would_hold(self) -> None:
+        role = {"id": "docs-review", "category": "Documentation"}
+        merged = {"id": "v1:F001", "category": "Skill audit", "sources": ["skill-audit", "docs-review"]}
+        self.assertEqual({**merged, "category": "Documentation"}, rs._as_its_own(merged, role))
+        for name, prior, given in (
+            ("a role that names each finding's category", merged, {**role, "finding_categories": ["Design"]}),
+            ("a role that did not raise it", {**merged, "sources": ["skill-audit", "names"]}, role),
+            ("a role that did not raise it, and no category", {"id": "v1:F001", "sources": ["skill-audit"]}, role),
+            ("a role that raised it alone, in a category it has since left", {**merged, "sources": [role["id"]]}, role),
+        ):
+            with self.subTest(name):
+                self.assertEqual(prior, rs._as_its_own(prior, given))
 
 
 class CombinedDispositionTests(unittest.TestCase):

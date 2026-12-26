@@ -5,6 +5,7 @@ import errno
 import functools
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -7868,24 +7869,26 @@ class PriorJudgeTests(PipelineFixture):
             manifest["specialists"].append({**python, "id": cls.NAMES, "category": "Names", **names})
         return manifest
 
-    def found(self, manifest: Mapping[str, Any], body: str = BODY) -> dict[str, Any]:
+    def found(self, manifest: Mapping[str, Any], body: str = BODY, path: str = "app/report.py") -> dict[str, Any]:
         category = {"category": "Design"} if "finding_categories" in manifest else {}
         return {
             **self.finding(),
-            "path": "app/report.py",
+            "path": path,
             "line": 1,
             "title": "Report owns nothing",
             "body": body,
             **category,
         }
 
-    def first_review(self, manifest: Mapping[str, Any], raised: Mapping[str, str]) -> None:
-        """The first review, in which each reviewer in `raised` reports the problem in the body it names."""
+    def first_review(self, manifest: Mapping[str, Any], raised: Mapping[str, str], path: str = "app/report.py") -> None:
+        """The first review, in which each reviewer in `raised` reports the problem on `path` in the body it names."""
         self.add_report(manifest)
+        if path != "app/report.py":
+            self.push({path: f"# first\n{BASE_FILES[path]}"})
         ready = self.prepare()
         for role in ready["roles"]:
             body = raised.get(role["id"])
-            self.write_role_result(role, findings=[] if body is None else [self.found(manifest, body)])
+            self.write_role_result(role, findings=[] if body is None else [self.found(manifest, body, path)])
         rp.finalize(ready["run"])
 
     def judges(self, ready: Mapping[str, Any]) -> list[str]:
@@ -7894,13 +7897,25 @@ class PriorJudgeTests(PipelineFixture):
         return [role["id"] for role in plan["roles"] if "v1:F001" in role["prior_ids"]]
 
     def review_again(
-        self, manifest: Mapping[str, Any], raisers: Sequence[str], said: Mapping[str, str] | None = None
+        self,
+        manifest: Mapping[str, Any],
+        raisers: Sequence[str],
+        said: Mapping[str, str] | None = None,
+        renamed: tuple[str, str] | None = None,
     ) -> tuple[list[str], ReviewRecord]:
         """Who a full re-review hands v1's finding, and its record, once each reviewer in `raisers` reports the
         problem again, linking v1's finding when handed it, and each one handed it gives the disposition `said`
-        names, still_present by default."""
-        lines = (self.checkout / "app/report.py").read_text(encoding="utf-8").count("\n")
-        self.push({"app/report.py": "class Report:\n" + "    title = ''\n" * lines})
+        names, still_present by default. The push before it moves the file from the first `renamed` path to the
+        second."""
+        path = "app/report.py"
+        if renamed is None:
+            lines = (self.checkout / path).read_text(encoding="utf-8").count("\n")
+            self.push({path: "class Report:\n" + "    title = ''\n" * lines})
+        else:
+            old, path = renamed
+            git(self.checkout, "mv", old, path)
+            _first, _, rest = (self.checkout / path).read_text(encoding="utf-8").partition("\n")
+            self.push({path: f"# now {path}\n{rest}"})
         ready = self.prepare(re_review=True, scope="full")
         judges = self.judges(ready)
         for role in ready["roles"]:
@@ -7909,7 +7924,7 @@ class PriorJudgeTests(PipelineFixture):
             disposition = (said or {}).get(identity, "still_present")
             self.write_role_result(
                 role,
-                findings=[{**self.found(manifest), **link}] if identity in raisers else [],
+                findings=[{**self.found(manifest, path=path), **link}] if identity in raisers else [],
                 dispositions=[{"finding_id": "v1:F001", "disposition": disposition, "rationale": f"{identity} looked."}]
                 if identity in judges
                 else [],
@@ -7971,6 +7986,43 @@ class PriorJudgeTests(PipelineFixture):
         judges, record = self.review_again(manifest, [self.PYTHON])
         self.assertEqual([self.PYTHON, self.GENERIC], judges)
         self.assert_one_entry(record, "open", 2, 3)
+
+    def test_a_reviewer_that_joined_in_a_repeat_judges_the_finding_from_then_on(self) -> None:
+        manifest = self.manifest(design=True)
+        self.first_review(manifest, {self.GENERIC: self.BODY})
+        judges, _record = self.review_again(manifest, [self.GENERIC, self.PYTHON])
+        self.assertEqual([self.GENERIC], judges)
+        judges, record = self.review_again(manifest, [self.PYTHON])
+        self.assertEqual([self.PYTHON, self.GENERIC], judges)
+        self.assert_one_entry(record, "open", 2, 3)
+
+    def assert_counted_once_as_its_file_moves(self, raiser: str, *paths: str) -> None:
+        """A finding `raiser` raised on the first of `paths` stays with it, and counts once, as each push moves the file
+        to the next path."""
+        manifest = self.manifest(names={"shares_files": True})
+        self.first_review(manifest, {raiser: self.BODY}, paths[0])
+        for version, renamed in enumerate(itertools.pairwise(paths), start=2):
+            judges, record = self.review_again(manifest, [raiser], renamed=renamed)
+            self.assertEqual([raiser], judges)
+            self.assert_one_entry(record, "open", *range(2, version + 1))
+
+    def test_the_owner_s_finding_on_a_file_renamed_since_is_counted_once(self) -> None:
+        self.assert_counted_once_as_its_file_moves(self.PYTHON, "app/service.py", "app/totals.py")
+
+    def test_the_owner_s_finding_on_a_file_renamed_twice_since_is_counted_once(self) -> None:
+        self.assert_counted_once_as_its_file_moves(self.PYTHON, "app/service.py", "app/totals.py", "app/sums.py")
+
+    def test_the_owner_s_finding_on_an_added_file_renamed_since_is_counted_once(self) -> None:
+        self.assert_counted_once_as_its_file_moves(self.PYTHON, "app/report.py", "app/summary.py")
+
+    def test_a_sharing_specialist_s_finding_on_a_file_renamed_since_is_counted_once(self) -> None:
+        self.assert_counted_once_as_its_file_moves(self.NAMES, "app/service.py", "app/totals.py")
+
+    def test_a_sharing_specialist_s_finding_on_a_file_renamed_twice_since_is_counted_once(self) -> None:
+        self.assert_counted_once_as_its_file_moves(self.NAMES, "app/service.py", "app/totals.py", "app/sums.py")
+
+    def test_a_sharing_specialist_s_finding_on_an_added_file_renamed_since_is_counted_once(self) -> None:
+        self.assert_counted_once_as_its_file_moves(self.NAMES, "app/report.py", "app/summary.py")
 
     def assert_design_finding_counted_once(self, *raisers: str) -> None:
         """A design finding the generic reviewer alone raised, under a manifest whose categories every role reports

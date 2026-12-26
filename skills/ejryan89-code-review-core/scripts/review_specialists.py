@@ -2380,30 +2380,40 @@ def _assign(
     manifest: dict[str, Any],
     routes: dict[str, list[str]],
     reviewing: Mapping[str, Collection[str]],
+    changed: Collection[str],
+    renamed: Mapping[str, Sequence[str]],
 ) -> tuple[
     dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]
 ]:
     """Prior findings and open review comments by the specialist each goes to, then those that go to the generic
-    reviewer. A comment goes to its file's owner: the specialist routed to the file that does not share its files,
-    else the generic reviewer.
+    reviewer. An item's file is each `changed` file whose path, or an earlier path `renamed` gives it, the item names. A
+    comment goes to its file's owner: the specialist routed to the file that does not share its files, else the generic
+    reviewer.
 
     A prior finding goes to each role that raised it and reviews its file in this run (`reviewing`, by role), so
     whichever raises it again can link it, and to the owner when that reviews the file and its own link would hold.
-    When none does, it goes to one role: the first that raised it and is routed to the file, else the owner."""
+    When none does, it goes to one role: the first that raised it and is routed to the file, else the owner. One on a
+    file the diff does not name, such as one the pull request added and has renamed since, may be on any changed file:
+    each role that raised it and reviews any file in this run judges it, else the first routed, else the generic
+    reviewer."""
     by_id = {specialist["id"]: specialist for specialist in manifest["specialists"]}
 
-    def owner_of(item: Mapping[str, Any]) -> str:
-        routed = (i for i, files in routes.items() if not by_id[i].get("shares_files") and item.get("path") in files)
-        return next(routed, GENERIC_SPECIALIST)
+    def files_of(item: Mapping[str, Any]) -> set[str]:
+        return {path for path in changed if item.get("path") in (path, *renamed.get(path, ()))}
+
+    def owner_of(files: set[str]) -> str:
+        owners = (i for i, routed in routes.items() if not by_id[i].get("shares_files") and files.intersection(routed))
+        return next(owners, GENERIC_SPECIALIST)
 
     def judges(finding: dict[str, Any]) -> list[str]:
-        path, owner = finding.get("path"), owner_of(finding)
-        raised = finding.get("sources") or []
+        files, raised = files_of(finding), finding.get("sources") or []
+        owner, linking = owner_of(files), set(raised)
         category = by_id[owner]["category"] if owner in by_id else GENERIC_CATEGORY
-        owner_links = manifest.get("finding_categories") or _link_holds(owner, category, finding)
-        linking = {*raised, owner} if owner_links else set(raised)
-        here = [i for i, files in reviewing.items() if i in linking and path in files]
-        return here or [next((i for i in raised if path in routes.get(i, ())), owner)]
+        if files and (manifest.get("finding_categories") or _link_holds(owner, category, finding)):
+            linking.add(owner)
+        files = files or set(changed)
+        here = [i for i, reviewed in reviewing.items() if i in linking and files.intersection(reviewed)]
+        return here or [next((i for i in raised if files.intersection(routes.get(i, ()))), owner)]
 
     roles = (*routes, GENERIC_SPECIALIST)
     assigned: dict[str, list[dict[str, Any]]] = {identity: [] for identity in roles}
@@ -2412,7 +2422,7 @@ def _assign(
         for judge in judges(finding):
             assigned[judge].append(finding)
     for comment in request.get("github_comments") or []:
-        assigned_comments[owner_of(comment)].append(comment)
+        assigned_comments[owner_of(files_of(comment))].append(comment)
     return assigned, assigned_comments, assigned.pop(GENERIC_SPECIALIST), assigned_comments.pop(GENERIC_SPECIALIST)
 
 
@@ -2861,7 +2871,7 @@ def build_plan(
     reviewing = {identity: _to_review(files, review_files) for identity, files in routes.items()}
     generic_files = _generic_files(manifest, changed, outside, design=design, review_files=review_files)
     assigned, assigned_comments, unowned, unowned_comments = _assign(
-        request, manifest, routes, {**reviewing, GENERIC_SPECIALIST: generic_files}
+        request, manifest, routes, {**reviewing, GENERIC_SPECIALIST: generic_files}, changed, renamed
     )
     notes: list[str] = []
     roles = _specialist_roles(
