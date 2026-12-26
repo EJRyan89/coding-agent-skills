@@ -49,8 +49,10 @@ from review_flags import FlagError, load_store
 from review_io import PersistenceError
 from review_records import (
     ANALYZER_COVERAGES,
+    CI_DISPOSITIONS,
     FLAG_ID,
     LEDGER_ID,
+    CiDisposition,
     partial_diff_readers,
     source_parts,
     unread_lines,
@@ -61,6 +63,7 @@ from review_runtime import (
     UNREVIEWED_SUFFIXES,
     RuntimeContractError,
     declared_reviewer_files,
+    given_ci_results,
     unreviewed_suffix,
     validate_adapter_manifest,
 )
@@ -623,6 +626,82 @@ def comment_disposition_expectation(spec: Mapping[str, object]) -> Expectation:
     return Expectation(f"comment_disposition {comment} {disposition}", check)
 
 
+# A failing check's id, as a run numbers the failing checks of a fixture's pull.json: K1, K2, and so on, in order.
+CHECK_ID = re.compile(r"K[1-9][0-9]*")
+
+
+def _check_id(value: object) -> str:
+    if not isinstance(value, str) or CHECK_ID.fullmatch(value) is None:
+        raise ScenarioError(f"check must look like K1, not {quote(str(value))}")
+    return value
+
+
+def ci_disposition_expectation(spec: Mapping[str, object]) -> Expectation:
+    """Every reviewer that reviewed files accounts for the failing check, and, for `reported`, one of them through a
+    finding at the place, at least that severe, or, for `unrelated`, none of them through a finding."""
+    fields = {"kind", "check", "disposition"}
+    reported = spec.get("disposition") == "reported"
+    _fields(spec, fields | ({"path", "lines", "severity"} if reported else set()))
+    check_id = _check_id(spec["check"])
+    disposition = _choice(spec["disposition"], CI_DISPOSITIONS, "disposition")
+    if reported:
+        place = {name: value for name, value in spec.items() if name not in fields}
+        return _reported_check(check_id, finding_expectation({"kind": "finding", **place}))
+
+    def check(record: Record) -> str | None:
+        reason = _unaccounted(record, check_id)
+        raised = [f"{item['finding']}, from {item['reviewer']}" for item in _reports(record, check_id)]
+        return reason or (f"{check_id} is reported by {'; '.join(raised)}" if raised else None)
+
+    return Expectation(f"ci_disposition {check_id} {disposition}", check)
+
+
+def _reported_check(check_id: str, cause: Expectation) -> Expectation:
+    """The failing check is reported through a finding that meets `cause`, a `finding` expectation, which judges only
+    the findings the reviewers' accounts of the check name."""
+
+    def naming(record: Record) -> Record:
+        """The record with only the findings that report the check."""
+        named = {item["finding"] for item in _reports(record, check_id)}
+        return {**record, "findings": [finding for finding in findings(record) if finding["id"] in named]}
+
+    def check(record: Record) -> str | None:
+        if reason := _unaccounted(record, check_id):
+            return reason
+        if not _reports(record, check_id):
+            gave = ", ".join(item["reviewer"] for item in _accounts(record, check_id))
+            return f"no reviewer reports {check_id}: {gave} call it unrelated"
+        reason = cause.check(naming(record))
+        named = ", ".join(sorted({item["finding"] for item in _reports(record, check_id)}))
+        return None if reason is None else f"{check_id} is reported by {named}: {reason}"
+
+    def below_severity(record: Record) -> bool:
+        return _unaccounted(record, check_id) is None and cause.below_severity(naming(record))
+
+    label = cause.label.removeprefix("finding ")
+    return Expectation(f"ci_disposition {check_id} reported {label}", check, below_severity=below_severity)
+
+
+def _accounts(record: Record, check_id: str) -> list[CiDisposition]:
+    """Each reviewer's account of the failing check."""
+    return [item for item in record.get("ci_dispositions", []) if item["check"] == check_id]
+
+
+def _reports(record: Record, check_id: str) -> list[CiDisposition]:
+    """The accounts of the failing check that report it through a finding."""
+    return [item for item in _accounts(record, check_id) if item["disposition"] == "reported"]
+
+
+def _unaccounted(record: Record, check_id: str) -> str | None:
+    """Why the failing check is unaccounted for, or None when each reviewer that reviewed files gave an account. One
+    that only gives dispositions of earlier findings is asked for none."""
+    gave = {item["reviewer"] for item in _accounts(record, check_id)}
+    owing = [str(item["id"]) for item in review(record).get("reviewers", []) if not item["dispositions_only"]]
+    if missing := [reviewer for reviewer in owing if reviewer not in gave]:
+        return f"{', '.join(missing)} gave {check_id} no account"
+    return None if gave else f"no reviewer gave {check_id} an account"
+
+
 def repeats_expectation(spec: Mapping[str, object]) -> Expectation:
     _fields(spec, {"kind", "path", "lines", "entry"})
     path, lines = _path(spec["path"]), _lines(spec["lines"])
@@ -811,6 +890,7 @@ KINDS: dict[str, Callable[[Mapping[str, Any]], Expectation]] = {
     "ledger": ledger_expectation,
     "disposition": disposition_expectation,
     "comment_disposition": comment_disposition_expectation,
+    "ci_disposition": ci_disposition_expectation,
     "repeats": repeats_expectation,
 }
 
@@ -1150,13 +1230,14 @@ def scoped_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, t
 
 def judged_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, str, tuple[int, ...] | None]]:
     """Each path an expectation judges findings on, scoped or not, as its kind, the path, and the lines it names
-    there, or None for any line of it: each place of a `finding`, the path and lines of a `repeats` or an `only_at`,
-    and each path a `no_finding_above` names, with its lines, which it names only for one path."""
+    there, or None for any line of it: each place of a `finding`, the path and lines of a `repeats`, an `only_at`, or
+    a `ci_disposition` that expects a report, and each path a `no_finding_above` names, with its lines, which it names
+    only for one path."""
     judged: list[tuple[str, str, tuple[int, ...] | None]] = []
     for item in expectations:
         if item["kind"] == "finding":
             judged.extend((item["kind"], path, lines) for path, lines in finding_places(item))
-        elif item["kind"] in {"repeats", "only_at"}:
+        elif item["kind"] in {"repeats", "only_at"} or (item["kind"] == "ci_disposition" and "path" in item):
             judged.append((item["kind"], item["path"], tuple(sorted(item["lines"]))))
         elif item["kind"] == "no_finding_above" and "paths" in item:
             lines = tuple(sorted(item["lines"])) if "lines" in item else None
@@ -1166,11 +1247,12 @@ def judged_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, s
 
 @dataclass(frozen=True)
 class ScenarioChange:
-    """A review scenario's change as the pipeline parses it (`parse_unified_diff`), and its pull request's title, which
-    a document scenario leaves empty."""
+    """A review scenario's change as the pipeline parses it (`parse_unified_diff`), its pull request's title, which a
+    document scenario leaves empty, and how many of its checks a run numbers as failing."""
 
     diff: dict[str, dict[str, Any]]
     title: str
+    failing_checks: int
 
 
 def scenario_change(scenario: Scenario) -> ScenarioChange:
@@ -1180,7 +1262,8 @@ def scenario_change(scenario: Scenario) -> ScenarioChange:
     trees, pull = (document_fixture(scenario), DOCUMENT_PULL) if document else (reviewed_fixture(scenario), None)
     try:
         with trees as fixture, fixture_change(fixture, subprocess_runner, pull) as change:
-            return ScenarioChange(parse_unified_diff(change.diff), str(change.pull["title"]))
+            failing = given_ci_results(change.check_runs)[1]["failing"] if change.check_runs is not None else []
+            return ScenarioChange(parse_unified_diff(change.diff), str(change.pull["title"]), len(failing))
     except (FixtureError, OSError) as exc:
         raise ScenarioError(f"cannot read the {'document' if document else 'fixture'}'s change: {exc}") from exc
 
@@ -1347,8 +1430,9 @@ def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None
     (DISPOSITION_KINDS), and an expectation no review could ever judge:
     one that names its source and a path that reviewer can never review (`_reached`), one that names its source and
     no paths when that reviewer reaches no file with an added line (`_anchored`), one whose path, or whose lines of
-    it, hold no added line of the scenario's change (`_added`), and a `not_run` whose reviewer runs on every run
-    or on none (`_unrun`). The change is read once, for all of them."""
+    it, hold no added line of the scenario's change (`_added`), a `not_run` whose reviewer runs on every run
+    or on none (`_unrun`), and a `ci_disposition` of no failing check (`_failing`). The change is read once, for all
+    of them."""
     scoped = scoped_paths(spec["expectations"])
     unscoped = unscoped_sources(spec["expectations"])
     unrun = [item["source"].strip() for item in spec["expectations"] if item["kind"] == "not_run"]
@@ -1362,6 +1446,26 @@ def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None
         _anchored(unscoped, reach, change.diff)
         _unrun(unrun, reach, scenario_manifest(spec, scenario.directory, checkout))
     _added(judged, change.diff)
+    _failing(spec["expectations"], change.failing_checks)
+
+
+def _numbered(count: int, what: str, letter: str) -> str:
+    """What a pull request holds of what a run numbers by a letter, as in `no thread` and `2 threads, C1-C2`."""
+    if not count:
+        return f"no {what}"
+    return f"1 {what}, {letter}1" if count == 1 else f"{count} {what}s, {letter}1-{letter}{count}"
+
+
+def _failing(expectations: Sequence[Mapping[str, Any]], count: int) -> None:
+    """Refuse a `ci_disposition` naming none of the `count` failing checks of the scenario's pull request, which no
+    review could account for. A document scenario's has none."""
+    holds = _numbered(count, "failing check", "K")
+    for item in expectations:
+        if item["kind"] == "ci_disposition" and int(item["check"][1:]) > count:
+            raise ScenarioError(
+                f"ci_disposition {item['check']} judges no failing check: the scenario's pull request holds {holds}, "
+                "and a run numbers its failing checks K1, K2, and so on in order"
+            )
 
 
 def _may_add(path: str, diff: Mapping[str, Mapping[str, Any]]) -> bool:
@@ -1493,8 +1597,9 @@ def _listed_categories(expectations: Sequence[Mapping[str, Any]], categories: Se
 
 def _clean_verdict(expectations: Sequence[Mapping[str, Any]], mode: str) -> None:
     """Refuse an initial review's scenario that expects no finding and names no verdict, which an INCOMPLETE review
-    that raised nothing would pass. A `no_finding_above` that names its source fails such a review itself."""
-    kinds = {item["kind"] for item in expectations}
+    that raised nothing would pass. A `no_finding_above` that names its source fails such a review itself. A
+    `ci_disposition` that expects a report expects a finding."""
+    kinds = {"finding" if item.get("disposition") == "reported" else item["kind"] for item in expectations}
     scoped = any(item["kind"] == "no_finding_above" and "source" in item for item in expectations)
     if mode == "initial" and "finding" not in kinds and "verdict" not in kinds and not scoped:
         raise ScenarioError(
@@ -1834,7 +1939,7 @@ def _commented(expectations: Sequence[Mapping[str, Any]], directory: Path, docum
         )
     threads = json_reader.read_file(directory / "pull.json").get("threads")
     count = len(threads) if isinstance(threads, list) else 0
-    holds = "no thread" if not count else "1 thread, C1" if count == 1 else f"{count} threads, C1-C{count}"
+    holds = _numbered(count, "thread", "C")
     for comment in comments:
         if int(comment[1:]) > count:
             raise ScenarioError(

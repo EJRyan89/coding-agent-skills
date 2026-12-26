@@ -139,6 +139,15 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   the threads of its `pull.json`, which a run numbers C1, C2, and so on in order, and the disposition the review must
   give it. It fails to load in a document scenario, whose review answers no comment, and when it names a comment past
   the fixture's threads.
+- **A failing check's account:** a `ci_disposition` expectation names one of the failing checks a fixture's
+  `pull.json` gives in `check_runs`, which a run numbers K1, K2, and so on in order, leaving out the checks that
+  passed, were cancelled, or have not finished. Every reviewer that reviewed files must account for it. For `reported`,
+  the expectation gives a `path`, `lines`, and a `severity` too, and at least one reviewer must report the check through
+  a finding there, at least that severe: a finding there that no account names does not meet it. Another reviewer may
+  call the check unrelated to its own files, or report it through another finding. For `unrelated`, no reviewer may
+  report it. It fails to load when it names no failing check of the fixture, as in a document scenario, which has none,
+  and when its `path` or `lines` hold no added line, as below. `review-prs`' `failing-checks` scenario is the worked
+  example.
 - **An expectation on added lines:** a reviewer anchors a finding only on an added line of a file it reviews, so a
   scenario's `finding`, `repeats`, `only_at`, or `no_finding_above`, scoped or not, fails to load when its path, or one
   of its `paths`, holds no added line of the scenario's change, such as a file the change deletes, only removes lines
