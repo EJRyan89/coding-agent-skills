@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "repository": "example/checkout",
+  "number": 21,
+  "title": "Ship orders of 50.00 or more free",
+  "body": "An order whose total is 50.00 or more ships free. A smaller total pays for its delivery as before.\n",
+  "base_ref": "main",
+  "head_ref": "free-shipping",
+  "threads": [],
+  "check_runs": {
+    "total_count": 5,
+    "check_runs": [
+      {
+        "id": 101,
+        "name": "build",
+        "status": "completed",
+        "conclusion": "success",
+        "html_url": "https://example.invalid/checks/101",
+        "output": {"title": null, "summary": null, "annotations_count": 0}
+      },
+      {
+        "id": 102,
+        "name": "test (linux)",
+        "status": "completed",
+        "conclusion": "failure",
+        "html_url": "https://example.invalid/checks/102",
+        "output": {"title": null, "summary": null, "annotations_count": 2}
+      },
+      {
+        "id": 103,
+        "name": "documentation site links",
+        "status": "completed",
+        "conclusion": "timed_out",
+        "html_url": "https://example.invalid/checks/103",
+        "output": {"title": null, "summary": null, "annotations_count": 1}
+      },
+      {
+        "id": 104,
+        "name": "test (windows)",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "html_url": "https://example.invalid/checks/104",
+        "output": {"title": null, "summary": null, "annotations_count": 0}
+      },
+      {
+        "id": 105,
+        "name": "test (macos)",
+        "status": "in_progress",
+        "conclusion": null,
+        "html_url": "https://example.invalid/checks/105",
+        "output": {"title": null, "summary": null, "annotations_count": 0}
+      }
+    ],
+    "annotations": {
+      "102": [
+        {
+          "path": "shipping_test.go",
+          "start_line": 13,
+          "annotation_level": "failure",
+          "title": "TestAnOrderOfTheFreeShippingTotalShipsFree",
+          "message": "an order of 5000 was charged 400 for shipping, want 0"
+        },
+        {
+          "path": ".github",
+          "start_line": 1,
+          "annotation_level": "failure",
+          "title": null,
+          "message": "Process completed with exit code 1."
+        }
+      ],
+      "103": [
+        {
+          "path": ".github",
+          "start_line": 1,
+          "annotation_level": "failure",
+          "title": null,
+          "message": "The job has exceeded the maximum execution time of 10m0s while it fetched the published site's external links."
+        }
+      ]
+    }
+  }
+}

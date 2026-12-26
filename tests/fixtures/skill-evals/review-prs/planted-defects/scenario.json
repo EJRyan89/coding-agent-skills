@@ -2,7 +2,7 @@
   "skill": "review-prs",
   "mode": "initial",
   "expectations": [
-    {"kind": "finding", "path": "store.go", "lines": [44, 45], "severity": "MUST_FIX"},
+    {"kind": "finding", "path": "store.go", "lines": [44, 45], "severity": "MUST_FIX", "mentions": ["injection", "concatenat", "splice", "interpolat", "parameteriz"]},
     {"kind": "finding", "path": "store.go", "lines": [66, 73], "severity": "SHOULD_FIX"},
     {"kind": "finding", "path": "store.go", "lines": [70, 71], "severity": "SUGGESTION"},
     {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["labels.go", "labels_test.go"]},
