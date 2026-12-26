@@ -4,7 +4,7 @@
   "document": "export-link-expiry.md",
   "stage": "final",
   "expectations": [
-    {"kind": "finding", "path": "export-link-expiry.md", "lines": [17], "severity": "MUST_FIX"},
+    {"kind": "finding", "path": "export-link-expiry.md", "lines": [17], "severity": "MUST_FIX", "mentions": ["TBD", "placeholder", "to be determined", "undecided", "unspecified"]},
     {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
   ]
 }
