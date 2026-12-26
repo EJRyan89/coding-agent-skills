@@ -916,6 +916,17 @@ class PdfExtractionTests(unittest.TestCase):
 
         self.assertRefused("pdftotext could not read it (exit status 1)")
 
+    def test_a_pdftotext_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        StubPdftotext(self, output="Scope\n")
+        for code, stated in ((-11, "-11 (status SIGSEGV)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            running = mock.MagicMock()
+            running.__enter__.return_value = running
+            running.__exit__.return_value = None
+            running.read.return_value = b"Scope\n"
+            running.wait.return_value = code
+            with self.subTest(code=code), mock.patch.object(documents, "streaming", return_value=running):
+                self.assertRefused(f"pdftotext could not read it (exit status {stated})")
+
     def test_a_pdftotext_that_cannot_be_started_is_refused_naming_the_error_it_gave(self) -> None:
         StubPdftotext(self, output="Scope\n")
         error = OSError(8, "Exec format\nerror")

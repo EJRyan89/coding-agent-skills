@@ -715,34 +715,44 @@ class CheckoutDiffTests(LargeChangeFixture):
         self.assertEqual([DIFF_COMMAND, compare], self.over.commands)
         self.assertNotIn(("list_pull_files", REPOSITORY, NUMBER), self.over.calls)
 
-    def test_a_failed_git_diff_is_named_by_its_stderr_on_one_line_cut_after_500_characters(self) -> None:
+    def test_a_failed_git_diff_is_named_by_its_stderr_on_one_line_cut_after_500_characters_or_its_code(self) -> None:
         class Stream:
-            stdin = io.BytesIO()
+            def __init__(self, code: int, errors: str) -> None:
+                self.stdin, self.code, self.errors = io.BytesIO(), code, errors
 
             def read(self, size: int) -> bytes:
                 return b""
 
             def wait(self) -> int:
-                return 128
+                return self.code
 
             def stderr(self) -> str:
-                return LONG_OUTPUT
+                return self.errors
 
-        class Client(GitClient):
-            # The diff's stream alone fails; every other git call runs as it does.
-            @override
-            @contextlib.contextmanager
-            def stream(self, arguments: Sequence[str], **options: Any) -> Any:
-                yield Stream()
+        for code, errors, reason in (
+            (128, LONG_OUTPUT, CUT_REASON),
+            (128, "", "exit code 128"),
+            (-15, "", "exit code -15 (status SIGTERM)"),
+            (3_221_225_477, "", "exit code 3221225477 (status 0xC0000005)"),
+        ):
 
-        with mock.patch.object(review_snapshot, "GitClient", Client):
-            printed = self.normalize(self.main_prepare())
-        self.assertEqual(
-            "FAILED example/one#12 example/one#12 is over GitHub's diff limit of 300 files, and git diff failed in "
-            f"<root>/checkout: {CUT_REASON}\n",
-            printed,
-        )
-        self.assertFalse(self.run_dir.exists())
+            class Client(GitClient):
+                # The diff's stream alone fails; every other git call runs as it does.
+                failing = Stream(code, errors)
+
+                @override
+                @contextlib.contextmanager
+                def stream(self, arguments: Sequence[str], **options: Any) -> Any:
+                    yield self.failing
+
+            with self.subTest(reason=reason), mock.patch.object(review_snapshot, "GitClient", Client):
+                printed = self.normalize(self.main_prepare())
+                self.assertEqual(
+                    "FAILED example/one#12 example/one#12 is over GitHub's diff limit of 300 files, and git diff "
+                    f"failed in <root>/checkout: {reason}\n",
+                    printed,
+                )
+                self.assertFalse(self.run_dir.exists())
 
     def test_a_merge_base_the_checkout_lacks_fails_naming_the_limit_and_the_pull_request(self) -> None:
         compare = ("gh", "api", f"repos/{REPOSITORY}/compare/{self.base}...{self.head}?per_page=1")

@@ -1180,6 +1180,8 @@ class SearchErrorTests(LazySnapshotFixture):
             ),
             (ScriptedStream([], 2, "fatal: one\nfatal: two\n"), "fatal: one fatal: two"),
             (ScriptedStream([], 2, ""), "git grep failed with exit code 2"),
+            (ScriptedStream([], -15, ""), "git grep failed with exit code -15 (status SIGTERM)"),
+            (ScriptedStream([], 3_221_225_477, ""), "git grep failed with exit code 3221225477 (status 0xC0000005)"),
             (ScriptedStream([], 0, LONG_OUTPUT), f"git grep could not search every file: {CUT_REASON}"),
             (ScriptedStream([], 2, LONG_OUTPUT), CUT_REASON),
         ):

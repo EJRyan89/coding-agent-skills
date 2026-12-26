@@ -53,6 +53,7 @@ from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_file
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
+from process_exit import stated_exit
 from review_binaries import BinaryFacts
 from review_config import (
     REVIEWER_EFFORT_ORDER,
@@ -2246,7 +2247,7 @@ def _batch_blob_size(stdout: GitStream, blob: str) -> int:
     if not header:
         # Git ended before it answered, as it does on a checkout it cannot read: its reason is the failure.
         code = stdout.wait()
-        reason = reason_line(stdout.stderr()) or f"exit code {code}"
+        reason = reason_line(stdout.stderr()) or f"exit code {stated_exit(code)}"
         raise RuntimeContractError(f"git cat-file ended before it answered {blob}: {reason}")
     fields = header.split()
     if len(fields) == 2 and fields[1] == b"missing":
@@ -2289,7 +2290,7 @@ def git_blob_reader(checkout: Path, blobs: Sequence[str]) -> Generator[bytes]:
             if stream.read(1):
                 raise RuntimeContractError("git cat-file printed more than it was asked for")
             if (code := stream.wait()) != 0:
-                reason = reason_line(stream.stderr()) or f"exit code {code}"
+                reason = reason_line(stream.stderr()) or f"exit code {stated_exit(code)}"
                 raise RuntimeContractError(f"git cat-file failed: {reason}")
     except GitError as exc:
         raise RuntimeContractError(str(exc)) from exc
@@ -2956,7 +2957,9 @@ def search_source(
                 matches.append((path, number, _match_text(found)))
             status = stream.wait()
             if status not in {0, 1}:  # 1 is no match
-                raise RuntimeContractError(reason_line(stream.stderr()) or f"git grep failed with exit code {status}")
+                raise RuntimeContractError(
+                    reason_line(stream.stderr()) or f"git grep failed with exit code {stated_exit(status)}"
+                )
             _require_whole_search(stream)
     except GitError as exc:
         raise RuntimeContractError(str(exc)) from exc

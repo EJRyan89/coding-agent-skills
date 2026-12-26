@@ -1867,7 +1867,15 @@ class BatchFailureTests(unittest.TestCase):
             f"git cat-file ended before it answered {self.BLOB}: fatal: one fatal: two",
             self.read(b"", 128, "fatal: one\nfatal: two\n"),
         )
-        self.assertEqual(f"git cat-file ended before it answered {self.BLOB}: exit code 128", self.read(b"", 128, ""))
+        for code, stated in (
+            (128, "128"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(
+                    f"git cat-file ended before it answered {self.BLOB}: exit code {stated}", self.read(b"", code, "")
+                )
 
     def test_a_batch_answer_whose_size_has_more_digits_than_a_whole_number_holds_is_unexpected(self) -> None:
         header = f"{self.BLOB} blob {'9' * 5000}\n".encode("ascii")
@@ -1894,7 +1902,13 @@ class BatchFailureTests(unittest.TestCase):
         self.assertEqual(
             "git cat-file failed: error: one error: two", self.read(answered, 2, "error: one\nerror: two\n")
         )
-        self.assertEqual("git cat-file failed: exit code 2", self.read(answered, 2, ""))
+        for code, stated in (
+            (2, "2"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(f"git cat-file failed: exit code {stated}", self.read(answered, code, ""))
 
     def test_a_batch_s_long_stderr_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
         answered = f"{self.BLOB} blob 2\na\n\n".encode("ascii")
