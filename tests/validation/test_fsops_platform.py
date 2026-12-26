@@ -6,6 +6,8 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import ast
+import importlib
+import inspect
 import re
 import sys
 import tempfile
@@ -21,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from fsops_platform import (
     APPENDED_EXTENSION,
+    NAMED_DESTINATIONS,
     OTHER_PLACE_READS,
     SKILL_CORE_SEAM,
     TREE_JUDGES,
@@ -2976,3 +2979,22 @@ def test_a_policy_that_walks_the_repository_and_keeps_none_of_its_files_says_so(
 ) -> None:
     write_fixture_tree(tmp_path, dict.fromkeys(left_out, "x = 1\n"))
     assert policy(tmp_path) == [line]
+
+
+def _library_parameters(name: str) -> list[str]:
+    """The parameters of the standard library function, class, or class's method a table names."""
+    owner, _, attribute = name.rpartition(".")
+    try:
+        holder: object = importlib.import_module(owner or "builtins")
+    except ModuleNotFoundError:
+        module, _, class_name = owner.rpartition(".")
+        holder = getattr(importlib.import_module(module), class_name)
+    return list(inspect.signature(getattr(holder, attribute)).parameters)
+
+
+@pytest.mark.parametrize(
+    ("name", "position"),
+    [(name, position) for name, (position, _) in NAMED_DESTINATIONS.items() if position is not None],
+)
+def test_each_destination_a_position_names_is_read_by_its_keyword_too(name: str, position: int) -> None:
+    assert _library_parameters(name)[position] in NAMED_DESTINATIONS[name][1]

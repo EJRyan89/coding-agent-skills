@@ -14,6 +14,7 @@ import io
 import os
 import subprocess
 import sys
+import unittest
 import warnings
 import zipfile
 from collections.abc import Callable
@@ -47,6 +48,11 @@ ENCODING_ALLOWED = {
 }
 
 
+# The process starts whose signature inspect cannot read, each held by a test of its own: Python writes the defaults of
+# os.startfile's optional arguments as `<unrepresentable>`.
+UNREAD_SIGNATURES = frozenset({"os.startfile"})
+
+
 def _callable(name: str) -> Callable[..., object] | None:
     """The function a table name stands for on this platform, or None where the platform has none."""
     found: object
@@ -72,7 +78,11 @@ def _present() -> list[tuple[str, ProcessStart, list[inspect.Parameter]]]:
     found = []
     for name, start in PROCESS_STARTS.items():
         function = _callable(name)
-        parameters = None if function is None else _parameters(function)
+        if function is None:
+            continue
+        parameters = _parameters(function)
+        # A row this suite cannot read is named, never passed over.
+        assert parameters is not None or name in UNREAD_SIGNATURES, name
         if parameters is not None:
             # A method's self is no argument a call gives it.
             found.append((name, start, [p for p in parameters if p.name != "self"]))
@@ -89,6 +99,17 @@ def test_each_process_start_names_its_command_where_the_library_takes_it() -> No
         # and no call can give it by keyword, so only a name a keyword reaches is held.
         if parameters[position].kind in KEYWORD_KINDS:
             assert parameters[position].name == keyword, name
+
+
+class UnreadSignatureTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "os.startfile is Windows' own")
+    def test_startfile_names_its_command_as_its_own_refusal_does(self) -> None:
+        startfile = _callable("os.startfile")
+        assert startfile is not None
+        position, keyword = PROCESS_STARTS["os.startfile"].command
+        # Called with nothing it starts nothing, and names the argument it lacks and its position, counted from 1.
+        with self.assertRaisesRegex(TypeError, rf"'{keyword}' \(pos {position + 1}\)"):
+            startfile()
 
 
 def test_each_process_start_takes_its_environment_where_the_table_says() -> None:
