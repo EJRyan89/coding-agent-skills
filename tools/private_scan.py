@@ -83,8 +83,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import file_presence
 import whole_number
 from flat_text import flat_text
-from git_client import GitClient, GitError, subcommand
-from text_lines import line_index, line_starts
+from git_client import OBJECT_NAME, GitClient, GitError, subcommand
+from text_lines import line_index, line_starts, output_lines
 
 from tools import context_probe
 from tools.context_probe import ProbeError, numbered_terms, term_pattern
@@ -108,6 +108,7 @@ REV_LIST = [OWN_OBJECTS, "rev-list", "--reverse", "--topo-order", "--boundary"]
 DIFF_TREE = [
     OWN_OBJECTS,
     "diff-tree",
+    "-z",
     "--stdin",
     "--always",
     "-r",
@@ -116,7 +117,6 @@ DIFF_TREE = [
     "--no-renames",
     "--ignore-submodules=none",
     "--raw",
-    "-z",
 ]
 # Long enough to read a whole tree's blobs, some of which a partial clone may have to fetch.
 READ_SECONDS = 300
@@ -126,7 +126,6 @@ ENTRY = re.compile(
     r"(?P<mode>[0-7]{6}) (?P<kind>blob|commit) (?P<name>[0-9a-f]{40}|[0-9a-f]{64})\t(?P<path>.+)",
     re.DOTALL,
 )
-OBJECT_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # One entry of `git diff-tree -c --raw`: a colon and a mode for each parent, the commit's mode, an object for each
 # parent, the commit's object, and the status against each parent.
 CHANGE = re.compile(r":+(?:[0-7]{6} )+(?P<mode>[0-7]{6}) (?:[0-9a-f]+ )+(?P<name>[0-9a-f]{40}|[0-9a-f]{64}) [A-Z]+")
@@ -381,7 +380,7 @@ def scan_commit(repository: Path, client: GitClient, matcher: Matcher) -> Scanne
 
 def push_updates(given: bytes) -> list[str]:
     """The lines git gives a pre-push hook that publish an object, leaving out each that deletes a ref."""
-    lines = given.decode("utf-8", "surrogateescape").splitlines()
+    lines = output_lines(given.decode("utf-8", "surrogateescape"))
     return [line for line in lines if not re.fullmatch(r"\(delete\) 0+ \S+ \S+", line)]
 
 
@@ -436,9 +435,9 @@ def pushed_commits(
     if not tips:
         return [], []
     # An address, which no configured remote is named, has no tracking ref, and may hold a character --remotes globs.
-    named = remote in git_output(repository, client, matcher, ["remote"]).splitlines()
+    named = remote in output_lines(git_output(repository, client, matcher, ["remote"]))
     left_out = ["--not", f"--remotes={remote}"] if named else []
-    printed = git_output(repository, client, matcher, [*REV_LIST, *tips, *left_out]).splitlines()
+    printed = output_lines(git_output(repository, client, matcher, [*REV_LIST, *tips, *left_out]))
     unread = next((each for each in printed if not OBJECT_NAME.fullmatch(each.removeprefix("-"))), None)
     if unread is not None:
         raise ScanError(f"git rev-list printed a commit this cannot read: {matcher.shown(unread)[:200]}")
