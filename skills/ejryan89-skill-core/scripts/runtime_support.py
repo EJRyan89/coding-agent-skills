@@ -39,6 +39,13 @@ RUNTIME_TITLES: RuntimeTable[str] = {"claude-code": "Claude Code", "codex": "Cod
 # Each runtime's short name: the program that starts it, and the word the deployer's and the tools' options, lines, and
 # functions name it by.
 RUNTIME_NAMES: RuntimeTable[str] = {"claude-code": "claude", "codex": "codex", "copilot-cli": "copilot"}
+# The folder under the user's home that holds each runtime's configuration, and the variable that moves it. The snapshot
+# rule in agent_configuration.py keeps its own list of folders, which its suite holds to these.
+CONFIGURATION_HOMES: RuntimeTable[tuple[str, str]] = {
+    "claude-code": (".claude", "CLAUDE_CONFIG_DIR"),
+    "codex": (".codex", "CODEX_HOME"),
+    "copilot-cli": (".copilot", "COPILOT_HOME"),
+}
 # Each runtime's id by its short name.
 NAMED_RUNTIMES = {name: runtime for runtime, name in RUNTIME_NAMES.items()}
 CAPABILITIES = {

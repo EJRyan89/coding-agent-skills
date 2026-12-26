@@ -24,6 +24,7 @@ from harness import (
     interrupting,
     make_directory_link,
 )
+from runtime_support import CONFIGURATION_HOMES
 
 from deployer import check, cli, configure, errors, paths, platform_support, report, verify
 from deployer.arguments import USAGE_ERROR, debug_given, parse_command
@@ -482,6 +483,19 @@ class CopilotHomeTests(DeployerTestCase):
         self.assertEqual(0, result.code, result.output)
         self.assertIn(self.warning(forward(self.copilot_home)), unwrapped(result.output))
         self.assertFalse(self.copilot_home.exists())
+
+
+class ConfigurationReaderTests(unittest.TestCase):
+    def test_each_reader_reads_the_variable_that_moves_its_runtime_s_configuration(self) -> None:
+        moved = str(Path.cwd() / "moved")
+        for runtime, read in paths.CONFIGURATION_READERS.items():
+            with self.subTest(runtime=runtime):
+                _, variable = CONFIGURATION_HOMES[runtime]
+                with mock.patch.dict(os.environ):
+                    os.environ.pop(variable, None)
+                    self.assertIsNone(read())
+                    os.environ[variable] = moved
+                    self.assertEqual(moved, str(read()))
 
 
 class ClaudeConfigTests(DeployerTestCase):
