@@ -59,7 +59,7 @@ Start with the catalogue entry, then run the policy checks: they name most of wh
 5. **The guidance record.** Add its documentation pages and its changelog to `.claude/skills/audit-repository/references/guidance.json`, and the files that state facts about it to `RUNTIME_FACTS` in that skill's script. The weekly changelog watch reads its source from there.
    - *What fails:* that skill's own suite, and `tools/runtime_changelogs.py`, which refuses to start.
 6. **The tools.** In `tools/runtime_canary.py`, add how a prompt names a skill, what the runtime still loads from the real home, and the command that starts it. In `tools/runtime_command_lines.py`, add the command lines the repository starts it with, taken from the functions that build them for real runs, and what it prints once it is past its arguments, signed out.
-   - *What fails:* the runtime-table policy for the tables. Both tools refuse a runtime they have no command for.
+   - *What fails:* the runtime-table policy for the tables. Both tools stop at a runtime they have no command for.
    - *Evidence:* a canary run whose record block goes in the pull request. It calls a model, so ask before running it.
 7. **The workflows.** Install it in `deployable.yml`, with its version input and the same default in each job, and in `runtime-command-lines.yml`. The policies in `tests/validation/workflows.py` hold the install line and compare each version with the README, for the runtimes they name, so add this one there.
    - *Evidence:* a dispatched run of each.
