@@ -33,9 +33,9 @@ from test_repo_cleanup import (
     facts,
     git,
     link_folder,
-    remove_tree,
     written_plan,
 )
+from tree_removal import remove_tree
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
