@@ -16,8 +16,8 @@ sys.path and its arguments in sys.argv, after it has:
   than git or the process probe PROBE_PROGRAMS names, macOS's /bin/ps, forks, opens a network connection, or writes,
   makes, moves, or removes anything outside the folders the run may write in or inside one it may not, so a run never
   reaches the real home, the source checkout, a model, or the network;
-- noted each time the run opens, lists, or stats the fault's path, or calls the replaced runner, so the suite knows
-  the fault was reached.
+- noted each time the run opens, lists, or stats the fault's path, resolves a link to nothing there, or calls the
+  replaced runner, so the suite knows the fault was reached.
 
 It writes the record, `{"exit": <code>, "reached": <bool>, "stopped": <reason or null>}`, and exits with the entry
 point's code, or STOPPED when the hook stopped the run. The other faults, a file that cannot be read, a directory in
@@ -176,8 +176,8 @@ class Run:
         return within(found, self.writable) and not within(found, self.protected)
 
     def touches(self, path: object) -> None:
-        """Note a run that opens, lists, or stats the fault's path; a stat fault is reached only by a stat, which
-        raise_on_stat notes."""
+        """Note a run that opens, lists, stats, or resolves the fault's path; a stat fault is reached only by a stat,
+        which raise_on_stat notes."""
         if self.fault == "stat_raises":
             return
         found = key(path)
@@ -335,7 +335,8 @@ def absent(run: Run, real: Any) -> Any:
 
 
 def note_stats(run: Run) -> None:
-    """Note a stat of the fault's path, which no audit event reports, as a reach of the fault."""
+    """Note a stat of the fault's path, and a resolve of a link to nothing there, neither of which an audit event
+    reports, as a reach of the fault."""
     real_stat, real_lstat = os.stat, os.lstat
 
     def noting(real: Any) -> Any:
@@ -350,6 +351,10 @@ def note_stats(run: Run) -> None:
     # Python 3.12 and later answer these without os.stat on Windows.
     for name in PRESENCE_CHECKS:
         setattr(os.path, name, noting(getattr(os.path, name)))
+    if run.fault == "link_to_nothing":
+        # A resolve follows the link, by a stat outside Windows and by calls of its own there, and a command may refuse
+        # the path it leads to by its name alone.
+        os.path.realpath = noting(os.path.realpath)
 
 
 def main() -> int:
