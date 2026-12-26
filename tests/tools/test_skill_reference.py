@@ -120,7 +120,9 @@ class SkillReferenceTestCase(unittest.TestCase):
             self.text(),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_write_replaces_a_link_at_the_reference_and_refuses_one_at_its_folder_never_writing_through(
         self,
     ) -> None:

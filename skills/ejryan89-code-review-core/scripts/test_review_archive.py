@@ -35,7 +35,16 @@ from review_archive import (
 from review_config import ConfigurationError
 from review_io import PersistenceError, ResourceLock
 from review_records import ReviewRecord, build_record, validate_adapter_result
+from test_permission_denial import makes_file_links
 from test_review_records import valid_adapter_result, valid_request
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # The predicates Python 3.14 and later answer False for a path whose stat fails with any OSError, on Path and in
 # os.path.
@@ -220,7 +229,7 @@ class ArchiveTests(unittest.TestCase):
                 (directory / name).write_text("{}", encoding="utf-8")
             self.assertEqual([*range(1, 12), 100], list_versions(directory))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_record_that_is_a_link_to_nothing_is_no_version_and_is_refused_as_missing(self) -> None:
         # Nothing can be read through the link, so the version it names is missing, as with no file at all, and the
         # history above it is refused naming it, never read with a version that has no record.

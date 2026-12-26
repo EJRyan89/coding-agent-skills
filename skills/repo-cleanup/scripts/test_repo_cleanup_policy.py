@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import cleanup_policy
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
+from test_permission_denial import makes_file_links
 from test_repo_cleanup import (
     GIT_CONFIG,
     CleanupTestCase,
@@ -34,6 +35,14 @@ from test_repo_cleanup import (
     written_plan,
 )
 from tree_removal import remove_tree
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -349,7 +358,7 @@ class RegenerableFileTests(KeptWorktreeCase):
         self.fill(path, ".coverage/data", "cache/data")
         self.kept("folders", path, ".coverage/", "cache/")
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="a file link needs a privilege Windows does not grant")
+    @LINKABLE
     def test_a_link_with_the_file_s_name_keeps_the_worktree_and_what_it_leads_to(self) -> None:
         self.ignore(".coverage")
         outside = self.root / "outside.dat"
@@ -528,7 +537,7 @@ class RegenerableFilePatternTests(KeptWorktreeCase):
                 self.assertFalse(rc.regenerable_file(rc.Services(), str(path), listed, policy))
         self.assertTrue(rc.regenerable_file(rc.Services(), str(path), "App.csproj.user/notes.txt", policy))
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="a file link needs a privilege Windows does not grant")
+    @LINKABLE
     def test_a_link_a_pattern_matches_keeps_the_worktree_and_what_it_leads_to(self) -> None:
         self.ignore("*.user")
         outside = self.root / "outside.dat"

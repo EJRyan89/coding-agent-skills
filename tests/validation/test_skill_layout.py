@@ -1074,7 +1074,9 @@ class SkillLayoutFixtures(unittest.TestCase):
                 deploy_variable_problems(root, set(), set(), set()),
             )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_plugin_policy_reads_a_plugin_manifest_that_is_a_link_to_nothing_as_none(self) -> None:
         # Nothing can be read through a link to nothing, so the checkout's skills never read as a plugin's.
         with tempfile.TemporaryDirectory() as temporary:
@@ -1083,7 +1085,9 @@ class SkillLayoutFixtures(unittest.TestCase):
             (root / ".claude-plugin" / "plugin.json").symlink_to(root / "nowhere.json")
             self.assertEqual([], plugin_tree_problems(root, {"suite": plugin_files()}, VERSION))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_declared_shared_asset_that_is_a_link_to_nothing_is_not_there(self) -> None:
         # Nothing can be read through a link to nothing, so the asset is named as not held, never read.
         with tempfile.TemporaryDirectory() as temporary:

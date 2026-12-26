@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import private_folder
 import repo_cleanup as rc
+from test_permission_denial import makes_file_links
 from test_repo_cleanup import (
     GIT_CONFIG,
     UNNAMEABLE,
@@ -36,6 +37,14 @@ from test_repo_cleanup import (
     written_plan,
 )
 from tree_removal import remove_tree
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -1086,9 +1095,7 @@ class SealsFolderTests(CleanupTestCase):
         self.use_seals(folder)
         self.assert_refused(f"{folder} can be written by users other than its owner (mode 777)")
 
-    @unittest.skipIf(
-        sys.platform == "win32", "a symbolic link needs a privilege there; test_private_folder covers its kind"
-    )
+    @LINKABLE
     def test_a_seals_folder_that_is_a_link_is_refused_even_to_a_folder_holding_the_plan_s_true_seal(self) -> None:
         target = self.root / "elsewhere"
         self.use_seals(target)
