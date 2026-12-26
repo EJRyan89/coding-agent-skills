@@ -66,6 +66,7 @@ LOADED = sorted(
                 "refusing_rename",
                 "release_levels",
                 "release_tags",
+                "remote_url",
                 "skill_menu",
                 "suite_names",
                 "text_lines",

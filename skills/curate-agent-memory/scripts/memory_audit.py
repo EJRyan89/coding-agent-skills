@@ -364,6 +364,11 @@ DESTINATION_GLOBS = (
 USER_DESTINATION_GLOBS = ("CLAUDE.md", "rules/**/*.md")
 
 
+PLATFORM_ALLOWED = {
+    "sys.platform": "states where Claude Code itself keeps its managed and local settings, which its documentation "
+    "gives for each platform",
+    "PROGRAMFILES": "names the folder Claude Code reads its managed settings from on Windows",
+}
 LINE_SPLIT_ALLOWED = {
     "holds_line_break": (
         "asks whether any character str.splitlines breaks at is in the text, which is the question, not a split of "

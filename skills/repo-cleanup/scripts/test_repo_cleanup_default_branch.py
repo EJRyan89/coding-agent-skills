@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import git_client
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
-from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, answering, bare_git, git, remove_tree
+from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, answering, bare_git, git
+from tree_removal import remove_tree
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -158,9 +159,12 @@ class DefaultBranchTests(CleanupTestCase):
         self.assertIsNone(rc.name_with_owner(rc.Services(), root), "a URL that names no GitHub repository")
         git(root, "config", "url.https://github.com/Owner/.insteadOf", "https://example.invalid/owner/")
         self.assertEqual("Owner/name", rc.name_with_owner(rc.Services(), root), "through insteadOf")
+        git(root, "remote", "set-url", "origin", "https://github.com/Owner/Name.git")
+        git(root, "config", "url.https://github.com/Fork/.insteadOf", "https://github.com/Owner/")
+        self.assertEqual("Fork/Name", rc.name_with_owner(rc.Services(), root), "the repository git fetches from")
         (root / ".git" / "config").write_text("[core\nbogus\n", encoding="utf-8")
         with self.assertRaisesRegex(
-            rc.CleanupError, f"^git config failed in {re.escape(str(root))}: .*bad config line 1"
+            rc.CleanupError, f"^reading origin's URL failed in {re.escape(str(root))}: .*bad config line 1"
         ):
             rc.name_with_owner(rc.Services(), root)
 

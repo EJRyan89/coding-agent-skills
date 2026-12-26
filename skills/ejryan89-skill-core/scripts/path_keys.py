@@ -62,8 +62,10 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import stat
 import string
+import sys
 import unicodedata
 from collections.abc import Sequence
 from pathlib import Path, PurePath
@@ -85,12 +87,21 @@ PRESENCE_ALLOWED = {
 # The separators a network or device anchor opens with two of: `\\host\share`, `//host/share`, `\\?\`, and `\\.\` on
 # Windows, and `//host` where POSIX leaves a path opening with two to the system.
 SEPARATORS = "\\/"
+# A drive as Git Bash names it: `/c`, or `/c/` and the path on it.
+SHELL_DRIVE = re.compile(r"/([A-Za-z])(?:/(.*))?", re.DOTALL)
 
 # The ASCII letters' case mapping, the one case rule `folds_case`'s probe asks a directory about.
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 # Each directory's answer to folds_case once its file system has given one, by its absolute spelling.
 _FOLDS_CASE: dict[str, bool] = {}
+
+
+def from_shell_path(value: str) -> str:
+    """Translate a Git Bash drive path such as /c/Tools into C:/Tools; leave every other path unchanged, and every
+    path off Windows, where /c/Tools is a directory of its own."""
+    match = SHELL_DRIVE.fullmatch(value) if sys.platform == "win32" else None
+    return f"{match.group(1).upper()}:/{match.group(2) or ''}" if match else value
 
 
 def fold(name: str, folds: bool) -> str:

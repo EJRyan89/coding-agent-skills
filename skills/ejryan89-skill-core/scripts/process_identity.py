@@ -17,6 +17,7 @@ The machine this process runs on is probed here too: `native_machine_code` asks 
 any emulation, `translated` asks macOS whether Rosetta runs this process, and `os_product_version` asks macOS its
 version without reading a file, each through the libraries `ctypes_bindings` loads and declares, the one module that
 may. The deployer reaches them through `platform_support.machine_facts`, which turns each failure into an unread fact.
+`long_paths_enabled` asks Windows whether this process may use paths over MAX_PATH.
 The machine probe shares the process probe's kernel32, on which a Windows without `IsWow64Process2` leaves that one
 function None, so `process_status` stays whole there.
 """
@@ -35,6 +36,7 @@ from bounded_process import run_bounded
 from ctypes_bindings import STILL_ACTIVE, FileTime, Kernel32, char_buffer, errno_after, last_error
 from ctypes_bindings import kernel32 as _kernel32
 from ctypes_bindings import libc as _libc
+from ctypes_bindings import ntdll as _ntdll
 from typed_fields import FieldReader
 
 # Where Linux reports each process: /proc/<pid>/stat, whose fields after the command name, in parentheses, start with
@@ -248,6 +250,19 @@ def native_machine_code() -> int | None:
     if not kernel32.IsWow64Process2(kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
         return None
     return native.value
+
+
+def long_paths_enabled() -> bool:
+    """Whether Windows lets this process use paths over MAX_PATH, which the system setting and the interpreter's
+    manifest must both allow; ntdll answers for the two. False where it cannot be asked, and on every other
+    platform."""
+    if sys.platform != "win32":
+        return False
+    try:
+        query = _ntdll().RtlAreLongPathsEnabled
+    except OSError:
+        return False
+    return bool(query())
 
 
 def translated() -> bool | None:
