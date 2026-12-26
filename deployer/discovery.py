@@ -27,6 +27,7 @@ import json_reader
 import json_writer
 from bounded_process import KILL_WAIT_SECONDS, ProcessTree, read_back, without_repository_variables
 from process_exit import stated_exit
+from runtime_support import NAMED_RUNTIMES, RUNTIME_NAMES, RUNTIME_TITLES, RuntimeTable
 from text_lines import program_lines
 
 from . import platform_support
@@ -51,8 +52,17 @@ KINDS_ALLOWED = {
     "parse_codex": "reads the Codex app server's skills/list answer, whose field is named skills",
 }
 
-RUNTIMES = ("codex", "copilot")
-LABELS = {"codex": "Codex CLI", "copilot": "Copilot CLI"}
+# The arguments each runtime lists its skills with, which discover reads the answer to.
+LISTING_ARGUMENTS: RuntimeTable[tuple[str, ...]] = {
+    "codex": ("app-server",),
+    "copilot-cli": ("skill", "list", "--json"),
+}
+RUNTIME_ALLOWED = {
+    "LISTING_ARGUMENTS claude-code": "Claude Code reads the deployed skills themselves, through no adapter to find",
+}
+# The runtimes listed, by their short names, and the title each is reported under.
+RUNTIMES = tuple(RUNTIME_NAMES[runtime] for runtime in LISTING_ARGUMENTS)
+LABELS = {RUNTIME_NAMES[runtime]: RUNTIME_TITLES[runtime] for runtime in LISTING_ARGUMENTS}
 DEFAULT_TIMEOUT = 120
 # The most a listing keeps of what a runtime writes, in characters of its output and bytes of its errors: far more than
 # any skill listing, Codex's catalog included, so a runtime that writes without end is refused long before its deadline
@@ -532,17 +542,17 @@ def discover(
     if runtime == "codex":
         lines = talk(command, cwd, environment, codex_requests(cwd), codex_answered, timeout)
         return Discovered(parse_codex(lines), parse_codex_refusals(lines))
-    return Discovered(parse_copilot("\n".join(talk(command, cwd, environment, [], None, timeout))))
+    if runtime == "copilot":
+        return Discovered(parse_copilot("\n".join(talk(command, cwd, environment, [], None, timeout))))
+    raise ValueError(f"no reader for the skill listing of {runtime}")
 
 
 def listing_command(runtime: str, executable: str) -> list[str]:
     """The command that lists the skills `runtime` finds: Codex's app server, which answers `skills/list` on stdin,
     or Copilot CLI's `skill list --json`."""
-    if runtime == "codex":
-        return [executable, "app-server"]
-    if runtime == "copilot":
-        return [executable, "skill", "list", "--json"]
-    raise ValueError(f"no skill listing for {runtime}")
+    if runtime not in RUNTIMES:
+        raise ValueError(f"no skill listing for {runtime}")
+    return [executable, *LISTING_ARGUMENTS[NAMED_RUNTIMES[runtime]]]
 
 
 def catalog_command(executable: str) -> list[str]:
