@@ -60,6 +60,7 @@ from validation_support import (
     is_executable_script,
     is_test_script,
     listed_names,
+    nothing_read,
     path_order,
     python_trees,
     scoped_nodes,
@@ -120,9 +121,12 @@ def find_executable_fences(lines: list[str]) -> list[ExecutableFence]:
 def embedded_program_problems(root: Path, tree: str = "skills") -> list[str]:
     """Report executable fences in a skill tree's Markdown that are programs rather than short command examples."""
     problems: list[str] = []
-    for markdown in sorted(
+    documents = sorted(
         file_presence.matching(root / tree, "**/*.md"), key=lambda path: path.relative_to(root).as_posix()
-    ):
+    )
+    if not documents:
+        return [nothing_read("skill's Markdown", "embedded program")]
+    for markdown in documents:
         name = markdown.relative_to(root).as_posix()
         problems.extend(
             f"{name}:{fence.line_number} contains a {fence.language} fence with {fence.body_line_count} "
@@ -205,7 +209,10 @@ def metadata_format_problems(root: Path) -> list[str]:
     from tools import new_skill
 
     problems: list[str] = []
-    for metadata in file_presence.matching(root / "deploy-meta", "*.json"):
+    declarations = file_presence.matching(root / "deploy-meta", "*.json")
+    if not declarations:
+        return [nothing_read("deploy-meta file", "metadata format")]
+    for metadata in declarations:
         text = metadata.read_bytes().decode("utf-8")
         if text != new_skill.metadata_text(json_reader.loads(text)):
             problems.append(f"deploy-meta/{metadata.name} is not in the canonical metadata format; see {METADATA_DOC}")
@@ -399,7 +406,10 @@ def runtime_support_problems(root: Path) -> list[str]:
     import runtime_support
 
     problems: list[str] = []
-    for metadata in file_presence.matching(root / "deploy-meta", "*.json"):
+    declarations = file_presence.matching(root / "deploy-meta", "*.json")
+    if not declarations:
+        return [nothing_read("deploy-meta file", "runtime support")]
+    for metadata in declarations:
         name = f"deploy-meta/{metadata.name}"
         document = json_reader.loads(metadata.read_text(encoding="utf-8"))
         if "runtime_support" not in document:
@@ -476,10 +486,13 @@ def runtime_page_problems(root: Path) -> list[str]:
         metadata.stem: json_reader.loads(metadata.read_text(encoding="utf-8")).get("runtime_support")
         for metadata in file_presence.matching(root / "deploy-meta", "*.json")
     }
+    if not declared:
+        return [nothing_read("deploy-meta file", "runtime page")]
     problems: list[str] = []
     for runtime, page in RUNTIME_PAGES.items():
         path = root / page
         if not file_presence.is_present(path):
+            problems.append(f"could not measure: {page}, {runtime}'s support page, is missing")
             continue
         for _block, sentence in page_sentences(path.read_text(encoding="utf-8")):
             spans = {span.text for span in code_spans(sentence)}
@@ -840,7 +853,10 @@ def skill_path_problems(root: Path) -> list[str]:
     rules, not fewer."""
     skills = {path.parent.name for path in file_presence.matching(root / "skills", "*/SKILL.md")}
     problems: list[str] = []
-    for path, dependencies, directory in _path_documents(root):
+    documents = list(_path_documents(root))
+    if not documents:
+        return [nothing_read("skill or agent document", "skill path")]
+    for path, dependencies, directory in documents:
         name = path.relative_to(root).as_posix()
         lines = text_lines(path.read_text(encoding="utf-8"))
         holders = fence_holders(lines)
@@ -933,9 +949,12 @@ def output_placeholder_problems(root: Path, tree: str = "skills") -> list[str]:
     then sees the installed skill as modified and stops updating it.
     """
     problems: list[str] = []
-    for path in sorted(
+    documents = sorted(
         file_presence.matching(root / tree, "**/*.md"), key=lambda path: path.relative_to(root).as_posix()
-    ):
+    )
+    if not documents:
+        return [nothing_read("skill's Markdown", "output placeholder")]
+    for path in documents:
         name = path.relative_to(root).as_posix()
         lines = text_lines(path.read_text(encoding="utf-8"))
         for number, (line, holder) in enumerate(zip(lines, fence_holders(lines), strict=True), start=1):
@@ -961,12 +980,17 @@ def script_dependency_problems(root: Path) -> list[str]:
     """
     problems: list[str] = []
     skills = skills_by_name(root)
+    held: list[tuple[str, set[str], list[Path]]] = []
     for metadata in file_presence.matching(root / "deploy-meta", "*.json"):
         skill = metadata.stem
         document = json_reader.loads(metadata.read_text(encoding="utf-8"))
         declared = set(listed_names(metadata, document, "skill_deps", problems))
         scripts = file_presence.matching(skills[skill] / "scripts", "*.py") if skill in skills else []
-        for path, _, tree in python_trees([path for path in scripts if not is_test_script(path)], root, problems):
+        held.append((skill, declared, [path for path in scripts if not is_test_script(path)]))
+    if not any(scripts for _, _, scripts in held):
+        return [*problems, nothing_read("skill script", "script dependency")]
+    for skill, declared, scripts in held:
+        for path, _, tree in python_trees(scripts, root, problems):
             problems.extend(
                 f"{path.relative_to(root).as_posix()} puts {name}'s scripts on sys.path without declaring "
                 f"{name} in skill_deps; see {SKILL_PATHS_DOC}"
@@ -1002,7 +1026,10 @@ def sibling_path_problems(root: Path) -> list[str]:
     skill_deps check can read it.
     """
     problems: list[str] = []
-    for path, name, tree in python_trees(_sibling_path_files(root), root, problems):
+    files = _sibling_path_files(root)
+    if not files:
+        return [nothing_read("module this policy reads", "sibling path")]
+    for path, name, tree in python_trees(files, root, problems):
         own = path.parent.parent.name if path.parent.name == "scripts" else None
         for entry in scripts_entries(tree):
             where = f"{name}:{entry.line}"
@@ -1387,6 +1414,8 @@ def trigger_scenario_problems(root: Path) -> list[str]:
     evaluation's suite loads each committed one as a run does.
     """
     shipped = {name: user_only(frontmatter.read(path / "SKILL.md")) for name, path in skills_by_name(root).items()}
+    if not shipped:
+        return [nothing_read("shipped skill", "trigger scenario")]
     scenarios = root / "tests" / "fixtures" / "skill-evals"
     problems: list[str] = []
     covered: set[str] = set()
@@ -1431,6 +1460,8 @@ def unsupported_script_problems(root: Path) -> list[str]:
         for path in file_presence.matching(skill, "**/*")
         if file_presence.is_present(path, other_is_absent=True)
     ]
+    if not files:
+        return [nothing_read("skill's file", "unsupported script")]
     for path in sorted(files, key=lambda p: p.as_posix()):
         name = path.relative_to(root).as_posix()
         if path.suffix.casefold() in UNSUPPORTED_SCRIPT_EXTENSIONS:
@@ -1494,7 +1525,10 @@ def script_layout_problems(root: Path) -> list[str]:
     file in a folder below scripts/, which the script policies, the suites' discovery, and the type check read only
     one level deep."""
     problems: list[str] = []
-    for skill in all_skill_directories(root):
+    skills = all_skill_directories(root)
+    if not skills:
+        return [nothing_read("skill", "script layout")]
+    for skill in skills:
         for path in file_presence.matching(skill, "**/*", skip=lambda folder: folder.name == BYTECODE_FOLDER):
             inside = path.relative_to(skill)
             if not file_presence.is_present(path, other_is_absent=True) or BYTECODE_FOLDER in inside.parts:
@@ -1519,8 +1553,13 @@ def skill_tree_problems(root: Path) -> list[str]:
     SKILL.md deeper than skills/<name>, is a folder whose files and suites nothing would find.
     """
     skills = root / "skills"
-    if not file_presence.is_directory(skills):
-        return []
+    directories = sorted(
+        path
+        for path in (skills.iterdir() if file_presence.is_directory(skills) else ())
+        if file_presence.is_directory(path, other_is_absent=True)
+    )
+    if not directories:
+        return [nothing_read("folder under skills/", "skill tree")]
     source = root / "source.json"
     shared = (
         json_reader.loads(source.read_text(encoding="utf-8")).get("shared_assets", {})
@@ -1528,9 +1567,7 @@ def skill_tree_problems(root: Path) -> list[str]:
         else {}
     )
     problems: list[str] = []
-    for directory in sorted(
-        path for path in skills.iterdir() if file_presence.is_directory(path, other_is_absent=True)
-    ):
+    for directory in directories:
         shown = directory.relative_to(root).as_posix()
         # A SKILL.md of another kind is named so, never as a folder that holds none, and one a stat cannot examine
         # raises. Either way validation fails closed: a validation reader either raises there, as this one does, or
@@ -1566,10 +1603,16 @@ def skill_file_spelling_problems(root: Path) -> list[str]:
     """
     from deployer import source as deploy_source
 
-    return [
-        f"{path.relative_to(root).as_posix()} is spelled in another case than {SKILL_FILE}; rename it {SKILL_FILE}"
+    paths = [
+        path
         for tree in ("skills", REPOSITORY_SKILLS, REPOSITORY_SKILL_SHIMS)
         for path in file_presence.matching(root / tree, f"*/{deploy_source.any_case(SKILL_FILE)}")
+    ]
+    if not paths:
+        return [nothing_read("skill's main file", "skill file spelling")]
+    return [
+        f"{path.relative_to(root).as_posix()} is spelled in another case than {SKILL_FILE}; rename it {SKILL_FILE}"
+        for path in paths
         if path.name != SKILL_FILE
     ]
 
@@ -1584,8 +1627,14 @@ def repository_skill_name_problems(root: Path) -> list[str]:
     from deployer import source as deploy_source
 
     problems: list[str] = []
-    for tree in (REPOSITORY_SKILLS, REPOSITORY_SKILL_SHIMS):
-        for skill_md in sorted(file_presence.matching(root / tree, "*/SKILL.md"), key=lambda path: path.parent.name):
+    found = {
+        tree: sorted(file_presence.matching(root / tree, "*/SKILL.md"), key=lambda path: path.parent.name)
+        for tree in (REPOSITORY_SKILLS, REPOSITORY_SKILL_SHIMS)
+    }
+    if not any(found.values()):
+        return [nothing_read("repository skill or shim", "repository skill name")]
+    for skill_mds in found.values():
+        for skill_md in skill_mds:
             name, where = skill_md.parent.name, skill_md.relative_to(root).as_posix()
             if not deploy_source.is_valid_name(name):
                 problems.append(

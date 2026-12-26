@@ -50,6 +50,7 @@ from validation_support import (
     python_source,
     python_trees,
     qualified_name,
+    repository_skill_directories,
     skills_by_name,
 )
 
@@ -454,7 +455,10 @@ def tool_grant_problems(root: Path) -> list[str]:
     as `command.append("--allowedTools")`, since the option and its value are then no list or tuple's items.
     """
     problems: list[str] = []
-    for _, name, tree in python_trees(file_presence.matching(root / "tools", "**/*.py"), root, problems):
+    modules = file_presence.matching(root / "tools", "**/*.py")
+    if not modules:
+        return [nothing_read("module under tools/", "tool grant")]
+    for _, name, tree in python_trees(modules, root, problems):
         functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
         aliases = import_aliases(tree)
         for display in ast.walk(tree):
@@ -745,6 +749,8 @@ def repository_code_declaration_problems(root: Path) -> list[str]:
             *file_presence.matching(root / REPOSITORY_SKILLS, "**/*.py"),
         ]
     )
+    if not scripts:
+        return [nothing_read("skill script", "repository code declaration")]
     for script, name, tree in python_trees(scripts, root, problems):
         # Every statement that binds the name in any form, as module_assignments reads one: a chained, unpacking,
         # or augmented assignment the inventory reads as no declaration is refused, not passed unseen.
@@ -828,6 +834,8 @@ def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_
             *file_presence.matching(root / REPOSITORY_SKILLS, "**/*.py"),
         ]
     )
+    if not scripts:
+        return [nothing_read("skill script", "repository code tool")]
     for script, name, tree in python_trees(scripts, root, problems):
         if not main_blocks(tree) or skill_inventory.runs_repository_code(script):
             continue
@@ -889,7 +897,10 @@ def repository_skill_problems(root: Path) -> list[str]:
     """
     from tools import skill_shims
 
-    return skill_shims.problems(root)
+    problems = skill_shims.problems(root)
+    if not problems and not repository_skill_directories(root):
+        return [nothing_read("repository skill", "skill shim")]
+    return problems
 
 
 def description_problems(root: Path, skill_files: list[Path]) -> list[str]:

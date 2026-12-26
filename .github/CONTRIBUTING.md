@@ -30,7 +30,7 @@ Validation reads both: the runner compares with `origin/main` to find a document
 
 Development and deployment are supported on Windows, macOS, and Linux, and the whole validation runs on each; on Linux, [Validating on Linux](#validating-on-linux) sets it up. Contributors need:
 
-- Python 3.12.0 or newer;
+- Python 3.14.0 or newer, and for the local checks before a push a release of the floor's own minor version, which CI runs every pull request on;
 - Git for Windows, for Git Bash, or on Linux Git and the system's Bash, or on macOS Git and Homebrew's Bash (`brew install bash`) ahead of `/bin/bash` on `PATH`, a Bash at or above the floor in [Dependency updates](../docs/dependency-updates.md#validation-tools);
 - ShellCheck;
 - PowerShell 7 (`pwsh`);
@@ -44,16 +44,16 @@ Install the development dependencies into the Python that runs validation:
 python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
 
-On macOS, Homebrew's Python refuses that install as an externally managed environment (PEP 668), as Debian's and Ubuntu's do, so install them into a virtual environment outside the checkout, as [Validating on Linux](#validating-on-linux) does, and run validation with its interpreter, `~/.venvs/coding-agent-skills/bin/python`:
+On macOS, Homebrew's Python refuses that install as an externally managed environment (PEP 668), as Debian's and Ubuntu's do, so install them into a virtual environment outside the checkout, as [Validating on Linux](#validating-on-linux) does, and run validation with its interpreter, `~/.venvs/coding-agent-skills/bin/python`. `brew install python@3.14` provides the `python3.14` it starts from:
 
 ```bash
-python3 -m venv ~/.venvs/coding-agent-skills
+python3.14 -m venv ~/.venvs/coding-agent-skills
 ~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
 
 In a clone where parallel sessions keep a hub ([Parallel sessions](../docs/parallel-sessions.md)), run it from a worktree, as [Development dependencies](../docs/dependency-updates.md#development-dependencies) says, so the hub stays a clean checkout of `main`.
 
-On macOS and Linux, put that environment first on `PATH` before you start Claude Code, Codex, or Copilot CLI in the checkout: run `source ~/.venvs/coding-agent-skills/bin/activate`, or, in a clone where parallel sessions keep a hub, put `<hub>/.venv/bin` first on `PATH`. The repository skills, and the commands their scripts print, start `python`, which neither platform provides, and the environment's `python` is the interpreter that holds the development dependencies; the `implement-change` skill's `local_checks.py` refuses an interpreter that lacks them, naming it, before it runs anything.
+On macOS and Linux, put that environment first on `PATH` before you start Claude Code, Codex, or Copilot CLI in the checkout: run `source ~/.venvs/coding-agent-skills/bin/activate`, or, in a clone where parallel sessions keep a hub, put `<hub>/.venv/bin` first on `PATH`. The repository skills, and the commands their scripts print, start `python`, which neither platform provides, and the environment's `python` is the interpreter that holds the development dependencies; the `implement-change` skill's `local_checks.py` refuses an interpreter that lacks them, or whose minor version is not the floor's, naming it, before it runs anything.
 
 `requirements/requirements-dev.in` pins the only ones, `ruff`, `mypy`, `pytest`, and `hypothesis`, the library the generated suites run on, as contributor and CI tools, and `requirements/requirements-dev.txt` is its lock, every package they install pinned and hashed, which the command installs as CI does, checking every hash and building no source distribution, while the deployer and every shipped skill stay standard-library. [Python checks](#python-checks) states what validation runs with them, and [Dependency updates](../docs/dependency-updates.md#development-dependencies) records the decision and how the pins are updated.
 
@@ -78,9 +78,11 @@ Validation runs on Linux as it does on Windows, and CI runs it there, dealt acro
 ```bash
 sudo apt-get update && sudo apt-get install --yes git shellcheck python3-venv
 pwsh -NoProfile -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'
-python3 -m venv ~/.venvs/coding-agent-skills
+python3.14 -m venv ~/.venvs/coding-agent-skills
 ~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
+
+Where the distribution's `python3` is another minor version than the floor's, install the floor's first, as [On Linux](../docs/installation.md#on-linux) says.
 
 Then run validation with that environment's interpreter, `~/.venvs/coding-agent-skills/bin/python -B tests/run_validation.py`, and put the environment first on `PATH` before you start a runtime in the checkout, as [Development environment](#development-environment) says, so the `python` the repository skills start is its interpreter. In a clone where parallel sessions keep a hub, install and validate from a worktree with the interpreter this section creates, so the hub stays a clean checkout of `main`.
 
@@ -174,7 +176,7 @@ A job that raises anything other than a failed check is reported as a failed job
 
 ### Python diagnostics
 
-Ruff and mypy read the code; the diagnostic run watches it run. `.github/workflows/python-diagnostics.yml` runs `tools/python_diagnostics.py` weekly and on dispatch, on Linux, on the floor in `deployer/tools.py` and on the latest stable release, and never on a pull request or as a required check. It runs the filesystem, subprocess, and parsing suites `DIAGNOSTIC_SUITES` in that file names, each as the runner runs a suite, with `PYTHONDEVMODE=1` and `PYTHONWARNINGS=error` in the environment, so every Python process they start runs in development mode with warnings as errors: a file, pipe, or process left open, or a call a later Python deprecates, raises. In a suite's own process that fails the test. In a process a suite starts, a warning raised in a destructor is an unraisable exception that Python prints and the process's exit status never shows, so the run puts a recorder, `tools/unraisable_record.py`, first on `PYTHONPATH` as `sitecustomize`, and fails the suite on each one recorded. A process that meets one and cannot record it, as when its record folder is gone, it is out of file descriptors, it is kept from the folder, or it is too late in shutting down to build its line, flushes its output, says so on its error output, and ends with the recorder's `UNRECORDED_STATUS`, so a suite that reads its status fails; a record file left with no line counts as a record, and a suite after which the record folder is gone fails. Before the suites it starts one Python process, which leaves a file open, to show that a child takes both settings and the recorder. Its first lines name the interpreter and the settings it ran with, and each suite then prints `PASSED`, `FAILED` with pytest's output, or `UNRAISABLE` with the process and the exception; its docstring lists every line. A process started with `-I`, `-E`, or an environment built without the run's takes neither setting nor the recorder, so the run does not see it.
+Ruff and mypy read the code; the diagnostic run watches it run. `.github/workflows/python-diagnostics.yml` runs `tools/python_diagnostics.py` weekly and on dispatch, on Linux, on the floor in ejryan89-skill-core's `python_floor.py` and on the latest stable release, and never on a pull request or as a required check. It runs the filesystem, subprocess, and parsing suites `DIAGNOSTIC_SUITES` in that file names, each as the runner runs a suite, with `PYTHONDEVMODE=1` and `PYTHONWARNINGS=error` in the environment, so every Python process they start runs in development mode with warnings as errors: a file, pipe, or process left open, or a call a later Python deprecates, raises. In a suite's own process that fails the test. In a process a suite starts, a warning raised in a destructor is an unraisable exception that Python prints and the process's exit status never shows, so the run puts a recorder, `tools/unraisable_record.py`, first on `PYTHONPATH` as `sitecustomize`, and fails the suite on each one recorded. A process that meets one and cannot record it, as when its record folder is gone, it is out of file descriptors, it is kept from the folder, or it is too late in shutting down to build its line, flushes its output, says so on its error output, and ends with the recorder's `UNRECORDED_STATUS`, so a suite that reads its status fails; a record file left with no line counts as a record, and a suite after which the record folder is gone fails. Before the suites it starts one Python process, which leaves a file open, to show that a child takes both settings and the recorder. Its first lines name the interpreter and the settings it ran with, and each suite then prints `PASSED`, `FAILED` with pytest's output, or `UNRAISABLE` with the process and the exception; its docstring lists every line. A process started with `-I`, `-E`, or an environment built without the run's takes neither setting nor the recorder, so the run does not see it.
 
 Reproduce it from the repository root with the development dependencies installed. It refuses to start without both settings in its own environment. In Bash:
 

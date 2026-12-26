@@ -477,13 +477,13 @@ OLDER_PYTHON = r"""
 import os, runpy, sys
 path = sys.argv.pop(1)
 sys.path.insert(0, os.path.dirname(path))
-sys.version_info = (3, 9, 6, "final", 0)
+sys.version_info = (3, 13, 18, "final", 0)
 sys.argv[0] = path
 runpy.run_path(path, run_name="__main__")
 """
 REVIEW_GUARD = "skills/ejryan89-code-review-core/scripts/review_guard.py"
 REFUSAL = (
-    "\nERROR: Python 3.12.0 or newer is required; this is Python 3.9.6.\n"
+    "\nERROR: Python 3.14.0 or newer is required; this is Python 3.13.18.\n"
     'See "Installing the tools" in docs/installation.md.\n\n'
 )
 

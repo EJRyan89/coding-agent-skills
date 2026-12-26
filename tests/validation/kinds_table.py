@@ -16,6 +16,7 @@ from validation_support import (
     docstring_ids,
     import_aliases,
     module_allowance,
+    nothing_read,
     python_trees,
     qualified_name,
     relative_import_aliases,
@@ -170,6 +171,8 @@ def kinds_table_problems(root: Path) -> list[str]:
     problems: list[str] = []
     found: list[str] = []
     ordered = sorted(_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    if not ordered:
+        return [nothing_read("deployer module", "kinds table")]
     for _, name, tree in python_trees(ordered, root, problems):
         allowed = module_allowance(tree, KINDS_ALLOWANCE)
         if allowed is None:

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -37,12 +38,14 @@ from skill_scripts import (
     gh_filter_problems,
     main_blocks,
     optional_tool_placement_problems,
+    print_choke_point_problems,
     reading_words,
     script_contract_problems,
     secret_named_function_problems,
     shell_commands,
     skill_client_classes,
     skill_command_problems,
+    temporary_folder_problems,
 )
 from validation_support import REPOSITORY_ROOT, write_fixture_tree
 
@@ -154,6 +157,11 @@ class SkillScriptsFixtures(unittest.TestCase):
             )
             script.write_text(script.read_text(encoding="utf-8").replace("jq ", "python "), encoding="utf-8")
             self.assertEqual([], skill_command_problems(root, {"copilot", "gh"}, {"git", "python"}))
+            (root / "deploy-meta" / "alpha.json").unlink()
+            self.assertEqual(
+                ["no deploy-meta file was read, so the skill command policy could not judge anything"],
+                skill_command_problems(root, {"copilot", "gh"}, {"git", "python"}),
+            )
 
     def test_command_policies_read_format_join_and_split_commands_and_report_one_without_a_program(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1521,26 +1529,6 @@ class SkillScriptsFixtures(unittest.TestCase):
                     "deployer/work.py": "import tempfile\ntempfile.mkdtemp()\n",
                     "tools/tool.py": "import tempfile\nwith tempfile.TemporaryDirectory() as folder:\n    pass\n",
                     "deploy.py": "import tempfile\ntempfile.mkstemp()\n",
-                    "skills/example/scripts/make.sh": (
-                        "#!/bin/bash\n"
-                        "# mktemp in a comment is not read\n"
-                        'JUDGED=$(python private_folder.py temporary-directory "${TMPDIR:-/tmp}")\n'
-                        'TEMPLATE="${JUDGED#TEMPORARY_DIRECTORY }/x.XXXXXX"\n'
-                        'A=$(mktemp "$TEMPLATE" 2>&1)\n'
-                        'B=$(mktemp -d "$TEMPLATE")\n'
-                        'C=$(mktemp "${TMPDIR:-/tmp}/x.XXXXXX")\n'  # 7
-                        "D=$(mktemp)\n"  # 8
-                        "E=$(mktemp -t x)\n"  # 9
-                        "F=$(mktemp /tmp/x.XXXXXX)\n"  # 10
-                        'G=$(mktemp "$TEMPLATE" \\\n'  # 11: a template past the line
-                        '  "$TEMPLATE")\n'
-                        'H=$(/usr/bin/mktemp "$TEMPLATE")\n'
-                        "I=$(/usr/bin/mktemp)\n"  # 14
-                        "J=$(mktemp.exe)\n"  # 15
-                        "PLAIN=/tmp/x.XXXXXX\n"
-                        'K=$(mktemp "$PLAIN")\n'  # 17: a variable no judge's output reaches
-                        "echo ok # mktemp in a trailing comment is not read\n"
-                    ),
                     # The judge's words given to a program that only prints them.
                     "skills/example/scripts/echoed.sh": (
                         '#!/bin/bash\nJUDGED="$(echo private_folder.py temporary-directory)"\n'
@@ -1573,6 +1561,28 @@ class SkillScriptsFixtures(unittest.TestCase):
                     ),
                 },
             )
+            # Bash continues a line only where the backslash stands before a LF.
+            make = (
+                "#!/bin/bash\n"
+                "# mktemp in a comment is not read\n"
+                'JUDGED=$(python private_folder.py temporary-directory "${TMPDIR:-/tmp}")\n'
+                'TEMPLATE="${JUDGED#TEMPORARY_DIRECTORY }/x.XXXXXX"\n'
+                'A=$(mktemp "$TEMPLATE" 2>&1)\n'
+                'B=$(mktemp -d "$TEMPLATE")\n'
+                'C=$(mktemp "${TMPDIR:-/tmp}/x.XXXXXX")\n'  # 7
+                "D=$(mktemp)\n"  # 8
+                "E=$(mktemp -t x)\n"  # 9
+                "F=$(mktemp /tmp/x.XXXXXX)\n"  # 10
+                'G=$(mktemp "$TEMPLATE" \\\n'  # 11: a template past the line
+                '  "$TEMPLATE")\n'
+                'H=$(/usr/bin/mktemp "$TEMPLATE")\n'
+                "I=$(/usr/bin/mktemp)\n"  # 14
+                "J=$(mktemp.exe)\n"  # 15
+                "PLAIN=/tmp/x.XXXXXX\n"
+                'K=$(mktemp "$PLAIN")\n'  # 17: a variable no judge's output reaches
+                "echo ok # mktemp in a trailing comment is not read\n"
+            )
+            write_fixture_tree(root, {"skills/example/scripts/make.sh": make}, newline="\n")
             # A script that is not UTF-8 is named, never read as some other text.
             (root / "skills/other/scripts/latin.sh").write_bytes(b"#!/bin/bash\nX=\xff\n")
             doc = '"Working files" in docs/adding-a-skill.md'
@@ -3903,3 +3913,27 @@ def test_command_policies_name_a_tools_list_of_another_kind_and_read_a_null_one_
     assert optional_tool_placement_problems(tmp_path, {"gh"}) == [
         "deploy-meta/alpha.json tools is not a list of names, which the deployer refuses"
     ]
+
+
+@pytest.mark.parametrize(
+    ("policy", "what", "name"),
+    [
+        pytest.param(client_command_problems, "skill script", "client command", id="client command"),
+        pytest.param(console_setup_problems, "program", "console setup", id="console setup"),
+        pytest.param(gh_filter_problems, "skill script", "gh filter", id="gh filter"),
+        pytest.param(print_choke_point_problems, "skill script", "print choke point", id="print choke point"),
+        pytest.param(script_contract_problems, "skill script", "script contract", id="script contract"),
+        pytest.param(
+            secret_named_function_problems, "module this policy reads", "secret-named function", id="secret name"
+        ),
+        pytest.param(
+            temporary_folder_problems, "script or module this policy reads", "temporary folder", id="temporary folder"
+        ),
+    ],
+)
+def test_a_script_policy_whose_filter_keeps_no_script_says_so(
+    policy: Callable[[Path], list[str]], what: str, name: str, tmp_path: Path
+) -> None:
+    left_out = {"skills/demo/scripts/test_run.py": "def test_a():\n    pass\n", "skills/demo/scripts/table.json": "{}"}
+    write_fixture_tree(tmp_path, {"skills/demo/SKILL.md": "# demo\n", **left_out})
+    assert policy(tmp_path) == [f"no {what} was read, so the {name} policy could not judge anything"]

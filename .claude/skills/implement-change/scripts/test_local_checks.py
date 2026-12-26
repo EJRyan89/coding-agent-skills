@@ -96,6 +96,8 @@ class ClonedRepository(unittest.TestCase):
     test changes some of them and runs the script with the runner's process start replaced."""
 
     git_config = GIT_CONFIG
+    # The interpreter the script believes runs it: the floor, since the suite also runs on the latest release.
+    python: tuple[int, int, int] = (3, 14, 0)
 
     @override
     def setUp(self) -> None:
@@ -136,6 +138,7 @@ class ClonedRepository(unittest.TestCase):
     ) -> tuple[int, list[str]]:
         output = io.StringIO()
         with (
+            mock.patch.object(local_checks, "python_version", return_value=self.python),
             mock.patch.object(local_checks, "run_bounded", side_effect=self.fake_run),
             mock.patch.object(local_checks, "output_stream", return_value=io.BytesIO()),
             contextlib.redirect_stdout(output),
@@ -380,6 +383,7 @@ class LocalChecksTests(ClonedRepository):
 
         output = io.StringIO()
         with (
+            mock.patch.object(local_checks, "python_version", return_value=self.python),
             mock.patch.object(local_checks, "run_bounded", side_effect=missing),
             mock.patch.object(local_checks, "output_stream", return_value=io.BytesIO()),
             contextlib.redirect_stdout(output),
@@ -456,6 +460,39 @@ class LocalChecksTests(ClonedRepository):
             lines,
         )
         self.assertEqual(([], []), (fetched, self.runs))
+
+    def test_an_interpreter_of_another_minor_version_is_refused_before_the_base_is_fetched(self) -> None:
+        fetched: list[Sequence[str]] = []
+
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            fetched.extend([command] if "fetch" in command else [])
+            return subprocess_runner(command, timeout)
+
+        for version, shown in (((3, 15, 0), "3.15.0"), ((3, 15, 2), "3.15.2"), ((4, 14, 0), "4.14.0")):
+            with self.subTest(version=version):
+                self.python = version
+                code, lines = self.run_script(git_client=GitClient(runner=runner))
+                self.assertEqual(1, code)
+                self.assertEqual(
+                    [
+                        f"FAILED the interpreter {sys.executable} is Python {shown}, and the local checks run on "
+                        "Python 3.14, the floor continuous integration runs every pull request on; make an environment "
+                        "with `python3.14 -m venv <folder>`, or `py -3.14 -m venv <folder>` on Windows, and set it up "
+                        'as "Development environment" in .github/CONTRIBUTING.md says'
+                    ],
+                    lines,
+                )
+        self.assertEqual(([], []), (fetched, self.runs))
+
+    def test_every_patch_release_of_the_floor_s_minor_version_runs_the_checks(self) -> None:
+        for version in ((3, 14, 0), (3, 14, 11)):
+            with self.subTest(version=version):
+                self.python = version
+                code, lines = self.run_script()
+                self.assertEqual((0, "READY"), (code, lines[-1]))
+
+    def test_the_version_judged_is_the_running_interpreter_s(self) -> None:
+        self.assertEqual(sys.version_info[:3], local_checks.python_version())
 
     def test_the_development_tools_are_the_ones_validation_runs_from_its_interpreter(self) -> None:
         self.assertEqual(("pytest", "ruff", "mypy"), local_checks.DEVELOPMENT_TOOLS)
