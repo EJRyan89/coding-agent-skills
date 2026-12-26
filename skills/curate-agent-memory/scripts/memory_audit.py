@@ -51,8 +51,8 @@ serial, an overlay file system that does not keep file numbers apart, or a serve
 for that tree; a bind mount of a tree that leaves out the mounts inside it is read as the tree, those mounts included;
 and a tree that is a drive, share, or file system root, as a --repo of `D:\\` that a junction on C: reaches, is where
 a walk starts and is never judged by its metadata, so the first folder below it is taken for the tree itself and a path
-through it is looked up with that folder's name left out. Every command reads a --memory-dir or --repo holding `..` as
-the system opens it (`path_containment.named_path`), and the lines that name it print it made absolute.
+through it is looked up with that folder's name left out. Every command reads a path it is given holding `..` as
+the system opens it (`path_containment.named_path`), and prints it with no `..` left in it.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
@@ -2273,8 +2273,19 @@ def resolve_command(args: argparse.Namespace) -> tuple[int, list[str]]:
 
 
 def given_path(path: Path) -> Path:
-    """A --memory-dir or --repo the user names, as the system opens it (`path_containment.named_path`)."""
+    """A path the user names on the command line, as the system opens it (`path_containment.named_path`)."""
     return named_path(path)
+
+
+def given_paths(args: argparse.Namespace) -> None:
+    """Replaces each path the user names on the command line with its `given_path`, before any of them is read, so
+    git, a reader, which takes a `..` in its tree's own path as text, and whatever opens a path a command prints all
+    open one file or folder."""
+    for option in ("repo", "home", "memory_dir", "user_dir", "file", "output"):
+        if (path := getattr(args, option, None)) is not None:
+            setattr(args, option, given_path(path))
+    if hasattr(args, "instructions"):
+        args.instructions = [given_path(path) for path in args.instructions]
 
 
 def root_folder_reason(root: Path) -> str | None:
@@ -2300,16 +2311,10 @@ def named_root_refusal(args: argparse.Namespace) -> str | None:
 
 
 def run(args: argparse.Namespace) -> tuple[int, list[str]]:
-    # A `..` in a memory directory or a repository is resolved as the system opens it before git, a reader, or a lookup
-    # below it is given it, so all of them read one folder: the reader takes a `..` in its tree's own path as text.
-    repo: Path | None = getattr(args, "repo", None)
-    if repo is not None:
-        args.repo = given_path(repo)
     if args.command == "resolve":
         return resolve_command(args)
     if args.command == "skill-source":
         return skill_source_lines(args)
-    args.memory_dir = given_path(args.memory_dir)
     if args.command == "audit" and args.output:
         projects = config_directory(absolute_home(), dict(os.environ)) / "projects"
         refused = output_refusal(args.output, args.memory_dir, projects)
@@ -2368,6 +2373,7 @@ def main(arguments: list[str] | None = None) -> int:
         # store may not lie in, so a home that is not an absolute path is refused first, on a FAILED line rather than
         # in building the parser.
         home = absolute_home()
+        given_paths(args)
         if hasattr(args, "home") and args.home is None:
             args.home = home
         code, lines = run(args)

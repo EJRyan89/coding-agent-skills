@@ -1381,6 +1381,55 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertFalse((stores[opened] / "shared.md").exists())
         self.assertTrue((stores[other] / "shared.md").exists())
 
+    def test_a_home_holding_dot_dot_gives_the_store_the_system_opens_which_later_commands_open(self) -> None:
+        # Linux and macOS follow `links` before the `..`, so they open the home beside where it leads; Windows takes the
+        # `..` by name, so it opens the one beside `links`. MEMORY_DIR names that store with no `..` left in it, so a
+        # tool that takes a `..` as text opens it too.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        directory_link(self.root / "links", elsewhere / "deep")
+        git("-C", str(self.repo), "init", "-q", "-b", "main")
+        project = memory_audit.encode_project(str(self.repo))
+        for folder, name in ((self.root, "beside"), (elsewhere, "elsewhere")):
+            store = folder / "a home" / ".claude" / "projects" / project / "memory"
+            write(store / f"{name}.md", memory(name, "Kept body."))
+            write(store / "MEMORY.md", f"- [{name}]({name}.md) — hook\n")
+        opened = "beside" if sys.platform == "win32" else "elsewhere"
+        home = (self.root if sys.platform == "win32" else elsewhere) / "a home"
+        spelled = f"{(self.root / 'links').as_posix()}/../a home"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            code, stdout, _ = run_main("resolve", "--repo", str(self.repo), "--home", spelled)
+        self.assertEqual(0, code, stdout)
+        lines = stdout.splitlines()
+        printed = f"MEMORY_DIR {home / '.claude' / 'projects' / project / 'memory'}"
+        self.assertIn(printed, lines)
+        self.assertEqual([], [line for line in lines if line.startswith("REFUSED")])
+        code, stdout, _ = run_main("reindex", "--memory-dir", printed.removeprefix("MEMORY_DIR "))
+        self.assertEqual((0, True), (code, f"INDEX_LINE {opened}.md" in stdout), stdout)
+
+    def test_a_guidance_file_or_a_report_named_with_dot_dot_is_printed_as_the_system_opens_it(self) -> None:
+        # The agent reads the report REPORT names and each passage the report names, so neither path keeps a `..`.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        directory_link(self.root / "links", elsewhere / "deep")
+        rule = "Never name the object under test sut; derive the variable name from its class instead."
+        write(self.memory_dir / "sut.md", memory("sut", rule))
+        write(self.memory_dir / "MEMORY.md", "- [sut](sut.md) — hook\n")
+        opened = self.root if sys.platform == "win32" else elsewhere
+        for folder in (self.root, elsewhere):
+            write(folder / "user" / "CLAUDE.md", f"{rule}\n")
+            write(folder / "named" / "AGENTS.md", f"{rule}\n")
+        spelled = f"{(self.root / 'links').as_posix()}/.."
+        arguments = ("--user-dir", f"{spelled}/user", "--instructions", f"{spelled}/named/AGENTS.md")
+        code, stdout, _ = run_main(
+            "audit", "--memory-dir", str(self.memory_dir), *arguments, "--output", f"{spelled}/report.json"
+        )
+        self.assertEqual((0, f"REPORT {opened / 'report.json'}\n"), (code, stdout))
+        (entry,) = json.loads((opened / "report.json").read_text("utf-8"))["memories"]
+        named = {str(opened / "user" / "CLAUDE.md"), str(opened / "named" / "AGENTS.md")}
+        self.assertEqual(named, {str(Path(overlap["file"])) for overlap in entry["overlaps"]})
+
     def test_a_relative_memory_directory_or_repository_holding_dot_dot_is_joined_to_the_working_directory(
         self,
     ) -> None:
@@ -4549,6 +4598,32 @@ class SkillSourceTests(unittest.TestCase):
         project = write(self.repo / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
         write(self.home / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
         self.assertEqual([f"SKILL_FILE {self.source_file}", f"SKILL_FILE {project}"], self.source("demo"))
+
+    def test_a_source_file_or_a_home_holding_dot_dot_names_the_file_the_system_opens(self) -> None:
+        # The agent edits the file SKILL_FILE names, so the line holds no `..` a tool could take as text.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        directory_link(self.root / "links", elsewhere / "deep")
+        sources = {}
+        for folder in (self.root, elsewhere):
+            write(folder / "own" / "SKILL.md", "---\nname: demo\n---\n")
+            source = folder / "source"
+            sources[folder] = write(source / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
+            manifest = {"sources": {"one": {"source_dir": str(source), "skills": {"demo": {}}}}}
+            write(folder / "a home" / ".claude" / "skills" / ".deploy-manifest.json", json.dumps(manifest))
+        opened = self.root if sys.platform == "win32" else elsewhere
+        spelled = f"{(self.root / 'links').as_posix()}/.."
+        for arguments, named in (
+            (("--file", f"{spelled}/own/SKILL.md"), opened.resolve() / "own" / "SKILL.md"),
+            (("demo", "--home", f"{spelled}/a home", "--repo", str(self.repo)), sources[opened]),
+        ):
+            with (
+                self.subTest(arguments=arguments[0]),
+                mock.patch.object(Path, "home", return_value=self.home),
+                mock.patch.object(skill_roots, "SKILLS_ROOT", self.skills_root),
+            ):
+                code, stdout, _ = run_main("skill-source", *arguments)
+                self.assertEqual((0, f"SKILL_FILE {named}\n"), (code, stdout))
 
     def test_a_repository_holding_dot_dot_is_searched_as_the_folder_the_system_opens(self) -> None:
         # `links` leads elsewhere, beside a repository with a project skill of the same name. Linux and macOS follow it
