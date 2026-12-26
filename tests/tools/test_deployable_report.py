@@ -57,7 +57,7 @@ FOREIGN_STEP = (
 WRITE_STEP = "Check that you can write --results and the folder that holds it, then run the command again."
 LIST_STEP = "Check that the folder exists and that you can read it, then run the command again."
 # The step the report names when nothing is deployed, pinned as each platform's literal: python on Windows, python3 on
-# Linux, where a distribution may install no python command.
+# every other platform, where a system may install no python command.
 DEPLOY_FIRST = (
     "Deploy first with 'python deploy.py'." if platform_support.WINDOWS else "Deploy first with 'python3 deploy.py'."
 )

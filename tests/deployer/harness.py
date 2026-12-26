@@ -48,7 +48,7 @@ RECOVERS = "recovery of an earlier run changes what it can before it stops"
 FAILS_PARTWAY = "the deployment fails after it began changing the home and keeps its evidence"
 TAKES_THE_LOCK = "the lock is taken, or a stale one reclaimed, before the failure"
 # The command line every deploy.py hint and usage line names, pinned as each platform's literal: Windows runs
-# Python as python, and Linux as python3, where a distribution may install no python command.
+# Python as python, and every other platform as python3, where a system may install no python command.
 DEPLOY_COMMAND = "python deploy.py" if platform_support.WINDOWS else "python3 deploy.py"
 # A well-formed hash that matches no tree, for a journal or manifest entry whose item is never hashed.
 ZERO_HASH = "sha256:" + "0" * 64
