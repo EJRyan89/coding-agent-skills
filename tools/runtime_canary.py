@@ -97,7 +97,7 @@ Python script the runtime starts, and a BASH_ENV file records every Bash script,
 recorder counts a script only when it names a file the interpreter can open: a missing file, a folder, `python -c`,
 and `python -m` are no script. RAN means the script ran from the canary's copy of the skill or of a skill it
 declares in skill_deps, whatever it exited with; a script from the installed copy is UNCOUNTED, never RAN. RAN adds
-exit=<n> when a recorder saw the script end (Python 3.12 or later, where a script that does not compile exits 1; a
+exit=<n> when a recorder saw the script end (a Python script, where one that does not compile exits 1; a
 Bash script that sets no EXIT trap of its own) and timed-out when the session ran out of time after the script
 started. The fixture must also exit 0, or it is FAILED with the status, which it is when it found no run identifier
 to write. A records file holding a whole line the canary will not read, such as an integer past Python's digit limit
@@ -405,7 +405,7 @@ def _exited():
 try:
     if _script():
         _write(_record)
-        # sys.monitoring, from Python 3.12, reports the main module starting once Python has compiled it and
+        # sys.monitoring reports the main module starting once Python has compiled it and
         # leaving by an exception, SystemExit included. Its start event is switched off for each function after
         # the first call, and the unwind event costs nothing while none is raised. Without it, or with its tool
         # slot taken, the exit goes unrecorded.

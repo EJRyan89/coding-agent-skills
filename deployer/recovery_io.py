@@ -327,7 +327,7 @@ class PreviewIO:
         result.extend(
             entry.path for entry in changed if (entry.origin is not None or entry.made) and wanted(entry.path.name)
         )
-        return sorted(result)
+        return sorted(result, key=platform_support.path_order)
 
     def canonical_directory(self, path: Path) -> str:
         nearest = self._nearest(path)

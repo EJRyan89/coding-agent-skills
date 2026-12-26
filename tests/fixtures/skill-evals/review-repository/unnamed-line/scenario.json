@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "reviewer": "review-repository",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "skills/report-index/scripts/index_reports.py", "lines": [5, 6, 34], "severity": "SHOULD_FIX", "source": "skill-scripts"},
+    {"kind": "finding", "path": "skills/report-index/scripts/index_reports.py", "lines": [8, 9], "severity": "SHOULD_FIX", "source": "skill-scripts"}
+  ]
+}

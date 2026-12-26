@@ -134,7 +134,7 @@ class Installation:
         return commit
 
     def update(self, *options: str) -> subprocess.CompletedProcess[str]:
-        """The installed update, run as the skill runs it, on the release channel."""
+        """The installed update, run as the skill runs it, with the release channel configured."""
         bash = platform_support.find_bash()
         assert bash is not None, "Git Bash is a validation prerequisite"
         script = forward(self.home / INSTALLED_SCRIPT)
@@ -358,6 +358,20 @@ def test_a_breaking_release_stops_until_crossed_then_deploys_moving_renamed_skil
         assert (skills / new).is_dir(), f"{new}, renamed from {old}, is not installed"
 
 
+def test_an_update_on_the_main_channel_replaces_the_release_channels_own_pin(installation: Installation) -> None:
+    """The one route on which the released update passes --unpin-release, which the current deployer must still take."""
+    release = f"refs/tags/{installation.release}"
+    assert installation.source_entry()["source_ref"] == release
+    pinned = git(installation.clone, "rev-parse", f"{release}^{{commit}}")
+    commit = installation.fixture_commit()
+    before = git(installation.clone, "rev-parse", "--short", "HEAD")
+    result = installation.update("--channel", "main")
+    assert_deployed(result, f"UPDATED {before}..{git(installation.clone, 'rev-parse', '--short', commit)}")
+    assert replaced_pin_line(installation, release, pinned) in result.stdout.splitlines(), result.stdout
+    assert installation.deployed_commit() == commit
+    assert "source_ref" not in installation.source_entry(), "the deployment kept a pin"
+
+
 def stopped_at_the_pin(installation: Installation, form: str) -> tuple[str, str, str]:
     """Pin the installed release by hand, publish a patch release after it, and run the installed update over the pin:
     it stops with PINNED alone and changes neither the home nor the clone's branch. Returns the pin's ref and commit
@@ -377,7 +391,7 @@ def stopped_at_the_pin(installation: Installation, form: str) -> tuple[str, str,
 
 
 def replaced_pin_line(installation: Installation, ref: str, pinned: str) -> str:
-    """The line the deployer prints when it replaces the user's pin, naming the pinned commit as check does."""
+    """The line the deployer prints when it replaces a pin, naming the pinned commit as check does."""
     return f"Replaced the deployment pinned with --at {ref} to {source_commit.describe(installation.clone, pinned)}."
 
 

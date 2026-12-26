@@ -398,9 +398,7 @@ def _executed_shell_tokens(root: Path, unreadable: list[str]) -> set[tuple[str, 
     the rendered result with that context's finder through run_tool, and asserts the run's output against that value.
     """
     executed: set[tuple[str, str]] = set()
-    suites = sorted(
-        path for path in file_presence.matching(root / "tests" / "deployer", "*.py") if is_test_script(path)
-    )
+    suites = [path for path in file_presence.matching(root / "tests" / "deployer", "*.py") if is_test_script(path)]
     for _, _, tree in python_trees(suites, root, unreadable):
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

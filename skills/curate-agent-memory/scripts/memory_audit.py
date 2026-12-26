@@ -195,7 +195,7 @@ from link_destinations import link_destinations, written_destination
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
 from path_containment import named_path, refused_in, resolved_path, within, without_extended_prefix
-from path_keys import fold, name_key, name_matches, opens_as, path_key
+from path_keys import fold, name_key, name_matches, opens_as, path_key, path_order
 from prose_paths import PATH_CHARACTER
 from skill_roots import skills_directory_holding
 from text_lines import text_lines
@@ -1176,7 +1176,7 @@ def pattern_files(root: Path, pattern: str) -> list[Path]:
     for entry in walk.not_entered:
         if entry.error is not None:
             raise entry.error
-    return sorted(files, key=os.fspath)
+    return sorted(files, key=path_order)
 
 
 def user_pattern_files(user_dir: Path, pattern: str) -> list[Path]:
@@ -1200,7 +1200,7 @@ def user_pattern_files(user_dir: Path, pattern: str) -> list[Path]:
     for entry in walk.not_entered:
         if entry.error is not None:
             raise entry.error
-    return sorted(files, key=os.fspath)
+    return sorted(files, key=path_order)
 
 
 def audit(
@@ -1555,7 +1555,7 @@ def candidate_directories(projects: Path) -> tuple[list[str], list[str]]:
         return [], [f"Left out the memory directories under {str(projects)!r}, which cannot be read: {reason(exc)}"]
     found: list[str] = []
     unreadable: list[str] = []
-    for memory in sorted(str(entry / "memory") for entry in entries):
+    for memory in [str(entry / "memory") for entry in sorted(entries, key=path_order)]:
         try:
             if is_directory(Path(memory), other_is_absent=True):
                 found.append(memory)

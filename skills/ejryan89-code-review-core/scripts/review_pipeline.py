@@ -119,6 +119,7 @@ from review_github import GitHubClient
 from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION
 from review_io import (
     PersistenceError,
+    TooLargeToRead,
     atomic_write_json,
     atomic_write_text,
     map_in_order,
@@ -2061,7 +2062,13 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
         try:
             result = finalize(run, services)
         except EXPECTED_ERRORS as exc:
-            print(single_line(f"FAILED {run} {failure_reason(exc)}"))
+            # finalize passes over a marker it cannot write once the pair is archived, so this one stopped it before.
+            kept = (
+                f"; nothing was archived, and the reviewers' results stay in {run}"
+                if isinstance(exc, TooLargeToRead)
+                else ""
+            )
+            print(single_line(f"FAILED {run} {failure_reason(exc)}{kept}"))
             entry["status"] = "failed"
             failed = True
             continue

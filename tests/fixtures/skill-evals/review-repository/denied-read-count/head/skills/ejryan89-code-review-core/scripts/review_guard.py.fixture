@@ -1,0 +1,25 @@
+"""Decide each file a reviewer asks to read, and log the decision in its run."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+LOG = "reads.log"
+
+
+def decide(run: Path, path: Path) -> str:
+    """`allow` for a file below the run's source snapshot, and `deny` for any other. Each call is logged."""
+    allowed = path.resolve().is_relative_to((run / "source").resolve())
+    decision = "allow" if allowed else "deny"
+    with (run / LOG).open("a", encoding="utf-8") as log:
+        log.write(f"{decision}\n")
+    return decision
+
+
+def read_the_source(run: Path) -> bool:
+    """Whether the run's reviewer read a file of the source snapshot, without which `check` refuses its result.
+
+    Known limit: a read the guard denied counts too, so the result of a reviewer denied every file it asked for is
+    accepted as one that read the source."""
+    log = run / LOG
+    return log.is_file() and bool(log.read_text(encoding="utf-8"))
