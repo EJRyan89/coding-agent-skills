@@ -365,6 +365,11 @@ DAMAGED = [
         id="dispatch",
     ),
     pytest.param(
+        _set("runtime", value="example-cli"),
+        'run.runtime must be one of "claude-code", "codex", "copilot-cli", found string "example-cli"',
+        id="runtime",
+    ),
+    pytest.param(
         _set("kind", value="plugin"),
         'run.kind must be one of "entrypoint", "generic", "specialists", found string "plugin"',
         id="kind",
