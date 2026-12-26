@@ -4,7 +4,6 @@ test_review_pipeline.py."""
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import json
@@ -44,7 +43,6 @@ from review_hosts import (
 from review_io import PersistenceError
 from review_runtime import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
-from test_path_containment import resolving_as_python_312
 from test_review_archive import unstatable
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
@@ -700,14 +698,12 @@ class AddedRootTests(unittest.TestCase):
         self.assertEqual({"protocol_version": 1}, json.loads((run / "result.json").read_text(encoding="utf-8")))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_an_added_root_that_is_a_symbolic_link_loop_raises_oserror_on_every_python_version(self) -> None:
-        # Python 3.12's strict Path.resolve raised RuntimeError for the loop, past every handler of OSError.
+    def test_an_added_root_that_is_a_symbolic_link_loop_raises_oserror(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to(loop)
-        for version, resolving in (("this Python", contextlib.nullcontext), ("Python 3.12", resolving_as_python_312)):
-            with self.subTest(version), resolving(), self.assertRaises(OSError) as raised:
-                copilot_settings([loop])
-            self.assertEqual(errno.ELOOP, raised.exception.errno)
+        with self.assertRaises(OSError) as raised:
+            copilot_settings([loop])
+        self.assertEqual(errno.ELOOP, raised.exception.errno)
 
     def test_the_settings_exclude_each_added_root_as_the_command_spells_it_and_as_it_resolves(self) -> None:
         (self.root / "run" / "source").mkdir(parents=True)

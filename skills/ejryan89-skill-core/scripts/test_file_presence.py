@@ -689,10 +689,10 @@ class MatchingTests(unittest.TestCase):
                 ):
                     matching(folder, pattern)
 
-    def test_a_part_windows_reads_as_other_than_one_name_in_its_folder_is_refused_on_every_python(self) -> None:
-        # A drive before a character other than an ASCII letter, which pathlib reads as a drive from Python 3.12 on
-        # and as a name before; a stream of a file; a NUL; a trailing dot or space, which Windows drops; and a device
-        # name, alone or before an extension, in any part. Each is refused on every platform and Python version.
+    def test_a_part_windows_reads_as_other_than_one_name_in_its_folder_is_refused(self) -> None:
+        # A drive before a character other than an ASCII letter, which pathlib reads as a drive; a stream of a file; a
+        # NUL; a trailing dot or space, which Windows drops; and a device name, alone or before an extension, in any
+        # part. Each is refused on every platform.
         for pattern in (
             "1:x",
             "_:x",

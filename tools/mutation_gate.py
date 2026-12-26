@@ -443,9 +443,9 @@ NOT_READ = {
 # transient OSError, reads as a kill, as such a conftest.py's does under CONFTEST_ERROR.
 COLLECTION_ERROR = re.compile(rb"_+ ERROR collecting .+ _+\r?\n")
 # What turns color off in every process of a suite's run, over a FORCE_COLOR or NO_COLOR the environment holds: pytest
-# reads PY_COLORS before either, and Python, which colors a traceback from 3.13, reads PYTHON_COLORS before either. A
-# colored line, wrapped in escape codes, would not match COLLECTION_ERROR, CONFTEST_ERROR, or MEMORY_ERROR, each of
-# which reads a line whole, so its mutant would error rather than be killed.
+# reads PY_COLORS before either, and Python, which colors a traceback, reads PYTHON_COLORS before either. A colored
+# line, wrapped in escape codes, would not match COLLECTION_ERROR, CONFTEST_ERROR, or MEMORY_ERROR, each of which reads
+# a line whole, so its mutant would error rather than be killed.
 NO_COLOR_ENVIRONMENT = {"PY_COLORS": "0", "PYTHON_COLORS": "0"}
 # How many bytes from the start of a suite's output are read for COLLECTION_ERROR, a line at a time, each line read at
 # most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first can match, so a suite that floods its

@@ -7158,11 +7158,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
         skill_evals.main(["alpha", "--sample-read", "maybe"], seams=results_seams(results))
     assert raised.value.code == 2
-    # argparse quotes the choices from Python 3.12 on and not before, so the message is read without the quotes.
-    assert (
-        "argument --sample-read: invalid choice: 'maybe' (choose from agrees, disagrees)"
-        in error.getvalue().replace("'agrees'", "agrees").replace("'disagrees'", "disagrees")
-    )
+    assert "argument --sample-read: invalid choice: 'maybe' (choose from 'agrees', 'disagrees')" in error.getvalue()
     with contextlib.redirect_stdout(io.StringIO()):
         assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=results_seams(results)) == 0
     assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [

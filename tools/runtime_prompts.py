@@ -273,8 +273,8 @@ def review_repository(directory: Path) -> dict[str, str]:
 
 
 def _audit_repository_module() -> ModuleType:
-    """audit-repository's script, registered in sys.modules under a name no import uses before it runs: Python 3.12's
-    dataclass looks a class's module up there when an annotation is a string, as the script's are."""
+    """audit-repository's script, registered in sys.modules under a name no import uses before it runs: a
+    dataclass looks its class's module up there when an annotation is a string, as the script's are."""
     spec = importlib.util.spec_from_file_location(AUDIT_REPOSITORY_MODULE, AUDIT_REPOSITORY_SCRIPT)
     if spec is None or spec.loader is None:
         raise RenderError(f"cannot load {AUDIT_REPOSITORY_SCRIPT.as_posix()}")

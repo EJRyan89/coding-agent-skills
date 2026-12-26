@@ -56,8 +56,7 @@ ARGUMENT_FIELD = "argument field "
 
 
 def runner_expressions() -> frozenset[str]:
-    """The expression nodes the runner's ast module defines. A node the parser no longer writes, as Python 3.12's Num,
-    subclasses Constant, not ast.expr itself, so it is not one."""
+    """The expression nodes the runner's ast module defines."""
     return frozenset(node.__name__ for node in ast.expr.__subclasses__())
 
 

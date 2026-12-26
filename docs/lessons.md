@@ -202,14 +202,12 @@ or removed fails validation until its pattern follows it.
   which tells a remote's failure from one of the local repository or of a git that never ran, given the git directory
   `git_client:GitClient.common_git_directory` names, so a fault git names only by a path inside a git directory of
   any name is the local repository's;
-  `path_containment:resolved_path`, which follows a path taken from input or the environment as Python 3.13's path
-  resolution does, leaving a symbolic link loop to the caller's own refusal where Python 3.12's raises
-  RuntimeError, and `path_containment:strictly_resolved_path`, its strict counterpart, which raises OSError on a loop
-  on every version; `flat_text:reason_line`, what a failed command printed as its reason on one bounded line, or ""
+  `path_containment:resolved_path`, which follows a path taken from input or the environment and leaves a symbolic link
+  loop to the caller's own refusal, and `path_containment:strictly_resolved_path`, its strict counterpart, which raises
+  OSError on a loop; `flat_text:reason_line`, what a failed command printed as its reason on one bounded line, or ""
   so the caller names the exit code; an entry point states its codes in its docstring's exit table, in the form
   "Script results" in the skill contract settles.
 - **Guard:** `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
-  `tests/validation/python_checks.py::PythonChecksPolicies::test_path_containment_is_the_one_resolution_of_a_path`,
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_no_data_is_read_as_reaching_nothing_only_from_coverage_json_exiting_1_with_that_message_alone`,
   `skills/repo-cleanup/scripts/test_repo_cleanup.py::SyncTests::test_each_stop_is_returned_as_the_state_it_stopped_in_never_read_back_from_the_lines`,
@@ -229,8 +227,8 @@ or removed fails validation until its pattern follows it.
   `skills/dotnet-format/scripts/test_dotnet_format_targets.py::ResolveTests::test_a_git_that_could_not_fetch_fails_by_name_never_as_a_failed_fetch`,
   `skills/dotnet-format/scripts/test_dotnet_format_targets.py::ResolveTests::test_a_failed_git_command_fails_with_the_reason_git_gave`,
   `skills/audit-skill/scripts/test_skill_inventory.py::InventoryTests::test_markdown_the_skill_loads_that_is_not_utf8_is_unreadable_and_fails_the_inventory`,
-  `skills/ejryan89-skill-core/scripts/test_skill_roots.py::SkillsDirectoryHoldingTests::test_a_symbolic_link_loop_is_compared_as_written_on_every_python_version`,
-  `skills/dotnet-dependencies/scripts/test_dependency_graph.py::PresenceReadTests::test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it_on_every_python_version`,
+  `skills/ejryan89-skill-core/scripts/test_skill_roots.py::SkillsDirectoryHoldingTests::test_a_symbolic_link_loop_is_compared_as_written`,
+  `skills/dotnet-dependencies/scripts/test_dependency_graph.py::PresenceReadTests::test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::CommittedReadTests::test_a_failed_cat_file_is_named_with_the_reason_git_gave_and_a_wrong_answer_apart_from_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::BatchFailureTests::test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code`,
   `skills/dotnet-format/scripts/test_msbuild_packages.py::PackageTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
@@ -271,12 +269,9 @@ or removed fails validation until its pattern follows it.
   returned by its name or exit code alone, dropping the stderr or output that says why; an `except` that returns or
   raises fixed text in place of the exception's; a measurement printed for a file beside the line that says it could
   not be measured, or a file a reader skips where its docstring says the command fails on one;
-  `rg -n "\.resolve\(" -g '*.py'` on a path taken from input or the environment, never `__file__`, under a handler of
-  `OSError` alone, whose RuntimeError on Python 3.12 for a symbolic link loop ends the run in `FAILED RuntimeError`,
-  outside the modules the resolve policy reads, such as a test suite's helper; an `except FileNotFoundError` around a
-  program's start, `run_bounded`, `streaming`, or `Popen`, read as the program missing, where a temporary file the
-  runner cannot make or a working folder that does not exist raises it too, and only
-  `executable_locator:located_command` decides that a program is missing.
+  an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program
+  missing, where a temporary file the runner cannot make or a working folder that does not exist raises it too, and
+  only `executable_locator:located_command` decides that a program is missing.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
   #2766, #2794, #2805, #2824, #2754, #3186, #4205
 
@@ -732,7 +727,7 @@ or removed fails validation until its pattern follows it.
   writes, never by waiting for the serializer's `RecursionError`.
 - **Why:** Nesting past Python's recursion limit escapes the reader as an unhandled error instead of its refusal, and
   the C JSON scanner and the XML parser nest far deeper than a Python walk over what they read can recurse. Where a C
-  serializer stops is no contract either: Python 3.15's `json.dumps` writes a list nested 100,000 deep that 3.12's
+  serializer stops is no contract either: Python 3.15's `json.dumps` writes a list nested 100,000 deep that 3.14's
   stops with a `RecursionError`, so a handler of it refuses on one version and passes the value on another.
 - **Use:** `nesting_depth:deeper`, the check a recursive parser makes at each level, raising its own error, against
   `nesting_depth:DEPTH_LIMIT`; `json_reader:loads` and `xml_reader:read_xml`, which refuse a value nested past the

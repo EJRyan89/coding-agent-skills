@@ -71,8 +71,8 @@ UNLISTED_DENIALS = (
 HIDDEN_REASON = "A hidden dependency no runtime starts."
 # What the canary says of a skill the deployer gave no adapter, pinned here rather than read from the tool.
 NO_ADAPTER = "the deployer gave it no runtime adapter, so deploy.py verify expects no runtime to list it"
-# What a RAN line adds for a Python script that exits 0: the recorder sees a Python script end only from 3.12.
-PYTHON_EXIT = " exit=0" if sys.version_info >= (3, 12) else ""
+# What a RAN line adds for a Python script that exits 0.
+PYTHON_EXIT = " exit=0"
 # The platform's Python command, which the fixture renders and Copilot is granted, written here as a literal.
 PYTHON = "python" if sys.platform == "win32" else "python3"
 # Real output, captured with its provenance in tests/fixtures/captured-output/provenance.json: the line Codex 0.160
@@ -1143,10 +1143,8 @@ class RunTests(RuntimeCanaryTestCase):
                     [sys.executable, "-B", str(path)], cwd=self.root, env=environment, capture_output=True, check=False
                 )
                 self.assertEqual(status, process.returncode)
-                # sys.monitoring, which reports the exit, arrived in Python 3.12; before it the start alone is kept.
-                recorded = status if sys.version_info >= (3, 12) else None
                 self.assertEqual(
-                    [(forward(path), forward(self.root), recorded)],
+                    [(forward(path), forward(self.root), status)],
                     runtime_canary.recorded_scripts(runtime_canary.read_records(log)),
                 )
 

@@ -47,7 +47,6 @@ from flat_text import flat_text
 from git_client import MISSING_GIT, GitClient, GitError, GitResult
 from prose_paths import PATH_CHARACTER
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
-from test_path_containment import resolving_as_python_312
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from tree_reader import TreeReader
 
@@ -1594,19 +1593,16 @@ class MemoryAuditTests(unittest.TestCase):
                     self.assertFalse(target.exists())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_an_output_through_a_symbolic_link_loop_is_a_failed_line_on_every_python_version(self) -> None:
-        # Python 3.12's Path.resolve raised RuntimeError for the loop, which ended the run FAILED RuntimeError.
+    def test_an_output_through_a_symbolic_link_loop_is_a_failed_line(self) -> None:
         write(self.memory_dir / "MEMORY.md", "")
         write(self.memory_dir / "one.md", memory("one", "Body."))
         loop = self.root / "loop"
         loop.symlink_to(loop)
         target = loop / "report.json"
-        for version, resolving in (("this Python", nullcontext), ("Python 3.12", resolving_as_python_312)):
-            with self.subTest(version), resolving():
-                code, stdout, stderr = run_main("audit", "--memory-dir", str(self.memory_dir), "--output", str(target))
-            self.assertEqual(
-                (1, f"FAILED cannot write {target}: Too many levels of symbolic links\n", ""), (code, stdout, stderr)
-            )
+        code, stdout, stderr = run_main("audit", "--memory-dir", str(self.memory_dir), "--output", str(target))
+        self.assertEqual(
+            (1, f"FAILED cannot write {target}: Too many levels of symbolic links\n", ""), (code, stdout, stderr)
+        )
 
     @unittest.skipIf(sys.platform == "win32", "Windows mode bits say nothing about who may write a folder")
     def test_a_default_report_in_a_temporary_directory_another_account_could_rename_is_a_failed_line(self) -> None:

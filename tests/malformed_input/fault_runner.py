@@ -317,9 +317,7 @@ def raise_on_stat(run: Run) -> None:
 
     os.stat = faulted(real_stat)
     os.lstat = faulted(real_lstat)
-    # Path.exists and the default Path.is_file and Path.is_dir checks use os.path on Python 3.14 and later, so they
-    # see the fault as absence. On Python 3.12 and 3.13 those checks stat the path and raise the injected
-    # PermissionError.
+    # Path.exists and the default Path.is_file and Path.is_dir checks use os.path, so they see the fault as absence.
     for name in PRESENCE_CHECKS:
         setattr(os.path, name, absent(run, getattr(os.path, name)))
 
@@ -347,7 +345,7 @@ def note_stats(run: Run) -> None:
 
     os.stat = noting(real_stat)
     os.lstat = noting(real_lstat)
-    # Python 3.12 and later answer these without os.stat on Windows.
+    # These answer without os.stat on Windows.
     for name in PRESENCE_CHECKS:
         setattr(os.path, name, noting(getattr(os.path, name)))
 
