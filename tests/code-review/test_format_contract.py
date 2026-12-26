@@ -58,7 +58,7 @@ import review_languages
 import review_runtime
 import review_shared_paths
 import review_synthesis
-from review_archive import commit_record, current_ledger, pull_records
+from review_archive import commit_record, current_ledger, pull_directory, pull_records
 from review_canary import validate_fixture_pull
 from review_config import validate_config
 from review_flags import add_flag, load_store, validate_store
@@ -1368,6 +1368,19 @@ class InsightsRun:
         )
 
 
+def _keeping_report(run: InsightsRun) -> dict[str, Any]:
+    """January's report of a set whose decided review was moved out of the archive, and back after the report."""
+    path = run.report("2026-01-01", "2026-01-31", flags=[], repository_set="kept")
+    run.decide(path, "category", "accepted", "Add a rule", category="Style")
+    run.decide(path, "analyzer", "rejected", coverage="available")
+    pull, moved = pull_directory(run.archive, INSIGHTS_REPOSITORY, 7), run.root / "moved"
+    pull.rename(moved)
+    run.report("2026-01-01", "2026-01-31", flags=[], repository_set="kept")
+    moved.rename(pull)
+    report: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return report
+
+
 def insights_fixtures(scratch: Path) -> dict[str, list[Fixture]]:
     """The review-insights report in each synthesis state, upgraded from an older version too, with each synthesis
     input line, context, and result the runs wrote. Written by `create_report`, `synthesize`, and `decide`; only the
@@ -1511,7 +1524,7 @@ def insights_fixtures(scratch: Path) -> dict[str, list[Fixture]]:
     # A version 5 report, read and written back by a decision: its outcome counts are null and it has no synthesis.
     older = json.loads(december.read_text(encoding="utf-8"))
     older["schema_version"] = 5
-    del older["synthesis"], older["next_recommendation_number"]
+    del older["synthesis"], older["next_recommendation_number"], older["not_raised"], older["missing_records"]
     older["recommendations"] = [item for item in older["recommendations"] if item["kind"] != "synthesized"]
     for item in older["recommendations"]:
         for row in item["reviewers"]:
@@ -1524,6 +1537,7 @@ def insights_fixtures(scratch: Path) -> dict[str, list[Fixture]]:
         "december report": json.loads(december.read_text(encoding="utf-8")),
         "complete report": complete,
         "superseding report": superseded,
+        "keeping report": _keeping_report(run),
         "skipped report": json.loads(skipped.read_text(encoding="utf-8")),
         "upgraded report": json.loads(upgraded_path.read_text(encoding="utf-8")),
     }
@@ -1862,6 +1876,7 @@ REPORT_SHAPES = {
     8: "3a9bce3e9fde46c775a13037c77f33d0c52f9c244dfd33fc9b5cdba9496a9458",
     9: "bc23f98e2fa475533c57e0293cd126bbd8c14f9e0999936e95b01cbd2f0156d7",
     10: "5096e773690ad35a23ff39d7a85e074f6491ac6f5164d891baf78637b34b3898",
+    11: "020dd7537a6ee5b0f84923941ad8d4b6d9547f6a52339ef6ca07f5f5bb5425f7",
 }
 
 
@@ -2324,7 +2339,7 @@ class FormatContractTest(unittest.TestCase):
         )
 
     def test_the_report_shape_is_the_one_recorded_for_its_schema_version(self) -> None:
-        self.assertEqual(10, max(REPORT_SHAPES), "a new report version records its shape here")
+        self.assertEqual(11, max(REPORT_SHAPES), "a new report version records its shape here")
         self.assertEqual(max(REPORT_SHAPES), review_insights.SCHEMA_VERSION)
         self.assertEqual(set(range(1, review_insights.SCHEMA_VERSION + 1)), review_insights.READABLE_SCHEMA_VERSIONS)
         self.assertEqual(
@@ -2355,8 +2370,8 @@ class FormatContractTest(unittest.TestCase):
             ),
             (
                 "unlisted value",
-                text.replace("| One of `10`. |", "| One of `9`. |"),
-                "schema_version has the unlisted value 10",
+                text.replace("| One of `11`. |", "| One of `10`. |"),
+                "schema_version has the unlisted value 11",
             ),
             ("unwritten row", text.replace(row.group(0), unwritten), "retired occurs in no fixture"),
         ):

@@ -342,7 +342,7 @@ class ReportTests(InsightFixture):
             lines,
         )
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(10, report["schema_version"])
+        self.assertEqual(11, report["schema_version"])
         self.assertEqual(3, report["record_count"], "the out-of-range review is excluded")
         self.assertEqual([], report["recommendations"][0]["decision_history"])
         markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
@@ -1218,7 +1218,7 @@ class DecideTests(InsightFixture):
         code, out, err = self.decide(json_path, "REC-001", "Style", "none", "accepted")
         self.assertEqual((0, "DECIDED REC-001 accepted\n"), (code, out), err)
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(10, report["schema_version"])
+        self.assertEqual(11, report["schema_version"])
         self.assertEqual([], report["recommendations"][0]["linked_flags"])
         self.assertEqual([], report["recommendations"][0]["reviewers"])
         self.assertEqual(1, len(report["recommendations"][0]["decision_history"]))
@@ -1236,7 +1236,7 @@ class DecideTests(InsightFixture):
         self.assertEqual([f"FLAG_RESOLVED {flag}", "DECIDED REC-001 accepted"], out.splitlines())
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            (10, [], "category"),
+            (11, [], "category"),
             (
                 upgraded["schema_version"],
                 upgraded["recommendations"][0]["reviewers"],
@@ -1265,7 +1265,7 @@ class DecideTests(InsightFixture):
         self.assertEqual(0, code, err)
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            (10, None, None),
+            (11, None, None),
             (
                 upgraded["schema_version"],
                 upgraded["recommendations"][0]["reviewers"][0]["addressed"],
@@ -2599,7 +2599,7 @@ class RecordingTests(InsightFixture):
         json_path.write_text(json.dumps(report), encoding="utf-8")
         self.assertEqual(0, self.decide(json_path, "REC-001", "Correctness", "none")[0])
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual((10, 3), (upgraded["schema_version"], upgraded["next_recommendation_number"]))
+        self.assertEqual((11, 3), (upgraded["schema_version"], upgraded["next_recommendation_number"]))
         for broken in (2, "3", None):
             with self.subTest(number=broken):
                 json_path.write_text(json.dumps({**upgraded, "next_recommendation_number": broken}), encoding="utf-8")
@@ -2613,7 +2613,7 @@ class RecordingTests(InsightFixture):
         self.commit("owner/repo", 7, ["Correctness"])
         json_path, _ = self.report()
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        for version in (True, False, 10.0, 9.0, 8.0, 1.0, "10", [10], {"version": 10}, None, 0, 11):
+        for version in (True, False, 11.0, 10.0, 9.0, 1.0, "11", [11], {"version": 11}, None, 0, 12):
             with self.subTest(version=version):
                 json_path.write_text(json.dumps({**report, "schema_version": version}), encoding="utf-8")
                 before = json_path.read_text(encoding="utf-8")
@@ -2716,6 +2716,235 @@ class RecordingTests(InsightFixture):
             )
         self.assertEqual((report, held), (json_path.read_bytes(), store.read_bytes()))
         self.assertEqual(["flags.json"], sorted(path.name for path in store.parent.iterdir()))
+
+
+class KeptDecisionTests(InsightFixture):
+    """A decision the user recorded is never lost, whatever became of the records it was made on."""
+
+    def decide(self, json_path: Path, *arguments: str) -> None:
+        code, _, err = self.run_main("decide", "--report", str(json_path), *arguments)
+        self.assertEqual(0, code, err)
+
+    def reviewed(self) -> Path:
+        """A report of two repositories, its Correctness recommendation, REC-001, accepted with a note."""
+        self.commit("owner/repo", 7, ["Correctness"])
+        self.commit("owner/other", 3, ["Style"])
+        json_path, _ = self.report()
+        self.decide(json_path, "REC-001", "--category", "Correctness", "--flags", "none", "accepted", "--note", "Mine")
+        return json_path
+
+    def written(self) -> dict[str, bytes]:
+        return {str(path): path.read_bytes() for path in self.summary.rglob("*") if path.is_file()}
+
+    def scope(self, repositories: list[str]) -> None:
+        """Give the set the report covers these repositories, its name, and so its report's folder, unchanged."""
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["repository_sets"]["both"] = repositories
+        write_config(config, self.config_path)
+
+    def assertKept(self, json_path: Path, *, recommendation: str = "REC-001", title: str = "Correctness") -> str:
+        """The report holds the decision apart from its recommendations and shows it; returns its Markdown."""
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertNotIn(recommendation, [item["id"] for item in report["recommendations"]])
+        self.assertEqual(
+            [(recommendation, "accepted", ["Mine"])],
+            [
+                (item["id"], item["decision"], [entry["note"] for entry in item["decision_history"]])
+                for item in report["not_raised"]
+            ],
+        )
+        markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
+        _, _, section = markdown.partition("\n## Earlier decisions\n")
+        self.assertIn(f"### {recommendation} — {title}\n", section)
+        self.assertIn("accepted — Mine", section)
+        return markdown
+
+    def assertRaisedAgain(self, json_path: Path, line: str) -> None:
+        """A report whose records raise the subject again gives it its ID, decision, and history back."""
+        _, lines = self.report()
+        self.assertIn(line, lines)
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual([], report["not_raised"])
+        item = next(item for item in report["recommendations"] if item["id"] == "REC-001")
+        self.assertEqual(["Mine"], [entry["note"] for entry in item["decision_history"]])
+        self.assertNotIn("## Earlier decisions", json_path.with_suffix(".md").read_text(encoding="utf-8"))
+
+    def test_a_report_is_refused_while_the_archive_it_was_made_from_is_away(self) -> None:
+        json_path = self.reviewed()
+        before = self.written()
+        places = {
+            "the archive": self.archive,
+            "the owner": self.archive / "owner",
+            "the repository": self.archive / "owner" / "repo",
+            "its pulls": self.archive / "owner" / "repo" / "pulls",
+        }
+        aside = self.root / "aside"
+        for name, place in places.items():
+            for in_its_place in ("nothing", "a file"):
+                with self.subTest(place=name, there=in_its_place):
+                    place.rename(aside)
+                    if in_its_place == "a file":
+                        place.write_text("not a folder", encoding="utf-8")
+                    result = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
+                    if name == "its pulls" and in_its_place == "a file":
+                        self.assertFailed(result, "not a directory")
+                    else:
+                        gone = "owner/other" if name in {"the archive", "the owner"} else "owner/repo"
+                        self.assertFailed(
+                            result,
+                            f"{json_path} was made from reviews of {gone}, and the archive {self.archive} has no "
+                            "folder for it; put the archive back, or move that report's folder aside to start a new "
+                            "report",
+                        )
+                    self.assertEqual(before, self.written(), "a refused report changes nothing")
+                    place.unlink(missing_ok=True)
+                    aside.rename(place)
+        self.assertRaisedAgain(json_path, "RECOMMENDATION REC-001 Correctness findings=1 decision=accepted flags=none")
+
+    def test_a_decision_outlives_a_record_moved_out_of_the_archive(self) -> None:
+        json_path = self.reviewed()
+        pull = self.archive / "owner" / "repo" / "pulls" / "7"
+        aside = self.root / "aside"
+        pull.rename(aside)
+        # The second report no longer names the record, so what the archive lacks is carried from the first.
+        for run in ("first", "second"):
+            with self.subTest(run=run):
+                _, lines = self.report()
+                self.assertEqual(["RECOMMENDATION REC-002 Style findings=1 decision=deferred flags=none"], lines)
+                markdown = self.assertKept(json_path)
+                self.assertIn(
+                    "Findings analyzed: 1\nRecords no longer in the archive: 1, so these counts are not complete\n",
+                    markdown,
+                )
+                missing = json.loads(json_path.read_text(encoding="utf-8"))["missing_records"]
+                self.assertEqual(
+                    [("owner/repo", 7, 1)],
+                    [(item["repository"], item["pull_number"], item["review_version"]) for item in missing],
+                )
+        aside.rename(pull)
+        self.assertRaisedAgain(json_path, "RECOMMENDATION REC-001 Correctness findings=1 decision=accepted flags=none")
+        self.assertEqual([], json.loads(json_path.read_text(encoding="utf-8"))["missing_records"])
+        self.assertNotIn("no longer in the archive", json_path.with_suffix(".md").read_text(encoding="utf-8"))
+
+    def test_an_archive_that_goes_away_after_every_record_was_moved_out_is_still_refused(self) -> None:
+        json_path = self.reviewed()
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        shutil.rmtree(self.archive / "owner" / "repo")
+        self.assertFailed(
+            self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31"),
+            f"{json_path} was made from reviews of owner/repo, and the archive",
+        )
+
+    def test_a_decision_outlives_its_repository_leaving_the_set(self) -> None:
+        json_path = self.reviewed()
+        self.scope(["owner/other"])
+        shutil.move(self.archive / "owner" / "repo", self.root / "aside")
+        self.report()
+        # A repository out of the scope is not asked for, so its records are neither refused nor counted missing.
+        self.assertNotIn("no longer in the archive", self.assertKept(json_path))
+        shutil.move(self.root / "aside", self.archive / "owner" / "repo")
+        self.scope(["Owner/Repo", "owner/other"])
+        self.assertRaisedAgain(json_path, "RECOMMENDATION REC-001 Correctness findings=1 decision=accepted flags=none")
+
+    def test_an_analyzer_decision_is_kept_and_a_recommendation_never_decided_is_not(self) -> None:
+        analyzer = {"coverage": "available", "tool": "Roslyn", "rule": "CA2007"}
+        self.commit("owner/repo", 7, [("Correctness", "Lost context", analyzer)])
+        self.commit("owner/other", 3, ["Style"])
+        json_path, _ = self.report()
+        items = json.loads(json_path.read_text(encoding="utf-8"))["recommendations"]
+        identifier = next(item["id"] for item in items if item["kind"] == "analyzer")
+        subject = ("--analyzer", "available", "Roslyn", "CA2007", "--flags", "none")
+        self.decide(json_path, identifier, *subject, "accepted", "--note", "Mine")
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        # Correctness was never decided, so it goes with its record and only the rule stays.
+        self.assertKept(json_path, recommendation=identifier, title="available: CA2007 (Roslyn)")
+
+    def test_an_answer_of_defer_is_a_decision_and_is_kept(self) -> None:
+        json_path = self.reviewed()
+        style = ("REC-002", "--category", "Style", "--flags", "none")
+        self.decide(json_path, *style, "deferred", "--note", "Later")
+        shutil.rmtree(self.archive / "owner" / "other" / "pulls" / "3")
+        self.report()
+        kept = json.loads(json_path.read_text(encoding="utf-8"))["not_raised"]
+        self.assertEqual([("REC-002", "deferred")], [(item["id"], item["decision"]) for item in kept])
+
+    def test_a_kept_decisions_id_is_never_given_to_another_subject(self) -> None:
+        json_path = self.reviewed()
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        self.commit("owner/repo", 9, ["Security"])
+        _, lines = self.report()
+        self.assertIn("RECOMMENDATION REC-003 Security findings=1 decision=deferred flags=none", lines)
+        self.assertKept(json_path)
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        kept = [{**report["not_raised"][0], "id": "REC-009"}]
+        json_path.write_text(json.dumps({**report, "not_raised": kept}), encoding="utf-8")
+        with self.assertRaisesRegex(ri.InsightError, "must be a number after every recommendation ID"):
+            ri.load_report(json_path)
+
+    def test_a_report_with_no_archive_is_an_answer_when_no_earlier_one_was_made_from_it(self) -> None:
+        for run in ("first", "again"):
+            with self.subTest(run=run):
+                self.assertEqual([], self.report()[1])
+
+    def test_an_archive_moved_whole_is_the_same_archive(self) -> None:
+        json_path = self.reviewed()
+        self.archive.rename(self.root / "moved")
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        write_config({**config, "archive_root": str(self.root / "moved")}, self.config_path)
+        self.assertRaisedAgain(json_path, "RECOMMENDATION REC-001 Correctness findings=1 decision=accepted flags=none")
+        self.assertEqual([], json.loads(json_path.read_text(encoding="utf-8"))["missing_records"])
+
+    def test_a_version_ten_report_holds_no_kept_decision_and_keeps_its_own(self) -> None:
+        json_path = self.reviewed()
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        del report["not_raised"], report["missing_records"]
+        json_path.write_text(json.dumps({**report, "schema_version": 10}), encoding="utf-8")
+        upgraded = ri.load_report(json_path)
+        self.assertEqual(
+            (11, [], []), tuple(upgraded[key] for key in ("schema_version", "not_raised", "missing_records"))
+        )
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        self.assertKept(json_path)
+
+    def test_a_report_whose_kept_decisions_or_missing_records_are_malformed_is_refused_unchanged(self) -> None:
+        json_path = self.reviewed()
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        kept, missing = report["not_raised"][0], report["missing_records"][0]
+        without = {key: value for key, value in report.items() if key != "not_raised"}
+        broken: dict[str, tuple[dict[str, Any], str]] = {
+            "no kept decisions": (without, "not_raised must be a list"),
+            "kept decisions of another kind": ({**report, "not_raised": {}}, "not_raised must be a list"),
+            "a kept decision that is no object": ({**report, "not_raised": [1]}, "has an invalid recommendation"),
+            "a kept decision of no known word": (
+                {**report, "not_raised": [{**kept, "decision": "maybe"}]},
+                "REC-001 has an invalid decision",
+            ),
+            "a synthesized one, which its synthesis keeps": (
+                {**report, "not_raised": [{**kept, "kind": "synthesized"}]},
+                "REC-001 is a synthesized recommendation, which not_raised never holds",
+            ),
+            "missing records of another kind": ({**report, "missing_records": None}, "missing_records must be a list"),
+            "a missing record with no version": (
+                {**report, "missing_records": [{**missing, "review_version": "1"}]},
+                "missing_records[0] must name",
+            ),
+            "an analyzed record with no repository": (
+                {**report, "records": [{**report["records"][0], "repository": None}]},
+                "records[0] must name",
+            ),
+        }
+        for name, (value, reason) in broken.items():
+            with self.subTest(report=name):
+                json_path.write_text(json.dumps(value), encoding="utf-8")
+                before = json_path.read_bytes()
+                self.assertFailed(self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31"), reason)
+                self.assertEqual(before, json_path.read_bytes())
 
 
 class SignalsLoadTests(InsightFixture):

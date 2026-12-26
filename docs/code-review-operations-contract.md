@@ -1006,13 +1006,13 @@ A fixture canary, `prepare --canary --fixture <directory>`, reviews a fixture di
 
 ### Insights report
 
-The report `review-insights report` writes to `<summary_root>/<set>/<start>--<end>/insights.json`, with a Markdown projection beside it, and that `synthesize`, `decide`, and `decide-custom` record into. `load_report` in `review_insights.py` reads it back. It upgrades a report of any earlier version, 1 to 9, to the current one, 10, and refuses any other version, but outside `signals` it checks only the fields it uses and rejects no unlisted field. The `signals` subtree is validated against its tables by `review_signals.read`, which refuses a missing field, a field of the wrong type, and a field its table does not list, so a report whose signals carry an unlisted field is refused on load as `<path> has invalid signals: <reason>`. So the other tables are checked against the reports `create_report`, `synthesize`, `decide`, and `decide-custom` write, as the adapter request's are against what its writer writes, and not against a validator. A change to the report's shape raises `SCHEMA_VERSION`, adds the step that upgrades the version before it, and records the new shape in `tests/code-review/test_format_contract.py`, which fails while the report's tables differ from the shape recorded for the current version. "Review insights" and "Synthesis" in [Code-review operations](code-review-operations.md#review-insights) describe how the report is built.
+The report `review-insights report` writes to `<summary_root>/<set>/<start>--<end>/insights.json`, with a Markdown projection beside it, and that `synthesize`, `decide`, and `decide-custom` record into. `load_report` in `review_insights.py` reads it back. It upgrades a report of any earlier version, 1 to 10, to the current one, 11, and refuses any other version, but outside `signals` it checks only the fields it uses and rejects no unlisted field. The `signals` subtree is validated against its tables by `review_signals.read`, which refuses a missing field, a field of the wrong type, and a field its table does not list, so a report whose signals carry an unlisted field is refused on load as `<path> has invalid signals: <reason>`. So the other tables are checked against the reports `create_report`, `synthesize`, `decide`, and `decide-custom` write, as the adapter request's are against what its writer writes, and not against a validator. A change to the report's shape raises `SCHEMA_VERSION`, adds the step that upgrades the version before it, and records the new shape in `tests/code-review/test_format_contract.py`, which fails while the report's tables differ from the shape recorded for the current version. "Review insights" and "Synthesis" in [Code-review operations](code-review-operations.md#review-insights) describe how the report is built.
 
 #### Report (`insights`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `schema_version` | integer | yes | One of `10`. |
+| `schema_version` | integer | yes | One of `11`. |
 | `repository_set` | string | yes | The set the report summarizes, or `repositories-<digest>` for an explicit repository list. |
 | `repositories` | array | yes | The `owner/repo` identities analyzed, sorted. |
 | `start_date` | string | yes | The first day of the range, as `YYYY-MM-DD`. |
@@ -1022,12 +1022,14 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `severity_counts` | object | yes | The analyzed findings keyed by severity, each a count. |
 | `category_counts` | object | yes | The analyzed findings keyed by category, each a count. |
 | `recommendations` | array | yes | The category recommendations, then the analyzer recommendations, then the synthesized ones. |
+| `not_raised` | array | yes | The category and analyzer recommendations with a recorded decision that the report's records no longer raise, each as the last report that raised it had it, by number; empty in a report upgraded from before version 11. |
 | `next_recommendation_number` | integer | yes | The first `REC-` number the report has never given, so a subject a regeneration drops never has its ID given again. |
 | `records` | array | yes | Every review record the report analyzed. |
+| `missing_records` | array | yes | The records an earlier run of the report analyzed, of the repositories it covers, that the archive no longer holds; empty in a report upgraded from before version 11 until it is regenerated. |
 | `synthesis` | object or null | yes | The synthesis of this range; null in a report upgraded from before version 7 until it is regenerated. |
 | `signals` | object | yes | The consistency signals of this range and the candidates found in its guidance, computed before the synthesis and never decided; empty in a report upgraded from before version 9 until it is regenerated. |
 
-#### Analyzed record (`insights.records[]`)
+#### Analyzed record (`insights.records[]`, `insights.missing_records[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1037,7 +1039,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `review_version` | integer | yes | Its review version. |
 | `payload_sha256` | string | yes | The record's payload hash, from its `artifacts`. |
 
-#### Recommendation (`insights.recommendations[]`, `insights.synthesis.superseded[].recommendations[]`)
+#### Recommendation (`insights.recommendations[]`, `insights.not_raised[]`, `insights.synthesis.superseded[].recommendations[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1063,7 +1065,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `change` | string | no | A synthesized recommendation's change, exactly what to add, change, or remove. |
 | `rationale` | string | no | Why a synthesized recommendation is made. |
 
-#### Reviewer count (`insights.recommendations[].reviewers[]`, `insights.synthesis.superseded[].recommendations[].reviewers[]`)
+#### Reviewer count (`insights.recommendations[].reviewers[]`, `insights.not_raised[].reviewers[]`, `insights.synthesis.superseded[].recommendations[].reviewers[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1074,7 +1076,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `addressed` | integer or null | yes | How many of them a later review judged addressed; null in a report upgraded from before version 6 until it is regenerated. |
 | `still_present` | integer or null | yes | How many of them a later review judged still present; null as `addressed` is. |
 
-#### Analyzer tool count (`insights.recommendations[].tools[]`)
+#### Analyzer tool count (`insights.recommendations[].tools[]`, `insights.not_raised[].tools[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1082,7 +1084,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `tool` | string | yes | The tool they named, in its first spelling in review order; matched without regard to case, so no two rows of one coverage name the same tool. |
 | `findings` | integer | yes | How many of the recommendation's findings named it, at least 1; the rows together count every one. |
 
-#### Covered finding (`insights.recommendations[].evidence[]`)
+#### Covered finding (`insights.recommendations[].evidence[]`, `insights.not_raised[].evidence[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1094,7 +1096,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `line` | integer | yes | Its line. |
 | `title` | string or null | yes | Its headline, or null when the record gives none. |
 
-#### Decision (`insights.recommendations[].decision_history[]`, `insights.synthesis.superseded[].recommendations[].decision_history[]`)
+#### Decision (`insights.recommendations[].decision_history[]`, `insights.not_raised[].decision_history[]`, `insights.synthesis.superseded[].recommendations[].decision_history[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
