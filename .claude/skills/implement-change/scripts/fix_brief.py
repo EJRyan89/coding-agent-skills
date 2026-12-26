@@ -43,6 +43,8 @@ The brief, a Markdown file written to a new private folder under the temporary d
   so it is never searched for them;
 - each code span of the implementation profile's *Contract files* section, `docs/implementing-changes.md`, that names
   one of the files or a folder holding it;
+- in the twins', patterns', and *Contract files* sections, that nothing was searched, when there is no file to search
+  for, never that nothing was found;
 - the rules every fix session meets, the text of `references/brief.md` beside this script's folder.
 
 Each list is bounded, and a list cut short says how many it left out and either names them, up to MAX_CUT_NAMES, past
@@ -494,6 +496,8 @@ def _callers_section(found: dict[Symbol, dict[str, list[int]]], cut: Sequence[Sy
 
 def _twins_section(paths: Sequence[str], tracked: frozenset[str], names: dict[str, list[str]]) -> list[str]:
     lines = ["## Twins", ""]
+    if not paths:
+        return [*lines, "Not searched: the brief has no file to look for a twin of."]
     for path in paths:
         found, common = twins(path, tracked, names)
         listed = [code(name) for name in found[:MAX_TWINS]]
@@ -516,6 +520,9 @@ def _lessons_section(facts: Sequence[tuple[str, ...]], files: Sequence[str]) -> 
     if CATALOGUE in files:
         lines += [f"{code(CATALOGUE)} holds every pattern's forms, so it is not searched for them.", ""]
     searched = [name for name in files if name != CATALOGUE]
+    if not searched:
+        other = "other " if files else ""
+        return [*lines, f"Not searched: the brief has no {other}file to look for a pattern in."]
     lister = code(" ".join(["python", "-B", LISTER, *(shlex.quote(name) for name in searched)]))
     for key, *fields in facts:
         if key == "PATTERN":
@@ -540,10 +547,15 @@ def _lessons_section(facts: Sequence[tuple[str, ...]], files: Sequence[str]) -> 
     return lines
 
 
-def _contract_section(entries: list[tuple[int, str, str]] | None) -> list[str]:
+def _contract_section(entries: list[tuple[int, str, str]] | None, files: Sequence[str]) -> list[str]:
     lines = ["## Contract", ""]
     if entries is None:
         return [*lines, f"The repository has no *Contract files* section in {code(PROFILE)}."]
+    if not files:
+        return [
+            *lines,
+            f"Not searched: the brief has no file to look for in the *Contract files* entries of {code(PROFILE)}.",
+        ]
     for number, place, path in entries:
         lines.append(f"- {code(f'{PROFILE}:{number}')} names {code(place)}, which holds {code(path)}")
     if not entries:
@@ -599,7 +611,7 @@ def write_brief(
         _callers_section(callers, found.symbols_cut, issue.number),
         _twins_section(files, tracked_set, names),
         _lessons_section(facts, files),
-        _contract_section(contract_entries(root, files)),
+        _contract_section(contract_entries(root, files), files),
     ]
     folder = Path(tempfile.mkdtemp(prefix="implement-change-brief-", dir=private_folder.temporary_directory()))
     brief = folder / f"brief-{issue.number}.md"

@@ -6,7 +6,7 @@ Usage:
 
 review-prs' skill-audit reviewer judges what audit-skill measured by audit-skill's own rules. The reviewer guard lets a
 reviewer read only its run and ejryan89-code-review-core's references folder, so core ships a copy of the rules, under
-references/skill-audit/, that its skill-audit profile points at. audit-skill's files are the source and the copies hold
+references/skill-audit/, that the reviewer's prompt names. audit-skill's files are the source and the copies hold
 the same bytes, so no transform stands between them. Neither holds a note about the copy, since each audit or
 skill-audit reviewer that reads the file would read the note too: a STALE line names the source to edit instead. This
 is the one writer of those copies: validation compares each with its source and fails while one differs.
@@ -83,13 +83,13 @@ def problems(root: Path) -> list[str]:
 def write(root: Path) -> list[str]:
     """Copy each source whose copy is missing or stale, byte for byte, and return the copies written. A source
     audit-skill lacks is left for `problems` to report. Each copy replaces what is at its path, so a link there, to a
-    file or to nothing, is replaced rather than written through; a link at a folder on the way raises OSError before
-    anything is written."""
+    file or to nothing, is replaced rather than written through. A copy that cannot be replaced, one with a link at a
+    folder on the way included, raises OSError before anything is written."""
     # A copy is written beside the others in its folder, so a link at a folder on the way to any of them is refused
-    # before any is written.
+    # before any is written, a current one's included.
     for copy in COPIES.values():
         atomic_file.refuse_linked_folders(root, PurePosixPath(copy))
-    written = []
+    stale: dict[str, bytes] = {}
     for source, copy in COPIES.items():
         source_path, copy_path = _at(root, source), _at(root, copy)
         if not is_present(source_path):
@@ -97,9 +97,12 @@ def write(root: Path) -> list[str]:
         data = source_path.read_bytes()
         if is_present(copy_path) and copy_path.read_bytes() == data:
             continue
+        stale[copy] = data
+    for copy in stale:
+        atomic_file.refuse_unreplaceable(root, PurePosixPath(copy))
+    for copy, data in stale.items():
         atomic_file.replace_tracked(root, PurePosixPath(copy), data)
-        written.append(copy)
-    return written
+    return list(stale)
 
 
 def main(argv: list[str] | None = None) -> int:

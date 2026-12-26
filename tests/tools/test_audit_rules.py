@@ -130,6 +130,16 @@ class AuditRulesTestCase(unittest.TestCase):
         self.assertEqual((0, f"WROTE {DELEGATION_COPY}\n"), self.run_main("--write"))
         self.assertEqual(self.read(DELEGATION), self.read(DELEGATION_COPY))
 
+    def test_a_read_only_copy_is_refused_before_the_copy_ahead_of_it_is_written(self) -> None:
+        for copy in (JUDGMENT_COPY, DELEGATION_COPY):
+            self.write(copy, b"stale\n")
+        locked = self.root / DELEGATION_COPY
+        locked.chmod(0o444)
+        self.addCleanup(locked.chmod, 0o644)
+        with self.assertRaisesRegex(PermissionError, "read-only"):
+            audit_rules.write(self.root)
+        self.assertEqual((b"stale\n", b"stale\n"), (self.read(JUDGMENT_COPY), self.read(DELEGATION_COPY)))
+
     def test_a_missing_source_is_reported_never_copied_as_an_empty_file(self) -> None:
         (self.root / JUDGMENT).unlink()
         self.assertEqual(

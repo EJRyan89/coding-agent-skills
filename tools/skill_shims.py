@@ -241,8 +241,9 @@ def problems(root: Path) -> list[str]:
 
 def write(root: Path, names: list[str] | None = None) -> list[Path]:
     """Write each missing or stale shim file, of the named skills or of every skill, and return the paths written.
-    Each is written through atomic_file.replace_tracked, which refuses a link at a folder on the way to it."""
-    written = []
+    Each is written through atomic_file.replace_tracked, once atomic_file.refuse_unreplaceable has passed every one, so
+    a shim that cannot be written raises OSError with none written."""
+    stale: dict[Path, str] = {}
     for name, files in sorted(_expected(root).items()):
         if not isinstance(files, dict) or (names is not None and name not in names):
             continue
@@ -250,11 +251,13 @@ def write(root: Path, names: list[str] | None = None) -> list[Path]:
             path = root / SHIMS / name / relative
             if is_present(path) and _current(path, text):
                 continue
-            # A link at the shim's path, to a file or to nothing, is replaced, never written through, and one at a
-            # folder on the way raises OSError before the shim is written.
-            atomic_file.replace_tracked(root, SHIMS / name / relative, text)
-            written.append(SHIMS / name / relative)
-    return written
+            stale[SHIMS / name / relative] = text
+    for shim in stale:
+        atomic_file.refuse_unreplaceable(root, shim)
+    for shim, text in stale.items():
+        # A link at the shim's path, to a file or to nothing, is replaced, never written through.
+        atomic_file.replace_tracked(root, shim, text)
+    return list(stale)
 
 
 def main(argv: list[str] | None = None) -> int:

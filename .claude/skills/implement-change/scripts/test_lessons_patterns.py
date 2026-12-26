@@ -665,15 +665,41 @@ def test_the_repositorys_own_catalogue_and_tracked_files_are_read(capsys: pytest
     assert any(line.startswith("PATTERN\t") and f"\t{folder_walk} is folder_walk" in line for line in lines)
 
 
+def test_a_prompt_pattern_is_met_by_each_file_its_prompt_names_and_by_no_other(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A Prompt names a file, or a heading of one by its fragment, on the field's first line or a later one. A change to
+    # either meets the pattern whatever the file holds, one not there yet included; a file of the same name elsewhere,
+    # and a module that holds none of the pattern's forms, list nothing.
+    prompt = (
+        "\n## Prompt patterns\n\n### A prompt names its command\n\n- **Rule:** A step names the command.\n"
+        "- **Why:** An agent picks its own.\n- **Prompt:** `skills/a/SKILL.md#5-verify`, `docs/guide.md`,\n"
+        "  `skills/a/SKILL.md#2-plan`, `skills/new/SKILL.md`\n- **No guard:** none yet.\n"
+    )
+    files = {"skills/a/SKILL.md": "A step.\n", "docs/guide.md": "A guide.\n"}
+    others = {"skills/b/SKILL.md": "A step.\n", "tools/x.py": "VALUE = 1\n"}
+    root = repository(tmp_path, files | others, CATALOGUE + prompt)
+    listed = "PATTERN\tdocs/lessons.md:47\tA prompt names its command"
+    assert run(root, *files, "skills/new/SKILL.md", capsys=capsys) == (
+        0,
+        [
+            "NEW\tskills/new/SKILL.md",
+            f"{listed}\tskills/a/SKILL.md is a prompt of the pattern\tdocs/guide.md is a prompt of the pattern\t"
+            "skills/new/SKILL.md is a prompt of the pattern",
+        ],
+    )
+    assert run(root, *others, capsys=capsys) == (0, [])
+
+
 def test_a_prompt_pattern_is_listed_through_the_one_reader_only_for_a_file_holding_its_form(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A pattern under the catalogue's Prompt patterns is read with those under its Patterns and met the same way: its
-    # form, scoped by its glob to Markdown, meets a step that names a check without its command, and a module holding
-    # the same words meets nothing.
+    # A pattern under the catalogue's Prompt patterns is read with those under its Patterns and met by its forms the
+    # same way: its form, scoped by its glob to Markdown, meets a step that names a check without its command, and a
+    # module holding the same words meets nothing.
     prompt = (
         "\n## Prompt patterns\n\n### A prompt names its command\n\n- **Rule:** A step names the command.\n"
-        "- **Why:** An agent picks its own.\n- **Prompt:** `skills/a/SKILL.md`\n- **No guard:** none yet.\n"
+        "- **Why:** An agent picks its own.\n- **Prompt:** `skills/b/SKILL.md`\n- **No guard:** none yet.\n"
         "- **Search for:** `rg -n 'title and body checks' -g '*.md'`\n"
     )
     files = {"skills/a/SKILL.md": "Run the title and body checks.\n", "tools/x.py": "# the title and body checks\n"}

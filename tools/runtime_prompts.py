@@ -34,13 +34,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 from console import run_main
 
 import argparse
+import contextlib
 import dataclasses
 import importlib.util
 import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from types import ModuleType
 from typing import Any
 
@@ -465,18 +466,29 @@ def _removable(root: Path, expected: Mapping[Path, str]) -> tuple[list[Path], li
     return extras, emptied
 
 
+@contextlib.contextmanager
+def _writing(relative: Path) -> Iterator[None]:
+    """An OSError met while a sample is written, or asked whether it can be, as the RenderError naming it."""
+    try:
+        yield
+    except OSError as exc:
+        raise RenderError(f"cannot write {relative.as_posix()}: {exc}") from exc
+
+
 def write(root: Path, renderers: Renderers | None = None) -> None:
     """Render every sample again and remove the extra ones. Each sample is replaced through a copy beside it, so a
     symbolic link in a sample's place, a link to nothing included, is replaced itself and never followed to create
-    or change the file it leads to, and nothing is written or removed through a link at a folder on the way, which
-    atomic_file.replace_tracked and refuse_linked_folders refuse with a RenderError naming it."""
+    or change the file it leads to, and nothing is written or removed through a link at a folder on the way. A sample
+    that cannot be replaced, as atomic_file.refuse_unreplaceable reads it, is a RenderError naming it before any is
+    written or removed."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     extras, emptied = _removable(root, expected)
+    for relative in expected:
+        with _writing(relative):
+            atomic_file.refuse_unreplaceable(root, relative)
     for relative, text in expected.items():
-        try:
+        with _writing(relative):
             atomic_file.replace_tracked(root, relative, text)
-        except OSError as exc:
-            raise RenderError(f"cannot write {relative.as_posix()}: {exc}") from exc
     # Each extra file, then each folder left empty, the deepest first.
     for path in [*extras, *reversed(emptied)]:
         try:
