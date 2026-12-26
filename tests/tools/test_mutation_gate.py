@@ -1841,8 +1841,16 @@ class RunSuiteFixtures(unittest.TestCase):
     @unittest.skipUnless(sys.platform in ("linux", "win32"), "only Linux and Windows bound a process's memory")
     def test_a_mutant_that_allocates_without_end_is_stopped_at_the_bound_and_killed(self) -> None:
         # It stops by itself at four times the bound, so a bound that does not hold fails the test rather than the
-        # runner.
-        runaway = "def test_x():\n    held = []\n    while len(held) < 64:\n        held.append(bytearray(16 << 20))\n"
+        # runner, and it lets go of what it held once refused, so pytest has the memory to report the MemoryError.
+        runaway = (
+            "def test_x():\n"
+            "    held = []\n"
+            "    try:\n"
+            "        while len(held) < 64:\n"
+            "            held.append(bytearray(16 << 20))\n"
+            "    finally:\n"
+            "        held.clear()\n"
+        )
         with (
             mock.patch.object(mutation_gate, "MEMORY_BOUND", 256 << 20),
             mock.patch("sys.stdout", io.StringIO()) as printed,
@@ -1959,7 +1967,9 @@ class CoverageReachFixtures(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform in ("linux", "win32"), "only Linux and Windows bound a process's memory")
     def test_a_suite_that_needs_more_than_the_bound_unmutated_fails_unmutated(self) -> None:
-        heavy = "def test_it():\n    held = []\n    while len(held) < 64:\n        held.append(bytearray(16 << 20))\n"
+        # One allocation past the whole bound, so nothing is held once it is refused and pytest ends as it does after
+        # any failed test: short of memory, its own last steps fail and hide the MemoryError.
+        heavy = "def test_it():\n    bytearray(512 << 20)\n"
         with mock.patch.object(mutation_gate, "MEMORY_BOUND", 256 << 20):
             result = self.reach({}, test=heavy)
         self.assertIsInstance(result, str)

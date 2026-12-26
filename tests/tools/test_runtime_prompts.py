@@ -222,9 +222,8 @@ class RuntimePromptsTestCase(unittest.TestCase):
                 )
 
     def test_the_audit_repository_script_is_registered_under_its_own_name_while_it_runs(self) -> None:
-        # Python 3.12's dataclass looks a class's module up in sys.modules when an annotation is a string, so a script
-        # run before it is registered fails at its first such dataclass there; later Pythons do not look. What the
-        # script sees in sys.modules while it runs shows the order on every Python.
+        # A dataclass looks its class's module up in sys.modules when an annotation is a string, so a script run before
+        # it is registered fails at its first such dataclass.
         script = self.root / "audit_repository.py"
         script.write_text(
             "from __future__ import annotations\n"

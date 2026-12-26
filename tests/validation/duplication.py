@@ -19,7 +19,7 @@ import whole_number
 from call_tables import PLAIN_FILE_OPENERS, TEXT_OPENERS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
-from python_checks import PATH_CONTAINMENT, claim_files, formatted_modules, sanctioned_problems
+from python_checks import claim_files, formatted_modules, sanctioned_problems
 from python_names import parent_nodes
 from skill_roots import SKILL_CORE
 from validation_support import (
@@ -1414,6 +1414,7 @@ def skill_script_import_problems(root: Path) -> list[str]:
 # or a relative_to whose ValueError a handler or a contextlib.suppress turns into an answer, states why in a
 # module-level CONTAINMENT_ALLOWED = {scope: reason}.
 CONTAINMENT_ALLOWANCE = "CONTAINMENT_ALLOWED"
+PATH_CONTAINMENT = "skills/ejryan89-skill-core/scripts/path_containment.py"
 # The exceptions whose handler catches the ValueError relative_to raises, by the names a module reads them under.
 VALUE_ERROR_CATCHERS = frozenset({"ValueError", "Exception", "BaseException"})
 PATH_JOINS = frozenset(f"{module}.join" for module in PATH_MODULES)
@@ -1429,7 +1430,7 @@ PARENT_SEARCHES = frozenset({"isdisjoint", "issubset", "issuperset", "intersecti
 # glob's, whose pattern may end in wildcards after the separator.
 REGULAR_EXPRESSIONS = {"re.match": 0, "re.fullmatch": 0, "re.search": 0, "re.compile": 0}
 GLOBS = {"fnmatch.fnmatch": 1, "fnmatch.fnmatchcase": 1, "fnmatch.filter": 1, "fnmatch.translate": 0}
-# A path's own glob matches, and the keywords their pattern goes by: `pattern`, and `path_pattern` before Python 3.13.
+# A path's own glob matches, and the keywords their pattern goes by: `path_pattern` for match, `pattern` for full_match.
 PATH_MATCHES = frozenset({"match", "full_match"})
 PATH_PATTERN_KEYWORDS = frozenset({"pattern", "path_pattern"})
 # A `%` template's last field when it is a named `%(key)s` that nothing follows, and no `%%` makes it literal text.

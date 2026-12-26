@@ -38,7 +38,6 @@ from dotnet_solution import same_path
 from flat_text import flat_text
 from sdk_why import DEFAULT_TIMEOUT_SECONDS, Completed, SdkPath, Services
 from test_msbuild_reader import failing_without_a_file, stat_failing_at
-from test_path_containment import resolving_as_python_312
 from test_path_keys import comparing_paths_as_windows
 
 SCRIPT = Path(__file__).resolve().parent / "dependency_graph.py"
@@ -5885,46 +5884,27 @@ class PresenceReadTests(Fixture):
             self.assertEqual(b"graph LR\n  kept\n", target.read_bytes())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it_on_every_python_version(self) -> None:
-        # The skills-directory check resolved the output with Path.resolve, whose RuntimeError on Python 3.12 ended the
-        # run FAILED RuntimeError instead of the refusal of a path the run cannot examine.
+    def test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it(self) -> None:
         root = self.mixed_solution()
         loop = self.root / "loop.mmd"
         loop.symlink_to(loop)
-        versions: tuple[tuple[str, Callable[[], contextlib.AbstractContextManager[None]]], ...] = (
-            ("this Python", contextlib.nullcontext),
-            ("Python 3.12", resolving_as_python_312),
+        code, rows = self.run_main("graph", "--output", str(loop), "--root", str(root))
+        self.assertEqual(
+            (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
         )
-        for version, resolving in versions:
-            with self.subTest(version):
-                with resolving():
-                    code, rows = self.run_main("graph", "--output", str(loop), "--root", str(root))
-                self.assertEqual(
-                    (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
-                )
-                self.assertTrue(loop.is_symlink(), "the loop is left as it was")
+        self.assertTrue(loop.is_symlink(), "the loop is left as it was")
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_a_root_or_project_that_is_a_symbolic_link_loop_is_refused_naming_it(self) -> None:
-        # Python 3.12's Path.resolve raises RuntimeError for a loop, and later versions answer the path unresolved; the
-        # run refuses either way, naming the link.
         solution_file = self.mixed_solution()
         loop = self.root / "Loop"
         loop.symlink_to(loop)
-        versions: tuple[tuple[str, Callable[[], contextlib.AbstractContextManager[None]]], ...] = (
-            ("this Python", contextlib.nullcontext),
-            ("Python 3.12", resolving_as_python_312),
+        code, rows = self.run_main("conflicts", "--root", str(loop))
+        self.assertEqual(
+            (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
         )
-        for version, resolving in versions:
-            with self.subTest(version):
-                with resolving():
-                    code, rows = self.run_main("conflicts", "--root", str(loop))
-                self.assertEqual(
-                    (1, f"FAILED {loop} cannot be examined: Too many levels of symbolic links"), (code, rows[-1][0])
-                )
-                with resolving():
-                    code, rows = self.run_main("conflicts", "--root", str(solution_file), "--project", str(loop))
-                self.assertEqual((1, f"FAILED {loop} is not a project of {solution_file}"), (code, rows[-1][0]))
+        code, rows = self.run_main("conflicts", "--root", str(solution_file), "--project", str(loop))
+        self.assertEqual((1, f"FAILED {loop} is not a project of {solution_file}"), (code, rows[-1][0]))
 
     def test_the_cache_keeps_a_folder_drops_a_file_or_nothing_and_refuses_one_it_cannot_stat(self) -> None:
         home = self.root / "home"

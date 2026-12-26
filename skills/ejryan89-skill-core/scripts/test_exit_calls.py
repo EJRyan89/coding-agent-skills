@@ -46,7 +46,7 @@ class ExitCallTests(unittest.TestCase):
     def test_os_exit_takes_its_code_as_status_sys_exit_and_system_exit_by_position_alone_and_the_rest_as_code(
         self,
     ) -> None:
-        # Pinned against what Python 3.12 and later do: sys.exit's parameter is positional-only, and SystemExit takes
+        # Pinned against what Python does: sys.exit's parameter is positional-only, and SystemExit takes
         # no keyword, so either given code= raises TypeError.
         for function, keyword in (
             ("os._exit", "status"),

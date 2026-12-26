@@ -8,7 +8,6 @@ import os
 import sys
 import tempfile
 import unittest
-from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import override
 from unittest import mock
@@ -29,32 +28,6 @@ from path_containment import (
     within,
     written_refusal,
 )
-
-
-@contextlib.contextmanager
-def resolving_as_python_312() -> Iterator[None]:
-    """`Path.resolve` as Python 3.12 runs it, which raises RuntimeError on a symbolic link loop: strict, where later
-    versions raise OSError, and not strict, where it stats what it resolved and later versions answer the path with the
-    loop left unresolved, so a test of a loop holds on every version, and the suites of other skills import it for
-    theirs."""
-    real = Path.resolve
-
-    def resolve(path: Path, strict: bool = False) -> Path:
-        try:
-            resolved = real(path, strict=strict)
-        except OSError as error:
-            if error.errno == errno.ELOOP:
-                raise RuntimeError(f"Symlink loop from {error.filename!r}") from None
-            raise
-        try:
-            resolved.stat()
-        except OSError as error:
-            if error.errno == errno.ELOOP:
-                raise RuntimeError(f"Symlink loop from {error.filename!r}") from None
-        return resolved
-
-    with mock.patch.object(Path, "resolve", resolve):
-        yield
 
 
 def link_folder(target: Path, link: Path) -> None:
@@ -82,28 +55,20 @@ class ResolvedPathTests(unittest.TestCase):
         self.assertEqual(target / "x", resolved_path(self.root / "link" / "inner" / ".." / "x"))
         self.assertEqual(target, resolved_path(str(self.root / "link")))
 
-    def test_a_symbolic_link_loop_is_left_unresolved_where_python_3_12_s_resolve_raises(self) -> None:
+    def test_a_symbolic_link_loop_is_left_unresolved(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to(loop)
-        with resolving_as_python_312():
-            with self.assertRaises(RuntimeError, msg="the stand-in raises as Python 3.12 does"):
-                loop.resolve()
-            self.assertEqual(loop, resolved_path(loop))
-            self.assertEqual(loop / "x", resolved_path(loop / "x"))
-        self.assertEqual(loop, resolved_path(loop))
+        for path in (loop, loop / "x"):
+            with self.subTest(path=path):
+                self.assertEqual(path, resolved_path(path))
 
-    def test_a_symbolic_link_loop_raises_oserror_strictly_where_python_3_12_s_strict_resolve_raises_runtimeerror(
-        self,
-    ) -> None:
+    def test_a_symbolic_link_loop_raises_oserror_from_a_strict_resolution(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to(loop)
-        with resolving_as_python_312():
-            with self.assertRaises(RuntimeError, msg="the stand-in raises as Python 3.12 does"):
-                loop.resolve(strict=True)
-            for path in (loop, loop / "x"):
-                with self.subTest(path=path), self.assertRaises(OSError) as raised:
-                    strictly_resolved_path(path)
-                self.assertEqual(errno.ELOOP, raised.exception.errno)
+        for path in (loop, loop / "x"):
+            with self.subTest(path=path), self.assertRaises(OSError) as raised:
+                strictly_resolved_path(path)
+            self.assertEqual(errno.ELOOP, raised.exception.errno)
 
     def test_a_strictly_resolved_path_follows_links_and_refuses_a_missing_part(self) -> None:
         target = self.root / "target"
@@ -624,8 +589,20 @@ class RefusalTests(unittest.TestCase):
         denied = PermissionError(errno.EACCES, "Permission denied")
         with mock.patch.object(Path, "resolve", side_effect=denied):
             self.assertEqual("the entry cannot be resolved: Permission denied", refusal("docs/a.md", self.tree))
-        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
-            self.assertEqual("the entry cannot be resolved: Symlink loop", refusal("docs/a.md", self.tree))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_an_entry_that_passes_through_a_symbolic_link_loop_is_refused_as_a_link(self) -> None:
+        loop = self.tree / "docs" / "loop"
+        loop.symlink_to(loop)
+        first, second = self.tree / "first", self.tree / "second"
+        first.symlink_to(second)
+        second.symlink_to(first)
+        for entry in ("docs/loop", "docs/loop/a.md", "first", "first/a.md"):
+            with self.subTest(entry=entry):
+                self.assertEqual(
+                    "a symbolic link or junction lies on the entry's path, which is never followed",
+                    refusal(entry, self.tree),
+                )
 
     def test_a_link_state_that_cannot_be_read_is_refused_with_the_reason(self) -> None:
         denied = PermissionError(errno.EACCES, "Permission denied")
