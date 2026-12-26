@@ -16,18 +16,23 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, override
+from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-import ctypes_bindings
 import file_lock
 import file_presence
 import json_reader
 import json_writer
 import private_folder
 import refusing_rename
-from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
+from atomic_file import (
+    UnfinishedCopyError,
+    present_when_replaced,
+    read_refusals,
+    replace_bytes,
+    while_refused,
+)
 from flat_text import prints_as_is
 from process_identity import ProcessStatus, process_status, read_pid
 from review_json import CONTENT_ERRORS as CONTENT_ERRORS
@@ -213,34 +218,6 @@ def read_json(
     except CONTENT_ERRORS as exc:
         reason = content_reason(exc) if reviewer_written else str(exc)
         raise PersistenceError(f"Cannot read valid JSON from {path}: {reason}") from exc
-
-
-def open_shared(path: Path) -> IO[bytes]:
-    """Open a file for reading through a handle that lets other processes delete or rename it meanwhile.
-
-    open() on Windows denies deletion while the file is open, so a lock's waiter reading its owner file that way
-    stops the holder from releasing the lock. Through this handle the holder's delete goes through, and the reader
-    still reads what it opened. Elsewhere a file open for reading never stops its deletion, so open() is that handle.
-    """
-    if sys.platform != "win32":
-        return path.open("rb")
-    import msvcrt
-
-    kernel32 = ctypes_bindings.kernel32()
-    generic_read = 0x80000000
-    share_read_write_delete = 0x1 | 0x2 | 0x4
-    open_existing = 3
-    normal = 0x80
-    handle = kernel32.CreateFileW(str(path), generic_read, share_read_write_delete, None, open_existing, normal, None)
-    if handle is None or handle == ctypes_bindings.INVALID_HANDLE_VALUE:
-        code = ctypes_bindings.last_error("CreateFileW")
-        raise OSError(None, ctypes_bindings.error_text(code), str(path), code)
-    try:
-        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY)
-    except OSError:
-        kernel32.CloseHandle(handle)
-        raise
-    return os.fdopen(descriptor, "rb")
 
 
 def read_diff(path: Path) -> str:
@@ -555,7 +532,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         if not stat.S_ISREG(status.st_mode):  # judged before anything opens it, as a FIFO's open waits for a writer
             return None
         try:
-            with open_shared(owner_path) as stream:
+            with file_lock.open_shared(owner_path) as stream:
                 content = stream.read(OWNER_MAXIMUM_BYTES + 1)
         except FileNotFoundError:
             return RELEASED, {}

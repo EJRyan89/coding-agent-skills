@@ -23,6 +23,8 @@ file, so `take` keeps a lock only while its path still names the file it locked.
 and leaves the file (`DELETES_AT_RELEASE`): a name another handle holds open, even one opened only to read its
 attributes, as a stat, an antivirus, or an indexer opens one, is not deleted at once but left pending until that
 handle closes, and every open of it meanwhile is refused as access denied, so a deletion would refuse the next taker.
+
+`open_shared` reads a file beside a lock, such as one naming its holder, without keeping the holder from removing it.
 """
 
 from __future__ import annotations
@@ -34,8 +36,10 @@ import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import IO
 
 import atomic_file
+import ctypes_bindings
 import file_presence
 import link_probe
 
@@ -316,3 +320,28 @@ def held_elsewhere(path: Path) -> bool:
             return False
         finally:
             os.close(descriptor)
+
+
+def open_shared(path: Path) -> IO[bytes]:
+    """Open a file for reading through a handle that lets other processes delete or rename it meanwhile, as open()'s
+    does not on Windows, so a process waiting for another to remove a file may read it. The reader still reads what it
+    opened once the file is gone."""
+    if sys.platform == "win32":
+        kernel32 = ctypes_bindings.kernel32()
+        generic_read = 0x80000000
+        share_read_write_delete = 0x1 | 0x2 | 0x4
+        open_existing = 3
+        normal = 0x80
+        handle = kernel32.CreateFileW(
+            str(path), generic_read, share_read_write_delete, None, open_existing, normal, None
+        )
+        if handle is None or handle == ctypes_bindings.INVALID_HANDLE_VALUE:
+            code = ctypes_bindings.last_error("CreateFileW")
+            raise OSError(None, ctypes_bindings.error_text(code), str(path), code)
+        try:
+            descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+        except OSError:
+            kernel32.CloseHandle(handle)
+            raise
+        return os.fdopen(descriptor, "rb")
+    return path.open("rb")

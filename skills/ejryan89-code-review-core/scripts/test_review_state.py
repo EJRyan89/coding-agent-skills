@@ -530,7 +530,7 @@ class StateAndLockTests(unittest.TestCase):
             with contextlib.redirect_stderr(errors):
                 lock = ResourceLock(path, place=PLACE)
                 lock.__enter__()
-                with review_io.open_shared(path / "owner.json") as reader:
+                with file_lock.open_shared(path / "owner.json") as reader:
                     lock.__exit__(None, None, None)
                     self.assertFalse(path.exists(), "the lock is released while the owner file is open")
                     self.assertEqual(lock.token, json.loads(reader.read())["token"])
@@ -614,7 +614,7 @@ class StateAndLockTests(unittest.TestCase):
             lock = ResourceLock(path, place=PLACE, timeout_seconds=0.5, probe=reporting(ProcessStatus(True, 1)))
             errors = io.StringIO()
             with (
-                mock.patch.object(review_io, "open_shared", side_effect=release_first),
+                mock.patch.object(file_lock, "open_shared", side_effect=release_first),
                 mock.patch.object(time, "sleep", side_effect=AssertionError("waited")),
                 contextlib.redirect_stderr(errors),
                 lock,

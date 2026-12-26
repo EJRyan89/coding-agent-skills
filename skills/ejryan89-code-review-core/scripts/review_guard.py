@@ -180,7 +180,7 @@ from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
 from path_containment import may_lie_in, relative_within, resolved_path, within
-from path_keys import path_key, same_parts
+from path_keys import from_shell_path, path_key, same_parts
 from skill_roots import plugin_name
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_paths
 from text_lines import LINE_FEED, line_starts
@@ -295,7 +295,6 @@ DOLLAR_BEFORE_LETTER = re.compile(r"\$[A-Za-z]")
 # The one value each source command takes, as its prompt names it.
 SOURCE_VALUES = {"source-file": "path", "source-search": "pattern"}
 SOURCE_SCRIPT = SCRIPT_DIRECTORY / "review_source.py"
-SHELL_DRIVE = re.compile(r"^/([A-Za-z])(/|$)")
 # A normalized path that starts with two separators names a host or a device: `\\host\share`, `//host/share`, `\\?\`,
 # and `\\.\` on Windows, and `//host` where POSIX leaves its meaning to the system.
 NETWORK_OR_DEVICE = re.compile(r"^[\\/]{2}")
@@ -703,9 +702,7 @@ def _given(value: Any, cwd: Path) -> tuple[Path, Path]:
     except FieldError as exc:
         raise Denied("give an absolute path inside the review run") from exc
     # Git Bash names a drive as /c/, which only Windows means; elsewhere /c/ is a directory of its own.
-    match = SHELL_DRIVE.match(value) if sys.platform == "win32" else None
-    text = f"{match.group(1)}:/{value[match.end() :]}" if match else value
-    path = Path(text)
+    path = Path(from_shell_path(value))
     if not path.is_absolute():
         path = cwd / path
     _refuse_stepping_out(path)

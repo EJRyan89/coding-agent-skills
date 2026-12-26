@@ -248,7 +248,7 @@ class StopAndRefusalTests(SweepFixture):
         def refused(*arguments: str) -> tuple[int, list[str]]:
             output = io.StringIO()
             refusing = refusing_branch_deletion("scratch", "work")
-            failing = mock.patch.object(rc, "delete_tree", side_effect=PermissionError("in use"))
+            failing = mock.patch.object(rc, "remove_tree", side_effect=PermissionError("in use"))
             with failing, contextlib.redirect_stdout(output):
                 code = rc.main([*arguments, "--plan", plan], rc.Services(git=refusing, gh=self.github))
             return code, output.getvalue().splitlines()

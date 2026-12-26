@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
-from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, remove_tree, stat_failing_at
+from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, stat_failing_at
+from tree_removal import remove_tree
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG

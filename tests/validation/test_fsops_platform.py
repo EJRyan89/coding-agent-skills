@@ -1671,6 +1671,35 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 filesystem_write_problems(root),
             )
 
+    def test_filesystem_write_policy_counts_skill_cores_tree_removal_outside_fsops(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deployer/removed.py": "import shutil\n"
+                    "\n"
+                    "import tree_removal\n"
+                    "\n"
+                    "\n"
+                    "def run(path):\n"
+                    "    tree_removal.remove_tree(path)\n"  # 7
+                    "    shutil.rmtree(path, onexc=tree_removal.retry_writable)\n",  # 8, each call and value of it
+                    "deployer/fsops.py": "import tree_removal\n\n\n"
+                    "def remove(path):\n"
+                    "    tree_removal.remove_tree(path)\n",
+                },
+            )
+            route = "; route it through deployer/fsops.py"
+            self.assertEqual(
+                [
+                    f"deployer/removed.py:7 writes with tree_removal.remove_tree{route}",
+                    f"deployer/removed.py:8 writes with shutil.rmtree{route}",
+                    f"deployer/removed.py:8 writes with tree_removal.retry_writable{route}",
+                ],
+                filesystem_write_problems(root),
+            )
+
     def test_an_allowed_write_callable_passed_as_a_value_may_write_anywhere(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

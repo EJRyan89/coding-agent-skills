@@ -4,6 +4,7 @@ directories Git no longer tracks, on the repositories test_repo_cleanup.py's Fix
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 import re
@@ -11,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -53,6 +55,22 @@ def link_directory(target: Path, link: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
+
+
+@contextlib.contextmanager
+def refusing_deletion(name: str) -> Iterator[None]:
+    """Refuse every deletion of an entry called `name`, by os.unlink or os.rmdir, as the platform refuses one."""
+
+    def refusing(real: Callable[..., None]) -> Callable[..., None]:
+        def delete(path: Any, **options: Any) -> None:
+            if Path(os.fspath(path)).name == name:
+                raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+            real(path, **options)
+
+        return delete
+
+    with mock.patch("os.unlink", refusing(os.unlink)), mock.patch("os.rmdir", refusing(os.rmdir)):
+        yield
 
 
 class LeftoverTests(Fixture):
@@ -652,6 +670,29 @@ class LeftoverTests(Fixture):
         self.preserved(lines, (stale, "could not delete it: [Errno 13] Permission denied"))
         self.assertTrue((stale / "locked.txt").exists())
         self.assertIn("  Orphans (kept):          1 — ", self.summary(lines))
+
+    def test_an_orphan_whose_deletion_is_refused_keeps_its_permissions_and_those_of_what_it_links_to(self) -> None:
+        # As in a folder its owner may not write, whose entries macOS and Linux refuse to delete, or on Windows a file
+        # another process holds open. The file is the user's to read again, and the link's target is outside the orphan.
+        outside = self.root / "outside target"
+        outside.mkdir()
+        orphans = {refused: self.area / f"stale {refused}" for refused in ("notes.txt", "link")}
+        for orphan in orphans.values():
+            orphan.mkdir(parents=True)
+            (orphan / "notes.txt").write_text("notes\n", encoding="utf-8")
+            link_directory(outside, orphan / "link")
+        outside.chmod(0o444)
+        self.addCleanup(outside.chmod, 0o755)
+        _, applied = self.clean()
+        self.assertEqual(2, len(facts(applied, "ORPHAN")), applied)
+        for refused, orphan in orphans.items():
+            kept = (orphan, orphan / refused, outside)
+            before = [stat.S_IMODE(path.stat().st_mode) for path in kept]
+            with self.subTest(refused=refused), refusing_deletion(refused):
+                code, lines = self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", str(orphan))
+                self.assertEqual(1, code, lines)
+                self.assertTrue(os.path.lexists(orphan / refused))
+                self.assertEqual(before, [stat.S_IMODE(path.stat().st_mode) for path in kept])
 
     def worktree_facts(self, planned: list[str]) -> dict[str, tuple[str, str]]:
         """Each worktree the plan judged, by folder name: its action and detail."""

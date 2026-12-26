@@ -765,3 +765,24 @@ class NormalizationFormLinkTests(KeyedTestCase):
         reference = PurePath(self.root / self.composed).parts
         with mock.patch.object(os, "lstat", side_effect=unifying):
             self.assertFalse(same_parts(PurePath(self.root / self.decomposed).parts, reference))
+
+
+class ShellPathTests(unittest.TestCase):
+    def test_git_bash_drive_paths_become_drive_letter_paths_on_windows_alone(self) -> None:
+        for value, expected in (
+            ("/c/Work Trees (dev)/repo", "C:/Work Trees (dev)/repo"),
+            ("/d", "D:/"),
+            ("/d/", "D:/"),
+            ("/c/two\nlines", "C:/two\nlines"),
+            ("/c\n", "/c\n"),
+            ("C:/already/native", "C:/already/native"),
+            ("relative/dir", "relative/dir"),
+            ("/cd/not-a-drive", "/cd/not-a-drive"),
+            ("//c/share", "//c/share"),
+            ("/home/you", "/home/you"),
+        ):
+            with self.subTest(value=value):
+                with mock.patch.object(sys, "platform", "win32"):
+                    self.assertEqual(expected, path_keys.from_shell_path(value))
+                with mock.patch.object(sys, "platform", "linux"):
+                    self.assertEqual(value, path_keys.from_shell_path(value))

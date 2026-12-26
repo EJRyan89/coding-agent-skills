@@ -7,7 +7,6 @@ import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -31,6 +30,7 @@ import private_folder
 import repo_cleanup as rc
 from git_client import GitClient, GitError, GitResult
 from github_client import MISSING_CLI, CommandResult, GitHubError
+from tree_removal import remove_tree
 
 REMOTE_URL = "https://github.com/owner/repo.git"
 # The suite's configuration refuses a bare repository Git is not pointed at explicitly, as an agent sandbox's may, so
@@ -93,14 +93,6 @@ class CleanupTestCase(unittest.TestCase):
         patcher = mock.patch.object(rc, "SEALS", seals)
         patcher.start()
         self.addCleanup(patcher.stop)
-
-
-def remove_tree(path: Path) -> None:
-    def writable(function: Callable[..., object], target: str, *_: object) -> None:
-        Path(target).chmod(stat.S_IREAD | stat.S_IWRITE)
-        function(target)
-
-    shutil.rmtree(path, onexc=writable)
 
 
 def denied(path: Path) -> PermissionError:

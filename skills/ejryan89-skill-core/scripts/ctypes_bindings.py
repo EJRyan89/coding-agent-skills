@@ -6,8 +6,8 @@ types.
 
 Each library is handed out as a record holding exactly the functions declared here, never as the library itself: a
 caller that reads a function the record lacks is a type error where mypy checks it, and an AttributeError where it
-runs. `kernel32()` is loaded once and shared by the process tree, the process probe, the machine probe, and the review
-pipeline's shared open; every kernel32 function it declares but IsWow64Process2 exists on Windows 8.1, which added the
+runs. `kernel32()` is loaded once and shared by the process tree, the process probe, the machine probe, and the lock
+module's shared open; every kernel32 function it declares but IsWow64Process2 exists on Windows 8.1, which added the
 process snapshot functions, and later, as every Windows the floor's Python runs on is, so a missing one is an OSError,
 while a Windows without IsWow64Process2, which Windows 10 1511 added, leaves that field None and the rest whole.
 
