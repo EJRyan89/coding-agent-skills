@@ -1792,17 +1792,21 @@ or removed fails validation until its pattern follows it.
   gives a missing record while evidence written after the record remains, and the writer writes the record before
   that evidence, so a missing record beside it can only mean the record was moved or lost.
 - **Why:** A missing record read as its default answers in its place, as a manifest moved aside once read as "no run
-  committed" and rolled back a run it had committed.
+  committed" and rolled back a run it had committed, and an archive on a disk that was not mounted once read as no
+  reviews and wrote a report again without the decisions recorded in it.
 - **Use:** `deployer.manifest:save_if_missing`, which `deployer.journal:prepare_roots` runs before a run's journal;
   `deployer.journal:check_manifest_beside_runs`, which refuses a journal beside no manifest before recovery; and
-  `deployer.journal:_committed_run_id`, which answers None, undecided, for a missing manifest.
+  `deployer.journal:_committed_run_id`, which answers None, undecided, for a missing manifest; and
+  `review_insights:refuse_absent_archive`, which a report made from an archive runs before it is written again.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
-  whose "manifest missing beside a pending run" row holds the deployment and the dry run to one refusal, and
-  `tests/deployer/test_recovery_migration.py::ManifestStateTests`
+  whose "manifest missing beside a pending run" row holds the deployment and the dry run to one refusal,
+  `tests/deployer/test_recovery_migration.py::ManifestStateTests`, and
+  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`
 - **Search for:** `manifest.load(` or another loader that returns a default for a missing file, read to decide
   something a journal, a lock, or a staging folder written after that file still depends on; `.get("last_run_id", "")`
-  read where the file may be missing.
-- **Examples:** #2312
+  read where the file may be missing; a file that holds what a user recorded, written again from sources whose reader
+  answers an empty list for a missing folder.
+- **Examples:** #2312, #4769
 
 ### A link to nothing is missing to a reader and taken to a writer
 

@@ -42,7 +42,16 @@ from msbuild_reader import (
     same_framework,
 )
 from test_folder_walk import link_folder, reached, recording, remove_link
+from test_permission_denial import makes_file_links
 from tree_reader import TreeReader
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 PACKAGES_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
 <packages>
@@ -254,7 +263,7 @@ class ReaderTests(unittest.TestCase):
             nearest_file(self.root / "src" / "App", "Directory.Packages.props", TreeReader(self.root))
         self.assertEqual((nearer, "Access is denied"), (raised.exception.file, raised.exception.reason))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows, which makes no FIFO")
+    @LINKABLE
     def test_the_nearest_file_stops_where_msbuilds_file_exists_finds_anything_but_a_folder(self) -> None:
         # MSBuild's GetDirectoryNameOfFileAbove stops at the first folder where its file system's FileExists is true,
         # .NET's File.Exists, which reads the path with lstat and is true for anything but a folder or a link to one: a
@@ -387,7 +396,7 @@ class ReaderTests(unittest.TestCase):
         self.addCleanup(remove_link, link)
         self.assertEqual(("Good",), package_assemblies(self.root / "pkg", TreeReader(self.root)))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_an_assembly_below_lib_that_is_a_file_link_leading_outside_is_unreadable(self) -> None:
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
@@ -618,7 +627,7 @@ class PathBoundTests(unittest.TestCase):
             (base / marker).mkdir()
             self.assertEqual(base, examined_tree(base))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_checkout_marker_that_is_a_link_marks_a_checkout_and_is_never_followed(self) -> None:
         # A marker is judged from its own metadata, as the folder walk judges a nested checkout's: a link there marks
         # the checkout wherever it leads, outside or nowhere, and no stat follows it to learn which.
@@ -670,7 +679,7 @@ class PathBoundTests(unittest.TestCase):
                 with self.subTest(name):
                     self.assertEqual(innermost, examined_tree(base))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_on_the_way_is_followed_only_while_no_checkout_lies_above_it(self) -> None:
         # The folders are looked at from the top down: a link inside a checkout ends the look, so the checkout above it
         # is the tree and the marker the link leads to is never stat through it, whatever lies there; a link with no

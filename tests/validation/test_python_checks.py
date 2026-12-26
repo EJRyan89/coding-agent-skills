@@ -546,7 +546,9 @@ class PythonChecksFixtures(unittest.TestCase):
                     }
                     check.assert_called_once_with(root, ["."], configuration, strict=strict)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_type_check_root_that_is_a_link_to_nothing_is_no_root(self) -> None:
         # Nothing can be read through a link to nothing, so it holds no module strict mode would check.
         with tempfile.TemporaryDirectory() as temporary:

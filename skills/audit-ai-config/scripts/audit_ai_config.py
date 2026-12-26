@@ -84,6 +84,7 @@ from frontmatter import (
     COMMENT,
     KEY,
     NESTED_KEY,
+    QUOTED_SPAN,
     SEQUENCE_ITEM,
     USER_ONLY_KEY,
     Frontmatter,
@@ -1643,11 +1644,84 @@ def _skill_body(text: str) -> list[str]:
     return lines if parts is None else lines[parts[1] :]
 
 
+METADATA_KEY = "metadata"
+SHORT_DESCRIPTION_KEY = "short-description"
+QUOTED_SHORT_DESCRIPTION = re.compile(rf"""(["']){SHORT_DESCRIPTION_KEY}\1""")
+# The colon that ends a mapping's key, before a blank or the line's end.
+KEY_COLON = re.compile(r":(?:[ \t]|$)")
+# A one-line flow mapping's own short-description opening a list or a mapping, once its quoted text is blanked: the
+# entries before it hold no mapping, and no list but a flat one, so the key is never one nested deeper.
+_FLOW_ENTRIES = r"(?:[^{}\[\]]|\[[^{}\[\]]*\])*"
+FLOW_SHORT_DESCRIPTION = re.compile(rf"\{{(?:{_FLOW_ENTRIES},)?[ \t]*{SHORT_DESCRIPTION_KEY}[ \t]*:[ \t]+[\[{{]")
+
+
+def _codex_metadata_problem(root: Path, path: Path) -> str | None:
+    """What about the skill's metadata makes Codex refuse to load the skill, or None. Codex reads metadata as a mapping
+    and its short-description as text, and nothing else of it; a key with no value at all is unset to it."""
+    text = read_written_or_none(root, path)  # _validate_skill reports a skill it cannot read
+    try:
+        parts = None if text is None else split_frontmatter(document_lines(text))
+    except FrontmatterError:
+        return None
+    entry = None if parts is None else _written_entry(parts[0], METADATA_KEY)
+    if entry is None:
+        return None
+    inline, *below = (QUOTED_SHORT_DESCRIPTION.sub(SHORT_DESCRIPTION_KEY, line) for line in (entry[0], *entry[1]))
+    inline = _without_comment(inline)
+    content = [line for line in below if _is_content(line)]
+    first = inline or (content[0].strip(BLANKS) if content else "")
+    if not first or first.startswith(("&", "!", "*")):
+        return None  # no value, or an anchor, a tag, or an alias, which this reader does not resolve
+    if first.startswith("{"):
+        flow = "".join([inline, *content])
+        for span in QUOTED_SPAN.values():
+            flow = span.sub("", flow)
+        refused = FLOW_SHORT_DESCRIPTION.match(flow.strip(BLANKS)) is not None
+    elif inline or not _opens_mapping(first):
+        return "metadata is not a mapping"
+    else:
+        refused = _short_description_refused(content)
+    return f"metadata's {SHORT_DESCRIPTION_KEY} is not text" if refused else None
+
+
+def _opens_mapping(line: str) -> bool:
+    """Whether a line stripped of its indentation starts a block mapping's entry, its key plain or quoted."""
+    if SEQUENCE_ITEM.match(line) or line.startswith("["):
+        return False
+    span = QUOTED_SPAN.get(line[:1])
+    if span is None:
+        return KEY_COLON.search(COMMENT.sub("", line)) is not None
+    quoted = span.match(line)
+    return quoted is not None and KEY_COLON.match(line[quoted.end() :].lstrip(BLANKS)) is not None
+
+
+def _short_description_refused(content: list[str]) -> bool:
+    """Whether a block mapping's own short-description is a list or a mapping. Codex reads a value on the key's line
+    that holds a `: ` as text, whatever bracket opens it."""
+    indent = _indentation(content[0])
+    for index, line in enumerate(content):
+        found = KEY.match(line[indent:])
+        if found is None or found.group(1) != SHORT_DESCRIPTION_KEY:
+            continue
+        value = COMMENT.sub("", _without_comment(found.group(2) or ""))
+        if value:
+            return value.startswith(("[", "{")) and KEY_COLON.search(value) is None
+        below = content[index + 1] if index + 1 < len(content) else ""
+        item = below.strip(BLANKS)
+        if _indentation(below) <= indent:
+            return _indentation(below) == indent and SEQUENCE_ITEM.match(item) is not None
+        return SEQUENCE_ITEM.match(item) is not None or item.startswith(("[", "{")) or _opens_mapping(item)
+    return False
+
+
 def _codex_skill_rules(path: Path, root: Path, rel: str, values: dict[str, FrontmatterValue]) -> list[Finding]:
-    """A skill Codex reads from .agents/skills: whether a user-only skill keeps Codex from invoking it, and whether a
-    shim says what the .claude/skills skill it stands for says, and whether its name matches its folder, as the Agent
-    Skills specification Codex builds on requires."""
+    """A skill Codex reads from .agents/skills: whether Codex can read its metadata, whether a user-only skill keeps
+    Codex from invoking it, whether a shim says what the .claude/skills skill it stands for says, and whether its name
+    matches its folder, as the Agent Skills specification Codex builds on requires."""
     findings: list[Finding] = []
+    problem = _codex_metadata_problem(root, path)
+    if problem:
+        findings.append(Finding("ERROR", "codex-skill", rel, message=f"Codex does not load the skill: its {problem}"))
     name = _text(values, "name")
     if name and name != path.parent.name:
         findings.append(
@@ -1747,16 +1821,10 @@ def _implicit_off(text: str) -> bool:
     lines = _document_lines(text)
     if lines is None:
         return False
-    try:
-        following = Frontmatter(lines).lines(POLICY_KEY)
-    except FrontmatterError:
+    entry = _written_entry(lines, POLICY_KEY)
+    if entry is None:
         return False
-    if following is None:
-        return False
-    inline = next(
-        (found.group(2) or "" for line in lines if (found := KEY.match(line)) and found.group(1) == POLICY_KEY),
-        "",
-    )
+    inline, following = entry
     if inline and not inline.startswith("#"):
         flow = FLOW_MAPPING.fullmatch(inline)
         if flow is None or any(_is_content(line) for line in following):
@@ -1764,6 +1832,19 @@ def _implicit_off(text: str) -> bool:
         items = _flow_items(flow.group(1))
         return items is not None and [value for key, value in items if key == IMPLICIT_KEY] == ["false"]
     return _block_child_off(following)
+
+
+def _written_entry(lines: list[str], key: str) -> tuple[str, list[str]] | None:
+    """The text on a top-level key's own line and the lines below it, as written, or None when the key is absent,
+    repeated, or among lines ejryan89-skill-core's frontmatter reader refuses."""
+    try:
+        following = Frontmatter(lines).lines(key)
+    except FrontmatterError:
+        return None
+    if following is None:
+        return None
+    inline = next((found.group(2) or "" for line in lines if (found := KEY.match(line)) and found.group(1) == key), "")
+    return inline, following
 
 
 def _document_lines(text: str) -> list[str] | None:

@@ -104,7 +104,9 @@ class SkillShimsTestCase(unittest.TestCase):
         )
         self.assertFalse((self.root / SHIM_PATH).exists())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_shim_that_is_a_link_to_nothing_is_missing_and_written_in_the_links_place_never_through_it(
         self,
     ) -> None:
@@ -125,7 +127,9 @@ class SkillShimsTestCase(unittest.TestCase):
         self.assertEqual(SHIM.encode("utf-8"), (self.root / SHIM_PATH).read_bytes())
         self.assertFalse(target.exists())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_shim_that_is_a_link_to_a_file_is_written_in_the_links_place_never_through_it(self) -> None:
         target = self.root.parent / "elsewhere" / "SKILL.md"
         target.parent.mkdir()
@@ -137,7 +141,9 @@ class SkillShimsTestCase(unittest.TestCase):
         self.assertEqual(SHIM.encode("utf-8"), (self.root / SHIM_PATH).read_bytes())
         self.assertEqual("outside\n", target.read_text(encoding="utf-8"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_a_folder_on_the_way_to_a_shim_fails_the_run_and_nothing_is_written_through_it(self) -> None:
         elsewhere = self.root.parent / "elsewhere"
         elsewhere.mkdir()
