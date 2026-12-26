@@ -18,7 +18,7 @@ from pathlib import Path
 import file_presence
 import private_folder
 from flat_text import flat_text, reason_line
-from git_client import GitClient, GitError, GitResult
+from git_client import OBJECT_NAME, GitClient, GitError, GitResult
 from process_exit import stated_exit
 from release_tags import TAGS, releases_naming
 
@@ -26,7 +26,6 @@ from . import fsops, platform_support, source
 from .arguments import usage_error
 from .errors import DeployError, SourceRefusal, os_error, see_recovery
 from .paths import Paths
-from .source_commit import COMMIT_PATTERN
 
 # What --at accepts, and what the manifest records as source_ref: a branch, a tag, a commit name, or a revision
 # expression over them such as main~2, never a name starting with "-", which git would read as an option, and nothing
@@ -44,7 +43,7 @@ ARCHIVE_ONLY_ATTRIBUTES = {
 }
 # One entry of `git ls-tree -z` without -l: mode, kind, object name, a tab, and the path, whatever bytes it holds.
 TREE_ENTRY = re.compile(
-    r"(?P<mode>[0-7]{6}) (?P<kind>blob|tree|commit) (?:[0-9a-f]{40}|[0-9a-f]{64})\t(?P<name>.+)", re.DOTALL
+    r"(?P<mode>[0-7]{6}) (?P<kind>blob|tree|commit) " + f"(?:{OBJECT_NAME.pattern})" + r"\t(?P<name>.+)", re.DOTALL
 )
 # The path characters one `git check-attr` call is given, well inside what a Windows command line holds.
 ATTRIBUTE_PATH_UNITS = 8000
@@ -283,7 +282,7 @@ def export(source_dir: Path, commit: str) -> Path:
     `archive_attributes`). A tree holding a link or a special file is refused before anything is extracted, and the
     extraction's data filter refuses any member that would land outside the folder; either refusal names the member.
     """
-    if not COMMIT_PATTERN.fullmatch(commit):
+    if not OBJECT_NAME.fullmatch(commit):
         raise ValueError(f"not a full commit name: {commit!r}")
     refuse_archive_attributes(source_dir, commit)
     root = Path(tempfile.mkdtemp(prefix="deploy-at-", dir=private_folder.temporary_directory()))

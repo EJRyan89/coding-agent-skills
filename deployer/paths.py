@@ -3,13 +3,14 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import executable_locator
 import file_presence
 from path_containment import within
+from runtime_support import RuntimeTable
 
 from . import fsops, platform_support
 from .arguments import usage_error
@@ -19,6 +20,12 @@ PRESENCE_ALLOWED = {
     "canary_home": (
         "names the requirement, an existing directory, which nothing there and a file there both fail alike; a stat "
         "that fails is refused with its reason before it"
+    ),
+}
+
+RUNTIME_ALLOWED = {
+    "CONFIGURATION_READERS codex": (
+        "CODEX_HOME moves ~/.codex alone: Codex CLI still reads the adapters in ~/.agents/skills when it is set"
     ),
 }
 
@@ -160,6 +167,14 @@ CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
 def claude_config() -> str | None:
     """CLAUDE_CONFIG_DIR as the environment gives it, relative or empty included, or None when it is unset."""
     return os.environ.get(CLAUDE_CONFIG_DIR)
+
+
+# What reads the variable that moves each runtime's configuration, where moving it changes which skills the runtime
+# finds of those a deployment installs.
+CONFIGURATION_READERS: RuntimeTable[Callable[[], Path | str | None]] = {
+    "claude-code": claude_config,
+    "copilot-cli": copilot_home,
+}
 
 
 CANARY_MARKER = ".deploy-canary-home"

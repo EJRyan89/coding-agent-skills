@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import re
-import shutil
-import stat
 import sys
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -24,7 +21,6 @@ from executable_locator import PYTHON
 from flat_text import flat_text, reason_line
 from git_client import Runner, subprocess_runner
 from github_client import UNKNOWN_OUTCOME, GitHubError
-from link_probe import is_plain_file
 from path_containment import resolved_path, within
 from path_keys import path_key, path_order
 from process_identity import ProcessStatus, process_status
@@ -33,7 +29,7 @@ from review_canary import FixtureError
 from review_config import ConfigurationError, read_source_root
 from review_flags import FlagError
 from review_github import GitHubClient
-from review_guard import quoted_value_refusal, run_version_refusal, unquotable_command_path
+from review_guard import beside_result, holds_result, quoted_value_refusal, run_version_refusal, unquotable_command_path
 from review_hosts import Runner as CopilotRunner
 from review_hosts import subprocess_runner as copilot_subprocess_runner
 from review_io import PersistenceError, atomic_write_json, read_json
@@ -49,6 +45,7 @@ from review_runtime import (
 from review_specialists import SpecialistError
 from review_state import StateError, utc_today
 from review_vocabularies import DISPATCH_MODES, RUNTIMES, DispatchMode
+from tree_removal import remove_tree
 from typed_fields import FieldError, FieldReader, describe
 
 # The pipeline's command line, which a role's prompt names and the Copilot CLI host is started as.
@@ -80,20 +77,14 @@ SELF_CHECK_ATTEMPT = " --attempt {attempt}"
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
 PRESENCE_ALLOWED = {
-    "remove_run": "making the source repository's read-only files writable is a best effort before the removal, and "
-    "its caller passes ignore_errors only for a run it made and is removing because preparing it failed, before "
-    "raising that failure, which an error of the removal must not replace",
+    "remove_run": "its caller passes ignore_errors only for a run it made and is removing because preparing it "
+    "failed, before raising that failure, which an error of the removal must not replace",
 }
 
 
 def remove_run(run: Path, *, ignore_errors: bool = False) -> None:
-    """Remove a run folder, its fixture repository included, whose object files git leaves read-only, which Windows
-    will not delete until they are writable again."""
-    with contextlib.suppress(OSError):
-        for path in file_presence.matching(run / SOURCE_REPOSITORY, "**/*"):
-            if is_plain_file(path):
-                path.chmod(stat.S_IREAD | stat.S_IWRITE)
-    shutil.rmtree(run, ignore_errors=ignore_errors)
+    """Remove a run folder, its fixture repository included, whose object files git leaves read-only."""
+    remove_tree(run, ignore_errors=ignore_errors)
 
 
 def command_script(name: str) -> str:
@@ -661,8 +652,7 @@ def _files_below(run: Path) -> list[Path]:
 def accepted_result(role: Mapping[str, Any]) -> Path:
     """Where check keeps the copy of a role's result it judged, beside the result: a path the reviewer guard never lets
     a reviewer write, so finalize records the bytes check accepted even while the reviewer still edits its own file."""
-    result = Path(role["result_file"])
-    return result.with_name(f"{result.name}.accepted")
+    return beside_result(Path(role["result_file"]), "accepted")
 
 
 def sealed_files(run: Path, state: RunState) -> dict[str, str]:
@@ -671,19 +661,15 @@ def sealed_files(run: Path, state: RunState) -> dict[str, str]:
     That is every file prepare wrote but run.json, which the pipeline itself updates; the source snapshot, which its
     own manifest hashes and which is too large to hash again before every role, and a fixture's repository, which a
     lazy snapshot's files are fetched from and checked against by blob id; and the reviewers' results, which
-    next-role seals one by one as it moves past them.
+    next-role seals one by one as it moves past them, with whatever is kept beside one.
     """
     results = {Path(role["result_file"]) for role in state["roles"]} | {Path(state["result_path"])}
-    skipped = {(result.parent, result.name) for result in results}
-    rejected = {(result.parent, f"{result.name}.rejected-") for result in results}
     digests = {}
     for path in sorted(_files_below(run), key=path_order):
         relative = path.relative_to(run)
         if relative.parts[0] in {"source", SOURCE_REPOSITORY, RUN_FILE, RECORDED_FILE}:
             continue
-        if (path.parent, path.name) in skipped or any(
-            path.parent == parent and path.name.startswith(prefix) for parent, prefix in rejected
-        ):
+        if any(holds_result(path, result) for result in results):
             continue
         digests[relative.as_posix()] = _sha256(path)
     return digests

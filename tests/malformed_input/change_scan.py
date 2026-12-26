@@ -66,6 +66,8 @@ QUALIFIED_STEPS = frozenset(
         "shutil.copy2",
         "shutil.copyfile",
         "shutil.copytree",
+        "tree_removal.remove_tree",
+        "tree_removal.retry_writable",
     }
 )
 # A path's methods that change a file, called on anything but a module.

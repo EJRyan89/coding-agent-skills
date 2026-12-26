@@ -23,7 +23,6 @@ from typing import IO, Any, NamedTuple, NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-import ctypes_bindings
 import file_presence
 import json_writer
 import module_closure
@@ -54,6 +53,7 @@ from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_file
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
 from process_exit import stated_exit
+from process_identity import long_paths_enabled
 from review_binaries import BinaryFacts
 from review_config import (
     REVIEWER_EFFORT_ORDER,
@@ -234,8 +234,8 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # Either may be null, which validates to an absent key, so a maintainer can keep both keys in the manifest and set or
 # clear them without removing them; the configuration's own `reviewer_effort` takes null the same way.
 # `shares_files`, when true, has the specialist review its matched files beside whoever else reviews them: its matches
-# take no file from the generic reviewer, skip none when its condition is closed, and own no comment and no prior
-# finding but a prior finding in its own category, as review_specialists' `_own_categories` names them.
+# take no file from the generic reviewer, skip none when its condition is closed, and own no comment; it is handed a
+# prior finding only as a reviewer that raised it, as review_specialists' `_assign` decides.
 # `title_types`, conventional-commit types from TITLE_TYPES, routes the specialist only to a pull request whose title
 # opens with one of them, as `title_type` reads it. The author writes the title, so a specialist that uses it shares
 # its files, and a title of another type takes no file's review away.
@@ -369,6 +369,10 @@ GIT_STATUS_ALLOWED = {
     "_runner_blob_reader.read": "fails closed: a blob git cannot print fails the runtime contract",
     "read_blob": "fails closed: a size or a blob git cannot give fails the runtime contract",
 }
+REMOTE_URL_READ_ALLOWED = {
+    "verify_checkout_remote": "accepts a checkout by the URL git fetches from alone, since a github.com URL that git "
+    "rewrites to a mirror or a path does not say where the checkout's commits came from",
+}
 
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
@@ -443,23 +447,12 @@ def _path_limits() -> tuple[int, int]:
     Without long-path support, MAX_PATH holds a path and its terminating NUL, and CreateDirectory keeps 12 more of it
     for an 8.3 file name. With it, an NT path holds 32,767 units counted with the volume's device name, such as
     `\\Device\\HarddiskVolume3`, in place of the drive, so MAX_PATH of them are left for that name.
+    The shorter limits hold on macOS and Linux too, so a snapshot holds the paths a Windows reviewer could write
+    wherever it is made.
     """
-    if _long_paths_enabled():
+    if long_paths_enabled():
         return LONG_PATH_UNITS - MAX_PATH, LONG_PATH_UNITS - MAX_PATH
     return MAX_PATH - 1, MAX_PATH - 12 - 1
-
-
-def _long_paths_enabled() -> bool:
-    """Whether Windows lets this process use paths over MAX_PATH. The system setting and the interpreter's manifest
-    must both allow it, and ntdll answers for the two; without the answer the shorter limits hold, as they do on every
-    other platform, so a snapshot holds the paths a Windows reviewer could write wherever it is made."""
-    if sys.platform != "win32":
-        return False
-    try:
-        query = ctypes_bindings.ntdll().RtlAreLongPathsEnabled
-    except OSError:
-        return False
-    return bool(query())
 
 
 def _utf16_units(text: str) -> int:
@@ -1155,7 +1148,7 @@ def git_reason(arguments: Sequence[str], result: GitResult) -> str:
 
 
 # A full object id, alone or peeled to a kind: what it names cannot change while the object exists.
-FULL_OBJECT_NAME = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{(?:commit|tree|blob)\})?")
+FULL_OBJECT_NAME = re.compile(f"(?:{GIT_OBJECT_ID.pattern})" + r"(?:\^\{(?:commit|tree|blob)\})?")
 # The git subcommands that only read: run through a PrepareGitRunner, they leave its kept answers in place.
 READ_ONLY_GIT = frozenset({"cat-file", "check-ref-format", "ls-remote", "ls-tree", "rev-parse"})
 
@@ -1276,7 +1269,7 @@ def resolve_base_commit(
     if not GIT_OBJECT_ID.fullmatch(base_sha.lower()):
         raise RuntimeContractError(f"The base {flat_text(base_sha)} is not a full commit name")
     commit = output_line(_run_git(checkout, runner, "rev-parse", "--verify", f"{base_sha}^{{commit}}"))
-    if not re.fullmatch(r"[0-9a-fA-F]{40,64}", commit):
+    if not GIT_OBJECT_ID.fullmatch(commit.lower()):
         raise RuntimeContractError("The base did not resolve to a commit")
     if commit.lower() == head_sha.lower():
         raise RuntimeContractError("The base resolves to the pull-request head")
@@ -1550,7 +1543,7 @@ def materialize_reviewer(
     if file_presence.is_directory(destination) and any(destination.iterdir()):
         raise RuntimeContractError("Reviewer materialization destination must be empty")
     if guideline_commit is not None:
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", guideline_commit):
+        if not GIT_OBJECT_ID.fullmatch(guideline_commit):
             raise RuntimeContractError("Guideline commit is invalid")
         resolved = output_line(
             _run_git(checkout, runner, "rev-parse", "--verify", f"{guideline_commit}^{{commit}}")

@@ -20,6 +20,7 @@ import json_reader
 import json_writer
 from git_worktrees import LIST_Z_GIT
 from job_pool import Terminated, program_output, refuse_termination, run_process
+from process_exit import stated_exit
 from python_command_line import started_operands
 from runtime_support import RUNTIME_NAMES, RUNTIME_TITLES
 from shell_home import user_modules_environment
@@ -153,7 +154,7 @@ def powershell_json(
     except json_reader.CONTENT_ERRORS:
         found = None
     if not isinstance(found, list):
-        raise AssertionError(f"{failure} (exit code {result.returncode}):\n{result.output}")
+        raise AssertionError(f"{failure} (exit code {stated_exit(result.returncode)}):\n{result.output}")
     return found
 
 

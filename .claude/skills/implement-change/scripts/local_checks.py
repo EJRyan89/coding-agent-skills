@@ -124,6 +124,11 @@ REASON_ALLOWED = {
     "run_check": "NOT_PASSED names the runner's exit status as the line its contract gives; the runner's own output, "
     "its reason, is streamed to this process's output above the line as it runs"
 }
+# The functions that print an exit status as a field of a line, as the number alone, with the reason.
+EXIT_FIELD_ALLOWED = {
+    "run_check": "NOT_PASSED's <status> is one field, whose form the docstring and SKILL.md give; the runner's own "
+    "output above the line says what ended the run"
+}
 # The one remote the runner compares with, as `origin/<GITHUB_BASE_REF>`.
 RUNNER_REMOTE = "origin"
 # The development tools the runner starts from the interpreter that runs it, which requirements/requirements-dev.txt

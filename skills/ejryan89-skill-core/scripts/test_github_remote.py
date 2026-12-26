@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,7 +13,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_remote
-from github_remote import github_repository
+from git_client import GitClient, GitError, GitResult
+from github_remote import Remote, SeveralUrls, github_repository, remote_repository
 
 
 @pytest.mark.parametrize(
@@ -127,3 +130,79 @@ def test_the_repository_characters_are_github_s_name_characters() -> None:
 )
 def test_each_owner_and_name_spelling_is_read_as_before(written: str, expected: str | None) -> None:
     assert github_repository(f"https://github.com/{written}") == expected
+
+
+FIRST = "https://github.com/first/repo"
+SECOND = "https://github.com/second/repo"
+
+
+def git(checkout: Path, *arguments: str) -> None:
+    subprocess.run(["git", "-C", str(checkout), *arguments], check=True, capture_output=True)
+
+
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    git(tmp_path, "init", "-q")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("configured", "settings", "repository"),
+    [
+        pytest.param(FIRST, {}, "first/repo", id="no-rewrite"),
+        # The repository git fetches from, never the one the configured URL alone names.
+        pytest.param(FIRST, {f"url.{SECOND}.insteadOf": FIRST}, "second/repo", id="one-repository-to-another"),
+        pytest.param("gh:first/repo", {"url.git@github.com:.insteadOf": "gh:"}, "first/repo", id="an-alias"),
+        # A mirror or a path names no repository on GitHub, so the configured URL says which one it stands for.
+        pytest.param(
+            FIRST, {"url.https://mirror.invalid/.insteadOf": "https://github.com/"}, "first/repo", id="mirror"
+        ),
+        pytest.param(FIRST, {"url./srv/mirror/.insteadOf": "https://github.com/"}, "first/repo", id="local-mirror"),
+        pytest.param("https://gitlab.invalid/o/r", {}, None, id="another-host"),
+        # Where a push goes is not where git fetches from, so neither setting of it is read.
+        pytest.param(FIRST, {f"url.{SECOND}.pushInsteadOf": FIRST}, "first/repo", id="a-push-rewrite"),
+        pytest.param(FIRST, {"remote.origin.pushurl": SECOND}, "first/repo", id="a-push-url"),
+    ],
+)
+def test_a_remote_names_the_repository_git_fetches_from_and_else_the_configured_one(
+    checkout: Path, configured: str, settings: dict[str, str], repository: str | None
+) -> None:
+    git(checkout, "remote", "add", "origin", configured)
+    for name, value in settings.items():
+        git(checkout, "config", name, value)
+    assert remote_repository(GitClient(), checkout) == Remote(configured, repository)
+
+
+def test_another_remote_is_read_by_its_own_name(checkout: Path) -> None:
+    git(checkout, "remote", "add", "origin", FIRST)
+    git(checkout, "remote", "add", "upstream", SECOND)
+    assert remote_repository(GitClient(), checkout, "upstream") == Remote(SECOND, "second/repo")
+
+
+def test_a_remote_with_no_url_names_nothing(checkout: Path) -> None:
+    assert remote_repository(GitClient(), checkout) == Remote(None, None)
+
+
+@pytest.mark.parametrize("second", [SECOND, FIRST, "", "https://github.com/second/re\npo"])
+def test_a_remote_with_more_than_one_url_is_refused_whatever_the_second_names(checkout: Path, second: str) -> None:
+    # git fetches from the first URL, an empty one resetting the list, while `config --get` answers the last.
+    git(checkout, "remote", "add", "origin", FIRST)
+    git(checkout, "config", "--add", "remote.origin.url", second)
+    with pytest.raises(SeveralUrls, match=r"^origin has more than one URL, https://github\.com/first/repo and "):
+        remote_repository(GitClient(), checkout)
+
+
+def test_a_configuration_git_cannot_read_is_git_s_failure_never_a_remote_with_no_url(checkout: Path) -> None:
+    (checkout / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    with pytest.raises(GitError, match="bad config line 1"):
+        remote_repository(GitClient(), checkout)
+
+
+def test_a_fetch_url_git_cannot_answer_is_git_s_failure_never_the_configured_url(checkout: Path) -> None:
+    def answer(command: Sequence[str], timeout: float) -> GitResult:
+        if "get-url" in command:
+            return GitResult(2, "", "error: No such remote 'origin'\n")
+        return GitResult(0, f"{FIRST}\0", "")
+
+    with pytest.raises(GitError, match="No such remote"):
+        remote_repository(GitClient(answer), checkout)

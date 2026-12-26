@@ -152,9 +152,12 @@ or removed fails validation until its pattern follows it.
   `rg -n '(\[\[?|test) +! +-[a-zA-Z] ' skills --glob '*.sh'` before a FAILED line, a folder, a link to nothing, or a
   path a stat cannot examine named as missing; `read_text(`, `read_bytes(`, or `open(` of a path the user, the
   repository, or an earlier step gives, where nothing first says the path is a regular file, which waits for as long as
-  nothing writes to a FIFO in the file's place, and where `read_regular` should read.
+  nothing writes to a FIFO in the file's place, and where `read_regular` should read;
+  `rg -nU "except FieldError:\n\s+return None" -g '*.py' .`, or another
+  error of a field or a shape, where the caller maps the None to a verdict, as a malformed answer once made a reviewed
+  pull request stale, but not where None is the safe answer, such as a lock that may still be held.
 - **Examples:** #1320, #1365, #1599, #1601, #1887, #1888, #2090, #2091, #2131, #2133, #2182, #2185, #2205, #2218, #2236,
-  #2245, #2727, #2301, #3185
+  #2245, #2727, #2301, #3185, #3380
 
 ### Evidence that was never produced is never a pass
 
@@ -214,8 +217,9 @@ or removed fails validation until its pattern follows it.
   `path_containment:resolved_path`, which follows a path taken from input or the environment and leaves a symbolic link
   loop to the caller's own refusal, and `path_containment:strictly_resolved_path`, its strict counterpart, which raises
   OSError on a loop; `flat_text:reason_line`, what a failed command printed as its reason on one bounded line, or ""
-  so the caller names the exit code; an entry point states its codes in its docstring's exit table, in the form
-  "Script results" in the skill contract settles.
+  so the caller names the exit code; `process_exit:stated_exit`, that exit code as a message gives it, with the signal
+  or the Windows status beside a number that is no program's own exit; an entry point states its codes in its
+  docstring's exit table, in the form "Script results" in the skill contract settles.
 - **Guard:** `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_no_data_is_read_as_reaching_nothing_only_from_coverage_json_exiting_1_with_that_message_alone`,
@@ -261,7 +265,10 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_failure_names_the_reason_it_gave`, which
   refuses a formatted string that names a command's exit status without its output or the reason line of it, but as
   the fallback for a command that printed nothing, and a handler of an OSError that answers with a message of its own
-  dropping the error's text, unless the module states why in REASON_ALLOWED
+  dropping the error's text, unless the module states why in REASON_ALLOWED,
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_exit_code_a_message_gives_is_stated_with_its_status`,
+  which refuses a formatted string that gives an exit code as the number alone, unless the module states in
+  EXIT_FIELD_ALLOWED why the code is a field of a line
 - **Search for:** `rg -nU "except (OSError|ValueError|UnicodeDecodeError)[^\n]*:\n\s+(print\([^\n]*\)\n\s+)?return 1\b"`,
   a handler that ends every failure in one code; two probes under one `except` that print one message; an `except`
   around a `git` or `gh` call that drops the exception's text; `FAILED KeyError`, `FAILED TypeError`, or
@@ -277,13 +284,17 @@ or removed fails validation until its pattern follows it.
   folder it lies in, such as `.git/`, where the caller can ask git for its git directory;
   `rg -nU "returncode != 0[^\n]*:\n\s+(raise \w+\(|return )f?\"[^\"\n]*\"" -g '*.py'`, a failed command raised or
   returned by its name or exit code alone, dropping the stderr or output that says why; an `except` that returns or
-  raises fixed text in place of the exception's; a measurement printed for a file beside the line that says it could
+  raises fixed text in place of the exception's;
+  `rg -n "(exits|exited|exit code|status)[^\"]*\{\w*(code|status)\}" -g '*.py'`, a message that gives an exit code its
+  function was handed or a helper returned, which the policy does not read, so `-15` or `3221225477` reads as a code the program chose;
+  a measurement printed for a file beside the line that says it could
   not be measured, or a file a reader skips where its docstring says the command fails on one;
   an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program
   missing, where a temporary file the runner cannot make or a working folder that does not exist raises it too, and
-  only `executable_locator:located_command` decides that a program is missing.
+  only `executable_locator:located_command` decides that a program is missing; a test's comment that concedes the output
+  it pins names the wrong thing, such as `even when only the base moved` above a message that names the head.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
-  #2766, #2794, #2805, #2824, #2754, #3186, #4205
+  #2766, #2794, #2805, #2824, #2754, #3186, #3373, #3379, #4205
 
 ### A refusal ends with the step to take
 
@@ -509,7 +520,7 @@ or removed fails validation until its pattern follows it.
   in its own code what becomes of the same state on disk; a repository walk through `file_presence.matching` or
   `os.walk` with a skip set of its own, rather than `folder_walk.walk_files`.
 - **Examples:** #1349, #1477, #1495, #1596, #1679, #2219, #2295, #2296, #2701, #2718, #2734, #2738, #2748, #2775, #2832,
-  #3242
+  #3242, #3244
 
 ### A promise in prose is held where its reader reads it
 
@@ -968,7 +979,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** `path_containment:refusal`, which judges an entry from input as written, as resolved, and through the link
   probe, and names why; `path_containment:within`, the one comparison of a path with its tree, which every other
   containment test calls on paths it has made absolute or resolved; `path_containment:relative_within`, the path
-  relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:refused_in` and `path_containment:overlaps`, the form such a check takes, which judge a path as given and as resolved, so a refusal by containment calls one of them, never the spelling comparison `path_containment:within`; `path_containment:posix_within` for a repository
+  relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:may_begin_as`, for one that also refuses whatever is kept beside a file under its name and more; `path_containment:refused_in` and `path_containment:overlaps`, the form such a check takes, which judge a path as given and as resolved, so a refusal by containment calls one of them, never the spelling comparison `path_containment:within`; `path_containment:posix_within` for a repository
   path a listing gives; `diff_paths:snapshot_path` and `diff_paths:unsafe_snapshot_name`, which hold a snapshot's
   readers and its writer to the same written rules; `path_containment:named_path`, which reads a parent
   segment in a path the user names as the system opens it, before a tree is chosen from it; `dotnet_solution:refusal` and
@@ -1036,18 +1047,24 @@ or removed fails validation until its pattern follows it.
   before its lock whatever the flag. For the recovery step itself, `deployer.journal:pending_runs` runs recovery's own
   steps, in recovery's order, against `deployer.recovery_io:PreviewIO`, which holds each move and deletion in memory,
   so a run recovery would stop on is refused, with the lines its recovery will print, before
-  `deployer.report:stop_for_pending_recovery` promises it.
+  `deployer.report:stop_for_pending_recovery` promises it. For the writes, `deployer.platform_support:refused_write`
+  asks whether this account can write at a path, writing nothing: `deployer.lock:check_holder` asks it of the lock,
+  `deployer.journal:refuse_unwritable` of every other place whose refusal would stop the run, in the order it writes
+  them, and `deployer.recovery_io:PreviewIO` and `deployer.journal:pending_runs` of those that would stop a recovery.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   a table of each state the deployment refuses before it recovers, each with a pending recovery beside it and without,
   `tests/deployer/test_source_validation.py::OtherCheckoutTests::test_a_dry_run_with_take_over_source_from_a_linked_worktree_is_refused_as_the_deployment_refuses_it`,
   and `tests/deployer/test_recovery_preview.py::PendingRunPreviewTests`, each form recovery refuses after a step that
-  changes the tree, refused by the dry run with recovery's own lines and the home unchanged
+  changes the tree, refused by the dry run with recovery's own lines and the home unchanged, and
+  `tests/deployer/test_write_access.py::WriteAccessTests`, each place this account cannot write, refused by the dry run
+  with the deployment's line
 - **Search for:** a `return` in `_dry_run` or another preview before a check its run makes first, such as
   `stop_for_pending_recovery(` before `check_holder(` or `_reject_other_checkout(`, or a preview of a step that judges
   each step against the tree as it stands rather than the tree the steps before it would leave; a `--dry-run` branch
   taken before a check the full run takes, such as the lock a preview never acquires but must still judge; an option a
-  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
-- **Examples:** #2293, #2313, #3377
+  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s; a
+  preview of a run that writes, made without asking whether it can write there.
+- **Examples:** #2293, #2313, #3377, #3387
 
 ### A re-check compares with the first read its answer rests on
 
@@ -1069,6 +1086,22 @@ or removed fails validation until its pattern follows it.
   than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
   baseline taken after a check that already decided from the same state.
 - **Examples:** #4424
+
+### A decision another process acts on is made again where it acts
+
+- **Rule:** When one process reads a state and another acts on what it read, the one that acts reads the state again
+  under its own lock and refuses when the decision no longer holds, and the first passes it the decision to check, never
+  an instruction to skip the check.
+- **Why:** Another session can change the state between the read and the act, as a user's pin made after the update read
+  its own was replaced without being named.
+- **Use:** `deployer.pipeline:_refuse_unpinning`, which decides whose the pin is from the manifest read under the lock,
+  through `deployer.source_ref:replaceable_release_pin`, when update-coding-agent-skills passes the option that lets it
+  move only its own pin, rather than the one that replaces any.
+- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`
+- **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
+  passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
+  program started later refuses a state that the option passed to it lets through.
+- **Examples:** #3375
 
 ### A bound on a file's size holds on the bytes read
 
@@ -1317,7 +1350,9 @@ or removed fails validation until its pattern follows it.
   `validate_repository_identity(` but are kept as written, while lookups use the lowercase form it returns; two
   names whose `(st_dev, st_ino)`, `os.path.samestat`, or `samefile` agree taken for one name, which two hard links
   also give; `name_key` compared with a fixed name a program opens, such as `SKILL.md` or `AGENTS.md`, which merges
-  names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a URL's user or
+  names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a walked entry's
+  name compared with such a name by `==`, `!=`, or `in`, which misses the `skill.md` a runtime opens where the folder
+  folds case; a URL's user or
   host matched by a character class such as `[^@/]` that lets a `?` or `#` through, which ends the authority where git
   and `urllib.parse.urlsplit` read it; `sorted(` of a list of paths bound earlier, with no `key=`.
 - **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753, #4710
@@ -1424,7 +1459,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `pull_carried:carried`, `review_insights:decide_custom`, which decides only the custom-candidate rules
   whose IDs the user was shown, `review_records:review_identity`, a review's repository, number, head, base tip, and
   version, so a reader that groups, compares, or relays reviews never takes a later review of one head, as a
-  re-review on another base is, for the one before
+  re-review on another base is, for the one before, `github_remote:remote_repository`, the GitHub repository git
+  fetches a remote from, so a pull request that decides a branch's deletion is the one its commits went to
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_pull_carried.py::CarriedTests`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_a_worktree_at_main_that_reuses_a_merged_branch_s_name_is_not_named`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_a_worktree_with_its_own_commit_that_reuses_a_merged_branch_s_name_is_not_named`,
@@ -1432,7 +1468,10 @@ or removed fails validation until its pattern follows it.
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::MergedTest::test_only_an_open_pull_request_of_this_repository_holds_a_merged_worktree_s_line_back`,
   `skills/review-insights/scripts/test_review_insights.py::AnalyzerTests::test_custom_candidates_a_regenerated_report_added_are_refused_and_nothing_is_decided`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_reviews_are_keyed_only_by_their_one_helper_s_identity`,
-  `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`
+  `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`,
+  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::PriorJudgeTests::test_a_category_other_reviewers_share_changes_nothing`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_remote_s_url_is_read_only_through_its_one_helper`,
+  `skills/repo-cleanup/scripts/test_repo_cleanup.py::SweepTests::test_a_pull_request_merged_only_in_the_repository_origin_was_rewritten_from_deletes_nothing`
 - **Search for:** a branch, a ref, or a path compared by name, `== branch` or `in branches`, in a decision that a
   pull request is merged, a worktree retired, or a file owned; a `headRefName` read where a `headRefOid` or a commit
   is meant; a name or a head read from another repository's pull request, `isCrossRepository` true, in a decision
@@ -1440,8 +1479,11 @@ or removed fails validation until its pattern follows it.
   as the union of the flags or the count of the items a question named, rather than the items' own IDs, so an item
   added since passes as confirmed; a review keyed, relayed, or retried by its head alone, `["pull_request"]["head_sha"]`
   as a key, "once per head", or a fake change detector's `since_sha == head_sha`, where the same head on another base
-  is another review.
-- **Examples:** #1901, #2238, #2722, #3182
+  is another review; `"--get-all"`, `"--get"`, or `"get-url"` of a remote's URL outside `github_remote.py`, where the
+  configured URL and the one `insteadOf` makes of it can name two repositories; the reviewer that raised a finding read
+  from the finding's `category`, which several reviewers may hold and a merge may take from another, where its `source`
+  names each.
+- **Examples:** #1901, #2238, #2722, #3182, #3244, #4744
 
 ### A time option is a positive finite number of seconds
 
@@ -1710,18 +1752,18 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** A Bash suite that sets `pipefail` reads text it matches from a here-string, and a first line by parameter
   expansion, never through a pipe into a reader that exits early: `grep -q`, `-m`, `-l`, or `-L`, `rg -q`, `-m`, or
-  `-l`, or `head`.
-- **Why:** `grep -q` exits at its match and `head` at its count, the writer then fails with `SIGPIPE`, and `pipefail`
-  makes that an intermittent failure.
+  `-l`, `head`, an `awk` program whose `exit` stands outside `END`, or a `sed` script with `q` or `Q`.
+- **Why:** `grep -q` exits at its match, `head` at its count, and `awk` at its `exit`, the writer then fails with
+  `SIGPIPE`, and `pipefail` makes that an intermittent failure.
 - **Guard:** `tests/validation/suite_discovery.py::SuiteDiscoveryPolicies::test_no_bash_suite_pipes_into_a_reader_that_ends_early`
-- **Search for:** `| grep -q`, `| grep -m`, `| grep -l`, `| grep -L`, `| rg -q`, or `| head` in any form, `-n`, `-c`,
-  `-1`, or alone, in a `.sh` file that turns `pipefail` on by `set`, `shopt -so`, `builtin set`, `bash -o pipefail`, or
-  `SHELLOPTS`; the reader also in a `{ ...; }` or `( ... )` group or an `if`, `while`, `until`, `for`, `select`, or
+- **Search for:** `| grep -q`, `| grep -m`, `| grep -l`, `| grep -L`, `| rg -q`, `| awk` with `exit`,
+  `| sed` with `q` or `Q`, or `| head` in any form, `-n`, `-c`, `-1`, or alone, in a `.sh` file that turns `pipefail`
+  on by `set`, `shopt -so`, `builtin set`, `bash -o pipefail`, or `SHELLOPTS`; the reader also in a `{ ...; }` or `( ... )` group or an `if`, `while`, `until`, `for`, `select`, or
   `case` after the pipe, in a function the pipe runs, in a `bash -c` or `eval` script, in a `$(...)` or backtick
   substitution, whether the pipe stands inside it or feeds the command, function, or `bash -c` or `eval` script that
   holds it, as in `seq 9 | echo $(head -n 1)` or `f() { echo $(head -n 1); }; seq 9 | f`, by a path such as `/usr/bin/head`, or behind `env` (and `env -S`), `exec`, `timeout`, `command`, or `sudo`, each by a
   path or not, and `head` whose last count is positive, as in `head -n -1 -n 1`.
-- **Examples:** #1557, #1602, #2151, #2417
+- **Examples:** #1557, #1602, #2151, #2417, #4784
 
 ### A program whose status is the verdict starts with no shell above it
 
@@ -1804,13 +1846,16 @@ or removed fails validation until its pattern follows it.
   `review_insights:refuse_absent_archive`, which a report made from an archive runs before it is written again.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   whose "manifest missing beside a pending run" row holds the deployment and the dry run to one refusal,
-  `tests/deployer/test_recovery_migration.py::ManifestStateTests`, and
-  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`
+  `tests/deployer/test_recovery_migration.py::ManifestStateTests`,
+  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`, and, for a code-review run list,
+  `skills/ejryan89-code-review-core/scripts/test_review_pipeline_main.py::PrepareTests::test_a_call_stopped_while_preparing_leaves_its_group_pending_and_each_recorded_run_listed`
 - **Search for:** `manifest.load(` or another loader that returns a default for a missing file, read to decide
   something a journal, a lock, or a staging folder written after that file still depends on; `.get("last_run_id", "")`
   read where the file may be missing; a file that holds what a user recorded, written again from sources whose reader
-  answers an empty list for a missing folder.
-- **Examples:** #2312, #4769
+  answers an empty list for a missing folder; a list of work saved with items taken out of it, such as
+  `runs["pending"] = rest` before `atomic_write_json(path, runs)`, ahead of the write that records what became of them,
+  so a run stopped between the two leaves items no record holds and a reader of the list answers that all is done.
+- **Examples:** #2312, #3381, #4769
 
 ### A link to nothing is missing to a reader and taken to a writer
 
@@ -1857,6 +1902,21 @@ or removed fails validation until its pattern follows it.
   reader that names what is there, where `is_there(` answers; and a listing that counts an entry by its name alone, such
   as `_version_from_name(path)` in a comprehension over `iterdir()`.
 - **Examples:** #2716, #2771, #3452
+
+### A deletion tried again changes only the entry it was refused for
+
+- **Rule:** A step that makes a file writable to delete it adds the owner's write permission to the mode the file has,
+  and never asks it of a link, which hands the change to whatever the link leads to.
+- **Why:** The deletion may be refused again, and what is left must still be readable, while a link in a folder being
+  removed may lead to a file outside it that the step does not own.
+- **Use:** `tree_removal:remove_tree`, the removal of a folder, and `tree_removal:retry_writable`, the one retry under
+  it, which `deployer.fsops:remove` and `deployer.fsops:remove_file` give a single file too.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_tree_removal.py::RemoveTreeTests`,
+  `tests/deployer/test_fsops.py::FilesystemOperationTests::test_remove_never_changes_what_a_link_it_cannot_delete_leads_to`,
+  and `skills/repo-cleanup/scripts/test_repo_cleanup_leftovers.py::LeftoverTests::test_an_orphan_whose_deletion_is_refused_keeps_its_permissions_and_those_of_what_it_links_to`
+- **Search for:** `onexc=` or `onerror=` on a `shutil.rmtree(` outside `tree_removal.py`; `.chmod(stat.S_IWRITE)` or
+  another mode given whole before an `unlink`; a `.chmod(` of a path no link test read first.
+- **Examples:** #115, #822
 
 ### A walk of a folder a user names leaves out what the operating system writes there itself
 

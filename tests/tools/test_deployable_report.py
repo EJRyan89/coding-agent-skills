@@ -1023,6 +1023,8 @@ class DeployableReportTests(unittest.TestCase):
         for kwargs, wanted, expected in (
             ({"installed": False}, "2.1.302", "::error::claude is not on PATH\n"),
             ({"code": 3}, "2.1.302", "::error::claude exits 3\n"),
+            ({"code": -15}, "2.1.302", "::error::claude exits -15 (status SIGTERM)\n"),
+            ({"code": 3_221_225_477}, "2.1.302", "::error::claude exits 3221225477 (status 0xC0000005)\n"),
             ({}, "2.1.302", "::error::claude reports 'Claude Code', not the requested version 2.1.302\n"),
             ({}, "v2.1.302", "::error::claude is asked for v2.1.302, which is not a version\n"),
             ({}, "2.1.302-beta", "::error::claude is asked for 2.1.302-beta, which is not a version\n"),
@@ -1082,6 +1084,13 @@ class DeployableReportTests(unittest.TestCase):
         for kwargs, floor, reported, expected in (
             ({"found": None}, "5.2", "", f"::error::{platform_support.BASH_MISSING}\n"),
             ({"code": 2}, "5.2", "GNU bash, version 5.3.0", f"::error::{name} at /usr/local/bin/bash exits 2\n"),
+            ({"code": -15}, "5.2", "", f"::error::{name} at /usr/local/bin/bash exits -15 (status SIGTERM)\n"),
+            (
+                {"code": 3_221_225_477},
+                "5.2",
+                "",
+                f"::error::{name} at /usr/local/bin/bash exits 3221225477 (status 0xC0000005)\n",
+            ),
             ({}, "5.2", "", f"::error::{name} at /usr/local/bin/bash reports '', which names no version\n"),
             (
                 {},

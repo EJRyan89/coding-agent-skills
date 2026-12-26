@@ -37,7 +37,7 @@ from harness import (
 from test_job_tree import ended
 from test_presence_reads import stat_failing_at
 
-from deployer import discovery, platform_support, verify
+from deployer import discovery, platform_support, tools, verify
 from deployer.discovery import Listed, ListingError
 from deployer.render import CODEX_METADATA
 from deployer.report import ReportLine
@@ -1786,6 +1786,18 @@ class VerifyCommandTests(DeployerTestCase):
         self.assertTrue(
             result.output.endswith("Neither Codex CLI nor Copilot CLI is installed, so nothing was verified.\n\n"),
             result.output,
+        )
+
+    def test_nothing_verified_names_every_runtime_verify_lists(self) -> None:
+        self.installed.clear()
+        with (
+            mock.patch.object(discovery, "RUNTIMES", (*discovery.RUNTIMES, "example")),
+            mock.patch.dict(discovery.LABELS, {"example": "Example CLI"}),
+            mock.patch.dict(tools.VERIFY_TOOLS, {"example": tools.VERIFY_TOOLS["codex"]}),
+        ):
+            result = self.verify()
+        self.assertIn(
+            "Neither Codex CLI nor Copilot CLI nor Example CLI is installed, so nothing was verified.", result.output
         )
 
     def test_a_runtime_that_cannot_list_its_skills_fails_and_the_other_is_still_checked(self) -> None:

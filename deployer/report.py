@@ -331,6 +331,17 @@ def currently_chosen(src: source.Source, owned: manifest.Ownership, name: str, k
 RECOVERY_FAILED = "When recovery fails"
 
 
+def report_failed_recovery() -> None:
+    # Whether each run was committed is printed above, with the run, since an earlier run's changes may be installed.
+    print("", file=sys.stderr)
+    print("ERROR: Recovery failed, so this deployment stopped before deploying anything.", file=sys.stderr)
+    print(
+        f"Reconcile the run named above by hand, then rerun with --dry-run. {see_recovery(RECOVERY_FAILED)}",
+        file=sys.stderr,
+    )
+    print("", file=sys.stderr)
+
+
 def stop_for_pending_recovery(pending: list[journal.PendingRun]) -> bool:
     """Say which interrupted runs the next deployment will reconcile, and stop a dry run when there are any.
 

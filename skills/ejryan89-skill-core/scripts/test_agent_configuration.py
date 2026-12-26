@@ -7,7 +7,18 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent_configuration import held_code_path, is_agent_instruction_path, names_agent_configuration
+from agent_configuration import AGENT_FOLDERS, held_code_path, is_agent_instruction_path, names_agent_configuration
+from runtime_support import CONFIGURATION_HOMES
+
+
+def test_each_catalogued_runtime_s_configuration_folder_is_an_agent_folder() -> None:
+    # A review writes a folder missing here into its snapshot as ordinary source, the head's own instructions included.
+    assert {folder.casefold() for folder, _ in CONFIGURATION_HOMES.values()} <= AGENT_FOLDERS
+
+
+def test_the_agent_folders_are_these_and_no_other() -> None:
+    # A review reads a change in a folder added here from the diff alone, and reports no coverage gap for it.
+    assert {".agents", ".claude", ".codex", ".copilot", ".cursor", ".windsurf"} == AGENT_FOLDERS
 
 
 @pytest.mark.parametrize(

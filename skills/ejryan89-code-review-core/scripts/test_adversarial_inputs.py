@@ -30,7 +30,6 @@ import unittest
 from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 from typing import IO, Any, ClassVar, NamedTuple, cast, override
 from unittest import mock
 from xml.parsers import expat
@@ -763,33 +762,9 @@ def path_of(units: int, *, folder: int = 0) -> str:
 
 
 class PathLengthTests(AdversarialFixture):
-    def test_long_paths_are_enabled_only_where_windows_answers_for_them(self) -> None:
-        # Off Windows no ntdll is asked, and the shorter limits hold, as they do where Windows refuses long paths.
-        with mock.patch.object(sys, "platform", "linux"), mock.patch("ctypes.WinDLL", create=True) as load:
-            self.assertIs(False, review_runtime._long_paths_enabled())
-            load.assert_not_called()
-        # On Windows, the real ntdll binding under a loaded library injected in ctypes.WinDLL's place: any nonzero byte
-        # is yes, and a library that will not load, or lacks the function as a Windows before 10 1607 does, is no.
-        cases: list[tuple[str, Any, bool]] = [
-            ("answers 1", SimpleNamespace(RtlAreLongPathsEnabled=mock.Mock(return_value=1)), True),
-            ("answers 2", SimpleNamespace(RtlAreLongPathsEnabled=mock.Mock(return_value=2)), True),
-            ("answers 0", SimpleNamespace(RtlAreLongPathsEnabled=mock.Mock(return_value=0)), False),
-            ("lacks the function", SimpleNamespace(), False),
-            ("will not load", OSError("ntdll.dll not found"), False),
-        ]
-        for name, library, enabled in cases:
-            loader = {"side_effect": library} if isinstance(library, OSError) else {"return_value": library}
-            with (
-                self.subTest(name),
-                mock.patch.object(sys, "platform", "win32"),
-                mock.patch("ctypes.WinDLL", create=True, **loader) as load,
-            ):
-                self.assertIs(enabled, review_runtime._long_paths_enabled())
-                load.assert_called_once_with("ntdll")
-
     def test_the_limits_are_windows_path_limits_with_and_without_long_paths(self) -> None:
         for enabled, limits in ((False, (259, 247)), (True, (32_507, 32_507))):
-            with self.subTest(long_paths=enabled), mock.patch.object(review_runtime, "_long_paths_enabled") as query:
+            with self.subTest(long_paths=enabled), mock.patch.object(review_runtime, "long_paths_enabled") as query:
                 query.return_value = enabled
                 self.assertEqual(limits, review_runtime._path_limits())
                 destination = self.root / "snapshot"
@@ -804,7 +779,7 @@ class PathLengthTests(AdversarialFixture):
         kept = [path_of(259 - used), path_of(0, folder=247 - used)]
         excluded = [path_of(260 - used), path_of(0, folder=248 - used)]
         commit = write_commit(self.checkout, files(dict.fromkeys([*kept, *excluded], b"print(1)\n")))
-        with mock.patch.object(review_runtime, "_long_paths_enabled", return_value=False):
+        with mock.patch.object(review_runtime, "long_paths_enabled", return_value=False):
             metadata = materialize_source_snapshot(self.checkout, REPOSITORY, commit, destination)
             measured = review_runtime.measure_source_snapshot(self.checkout, commit, destination=destination)
         self.assertEqual(sorted(kept), sorted(metadata["source_hashes"]))
@@ -3427,13 +3402,24 @@ class ClosingIssueTests(AdversarialFixture):
             self.assertIsNone(guard.decide({**event, "tool_input": {"file_path": str(run / "closing-issues.json")}}))
             diff = run / "work" / "completeness.diff"
             self.assertIsNone(guard.decide({**event, "tool_input": {"file_path": str(diff)}}))
-            # The generic reviewer, given the description and comments, keeps its whole run but the closing issues.
+            # The generic reviewer, given the description and comments, keeps its run but the closing issues.
             [generic] = [role for role in review_run.load_run(run)["roles"] if role["id"] == "generic-review"]
             other = {"tool_name": "Read", "agent_id": "a73176509870d6114", "cwd": str(run)}
             self.assertIsNone(guard.decide({**other, "tool_input": {"file_path": generic["prompt_file"]}}))
             self.assertIsNone(guard.decide({**other, "tool_input": {"file_path": str(run / "pull-request-body.md")}}))
             refused = guard.decide({**other, "tool_input": {"file_path": str(run / "closing-issues.json")}})
             self.assertIn("holds one it does not", refused or "")
+            # Nor does it read the result of the specialist given them, wherever the run says that result can lie, or
+            # the one finalize assembles from every role's.
+            results = [Path(role["result_file"]), *(Path(files["result_file"]) for files in role["retries"])]
+            for result in [
+                *results,
+                *(review_run.accepted_result({"result_file": str(name)}) for name in results),
+                Path(review_run.load_run(run)["result_path"]),
+            ]:
+                with self.subTest(result=result.name):
+                    refused = guard.decide({**other, "tool_input": {"file_path": str(result)}})
+                    self.assertIn("is or holds another reviewer's result", refused or "")
         # Where the guard runs, the run says nothing more; where none runs, as inline, it says the texts are only left
         # unnamed, never that they are withheld, and that the closing issues are only told to their specialists.
         note = (
@@ -3496,6 +3482,77 @@ class ClosingIssueTests(AdversarialFixture):
                     }
                 self.assertEqual({path for text, path in held.items() if text not in given}, refused)
                 review_run.remove_run(run)
+
+    def test_a_role_withheld_the_closing_issues_reads_no_result_check_set_aside_or_kept(self) -> None:
+        # check sets aside the result of the specialist given the issues, which quotes one, twice, then keeps a copy of
+        # none; the generic reviewer, given no issue, opens no file of the run that holds the quote.
+        self.github.closing = [self.issue(1, "Total the items.")]
+        self.change()
+        ready = self.prepare()
+        run = ready["run"]
+        claims = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, claims, True)
+        held: set[str] = set()
+        for number in range(review_run.MAX_RETRIES + 1):
+            roles = {role["id"]: role for role in review_run.load_run(run)["roles"]}
+            quoting = Path(roles["completeness"]["result_file"])
+            quoting.write_text(json.dumps({"summary": "QUOTED-ISSUE", "findings": "none"}), encoding="utf-8")
+            review_dispatch.check_run(run)
+            [generic] = [role for role in review_run.load_run(run)["roles"] if role["id"] == "generic-review"]
+            with mock.patch.object(guard, "CLAIMS", claims):
+                event = {"tool_name": "Read", "agent_id": f"a73176509870d611{number}", "cwd": str(run)}
+                self.assertIsNone(guard.decide({**event, "tool_input": {"file_path": generic["prompt_file"]}}))
+                for path in sorted((run / "work").iterdir()):
+                    if "QUOTED-ISSUE" not in path.read_text(encoding="utf-8", errors="replace"):
+                        continue
+                    held.add(path.name)
+                    with self.subTest(number=number, name=path.name):
+                        refused = guard.decide({**event, "tool_input": {"file_path": str(path)}})
+                        self.assertIn("is or holds another reviewer's result", refused or "")
+        self.assertEqual({"completeness.result.json.rejected-1", "completeness.retry-1.result.json.rejected-2"}, held)
+
+    def test_every_role_opens_every_path_each_of_its_prompts_names(self) -> None:
+        # Both roles of a run of two, on the first attempt and the retry, so no rule that keeps one role from another's
+        # files refuses a read a prompt asks for. A folder is searched, and a file, there or still to write, is read.
+        self.github.closing = [self.issue(1, "Total the items.")]
+        thread = {"id": "C1", "author": "author", "path": "app/service.py", "line": 2, "outdated": False}
+        url = f"https://github.com/{REPOSITORY}/pull/{NUMBER}"
+        self.github.threads = [{**thread, "body": "Is this right?", "url": url}]
+        self.change()
+        ready = self.prepare()
+        run = ready["run"]
+        roots = "|".join(re.escape(str(root)) for root in (run, guard.REFERENCES))
+        opened: dict[str, set[str]] = {}
+        for number in range(review_run.MAX_RETRIES + 1):
+            for index, role in enumerate(review_run.load_run(run)["roles"]):
+                prompt = Path(role["prompt_file"]).read_text(encoding="utf-8")
+                # A quoted path is an argument of a command, which the guard judges as the command it is.
+                named = {Path(path.rstrip(".")) for path in re.findall(rf'(?<!")(?:{roots})[^\s"`,;)]*', prompt)}
+                claims = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, claims, True)
+                with mock.patch.object(guard, "CLAIMS", claims):
+                    event = {"agent_id": f"a73176509870d61{number}{index}", "cwd": str(run)}
+                    first = {**event, "tool_name": "Read", "tool_input": {"file_path": role["prompt_file"]}}
+                    self.assertIsNone(guard.decide(first))
+                    for path in sorted(named):
+                        with self.subTest(role=role["id"], attempt=number, path=path.name):
+                            call = (
+                                {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": str(path)}}
+                                if path.is_dir()
+                                else {"tool_name": "Read", "tool_input": {"file_path": str(path)}}
+                            )
+                            self.assertIsNone(guard.decide({**event, **call}))
+                opened.setdefault(role["id"], set()).update(path.name for path in named)
+                # A result check refuses, so each role is set aside and its retry's prompt is the next one read.
+                Path(role["result_file"]).write_text("{}", encoding="utf-8")
+            review_dispatch.check_run(run)
+        shared = {"source", "reviewer", "analyzers.json"}
+        self.assertLessEqual({*shared, "completeness.diff", "closing-issues.json"}, opened["completeness"])
+        self.assertLessEqual({"completeness.result.json", "completeness.retry-1.result.json"}, opened["completeness"])
+        self.assertLessEqual(
+            {*shared, "generic-review.diff", "pull-request-body.md", "github-comments.json", "generic-reviewer.md"},
+            opened["generic-review"],
+        )
 
     def test_a_title_route_matches_as_the_manifest_spells_it_never_by_case_or_another_type(self) -> None:
         # The pattern names `fix(` or `fix:` at the start; a title that differs only by case, that names another type
@@ -4761,7 +4818,7 @@ class ConcurrentReviewTests(AdversarialFixture):
         # releasing the lock, since only a holder of the file lock reads it.
         waiting = threading.Event()
         read: list[Path] = []
-        open_shared, take, enter = review_io.open_shared, file_lock.take, review_io.ResourceLock.__enter__
+        open_shared, take, enter = file_lock.open_shared, file_lock.take, review_io.ResourceLock.__enter__
 
         def enter_until_waited(lock: review_io.ResourceLock) -> review_io.ResourceLock:
             entered = enter(lock)
@@ -4791,7 +4848,7 @@ class ConcurrentReviewTests(AdversarialFixture):
         with (
             mock.patch.object(review_io.ResourceLock, "__enter__", enter_until_waited),
             mock.patch.object(file_lock, "take", take_or_wait),
-            mock.patch.object(review_io, "open_shared", recorded_read),
+            mock.patch.object(file_lock, "open_shared", recorded_read),
         ):
             for thread in threads:
                 thread.start()

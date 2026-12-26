@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import dotnet_solution
 import file_presence
 import msbuild_reader
-from folder_walk import LINKED_OUT_REASON
+from folder_walk import CHECKOUT_MARKER, LINKED_OUT_REASON
 from msbuild_reader import (
     PackageRef,
     Unreadable,
@@ -612,7 +612,7 @@ class PathBoundTests(unittest.TestCase):
         self.root.rmdir()
 
     def test_the_checkout_marker_is_the_documented_one(self) -> None:
-        self.assertEqual(".git", msbuild_reader.CHECKOUT_MARKER)
+        self.assertEqual(".git", CHECKOUT_MARKER)
 
     def test_the_examined_tree_is_the_nearest_folder_holding_the_marker_else_the_base(self) -> None:
         base = self.root / "repo" / "src"

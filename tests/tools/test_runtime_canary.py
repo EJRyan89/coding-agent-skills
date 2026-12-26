@@ -1383,6 +1383,17 @@ class RunTests(RuntimeCanaryTestCase):
                 [],
                 "exited with code 3 before running a script from the skill and printed nothing on stderr",
             ),
+            (
+                Completed(-15, "", ""),
+                [],
+                "exited with code -15 (status SIGTERM) before running a script from the skill and printed nothing on "
+                "stderr",
+            ),
+            (
+                Completed(3_221_225_477, "", "stopped\n"),
+                [],
+                "exited with code 3221225477 (status 0xC0000005) before running a script from the skill: stopped",
+            ),
             # The reason the runtime gave on stderr, on one line, follows its exit code.
             (
                 Completed(3, "{}\n", "Error: the model\nis not available\n"),
@@ -3163,8 +3174,8 @@ class InstalledCopyTests(RuntimeCanaryTestCase):
     def test_every_skill_folder_of_the_profile_holds_an_installed_copy(self) -> None:
         self.assertEqual(
             [
-                self.profile / ".claude" / "skills",
                 self.profile / ".agents" / "skills",
+                self.profile / ".claude" / "skills",
                 self.profile / ".codex" / "skills",
                 self.profile / ".copilot" / "skills",
             ],
@@ -3185,6 +3196,10 @@ class InstalledCopyTests(RuntimeCanaryTestCase):
                         timeout=60,
                     ).text,
                 )
+
+    def test_a_runtime_added_to_the_catalogue_has_its_skill_folder_searched_for_an_installed_copy(self) -> None:
+        with mock.patch.dict(runtime_support.CONFIGURATION_HOMES, {"example-cli": (".example", "EXAMPLE_HOME")}):
+            self.assertIn(self.profile / ".example" / "skills", runtime_canary.installed_roots(self.profile))
 
     def test_a_run_of_the_installed_copy_is_run_again_and_never_counts(self) -> None:
         installed = self.installed_script(".codex")

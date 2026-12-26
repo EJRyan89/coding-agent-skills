@@ -116,7 +116,7 @@ from review_dispatch import (
 )
 from review_flags import default_flags_path, load_store
 from review_github import GitHubClient
-from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION
+from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION, assembled_result, attempt_files
 from review_io import (
     PersistenceError,
     TooLargeToRead,
@@ -239,7 +239,6 @@ from review_specialists import (
     raised_effort,
     renamed_from,
     render_entrypoint_prompt,
-    retry_files,
     reviewer_models,
     role_diff_file,
     role_summaries,
@@ -661,7 +660,7 @@ def _write_roles(
         if reviewer_root is None or entrypoint is None:
             raise PipelineError("an entrypoint reviewer was prepared without its materialized entrypoint")
         prompt_path = run / "reviewer.prompt.md"
-        attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
+        attempts = [attempt_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
         request = read_json(request_path, reviewer_written=True)
         analyzers = write_entrypoint_analyzers(run, Path(request["source_snapshot"]["root"]), manifest)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
@@ -1170,7 +1169,7 @@ def _prepare_run(
         )
         write_request()
         fixture = _run_fixture(review, run)
-        result_path = run / "result.json"
+        result_path = assembled_result(run)
         roles, uncovered_files, restricted, guidance, measured = _write_roles(
             kind,
             run,

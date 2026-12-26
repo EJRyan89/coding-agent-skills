@@ -1258,11 +1258,22 @@ class RuntimeContractTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeContractError, "^The base resolves to the pull-request head$"):
                 resolve_base_commit(checkout, head, head_sha=head)
 
-        def answers(command: Any, timeout: float) -> GitResult:
-            return GitResult(0, "refs/heads/main\n", "")
+    def test_the_base_git_answers_is_a_full_commit_name_too(self) -> None:
+        def resolved(answer: str) -> str:
+            def answers(command: Any, timeout: float) -> GitResult:
+                return GitResult(0, f"{answer}\n", "")
 
-        with self.assertRaisesRegex(RuntimeContractError, "^The base did not resolve to a commit$"):
-            resolve_base_commit(Path("C:/checkout"), FULL_COMMIT, head_sha="", runner=answers)
+            return resolve_base_commit(Path("C:/checkout"), FULL_COMMIT, head_sha="", runner=answers)
+
+        for length in (40, 64):
+            with self.subTest(length=length):
+                self.assertEqual("a" * length, resolved("A" * length))
+        for answer in ("refs/heads/main", *("a" * length for length in (39, 41, 63, 65))):
+            with (
+                self.subTest(answer=answer),
+                self.assertRaisesRegex(RuntimeContractError, "^The base did not resolve to a commit$"),
+            ):
+                resolved(answer)
 
 
 class AnsweringGit:
@@ -1330,6 +1341,23 @@ class CheckoutRemoteTests(unittest.TestCase):
                 self.verify(url)
         with self.assertRaisesRegex(RuntimeContractError, "origin mismatch: expected example/two, found example/one"):
             self.verify("https://github.com/example/one.git", "example/two")
+
+    def test_a_github_origin_git_fetches_from_a_mirror_or_another_repository_is_refused(self) -> None:
+        # The configured URL names example/one, while the checkout's commits come from where git fetches.
+        for base, refusal in (
+            ("https://mirror.example.invalid/one.git", "not a recognizable GitHub"),
+            ("/srv/mirror/one.git", "not a recognizable GitHub"),
+            ("https://github.com/example/two.git", "origin mismatch: expected example/one, found example/two"),
+        ):
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as directory:
+                checkout = Path(directory)
+                url = "https://github.com/example/one.git"
+                for arguments in (["init", "-q"], ["remote", "add", "origin", url]):
+                    subprocess.run(["git", "-C", directory, *arguments], check=True)
+                verify_checkout_remote(checkout, "example/one")
+                subprocess.run(["git", "-C", directory, "config", f"url.{base}.insteadOf", url], check=True)
+                with self.assertRaisesRegex(RuntimeContractError, refusal):
+                    verify_checkout_remote(checkout, "example/one")
 
 
 class PrepareGitRunnerTests(unittest.TestCase):

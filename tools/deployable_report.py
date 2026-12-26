@@ -83,6 +83,7 @@ import json_writer
 import private_folder
 import whole_number
 from markdown_literal import markdown_line
+from process_exit import stated_exit
 from runtime_support import RUNTIME_NAMES, RUNTIME_TITLES
 from text_lines import program_lines
 
@@ -539,7 +540,7 @@ def _pin(arguments: argparse.Namespace) -> int:
     code, output = _run_version([path, "--version"])
     reported = output.strip()
     print(f"{program} --version: {reported}")
-    problem = f"exits {code}" if code != 0 else pin_problem(reported, wanted)
+    problem = f"exits {stated_exit(code)}" if code != 0 else pin_problem(reported, wanted)
     if problem is not None:
         print(f"::error::{program} {problem}")
         return 1
@@ -569,7 +570,7 @@ def _bash(arguments: argparse.Namespace) -> int:
     code, output = _run_version([path, "--version"])
     reported = next(iter(program_lines(output.strip())), "")
     print(f"{name}: {path}: {reported}")
-    problem = f"exits {code}" if code != 0 else bash_problem(reported, arguments.at_least)
+    problem = f"exits {stated_exit(code)}" if code != 0 else bash_problem(reported, arguments.at_least)
     if problem is not None:
         print(f"::error::{name} at {path} {problem}")
         return 1

@@ -79,7 +79,7 @@ import folder_walk
 import json_reader
 import json_writer
 from audit_ai_config import CLAUDE_HOOKS
-from git_client import GitClient, GitError
+from git_client import OBJECT_NAME, GitClient, GitError
 from link_probe import is_link_or_junction
 from markdown_sections import document_headings, find_fences
 from path_containment import resolved_path
@@ -114,8 +114,6 @@ PROFILE_UNSCANNED = "the profile is never shown without its scan"
 WALK_LIMIT = 50_000
 # The most bytes of one rule source read for its lines, headings, and fences; its size is counted whole.
 READ_LIMIT = 1 << 20
-# A full object name in a SHA-1 or a SHA-256 repository, the one string the allowlist takes that is no constant.
-COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 UNKNOWN = "unknown"
 OTHER = "other"
 
@@ -358,7 +356,7 @@ def stray_strings(value: object, place: str = "profile") -> list[str]:
                 found.append(f"{place} key")
                 continue
             if place == "profile.probe" and key == "commit" and isinstance(item, str):
-                if item != UNKNOWN and not COMMIT.fullmatch(item):
+                if item != UNKNOWN and not OBJECT_NAME.fullmatch(item):
                     found.append(f"{place}.commit")
                 continue
             found.extend(stray_strings(item, f"{place}.{key}"))
@@ -809,7 +807,7 @@ def probe_commit(services: ProbeServices) -> str:
         raise ProbeError(f"git could not read the probe's own commit: {type(error).__name__} {error.kind}") from None
     except OSError as error:
         raise ProbeError(f"the probe's own file could not be read: {type(error).__name__}") from None
-    return commit if commit is not None and COMMIT.fullmatch(commit) else UNKNOWN
+    return commit if commit is not None and OBJECT_NAME.fullmatch(commit) else UNKNOWN
 
 
 @dataclass

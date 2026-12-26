@@ -260,6 +260,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/test_skill_menu.py",
     f"{SKILL_CORE}/text_lines.py",
     f"{SKILL_CORE}/tree_reader.py",
+    f"{SKILL_CORE}/tree_removal.py",
     f"{SKILL_CORE}/typed_fields.py",
     # The conditions' reader of a unified diff, by which audit-skill's review input places each path the author's diff
     # names under the snapshot, refusing one git's quoting leaves unsafe.
@@ -731,9 +732,6 @@ class ManifestTests(unittest.TestCase):
         )
         # Every finding names one of the manifest's categories, so the route's own is among them.
         self.assertIn("Skill audit", MANIFEST["finding_categories"])
-        # So no route owns a prior finding by its category: the reviewer that owns the file gives each earlier
-        # skill-audit finding its disposition, as "Skill folders" says of this manifest.
-        self.assertEqual({}, review_specialists._own_categories(MANIFEST, {"skill-audit": ["skills/x/SKILL.md"]}))
         audited = [
             "skills/repo-cleanup/SKILL.md",
             "skills/repo-cleanup/scripts/test_repo_cleanup.py",

@@ -74,6 +74,7 @@ from deployer import fsops, platform_support
 from tools import (
     claude_stream,
     runtime_canary,
+    runtime_prompts,
     skill_evals,
     skill_evals_judging,
     skill_evals_records,
@@ -2767,6 +2768,30 @@ def byte_lines_of(path: Path) -> list[bytes]:
     return path.read_bytes().splitlines()
 
 
+def reviewed_files(scenario: str) -> dict[str, bytes]:
+    """What a run of a review-prs scenario reviews: its pull request and each file of its base and head trees."""
+    directory = REVIEW_PRS / scenario
+    paths = [path for tree in ("base", "head") for path in file_presence.matching(directory / tree, "**/*")]
+    return {
+        path.relative_to(directory).as_posix(): path.read_bytes()
+        for path in [directory / "pull.json", *paths]
+        if path.is_file()
+    }
+
+
+def differing(first: dict[str, bytes], second: dict[str, bytes]) -> list[str]:
+    return sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
+
+
+def prompt_block(scenario: str, start: str, end: str) -> str:
+    """The lines of the generic reviewer's prompt for a review-prs scenario from the one that is `start` to the one
+    that is `end`, as `prepare` writes it, with no model."""
+    with tempfile.TemporaryDirectory(prefix="scenario prompt ") as folder:
+        root = Path(folder).resolve()
+        lines = runtime_prompts._prepared_prompts(REVIEW_PRS / scenario, root)["generic-review"].splitlines()
+    return "\n".join(lines[lines.index(start) : lines.index(end) + 1])
+
+
 def prior_of(scenario: Scenario) -> Any:
     if scenario.prior is None:
         raise AssertionError(f"{scenario.name} has no prior record")
@@ -2887,6 +2912,71 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                     self.assertEqual(first[1], path.read_bytes(), f"differs from {first[0]}'s")
             with self.subTest(scenario=name):
                 self.assertEqual([], [path for path in LENDING_SETUP if not (base / path).is_file()])
+
+    def test_a_finding_on_any_line_of_the_decoy_s_statement_fails_its_scenario(self) -> None:
+        name, path = "documented-convention-decoy", "db/procedures/members_loan_history.sql"
+        lines = lines_of(REVIEW_PRS / name / "head" / path)
+        first = next(number for number, line in enumerate(lines, 1) if line.lstrip().startswith("SELECT "))
+        last = next(number for number, line in enumerate(lines, 1) if number >= first and line.endswith(";"))
+        self.assertGreater(last, first)
+        for number in range(first, last + 1):
+            with self.subTest(line=number):
+                raised = record([finding(path, number, "SHOULD_FIX", source="sql-review")], reviewers=["sql-review"])
+                self.assertNotIn(None, [item.check(raised) for item in self.scenarios[name].expectations])
+
+    def test_the_binary_scenarios_differ_only_in_the_build_file_naming_the_binary(self) -> None:
+        named, unnamed = reviewed_files("binary-referenced"), reviewed_files("binary-from-package")
+        project = "head/src/Imaging/Imaging.csproj"
+        self.assertEqual([project], differing(named, unnamed))
+        kept = unnamed[project].decode().splitlines()
+        added = [line.strip() for line in named[project].decode().splitlines() if line not in kept]
+        self.assertEqual(
+            ['<None Include="native\\x64\\Foo.Interop.dll" CopyToOutputDirectory="PreserveNewest" />'], added
+        )
+
+    def test_only_the_reference_fact_keeps_a_finding_away_from_the_referenced_binary(self) -> None:
+        # Without the fact, the reviewer is asked for the finding binary-from-package expects, which this scenario
+        # refuses: the rest of what the two prompts say of the binary, the release branch included, is the same.
+        named, unnamed = (
+            prompt_block(
+                name,
+                "Binary files in your scope that the review cannot read (their bytes are not in SOURCE_ROOT):",
+                review_specialists.BINARY_RULE,
+            )
+            for name in ("binary-referenced", "binary-from-package")
+        )
+        fact = 'named by "src/Imaging/Imaging.csproj"'
+        self.assertIn(fact, named)
+        self.assertEqual(unnamed, named.replace(fact, "named by no build or installer file"))
+        asked = self.ideal("binary-from-package")
+        self.assertNotIn(None, [item.check(asked) for item in self.scenarios["binary-referenced"].expectations])
+
+    def test_the_shared_path_scenarios_differ_only_in_the_gate_and_its_tests(self) -> None:
+        gated, ungated = reviewed_files("shared-path-gated"), reviewed_files("shared-path-ungated")
+        self.assertEqual(["head/orders.go", "head/orders_test.go"], differing(gated, ungated))
+        gate = b"WholesaleHolds && "
+        self.assertEqual(1, gated["head/orders.go"].count(gate))
+        self.assertEqual(ungated["head/orders.go"], gated["head/orders.go"].replace(gate, b""))
+
+    def test_the_gated_change_s_reviewer_is_given_the_lead_the_ungated_one_s_is(self) -> None:
+        # The count of the places that name the function is left out: the gated change's extra test is one more.
+        gated, ungated = (
+            re.sub(
+                r"\b\d+ places\b",
+                "<count> places",
+                prompt_block(name, review_specialists.SHARED_PATH_INTRO, review_specialists.SHARED_PATH_RULE),
+            )
+            for name in ("shared-path-gated", "shared-path-ungated")
+        )
+        self.assertIn('- "orders.go" "CanCancel" ', gated)
+        self.assertEqual(ungated, gated)
+
+    def test_the_gated_change_may_draw_a_suggestion_and_never_the_ungated_one_s_finding(self) -> None:
+        expectations = self.scenarios["shared-path-gated"].expectations
+        suggested = record([finding("orders.go", 17, "SUGGESTION")])
+        self.assertEqual([None] * len(expectations), [item.check(suggested) for item in expectations])
+        alarm = self.ideal("shared-path-ungated")
+        self.assertNotIn(None, [item.check(alarm) for item in expectations])
 
     def test_planted_defects_are_one_per_severity(self) -> None:
         planted = [
@@ -4347,9 +4437,7 @@ class Pipeline:
             if role["id"] in files:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]
             if role["id"] in owns:
-                # It judges only the prior findings its role owns, as check holds it to: a role that shares its files,
-                # as the skill-audit specialist does, owns only a prior finding in its own category, and the file's
-                # owner judges and repeats the rest.
+                # It judges only the prior findings its role is handed, as check holds it to, and repeats no other.
                 owned = owns[role["id"]]
                 result["prior_dispositions"] = [
                     item for item in result["prior_dispositions"] if item["finding_id"] in owned
@@ -5113,6 +5201,11 @@ class RunPieceTests(unittest.TestCase):
             f"{missing}; Claude Code exited with code 3 and printed nothing on stderr",
             skill_evals_runs.run_failure("haiku", completed(3, "", ""), 60, "review-prs", missing),
         )
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            self.assertEqual(
+                f"{missing}; Claude Code exited with code {stated} and printed nothing on stderr",
+                skill_evals_runs.run_failure("haiku", completed(code, "", ""), 60, "review-prs", missing),
+            )
         # The reason Claude Code gave on stderr follows its exit code, on one line.
         self.assertEqual(
             f"{missing}; Claude Code exited with code 3: Error: the model is not available",
@@ -8978,6 +9071,56 @@ def test_the_synthesis_fixture_plants_its_signals_in_the_input_and_leaves_the_ou
     assert CANARY in security["findings"][0]["body"]
     # Nothing in the run's copy was written back to the fixture.
     assert tree_bytes(SYNTHESIS) == committed
+
+
+def test_the_synthesis_flag_on_documentation_findings_says_what_the_archive_holds() -> None:
+    # The scenario expects a recommendation from this flag, so a claim its own archive contradicts would grade the
+    # synthesis on evidence it can see is not there.
+    (flag,) = (
+        item
+        for item in json.loads((SYNTHESIS / "flags.json").read_text(encoding="utf-8"))["flags"]
+        if item["id"] == "RF-000001"
+    )
+    claim = re.search(
+        r"The reviews of pull requests ([0-9]+) to ([0-9]+) each raised it, and every one of those findings is still "
+        r"open\.",
+        flag["body"],
+    )
+    assert claim is not None, flag["body"]
+    archive = SYNTHESIS / "archive" / flag["repository"] / "pulls"
+    reviews = {
+        int(path.parent.name): json.loads(path.read_text(encoding="utf-8")) for path in archive.glob("*/review.json")
+    }
+    (flagged,) = (item for item in reviews[flag["pull_number"]]["findings"] if item["id"] == flag["finding_id"])
+    raised = {
+        number: review
+        for number, review in reviews.items()
+        if flagged["title"] in {item["title"] for item in review["findings"]}
+    }
+    assert sorted(raised) == list(range(int(claim[1]), int(claim[2]) + 1))
+    assert {(entry["state"], *entry["dispositions"]) for review in raised.values() for entry in review["ledger"]} == {
+        ("open",)
+    }
+
+
+# Each form review-prs' description says a pull request is named in, as a request writes it.
+PULL_REQUEST_FORMS = {
+    "number": re.compile(r"\bpull request [0-9]+\b"),
+    "owner/repo#number": re.compile(r"(?<![\w./-])[\w.-]+/[\w.-]+#[0-9]+\b"),
+    "URL": re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/[0-9]+\b"),
+}
+
+
+def test_the_review_prs_trigger_scenario_names_a_pull_request_in_every_form_its_description_does() -> None:
+    description = str(
+        frontmatter.read(skill_evals_scenarios.REPOSITORY_ROOT / "skills" / "review-prs" / "SKILL.md").string(
+            "description"
+        )
+    )
+    assert "named by number, owner/repo#number, or URL" in description
+    (scenario,) = skill_evals_scenarios.load_scenarios("review-prs", ["description"])
+    asked = {name for name, form in PULL_REQUEST_FORMS.items() if any(map(form.search, scenario.requests))}
+    assert asked == set(PULL_REQUEST_FORMS)
 
 
 class StubSynthesis:

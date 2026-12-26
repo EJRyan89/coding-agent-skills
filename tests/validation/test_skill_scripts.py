@@ -3086,6 +3086,7 @@ def test_command_policies_report_f_strings_without_a_readable_literal_prefix(tmp
     [
         pytest.param("pty", "import pty\npty.spawn(['ruby', '-e'])\n", id="pty"),
         pytest.param("startfile", "import os\nos.startfile('ruby')\n", id="startfile"),
+        pytest.param("startfile", "import os\nos.startfile(filepath='ruby')\n", id="startfile by keyword"),
         pytest.param(
             "loop",
             "import asyncio\n"

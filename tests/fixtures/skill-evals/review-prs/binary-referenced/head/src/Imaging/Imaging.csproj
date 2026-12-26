@@ -4,6 +4,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Foo.Interop" Version="2.4.1" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="native\x64\Foo.Interop.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

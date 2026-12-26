@@ -115,7 +115,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import atomic_file
 import calendar_date
@@ -141,6 +141,10 @@ from path_containment import resolved_path
 from path_keys import path_key
 from release_tags import is_release_tag, last_release, release_order
 from suite_names import is_suite_name
+
+if TYPE_CHECKING:
+    # For the annotation alone: this script reads runtime_support.py as text, so one it cannot read is a FAILED line.
+    from runtime_support import RuntimeTable
 
 # Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
 # file, with why.
@@ -288,13 +292,16 @@ AUDIT_QUESTIONS = (
     (
         "universal-claim",
         'for each "every", "each", "the one", "never", or "always" a docstring, contract, or design row makes, the '
-        "instance that breaks it",
+        "instance that breaks it; and for each claim that names a value by its source, as the report finalize recorded "
+        "or the milestone's issues, which check of that source its reader makes, and an input that passes the reader's "
+        "checks without coming from it",
     ),
     (
         "malformed-input",
         "for each reader of a file or record it did not just write: a wrong type at the top level and at field level, "
         "a key indexed but never validated, nesting past the recursion limit, an integer past the digit limit, "
-        "invalid UTF-8, and a directory in the file's place",
+        "invalid UTF-8, a directory, FIFO, socket, or device in the file's place, and a regular file in the place of a "
+        "folder it reads, locks, or removes",
     ),
     ("sibling", "for each fix that touched these files since their last audit, the fixed construct's twin elsewhere"),
     (
@@ -306,6 +313,27 @@ AUDIT_QUESTIONS = (
         "in another form (a short name, another case, an equivalent path)? A test that asserts the state after one run "
         "without the next run's behavior is a finding, as the pin recorded as refs/tags/<tag> after one update, which "
         "the next release's update moved without --unpin, was (#1689)",
+    ),
+    (
+        "interrupted-run",
+        "for each record a run writes more than once, what is left when the run is killed between two of those writes, "
+        "and what the next run or another reader of the record makes of it, as a run list saved without the group "
+        "about to be prepared read as all finalized; and for each decision one process reads and another acts on, what "
+        "another session can change between them, and whether the one that acts decides again under its own lock, as "
+        "an update that read its own pin and then deployed over whatever pin stood there did not",
+    ),
+    (
+        "pinned-contradiction",
+        "for each test that pins a refusal's message, a fallback, or an unknown, None, or default outcome, the "
+        "document line that promises that outcome: a test that pins what a document forbids is a finding, and so is a "
+        "test comment that concedes its output is wrong, as one saying the message names the head even when only the "
+        "base moved did",
+    ),
+    (
+        "lesson-reach",
+        "search docs/lessons.md for the names of these modules and suites, and for each pattern whose Use or Guard "
+        "names one, an instance of its Rule here that its Guard does not exercise, as recovery's own refusals were for "
+        "a preview guard that covered only those before recovery; the finding names the pattern",
     ),
     (
         "installed-copy",
@@ -345,6 +373,10 @@ TRAIN_ENTRY_OPENING = re.compile(rf"- {OWNER_AND_NAME}#[0-9]+ at `")
 TRAIN_ENTRY = re.compile(
     rf"- (?P<repository>{OWNER_AND_NAME})#(?P<pull>[0-9]+) at `(?P<head>[0-9a-f]{{7,64}})`: (?P<title>\S.*)"
 )
+REMOTE_URL_READ_ALLOWED = {
+    "remote_naming": "names the remote member_commit fetches from, by the URL git fetches from alone, so a github.com "
+    "URL that git rewrites to a mirror or a path never names one",
+}
 # Readers of one form this repository writes, not of Markdown, where markdown_sections owns reading a document's spans.
 LANGUAGE_READER_ALLOWED = {
     "TRAIN_ENTRY": "reads the head in the one place a train's entry writes it, and refuses an entry of any other form",
@@ -457,7 +489,7 @@ ADAPTED_RUNTIME_FACTS = (
         "the `SANDBOX_NEEDS` constant and the shim text on how Codex resolves paths and what its sandbox refuses",
     ),
 )
-RUNTIME_FACTS = {
+RUNTIME_FACTS: RuntimeTable[tuple[tuple[str, str], ...]] = {
     "claude-code": (
         *SHARED_RUNTIME_FACTS,
         ("agents/code-review-reviewer.md", "the subagent's frontmatter: its description, tools, model, and hooks"),

@@ -29,7 +29,7 @@ import atomic_file
 import file_presence
 import json_reader
 import json_writer
-from git_client import GitError
+from git_client import OBJECT_NAME, GitError
 from review_archive import commit_record
 from review_config import write_config
 from review_flags import add_flag
@@ -377,7 +377,7 @@ def test_the_script_run_end_to_end_prints_no_marker_on_either_stream(planted: di
     assert MARKER not in result.stderr.casefold()
     profile = printed_profile(result.stdout)
     assert profile["reviews"]["totals"]["records"] == 1
-    assert context_probe.COMMIT.fullmatch(profile["probe"]["commit"]) or profile["probe"]["commit"] == "unknown"
+    assert OBJECT_NAME.fullmatch(profile["probe"]["commit"]) or profile["probe"]["commit"] == "unknown"
 
 
 def test_a_private_term_in_a_key_stops_the_run_naming_only_the_field(planted: dict[str, Path]) -> None:
