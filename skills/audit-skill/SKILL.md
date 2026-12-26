@@ -11,7 +11,7 @@ The measurements are commands of `skill_inventory.py`, run exactly as shown. Eac
 
 ## Step 1 — Locate the skill
 
-`<SKILL_NAME>` is `$ARGUMENTS` as given, even when empty: a skill's name, or `<plugin>:<name>` for a plugin's copy, then optionally a plugin folder; the skill takes no flags.
+`<SKILL_NAME>` is `$ARGUMENTS` as given, even when empty: a skill's name, or `<plugin>:<name>` for a plugin's copy, then optionally a plugin folder; the skill takes no flags. For a request in words, such as `alpha: why is it slow?`, pass only the name of the skill it asks about, in the same form.
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" locate "<SKILL_NAME>"
