@@ -16,6 +16,9 @@ from typing import Any, ClassVar, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "validation"))
+
+from suite_discovery import pytest_base, pytest_command
 
 from conftest import GitHome, config_text, git_settings, isolated_git, quoted
 
@@ -116,15 +119,16 @@ def run_child(suite: Path, plugin: bool = True, environment: Mapping[str, str] |
     folders come and go."""
     (suite.parent / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     plugin_options = ["-p", "conftest"] if plugin else []
-    ran = subprocess.run(
-        [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", *plugin_options, str(suite)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        cwd=REPOSITORY_ROOT,
-        env={**os.environ, **(environment or {})},
-        check=False,
-    )
+    with pytest_base() as basetemp:
+        ran = subprocess.run(
+            pytest_command(str(suite), "-q", "-p", "no:cacheprovider", *plugin_options, basetemp=basetemp),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=REPOSITORY_ROOT,
+            env={**os.environ, **(environment or {})},
+            check=False,
+        )
     return ran.returncode
 
 
@@ -252,8 +256,7 @@ class IsolatedGitTests(unittest.TestCase):
 
     def test_the_shells_data_folder_is_kept_for_pwsh(self) -> None:
         # pwsh on macOS and Linux reads the modules installed for the user under XDG_DATA_HOME ahead of the home, so
-        # a data folder the shell names reaches it unchanged; git never reads the variable. Beside KEPT rather than in
-        # it, since a line added above run_child would move the start of pytest suite_discovery.py names by its line.
+        # a data folder the shell names reaches it unchanged; git never reads the variable.
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "data home"}):
             with isolated_git():
                 self.assertEqual("data home", os.environ.get("XDG_DATA_HOME"))

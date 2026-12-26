@@ -1,8 +1,4 @@
-"""Regression suite for tools/branch_protection.py, with `gh api` replaced by a fake runner.
-
-The expected settings are written here as literals, not read back from the module, so a change to what the tool
-expects fails this suite until the documented invariants in .github/CONTRIBUTING.md are revisited too.
-"""
+"""Regression suite for tools/branch_protection.py, with `gh api` replaced by a fake runner."""
 
 from __future__ import annotations
 
