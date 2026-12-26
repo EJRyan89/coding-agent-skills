@@ -2281,9 +2281,18 @@ def given_paths(args: argparse.Namespace) -> None:
     """Replaces each path the user names on the command line with its `given_path`, before any of them is read, so
     git, a reader, which takes a `..` in its tree's own path as text, and whatever opens a path a command prints all
     open one file or folder."""
-    for option in ("repo", "home", "memory_dir", "user_dir", "file", "output"):
-        if (path := getattr(args, option, None)) is not None:
-            setattr(args, option, given_path(path))
+    if getattr(args, "repo", None) is not None:
+        args.repo = given_path(args.repo)
+    if getattr(args, "home", None) is not None:
+        args.home = given_path(args.home)
+    if getattr(args, "memory_dir", None) is not None:
+        args.memory_dir = given_path(args.memory_dir)
+    if getattr(args, "user_dir", None) is not None:
+        args.user_dir = given_path(args.user_dir)
+    if getattr(args, "file", None) is not None:
+        args.file = given_path(args.file)
+    if getattr(args, "output", None) is not None:
+        args.output = given_path(args.output)
     if hasattr(args, "instructions"):
         args.instructions = [given_path(path) for path in args.instructions]
 
