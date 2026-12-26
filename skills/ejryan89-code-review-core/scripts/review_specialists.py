@@ -917,12 +917,12 @@ CLOSING_ISSUES_RULE = """- CLOSING_ISSUES_FILE holds, as JSON, the issues GitHub
   Each body is `body_lines`, its lines in order, a line longer than {piece} characters split
   across consecutive items. {closing_state}"""
 CI_RULE = """- CI_RESULTS_FILE holds, as JSON, the checks CI reported for the head under review, which are
-  its check runs, its commit statuses, and each workflow that failed, waits, or was cancelled
-  with no check run saying so: each failing check's name, conclusion, and output, and the
-  failure annotations it gave, each text cut where the file says, and the names of the checks
-  not finished and cancelled. CI ran this pull request's code, so its test names and messages
-  are the author's too. A check not finished, cancelled, or unread is not a pass: never say CI
-  passed from this file.
+  its check runs, its commit statuses, and each workflow that failed, has not finished, or was
+  cancelled with no check run saying so: each failing check's name, conclusion, and output,
+  and the failure annotations it gave, each text cut where the file says, and the names of the
+  checks not finished and cancelled. CI ran this pull request's code, so its test names and
+  messages are the author's too. A check not finished, cancelled, or unread is not a pass:
+  never say CI passed from this file.
   {ci_state}"""
 # Each pull-request text a specialist may be given (review_runtime.PULL_REQUEST_INPUTS): the input line it adds and
 # the variable the untrusted-data rule names. A role not given one has neither in its prompt. `ci-results` is no
@@ -1707,8 +1707,8 @@ def unavailable_lines(files: Sequence[str], request: dict[str, Any]) -> list[str
 
 
 def ci_disposition_rule(ids: Sequence[str]) -> str:
-    """The output contract's rule for a role's `ci_dispositions`, naming the failing checks it accounts for; nothing for a
-    role given none."""
+    """The output contract's rule for a role's `ci_dispositions`, naming the failing checks it accounts for; nothing
+    for a role given none."""
     if not ids:
         return ""
     return CI_DISPOSITION_RULE.format(ids=_listed_ids(ids))

@@ -446,7 +446,7 @@ What `prepare` found by rule about changes to functions the base branch already 
 | --- | --- | --- | --- |
 | `id` | string | yes | `K1`, `K2`, and so on, its place among the failing checks, by which reviewers account for it. |
 | `name` | string | yes | Its name as CI reported it, cut to 200 characters; `(blank name)` when its first 200 characters are whitespace. Not empty. |
-| `conclusion` | string | yes | One of `failure`, `timed_out`, `action_required`, or `startup_failure`. A commit status that failed gives `failure`, and a workflow that failed before any job ran `startup_failure`. |
+| `conclusion` | string | yes | One of `failure`, `timed_out`, `action_required`, or `startup_failure`. A commit status that failed gives `failure`, a workflow that failed before any job ran `startup_failure`, and one that failed though no check run of it did `failure` or `timed_out`. |
 | `url` | string or null | yes | Its page on GitHub, or null when GitHub gives none. |
 
 #### Request closing issues (`request.pull_request.closing_issues`)

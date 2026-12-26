@@ -584,6 +584,19 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(["-f", "owner=example", "-f", "name=one", "-f", f"head={'a' * 40}"], call[-6:])
         query = call[call.index("-f") + 1]
         self.assertIn("checkSuites(first: 100)", query)
+        # The latest attempt's runs, as the listing of check runs gives them, and the conclusions its reader fails and
+        # passes, so a suite's counts say what those runs say.
+        flat = " ".join(query.split())
+        self.assertIn(" checkRuns(first: 1, filterBy: {checkType: LATEST}) {", flat)
+        for alias, conclusions in (
+            ("failed", "FAILURE, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE"),
+            ("passed", "SUCCESS, NEUTRAL, SKIPPED"),
+        ):
+            self.assertRegex(
+                flat,
+                rf"{alias}: checkRuns\( ?first: 1,? "
+                rf"filterBy: \{{checkType: LATEST, conclusions: \[{conclusions}\]\}} ?\)",
+            )
         self.assertNotIn("description", query, "a status's description is a service's text, which no review reads")
 
     def test_each_commit_status_state_github_gives_is_read_as_the_check_it_is(self) -> None:
@@ -633,6 +646,7 @@ class GitHubTests(unittest.TestCase):
             ("FAILURE", "COMPLETED", (3, 0, 3), ("completed", "failure")),
             # A cancelled run says the workflow did not pass, but not that it failed.
             ("FAILURE", "COMPLETED", (3, 0, 2), ("completed", "failure")),
+            ("FAILURE", "COMPLETED", (3, 0, 0), ("completed", "failure")),
             ("STARTUP_FAILURE", "COMPLETED", (1, 0, 1), ("completed", "failure")),
             ("TIMED_OUT", "COMPLETED", (1, 0, 1), ("completed", "timed_out")),
             ("CANCELLED", "COMPLETED", (3, 0, 3), ("completed", "cancelled")),
