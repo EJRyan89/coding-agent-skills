@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import atomic_file
 import file_lock
 import file_presence
+import review_flags
 import skill_roots
 from review_flags import (
     FlagAlreadyResolved,
@@ -32,10 +33,21 @@ from review_flags import (
     empty_store,
     load_store,
     resolve_flag,
+    store_lock,
 )
-from review_io import FileUnreadable, PersistenceError
+from review_io import FileUnreadable, PersistenceError, ResourceLock
 from test_atomic_file import BACK_OFF, NO_WAITS, hidden_for_a_moment, without_waits
+from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 
 class FlagStoreReplacedForAMomentTests(unittest.TestCase):
@@ -77,7 +89,87 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         self.assertEqual("resolved", load_store(kept)["flags"][0]["status"])
         self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(self.path.is_symlink())
-        self.assertEqual([kept], list(kept.parent.iterdir()))
+        self.assertEqual([kept.parent / ".locks", kept], sorted(kept.parent.iterdir()))
+        self.assertEqual([self.path, kept.parent], sorted(self.path.parent.iterdir()), "no lock beside the link")
+
+    def linked_store(self) -> tuple[Path, str]:
+        """The store `self.path` is a link to, in a folder of its own, holding one flag, and that flag's ID."""
+        kept = self.path.parent / "synced" / "flags.json"
+        kept.parent.mkdir()
+        flag = add_flag(kept, category="Guideline", body="Consider a repository rule.")["id"]
+        self.path.symlink_to(kept)
+        return kept, flag
+
+    def changes(self, flag: str) -> dict[str, Callable[[], object]]:
+        """Each change of the store at `self.path`."""
+        return {
+            "add": lambda: add_flag(self.path, category="Guideline", body="New."),
+            "edit": lambda: edit_flag(self.path, flag, body="Edited."),
+            "resolve": lambda: resolve_flag(self.path, flag, "Done."),
+        }
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_store_has_one_lock_by_every_path_that_leads_to_it(self) -> None:
+        kept, _ = self.linked_store()
+        twice, folder = self.path.with_name("twice.json"), self.path.with_name("folder")
+        twice.symlink_to(self.path)
+        folder.symlink_to(kept.parent)
+        expected = kept.parent.resolve() / ".locks" / "flags.lock"
+        for path in (kept, self.path, twice, folder / kept.name):
+            with self.subTest(path=path.relative_to(self.path.parent)):
+                self.assertEqual(expected, store_lock(path).directory.resolve())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_change_through_a_link_waits_for_one_made_by_the_store_s_own_path(self) -> None:
+        # Each change reads the whole store and writes it back, so two at once would lose the first one's.
+        kept, flag = self.linked_store()
+        before = kept.read_bytes()
+        for name, change in self.changes(flag).items():
+            with (
+                self.subTest(change=name),
+                store_lock(kept),
+                mock.patch.object(review_flags, "ResourceLock", functools.partial(ResourceLock, timeout_seconds=0)),
+                self.assertRaisesRegex(PersistenceError, "another review holds it"),
+            ):
+                change()
+            self.assertEqual(before, kept.read_bytes())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_linked_store_s_lock_its_file_system_refuses_names_the_folder_the_link_leads_to(self) -> None:
+        # As for a store linked to on a network disk with no file locks, though the link lies on a local one.
+        kept, flag = self.linked_store()
+        before = kept.read_bytes()
+        held = kept.parent.resolve() / ".locks" / "flags.lock.held"
+        for name, change in self.changes(flag).items():
+            with (
+                self.subTest(change=name),
+                mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
+                self.assertRaises(PersistenceError) as raised,
+            ):
+                change()
+            message = str(raised.exception)
+            self.assertTrue(message.startswith(f"Cannot lock {held}: No locks available"), message)
+            self.assertTrue(message.endswith("; keep the flag store on a local disk"), message)
+            self.assertEqual(before, kept.read_bytes())
+
+    @DENIABLE
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_linked_store_needs_only_the_folder_the_link_leads_to_writable(self) -> None:
+        kept, flag = self.linked_store()
+        shutil.rmtree(kept.parent / ".locks")
+        before = kept.read_bytes()
+        self.path.parent.chmod(0o555)
+        self.addCleanup(self.path.parent.chmod, 0o755)
+        kept.parent.chmod(0o555)
+        self.addCleanup(kept.parent.chmod, 0o755)
+        for name, change in self.changes(flag).items():
+            with self.subTest(change=name), self.assertRaisesRegex(PersistenceError, "Cannot prepare lock parent"):
+                change()
+            self.assertEqual((before, [kept]), (kept.read_bytes(), list(kept.parent.iterdir())))
+        kept.parent.chmod(0o755)
+        for change in self.changes(flag).values():
+            change()
+        self.assertEqual(["resolved", "open"], [item["status"] for item in load_store(kept)["flags"]])
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_each_change_of_a_store_linked_to_nothing_is_refused_naming_the_link_and_the_old_flags_kept(self) -> None:
@@ -88,12 +180,7 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         flag = add_flag(self.path, category="Guideline", body="Consider a repository rule.")["id"]
         away = kept.parent.rename(self.path.parent / "away")
         entries = sorted(self.path.parent.iterdir())
-        changes: dict[str, Callable[[], object]] = {
-            "add": lambda: add_flag(self.path, category="Guideline", body="New."),
-            "edit": lambda: edit_flag(self.path, flag, body="Edited."),
-            "resolve": lambda: resolve_flag(self.path, flag, "Done."),
-        }
-        for name, change in changes.items():
+        for name, change in self.changes(flag).items():
             with (
                 self.subTest(change=name),
                 self.assertRaisesRegex(
@@ -112,6 +199,8 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         self.path.symlink_to(self.path.parent / "disk" / "flags.json")
         with self.assertRaises(file_presence.LinkToNothing):
             add_flag(self.path, category="Guideline", body="New.")
+        with self.assertRaises(file_presence.LinkToNothing):
+            store_lock(self.path)
         self.assertEqual([self.path], list(self.path.parent.iterdir()))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")

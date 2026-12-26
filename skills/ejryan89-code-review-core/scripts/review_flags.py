@@ -15,7 +15,7 @@ import json_writer
 from atomic_file import is_read_only, replaced_file
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
-from review_io import ResourceLock, atomic_write_json, read_json, record_present
+from review_io import ResourceLock, atomic_write_json, locks_folder, read_json, record_present
 from review_records import FINDING_ID, FLAG_ID
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
@@ -73,8 +73,9 @@ WRITES_OUTSIDE_WORKSPACE = "the flag store and its lock, in .coding-agent-skills
 
 
 def store_lock(path: Path) -> ResourceLock:
-    """The lock every change to the flag store at `path` is made under, in the `.locks` folder beside it."""
-    return ResourceLock(path.parent / ".locks" / "flags.lock", place=FLAGS_LOCK_PLACE)
+    """The lock every change to the flag store at `path` is made under, one for every path that leads to the store
+    (`locks_folder`)."""
+    return ResourceLock(locks_folder(path) / "flags.lock", place=FLAGS_LOCK_PLACE)
 
 
 def default_flags_path() -> Path:
