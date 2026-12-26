@@ -1820,15 +1820,16 @@ or removed fails validation until its pattern follows it.
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
   which a writer asks of a path as given before it resolves it; `atomic_file:replaced_file`, which refuses one where a
-  file the user keeps is written; `atomic_file:replace_bytes`, which replaces the link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
-  scripts, which also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would
-  put the file wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
+  file the user keeps is written; `atomic_file:replace_bytes`, which replaces the link itself;
+  `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and scripts, which
+  also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would put the file
+  wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
   first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
   nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
   which places a link to nothing at each file every driven command reads and fails a run that names it as another
-  kind, refuses it otherwise than a missing file, creates the file it leads to, or, at an input the driver's
-  `handed_to_writer` names, does anything but refuse it,
+  kind, refuses it otherwise than a missing file, creates the file it leads to, or, at an input its
+  driver hands to a writer, does anything but refuse it,
   `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_to_nothing_is_refused_naming_the_link_with_the_link_kept_and_nothing_made`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::FilePresenceTests::test_a_link_to_nothing_reads_as_missing_and_occupies_its_place`,
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
