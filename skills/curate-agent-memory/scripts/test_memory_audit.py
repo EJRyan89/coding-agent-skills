@@ -817,11 +817,12 @@ class MemoryAuditTests(unittest.TestCase):
 
     @LINKABLE
     def test_a_cited_path_climbing_out_after_a_relative_link_inside_is_judged_by_the_repositorys_reader(self) -> None:
-        # The same through a link whose text is relative, which a junction's never is.
+        # The same through a link whose text is relative, which a junction's never is, written with the platform's own
+        # separator, since Windows refuses to follow one whose text is `a/b`.
         outside = self.elsewhere()
         write(outside / "rule.md", "Rule.\n")
         (self.repo / "a" / "b").mkdir(parents=True)
-        (self.repo / "rdeep").symlink_to("a/b", target_is_directory=True)
+        (self.repo / "rdeep").symlink_to(Path("a/b"), target_is_directory=True)
         shared = directory_link(self.repo / "shared", outside)
         self.cited_unplaced_and_unread(["rdeep/../../../repo/shared/rule.md"], shared, outside)
 
