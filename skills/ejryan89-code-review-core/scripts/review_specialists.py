@@ -2717,10 +2717,10 @@ def _write_role(
 
 
 def role_reads(role: dict[str, Any], work: Path, request: dict[str, Any], reviewer_root: Path | None) -> list[str]:
-    """Every path a role that is withheld a pull-request text may read, for the reviewer guard to hold it to: its own
-    files, the analyzer inventory, the snapshot, the trusted reviewer files, each pull-request text it is given, and
-    the head's check runs, which every role is given. The rest of the run, whose request and other roles' prompts hold
-    the texts it is withheld, stays out of its reach."""
+    """Every path a role withheld the description or the comments may read, for the reviewer guard to hold it to: its
+    own files, the analyzer inventory, the snapshot, the trusted reviewer files, each pull-request text it is given,
+    and the head's check runs, which every role is given. The rest of the run, whose request and other roles' prompts
+    hold the texts it is withheld, stays out of its reach."""
     identity = role["id"]
     own = ["prompt.md", "files.txt", "design-files.txt", "diff", "other-changes.diff", "other-files.txt", "result.json"]
     paths = [work / f"{identity}.{suffix}" for suffix in own]
