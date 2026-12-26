@@ -1547,6 +1547,7 @@ SNAPSHOT_READER_REACHES_JUDGED = frozenset(
         "missing_reason",
         "present",
         "read_only",
+        "replaced_file",
         "require",
         "status",
         "text",
