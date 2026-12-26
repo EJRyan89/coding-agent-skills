@@ -4840,13 +4840,16 @@ class AttemptMarkTests(GuardFixture):
         self.assertTrue(log.is_dir(), "the folder is left as it is")
 
     def test_an_untracked_claim_of_a_role_whose_id_names_no_log_is_denied_naming_it(self) -> None:
+        # An ID holding a dot, such as another role's result name, is one.
         state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
-        state["roles"][0]["id"] = "C#-review"
-        state["attempts"] = {"C#-review": 0, "sql-review": 0}
-        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
-        reason = guard.decide(self.claim_event(), stops=False)
-        self.assertEqual(f"{self.UNLOGGED}no read log is named for the role ID 'C#-review'.", reason)
-        self.assert_no_claim("the claim is not made")
+        for identity in ("C#-review", "sql-review.result.json"):
+            with self.subTest(identity=identity):
+                state["roles"][0]["id"] = identity
+                state["attempts"] = {identity: 0, "sql-review": 0}
+                (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+                reason = guard.decide(self.claim_event(), stops=False)
+                self.assertEqual(f"{self.UNLOGGED}no read log is named for the role ID '{identity}'.", reason)
+                self.assert_no_claim("the claim is not made")
 
     def test_a_tracked_claim_with_a_folder_where_its_log_goes_is_denied_naming_it(self) -> None:
         # A folder in the log's place is neither a claim held nor a log the claim can make, so the claim is denied

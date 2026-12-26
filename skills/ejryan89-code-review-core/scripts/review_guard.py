@@ -320,6 +320,9 @@ CLAIMS: Path | None = None
 # as the hook's denial, rather than every command that imports this module.
 REVIEWER = "code-review-reviewer"
 FIRST = "read the prompt file your task names first"
+# A role's ID, which names its files as `<ID>.<kind>`. It holds no dot, so no role's file begins with the name of
+# another's result, which `holds_result` rests on: a reviewer manifest that gives another ID is refused by this pattern
+# (`validate_adapter_manifest`), and so is a claim of one.
 ROLE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 Claim = tuple[Path, dict[str, Any]]
 # How old, in seconds, a claim that does not parse must be before a new claim prunes it: many times the hook's
@@ -470,7 +473,8 @@ def beside_result(result: Path, ending: str) -> Path:
 
 def holds_result(path: Path, result: Path) -> bool:
     """Whether `path` may be, or lie in, `result` or a file kept beside it: one `beside_result` names, whatever its
-    ending, or the copy, named with a dot before it, that `atomic_file` writes either through."""
+    ending, or the copy, named with a dot before it, that `atomic_file` writes either through. No other role's own file
+    is one, since a `ROLE_ID` holds no dot."""
     return any(may_begin_as(path, result.with_name(f"{start}{result.name}")) for start in ("", "."))
 
 
