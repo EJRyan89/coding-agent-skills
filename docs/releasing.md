@@ -75,13 +75,13 @@ The issues are the pass's record, and the milestones hold them. A pass's defects
 
 ## Before a push
 
-A push publishes its commits at once, before any tag, so the scan before a tag can only report a private name that is already public. An owner who keeps a private list can have git scan each push first. Nothing in the repository installs this hook, and no session does: the owner writes two lines to `pre-push` in the clone's `.git/hooks` folder, `#!/bin/sh` and the line below, and makes the file executable, naming in place of `python` the Python that runs this repository's tools when it goes by another name:
+A push publishes its commits at once, before any tag, so the scan before a tag can only report a private name that is already public. An owner who keeps a private list can have git scan each push first. Nothing in the repository installs this hook, and no session does: the owner writes `#!/bin/sh`, then the line below, to `pre-push` in the clone's `.git/hooks` folder and makes the file executable, naming in place of `python` the Python that runs this repository's tools when it goes by another name:
 
 ```bash
 exec python -B "$(git rev-parse --git-common-dir)/../tools/private_scan.py" --push "$1"
 ```
 
-Every linked worktree shares the hook, and it runs the hub's copy of the tool, so no branch can weaken it. The shepherd's next tick names the hook once, as a changed one ([The hub-state check](parallel-sessions.md#the-hub-state-check)).
+Every linked worktree shares the hook, and it runs the hub's copy of the tool, so no branch can weaken it. The shepherd's next tick names the hook once, as added ([The hub-state check](parallel-sessions.md#the-hub-state-check)).
 
 It reads what the push would publish: each commit no tracking ref of the remote holds, with its message, author, and committer, each path the commit adds or renames to, and each version of a file it adds, then the name of each new branch or tag and each annotated tag's message. A commit a merge brings in is read unless a tracking ref holds it, so a stale fetch means more is read, never less. It prints `SCANNED` with how much it read, then `CLEAN` and the push goes on, or a `HIT` line for each place that holds a term and `MATCHED`, and git stops the push; a push that only deletes refs prints `NOTHING_PUBLISHED` and goes on. `FAILED not scanned:` with the reason stops it too, a list that cannot be read among them. As in the scan before a tag, no line prints a term.
 

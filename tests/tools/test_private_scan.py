@@ -71,6 +71,29 @@ class RecordingClient(GitClient):
         return super().run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
 
 
+class ShortClient(RecordingClient):
+    """A client that cuts the end off git's answer to the request whose stdin names `cut`."""
+
+    def __init__(self, cut: str) -> None:
+        super().__init__()
+        self.cut = cut.encode("ascii")
+
+    @override
+    def run(
+        self,
+        arguments: Sequence[str],
+        *,
+        directory: str | Path | None = None,
+        timeout: float | None = None,
+        input_bytes: bytes | None = None,
+        pattern: str | None = None,
+    ) -> GitResult:
+        answer = super().run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
+        if input_bytes is None or self.cut not in input_bytes:
+            return answer
+        return GitResult(answer.returncode, answer.stdout[:-2], answer.stderr)
+
+
 class StageClient(GitClient):
     """A client whose git answers each subcommand `answers` names, read past git's own options, with its result, or
     raises its error, and runs any other. An answer's text may name `{f.txt}`, the blob HEAD holds there."""
@@ -1264,6 +1287,55 @@ def test_an_annotated_tag_is_read_through_every_tag_it_names(
     )
 
 
+def test_a_header_that_goes_on_over_several_lines_is_read_whole(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    headers, _, message = git(clone, "cat-file", "commit", "HEAD").partition("\n\n")
+    longer = "gpgsig one\n two\n qzvtwo\n qzvsix\nmergetag one\n two\n a qzvone"
+    signed = f"{headers}\n{longer}\n\n{message}\n"
+    name = git(clone, "hash-object", "-t", "commit", "-w", "--stdin", stdin=signed.encode("utf-8"))
+    git(clone, "update-ref", "refs/heads/main", name)
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (
+        1,
+        [f"HIT {name[:12]} gpgsig term 2", f"HIT {name[:12]} mergetag term 1", "MATCHED"],
+    )
+
+
+def test_a_tag_whose_object_line_cannot_be_read_is_no_answer(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name, text = "1" * 40, "object qzvone\ntype commit\n\na tag\n"
+    client = StageClient({"cat-file": GitResult(0, f"{name} tag {len(text)}\n{text}\n", "")})
+    found = scan(listed, clone, capsys, f"qzvone {name} refs/tags/qzvone {ABSENT}\n", client=client)
+    assert found == (1, ["FAILED not scanned: git cat-file printed a tag this cannot read for refs/tags/[term 1]"])
+
+
+def test_every_batch_of_objects_is_read_and_a_short_answer_to_a_later_one_is_no_answer(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(private_scan, "BATCH_OBJECTS", 2)
+    texts = {"a.txt": "one\n", "b.txt": "two\n", "c.txt": "three\n", "d.txt": "a qzvone\n"}
+    head = commit(clone, dict(texts))[:12]
+    main = update(clone, "refs/heads/main")
+    names = [git(clone, "rev-parse", f"HEAD:{path}") for path in texts]
+    client = RecordingClient()
+    assert scan(listed, clone, capsys, main, client=client) == (
+        1,
+        [
+            "SCANNED 1 commits, 4 file versions, 1 refs, 0 already published",
+            f"HIT {head} d.txt:1 term 1",
+            "MATCHED",
+        ],
+    )
+    asked = [given for arguments, given in client.calls if subcommand(arguments) == "cat-file"]
+    assert [f"{first}\n{second}\n".encode() for first, second in (names[:2], names[2:])] == asked[1:3]
+    assert scan(listed, clone, capsys, main, client=ShortClient(names[3])) == (
+        1,
+        ["FAILED not scanned: git cat-file printed no blob for d.txt that this can read"],
+    )
+
+
 def test_a_commit_a_merge_brings_in_is_read_until_a_tracking_ref_holds_it(
     clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1488,6 +1560,34 @@ def test_a_branch_that_merged_main_is_held_to_what_main_publishes(
     commit(clone, {"table.txt": "an ordinary qzvone\nand more\n"})
     first = "SCANNED 3 commits, 2 file versions, 1 refs, 1 already published"
     assert scan(listed, clone, capsys, update(clone, "refs/heads/topic")) == (0, [first, "CLEAN"])
+
+
+def test_a_line_any_commit_the_push_leaves_the_remote_at_holds_is_left_out(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The topic leaves main where the file holds one line, then merges main where it holds the other in its place.
+    published(clone, {"table.txt": "a first qzvone\n"})
+    git(clone, "switch", "-q", "-c", "topic")
+    commit(clone, {"topic.txt": "one\n"})
+    git(clone, "switch", "-q", "main")
+    published(clone, {"table.txt": "a second qzvone\n"})
+    git(clone, "switch", "-q", "topic")
+    git(clone, "merge", "-q", "-m", "a merge", "main")
+    commit(clone, {"table.txt": "a first qzvone\na second qzvone\n"})
+    first = "SCANNED 3 commits, 2 file versions, 1 refs, 2 already published"
+    assert scan(listed, clone, capsys, update(clone, "refs/heads/topic")) == (0, [first, "CLEAN"])
+
+
+def test_a_term_twice_on_one_line_is_one_hit_though_one_place_runs_over_the_line_break(
+    clone: Path, listed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = "a qzvtwo qzvsix, then qzvtwo\nqzvsix\n"
+    head = commit(clone, {"table.txt": text}, text)[:12]
+    code, lines = scan(listed, clone, capsys, update(clone, "refs/heads/main"))
+    assert (code, lines[1:]) == (
+        1,
+        [f"HIT {head} message:1 term 2", f"HIT {head} table.txt:1 term 2", "MATCHED"],
+    )
 
 
 def test_with_no_tracking_ref_nothing_counts_as_published(
