@@ -93,6 +93,24 @@ class PackageTests(unittest.TestCase):
         self.assertEqual((0, "PACKAGE"), (status, list(grouped)[-1]))
         return grouped
 
+    def test_a_repository_root_whose_dot_dot_follows_a_link_is_the_one_the_system_opens(self) -> None:
+        # Linux and macOS follow `links` before the `..`, so they open the repository beside where it leads; Windows
+        # takes the `..` by name, so it opens the one beside `links`.
+        (self.root / "elsewhere" / "deep").mkdir(parents=True)
+        link_directory(self.root / "elsewhere" / "deep", self.root / "links")
+        for repository in (self.root / "repo", self.root / "elsewhere" / "repo"):
+            (repository / "src" / "App").mkdir(parents=True)
+            (repository / "src" / "App" / "App.csproj").write_text(SDK_PROJECT, encoding="utf-8")
+            (repository / "App.sln").write_text(SOLUTION, encoding="utf-8")
+        opened = "repo" if sys.platform == "win32" else "elsewhere/repo"
+        spelled = str(self.root / "links" / ".." / "repo")
+        with contextlib.redirect_stdout(io.StringIO()):
+            packages.main(
+                ["package", "--repo-root", spelled, "--solution", "App.sln", "--file-list", str(self.file_list)],
+                self.services,
+            )
+        self.assertEqual([f"{opened}/src/App/App.csproj"], self.msbuild.evaluated())
+
     def test_the_package_check_never_writes_a_package_reference_or_a_configuration(self) -> None:
         before = sorted(path.relative_to(self.root) for path in self.root.rglob("*"))
         self.assertEqual([["Roslynator.Formatting.Analyzers", "missing"]], self.package_lines()["PACKAGE"])

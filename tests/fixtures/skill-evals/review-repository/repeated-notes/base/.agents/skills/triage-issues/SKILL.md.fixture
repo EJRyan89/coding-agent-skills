@@ -1,0 +1,7 @@
+---
+name: triage-issues
+description: Group this repository's open issues by label. Use it when asked what is open or what to work on next.
+allowed-tools: Bash(gh issue list *) PowerShell(gh issue list *)
+---
+
+Read and follow `../../../.claude/skills/triage-issues/SKILL.md`, a path relative to this file, as the authoritative workflow.

@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "example/report-exports",
   "number": 7,
-  "title": "Let the cache trim skip an entry already removed",
+  "title": "Say which cache entries the trim keeps",
   "base_ref": "main",
-  "head_ref": "trim-race",
+  "head_ref": "trim-comment",
   "threads": [],
   "manifest_path": ".claude/skills/review-repository/references/specialists.json"
 }

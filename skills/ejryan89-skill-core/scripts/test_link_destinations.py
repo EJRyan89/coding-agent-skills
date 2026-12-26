@@ -9,7 +9,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import link_destinations as reader
 from link_destinations import Destination, link_destinations, written_destination
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import assert_reads_per_character
 
 
 def urls(*lines: str) -> list[str]:
@@ -97,6 +100,24 @@ def test_a_link_after_a_long_unmatched_backtick_run_is_read() -> None:
     # The line opens with text, since one that opens with the run is a fence's opener. How the time to read such a line
     # grows is held by test_markdown_sections.py's scaling tests of code_spans, which this reader blanks spans through.
     assert urls("See " + "`" * 4_096 + " [x](y.md) " + "a" * 4_096) == ["y.md"]
+
+
+@pytest.mark.parametrize(("depth", "read"), [(3, 1), (32, 1), (33, 0)])
+def test_a_bare_destination_nests_as_many_parentheses_as_github_reads(depth: int, read: int) -> None:
+    assert urls(f"[a]({'(' * depth}x{')' * depth})") == ["(" * depth + "x" + ")" * depth] * read
+
+
+def test_a_link_inside_parentheses_nested_too_deep_is_still_read() -> None:
+    assert urls("[a](" * 40 + "x.md)") == ["x.md"]
+
+
+@pytest.mark.parametrize("piece", ["[a](", "[a](b) ", "[a](<b "])
+def test_a_line_eight_times_as_long_is_read_in_about_eight_times_the_work(piece: str) -> None:
+    def read(line: str) -> object:
+        return link_destinations([line])
+
+    assert_steps_in_proportion(read, piece * 200, piece * 1600, 8, derived_bound(8, 60))
+    assert_reads_per_character(read, piece * 1600, 60, [reader], ["without_code_spans"])
 
 
 def test_a_link_in_a_code_block_is_code() -> None:

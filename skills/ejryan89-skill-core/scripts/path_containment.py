@@ -8,6 +8,7 @@ the other. So a `..` that climbs out of the tree, another drive, and a sibling w
 with the tree's are each outside. A caller that must follow links resolves both paths first and compares the results;
 one that must never follow them compares the paths as written, and `resolved_path` is the one that follows them for a
 path taken from input or the environment, and `strictly_resolved_path` the one that also needs each part there.
+`named_path` is the one reading of a `..` in a path the user names, taken before a tree is chosen from it.
 `posix_within` compares a `/`-separated name a listing gives, such as a repository path git lists, by text, case and
 all.
 
@@ -77,6 +78,17 @@ def resolved_path(path: StrPath) -> Path:
     handler of OSError catches, so a later stat or write of the path refuses the loop in the caller's own words, the
     same on every supported version."""
     return Path(os.path.realpath(path))
+
+
+def named_path(path: Path) -> Path:
+    """`path`, a file or folder the user names, with a `..` in it read as the system opens the path: the part up to its
+    last `..` resolved (`resolved_path`), so on Linux and macOS a `..` after a link steps back from where the link
+    leads, and on Windows it drops the name before it. The names after the last `..`, and a path holding none, are kept
+    as named, so a caller's reader judges a link among them as it would in any other path."""
+    if ".." not in path.parts:
+        return path
+    last = max(index for index, part in enumerate(path.parts) if part == "..")
+    return resolved_path(Path(*path.parts[: last + 1])).joinpath(*path.parts[last + 1 :])
 
 
 def strictly_resolved_path(path: StrPath) -> Path:

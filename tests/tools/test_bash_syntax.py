@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import itertools
 import re
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, override
 from unittest import mock
 
 import pytest
@@ -18,6 +22,7 @@ import bash_agreement
 import bash_syntax
 from bash_agreement import PINNED_FROM_BASH
 from bash_syntax import BashSyntaxError
+from test_steps_in_proportion import steps
 
 from deployer import platform_support
 
@@ -442,6 +447,159 @@ def test_a_documented_limit_text_nested_past_the_recursion_limit_which_bash_read
     assert bash_agreement.bash_verdicts([text])[text][0]
     with pytest.raises(bash_syntax.NotRead, match=r"^it nests deeper than the reader follows$"):
         bash_syntax.parse(text)
+
+
+READ_AGAIN = r"^it has to be read again more often than the reader follows$"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("echo " + "$((${a:-" * 14 + "1" + "}))" * 14, id="an expansion in arithmetic, closed"),
+        pytest.param("$((${" * 100, id="an expansion in arithmetic"),
+        pytest.param("$[${" * 100, id="an expansion in the deprecated arithmetic"),
+        pytest.param("((<(" * 100, id="a process substitution in an arithmetic command"),
+        pytest.param("a[${$((" * 100, id="an expansion in a subscript"),
+        pytest.param("cat <<E\n" + "$((${" * 100, id="a here-document's body"),
+    ],
+)
+@pytest.mark.parametrize(
+    "read", [bash_syntax.parse, bash_syntax.simple_commands, bash_syntax.every_command, bash_syntax.uncommented_text]
+)
+def test_a_documented_limit_text_read_again_too_often_is_an_error(read: Callable[[str], object], text: str) -> None:
+    # Each took a time that grew with a power of its nesting.
+    for _ in range(2):
+        with pytest.raises(bash_syntax.NotRead, match=READ_AGAIN):
+            read(text)
+    assert bash_syntax.awaits_more(text)
+
+
+@pytest.mark.parametrize(
+    ("opened", "closed", "levels"),
+    [("$((${a:-", "}))", 5), ("$(( $(", "1) ))", 40), ("$(", ")", 50), ('"$(', ')"', 50), ("$((", "))", 200)],
+)
+def test_nesting_no_script_writes_is_still_read(opened: str, closed: str, levels: int) -> None:
+    text = "echo " + opened * levels + "1" + closed * levels
+    assert bash_syntax.simple_commands(text)
+
+
+# What Bash's grammar is made of, joined into texts that make a reader go over them again.
+PIECES = ["(", "((", "$((", "$(", "${", "`", ")", "))", "}", "'", '"', "[", "$[", "]", "a", "a[", "=", "<("]
+PIECES += [
+    "<<E\n",
+    "\n",
+    " ",
+    ";",
+    "case a in ",
+    "esac",
+    "\\",
+    "$'",
+    "{ ",
+    "for ",
+    "if ",
+    "#",
+    "$$",
+    "|",
+    "&&",
+    "~",
+    "$a",
+]
+
+
+def test_every_step_the_reader_takes_is_counted() -> None:
+    counts: list[bash_syntax.Looks] = []
+
+    class Counted(bash_syntax.Looks):
+        def __init__(self, text: str) -> None:
+            super().__init__(text)
+            counts.append(self)
+
+    def read(text: str) -> None:
+        with contextlib.suppress(BashSyntaxError):
+            bash_syntax.simple_commands(text)
+
+    # Reading a character takes a few dozen steps at most, most of them an operator's search among OPERATORS. A loop
+    # that goes over the text without counting takes more for each look counted.
+    repeated = ["".join(pieces) for size in (1, 2) for pieces in itertools.product(PIECES, repeat=size)]
+    texts = [*(text * (1600 // len(text)) for text in repeated), *(piece + "a" * 1600 for piece in PIECES)]
+    with mock.patch.object(bash_syntax, "Looks", Counted):
+        for text in texts:
+            counts.clear()
+            taken = steps(read, text)
+            [_, count] = counts
+            given = bash_syntax.LOOKS_PER_CHARACTER * len(text) + bash_syntax.LOOKS_BESIDE
+            # The reading numbers each character's line once, too, a step for each.
+            assert taken <= 45 * (given - count.left) + len(text) + 200, text[:20]
+
+
+@pytest.mark.parametrize(
+    ("text", "counted"),
+    [
+        pytest.param("'" + "a" * 1600 + "'", 1600, id="a quoted string"),
+        pytest.param("((" + "'" + "a" * 1600 + "'))", 1600, id="a quoted string in an arithmetic command"),
+        pytest.param("((" * 9 + "'" + "a" * 1600, 1600, id="a quoted string never closed"),
+        pytest.param("cat <<'E'\n" + "a" * 1600 + "\nE\n", 1600, id="a here-document's line"),
+        pytest.param("~" + "a" * 1600, 1600, id="a user after a tilde"),
+        pytest.param('"$' + "a" * 1600 + '"', 1600, id="a variable's name"),
+        # Read once as the word's own characters, and once more for each `$'...'`.
+        pytest.param("declare a[" + "b" * 1600 + "$'c'" * 3, 4 * 1600, id="a subscript before an ANSI-C string"),
+        pytest.param("b" * 1600 + "$'c'" * 3, 4 * 1600, id="a name before an ANSI-C string"),
+    ],
+)
+def test_text_read_in_a_call_or_a_loop_of_its_own_is_counted(text: str, counted: int) -> None:
+    # Each is read without the lexer's peek, so nothing else counts its characters. A search takes no step of its own,
+    # so the count above cannot see one.
+    looks = bash_syntax.Looks(text)
+    given = looks.left
+    with contextlib.suppress(BashSyntaxError):
+        bash_syntax.parse(text, looks=looks)
+    assert given - looks.left >= counted
+
+
+@pytest.mark.parametrize("piece", ["a", "\\a", "$%", "''a"])
+@pytest.mark.parametrize("form", ["echo {}", 'echo "{}"', "b={}"])
+def test_a_word_s_text_is_joined_once(form: str, piece: str) -> None:
+    text = form.format(piece * 400)
+    made: list[int] = []
+
+    part = bash_syntax.Part
+
+    def counted(kind: str, text: str = "", quoted: bool = False) -> bash_syntax.Part:
+        made.append(len(text))
+        return part(kind, text, quoted)
+
+    with mock.patch.object(bash_syntax, "Part", counted):
+        bash_syntax.parse(text)
+    assert 400 <= sum(made) <= 4 * len(text)
+
+
+def test_a_here_document_s_continued_line_is_joined_once() -> None:
+    text = "cat <<E\n" + "a\\\n" * 400 + "\nE\n"
+    copied: list[int] = []
+
+    class Counted(list[int]):
+        @override
+        def __getitem__(self, index: Any) -> Any:
+            found = super().__getitem__(index)
+            copied.append(len(found) if isinstance(index, slice) else 0)
+            return Counted(found) if isinstance(index, slice) else found
+
+        @override
+        def __add__(self, other: Any) -> Any:
+            copied.append(len(self) + len(other))
+            return Counted([*self, *other])
+
+    next_line = bash_syntax.Lexer.next_line
+
+    def counted(lexer: bash_syntax.Lexer) -> tuple[str, list[int]]:
+        line, places = next_line(lexer)
+        return line, Counted(places)
+
+    with mock.patch.object(bash_syntax.Lexer, "next_line", counted):
+        tokens = bash_syntax.Lexer(text, lines=bash_syntax.source_lines(text)).run()
+    (document,) = [token for token in tokens if isinstance(token, bash_syntax.HereDocument)]
+    assert (document.body, document.closed) == ("a" * 400, True)
+    assert sum(copied) <= 4 * len(text)
 
 
 # Texts where reading a file and evaluating a string could part: an empty text, a comment, an unterminated
