@@ -2584,7 +2584,9 @@ def _populate_snapshot(
         metadata[SNAPSHOT_EXTRACTED] = dict(sorted(extracted.items()))
     if held:
         metadata[SNAPSHOT_HELD] = dict(sorted(held.items()))
-    atomic_write_json(destination / SOURCE_SNAPSHOT_MANIFEST, metadata)
+    # Written whatever its size, since every script that reads the manifest takes it whole. The file-count limit holds
+    # the files it keeps and can fetch, but only the head's own tree bounds the paths it lists as excluded.
+    atomic_write_json(destination / SOURCE_SNAPSHOT_MANIFEST, metadata, maximum_bytes=None)
     # The hashes were computed from the bytes just written, in this process; re-reading them proves nothing more.
     return verify_source_snapshot(destination, expected_repository=repository, expected_commit=commit, contents=False)
 

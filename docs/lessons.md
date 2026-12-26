@@ -1112,12 +1112,14 @@ or removed fails validation until its pattern follows it.
 ### What one step accepts, every later step can read and write
 
 - **Rule:** A value a step accepts is one every later step can write and read back, so a reader refuses what the
-  writer cannot hold, such as a non-finite number or text UTF-8 cannot encode.
+  writer cannot hold, such as a non-finite number or text UTF-8 cannot encode, and a writer refuses a file larger than
+  its reader reads.
 - **Why:** A value the first step accepted and a later one cannot write ends the run part-way, after state has
   changed.
 - **Use:** `json_writer:dumps` for JSON text and `json_writer:write` for a JSON file, which refuse a non-finite
   number, a lone surrogate, and what `json_reader:loads` refuses on the read-back, by name, at the write;
-  `review_io:atomic_write_json`, which writes through them, `review_io:read_json`, `typed_fields:FieldReader`, and
+  `review_io:atomic_write_json`, which writes through them and refuses a file larger than the bound its
+  reader gives `review_io:read_json`, the same one when neither names it; `typed_fields:FieldReader`; and
   `json_reader:loads`, which refuses a number too large for a float before it becomes an infinity the writer refuses,
   and a lone surrogate the writer cannot encode.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_json_writer.py::RefusalTests`,
@@ -1125,10 +1127,11 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::AcceptanceTests::test_what_the_reader_accepts_the_writer_writes`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_writer_is_the_one_writer_of_json`,
   `tests/validation/test_python_checks.py::test_json_write_policy_refuses_a_json_write_outside_json_writer`,
-  `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_content_the_parser_refuses_or_utf8_cannot_hold_is_a_persistence_error`
+  `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_content_the_parser_refuses_or_utf8_cannot_hold_is_a_persistence_error`,
+  `skills/ejryan89-code-review-core/scripts/test_review_io.py::AtomicWriteTests::test_what_atomic_write_json_writes_read_json_reads_and_a_byte_more_is_refused_leaving_the_file`
 - **Search for:** `rg -n "json\.dumps?\(" | rg -v allow_nan=False`; `write_text(json.dumps(`; input written back
   without the later reader's pass.
-- **Examples:** #1552, #1634, #1874, #1906, #2006, #2039
+- **Examples:** #1552, #1634, #1874, #1906, #2006, #2039, #3909
 
 ### A record separator is one the data cannot hold
 

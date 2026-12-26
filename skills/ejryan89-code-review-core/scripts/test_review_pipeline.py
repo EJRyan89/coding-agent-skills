@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -31,6 +32,7 @@ import review_canary
 import review_dispatch
 import review_documents
 import review_guard as guard
+import review_io
 import review_languages
 import review_pipeline as rp
 import review_reporting
@@ -1059,6 +1061,31 @@ class GenericReviewTests(PipelineFixture):
         )
         self.assertEqual("F001", record["findings"][0]["id"])
         self.assertFalse(run.exists(), "a finalized run directory is removed")
+
+    def test_a_run_no_later_step_could_read_back_fails_prepare_and_publishes_no_run(self) -> None:
+        manifest = self.local_manifest()
+        bounded = functools.partial(review_io.atomic_write_json, maximum_bytes=512)
+        for name, reviewer, patch in (
+            ("run.json", None, mock.patch.object(review_run, "atomic_write_json", bounded)),
+            (
+                "plan.json",
+                self.skill_reviewer(".claude/agents/team-review.md", manifest=str(manifest)),
+                mock.patch.object(review_specialists, "PLAN_BYTES", 512),
+            ),
+        ):
+            self.configure(reviewer)
+            with self.subTest(name), patch:
+                code, out, _ = self.run_main("prepare", "--pull", SELECTOR)
+                self.assertEqual(1, code)
+                [failed] = out.splitlines()
+                found = re.fullmatch(
+                    rf"FAILED {re.escape(SELECTOR)} Cannot write (.+): it would hold \d+ bytes, more than the 512 a "
+                    r"later step reads; its largest fields are .+",
+                    failed,
+                )
+                assert found is not None, failed
+                self.assertEqual(name, Path(found[1]).name)
+                self.assertFalse(Path(found[1]).parent.exists(), "the run is removed")
 
     def test_reviewed_head_is_skipped_unless_forced(self) -> None:
         ready = self.prepare()
@@ -2871,6 +2898,30 @@ class CheckedResultTests(PipelineFixture):
         self.write_role_result(role, claimed=False)  # a late rewrite that drops the finding
         rp.finalize(ready["run"])
         self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
+
+    def test_a_review_too_large_to_read_back_is_not_archived_and_keeps_every_reviewer_s_result(self) -> None:
+        ready = self.prepare()
+        run, role = ready["run"], ready["roles"][0]
+        # A result just within the bound it is read at makes a record past the same bound, by what the record adds.
+        finding = {**self.finding(), "body": "x" * (4 * 1024 * 1024 - 2_000)}
+        self.write_role_result(role, findings=[finding])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        accepted = review_run.accepted_result(role)
+        held = {path: path.read_bytes() for path in (Path(role["result_file"]), accepted)}
+        code, out, _ = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(1, code)
+        [line] = out.splitlines()
+        self.assertRegex(
+            line,
+            rf"\AFAILED {re.escape(str(run))} Cannot write .+review\.json: it would hold \d+ bytes, more than the "
+            r"4194304 a later step reads; its largest fields are .*; nothing was archived, "
+            rf"and the reviewers' results stay in {re.escape(str(run))}\Z",
+        )
+        self.assertEqual(
+            [], [path for path in self.archive.rglob("*") if path.is_file() and ".locks" not in path.parts]
+        )
+        self.assertEqual(held, {path: path.read_bytes() for path in held})
+        self.assertEqual(1, self.run_main("unfinalized", "--run", str(run))[0], "the run can still be finalized")
 
     def test_an_entrypoint_result_changed_after_check_is_recorded_as_check_accepted_it(self) -> None:
         self.configure(self.repository_reviewer("review/entrypoint.json"))
