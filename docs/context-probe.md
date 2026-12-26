@@ -112,11 +112,11 @@ written:
 1. **The allowlist.** The probe refuses a profile holding any string that is not one of its own words or a closed
    vocabulary, apart from its own commit, a hexadecimal object name, and any value that is not a whole number. A
    field that came to echo the repository would stop the run with `FAILED`, naming the field and never the value.
-2. **The private-term scan.** Each key and value is matched against every term in the list, as the release
-   procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word, so a term inside a longer
-   word is not matched. A match prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by
-   the keys above it that matched no term, so no line repeats a term, then `STOPPED private term`, and nothing of the
-   profile is printed or written. A list that is missing, cannot be read, holds no term, or holds a byte-order mark
+2. **The private-term scan.** Each key and value is matched against every term in the list, as
+   `tools/private_scan.py` matches a commit or a file: ignoring case, as whole words, so a term inside a longer word is
+   not matched, and across any whitespace where the term holds a space. A match prints `PRIVATE_TERM <field> key` or
+   `PRIVATE_TERM <field> value`, naming the field by the keys above it that matched no term, so no line repeats a
+   term, then `STOPPED private term`, and nothing of the profile is printed or written. A list that is missing, cannot be read, holds no term, or holds a byte-order mark
    stops the run: the scan never runs without a term to check, nor with a term a mark would leave unmatched.
 3. **The preview.** `preview` prints the whole profile, and `write` writes only a profile whose digest you previewed.
 
@@ -127,9 +127,9 @@ profiles from other repositories, for a failure kind that recurs, such as a revi
 diff source or file types it keeps leaving unreviewed, or for a shape a mechanism does not handle, such as a rule
 source kind no skill reads. It files each mechanism gap as an enhancement from the template in
 `.github/ISSUE_TEMPLATE/`, worded generically: it names the profile fields that show the gap, such as
-`reviews.diff_fallbacks`, and never a repository, a team, or the machine. Before the issue is filed, its body file is
-matched against the private-term list as the release procedure's scan matches the tree, which `tools/private_scan.py`
-runs over the commit `HEAD` names only: its files' contents, its paths, and its symbolic links' targets.
+`reviews.diff_fallbacks`, and never a repository, a team, or the machine. Before the issue is filed, scan its body file
+and expect `CLEAN`: `python -B tools/private_scan.py --terms '<list>' --file '<file>'`. It names each hit by its line
+and the term's line in the list, and never prints a term. A contributor who keeps no list owes no scan.
 
 ## Limits
 

@@ -479,8 +479,9 @@ arms auto-merge first, and auto-merge waits only for the required checks, so the
 wants the report before the merge runs `review-prs --pull` first; its record then covers that head on the base it read, since a review is its head, its base, and its version, so a retarget to another base can make it due again. The result is the review record `review-prs` writes in
 the configured archive, which `review-insights` and `update-pr-dashboard` read. It is reported to the orchestrating
 session and the pull request's owner, never posted on the pull request by the shepherd: text posted on a public pull
-request first passes a scan for private terms that no skill here can run, so the orchestrating session relays the
-findings and posts any public summary itself after that scan. The review is report-only: no finding or verdict holds, disarms, or
+request first passes `python -B tools/private_scan.py --terms '<list>' --file '<file>'`, which needs the maintainer's
+private-term list, so the orchestrating session relays the findings and posts any public summary itself after that scan
+prints `CLEAN`. A contributor who keeps no list owes no scan. The review is report-only: no finding or verdict holds, disarms, or
 blocks a merge.
 
 The author answers the report. A SHOULD FIX needs a disposition: fixed, which the pull request's next review judges

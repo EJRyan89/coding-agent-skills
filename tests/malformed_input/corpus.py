@@ -195,6 +195,11 @@ def _xml(valid: bytes) -> list[Case]:
             b'<!DOCTYPE Project [<!ENTITY e "x">]><Project>&e;</Project>',
             "a DOCTYPE declaring an entity, which could expand without bound",
         ),
+        Case(
+            "long_namespace",
+            b'<Project xmlns="' + b"u" * 1_000 + b'"/>',
+            "a namespace past the length the reader takes, which the parser copies into each name that uses it",
+        ),
     ]
 
 

@@ -11,44 +11,40 @@ allowed-tools: ["Bash(python -B .claude/skills/audit-repository/scripts/audit_re
 
 # Audit the repository
 
-Each release is audited before its tag and after it, as "Before tagging" and "After tagging" in `docs/releasing.md` require. `.claude/skills/audit-repository/scripts/audit_repository.py` does every deterministic step and prints one fact per line; its docstring lists every line. Your part is starting the readers, confirming what they report, and filing it once the user agrees.
+Each release is audited before its tag and after it, as "Before tagging" and "After tagging" in `docs/releasing.md` require. `.claude/skills/audit-repository/scripts/audit_repository.py` does every deterministic step and prints one fact per line.
 
 ## 1. Choose the audit
 
 - **release**, before tagging: every file changed since the last release, the highest `vX.Y.Z` tag `HEAD` holds.
-- **twins**, before tagging: every fix merged since the last release, the ones merge trains landed included. Readers judge which are twins, sites that still do what the fix stopped doing, and group them by pattern.
-- **rotation**, after tagging: the one area the rotation record shows read whole least recently, with the issues the next milestone carries. It holds nothing and feeds the next milestone.
-- **guidance**, after tagging: the published guidance of each runtime the deployer supports, and of Python, page by page as `.claude/skills/audit-repository/references/guidance.json` lists them, against the files that state facts about that runtime, the provenance files of `audit-skill` and `audit-ai-config` among them. It holds nothing and feeds the next milestone.
+- **twins**, before tagging: every fix merged since the last release. Readers judge which are twins, sites that still do what the fix stopped doing, and group them by pattern.
+- **rotation**, after tagging: the one area the rotation record shows read whole least recently, with the issues the next milestone carries.
+- **guidance**, after tagging: the published guidance of each runtime the deployer supports, and of Python, page by page as `.claude/skills/audit-repository/references/guidance.json` lists them, against the files that state facts about that runtime.
+
+The two after tagging hold no release: what they find feeds the next milestone.
 
 ## 2. Run the script
 
-From a worktree on the commit being audited, `origin/main` before a tag, never the hub, since `--record` writes files the hub must keep unchanged, run the mode you chose:
+From a worktree on the commit being audited, `origin/main` before a tag, never the hub, since `--record` writes files the hub must keep unchanged, run the script, giving as `<mode>` the name step 1 gives the audit the user asked for:
 
 ```bash
-python -B .claude/skills/audit-repository/scripts/audit_repository.py release
-python -B .claude/skills/audit-repository/scripts/audit_repository.py twins
-python -B .claude/skills/audit-repository/scripts/audit_repository.py rotation
-python -B .claude/skills/audit-repository/scripts/audit_repository.py guidance
+python -B .claude/skills/audit-repository/scripts/audit_repository.py '<mode>'
 ```
 
 Add `--since '<ref>'` to `release` or `twins` to start from another base. Keep these lines for the later steps:
 
-- `MILESTONE <severity> "<title>"`: the milestone a finding of that severity is filed into, or `none`.
-- `PROVENANCE "<sentence>"`: the sentence each filed issue's body opens with.
-- `CARRIED <number> "<title>"`: an open issue the next milestone carries.
-- `BRIEFS "<directory>"`, then one `BRIEF <name> "<file>"` per reader, each its whole prompt; `READERS` counts an area's, or the twin sweep's.
-- `FIX <commit> <pull> "<title>"`: twins' fixes, oldest first, a merge train's members at their reviewed heads, each followed by `CONSTRUCT <commit> <count>`, the removed lines searched for, and `HITS <commit> <count>`, the lines `HEAD` holds that contain one; `CONSTRUCT_CUT` and `HITS_CUT` say a brief lists fewer than there are. `FIXES 0` means no fix merged since the base: the sweep is done, with nothing to brief.
+- `MILESTONE <severity> "<title>"`, or `none` for the title, and `PROVENANCE "<sentence>"`: step 5 files with both.
+- `BRIEFS "<directory>"`, then one `BRIEF <name> "<file>"` per reader, each its whole prompt.
+- `FIX <commit> <pull> "<title>"`: twins' fixes, oldest first, a merge train's members at their reviewed heads. `FIXES 0` means no fix merged since the base: the sweep is done, with nothing to brief.
 - `MECHANISM <name> <what>`: twins' mechanisms, one of which each pattern proposes.
-- `SUBJECT <subject> <pages> <tag>`: guidance's runtimes and Python, each with its pages and the oldest of their last reads, or `never`.
 - `DRIFT <kind> <what>`, `QUESTION <name> <what>`, `TEMPLATE <field> <what>`, and `SECTION <name> <what>`: the kinds of drift the briefs ask the readers to look for, the questions a release or rotation brief asks of every file, the fields of a finding or a twin, and the sections of a reader's report: what a finding step 4 confirms holds, and the fields step 5 files it with.
 
-The rest are context, with nothing to do: `HEAD <commit>`, `BASE <ref> <commit>`, `CHANGED <count>`, `AREA <area> <count>`, `RECORD "<file>"`, `READ <area> <tag> <date>` or `UNREAD <area>`, `FILES <count>`, the files of the `NEXT` area that step 6 records; and `GUIDANCE_RECORD "<file>"`.
+The rest are context, with nothing to do: `HEAD <commit>`, `BASE <ref> <commit>`, `CHANGED <count>`, `AREA <area> <count>`, `RECORD "<file>"`, `READ <area> <tag> <date>` or `UNREAD <area>`, `FILES <count>`, the files of the `NEXT` area that step 6 records; `CARRIED <number> "<title>"`; `READERS <area> <count>`; `CONSTRUCT` or `HITS <commit> <count>`, and `CONSTRUCT_CUT` or `HITS_CUT <commit> <limit>`; `GUIDANCE_RECORD "<file>"`; and `SUBJECT <subject> <pages> <tag>`.
 
 A `FAILED` line is the last line and names its own reason, what stopped the run. When one names a merge train and its reason is that train's message, its title or its list, the script cannot read that form: report it, since the reader must be fixed. When it names a train for any other reason, clear what it names and run the sweep again. Either way, do not tag until a sweep finishes. A run that fails while writing the briefs prints no `BRIEFS` line and leaves its directory in place: the folder holding the file its `FAILED` line names. Once you have diagnosed the failure, remove that folder as step 6 says; a failure writing the marker, `.audit-repository-briefs.json`, leaves a folder `remove-briefs` refuses, so delete it yourself.
 
 ## 3. Start one reader per brief
 
-Start one read-only reader per `BRIEF` line, all at once: in Claude Code a subagent that cannot edit, such as the `Plan` type, which can also fetch the pages a guidance brief names; elsewhere a separate read-only session. Give each this prompt: `Read <file> and follow it.`
+Start one subagent per `BRIEF` line, all at once, of a type that cannot edit where the runtime has one. A guidance brief's must be able to fetch the pages it names, as Claude Code's `Plan` type can. Give each this prompt: `Read <file> and follow it.`
 
 ## 4. Confirm before filing
 
@@ -81,13 +77,13 @@ python -B .claude/skills/audit-repository/scripts/audit_repository.py rotation -
 
 `RECORDED <tag> <area> <date>` confirms the entry it appended to `.claude/skills/audit-repository/references/rotation.json`. If the write fails, the `FAILED` line says the record is unchanged and names any copy left beside it to delete; fix the cause and run the command again.
 
-After a guidance audit, record the tag the same way, in the same kind of pull request, which also gives each moved page its new address in `.claude/skills/audit-repository/references/guidance.json` and moves each of its changelogs' `read_through` to the latest release whose entries the readers read; `RECORDED_PAGES <tag> <count>` confirms the pages the tag was appended to:
+After a guidance audit, record the tag the same way, in the same kind of pull request, which also gives each moved page its new address in that audit's `guidance.json` and moves each of its changelogs' `read_through` to the latest release whose entries the readers read; `RECORDED_PAGES <tag> <count>` confirms the pages the tag was appended to:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py guidance --record '<tag>'
 ```
 
-When each audit's findings are filed, delete its briefs directory, the one its `BRIEFS` line named. `REMOVED "<directory>"` confirms it:
+When each audit's findings are filed, delete the directory its `BRIEFS` line named. `REMOVED "<directory>"` confirms it:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py remove-briefs '<directory>'

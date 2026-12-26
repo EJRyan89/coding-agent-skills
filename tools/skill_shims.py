@@ -71,10 +71,12 @@ ROOT_RELATIVE = (
     "Run its commands from the repository root, the folder that holds `.agents` and `.claude`, and resolve every "
     "relative path it names from there."
 )
-# Codex keeps .agents read-only inside a workspace-write sandbox, and the shim writers write there.
-PROTECTED_WRITES = (
-    "A command that writes a shim under `.agents` needs an approval to run outside Codex's sandbox, which keeps "
-    "`.agents` read-only."
+# What Codex's workspace-write sandbox refuses a command. Every shim carries the one line, whatever its skill runs, so
+# no reading of a skill's commands can leave out a need.
+SANDBOX_NEEDS = (
+    "On Codex, a command that reaches the network, or writes in `.agents`, in `.git`, or outside the checkout and the "
+    'temporary folder, needs an approval to run outside the sandbox: see "Network access" and "Writing outside the '
+    'workspace" in `docs/codex-support.md`.'
 )
 
 
@@ -110,7 +112,7 @@ def shim_text(name: str, skill_text: str) -> str | None:
             "",
             f"Read and follow `{skill}/SKILL.md`, a path relative to this file, as the authoritative workflow.",
             ROOT_RELATIVE,
-            PROTECTED_WRITES,
+            SANDBOX_NEEDS,
             "",
         ]
     )

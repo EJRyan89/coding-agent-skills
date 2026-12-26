@@ -17,7 +17,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from markdown_sections import document_headings
 from presence_denial import denied as stat_denied
+from text_lines import text_lines
 
 from tools import skill_shims
 
@@ -34,8 +36,9 @@ SHIM = (
     "authoritative workflow.\n"
     "Run its commands from the repository root, the folder that holds `.agents` and `.claude`, and resolve every "
     "relative path it names from there.\n"
-    "A command that writes a shim under `.agents` needs an approval to run outside Codex's sandbox, which keeps "
-    "`.agents` read-only.\n"
+    "On Codex, a command that reaches the network, or writes in `.agents`, in `.git`, or outside the checkout and the "
+    'temporary folder, needs an approval to run outside the sandbox: see "Network access" and "Writing outside the '
+    'workspace" in `docs/codex-support.md`.\n'
 )
 SHIM_PATH = Path(".agents/skills/widget-check/SKILL.md")
 # The AppleDouble header macOS opens each `._<name>` sidecar with on a FAT, exFAT, or SMB volume, written out
@@ -82,7 +85,12 @@ class SkillShimsTestCase(unittest.TestCase):
         body = (self.root / SHIM_PATH).read_text(encoding="utf-8").split("---\n", 2)[2]
         self.assertIn("Run its commands from the repository root", body)
         self.assertNotIn("from `../../../.claude/skills/widget-check/`", body)
-        self.assertIn("needs an approval to run outside Codex's sandbox", body)
+        self.assertIn("needs an approval to run outside the sandbox", body)
+
+    def test_the_sections_the_shim_names_are_the_codex_guide_s_own(self) -> None:
+        guide = (Path(__file__).resolve().parents[2] / "docs" / "codex-support.md").read_text(encoding="utf-8")
+        headings = {heading.group("text") for _, heading in document_headings(text_lines(guide))}
+        self.assertLessEqual({"Network access", "Writing outside the workspace"}, headings)
 
     def test_check_reports_a_missing_shim_and_writes_nothing(self) -> None:
         self.assertEqual(
