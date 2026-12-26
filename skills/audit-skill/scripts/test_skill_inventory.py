@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from functools import partial
+from itertools import combinations_with_replacement, pairwise
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -10594,8 +10595,6 @@ def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
         ),
         "skill_inventory.re.compile in powershell_views": (["UNKNOWN"], "a line break, one quote of a class, and an @"),
         "skill_inventory.re.finditer in subagent_mentions": (["UNKNOWN"], a_name),
-        "skill_inventory.re.match in line_references": (["UNKNOWN"], a_name),
-        "skill_inventory.re.search in line_references": (["UNKNOWN", "UNKNOWN"], a_name),
         "skill_inventory.re.search in status_lines": (["UNKNOWN"], a_name),
     }
     assert_known_shapes(known, skill_inventory)
@@ -10722,3 +10721,146 @@ def test_a_status_word_s_start_at_a_string_s_end_is_the_one_the_earlier_pattern_
     earlier = re.compile(r"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_)$")
     for text in short_texts("A1_a\n", 7):
         assert [skill_inventory.word_prefix(text)] == (earlier.findall(text) or [""]), text
+
+
+# Pieces of a line that made a reader of its negations go over the line again for each: a negator, a negated action, and
+# a sentence that names a subagent and starts none.
+@pytest.mark.parametrize(
+    ("read", "piece"),
+    [
+        (skill_inventory.negated_ranges, "not "),
+        (skill_inventory.negated_ranges, "if not "),
+        (skill_inventory.negated_ranges, "`a` "),
+        (partial(skill_inventory.affirmed, re.compile("read")), "not read "),
+        (partial(skill_inventory.affirmed, re.compile("read")), "not a, or read "),
+        (skill_inventory.starts_subagent, "not a subagent "),
+        (skill_inventory.starts_subagent, "Not a subagent. "),
+        (skill_inventory.starts_subagent, "if a subagent "),
+        (skill_inventory.starts_subagent, "is a subagent, "),
+        (skill_inventory.without_subagent_prompts, 'subagent prompt: "a" '),
+    ],
+)
+def test_a_line_eight_times_as_long_is_judged_in_about_eight_times_the_work(
+    read: Callable[[str], object], piece: str
+) -> None:
+    assert_steps_in_proportion(read, piece * 200, piece * 1600, 8, derived_bound(8, 60))
+    assert_reads_per_character(read, piece * 1600, 60, [skill_inventory, markdown_sections])
+
+
+@pytest.mark.parametrize("between", ["\n", "\n`Read` "])
+@pytest.mark.parametrize("name", ["mcp__a__{}", "mcp__a__{}*"])
+def test_a_skill_naming_eight_times_the_tools_is_read_in_about_eight_times_the_work(
+    tmp_path: Path, name: str, between: str
+) -> None:
+    def text(count: int) -> str:
+        names = [name.format(f"{number:04}") for number in range(count)]
+        return f"---\nname: x\nallowed-tools: {' '.join(names)}\n---\n{between.join(names)}\n"
+
+    def read(skill: str) -> None:
+        skill_inventory.tools(write(tmp_path / "SKILL.md", skill))
+
+    assert_steps_in_proportion(read, text(40), text(320), 8, derived_bound(8, 60))
+
+
+@pytest.mark.parametrize("name", ["mcp__a__{}", "`mcp__a__{}`"])
+def test_a_line_naming_many_tools_is_read_once_for_all_of_them(name: str) -> None:
+    named = [name.format(f"{number:04}") for number in range(320)]
+    names = [name.strip("`") for name in named]
+
+    def read(line: str) -> list[str]:
+        return skill_inventory.line_references(line, None, names, [])
+
+    assert read(" ".join(named)) == names
+    assert_reads_per_character(read, " ".join(named), 60, [skill_inventory, markdown_sections])
+
+
+def test_a_blanked_text_loses_every_character_a_stretch_holds_and_keeps_the_rest_in_place() -> None:
+    places = [(start, end) for start in range(5) for end in range(start, 5)]
+    for size in range(4):
+        for stretches in combinations_with_replacement(places, size):
+            held = {index for start, end in stretches for index in range(start, end)}
+            expected = "".join(" " if index in held else character for index, character in enumerate("abcd"))
+            assert skill_inventory.blanked("abcd", stretches) == expected, stretches
+
+
+def test_a_line_s_tools_are_those_the_module_docstring_s_rules_name() -> None:
+    names = ["Read", "WebFetch", "mcp__a", "mcp__a__*", "a.b"]
+
+    def named(name: str, line: str) -> bool:
+        escaped = re.escape(name)
+        spans = [span.text.strip().strip("\"'") for span in markdown_sections.code_spans(line)]
+        return (
+            any(re.match(rf"{escaped}(?:$|[\s(])", span) for span in spans)
+            or re.search(rf"(?<![\w-]){escaped}(?:\(|\s+(?:tools?|calls?|invocations?)\b)", line) is not None
+            or (name not in ("Read", "a.b") and re.search(rf"(?<![\w-]){escaped}(?![\w-])", line) is not None)
+        )
+
+    for text in short_texts([*names, "`", " ", "(", "-", ".", " tool", "é", "'"], 4):
+        expected = [name for name in names if named(name, text)]
+        assert skill_inventory.line_references(text, None, names, []) == expected, text
+
+
+def test_a_negation_reaches_what_the_rule_above_negator_says() -> None:
+    def reach(line: str, start: int, end: int, at: int) -> int:
+        for subordinator in skill_inventory.SUBORDINATOR.finditer(line, start, at):
+            closing = skill_inventory.SUBORDINATE_END.search(line, subordinator.end(), end)
+            if (closing.start() if closing else end) > at:
+                return closing.start() if closing else end
+        return end
+
+    for text in short_texts(["not ", "if ", ", ", "or ", "read ", ". "], 5):
+        bounds = [0, *(match.end() for match in skill_inventory.CLAUSE_END.finditer(text)), len(text)]
+        ranges = [
+            (negator.end(), reach(text, start, end, negator.start()))
+            for start, end in pairwise(bounds)
+            for negator in skill_inventory.NEGATOR.finditer(text, start, end)
+        ]
+        assert skill_inventory.negated_ranges(text) == ranges, text
+
+
+def test_a_negated_action_is_one_a_negation_heads_or_lists() -> None:
+    directly = re.compile(r"(?i)\s*(?:to\s+)?")
+    listed = re.compile(r"(?i)(?:,\s*(?:(?:or|and|nor)\s+)?|\s(?:or|and|nor)\s+)$")
+    for text in short_texts(["not", " ", "if ", ",", "or ", "to ", "read", ". "], 5):
+        ranges = skill_inventory.negated_ranges(text)
+        affirmed = any(
+            not any(
+                start <= read.start() < end
+                and (directly.fullmatch(text[start : read.start()]) or listed.search(text[start : read.start()]))
+                for start, end in ranges
+            )
+            for read in re.finditer("read", text)
+        )
+        assert skill_inventory.affirmed(re.compile("read"), text) == affirmed, text
+
+
+def test_a_mention_of_a_subagent_is_judged_by_its_whole_sentence() -> None:
+    # Each rule that reads the sentence before the mention, read there rather than from the places nearest the mention.
+    def subordinate(before: str) -> bool:
+        return any(
+            not re.search(r"(?i)at\s\Z", before[: opened.start()])
+            and not skill_inventory.SUBORDINATE_END.search(before, opened.end())
+            for opened in skill_inventory.SUBORDINATOR.finditer(before)
+        )
+
+    def governed(text: str, start: int, at: int) -> bool:
+        comma = text.rfind(",", start, at)
+        return comma < 0 or re.match(r"(?i)\s*(?:or|nor)\s", text[comma + 1 :]) is not None
+
+    def starts(text: str, at: int) -> bool:
+        if skill_inventory.SUBAGENT_SUBJECT_OF_BE.match(text, at + len("subagent")):
+            return False
+        before = re.split(r"(?<=[.!?;])\s+(?=[A-Z`*(])", text[:at])[-1]
+        if any(start <= at < end and governed(text, start, at) for start, end in skill_inventory.negated_ranges(text)):
+            return False
+        return skill_inventory.SUBAGENT_PASSIVE_AGENT.search(before) is not None or not (
+            skill_inventory.SUBAGENT_PREDICATE.search(before)
+            or skill_inventory.SUBAGENT_RELATIVE.search(re.split("[,;:]", before)[-1])
+            or subordinate(before)
+        )
+
+    pieces = ["not ", "if ", "at once ", ", ", "or ", ". The ", "that runs ", "is ", "by ", "a subagent "]
+    for text in short_texts(pieces, 4):
+        line = f"{text}a subagent"
+        expected = any(starts(line, mention.start()) for mention in re.finditer("subagent", line))
+        assert skill_inventory.starts_subagent(line) == expected, line
