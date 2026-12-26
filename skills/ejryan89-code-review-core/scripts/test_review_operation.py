@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import review_state
 from review_archive import commit_record, latest_record, list_versions, pull_directory
 from review_io import PersistenceError
@@ -427,7 +428,7 @@ class ReviewOperationTests(unittest.TestCase):
             request_path.write_text(json.dumps(request), encoding="utf-8")
             result_path.write_text(json.dumps(valid_adapter_result()), encoding="utf-8")
             archive = root / "archive"
-            archive.write_text("blocks directory creation", encoding="utf-8")
+            archive.write_text("in the archive's place", encoding="utf-8")
             local = root / "local"
             arguments: dict[str, Any] = {
                 "request_path": request_path,
@@ -438,10 +439,19 @@ class ReviewOperationTests(unittest.TestCase):
                 "adapter": {"name": "generic", "scope": "generic", "source_commit": None, "source_hashes": {}},
                 "base": archive_base(None, []),
             }
+            # An archive whose folder is a file is refused before anything is recorded. The run keeps its result,
+            # so the review is recorded once the folder is back.
+            with self.assertRaisesRegex(file_presence.NotADirectory, "archive"):
+                commit_adapter_result(**arguments)
+            self.assertFalse(local.exists())
+            archive.unlink()
+            # One that cannot be written keeps the record in the local mirror.
+            archive.mkdir()
+            (archive / ".locks").write_text("blocks the lock's folder", encoding="utf-8")
             with self.assertRaises(PersistenceError):
                 commit_adapter_result(**arguments)
             self.assertIsNotNone(latest_record(local, "example/one", 12))
-            archive.unlink()
+            (archive / ".locks").unlink()
             json_path, _, persisted = commit_adapter_result(**arguments)
             self.assertTrue(json_path.is_file())
             latest = latest_record(local, "example/one", 12)
