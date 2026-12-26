@@ -44,6 +44,7 @@ import private_folder
 from fault_table import (
     DIRECTORY,
     FAULTS,
+    FIFO,
     GH_FAILURE,
     GIT_EXIT,
     GIT_TIMEOUT,
@@ -64,6 +65,8 @@ RUNNER = Path(__file__).with_name("fault_runner.py")
 SKILL_CORE = Path("skills") / "ejryan89-skill-core" / "scripts"
 # How long one run may take before the suite stops it, far past any refusal.
 TIMEOUT = 120
+# The same for a run at a FIFO, where a command that opens it waits for as long as it is let.
+FIFO_TIMEOUT = 30
 TRACEBACK = "Traceback (most recent call last)"
 # How many changed paths a problem names before it says there are more.
 CHANGES_SHOWN = 10
@@ -188,11 +191,13 @@ def placed(fault: str, path: Path | None) -> Iterator[None]:
         path.unlink()
         if fault == DIRECTORY:
             path.mkdir()
+        elif fault == FIFO:
+            os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
         elif fault == LINK_TO_NOTHING:
             path.symlink_to(nowhere(path))
         yield
     finally:
-        if fault in {DIRECTORY, MISSING, LINK_TO_NOTHING}:
+        if fault in {DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING}:
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
             elif os.path.lexists(path):
@@ -469,18 +474,22 @@ def run_entry(
     }
     spec_file = fixture.root / "run.json"
     spec_file.write_text(json.dumps(spec), encoding="utf-8")
-    finished = subprocess.run(
-        [sys.executable, "-B", str(RUNNER), str(spec_file)],
-        cwd=fixture.work,
-        env=variables,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=TIMEOUT,
-        check=False,
-    )
+    allowed = FIFO_TIMEOUT if fault == FIFO else TIMEOUT
+    try:
+        finished = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), str(spec_file)],
+            cwd=fixture.work,
+            env=variables,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=allowed,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"{entry.name} under {fault} was still running after {allowed} seconds") from None
     assert record_file.is_file(), f"the runner wrote no record:\n{finished.stdout}\n{finished.stderr}"
     return finished, json.loads(record_file.read_text(encoding="utf-8"))
 

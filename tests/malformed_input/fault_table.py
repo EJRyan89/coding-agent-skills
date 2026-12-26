@@ -22,6 +22,7 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 # file a driver names; git's and gh's are run once for a driver that runs that program.
 UNREADABLE = "unreadable"
 DIRECTORY = "directory"
+FIFO = "fifo"
 MISSING = "missing"
 LINK_TO_NOTHING = "link_to_nothing"
 STAT_RAISES = "stat_raises"
@@ -30,7 +31,7 @@ GIT_TIMEOUT = "git_timeout"
 GH_FAILURE = "gh_failure"
 READ_ONLY = "read_only"
 READ_ONLY_FOLDER = "read_only_folder"
-FILE_FAULTS = (UNREADABLE, DIRECTORY, MISSING, LINK_TO_NOTHING, STAT_RAISES)
+FILE_FAULTS = (UNREADABLE, DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING, STAT_RAISES)
 # The faults placed at each file a command changes but the first, or at its one file, each one the platform reports
 # before anything is written, so a command that checks every file before its first change refuses with all of them as it
 # found them.
@@ -45,6 +46,8 @@ FAULTS = {
     UNREADABLE: "a file the command reads, there but not readable: held by a handle that shares nothing on Windows, "
     "given no permissions elsewhere",
     DIRECTORY: "a directory in the place of a file the command reads",
+    FIFO: "a FIFO with no writer in the place of a file the command reads, whose open waits until one comes, on Linux "
+    "and macOS; it stands for a socket and a device too, which a check of the file's kind refuses with it",
     MISSING: "a file the command reads, removed",
     LINK_TO_NOTHING: "a symbolic link to nothing in the place of a file the command reads, which reads as the file "
     "missing: refused as a missing one is, or, where the command reads a missing one as absent, read so, and never "

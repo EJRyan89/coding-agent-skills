@@ -58,6 +58,7 @@ from fault_table import (
     CHANGE_FAULTS,
     DIRECTORY,
     FAULTS,
+    FIFO,
     FILE_FAULTS,
     GH_FAILURE,
     GH_FAULTS,
@@ -755,6 +756,22 @@ def test_placed_puts_the_file_back_as_it_was(fault: str) -> None:
         assert path.read_bytes() == b'{"value": 1}'
         # The read-only fault changes the mode alone, so it puts back the mode it found.
         assert fault != READ_ONLY or stat.S_IMODE(path.stat().st_mode) == mode
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO to put in a file's place")
+def test_a_fifo_is_placed_and_the_file_put_back(tmp_path: Path) -> None:
+    path = tmp_path / "input.json"
+    path.write_bytes(b"{}")
+    with placed(FIFO, path):
+        assert stat.S_ISFIFO(path.lstat().st_mode)
+    assert path.read_bytes() == b"{}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO to put in a file's place")
+def test_a_run_that_opens_a_fifo_fails_naming_the_time_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fault_check, "FIFO_TIMEOUT", 2)
+    with pytest.raises(AssertionError, match="under fifo was still running after 2 seconds"):
+        fixture_run("Path('input.txt').read_text()", FIFO, "input.txt")
 
 
 def test_a_read_only_file_is_placed_without_its_owner_s_write_permission(tmp_path: Path) -> None:
