@@ -6982,7 +6982,7 @@ class WithheldReadsTests(SpecialistFixture, unittest.TestCase):
         role: dict[str, Any] = next(role for role in self.plan()["roles"] if role["id"] == "compat-review")
         return role
 
-    def expected(self, *, closing: bool) -> list[str]:
+    def expected(self, *, closing: bool, comments: bool = False) -> list[str]:
         work = self.root / "work-initial"
         own = [
             "compat-review.prompt.md",
@@ -6997,13 +6997,14 @@ class WithheldReadsTests(SpecialistFixture, unittest.TestCase):
             "analyzers.json",
         ]
         paths = [*(work / name for name in own), self.root / "source", self.reviewer]
+        paths.extend([work / "github-comments.json"] if comments else [])
         return [str(path) for path in [*paths, *([self.closing_file] if closing else [])]]
 
-    def test_a_role_withheld_only_the_description_reads_its_files_condition_snapshot_and_reviewer(self) -> None:
+    def test_a_role_withheld_only_the_description_reads_its_files_condition_snapshot_and_comments(self) -> None:
         for closing in (False, True):
             with self.subTest(closing=closing):
                 role = self.given(["comments"], closing=closing)
-                self.assertEqual(self.expected(closing=False), role["reads"])
+                self.assertEqual(self.expected(closing=False, comments=True), role["reads"])
 
     def test_a_role_withheld_only_the_comments_reads_the_closing_issues_only_when_given_them(self) -> None:
         for inputs, closing, reads_closing in (
