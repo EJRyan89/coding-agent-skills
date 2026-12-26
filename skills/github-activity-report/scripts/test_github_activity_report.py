@@ -1570,6 +1570,22 @@ def test_a_history_is_written_once_every_user_succeeds(tmp_path: Path) -> None:
     assert "Closed months already in the history file are read from it" in stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_a_history_reached_through_a_link_is_written_where_the_link_leads_and_stays_linked(tmp_path: Path) -> None:
+    # A history linked into a synced folder was read through the link and then written in the link's place, so the
+    # synced file stopped being updated and no line said so.
+    synced = tmp_path / "synced" / "activity.csv"
+    synced.parent.mkdir()
+    synced.write_text("", encoding="utf-8")
+    history = tmp_path / "activity.csv"
+    history.symlink_to(synced)
+    code, stdout, _ = run_group([*GROUP, "--history", str(history)], group_github(), at(TODAY))
+    assert code == 0, stdout
+    assert synced.read_text(encoding="utf-8") == FIRST_HISTORY
+    assert history.is_symlink()
+    assert [path.name for path in synced.parent.iterdir()] == ["activity.csv"]
+
+
 def test_a_second_run_changes_only_the_partial_month(tmp_path: Path) -> None:
     history = tmp_path / "activity.csv"
     github = group_github()

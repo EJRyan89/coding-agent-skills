@@ -833,6 +833,33 @@ class GraphTests(Fixture):
         self.assertEqual([0o644, kept], [call.kwargs["mode"] for call in replace.call_args_list])
         self.assertTrue(target.read_text(encoding="utf-8").startswith("graph LR\n"))
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_graph_file_reached_through_a_link_is_written_where_the_link_leads_and_stays_linked(self) -> None:
+        root = self.mixed_solution()
+        kept = self.root / "site" / "graph.mmd"
+        kept.parent.mkdir()
+        kept.write_bytes(b"graph LR\n  old\n")
+        kept.chmod(0o640)
+        target = self.root / "graph.mmd"
+        target.symlink_to(kept)
+        code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+        self.assertEqual((0, "WROTE", kept.as_posix()), (code, *rows[-2][:2]))
+        self.assertNotIn("old", kept.read_text(encoding="utf-8"))
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
+        self.assertTrue(target.is_symlink())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_graph_file_that_is_a_link_to_a_folder_is_refused_and_the_link_kept(self) -> None:
+        root = self.mixed_solution()
+        folder = self.root / "site"
+        folder.mkdir()
+        target = self.root / "graph.mmd"
+        target.symlink_to(folder, target_is_directory=True)
+        code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+        self.assertEqual((1, f"FAILED {target} cannot be examined: not a file"), (code, rows[-1][0]))
+        self.assertTrue(target.is_symlink())
+        self.assertEqual([], list(folder.iterdir()))
+
     def test_a_read_only_graph_file_is_refused_and_left_as_it_was(self) -> None:
         root = self.mixed_solution()
         target = self.root / "out" / "graph.mmd"

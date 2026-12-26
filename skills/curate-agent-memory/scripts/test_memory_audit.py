@@ -2327,6 +2327,38 @@ class ReindexTests(unittest.TestCase):
     def snapshot(self) -> dict[str, bytes]:
         return {path.name: path.read_bytes() for path in self.memory_dir.iterdir() if path.name != "MEMORY.md"}
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_index_linked_to_a_file_of_the_store_is_written_there_and_stays_linked(self) -> None:
+        write(self.memory_dir / "a.md", memory("a", "Body."))
+        kept = self.memory_dir / "shared" / "index.md"
+        kept.parent.mkdir()
+        write(kept, "# Memory Index\n")
+        kept.chmod(0o640)
+        self.index.unlink()
+        self.index.symlink_to(Path("shared") / "index.md")
+        self.assertEqual(["INDEX_LINE a.md", "ADDED a.md", f"WROTE {self.index.as_posix()}"], self.reindex("--write"))
+        self.assertEqual("# Memory Index\n- [a](a.md) — a description\n", kept.read_text(encoding="utf-8"))
+        self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
+        self.assertTrue(self.index.is_symlink())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_index_linked_to_a_memory_is_refused_by_the_preview_and_the_write_and_the_memory_kept(self) -> None:
+        # Written through, the index would take the memory's place, and no command here changes a memory.
+        write(self.memory_dir / "a.md", memory("a", "Body."))
+        write(self.memory_dir / "b.md", memory("b", "Body."))
+        self.index.unlink()
+        self.index.symlink_to("a.md")
+        before = self.snapshot()
+        refusal = (
+            f"FAILED cannot write {self.index.as_posix()}: it is a link to a.md, which is one of the store's "
+            "memories; make MEMORY.md a file of its own, or link it to a file outside the store's memories"
+        )
+        for extra in ((), ("--write",)):
+            with self.subTest(extra=extra):
+                self.assertEqual(refusal, self.reindex(*extra, code=1)[-1])
+                self.assertEqual(before, self.snapshot())
+                self.assertTrue(self.index.is_symlink())
+
     def test_index_is_rebuilt_in_place_from_frontmatter(self) -> None:
         write(self.memory_dir / "kept.md", memory("kept", "Body."))
         write(self.memory_dir / "manual.md", "---\nname: manual\n---\n\nBody line.\n")

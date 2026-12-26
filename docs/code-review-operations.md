@@ -426,7 +426,7 @@ python -B skills/ejryan89-code-review-core/scripts/review_config.py validate D:\
 python -B skills/ejryan89-code-review-core/scripts/review_config.py write candidate.json --output D:\AgentData\config.json
 ```
 
-Without a path, both use `CODE_REVIEW_CONFIG` or the standard path. `validate` prints `VALID <config path>` and `write` prints `WROTE <config path>`, each exiting 0. An invalid or unreadable file prints `FAILED <reason>` on stdout and exits 1, and `write` then changes nothing. Exit 2 means the arguments themselves were wrong.
+Without a path, both use `CODE_REVIEW_CONFIG` or the standard path. `validate` prints `VALID <config path>` and `write` prints `WROTE <config path>`, each exiting 0. Where the path is a link to a file, `write` replaces that file and the link stays. An invalid or unreadable file prints `FAILED <reason>` on stdout and exits 1, and `write` then changes nothing. Exit 2 means the arguments themselves were wrong.
 
 For a repository-provided reviewer, set `scope` to `repository`, give it a symbolic `id`, and configure an absolute checkout path. Then name the reviewer one of three ways:
 

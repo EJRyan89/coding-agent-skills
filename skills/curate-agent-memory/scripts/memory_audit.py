@@ -105,7 +105,8 @@ back as the file's name; an entry in code is none, and neither is one whose link
 A title and a hook are written as given, unless a backtick in them would pair with another into a
 code span over the entry's file; only then is each of the title's backticks written as `'`, and
 the hook's too when a backtick in a kept file spelling still pairs with one in the hook.
-It writes only MEMORY.md, only with --write, and never deletes or changes a memory file.
+It writes only MEMORY.md, or the file of the store a MEMORY.md that is a link leads to, only with
+--write, and never deletes or changes a memory file: a MEMORY.md that is a link to one is refused.
 Existing lines keep their place: other lines (headings, notes) stay
 as written, an entry is dropped when its file is gone or it repeats an earlier entry, and
 memories without an entry are appended in file-name order. The title is the existing entry's
@@ -183,7 +184,13 @@ import json_reader
 import json_writer
 import private_folder
 import registry_policy
-from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, present_when_replaced, replace_text
+from atomic_file import (
+    TRACKED_FILE_MODE,
+    UnfinishedCopyError,
+    create_bytes,
+    present_when_replaced,
+    replace_text,
+)
 from device_names import is_reserved_device_name
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
@@ -1400,15 +1407,26 @@ def reindex(memory_dir: Path) -> dict[str, Any]:
     }
 
 
+def linked_memory(path: Path) -> str | None:
+    """The memory the index at `path` is a link to, which an index written through the link would replace, or None."""
+    reader = TreeReader(path.parent)
+    if not (reader.occupied(path) and reader.is_link(path)):
+        return None
+    index = reader.status(path)
+    memories = memory_files(path.parent)
+    return next((memory.name for memory in memories if os.path.samestat(index, reader.status(memory))), None)
+
+
 def write_index(path: Path, content: str) -> None:
-    """Replace MEMORY.md atomically, keeping its permissions, through ejryan89-skill-core's `atomic_file`, which stages
-    the new index in a file it creates under a fresh name; nothing else in the directory is touched or left behind,
-    even when the write fails."""
+    """Replace MEMORY.md, or the file of the store a link there leads to, atomically, keeping its permissions, through
+    ejryan89-skill-core's `atomic_file`, which stages the new index in a file it creates under a fresh name; nothing
+    else in the store is touched or left behind, even when the write fails."""
+    reader = TreeReader(path.parent)
     try:
-        mode = stat.S_IMODE(TreeReader(path.parent).status(path).st_mode)
+        mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
-    replace_text(path, content, mode=mode)
+    replace_text(reader.replaced_file(path), content, mode=mode)
 
 
 def bare_name(name: str) -> bool:
@@ -2095,6 +2113,11 @@ def reindex_lines(memory_dir: Path, write: bool) -> tuple[int, list[str]]:
     code = 1 if result["over_limit"] else 0
     if not result["changed"]:
         output.append("UNCHANGED")
+    elif (memory := linked_memory(result["path"])) is not None:
+        why = f"it is a link to {memory}, which is one of the store's memories"
+        step = f"make {INDEX_NAME} a file of its own, or link it to a file outside the store's memories"
+        output.append(f"FAILED cannot write {result['path'].as_posix()}: {flat_text(why)}; {step}")
+        return 1, output
     elif write:
         try:
             write_index(result["path"], result["content"])

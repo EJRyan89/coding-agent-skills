@@ -328,6 +328,27 @@ def test_the_written_profile_is_the_previewed_one_and_holds_no_marker(planted: d
     assert json.loads(text) == printed_profile(stdout)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_a_profile_reached_through_a_link_is_written_where_the_link_leads(planted: dict[str, Path]) -> None:
+    _, stdout, _ = preview(planted)
+    kept = planted["root"] / "kept.json"
+    kept.write_text("old\n", encoding="utf-8")
+    out = planted["root"] / "profile.json"
+    out.symlink_to(kept)
+
+    code, written, _ = run(
+        [
+            *("write", str(planted["checkout"]), "--digest", stdout.rstrip("\n").rpartition("DIGEST ")[2]),
+            *("--out", str(out), "--terms", str(planted["terms"])),
+        ],
+        services(planted),
+    )
+
+    assert (code, written) == (0, f"WROTE {out}\n")
+    assert json.loads(kept.read_text(encoding="utf-8")) == printed_profile(stdout)
+    assert out.is_symlink()
+
+
 def test_the_script_run_end_to_end_prints_no_marker_on_either_stream(planted: dict[str, Path]) -> None:
     environment = {
         **os.environ,

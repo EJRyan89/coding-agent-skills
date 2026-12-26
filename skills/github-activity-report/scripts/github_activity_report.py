@@ -38,7 +38,7 @@ from urllib.parse import quote
 import calendar_date
 import file_presence
 import whole_number
-from atomic_file import replace_text
+from atomic_file import replace_text, replaced_file
 from flat_text import flat_text, single_line
 from github_client import (
     Clock,
@@ -1228,7 +1228,7 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
         warnings += _cap_warnings(activity.capped, f"for {user}, ")
         if history_path is not None:
             try:
-                replace_text(history_path, render_history(rows))
+                replace_text(replaced_file(history_path), render_history(rows))
             except OSError as exc:
                 written = ReportFailure(f"History file {history_path} cannot be written: {exc}", "history")
                 raise UsersFailed([*failures, written]) from exc

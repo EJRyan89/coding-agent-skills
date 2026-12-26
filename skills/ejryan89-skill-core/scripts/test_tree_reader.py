@@ -198,6 +198,7 @@ class FileLinkTests(TreeReaderCase):
             "there": self.reader.there,
             "status": self.reader.status,
             "read_only": self.reader.read_only,
+            "replaced_file": self.reader.replaced_file,
             "contents": self.reader.contents,
             "text": self.reader.text,
             "listing": self.reader.listing,

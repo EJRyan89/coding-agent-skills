@@ -4,6 +4,7 @@ import hashlib
 import io
 import stat
 import sys
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -137,6 +138,21 @@ class ConfigureTests(DeployerTestCase):
             "Rerun with --debug to see the traceback.\n",
             result.output,
         )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_config_reached_through_a_link_is_written_where_the_link_leads_and_stays_linked(self) -> None:
+        # A configuration kept in a dotfiles folder is read through its link, so configure writes it there too.
+        self.make_source_json()
+        self.make_config()
+        target = self.config_file()
+        kept = self.root / "dotfiles" / target.name
+        kept.parent.mkdir()
+        target.rename(kept)
+        target.symlink_to(kept)
+        result = self.configure(stdin="\nmain\n\n\n\n")
+        self.assertEqual(0, result.code, result.output)
+        self.assertIn("UPDATE_CHANNEL=main\n", kept.read_text(encoding="utf-8"))
+        self.assertTrue(target.is_symlink())
 
     def test_a_read_only_config_is_refused_before_a_copy_and_kept_on_every_platform(self) -> None:
         # Linux would replace a read-only file and Windows refuse it after the copy, so both refuse it first.

@@ -298,6 +298,19 @@ class ConfigCommandTests(unittest.TestCase):
         output = self.root / "config.json"
         self.assertEqual((0, f"WROTE {output}\n", ""), self.run_main("write", str(candidate), "--output", str(output)))
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_write_replaces_the_file_a_linked_configuration_leads_to_and_keeps_the_link(self) -> None:
+        # update-pr-dashboard's configuration changes write the same file through the link, so both keep it one file.
+        candidate = self.write_json("candidate.json", valid_config())
+        kept = self.root / "dotfiles" / "code-review.json"
+        kept.parent.mkdir()
+        kept.write_text("{}\n", encoding="utf-8")
+        output = self.root / "config.json"
+        output.symlink_to(kept)
+        self.assertEqual((0, f"WROTE {output}\n", ""), self.run_main("write", str(candidate), "--output", str(output)))
+        self.assertEqual("reviewer", json.loads(kept.read_text(encoding="utf-8"))["github_login"])
+        self.assertTrue(output.is_symlink())
+
     def test_write_defaults_to_the_configured_path(self) -> None:
         candidate = self.write_json("candidate.json", valid_config())
         output = self.root / "default.json"

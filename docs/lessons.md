@@ -1834,6 +1834,26 @@ or removed fails validation until its pattern follows it.
   as `_version_from_name(path)` in a comprehension over `iterdir()`.
 - **Examples:** #2716, #2771, #3452
 
+### A user's file reached through a link is written where the link leads
+
+- **Rule:** A writer that replaces a file the user names or keeps replaces the file a link there leads to, never the
+  link, so the reader that followed the link and the writer that updates it keep to one file. A file a checkout tracks
+  is the other case: a branch may commit the link, so its writer replaces the link itself.
+- **Why:** An atomic replace puts the new file in the link's own place. The run reads through the link, writes beside
+  it, and says it wrote, while the file in the synced or dotfiles folder goes stale with nothing to say so.
+- **Use:** `atomic_file:replaced_file`, which gives the file to replace and takes the link's own place only where the
+  link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree, which refuses a
+  link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with another hard link
+  or one that is read-only before GitHub is asked.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to`,
+  and a test of each writer that calls it, such as
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::ReindexTests::test_an_index_linked_to_a_memory_is_refused_by_the_preview_and_the_write_and_the_memory_kept`,
+  which holds that writing through a link never takes the place of another file the command promises to keep
+- **Search for:** `replace_text(`, `replace_bytes(`, `atomic_write_json(`, or `fsops.write_atomic(` given a path an
+  argument, a variable, or a default in the home folder names, with no `replaced_file` or `replacement` before it (a
+  file only the suite writes, such as a run's record, a lock, or a manifest, is innocent).
+- **Examples:** #4349
+
 ### A walk of a folder a user names leaves out what the operating system writes there itself
 
 - **Rule:** A walk or listing of a folder a user names leaves out the files the operating system writes beside the
