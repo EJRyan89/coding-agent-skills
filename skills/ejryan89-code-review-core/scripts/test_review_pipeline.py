@@ -391,6 +391,9 @@ class FakeGitHub:
         self.calls.append(arguments)
         endpoint = arguments[-1]
         if arguments[:3] == ["gh", "api", "graphql"]:
+            if any("checkSuites(" in argument for argument in arguments):
+                commit = {"status": None, "checkSuites": {"totalCount": 0, "nodes": []}}  # no check without a run
+                return CommandResult(0, json.dumps({"data": {"repository": {"object": commit}}}), "")
             page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": self.threads}
             return CommandResult(0, json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": page}}}}), "")
         if endpoint.startswith(f"repos/{REPOSITORY}/pulls?state="):

@@ -172,7 +172,7 @@ or removed fails validation until its pattern follows it.
   once per level of nesting, as `for _ in range(2)` over a child does; in `update.sh`, a `git_quiet` lookup whose
   quiet no (status 1) skips a list of commits rather than printing an `UNLISTED` line, and a `log_lines` range whose
   start is a stand-in that makes it empty, such as origin's own tip.
-- **Examples:** #1443, #1462, #1603, #1805, #1821, #1824, #1854, #2432, #2203, #2735
+- **Examples:** #1443, #1462, #1603, #1805, #1821, #1824, #1854, #2432, #2203, #2735, #3687
 
 ### Evidence a store records leaving out is withheld, not missing
 

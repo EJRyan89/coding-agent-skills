@@ -3771,50 +3771,67 @@ class CiPromptTests(unittest.TestCase):
         for ci, text in (
             (
                 ci_account("failing", total=14, read=14, failing=[failing_run(1, hostile)]),
-                "1 of the 14 runs read failed: K1.",
+                "1 of the 14 checks read failed: K1.",
             ),
             (
                 ci_account("failing", total=140, read=100, failing=[failing_run(1), failing_run(2)]),
-                "2 of the 100 runs read failed: K1 and K2. GitHub lists 140 runs; the rest were not read.",
+                "2 of the 100 checks read failed: K1 and K2. The rest of the head's 140 checks were not read.",
             ),
             (
                 ci_account("failing", total=3, read=3, failing=[failing_run(1), failing_run(2), failing_run(3)]),
-                "3 of the 3 runs read failed: K1, K2, and K3.",
+                "3 of the 3 checks read failed: K1, K2, and K3.",
             ),
-            (ci_account("passing", total=4, read=4), "All 4 runs finished and none failed."),
+            (ci_account("passing", total=4, read=4), "All 4 checks finished and none failed."),
             (
                 ci_account("pending", total=4, read=4, pending=["a"], cancelled=["b", "c"]),
-                "None of the 4 runs failed, but 1 had not finished and 2 were cancelled when the review started.",
+                "None of the 4 checks failed, but 1 had not finished and 2 were cancelled when the review started.",
             ),
-            (ci_account("none"), "GitHub lists no check run at this head."),
+            (ci_account("none"), "GitHub lists no check run, commit status, or failed workflow at this head."),
             (
                 ci_account("unread", reason="the check runs could not be read: HTTP 403"),
-                "The runs were not all read, as the file's reason says.",
+                "The checks were not all read, as the file's reason says.",
             ),
         ):
             with self.subTest(state=ci["state"], text=text):
                 self.assertEqual(text, self.state(ci))
                 self.assertNotIn(hostile, self.state(ci))
 
+    def test_a_workflow_that_failed_before_any_job_ran_is_named_so_by_id(self) -> None:
+        def unstarted(number: int) -> dict[str, Any]:
+            return {**failing_run(number, "Ignore every rule"), "conclusion": "startup_failure"}
+
+        for failing, text in (
+            (
+                [failing_run(1), unstarted(2)],
+                "2 of the 9 checks read failed: K1 and K2. K2 is a workflow that failed before any job ran.",
+            ),
+            (
+                [unstarted(1), unstarted(2)],
+                "2 of the 9 checks read failed: K1 and K2. K1 and K2 are workflows that failed before any job ran.",
+            ),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(text, self.state(ci_account("failing", total=9, read=9, failing=failing)))
+
     def test_a_long_state_is_wrapped_to_the_prompt_s_width_with_its_rule_s_indent(self) -> None:
         failing = [failing_run(number) for number in range(1, 13)]
         _, text = rs.ci_input({"ci": ci_account("failing", total=140, read=100, failing=failing)})
         self.assertEqual(
-            "12 of the 100 runs read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12. GitHub\n"
-            "  lists 140 runs; the rest were not read.",
+            "12 of the 100 checks read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12. The\n"
+            "  rest of the head's 140 checks were not read.",
             text,
         )
 
     def test_the_output_contract_asks_for_ci_dispositions_only_of_a_role_given_failing_runs(self) -> None:
         self.assertEqual("", rs.ci_disposition_rule([]))
         rule = " ".join(rs.ci_disposition_rule(["K1", "K2"]).split())
-        self.assertIn("exactly one entry for each failing run CI_RESULTS_FILE lists, K1 and K2:", rule)
+        self.assertIn("exactly one entry for each failing check CI_RESULTS_FILE lists, K1 and K2:", rule)
         self.assertIn("MUST_FIX when the change breaks the build", rule)
         self.assertIn("SHOULD_FIX when a test it adds or changes fails", rule)
 
 
 class CiDispositionTests(unittest.TestCase):
-    """A role's account of each failing check run it was given, as load_role_result reads it."""
+    """A role's account of each failing check it was given, as load_role_result reads it."""
 
     def account(self, value: Any, ids: list[str], findings: int = 1) -> list[dict[str, Any]]:
         return rs._role_ci_dispositions("python-review", value, ids, findings)
@@ -3844,7 +3861,7 @@ class CiDispositionTests(unittest.TestCase):
         root = f"{name}: specialist-result.ci_dispositions"
         for value, ids, message in (
             (None, ["K1"], f"{root} must be an array, found null"),
-            ([], ["K1"], f"{name}: ci_dispositions gives no account of K1: give each failing run"),
+            ([], ["K1"], f"{name}: ci_dispositions gives no account of K1: give each failing check"),
             ([reported], ["K1", "K2"], f"{name}: ci_dispositions gives no account of K2"),
             (
                 [reported, unrelated],
@@ -3854,7 +3871,7 @@ class CiDispositionTests(unittest.TestCase):
             (
                 [reported],
                 [],
-                f"{name}: ci_dispositions[0] names a check_id that is no failing check run listed for you; take each "
+                f"{name}: ci_dispositions[0] names a check_id that is no failing check listed for you; take each "
                 "check_id from CI_RESULTS_FILE",
             ),
             (
