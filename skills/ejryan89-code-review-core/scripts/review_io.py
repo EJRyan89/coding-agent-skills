@@ -34,6 +34,7 @@ from atomic_file import (
     while_refused,
 )
 from flat_text import prints_as_is
+from link_probe import is_link_or_junction
 from process_identity import ProcessStatus, process_status, read_pid
 from review_json import CONTENT_ERRORS as CONTENT_ERRORS
 from review_json import content_reason as content_reason
@@ -162,7 +163,12 @@ def require_folder_above(path: Path) -> None:
     for folder in path.parents:
         if file_presence.is_directory(folder):
             return
-        if file_presence.is_occupied(folder):
+        # A link alone is left to refuse: a folder another process makes after the check above is a sound one.
+        try:
+            linked = is_link_or_junction(folder)
+        except file_presence.ABSENT:
+            continue
+        if linked:
             raise file_presence.LinkToNothing(folder, directory=True)
 
 
@@ -435,6 +441,10 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     def __enter__(self) -> ResourceLock:
         """Take the lock; when anything raises before it is taken, remove each folder above the lock directory that
         this call made, deepest first, on Linux and macOS (`_remove_made`), and raise that error unchanged."""
+        try:
+            require_folder_above(self.directory)
+        except OSError as exc:
+            raise PersistenceError(f"Cannot prepare lock parent {self.directory.parent}: {exc}") from exc
         made: list[Path] = []
         _make_folder(self.directory.parent, made)
         try:
@@ -502,6 +512,13 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         try:
             self.directory.mkdir()
         except FileExistsError:
+            try:
+                file_presence.is_directory(self.directory)
+            except file_presence.NotADirectory as exc:
+                # No holder made it, so it is never waited on, and never reclaimed as a lock with no owner.
+                raise PersistenceError(f"Cannot acquire lock {self.directory}: {exc}") from exc
+            except OSError:
+                pass  # what cannot be told may be a holder's, which the reclaim judges
             if not self._reclaim_stale():
                 return False
             try:

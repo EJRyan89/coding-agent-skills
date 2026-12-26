@@ -30,7 +30,7 @@ from review_operation import (
 from review_records import RE_REVIEW_SCOPES, RecordError
 from review_run import EXPECTED_ERRORS, READ, PipelineError, Services, failure_reason, load_run, run_dispatch
 from review_runtime import RUNTIME_CAPABILITIES
-from review_state import StateError, default_state_path, load_state, update_state
+from review_state import StateError, changeable_state, default_state_path, update_state
 from skill_roots import skills_directory_holding
 from typed_fields import describe
 
@@ -120,7 +120,8 @@ def enumerate_batch(
         config, explicit=repositories, repository_set=repository_set, operation="review-prs"
     )
     archive_root = Path(config["archive_root"])
-    state = load_state()
+    # Every state `advance` could not write is refused here, before the batch is reviewed.
+    state = changeable_state(default_state_path())
     today = services.today()
     batch: dict[str, Any] = {"schema_version": BATCH_SCHEMA_VERSION, "today": today.isoformat(), "repositories": {}}
 

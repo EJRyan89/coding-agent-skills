@@ -358,6 +358,21 @@ class ReadJsonRefusedForAMomentTests(unittest.TestCase):
         return value, waits
 
 
+@contextlib.contextmanager
+def made_once_found_missing(folder: Path) -> Iterator[None]:
+    """`folder` is made, as another process makes it, right after the first check that finds no folder there."""
+    real = file_presence.is_directory
+
+    def is_directory(path: Path, *, other_is_absent: bool = False) -> bool:
+        found = real(path, other_is_absent=other_is_absent)
+        if path == folder and not found:
+            folder.mkdir(parents=True)
+        return found
+
+    with mock.patch.object(file_presence, "is_directory", is_directory):
+        yield
+
+
 class RequireFolderAboveTests(unittest.TestCase):
     """A file in the place of a folder above a path, which the system reports as nothing at the path."""
 
@@ -409,6 +424,11 @@ class RequireFolderAboveTests(unittest.TestCase):
         review_io.require_folder_above(self.path)
         self.path.parent.mkdir(parents=True)
         self.assertFalse(record_present(self.path))
+
+    def test_a_folder_another_process_makes_while_it_is_checked_holds_no_record(self) -> None:
+        with made_once_found_missing(self.path.parent):
+            self.assertFalse(record_present(self.path))
+        self.assertTrue(self.path.parent.is_dir(), "the folder was made during the check")
 
 
 class RecordPresentForAReplacedFileTests(unittest.TestCase):

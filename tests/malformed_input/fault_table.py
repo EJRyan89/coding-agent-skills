@@ -26,6 +26,7 @@ FIFO = "fifo"
 MISSING = "missing"
 LINK_TO_NOTHING = "link_to_nothing"
 STAT_RAISES = "stat_raises"
+FILE_FOR_FOLDER = "file_for_folder"
 GIT_EXIT = "git_exit_128"
 GIT_TIMEOUT = "git_timeout"
 GH_FAILURE = "gh_failure"
@@ -42,6 +43,8 @@ FILE_FAULTS = (UNREADABLE, DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING, STAT_RAISE
 # It and the unreadable fault are a mode, which stops any user but root, so fault_check.holds leaves their runs out for
 # root.
 CHANGE_FAULTS = (READ_ONLY, READ_ONLY_FOLDER, DIRECTORY)
+# The fault placed at each folder a driver names.
+FOLDER_FAULTS = (FILE_FOR_FOLDER,)
 GIT_FAULTS = (GIT_EXIT, GIT_TIMEOUT)
 GH_FAULTS = (GH_FAILURE,)
 FAULTS = {
@@ -55,6 +58,8 @@ FAULTS = {
     "missing: refused as a missing one is, or, where the command reads a missing one as absent, read so, and never "
     "written through to create the file it leads to",
     STAT_RAISES: "a file the command reads whose every stat raises PermissionError",
+    FILE_FOR_FOLDER: "a regular file, holding text of the user's, in the place of a folder the command reads, locks, "
+    "or removes, or of one above it: refused, and never read as a folder that is not there, changed, or removed",
     GIT_EXIT: "every git command exits 128 with the reason git gives for a broken checkout",
     GIT_TIMEOUT: "every git command runs past its time limit",
     GH_FAILURE: "every gh command fails with an answer GitHub gives for a request it refuses",
@@ -139,12 +144,13 @@ class Driver:
     `{checkout}`, the copy of this checkout a `from_checkout` driver runs from. `prepare` builds the fixture before each
     run; `inputs` are the files below the fixture root the command reads, each run under every file fault; `changes` are
     the files it deletes, renames, or rewrites in place, in the order it changes them, each but the first, or the one
-    file of a command that changes one, run under every change fault, and watched with the rest; `git` and `gh` say it
+    file of a command that changes one, run under every change fault, and watched with the rest; `folders` are the
+    folders it reads, locks, or removes, each run with a regular file in its place; `git` and `gh` say it
     runs that program, so it is run under its faults. `not_run` names each fault of its kinds it is not run under, or
     `<fault> <input>` for one input or changed file alone, with the reason. A driver `from_checkout` runs the entry
     point's copy in the fixture's checkout, for a command that reads the repository it lies in; `outputs` are the files
     and folders it would write, beside the home and the work folder, which a refused run leaves as it found them.
-    `inputs`, `changes`, and `outputs` are formatted as the arguments are.
+    `inputs`, `changes`, `folders`, and `outputs` are formatted as the arguments are.
     """
 
     entry: str
@@ -170,6 +176,9 @@ class Driver:
     # command that changes a file before it checks a later one is caught, whichever later one it is; an unfaulted run
     # must change every one (test_faults_unchangeable.py).
     changes: tuple[str, ...] = ()
+    # The folders the command reads, locks, or removes, such as a store it reads through or a lock's, each with the
+    # folders above it that a user may lose with it. A folder no driver names is not faulted, a stated limit.
+    folders: tuple[str, ...] = ()
     # Each change fault the command's docstring refuses for the faulted file alone, changing the rest of `changes`,
     # as a fixer that checks each file it may write does: that file must stay as it was, a refusal line name it, and
     # no FAILED line show the run stopping part way.
@@ -220,6 +229,12 @@ class Driver:
                 for fault in CHANGE_FAULTS
                 if (fault, place) not in found and fault not in self.not_run and f"{fault} {place}" not in self.not_run
             ]
+        found += [
+            (fault, folder)
+            for folder in self.folders
+            for fault in FOLDER_FAULTS
+            if fault not in self.not_run and f"{fault} {folder}" not in self.not_run
+        ]
         found += [(fault, None) for fault in GIT_FAULTS if self.git and fault not in self.not_run]
         found += [(fault, None) for fault in GH_FAULTS if self.gh and fault not in self.not_run]
         return found

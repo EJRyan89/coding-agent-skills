@@ -365,6 +365,16 @@ class DeployableReportTests(unittest.TestCase):
         self.assertIn("no runtime adapters", output.lower())
         self.assertIn(DEPLOY_FIRST, output)
 
+    def test_verify_names_a_file_in_the_skills_folder_s_place(self) -> None:
+        shutil.rmtree(self.paths.dest_dir)
+        self.paths.dest_dir.write_text("text of the user's\n", encoding="utf-8")
+        code, output = self.verify()
+        self.assertEqual(1, code)
+        self.assertIn(
+            f"Deployment path component is not a directory: {platform_support.normalize(self.paths.dest_dir)}", output
+        )
+        self.assertNotIn("Deploy first", output)
+
     # -- command line ---------------------------------------------------------------------------------------
 
     def test_verify_prints_a_line_per_runtime_and_records_the_pass(self) -> None:
@@ -493,6 +503,16 @@ class DeployableReportTests(unittest.TestCase):
         result = self.layout()
         self.assertEqual(report.FAILED, result.status)
         self.assertIn("not installed", result.detail)
+
+    def test_layout_names_a_file_in_the_skills_folder_s_place(self) -> None:
+        shutil.rmtree(self.paths.dest_dir)
+        self.paths.dest_dir.write_text("text of the user's\n", encoding="utf-8")
+        with self.assertRaises(DeployError) as refused:
+            self.layout()
+        self.assertIn(
+            f"ERROR: Deployment path component is not a directory: {platform_support.normalize(self.paths.dest_dir)}",
+            str(refused.exception),
+        )
 
     def test_a_manifest_without_skills_is_an_error(self) -> None:
         self.paths.manifest_file.write_text(

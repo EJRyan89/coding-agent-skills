@@ -136,7 +136,7 @@ from review_shared_paths import (
 )
 from review_vocabularies import DISPOSITION_PRECEDENCE, SEVERITIES, SEVERITY_RANK, Severity
 from review_words import content_words, flat_words
-from snapshot_manifest import held_sources
+from snapshot_manifest import SNAPSHOT_HELD, held_sources
 from typed_fields import FieldError, FieldReader
 
 # The condition protocol's variables, which a repository's condition script names on its side of the protocol.
@@ -1104,6 +1104,13 @@ SOURCE_RULE = """
   in which a $ stands before a letter, even in single quotes, so write a dollar sign in a
   pattern as [$], with no backslash, or last in a longer bracket expression."""
 
+# What SOURCE_RULE says of an agent folder's code, for a whole snapshot that holds some: its prompt names no command
+# that takes the file's own path.
+HELD_CODE_RULE = """
+- SOURCE_ROOT holds a code file kept in an agent folder in source-snapshot-text, with each agent
+  folder's dot spelled dot-:
+  .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py."""
+
 # The rule a role its reviewer manifest holds to a source read (`reads_source`) is given, and no other role: check and
 # finalize refuse such a role's result when its attempt read no file of the source snapshot, where the guard counts
 # reads.
@@ -1573,12 +1580,14 @@ def render_prompt(
     source_commands: SourceCommands | None = None,
     guidance: Sequence[Guidance] = (),
     source_reads: Sequence[str] = (),
+    held_code: bool = False,
 ) -> str:
     """`links`, from `symbolic_links`, names the symbolic links among the role's files, which it raises as findings.
     `source_commands`, the snapshot's `source-search` command for this role and, for a lazy snapshot, its
     `source-file` command, are named in the input contract. `guidance`, the language guidance for the role's files,
     follows the role's introduction as instructions. `source_reads` names where the snapshot holds each of the role's
-    files, which a role held to reading each file it reviews is told to read (`reads_rule`)."""
+    files, which a role held to reading each file it reviews is told to read (`reads_rule`). `held_code` is whether
+    the snapshot holds a code file kept in an agent folder."""
     identity = role["id"]
     if identity == GENERIC_SPECIALIST:
         instructions = role["instructions"]
@@ -1676,7 +1685,7 @@ def render_prompt(
                 comments_given="comments" in given,
             ),
             specialist_rules(given, document=document, others=others).format(
-                source_rule=_source_rule(source_commands),
+                source_rule=_source_rule(source_commands, held_code),
                 reads_rule=reads_rule(role, source_reads),
                 diff_rule=diff_read_rule(role),
                 checkout_rule=CHECKOUT_RULE.format(checkout=local_checkout) if local_checkout else "",
@@ -1925,15 +1934,17 @@ def shared_path_lines(request: Mapping[str, Any], files: Sequence[str] | None) -
     ]
 
 
-def _source_rule(source_commands: SourceCommands | None) -> str:
+def _source_rule(source_commands: SourceCommands | None, held_code: bool) -> str:
     """The input contract's rule naming the snapshot's source commands: a lazy snapshot's two, or a whole snapshot's
-    search alone, which serves where the runtime gives the reviewer no Grep or Glob. Nothing when there are none."""
+    search alone, which serves where the runtime gives the reviewer no Grep or Glob. A whole snapshot's says first
+    where it holds the code of an agent folder, when it holds some (`held_code`), with or without a command."""
+    held = HELD_CODE_RULE if held_code else ""
     if source_commands is None:
-        return ""
+        return held
     fetch, search = source_commands
     if fetch is not None:
         return SOURCE_RULE.format(fetch=fetch, search=search)
-    return f"""
+    return f"""{held}
 - To search the code, run this command with an extended regular expression in place of
   <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:
   {search}
@@ -2116,11 +2127,13 @@ def render_entrypoint_prompt(
     links: dict[str, tuple[int, str] | None],
     local_checkout: Path | None = None,
     source_commands: SourceCommands | None = None,
+    held_code: bool = False,
 ) -> str:
     """A repository entrypoint reviewer's one prompt: the request's facts and the adapter result contract inline,
     the entrypoint and its trusted files named as the instructions to follow, the run's analyzer inventory at
     `analyzers` as its ANALYZERS_FILE, and the same input rules a specialist's prompt states. The pull request's
-    title and branch names, which its author writes, stay in the request, as data."""
+    title and branch names, which its author writes, stay in the request, as data. `held_code` is whether the snapshot
+    holds a code file kept in an agent folder."""
     pull = request["pull_request"]
     body_file, body_state = body_input(pull)
     unavailable = len(request["coverage"]["unavailable_sources"])
@@ -2159,7 +2172,7 @@ def render_entrypoint_prompt(
             "",
             *disposition_inputs(request["mode"], request["prior_findings"], request["github_comments"], "REQUEST_FILE"),
             ENTRYPOINT_RULES.format(
-                source_rule=_source_rule(source_commands),
+                source_rule=_source_rule(source_commands, held_code),
                 checkout_rule=CHECKOUT_RULE.format(checkout=local_checkout) if local_checkout else "",
                 body_state=body_state,
             ),
@@ -2680,10 +2693,12 @@ def _write_role(
     guidance: Sequence[Guidance] = (),
     retries: int = 0,
     source_reads: Sequence[str] = (),
+    held_code: bool = False,
 ) -> None:
     """A role's result and prompt paths and its disposition IDs, then its inputs and prompt, in that order, and the
     prompt of each of its `retries`, the same prompt naming a result file of its own. `source_reads` is where the
-    snapshot holds each of the role's files, for `render_prompt`."""
+    snapshot holds each of the role's files and `held_code` whether it holds an agent folder's code, for
+    `render_prompt`."""
     identity = role["id"]
     first = attempt_files(work, identity, 0)
     role["result_file"], role["prompt_file"] = first["result_file"], first["prompt_file"]
@@ -2728,6 +2743,7 @@ def _write_role(
                 source_commands=source_commands(identity) if source_commands else None,
                 guidance=guidance,
                 source_reads=source_reads,
+                held_code=held_code,
             ),
         )
     given = specialist_inputs(role)
@@ -2954,6 +2970,7 @@ def build_plan(
             guidance=guidance[role["id"]],
             retries=retries,
             source_reads=held_sources(snapshot, role["files"]) if role.get("reads_source") == READS_EACH_FILE else (),
+            held_code=bool(snapshot.get(SNAPSHOT_HELD)),
         )
     plan = {
         "schema_version": PLAN_SCHEMA_VERSION,

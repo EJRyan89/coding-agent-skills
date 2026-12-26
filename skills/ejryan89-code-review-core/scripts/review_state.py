@@ -98,33 +98,40 @@ def empty_state() -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "repositories": {}}
 
 
-def load_state(path: Path | None = None) -> dict[str, Any]:
+def load_state(path: Path) -> dict[str, Any]:
     """The validated batch state, or an empty one before the first batch run writes it. A state file it cannot stat,
     or anything else in its place, is the FileUnreadable `record_present` raises, never a first run's empty state, which
     would start every repository's watermark over. The check and the read are each marked `replaced`, since a
     concurrent batch run replaces the state, and both `update_state`'s check before it takes the lock and a batch's
     own read of the state come before any lock, so on Windows a check or a read that meets that replace waits out the
     name hidden for a moment rather than taking the state for a first run's or failing."""
-    selected = path or default_state_path()
-    if not record_present(selected, replaced=True):
+    if not record_present(path, replaced=True):
         return empty_state()
-    return validate_state(read_json(selected, replaced=True))
+    return validate_state(read_json(path, replaced=True))
 
 
-def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
-    """Replace the state with `update`'s change of it, under the state lock. A state inside a skills directory, one it
-    cannot read, anything else in its place, or a read-only one is refused before the lock makes the lock's folder, so
-    a refusal leaves the folder as it was; the read under the lock is the one the change is made to. A link to a state
-    stays, and the file it leads to is the one written, with the mode it has."""
+def changeable_state(path: Path) -> dict[str, Any]:
+    """The state as `load_state` reads it, refused for every reason `update_state` refuses one before it takes the lock:
+    a state inside a skills directory, one it cannot read, anything else in its place, a link to nothing, or a
+    read-only one. A command whose work ends in an update asks this before the work."""
     root = skills_directory_holding(path)
     if root is not None:
         raise StateError(
             f"{path} is inside the skills directory {root}; name a review state outside every skills directory"
         )
-    load_state(path)
+    state = load_state(path)
     replaced_file(path)
     if is_read_only(path):
         raise StateError(f"The review state {path} is read-only; make it writable to record the batch")
+    return state
+
+
+def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    """Replace the state with `update`'s change of it, under the state lock. A state `changeable_state` refuses
+    is refused before the lock makes the lock's folder, so a refusal leaves the folder as it was; the read under the
+    lock is the one the change is made to. A link to a state stays, and the file it leads to is the one written, with
+    the mode it has."""
+    changeable_state(path)
     lock_path = path.parent / ".locks" / "state.lock"
     with ResourceLock(lock_path, place=STATE_LOCK_PLACE):
         current = load_state(path)

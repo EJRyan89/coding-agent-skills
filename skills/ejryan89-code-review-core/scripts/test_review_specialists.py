@@ -1917,6 +1917,21 @@ class EntrypointPromptTests(unittest.TestCase):
                     prompt,
                 )
 
+    def test_a_whole_snapshot_s_prompt_says_where_an_agent_folder_s_code_is_held_when_it_holds_some(self) -> None:
+        # A lazy snapshot's rule says it already, beside its source-file command, which takes either path.
+        told = (
+            "SOURCE_ROOT holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's "
+            "dot spelled dot-: .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py."
+        )
+        for commands in (None, (None, "search <pattern>"), ("fetch <path>", "search <pattern>")):
+            for held_code in (True, False):
+                with self.subTest(commands=commands, held_code=held_code):
+                    prompt = self.render(self.request(), source_commands=commands, held_code=held_code)
+                    lazy = commands is not None and commands[0] is not None
+                    self.assertEqual(int(held_code and not lazy), " ".join(prompt.split()).count(told))
+                    said = held_code or lazy
+                    self.assertEqual(int(said), prompt.count("as source-snapshot-text/dot-claude/hooks/a.py."))
+
     def test_the_entrypoint_prompt_states_the_specialist_prompt_s_input_rules(self) -> None:
         # One statement of each rule: a change to how a specialist is told to treat its inputs reaches the
         # entrypoint reviewer too.

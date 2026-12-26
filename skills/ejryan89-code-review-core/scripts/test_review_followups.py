@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -19,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import github_client
 import review_batches
 import review_github
@@ -26,6 +28,7 @@ import review_operation
 import review_pipeline
 import review_run
 import review_runtime
+import skill_roots
 from github_client import CommandResult, GitHubError
 from review_config import (
     ConfigurationError,
@@ -34,7 +37,7 @@ from review_config import (
     selected_repository_set,
     validate_config,
 )
-from review_io import FileUnreadable
+from review_io import FileUnreadable, PersistenceError
 from review_records import ReviewRecord
 from review_runtime import RequestCoverage, RuntimeContractError, RuntimeContractFieldError
 from review_state import StateError
@@ -938,6 +941,67 @@ class EnumerateBatchTests(unittest.TestCase):
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         state = {"schema_version": 1, "repositories": {self.REPOSITORY: {"merged_since": value}}}
         self.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    def refused_alike(self) -> str:
+        """What advance and enumerate both refuse the state with, enumerate before it asks GitHub or writes a batch."""
+        batch = self.root / "batch.json"
+        written = batch.read_bytes()
+        refusals = []
+        for command in (
+            lambda: review_batches.advance_watermarks(batch, config_path=self.config),
+            lambda: self.enumerate(),
+        ):
+            with self.assertRaises((StateError, PersistenceError, OSError)) as refused:
+                command()
+            refusals.append((type(refused.exception), str(refused.exception)))
+        self.assertEqual(refusals[0], refusals[1])
+        self.assertEqual([], self.endpoints)
+        self.assertEqual(written, batch.read_bytes())
+        return refusals[0][1]
+
+    def test_every_state_advance_refuses_is_refused_by_enumerate_before_the_batch_is_reviewed(self) -> None:
+        self.pull(1, is_open=True)
+        self.enumerate()
+        sound = json.dumps({"schema_version": 1, "repositories": {}})
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        for content, reason in (
+            ("{", "Cannot read valid JSON"),
+            ('{"schema_version": 9, "repositories": {}}', "Unsupported state schema version"),
+        ):
+            with self.subTest(content=content):
+                self.state_path.write_text(content, encoding="utf-8")
+                self.assertIn(reason, self.refused_alike())
+        self.state_path.write_text(sound, encoding="utf-8")
+        with (
+            self.subTest("in a skills directory"),
+            mock.patch.object(skill_roots, "SKILLS_ROOT", self.state_path.parent),
+        ):
+            self.assertIn("is inside the skills directory", self.refused_alike())
+        self.state_path.chmod(stat.S_IREAD)
+        try:
+            with self.subTest("read-only"):
+                self.assertIn("is read-only; make it writable", self.refused_alike())
+        finally:
+            self.state_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+        self.state_path.unlink()
+        self.state_path.mkdir()
+        with self.subTest("a folder"):
+            self.assertIn("not a file", self.refused_alike())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_state_linked_to_nothing_is_refused_before_github_is_asked_and_the_link_kept(self) -> None:
+        # Read as a first run's, the whole batch would be reviewed before advance refused to write the watermark.
+        self.pull(1, is_open=True)
+        self.enumerate()
+        kept = self.root / "disk" / "state.json"
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.symlink_to(kept)
+        self.assertEqual(str(file_presence.LinkToNothing(self.state_path)), self.refused_alike())
+        self.assertTrue(self.state_path.is_symlink())
+        self.assertFalse(kept.exists())
+        kept.parent.mkdir()
+        kept.write_text(json.dumps({"schema_version": 1, "repositories": {}}), encoding="utf-8")
+        self.assertEqual("full", self.enumerate()["listing"]["scan"], "the state is back, and is read through the link")
 
     def test_first_run_lists_the_whole_history_once_then_advance_records_a_watermark(self) -> None:
         for number in range(1, 151):

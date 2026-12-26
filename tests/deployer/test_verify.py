@@ -5,6 +5,7 @@ import io
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1850,6 +1851,17 @@ class VerifyCommandTests(DeployerTestCase):
             f"Deploy first with '{DEPLOY_COMMAND}'.\n",
             result.output,
         )
+        self.assertEqual([], self.runtimes.calls)
+
+    def test_a_file_in_the_place_of_a_managed_folder_is_named_and_not_read_as_nothing_deployed(self) -> None:
+        # A deployment refuses the file too, so "Deploy first" would send the user to a command that refuses.
+        skills = self.manifest_file.parent
+        shutil.rmtree(skills)
+        skills.write_text("text of the user's\n", encoding="utf-8")
+        result = self.verify()
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn(f"ERROR: Deployment path component is not a directory: {forward(skills)}\n", result.output)
+        self.assertNotIn("Deploy first", result.output)
         self.assertEqual([], self.runtimes.calls)
 
     def test_help_describes_the_command_without_running_it(self) -> None:
