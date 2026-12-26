@@ -206,9 +206,57 @@ def test_no_line_prints_a_term(tmp_path: Path, repository: Path, capsys: pytest.
             "MATCHED",
         ],
     )
-    client = StageClient({"ls-tree": GitResult(128, "", "fatal: cannot read qzvone\n")})
-    refused = run(listed, repository, capsys, client)
-    assert refused == (1, ["FAILED not scanned: git ls-tree failed: fatal: cannot read [term 4]"])
+
+
+@pytest.mark.parametrize(
+    ("answers", "reason"),
+    [
+        (
+            {"rev-parse": GitResult(128, "", "fatal: cannot read qzvone\n")},
+            "git rev-parse failed: fatal: cannot read [term 2]",
+        ),
+        (
+            {"ls-tree": GitResult(128, "", "fatal: cannot read qzvone\n")},
+            "git ls-tree failed: fatal: cannot read [term 2]",
+        ),
+        (
+            {"ls-tree": GitResult(0, "100644 blob\tdocs/qzvone.txt\0", "")},
+            "git ls-tree printed an entry this cannot read: 100644 blob docs/[term 2].txt",
+        ),
+        (
+            {"cat-file": GitError("git did not answer for qzvone", kind="timeout")},
+            "git cat-file failed: git did not answer for [term 2]",
+        ),
+        (
+            {"cat-file": GitResult(0, "", "")},
+            "git cat-file printed no blob for docs/[term 2].txt that this can read",
+        ),
+    ],
+    ids=["rev-parse", "ls-tree", "unread-entry", "cat-file", "unread-blob"],
+)
+def test_no_refusal_of_a_commit_prints_a_term(
+    tmp_path: Path,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    answers: dict[str, GitResult | GitError],
+    reason: str,
+) -> None:
+    # The one file left is the one the scan names when git gives none of the blobs it asks for.
+    GitClient().output(["rm", "-q", "-r", "--", "."], directory=repository)
+    (repository / "docs").mkdir()
+    (repository / "docs" / "qzvone.txt").write_text("nothing here\n", encoding="utf-8")
+    commit_all(repository)
+    found = run(write_list(tmp_path, b"alpha\nqzvone\n"), repository, capsys, StageClient(answers))
+    assert found == (1, [f"FAILED not scanned: {reason}"])
+
+
+def test_no_hit_in_a_binary_file_prints_the_term_its_path_holds(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "qzvone.bin").write_bytes(b"\0qzvone\0")
+    commit_all(repository)
+    found = run(write_list(tmp_path, b"qzvone\n"), repository, capsys)
+    assert found == (1, ["HIT [term 1].bin binary term 1", "HIT [term 1].bin name term 1", "MATCHED"])
 
 
 @pytest.mark.parametrize(
@@ -267,6 +315,38 @@ def test_a_file_the_scan_would_not_read_whole_is_no_answer_for_any(
         refused.write_bytes(content)
     found = scan_files(write_list(tmp_path, b"qzvone\n"), capsys, held, refused)
     assert found == (1, [f"FAILED not scanned: {reason.format(file=refused)}"])
+
+
+@pytest.mark.parametrize(
+    ("content", "line"),
+    [
+        (b"one\nqzvone\n", "HIT {file}:2 term 1"),
+        (None, "FAILED not scanned: there is no file at {file}"),
+        (b"", "FAILED not scanned: {file} holds no text to scan"),
+        (b"\xff", "FAILED not scanned: {file} cannot be read: UnicodeDecodeError"),
+        (b"a\0b", "FAILED not scanned: {file} holds a NUL, as a text saved as UTF-16 does; save it as UTF-8"),
+    ],
+    ids=["hit", "missing", "empty", "not-utf8", "nul"],
+)
+def test_no_line_of_a_file_scan_prints_the_term_the_files_path_holds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes | None, line: str
+) -> None:
+    named = tmp_path / "Qzvone body.md"
+    if content is not None:
+        named.write_bytes(content)
+    code, found = scan_files(write_list(tmp_path, b"qzvone\n"), capsys, named)
+    assert code == 1
+    assert line.format(file=tmp_path / "[term 1] body.md") in found
+    assert "qzvone" not in "\n".join(found).lower()
+
+
+def test_a_folder_whose_path_holds_a_term_is_refused_without_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "qzvone"
+    folder.mkdir()
+    found = scan_files(write_list(tmp_path, b"qzvone\n"), capsys, folder)
+    assert found == (1, [f"FAILED not scanned: {tmp_path / '[term 1]'} is not a file"])
 
 
 def test_a_folder_in_the_files_place_is_no_answer(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -339,6 +419,29 @@ def test_a_term_in_a_tracked_binary_file_is_a_hit(
         1,
         ["HIT image.bin binary term 1", "MATCHED"],
     )
+
+
+def test_a_term_after_bytes_that_are_not_utf8_is_a_hit_at_its_own_line(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The file after it is read from where this one's bytes end, so a wrong length would misread both.
+    (repository / "latin.txt").write_bytes(b"caf\xe9 \xff\xfe\ncaf\xc3\xa9\na qzvone here\n")
+    (repository / "next.txt").write_text("one\nqzvone\n", encoding="utf-8")
+    commit_all(repository)
+    found = run(write_list(tmp_path, b"qzvone\n"), repository, capsys)
+    assert found == (1, ["HIT latin.txt:3 term 1", "HIT next.txt:2 term 1", "MATCHED"])
+
+
+@pytest.mark.parametrize(
+    ("before", "hit"), [(7999, "binary term 1"), (8000, ":2 term 1")], ids=["just-inside", "just-past"]
+)
+def test_a_nul_makes_a_file_binary_only_within_the_probe(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], before: int, hit: str
+) -> None:
+    (repository / "data").write_bytes(b"\n" + b"x" * (before - 1) + b"\0 qzvone\n")
+    commit_all(repository)
+    code, found = run(write_list(tmp_path, b"qzvone\n"), repository, capsys)
+    assert (code, found) == (1, [f"HIT data{'' if hit.startswith(':') else ' '}{hit}", "MATCHED"])
 
 
 def test_an_untracked_file_is_not_scanned(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:

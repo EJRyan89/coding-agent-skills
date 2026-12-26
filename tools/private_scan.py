@@ -21,7 +21,8 @@ the character finds the name either way. Each term is matched as that module's `
 case, as whole words, and across a line break where the term holds a space.
 
 No line prints a term, or the line that holds one: a hit names the term by its line's number in the list, and a path
-that holds a term is shown with `[term <n>]` in its place. A hit is a prompt to read the line, not a verdict.
+that holds a term is shown with `[term <n>]` in its place. The one path shown as it is given is the list's own, in a
+refusal of the list. A hit is a prompt to read the line, not a verdict.
 
 Limits: a file saved as UTF-16 in a commit holds its terms as wide characters, which are never found; nor is a term
 that markup or an invisible character splits, or one joined to another letter, digit, or underscore. `--file` refuses
@@ -89,7 +90,8 @@ ENTRY = re.compile(
 LINK_MODE = "120000"
 # More than the longest first line of a `git cat-file --batch` answer: an object's name, its type, and its size.
 HEADER_BYTES = 200
-# How far into a file git looks for the NUL that makes it binary.
+# How far into a file the scan looks for the NUL that makes it binary. git looks as many bytes in; this counts
+# characters of the decoded text, so in a file with characters of more than one byte it looks a little further.
 BINARY_PROBE_CHARACTERS = 8000
 MASK = re.compile(r"(\[term \d+\])")
 
