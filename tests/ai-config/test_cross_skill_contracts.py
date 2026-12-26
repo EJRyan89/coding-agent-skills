@@ -1756,6 +1756,62 @@ class SkillAuditConditionTests(SuiteConditionFixture):
         self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])
 
 
+class SkillAuditRouteTests(unittest.TestCase):
+    """Each path audit-skill's condition counts as a skill's, given to the route that starts the condition: a path the
+    route is not given starts no audit, though the condition would have measured it."""
+
+    MANIFEST = REPOSITORY_ROOT / ".claude/skills/review-repository/references/specialists.json"
+    # A skill's own files, and those of a skill inside it.
+    WITHIN = (
+        "SKILL.md",
+        "AGENTS.md",
+        "references/notes.md",
+        "scripts/run.py",
+        "skills/inner/SKILL.md",
+        "skills/unlisted/notes.md",
+        ".codex/skills/inner/SKILL.md",
+    )
+    # A file of each form the route leaves out though the condition counts it as the skill's.
+    LEFT_OUT = (".agents/skills/inner/SKILL.md", ".claude/skills/inner/run.py", "tests/fixtures/broken/SKILL.md")
+
+    def test_every_path_the_condition_counts_as_a_skill_s_is_one_its_route_sends(self) -> None:
+        sys.path.insert(0, str(sibling_scripts("audit-skill")))
+        import review_input
+        import skill_inventory
+        import unified_diff
+
+        manifest = review_runtime.validate_adapter_manifest(json.loads(self.MANIFEST.read_text(encoding="utf-8")))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+
+            def claimed(path: str) -> list[str]:
+                """The skill folders the condition measures for a change that adds `path` alone."""
+                header = f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+                read, refused = unified_diff.read_files(f"{header}@@ -0,0 +1 @@\n+x\n", root)
+                self.assertEqual((1, 0), (len(read), len(refused)), path)
+                return [target.folder for target in review_input.changed_folders(read, root) if not target.agent]
+
+            def routed(path: str) -> bool:
+                return "skill-audit" in review_specialists.route(manifest, [path], lambda name: True)
+
+            with skill_inventory.confined(root, {}):
+                for above in ("", "plugins/p/", "a b/"):
+                    for name in ("demo", "Demo.v2"):
+                        skill = f"{above}skills/{name}"
+                        for folder in (skill, f"{skill}/skills/inner"):
+                            (root / folder).mkdir(parents=True)
+                            (root / folder / "SKILL.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+                        for path in (f"{above}deploy-meta/{name}.json", *(f"{skill}/{item}" for item in self.WITHIN)):
+                            with self.subTest(path=path):
+                                inner = path.startswith(f"{skill}/skills/inner/")
+                                self.assertEqual([f"{skill}/skills/inner" if inner else skill], claimed(path))
+                                self.assertTrue(routed(path), "the condition measures a file its route never sends it")
+                        # What the route's `exclude` leaves out of a skill the condition would measure whole.
+                        for path in (f"{skill}/{item}" for item in self.LEFT_OUT):
+                            with self.subTest(left_out=path):
+                                self.assertEqual(([skill], False), (claimed(path), routed(path)))
+
+
 # The bullet of docs/copilot-support.md that lists the project configuration Copilot CLI loads, which the review host
 # keeps out with an empty workspace: the one statement of Copilot's project paths the snapshot's rule and the audit's
 # inventory are each held to.
