@@ -50,7 +50,7 @@ Copilot CLI's local sandbox is off until you turn it on, so a command you approv
 
 ## Headless sessions
 
-The generated adapter sends Copilot to the authoritative skill under `~/.claude/skills`, which is outside the working directory. An interactive session asks for access to it. A headless `copilot -p` session cannot ask, so every read of the skill is denied and the skill cannot run. Grant the directory up front:
+The generated adapter sends Copilot to the authoritative skill under `~/.claude/skills`, which is outside the working directory. An interactive session asks for access to it. A headless `copilot -p` session cannot ask, and Copilot [denies a request that needs approval](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) and was not granted up front, so it cannot read the skill. Grant the directory up front:
 
 ```powershell
 copilot -p '<prompt>' --add-dir "$HOME/.claude/skills"

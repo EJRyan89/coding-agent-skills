@@ -36,11 +36,20 @@ from harness import (
     probe_returning,
 )
 from markdown_sections import markdown_section
+from test_permission_denial import makes_file_links
 
 from deployer import config, errors, fsops, journal, manifest, pipeline, platform_support
 from deployer.errors import DeployError
 from deployer.paths import Paths
 from deployer.recovery_io import DISK
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 NAME_RULES = (
     "Rename it with only lowercase letters, digits, and hyphens, no leading, trailing, or consecutive hyphens, at most "
@@ -622,18 +631,28 @@ class OwnershipRemedyTests(RemedyTestCase):
             "then rerun --migrate-from.",
             SEE_OWNERSHIP,
         )
-        if sys.platform != "win32":  # a symbolic link needs a privilege on Windows
-            # A link to nothing in the skill folder's place is missing, since nothing can be read through it.
-            (self.skills_dir / "beta").unlink()
-            (self.skills_dir / "beta").symlink_to(self.root / "nowhere", target_is_directory=True)
-            result = self.deploy_fails("--migrate-from", "old/source", pattern="destination is missing")
-            self.assert_refusal(
-                result.output,
-                "ERROR: Cannot migrate 'beta': destination is missing.",
-                "Restore the copy the old source deployed, for example by deploying from that source again, "
-                "then rerun --migrate-from.",
-                SEE_OWNERSHIP,
-            )
+
+    @LINKABLE
+    def test_migrating_a_skill_whose_folder_is_a_link_to_nothing_names_the_destination_as_missing(self) -> None:
+        # Nothing can be read through the link, so it reads as missing, never as a folder or the wrong kind.
+        self.make_source_json("new/source")
+        self.make_skill("alpha", "Alpha")
+        self.make_config("new/source")
+        self.deploy_ok("--all")
+        data = self.manifest()
+        data["sources"]["old/source"] = {"skills": {"beta": {"hash": ZERO_HASH, "skill_deps": []}}}
+        self.make_skill("beta", "Beta")
+        self.write_manifest(data)
+        (self.skills_dir / "beta").symlink_to(self.root / "nowhere", target_is_directory=True)
+        result = self.deploy_fails("--migrate-from", "old/source", pattern="destination is missing")
+        self.assert_refusal(
+            result.output,
+            "ERROR: Cannot migrate 'beta': destination is missing.",
+            "Restore the copy the old source deployed, for example by deploying from that source again, "
+            "then rerun --migrate-from.",
+            SEE_OWNERSHIP,
+        )
+        self.assertFalse((self.root / "nowhere").exists())
 
     def test_migrating_a_shared_asset_whose_owner_file_the_source_lacks_is_refused(self) -> None:
         self.make_source_json("old/source", shared_assets={"guide.md": "owner"})
@@ -936,7 +955,7 @@ class LockRemedyTests(RemedyTestCase):
             *stale,
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_lock_metadata_that_is_a_link_to_nothing_is_no_metadata_and_its_target_is_never_made(self) -> None:
         # Nothing can be read through the link, so the record reads as one with no metadata yet, never as metadata
         # that is not a file, and judging it writes nothing through the link.
