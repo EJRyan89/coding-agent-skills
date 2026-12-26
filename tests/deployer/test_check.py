@@ -429,19 +429,7 @@ class CheckCommandTests(DeployerTestCase):
             result.output,
         )
 
-    def test_a_python_before_the_floor_is_outdated(self) -> None:
-        # The floor is the first 3.14 release, so every 3.13 release is outdated.
-        result = self.check(Machine(python=(3, 13, 18)))
-        self.assertEqual(1, result.code, result.output)
-        groups = self.report_groups(result.output, "CHECK")
-        self.assertEqual(["Python 3.13.18 (needed to deploy; needs 3.14.0 or newer)"], groups["OUTDATED"])
-        self.assertTrue(
-            result.output.endswith(
-                'Update the outdated tools before deploying; see "Installing the tools" in\n'
-                "docs/installation.md. Open a new terminal afterwards so the tools are on PATH.\n\n"
-            ),
-            result.output,
-        )
+    def test_the_running_python_is_found_with_the_floor_it_met(self) -> None:
         result = self.check(Machine(python=(3, 14, 0)))
         self.assertEqual(0, result.code, result.output)
         found = self.report_groups(result.output, "CHECK")["FOUND"]
@@ -506,21 +494,6 @@ class CheckCommandTests(DeployerTestCase):
                         [" ".join(line.split()) for line in self.report_groups(result.output, "CHECK")["UNUSABLE"]],
                     )
 
-    def test_a_missing_and_an_outdated_deploy_tool_ask_for_both_in_one_lead(self) -> None:
-        result = self.check(Machine(missing=("shellcheck",), python=(3, 13, 18)))
-        self.assertEqual(1, result.code, result.output)
-        groups = self.report_groups(result.output, "CHECK")
-        self.assertEqual(["Python 3.13.18 (needed to deploy; needs 3.14.0 or newer)"], groups["OUTDATED"])
-        self.assertEqual(1, len(groups["MISSING"]), result.output)
-        self.assertTrue(
-            result.output.endswith(
-                "Install the missing tools and update the outdated ones before deploying; see "
-                '"Installing the tools" in\n'
-                "docs/installation.md. Open a new terminal afterwards so the tools are on PATH.\n\n"
-            ),
-            result.output,
-        )
-
     def test_a_deploy_tool_that_cannot_be_located_is_reported_unusable_and_the_check_goes_on(self) -> None:
         # A git whose exec path fails stops the Bash lookup with its reason; check reports that one tool and the rest.
         reason = "Could not find the Bash beside C:/Git/cmd/git.exe: git --exec-path failed with exit status 128: no"
@@ -553,25 +526,20 @@ class CheckCommandTests(DeployerTestCase):
             [f"{bash} (needed to deploy; {located})"], self.report_groups(result.output, "CHECK")["UNUSABLE"]
         )
 
-    def test_an_unusable_deploy_tool_is_named_in_the_lead_beside_a_missing_or_outdated_one(self) -> None:
-        # Every kind of problem the deploy tools have is named in the lead, an unusable one beside the others.
+    def test_an_unusable_deploy_tool_is_named_in_the_lead_beside_a_missing_one(self) -> None:
         refused = DeployError("ERROR: Could not find the Bash beside git: synthetic", "Synthetic remedy.")
-        unusable = "put right what each unusable tool's line names"
-        machines = [
-            (Machine(missing=("shellcheck",)), f"Install the missing tools and {unusable}"),
-            (Machine(python=(3, 13, 18)), f"Update the outdated tools and {unusable}"),
-            (
-                Machine(missing=("shellcheck",), python=(3, 13, 18)),
-                f"Install the missing tools, update the outdated ones, and {unusable}",
-            ),
-        ]
-        for machine, lead in machines:
-            with self.subTest(lead=lead):
-                with machine.patches(), mock.patch("deployer.platform_support.find_bash", side_effect=refused):
-                    result = self.run_cli("check")
-                self.assertEqual(1, result.code, result.output)
-                self.assertEqual(1, len(self.report_groups(result.output, "CHECK")["UNUSABLE"]), result.output)
-                self.assertIn(f"{lead} before deploying; see", " ".join(result.output.split()))
+        with (
+            Machine(missing=("shellcheck",)).patches(),
+            mock.patch("deployer.platform_support.find_bash", side_effect=refused),
+        ):
+            result = self.run_cli("check")
+        self.assertEqual(1, result.code, result.output)
+        groups = self.report_groups(result.output, "CHECK")
+        self.assertEqual([1, 1], [len(groups["MISSING"]), len(groups["UNUSABLE"])], result.output)
+        self.assertIn(
+            "Install the missing tools and put right what each unusable tool's line names before deploying; see",
+            " ".join(result.output.split()),
+        )
 
     def test_a_deploy_tool_probe_that_times_out_stops_the_check_rather_than_reporting_it_unusable(self) -> None:
         # A hung probe is ended with its processes and stops the check with the deadline's lines, as every hung probe
@@ -588,14 +556,13 @@ class CheckCommandTests(DeployerTestCase):
         # "When a command fails" in docs/installation.md states check's exit for each state of a tool; each row quotes
         # the clause of that sentence it holds.
         guide = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
-        failing = "`check` exits 1 when a tool needed to deploy is missing, outdated, or unusable"
+        failing = "`check` exits 1 when a tool needed to deploy is missing or unusable"
         passing = "and 0 otherwise, also when a tool only a skill uses is missing, outdated, or unusable"
         untested = "or when the machine is outside the tested platforms"
         refused = DeployError("ERROR: no Bash beside git", "Put right what Git reports, then retry.")
         unusable = mock.patch("deployer.platform_support.find_bash", side_effect=refused)
         for clause, machine, patch, code in (
             (failing, Machine(missing=("shellcheck",)), contextlib.nullcontext(), 1),
-            (failing, Machine(python=(3, 13, 18)), contextlib.nullcontext(), 1),
             (failing, Machine(), unusable, 1),
             (passing, Machine(), contextlib.nullcontext(), 0),
             (passing, Machine(missing=("gh",)), contextlib.nullcontext(), 0),
@@ -1814,7 +1781,7 @@ class OlderPythonTests(DeployerTestCase):
     def test_deploy_py_refuses_an_older_python_before_it_imports_the_deployer(self) -> None:
         environment = dict(os.environ)
         environment.update({"HOME": str(self.home), "USERPROFILE": str(self.home)})
-        for arguments in (("check",), ("--all", "--dry-run"), ("--all",)):
+        for arguments in (("check",), ("--all", "--dry-run"), ("--all",), ("--all", "--at", "v1.0.0")):
             with self.subTest(arguments=arguments):
                 result = self.run_in_checkout(OLDER_PYTHON, *arguments, environment=environment)
                 self.assertEqual(1, result.code, result.stdout + result.stderr)
