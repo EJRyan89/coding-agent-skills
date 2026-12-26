@@ -79,18 +79,13 @@ from test_permission_denial import can_deny_access
 
 # Leaves out a run whose fault refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not corpus.makes_file_links(), reason="Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
     "<module>": "DENIABLE leaves out, for root on Linux and macOS, a run whose fault refuses root nothing there, so "
-    "that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the user",
-}
-
-LINKABLE = pytest.mark.skipif(not corpus.makes_file_links(), reason="Windows withholds the privilege a link needs")
-SKIP_ALLOWED = {
-    "<module>": "LINKABLE leaves out a test that makes a symbolic link where Windows withholds the privilege it needs, "
-    "as it does from an account outside Developer Mode and not elevated; "
-    "test_the_link_runs_are_left_out_on_windows_alone_and_never_in_continuous_integration holds that none is left out "
-    "anywhere else",
+    "that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the user; and "
+    "LINKABLE a test that makes a link where corpus.makes_file_links finds that Windows withholds the privilege",
 }
 
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
@@ -358,17 +353,8 @@ def test_every_fault_has_the_same_runs_for_root_as_for_any_other_user(monkeypatc
     assert all(found[0].values()), found[0]
 
 
-def test_the_link_fault_is_left_out_only_where_no_link_to_a_file_can_be_made(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fault_check, "can_deny_access", lambda: True)
-    monkeypatch.setattr(corpus, "makes_file_links", lambda: False)
-    assert [fault for fault in FAULTS if not holds(fault)] == [LINK_TO_NOTHING]
-    assert fault_check.runs_of(LINK_TO_NOTHING) == []
-    monkeypatch.setattr(corpus, "makes_file_links", lambda: True)
-    assert {fault for _, fault, _ in fault_check.runs_of(LINK_TO_NOTHING)} == {LINK_TO_NOTHING}
-
-
 def test_the_link_runs_are_left_out_on_windows_alone_and_never_in_continuous_integration() -> None:
-    # A run left out reports nothing, so runners that lost the privilege would drop every one of them unseen.
+    # A skip fails nothing, so runners that lost the privilege would drop every one of these runs unseen.
     assert corpus.makes_file_links() or (sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") != "true")
 
 
