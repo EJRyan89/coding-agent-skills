@@ -2351,7 +2351,7 @@ class ReindexTests(unittest.TestCase):
         before = self.snapshot()
         refusal = (
             f"FAILED cannot write {self.index.as_posix()}: it is a link to a.md, which is one of the store's "
-            "memories; make MEMORY.md a file of its own, or link it to a file outside the store's memories"
+            "memories; make MEMORY.md a file of its own, or link it to a file in the store that is no memory"
         )
         for extra in ((), ("--write",)):
             with self.subTest(extra=extra):

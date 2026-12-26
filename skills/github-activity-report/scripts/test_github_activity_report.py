@@ -1880,6 +1880,35 @@ def test_a_history_inside_a_skills_directory_is_refused_before_querying() -> Non
     assert (github.endpoints, inside.exists()) == ([], False)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_a_history_that_leads_into_a_skills_directory_through_a_link_is_refused_before_querying(tmp_path: Path) -> None:
+    inside = SKILLS_ROOT / "github-activity-report" / "activity.csv"
+    history = tmp_path / "activity.csv"
+    history.symlink_to(inside)
+    github = group_github()
+    code, stdout, stderr = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout) == (2, "")
+    assert f"is inside the skills directory {SKILLS_ROOT}" in stderr
+    assert (github.endpoints, inside.exists(), history.is_symlink()) == ([], False, True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.parametrize("content", ["kept\n", "a,b\n1,2\n", "\n"])
+def test_a_history_linked_to_a_file_that_is_no_history_is_refused_before_querying_and_the_file_kept(
+    content: str, tmp_path: Path
+) -> None:
+    # A checkout somebody else wrote may hold a link at the history's path to any file.
+    kept = tmp_path / "kept.txt"
+    kept.write_text(content, encoding="utf-8")
+    history = tmp_path / "activity.csv"
+    history.symlink_to(kept)
+    github = group_github()
+    code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert code == 1
+    assert "does not start with the header" in stdout
+    assert (github.endpoints, kept.read_text(encoding="utf-8"), history.is_symlink()) == ([], content, True)
+
+
 def test_a_history_in_a_folder_that_does_not_exist_is_refused(tmp_path: Path) -> None:
     github = group_github()
     missing = tmp_path / "missing" / "activity.csv"

@@ -201,7 +201,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import file_presence
 import private_folder
-from atomic_file import replace_text, replaced_file
+from atomic_file import replace_text
 from dotnet_solution import SEARCH_SKIPPED_FOLDERS, is_solution, lexical_absolute, project_path, refusal, same_path
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path
 from flat_text import fact_line, flat_text, prints_as_is
@@ -2025,13 +2025,10 @@ def write_graph(text: str, requested: Path | None, fmt: str) -> Path:
     only once there is a graph to write and removed again when the write fails, so a failed query leaves nothing.
 
     The requested file is replaced whole through ejryan89-skill-core's `atomic_file`, keeping the permissions of a
-    file already there, so a write that fails part way leaves that file as it was. A link to a file stays, and the
-    file it leads to is the one replaced. A requested path whose stat fails for any reason but nothing being there, or
-    that is a link to anything but a file, is refused naming it, before anything is written."""
+    file already there, so a write that fails part way leaves that file as it was. A requested path whose stat fails
+    for any reason but nothing being there is refused naming it, before anything is written."""
     if requested is not None:
-        target = requested
         try:
-            target = replaced_file(requested)
             mode = stat.S_IMODE(requested.stat().st_mode)
         except FileNotFoundError:
             # Imported here, not in the import block, which another change reworks at the same time.
@@ -2040,7 +2037,7 @@ def write_graph(text: str, requested: Path | None, fmt: str) -> Path:
             mode = TRACKED_FILE_MODE
         except OSError as error:
             raise unexaminable(requested, error) from None
-        replace_text(target, text, mode=mode)
+        replace_text(requested, text, mode=mode)
         return requested
     folder = Path(tempfile.mkdtemp(prefix="dotnet-dependencies-", dir=private_folder.temporary_directory()))
     target = folder / ("graph.dot" if fmt == "dot" else "graph.mmd")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -304,12 +305,57 @@ class ConfigCommandTests(unittest.TestCase):
         candidate = self.write_json("candidate.json", valid_config())
         kept = self.root / "dotfiles" / "code-review.json"
         kept.parent.mkdir()
-        kept.write_text("{}\n", encoding="utf-8")
+        kept.write_text(json.dumps({**valid_config(), "github_login": "earlier"}), encoding="utf-8")
         output = self.root / "config.json"
         output.symlink_to(kept)
         self.assertEqual((0, f"WROTE {output}\n", ""), self.run_main("write", str(candidate), "--output", str(output)))
         self.assertEqual("reviewer", json.loads(kept.read_text(encoding="utf-8"))["github_login"])
         self.assertTrue(output.is_symlink())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_write_refuses_a_link_to_a_file_that_is_no_configuration_and_changes_nothing(self) -> None:
+        # A checkout somebody else wrote may hold a link at the output's path to any file.
+        candidate = self.write_json("candidate.json", valid_config())
+        kept = self.root / "kept.txt"
+        output = self.root / "config.json"
+        output.symlink_to(kept)
+        for content in ("kept\n", "", '{"schema_version": 3, "flags": []}\n'):
+            with self.subTest(content=content):
+                kept.write_text(content, encoding="utf-8")
+                code, printed, errors = self.run_main("write", str(candidate), "--output", str(output))
+                self.assertEqual((1, ""), (code, errors))
+                self.assertTrue(
+                    printed.startswith(f"FAILED {output} is a link to {kept.resolve()}, which is no configuration: "),
+                    printed,
+                )
+                self.assertTrue(printed.endswith("; name that file itself to replace it\n"), printed)
+                self.assertEqual((content, True), (kept.read_text(encoding="utf-8"), output.is_symlink()))
+        code, printed, _ = self.run_main("write", str(candidate), "--output", str(kept))
+        self.assertEqual((0, f"WROTE {kept}\n"), (code, printed))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_refuses_a_link_to_a_folder_and_keeps_the_link(self) -> None:
+        candidate = self.write_json("candidate.json", valid_config())
+        folder = self.root / "dotfiles"
+        folder.mkdir()
+        output = self.root / "config.json"
+        output.symlink_to(folder, target_is_directory=True)
+        self.assertEqual(
+            (1, f"FAILED [Errno {errno.EISDIR}] not a file: '{output}'\n", ""),
+            self.run_main("write", str(candidate), "--output", str(output)),
+        )
+        self.assertEqual((True, []), (output.is_symlink(), list(folder.iterdir())))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_refuses_an_output_that_leads_into_a_skills_directory_through_a_link(self) -> None:
+        candidate = self.write_json("candidate.json", valid_config())
+        root = self.skills_directories()[0]
+        output = self.root / "config.json"
+        output.symlink_to(root / "review-prs" / "config.json")
+        code, printed, _ = self.run_main("write", str(candidate), "--output", str(output))
+        self.assertEqual(1, code)
+        self.assertIn("is inside the skills directory", printed)
+        self.assertEqual((True, False), (output.is_symlink(), root.exists()))
 
     def test_write_defaults_to_the_configured_path(self) -> None:
         candidate = self.write_json("candidate.json", valid_config())

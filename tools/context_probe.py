@@ -924,7 +924,7 @@ def lines(arguments: argparse.Namespace, services: ProbeServices) -> Iterator[st
         return
     text = shown(profile)
     try:
-        atomic_file.replace_text(atomic_file.replaced_file(arguments.out), text)
+        atomic_file.replace_text(arguments.out, text)
     except OSError as error:
         raise ProbeError(f"the profile cannot be written to {arguments.out}: {type(error).__name__}") from None
     yield f"WROTE {arguments.out}"

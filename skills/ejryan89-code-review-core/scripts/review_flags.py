@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import calendar_date
 import json_writer
-from atomic_file import is_read_only
+from atomic_file import is_read_only, replaced_file
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
 from review_io import ResourceLock, atomic_write_json, read_json, record_present
@@ -223,11 +223,12 @@ def refuse_read_only(path: Path) -> None:
 
 
 def _write_store(path: Path, store: dict[str, Any]) -> None:
-    """Write the store as atomic_write_json serializes it, or refuse, writing nothing, a store too large to read."""
+    """Write the store as atomic_write_json serializes it, or refuse, writing nothing, a store too large to read. A
+    link to a store stays, and the file it leads to is the one written."""
     size = len((json_writer.dumps(store, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8"))
     if size > STORE_MAXIMUM_BYTES:
         raise FlagError(f"The flag store would exceed {STORE_MAXIMUM_BYTES} bytes, the most a flag store is read at")
-    atomic_write_json(path, store, validator=validate_store)
+    atomic_write_json(replaced_file(path), store, validator=validate_store)
 
 
 def _check_text(text: str, field: str) -> str:

@@ -28,6 +28,7 @@ from review_flags import (
     add_flag,
     default_flags_path,
     edit_flag,
+    empty_store,
     load_store,
     resolve_flag,
 )
@@ -59,6 +60,31 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
                 with hidden_for_a_moment(self.path, tries) as waits:
                     self.assertEqual([flag], load_store(self.path)["flags"])
                 self.assertEqual(BACK_OFF[:tries], waits)
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_each_change_of_a_linked_store_is_written_where_the_link_leads_and_the_link_kept(self) -> None:
+        kept = self.path.parent / "synced" / "flags.json"
+        kept.parent.mkdir()
+        kept.write_text(json.dumps(empty_store()), encoding="utf-8")
+        self.path.symlink_to(kept)
+        flag = add_flag(self.path, category="Guideline", body="Consider a repository rule.")["id"]
+        self.assertEqual("Consider a repository rule.", load_store(kept)["flags"][0]["body"])
+        edit_flag(self.path, flag, body="Edited.")
+        self.assertEqual("Edited.", load_store(kept)["flags"][0]["body"])
+        resolve_flag(self.path, flag, "Done.")
+        self.assertEqual("resolved", load_store(kept)["flags"][0]["status"])
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual([kept], list(kept.parent.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_store_linked_to_a_file_that_is_no_store_is_refused_and_the_file_kept(self) -> None:
+        kept = self.path.parent / "kept.txt"
+        self.path.symlink_to(kept)
+        for content in ("", "kept\n", '{"schema_version": 1, "repositories": {}}'):
+            kept.write_text(content, encoding="utf-8")
+            with self.subTest(content=content), self.assertRaises((FlagError, PersistenceError)):
+                add_flag(self.path, category="Guideline", body="Consider a repository rule.")
+            self.assertEqual((content, True), (kept.read_text(encoding="utf-8"), self.path.is_symlink()))
 
     def test_a_store_hidden_after_its_check_is_read_after_short_waits(self) -> None:
         flag = self.first_flag()

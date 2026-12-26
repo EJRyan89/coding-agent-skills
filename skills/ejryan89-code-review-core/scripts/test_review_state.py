@@ -115,6 +115,27 @@ class StateReplacedForAMomentTests(unittest.TestCase):
                     self.assertEqual(self.REPOSITORIES, load_state(self.path)["repositories"])
                 self.assertEqual(BACK_OFF[:tries], waits)
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_update_of_a_linked_state_is_written_where_the_link_leads_and_the_link_kept(self) -> None:
+        kept = self.path.parent / "synced" / "state.json"
+        kept.parent.mkdir()
+        atomic_write_json(kept, {"schema_version": 1, "repositories": {}})
+        self.path.symlink_to(kept)
+        update_state(self.path, lambda state: {**state, "repositories": self.REPOSITORIES})
+        self.assertEqual(self.REPOSITORIES, load_state(kept)["repositories"])
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual([kept], list(kept.parent.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_state_linked_to_a_file_that_is_no_state_is_refused_and_the_file_kept(self) -> None:
+        kept = self.path.parent / "kept.txt"
+        self.path.symlink_to(kept)
+        for content in ("", "kept\n", '{"schema_version": 3, "flags": []}'):
+            kept.write_text(content, encoding="utf-8")
+            with self.subTest(content=content), self.assertRaises((StateError, PersistenceError)):
+                update_state(self.path, lambda state: {**state, "repositories": self.REPOSITORIES})
+            self.assertEqual((content, True), (kept.read_text(encoding="utf-8"), self.path.is_symlink()))
+
     def test_a_state_hidden_after_its_check_is_read_after_short_waits(self) -> None:
         atomic_write_json(self.path, {"schema_version": 1, "repositories": self.REPOSITORIES})
         with hidden_for_a_moment(self.path, 2, passing=1) as waits:

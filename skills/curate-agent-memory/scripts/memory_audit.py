@@ -2115,7 +2115,7 @@ def reindex_lines(memory_dir: Path, write: bool) -> tuple[int, list[str]]:
         output.append("UNCHANGED")
     elif (memory := linked_memory(result["path"])) is not None:
         why = f"it is a link to {memory}, which is one of the store's memories"
-        step = f"make {INDEX_NAME} a file of its own, or link it to a file outside the store's memories"
+        step = f"make {INDEX_NAME} a file of its own, or link it to a file in the store that is no memory"
         output.append(f"FAILED cannot write {result['path'].as_posix()}: {flat_text(why)}; {step}")
         return 1, output
     elif write:
