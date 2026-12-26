@@ -326,6 +326,15 @@ def _rule_property(found: _Inventory, value: str) -> None:
             found.rule(rule)
 
 
+def _ruleset(found: _Inventory, path: str, text: str) -> None:
+    """Add the rules a rule set names, whatever action it gives each. They are not listed as settings: a rule set may
+    name hundreds, which would leave no room for any other file's."""
+    del path
+    for element in read_xml(text).iter():
+        if local_name(element) == "Rule":
+            found.rule((element.get("Id") or "").strip())
+
+
 def _editorconfig(found: _Inventory, path: str, text: str) -> None:
     # Lines as the compiler reads them (`analyzer_config.read_line`): broken only where the compiler breaks a line,
     # `=` or `:` after a key, and a `#` or `;` after a value or a header starting a comment. There are no
@@ -443,8 +452,9 @@ class ConfiguredRules(NamedTuple):
 def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], ConfiguredRules]:
     """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
     `dotnet_diagnostic.<ID>.severity` key and its MSBuild files with a NoWarn, WarningsAsErrors, or WarningsNotAsErrors
-    property: each shaped as a rule ID, once, in the compiler's case, under its last spelling, the first MAX_RULES in
-    path order. One of those files left unread configures none, and leaves the rules not known to be all."""
+    property, and that its rule sets name: each shaped as a rule ID, once, in the compiler's case, under its last
+    spelling, the first MAX_RULES in path order. One of those files left unread configures none, and
+    leaves the rules not known to be all."""
     found = _Inventory()
     for path in sorted(paths, key=str.casefold):
         posix = PurePosixPath(path)
@@ -480,8 +490,8 @@ def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, 
     return True
 
 
-# The files whose text the inventory parses for settings, by name; MSBuild files are read by their suffix and
-# *.globalconfig files by their ending. The threat model's analyzer-inventory rows name each of them.
+# The files whose text the inventory parses for settings, by name; MSBuild files and rule sets are read by their
+# suffix and *.globalconfig files by their ending. The threat model's analyzer-inventory rows name each of them.
 PARSED_BY_NAME: dict[str, Callable[[_Inventory, str, str], None]] = {
     ".editorconfig": _editorconfig,
     "ruff.toml": _toml,
@@ -497,7 +507,7 @@ PARSED_BY_NAME: dict[str, Callable[[_Inventory, str, str], None]] = {
 
 
 # The readers of the files that configure .NET rules.
-RULE_HANDLERS = frozenset({_msbuild, _editorconfig})
+RULE_HANDLERS = frozenset({_msbuild, _ruleset, _editorconfig})
 
 
 def _settings_handler(path: str) -> Callable[[_Inventory, str, str], None] | None:
@@ -508,6 +518,8 @@ def _settings_handler(path: str) -> Callable[[_Inventory, str, str], None] | Non
         return None  # named by the file alone
     if suffix in MSBUILD_SUFFIXES:
         return _msbuild
+    if suffix == ".ruleset":
+        return _ruleset
     if name.endswith(".globalconfig"):
         return _editorconfig
     return PARSED_BY_NAME.get(name)

@@ -17,6 +17,7 @@ from review_analyzers import (
     inventory,
     inventory_with_rules,
     platform_families,
+    reads_settings,
     rule_family,
     rule_owners,
     tool_names,
@@ -871,6 +872,8 @@ class InventoryTests(unittest.TestCase):
             "A.csproj": "<Project><PropertyGroup>",
             "Directory.Build.props": '<!DOCTYPE p [<!ENTITY a "aaaa">]><Project>&a;</Project>',
             ".editorconfig": "[*.cs]\nbroken\n",
+            "team.ruleset": "<RuleSet><Rules>",
+            "utf8.ruleset": b'<RuleSet><Rules><Rule Id="SA1600\x80" /></Rules></RuleSet>',
             "build/team.globalconfig": b"is_global = true\ndotnet_diagnostic.CA1000.severity = \x80\n",
         }
         for path, content in unread.items():
@@ -884,6 +887,24 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(ConfiguredRules([], truncated=False), self.configured(others), "no .NET settings file")
         self.root = Path(self.temporary.name)
         self.assertTrue(inventory_with_rules(self.root, ["Gone.csproj"])[1].truncated, "a file that is not there")
+
+    def test_a_rule_set_s_rules_are_configured_whatever_action_it_gives_them_and_never_listed(self) -> None:
+        text = (
+            '<RuleSet Name="Team" ToolsVersion="17.0"><Include Path="other.ruleset" Action="Default" />'
+            '<IncludeAll Action="Warning" /><Rules AnalyzerId="StyleCop.Analyzers" RuleNamespace="StyleCop.Analyzers">'
+            '<Rule Id="SA1633" Action="None" /><Rule Id=" SA1600 " Action="Error" /><Rule Action="None" />'
+            '<Rule Id="Not.a.rule" Action="None" /></Rules></RuleSet>'
+        )
+        for path in ("team.ruleset", "build/TEAM.RULESET"):
+            for content in (text, codecs.BOM_UTF16_LE + text.encode("utf-16-le")):
+                with self.subTest(path=path, encoded=isinstance(content, bytes)):
+                    self.assertTrue(reads_settings(path), "a lazy snapshot writes it")
+                    self.assertEqual(
+                        ConfiguredRules(["SA1600", "SA1633"], truncated=False), self.configured({path: content})
+                    )
+        self.root = Path(self.temporary.name)
+        result = inventory(self.root, self.write({"team.ruleset": text}))
+        self.assertEqual(([], []), (result["tools"], result["settings"]))
 
     def test_a_test_package_or_sdk_names_the_family_of_the_analyzer_it_may_bring(self) -> None:
         reference = '<Project><ItemGroup><PackageReference Include="{}" Version="1.0.0" /></ItemGroup></Project>'
