@@ -29,6 +29,7 @@ import python_floor
 import bounded_process
 import dotnet_process
 import executable_locator
+import file_presence
 import git_client
 import github_client
 import review_documents
@@ -161,6 +162,8 @@ class Machine:
         self.describe_failure = describe_failure
         self.rev_parse_failure = rev_parse_failure
         self.describe_warning = describe_warning
+        versions = dict(versions or {})
+        self.git_version = versions.pop("git", GIT_VERSION)
         self.git_options: list[dict[str, Any]] = []
         self.python = python
         self.git_calls: list[list[str]] = []
@@ -169,7 +172,7 @@ class Machine:
             del self.installed["copilot"]
         self.versions = {**dict(self.installed.values()), **self.located}
         self.statuses = {**STATUSES, **{self.installed[name][0]: code for name, code in (statuses or {}).items()}}
-        for name, output in (versions or {}).items():
+        for name, output in versions.items():
             self.versions[self.installed[name][0]] = output
         self.bash = None if "git-bash" in missing else "C:/Program Files/Git/bin/bash.exe"
         self.powershell = None if "powershell" in missing else "C:/tools/pwsh.exe"
@@ -246,7 +249,7 @@ class Machine:
         if arguments[0] != GIT:
             return platform_support.ToolResult(self.statuses.get(arguments[0], 0), self.versions[arguments[0]])
         if arguments[1:] == ["--version"]:
-            return platform_support.ToolResult(0, GIT_VERSION)
+            return platform_support.ToolResult(0, self.git_version)
         self.git_calls.append(arguments)
         self.git_options.append(options)
         if "rev-parse" in arguments and self.rev_parse_failure is not None:
@@ -981,6 +984,45 @@ class CheckCommandTests(DeployerTestCase):
         self.assertIn("Git 2.54.0 (needed to deploy from a Git checkout; used by every skill)", found)
         self.assertNotIn("Git 2.54.0 (used by every skill)", found)
         self.assertEqual(1, result.output.count("Git 2.54.0"), result.output)
+
+    def test_a_git_too_old_for_repo_cleanup_is_found_and_the_line_names_the_skill_and_its_git(self) -> None:
+        # Only repo-cleanup needs Git 2.36, the first whose `worktree list` takes -z, so an older Git serves every other
+        # skill and a deployment: its line says who needs which Git, whichever line it is, and stays FOUND.
+        needs = "; repo-cleanup needs 2.36 or newer"
+        versions = (
+            ("git version 2.34.1\n", "2.34.1", needs),
+            ("git version 2.35.9.windows.1\n", "2.35.9", needs),
+            ("git version 2.36\n", "2.36", ""),
+            ("git version 2.36.0\n", "2.36.0", ""),
+            ("git version 3.0.0\n", "3.0.0", ""),
+        )
+        for uses in ("used by every skill", "needed to deploy from a Git checkout; used by every skill"):
+            if uses.startswith("needed"):
+                (self.source / ".git").mkdir()
+            for printed, version, said in versions:
+                with self.subTest(uses=uses, version=version):
+                    result = self.check(Machine(versions={"git": printed}))
+                    self.assertEqual(0, result.code, result.output)
+                    groups = self.report_groups(result.output, "CHECK")
+                    self.assertIn(f"Git {version} ({uses}{said})", groups["FOUND"])
+                    self.assertNotIn("OUTDATED", groups)
+            with self.subTest(uses=uses, version=None):
+                # A version Git does not print is not known to be older, so the line claims nothing of it.
+                groups = self.report_groups(self.check(Machine(versions={"git": "git\n"})).output, "CHECK")
+                self.assertIn(f"Git ({uses})", groups["FOUND"])
+
+    def test_the_skill_the_git_line_names_is_the_one_whose_scripts_list_worktrees(self) -> None:
+        # A shipped skill that starts listing worktrees through git_worktrees, or a rename of the one that does, changes
+        # who needs the newer Git, so the catalogue's names are held to the skills' own scripts.
+        listing = {
+            script.parents[1].name
+            for script in file_presence.matching(REPOSITORY_ROOT / "skills", "*/scripts/*.py")
+            if not script.name.startswith("test_")
+            and script.name != "git_worktrees.py"
+            and "git_worktrees.list_worktrees" in script.read_text(encoding="utf-8")
+        }
+        self.assertEqual({"repo-cleanup"}, listing)
+        self.assertEqual({"repo-cleanup": (2, 36)}, tools.GIT.newer_for)
 
     def test_claude_code_before_2_1_295_is_outdated_because_the_reviewer_guard_must_block_when_it_cannot_run(
         self,
