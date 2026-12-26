@@ -436,7 +436,7 @@ class LazyHeldCodeTests(AdversarialFixture):
         # The importing file's block names its own held path; nothing but the prompt names an unchanged file's.
         changed, unchanged = ".claude/scripts/tool.py", ".claude/scripts/helper.py"
         content = b"def helper():\n    return 1\n"
-        skill = files({self.SKILL: b"---\nname: review\ntools: Read\n---\n\nReview every change.\n"})
+        skill = files({self.ENTRYPOINT: b"---\nname: review\ntools: Read\n---\n\nReview every change.\n"})
         base = {**BASE, **skill, **files({unchanged: content})}
         head = {**base, **files({changed: b"from helper import helper\nTOTAL = helper()\n"})}
         # A repository entrypoint needs a checkout, so its snapshot is whole on the Copilot CLI host alone.
@@ -486,7 +486,7 @@ class LazyHeldCodeTests(AdversarialFixture):
 
     def test_a_prompt_prepared_for_the_copilot_cli_host_says_where_an_unchanged_held_file_is(self) -> None:
         unchanged = ".claude/scripts/helper.py"
-        skill = files({self.SKILL: b"---\nname: review\ntools: Read\n---\n\nReview every change.\n"})
+        skill = files({self.ENTRYPOINT: b"---\nname: review\ntools: Read\n---\n\nReview every change.\n"})
         base = {**BASE, **skill, **files({unchanged: b"def helper():\n    return 1\n"})}
         self.pull_request({**base, **files({".claude/scripts/tool.py": b"import helper\n"})}, base=base)
         self.entrypoint_reviewer()
