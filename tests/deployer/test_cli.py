@@ -727,7 +727,7 @@ class ClaudeConfigTests(DeployerTestCase):
             with self.subTest(run=name):
                 self.assertNotIn("WARNING", result.output)
 
-    @unittest.skipIf(platform_support.WINDOWS, "Windows makes a link to a file only with a privilege")
+    @unittest.skipIf(sys.platform == "win32", "Windows makes a link to a file only with a privilege")
     def test_an_agent_linked_by_its_own_file_is_found_and_one_that_is_not_is_named(self) -> None:
         self.make_agent("second")
         self.make_skill("gamma", "Gamma", agent_deps=["second"])
