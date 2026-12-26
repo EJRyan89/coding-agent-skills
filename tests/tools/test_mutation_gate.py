@@ -3973,6 +3973,26 @@ class WholeRunFixtures(unittest.TestCase):
         self.assertEqual(no_module_line("main"), text)
         self.assertEqual(1, worktrees.count("worktree "))
 
+    def test_a_change_with_no_module_passes_the_select_deal_and_join_steps(self) -> None:
+        # The steps in the order the workflow runs them: only a merge train's selection skips the deal.
+        with tempfile.TemporaryDirectory() as temporary:
+            root, folder = Path(temporary) / "repository", Path(temporary) / "mutation"
+            FIXTURE.copy(root)
+            git(root, "switch", "--quiet", "-c", "documentation", "main")
+            (root / "docs.md").write_text("only documentation\n", encoding="utf-8")
+            git(root, "add", ".")
+            git(root, "commit", "--quiet", "-m", "docs")
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach)
+            with (
+                mock.patch.object(mutation_gate, "Gate", return_value=gate),
+                mock.patch("sys.stdout", io.StringIO()) as printed,
+            ):
+                self.assertEqual(
+                    [0, 0, 0], [mutation_gate.main([step, str(folder)], {}) for step in ("select", "deal", "join")]
+                )
+            self.assertEqual({"head": "", "legs": {}}, json.loads((folder / "deal.json").read_text(encoding="utf-8")))
+        self.assertEqual(no_module_line("main"), printed.getvalue())
+
     def test_a_generator_that_fails_its_canary_stops_the_run_before_any_worktree(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repository"
@@ -6875,7 +6895,7 @@ def test_the_deal_record_reads_back_and_one_the_deal_step_does_not_write_is_refu
     refusals = [
         (
             {**written, "head": "ef" * 20},
-            f"deal.json dealt the mutants at {'ef' * 20}, not {'cd' * 20}, the selection's",
+            f"deal.json dealt the mutants at {'ef' * 20}, and the selection records {'cd' * 20}",
         ),
         ({**written, "legs": {}}, "deal.json deals no shard of the Linux leg, whose mutants the selection runs"),
         (
@@ -6911,6 +6931,29 @@ def test_the_deal_record_reads_back_and_one_the_deal_step_does_not_write_is_refu
         with pytest.raises(RecordError) as refused:
             read(record)
         assert str(refused.value) == message
+
+
+def test_a_deal_names_no_commit_only_beside_a_selection_of_no_module(tmp_path: Path) -> None:
+    path = tmp_path / "deal.json"
+
+    def refusal(head: str, selected: Selected) -> str:
+        path.write_text(json.dumps({"head": head, "legs": {}}), encoding="utf-8")
+        with pytest.raises(RecordError) as refused:
+            mutation_gate.read_deal(path, selected)
+        return str(refused.value)
+
+    empty = Selected("origin/main", "3.8.0", ())
+    path.write_text(json.dumps(mutation_gate.deal_record(empty, {})), encoding="utf-8")
+    assert mutation_gate.read_deal(path, empty) == {}
+    assert (
+        refusal("ef" * 20, empty) == f"deal.json dealt the mutants at {'ef' * 20}, and the selection records no commit"
+    )
+    unnamed = (
+        "deal.json.head must be a lowercase hexadecimal digest of 40 or 64 characters, found a string of 0 characters"
+    )
+    selected = deal_selection(range(1, 12))
+    assert refusal("", selected) == unnamed
+    assert refusal("", replace(selected, head="")) == unnamed
 
 
 def test_the_deal_step_deals_each_legs_mutants_from_its_reach_records_and_names_each_legs_shards() -> None:
