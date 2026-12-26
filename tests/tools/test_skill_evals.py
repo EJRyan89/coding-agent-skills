@@ -5419,7 +5419,9 @@ class EvaluateTests(unittest.TestCase):
             evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_write_replaces_a_link_at_the_results_and_refuses_one_at_their_folder_never_writing_through(
         self,
     ) -> None:

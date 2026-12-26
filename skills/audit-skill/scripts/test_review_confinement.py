@@ -42,6 +42,15 @@ from folder_walk import SKIPPED_FOLDERS
 from path_containment import within
 from skill_inventory import Withheld, confined
 from suite_names import is_suite_name
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # Where the source tree keeps the fixture skill's trigger scenarios, as skill_inventory names the folder.
 SCENARIOS = (skill_inventory.TRIGGER_SCENARIOS / "alpha").as_posix()
@@ -313,7 +322,7 @@ class OutsideReadTests(SnapshotTestCase):
             skill_inventory.scan([skill.parent])
         self.assertEqual([], fired)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_snapshot_named_through_a_link_is_read_as_named_and_as_resolved(self) -> None:
         skill = self.skill("Run `python ${CLAUDE_SKILL_DIR}/scripts/run.py`.\n")
         write(skill.parent / "scripts" / "run.py", 'print("DONE")\n')
@@ -339,7 +348,7 @@ class OutsideReadTests(SnapshotTestCase):
                         (raised.exception.reason, raised.exception.path),
                     )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_inside_the_snapshot_is_never_followed(self) -> None:
         skill = self.skill("Read [notes](docs/notes.md).\n")
         (skill.parent / "docs").symlink_to(self.outside, target_is_directory=True)
@@ -589,7 +598,7 @@ class InFolderTests(SnapshotTestCase):
         with confined(self.root, self.manifest()):
             self.assertIn("FILE doc 6 2 references/kept.md", skill_inventory.inventory(skill.parent))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_outside_a_review_a_file_linked_to_another_of_the_skill_is_read_through_the_skills_reader(self) -> None:
         # The skill's Markdown is read through one reader bound to its folder, which a link inside the folder keeps
         # to, never through one bound to each file's own folder, which the same link leaves.
@@ -989,7 +998,7 @@ class JudgeTests(SnapshotTestCase):
                 skill_inventory.confine(path)
             self.assertEqual(reason, raised.exception.reason)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_is_refused_by_its_reason_at_the_place_it_lies(self) -> None:
         (self.root / "docs").symlink_to(self.outside, target_is_directory=True)
         with confined(self.root, {}), self.assertRaises(Withheld) as raised:

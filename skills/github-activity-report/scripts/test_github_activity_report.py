@@ -41,6 +41,15 @@ from github_activity_report import (
 from github_client import BACKOFF, CommandResult, GitHubError, subprocess_runner
 from markdown_sections import markdown_section
 from skill_roots import SKILLS_ROOT
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 SPAN = re.compile(r"(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})")
 # Any date range, open-ended or not, and the slice a single day over the cap ends its query with.
@@ -2123,7 +2132,7 @@ def test_a_history_whose_folder_is_a_file_is_refused_as_no_folder_never_as_missi
     assert f"the folder of {missing} does not exist; the report creates no folder" in stderr
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a folder needs a privilege on Windows")
+@LINKABLE
 def test_a_history_whose_folder_is_a_link_to_nothing_is_refused_as_a_folder_that_does_not_exist(tmp_path: Path) -> None:
     # Nothing can be read through a link to nothing, so the folder does not exist, never is of another kind.
     folder = tmp_path / "linked"

@@ -709,7 +709,7 @@ class AddedRootTests(unittest.TestCase):
         self.assertEqual("disable", settings["permissions"]["disableBypassPermissionsMode"])
         self.assertEqual({"protocol_version": 1}, json.loads((run / "result.json").read_text(encoding="utf-8")))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_an_added_root_that_is_a_symbolic_link_loop_raises_oserror(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to(loop)

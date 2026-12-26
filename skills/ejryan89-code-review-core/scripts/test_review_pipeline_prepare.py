@@ -48,8 +48,17 @@ from review_records import Comment, build_record, payload_hash, validate_adapter
 from review_reviewers import MissingSkillError
 from review_runtime import RuntimeContractError
 from review_specialists import parse_unified_diff, patch_fingerprints
+from test_permission_denial import makes_file_links
 from test_review_archive import unstatable
 from test_review_pipeline import checked_run_list
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 # The command name the skills' scripts write for Python into the commands they hand an agent.
 PYTHON = "python" if sys.platform == "win32" else "python3"
@@ -1967,7 +1976,7 @@ class RefusalTests(PrepareFixture):
         self.assertEqual(["earlier.txt"], self.files())
         self.assertEqual([], self.git.calls)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_run_directory_that_is_a_link_to_nothing_is_refused_and_its_target_never_made(self) -> None:
         target = self.root / "elsewhere"
         self.run_dir.symlink_to(target, target_is_directory=True)
@@ -1981,7 +1990,7 @@ class RefusalTests(PrepareFixture):
         self.assertFalse(os.path.lexists(target))
         self.assertEqual([], self.git.calls)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_run_directory_below_a_link_to_nothing_is_never_made_where_the_link_leads(self) -> None:
         target = self.root / "elsewhere"
         self.run_dir.symlink_to(target, target_is_directory=True)
@@ -1995,7 +2004,7 @@ class RefusalTests(PrepareFixture):
         self.assertFalse(os.path.lexists(target))
         self.assertEqual([], self.git.calls)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_run_directory_reached_through_a_dot_dot_after_a_missing_part_is_refused_at_the_link(self) -> None:
         # Resolving takes the `..` after `missing` by name alone, then follows the link to nothing after it.
         target = self.root / "elsewhere"
