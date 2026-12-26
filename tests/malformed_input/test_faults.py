@@ -85,6 +85,14 @@ SKIP_ALLOWED = {
     "that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the user",
 }
 
+LINKABLE = pytest.mark.skipif(not corpus.makes_file_links(), reason="Windows withholds the privilege a link needs")
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where Windows withholds the privilege it needs, "
+    "as it does from an account outside Developer Mode and not elevated; "
+    "test_the_link_runs_are_left_out_on_windows_alone_and_never_in_continuous_integration holds that none is left out "
+    "anywhere else",
+}
+
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
 
 
@@ -348,6 +356,20 @@ def test_every_fault_has_the_same_runs_for_root_as_for_any_other_user(monkeypatc
         found.append({fault: fault_check.runs_of(fault) for fault in FAULTS})
     assert found[0] == found[1]
     assert all(found[0].values()), found[0]
+
+
+def test_the_link_fault_is_left_out_only_where_no_link_to_a_file_can_be_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fault_check, "can_deny_access", lambda: True)
+    monkeypatch.setattr(corpus, "makes_file_links", lambda: False)
+    assert [fault for fault in FAULTS if not holds(fault)] == [LINK_TO_NOTHING]
+    assert fault_check.runs_of(LINK_TO_NOTHING) == []
+    monkeypatch.setattr(corpus, "makes_file_links", lambda: True)
+    assert {fault for _, fault, _ in fault_check.runs_of(LINK_TO_NOTHING)} == {LINK_TO_NOTHING}
+
+
+def test_the_link_runs_are_left_out_on_windows_alone_and_never_in_continuous_integration() -> None:
+    # A run left out reports nothing, so runners that lost the privilege would drop every one of them unseen.
+    assert corpus.makes_file_links() or (sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") != "true")
 
 
 def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(tmp_path: Path) -> None:
@@ -783,7 +805,7 @@ def test_a_run_that_refuses_a_file_alone_may_not_stop_part_way() -> None:
     ]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_the_runner_reaches_a_link_to_nothing_whose_read_fails_as_the_file_missing() -> None:
     finished, record = fixture_run("Path('input.txt').read_text()", LINK_TO_NOTHING, "input.txt")
     assert record == {"exit": 1, "reached": True, "stopped": None}, finished
@@ -792,7 +814,7 @@ def test_the_runner_reaches_a_link_to_nothing_whose_read_fails_as_the_file_missi
     assert judged(FIXTURE_DOCSTRING, LINK_TO_NOTHING, Path("work") / "input.txt", finished, record) == []
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_a_link_to_nothing_is_placed_and_a_write_through_it_is_named_and_cleared() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "input.json"
@@ -948,7 +970,7 @@ def test_restored_leaves_a_checkout_copy_a_driver_does_not_run_from_as_it_is(tmp
     assert (fixture.checkout / ".git" / "refs" / "tags" / "v0.0.1").is_file()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_restored_removes_a_link_a_run_left_in_the_git_folder_never_writing_through_it(tmp_path: Path) -> None:
     fixture = checkout_copy(tmp_path)
     description = fixture.checkout / ".git" / "description"
@@ -963,7 +985,7 @@ def test_restored_removes_a_link_a_run_left_in_the_git_folder_never_writing_thro
     assert description.read_bytes() == original
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 def test_restored_refuses_a_git_folder_holding_a_link_before_the_run(tmp_path: Path) -> None:
     # A link's bytes are another file's, so restored refuses to take them as the copy's own.
     fixture = checkout_copy(tmp_path)
@@ -972,7 +994,7 @@ def test_restored_refuses_a_git_folder_holding_a_link_before_the_run(tmp_path: P
         pass
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a folder needs a privilege on Windows")
+@LINKABLE
 def test_restored_refuses_a_git_folder_a_run_made_a_link_never_writing_through_it(tmp_path: Path) -> None:
     fixture = checkout_copy(tmp_path)
     git_folder = fixture.checkout / ".git"
