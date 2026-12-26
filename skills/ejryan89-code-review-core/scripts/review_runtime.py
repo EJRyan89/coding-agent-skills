@@ -3364,7 +3364,8 @@ def given_closing_issues(
     )
 
 
-# The head's check runs, which a review gives every specialist and the generic reviewer in the run's file of them.
+# The head's checks, its check runs and what they leave out, which a review gives every specialist and the generic
+# reviewer in the run's file of them.
 # Their names, output, and annotations come from CI, which runs the author's code and prints its tests' names and
 # messages, so the file is untrusted, and each text in it is bounded: a name and a title to CI_TEXT_CHARACTERS, a
 # summary to CI_SUMMARY_CHARACTERS, a message to CI_MESSAGE_CHARACTERS, and each split into lines as an issue's body
@@ -3385,7 +3386,7 @@ UNFINISHED_CONCLUSIONS = (None, "stale")
 
 
 def _unfinished(run: Mapping[str, Any]) -> bool:
-    """Whether a check run has not finished: still queued or running, or completed with no conclusion or stale."""
+    """Whether a check has not finished: still queued or running, or completed with no conclusion or stale."""
     return run["status"] != "completed" or run["conclusion"] in UNFINISHED_CONCLUSIONS
 
 
@@ -3406,45 +3407,68 @@ def _ci_text(text: str, limit: int) -> tuple[str, bool]:
     return LONE_SURROGATE.sub("�", text[:limit]), len(text) > limit
 
 
-def _ci_state(failing: Sequence[CiRun], total: int, read: int, unfinished: bool) -> tuple[str, str | None]:
-    """The state of a head's check runs and, when some were left unread, the reason: a failing run makes it
-    `failing` whatever else was read; with none, a head with no runs is `none`, one whose runs GitHub listed past
-    the page read is `unread`, never passing, one with a run not finished or cancelled is `pending`, and the rest
-    `passing`."""
+def _ci_state(
+    failing: Sequence[CiRun], total: int, read: int, unfinished: bool, refused: str | None
+) -> tuple[str, str | None]:
+    """The state of a head's checks and, when some were left unread, the reason: a failing check makes it `failing`
+    whatever else was read; with none, a listing GitHub `refused`, or checks past the page read, make it `unread`,
+    never passing, a head with no checks is `none`, one with a check not finished or cancelled is `pending`, and the
+    rest `passing`."""
     if failing:
         return "failing", None
+    if refused is not None:
+        return "unread", refused
     if total == 0:
         return "none", None
     if total > read:
         return "unread", (
-            f"GitHub lists {total} check runs at the head and the review read the first {read}, none failing; "
+            f"GitHub lists {total} checks at the head and the review read the first {read}, none failing; "
             "the rest were not read"
         )
     return ("pending" if unfinished else "passing"), None
 
 
-def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults]:
-    """The CI results' file and the request's account of it, from what a review read of the head's check runs:
-    `runs`, as `GitHubClient.list_check_runs` gives them, of the `total` GitHub counts, with the `annotations` read
-    of each failing run by its ID, and optionally `annotation_errors`, why a run's annotations could not be read, by
-    its ID; or `error`, why the listing failed, which makes the state `unread`, never passing.
+def _ci_refusal(read: Mapping[str, Any]) -> str | None:
+    """Why a listing of the head's checks could not be read, the check runs' first, on one bounded line; None when
+    each was."""
+    for key, listed in (("error", "check runs"), ("others_error", "commit statuses and workflows")):
+        if key in read:
+            why, _ = _ci_text(flat_text(read[key]), CI_REASON_CHARACTERS)
+            return f"the {listed} could not be read: {why}"
+    return None
 
-    The account names each failing run, as K1, K2, and so on, in GitHub's order, by which reviewers account for it,
-    and the runs not finished and cancelled, so a prompt states them from the request, never from the file."""
-    if "error" in read:
-        why, _ = _ci_text(flat_text(read["error"]), CI_REASON_CHARACTERS)
-        unread: CiResults = {
-            "state": "unread",
-            "total": 0,
-            "read": 0,
-            "failing": [],
-            "pending": [],
-            "cancelled": [],
-            "reason": f"the check runs could not be read: {why}",
-        }
-        return dict(unread), unread
-    runs = list(read["runs"])
-    total = max(read["total"], len(runs))
+
+def _ci_outcome(run: Mapping[str, Any]) -> str:
+    """What a check came to: `failing`, `unfinished`, `cancelled`, or `passed`."""
+    if run["conclusion"] in FAILING_CONCLUSIONS:
+        return "failing"
+    if _unfinished(run):
+        return "unfinished"
+    return "cancelled" if run["conclusion"] == "cancelled" else "passed"
+
+
+def _beside_runs(runs: Sequence[Mapping[str, Any]], others: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The checks without a check run that no run already states. Some services report one check both as a run and as
+    a commit status of the same name: a status that came to what its run did is that run, and one that did not is
+    kept, so neither hides the other."""
+    stated = {(run["name"], _ci_outcome(run)) for run in runs}
+    return [other for other in others if other["kind"] != "status" or (other["name"], _ci_outcome(other)) not in stated]
+
+
+def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults]:
+    """The CI results' file and the request's account of it, from what a review read of the head's checks: `runs`, as
+    `GitHubClient.list_check_runs` gives them, of the `total` GitHub counts, with the `annotations` read of each
+    failing run by its ID, and optionally `annotation_errors`, why a run's annotations could not be read, by its ID;
+    or `error`, why that listing failed. Optionally `others`, as `GitHubClient.list_checks_without_runs` gives them,
+    with the `others_unread` it counts, or `others_error`, why that listing failed. Either error makes a head with
+    nothing failing `unread`, never passing.
+
+    The account names each failing check, as K1, K2, and so on, the runs first, each in GitHub's order, by which
+    reviewers account for it, and the checks not finished and cancelled, so a prompt states them from the request,
+    never from the file."""
+    listed = list(read.get("runs", []))
+    runs = [*listed, *_beside_runs(listed, read.get("others", []))]
+    total = max(read.get("total", 0), len(listed)) + len(runs) - len(listed) + read.get("others_unread", 0)
     failing_runs = [run for run in runs if run["conclusion"] in FAILING_CONCLUSIONS]
     failing: list[CiRun] = [
         {
@@ -3457,7 +3481,7 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
     ]
     pending = [_ci_name(run["name"]) for run in runs if _unfinished(run)]
     cancelled = [_ci_name(run["name"]) for run in runs if run["conclusion"] == "cancelled"]
-    state, reason = _ci_state(failing, total, len(runs), bool(pending or cancelled))
+    state, reason = _ci_state(failing, total, len(runs), bool(pending or cancelled), _ci_refusal(read))
     account: CiResults = {
         "state": state,
         "total": total,
@@ -3474,7 +3498,7 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
             **named,
             **_ci_output(
                 run,
-                read["annotations"].get(str(run["id"]), []),
+                read.get("annotations", {}).get(str(run["id"]), []),
                 index < CI_FAILING_GIVEN,
                 errors.get(str(run["id"])),
             ),
@@ -3491,7 +3515,7 @@ def _ci_output(
     each bounded and saying whether it was cut, with how many failure annotations it had of those read; or, past the
     runs given their output, why none is. When its annotations could not be read, `unread` says why, in their place."""
     if not given:
-        return {"output": f"not given: the file gives the output of the first {CI_FAILING_GIVEN} failing runs"}
+        return {"output": f"not given: the file gives the output of the first {CI_FAILING_GIVEN} failing checks"}
     title, title_cut = _ci_text(run["title"], CI_TEXT_CHARACTERS)
     summary, summary_cut = _ci_text(run["summary"], CI_SUMMARY_CHARACTERS)
     failures = [annotation for annotation in annotations if annotation["level"] == "failure"]

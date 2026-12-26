@@ -110,10 +110,11 @@ LEDGER_FIELDS = frozenset({"version", "id", "severity", "category", "state", "ju
 # A ledger entry's key: the version and finding ID where the finding first appeared.
 LedgerKey = tuple[int, str]
 COMMENT_FIELDS = ("id", "author", "path", "line", "outdated", "body", "url")
-# What the reviewers were told of the head's check runs: a run failed; every run finished and none failed; none
-# failed but one has not finished or was cancelled; the head has none; or the read failed or left runs unread.
+# What the reviewers were told of the head's checks, its check runs and what they leave out: one failed; every one
+# finished and none failed; none failed but one has not finished or was cancelled; the head has none; or a read failed
+# or left some unread.
 CI_STATES = ("failing", "passing", "pending", "none", "unread")
-# The conclusions a check run fails with, each of which a reviewer accounts for. A cancelled run is not one: most are
+# The conclusions a check fails with, each of which a reviewer accounts for. A cancelled run is not one: most are
 # superseded by a later push's run, so it counts as not finished, named without a disposition.
 FAILING_CONCLUSIONS = ("failure", "timed_out", "action_required", "startup_failure")
 # How a reviewer accounts for a failing check run.
@@ -348,7 +349,7 @@ class ClosingIssues(TypedDict):
 
 
 class CiRun(TypedDict):
-    """A check run that failed at the reviewed head: the ID the reviewers' dispositions name it by, as in K1, its
+    """A check that failed at the reviewed head: the ID the reviewers' dispositions name it by, as in K1, its
     name, conclusion, and page on GitHub, None when it gives none."""
 
     id: str
@@ -358,8 +359,8 @@ class CiRun(TypedDict):
 
 
 class CiResults(TypedDict):
-    """The check runs of the reviewed head, as the reviewers were given them: `state` (CI_STATES), the `total`
-    GitHub counts and how many were `read`, each failing run, the names of the runs not finished and of those
+    """The checks of the reviewed head, as the reviewers were given them: `state` (CI_STATES), the `total`
+    GitHub counts and how many were `read`, each failing check, the names of the checks not finished and of those
     cancelled, and for an unread state the `reason`."""
 
     state: str
@@ -2559,7 +2560,7 @@ CI_STATE_PHRASES = {
     "failing": "failing",
     "passing": "passing",
     "pending": "not finished",
-    "none": "no check runs",
+    "none": "no checks",
     "unread": "not read",
 }
 
@@ -2570,7 +2571,7 @@ def _ci_row(pull: PullRequest) -> list[str]:
     ci = pull.get("ci")
     if ci is None:
         return []
-    parts = [f"{CI_STATE_PHRASES[ci['state']]}: {ci['read']:,} of {ci['total']:,} runs read"]
+    parts = [f"{CI_STATE_PHRASES[ci['state']]}: {ci['read']:,} of {ci['total']:,} checks read"]
     parts.extend(f"{run['id']} {run['name']} ({run['conclusion']})" for run in ci["failing"])
     if ci["pending"]:
         parts.append(f"{len(ci['pending']):,} not finished")

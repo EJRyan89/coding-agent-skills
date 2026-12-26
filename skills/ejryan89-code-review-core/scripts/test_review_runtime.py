@@ -2009,7 +2009,101 @@ def check_run(identity: int, conclusion: str | None, **fields: Any) -> dict[str,
     }
 
 
+def other_check(kind: str, name: str, conclusion: str | None, **fields: Any) -> dict[str, Any]:
+    """A commit status or a workflow without a check run, as GitHubClient.list_checks_without_runs gives it."""
+    return {**check_run(0, conclusion, **fields), "id": None, "kind": kind, "name": name}
+
+
 class CiResultsFileTests(unittest.TestCase):
+    @staticmethod
+    def account(runs: list[dict[str, Any]], others: list[dict[str, Any]], **read: Any) -> dict[str, Any]:
+        """The account of a head with these check runs and these checks without one."""
+        given = {"runs": runs, "total": len(runs), "annotations": {}, "others": others, **read}
+        return dict(review_runtime.given_ci_results(given)[1])
+
+    def test_a_check_without_a_run_counts_as_one_and_a_failing_one_takes_the_next_id(self) -> None:
+        workflow = other_check("workflow", "Build", "startup_failure")
+        status = other_check("status", "ci/build", "failure")
+        success = check_run(1, "success")
+        for runs, others, state, failing in (
+            ([], [], "none", []),
+            ([success], [workflow], "failing", ["Build"]),
+            ([], [workflow], "failing", ["Build"]),
+            ([check_run(2, "failure")], [status, workflow], "failing", ["check 2", "ci/build", "Build"]),
+            ([success], [other_check("workflow", "Build", None)], "pending", []),
+            ([success], [other_check("workflow", "Build", "cancelled")], "pending", []),
+            ([], [other_check("status", "ci/build", "success")], "passing", []),
+        ):
+            with self.subTest(state=state, failing=failing):
+                account = self.account(runs, others)
+                self.assertEqual(state, account["state"])
+                self.assertEqual(failing, [run["name"] for run in account["failing"]])
+                self.assertEqual([f"K{n}" for n, _ in enumerate(failing, 1)], [run["id"] for run in account["failing"]])
+                self.assertEqual((len(runs) + len(others),) * 2, (account["total"], account["read"]))
+
+    def test_a_status_that_says_what_the_check_run_of_its_name_says_is_the_same_check(self) -> None:
+        # A service that reports both: one failure is one entry, and two that disagree are both kept, so neither hides
+        # the other. A workflow is no copy of a check run whose job happens to have its name.
+        for conclusion, twin, kept in (
+            ("failure", "failure", 1),
+            ("timed_out", "failure", 1),
+            (None, None, 1),
+            ("skipped", "success", 1),
+            ("success", "failure", 2),
+            ("failure", "success", 2),
+            ("success", None, 2),
+        ):
+            with self.subTest(run=conclusion, status=twin):
+                run = check_run(1, conclusion, name="ci/build")
+                account = self.account([run], [other_check("status", "ci/build", twin)])
+                self.assertEqual((kept, kept), (account["total"], account["read"]))
+                failed = "failure" in (conclusion, twin) or conclusion == "timed_out"
+                self.assertEqual(int(failed), len(account["failing"]))
+        run = check_run(1, "failure", name="Build")
+        self.assertEqual(2, len(self.account([run], [other_check("workflow", "Build", "startup_failure")])["failing"]))
+
+    def test_the_name_of_a_status_or_a_workflow_is_bounded_as_a_run_s_is(self) -> None:
+        name = "x" * (review_runtime.CI_TEXT_CHARACTERS + 1)
+        for kind in ("status", "workflow"):
+            for conclusion, listed in (("failure", "failing"), (None, "pending"), ("cancelled", "cancelled")):
+                with self.subTest(kind=kind, conclusion=conclusion):
+                    [held] = self.account([], [other_check(kind, name, conclusion)])[listed]
+                    self.assertEqual(name[:-1], held["name"] if listed == "failing" else held)
+
+    def test_an_older_run_s_failed_job_stays_beside_the_newest_run_that_waits(self) -> None:
+        account = self.account([check_run(1, "failure")], [other_check("workflow", "Build", None)])
+        self.assertEqual(("failing", ["Build"]), (account["state"], account["pending"]))
+
+    def test_a_read_that_leaves_checks_out_is_never_passing_and_keeps_each_failure_the_other_found(self) -> None:
+        success = check_run(1, "success")
+        failed = other_check("workflow", "Build", "startup_failure")
+        refused = "the commit statuses and workflows could not be read: HTTP 502"
+        for runs, others, read, state, reason in (
+            ([success], [], {"others_error": "HTTP 502"}, "unread", refused),
+            ([], [], {"others_error": "HTTP 502"}, "unread", refused),
+            ([check_run(2, "failure")], [], {"others_error": "HTTP 502"}, "failing", None),
+            ([], [failed], {"error": "HTTP 403"}, "failing", None),
+            ([], [], {"error": "HTTP 403"}, "unread", "the check runs could not be read: HTTP 403"),
+            (
+                [],
+                [],
+                {"error": "HTTP 403", "others_error": "HTTP 502"},
+                "unread",
+                "the check runs could not be read: HTTP 403",
+            ),
+            (
+                [success],
+                [],
+                {"others_unread": 20},
+                "unread",
+                "GitHub lists 21 checks at the head and the review read the first 1, none failing; the rest were "
+                "not read",
+            ),
+        ):
+            with self.subTest(state=state, read=read):
+                account = self.account(runs, others, **read)
+                self.assertEqual((state, reason), (account["state"], account.get("reason")))
+
     def given(
         self,
         runs: list[dict[str, Any]],
@@ -2115,8 +2209,7 @@ class CiResultsFileTests(unittest.TestCase):
     def test_a_run_left_unread_past_the_page_says_so_and_is_never_passing(self) -> None:
         given = self.given([check_run(1, "success")], 140)
         self.assertEqual(
-            "GitHub lists 140 check runs at the head and the review read the first 1, none failing; the rest were "
-            "not read",
+            "GitHub lists 140 checks at the head and the review read the first 1, none failing; the rest were not read",
             given["reason"],
         )
 
@@ -2177,7 +2270,7 @@ class CiResultsFileTests(unittest.TestCase):
                 "conclusion": "failure",
                 "url": f"https://github.com/example/one/runs/{review_runtime.CI_FAILING_GIVEN + 1}",
                 "output": f"not given: the file gives the output of the first {review_runtime.CI_FAILING_GIVEN} "
-                "failing runs",
+                "failing checks",
             },
             failing[review_runtime.CI_FAILING_GIVEN],
         )

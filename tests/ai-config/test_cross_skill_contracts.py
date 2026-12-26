@@ -1689,6 +1689,7 @@ class SkillAuditConditionTests(SuiteConditionFixture):
             "Anchor each finding on",
             "judge each added paragraph",
             "neither missing nor present",
+            "cut to the lines this change adds",
         ):
             with self.subTest(words=words):
                 self.assertNotIn(words, profile)

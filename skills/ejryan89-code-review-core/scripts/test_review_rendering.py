@@ -61,15 +61,15 @@ class CiReportTests(unittest.TestCase):
 
     def test_each_state_reads_as_its_phrase_with_what_was_read(self) -> None:
         for ci, row in (
-            ({**CI_BASE, "state": "passing"}, "passing&#58; 3 of 3 runs read"),
+            ({**CI_BASE, "state": "passing"}, "passing&#58; 3 of 3 checks read"),
             (
                 {**CI_BASE, "state": "pending", "pending": ["Docs"]},
-                "not finished&#58; 3 of 3 runs read&#59; 1 not finished",
+                "not finished&#58; 3 of 3 checks read&#59; 1 not finished",
             ),
-            ({**CI_BASE, "state": "none", "total": 0, "read": 0}, "no check runs&#58; 0 of 0 runs read"),
+            ({**CI_BASE, "state": "none", "total": 0, "read": 0}, "no checks&#58; 0 of 0 checks read"),
             (
                 {**CI_BASE, "state": "unread", "total": 140, "read": 100, "reason": "the rest were not read"},
-                "not read&#58; 100 of 140 runs read&#59; the rest were not read",
+                "not read&#58; 100 of 140 checks read&#59; the rest were not read",
             ),
         ):
             with self.subTest(state=ci["state"]):
@@ -116,7 +116,7 @@ class CiReportTests(unittest.TestCase):
             },
         )
         self.assertIn(
-            "\n| **CI** | failing&#58; 3 of 3 runs read&#59; K1 Validation &#40;failure&#41;&#59; K2 Integration "
+            "\n| **CI** | failing&#58; 3 of 3 checks read&#59; K1 Validation &#40;failure&#41;&#59; K2 Integration "
             "&#40;timed&#95;out&#41;&#59; 1 not finished&#59; 1 cancelled |\n",
             report,
         )

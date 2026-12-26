@@ -166,7 +166,7 @@
       }
     },
     "ci_dispositions": {
-      "description": "How each of the suite's specialists accounted for each failing check run of the head the request's pull_request.ci lists: reported as a finding of this result, or unrelated to its files. A repository entrypoint reviewer is given no CI results and gives none.",
+      "description": "How each of the suite's specialists accounted for each failing check of the head the request's pull_request.ci lists: reported as a finding of this result, or unrelated to its files. A repository entrypoint reviewer is given no CI results and gives none.",
       "type": "array",
       "items": {
         "type": "object",

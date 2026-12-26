@@ -1,0 +1,248 @@
+{
+ "failed-and-unstarted": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": null,
+      "checkSuites": {
+       "totalCount": 5,
+       "nodes": [
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 2}, "workflowRun": {"runNumber": 5931, "event": "dynamic", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891985886", "workflow": {"databaseId": 374823940, "name": "CodeQL"}}},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 7073, "event": "pull_request", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993094", "workflow": {"databaseId": 374772863, "name": "Validation"}}},
+        {"status": "COMPLETED", "conclusion": "FAILURE", "checkRuns": {"totalCount": 8}, "workflowRun": {"runNumber": 3466, "event": "pull_request", "url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281", "workflow": {"databaseId": 388753680, "name": "Mutation"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {
+   "total_count": 11,
+   "check_runs": [
+    {"id": 146909483679, "name": "Mutation gate", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146909483679", "output": {"annotations_count": 2}},
+    {"id": 146887860787, "name": "Mutation gate on Linux (3)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146887860787", "output": {"annotations_count": 0}},
+    {"id": 146887860665, "name": "Mutation gate on Linux (5)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146887860665", "output": {"annotations_count": 0}},
+    {"id": 146887860605, "name": "Mutation gate on Linux (2)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146887860605", "output": {"annotations_count": 0}},
+    {"id": 146887860562, "name": "Mutation gate on Linux (1)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146887860562", "output": {"annotations_count": 0}},
+    {"id": 146887860341, "name": "Mutation gate on Linux (4)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146887860341", "output": {"annotations_count": 0}},
+    {"id": 146887853055, "name": "Mutation gate on Windows", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146887853055", "output": {"annotations_count": 0}},
+    {"id": 146885014756, "name": "CodeQL", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/runs/146885014756", "output": {"annotations_count": 0}},
+    {"id": 146884429298, "name": "Mutation gate mutants", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891993281/job/146884429298", "output": {"annotations_count": 0}},
+    {"id": 146884407155, "name": "Analyze (python)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891985886/job/146884407155", "output": {"annotations_count": 0}},
+    {"id": 146884406382, "name": "Analyze (actions)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/EJRyan89/coding-agent-skills/actions/runs/47891985886/job/146884406382", "output": {"annotations_count": 0}}
+   ]
+  }
+ },
+ "broken-workflow-file": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": {"contexts": [{"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}]},
+      "checkSuites": {
+       "totalCount": 24,
+       "nodes": [
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 147582, "event": "push", "url": "https://github.com/example/one/actions/runs/1147582", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": null}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {
+   "total_count": 1,
+   "check_runs": [
+    {"id": 1, "name": "check 1", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/1", "output": {"annotations_count": 0}}
+   ]
+  }
+ },
+ "blank-workflow-name": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": null,
+      "checkSuites": {
+       "totalCount": 2,
+       "nodes": [
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 143, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/1143", "workflow": {"databaseId": 1, "name": ""}}}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {
+   "total_count": 1,
+   "check_runs": [
+    {"id": 1, "name": "check 1", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/1", "output": {"annotations_count": 0}}
+   ]
+  }
+ },
+ "unstarted-and-queued": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": {
+       "contexts": [
+        {"context": "status 1", "state": "SUCCESS", "targetUrl": null},
+        {"context": "status 2", "state": "SUCCESS", "targetUrl": "https://example.com/status/2"}
+       ]
+      },
+      "checkSuites": {
+       "totalCount": 4,
+       "nodes": [
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 9134, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/19134", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 19469, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/219469", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "QUEUED", "conclusion": null, "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 27740, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/327740", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 404236, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4404236", "workflow": {"databaseId": 4, "name": "workflow 4"}}}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {"total_count": 0, "check_runs": []}
+ },
+ "awaiting-approval": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": {"contexts": [{"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}]},
+      "checkSuites": {
+       "totalCount": 9,
+       "nodes": [
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 79953, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/179953", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 109181, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/2109181", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 133692, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3133692", "workflow": {"databaseId": 3, "name": "workflow 3"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 829007, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/4829007", "workflow": {"databaseId": 4, "name": "workflow 4"}}},
+        {"status": "COMPLETED", "conclusion": "ACTION_REQUIRED", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 588859, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/5588859", "workflow": {"databaseId": 5, "name": "workflow 5"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "NEUTRAL", "checkRuns": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 79959, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/179959", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 142778, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/6142778", "workflow": {"databaseId": 6, "name": "workflow 6"}}}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {
+   "total_count": 9,
+   "check_runs": [
+    {"id": 1, "name": "check 1", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/1", "output": {"annotations_count": 0}},
+    {"id": 2, "name": "check 2", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/2", "output": {"annotations_count": 0}},
+    {"id": 3, "name": "check 3", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/3", "output": {"annotations_count": 0}},
+    {"id": 4, "name": "check 4", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/4", "output": {"annotations_count": 0}},
+    {"id": 5, "name": "check 5", "status": "completed", "conclusion": "neutral", "html_url": "https://github.com/example/one/runs/5", "output": {"annotations_count": 0}},
+    {"id": 6, "name": "check 2", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/6", "output": {"annotations_count": 0}},
+    {"id": 7, "name": "check 6", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/7", "output": {"annotations_count": 0}},
+    {"id": 8, "name": "check 1", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/8", "output": {"annotations_count": 0}},
+    {"id": 9, "name": "check 4", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/9", "output": {"annotations_count": 0}}
+   ]
+  }
+ },
+ "statuses-alone": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": {
+       "contexts": [
+        {"context": "status 1", "state": "PENDING", "targetUrl": "https://example.com/status/1"},
+        {"context": "status 2", "state": "SUCCESS", "targetUrl": "https://example.com/status/2"},
+        {"context": "status 3", "state": "SUCCESS", "targetUrl": "https://example.com/status/3"},
+        {"context": "status 4", "state": "SUCCESS", "targetUrl": "https://example.com/status/4"},
+        {"context": "status 5", "state": "SUCCESS", "targetUrl": "https://example.com/status/5"},
+        {"context": "status 6", "state": "SUCCESS", "targetUrl": "https://example.com/status/6"},
+        {"context": "status 7", "state": "SUCCESS", "targetUrl": "https://example.com/status/7"},
+        {"context": "status 8", "state": "SUCCESS", "targetUrl": "https://example.com/status/8"},
+        {"context": "status 9", "state": "SUCCESS", "targetUrl": "https://example.com/status/9"},
+        {"context": "status 10", "state": "SUCCESS", "targetUrl": "https://example.com/status/10"},
+        {"context": "status 11", "state": "SUCCESS", "targetUrl": "https://example.com/status/11"},
+        {"context": "status 12", "state": "SUCCESS", "targetUrl": "https://example.com/status/12"},
+        {"context": "status 13", "state": "SUCCESS", "targetUrl": "https://example.com/status/13"}
+       ]
+      },
+      "checkSuites": {"totalCount": 0, "nodes": []}
+     }
+    }
+   }
+  },
+  "check_runs": {"total_count": 0, "check_runs": []}
+ },
+ "two-blank-workflow-names": {
+  "graphql": {
+   "data": {
+    "repository": {
+     "object": {
+      "status": {"contexts": [{"context": "status 1", "state": "SUCCESS", "targetUrl": "https://example.com/status/1"}]},
+      "checkSuites": {
+       "totalCount": 10,
+       "nodes": [
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 141860, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141860", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 78981, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278981", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 534, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3534", "workflow": {"databaseId": 3, "name": ""}}},
+        {"status": "COMPLETED", "conclusion": "SUCCESS", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 141861, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141861", "workflow": {"databaseId": 1, "name": "workflow 1"}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 78982, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278982", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "NEUTRAL", "checkRuns": {"totalCount": 1}, "workflowRun": null},
+        {"status": "COMPLETED", "conclusion": "STARTUP_FAILURE", "checkRuns": {"totalCount": 0}, "workflowRun": {"runNumber": 535, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/3535", "workflow": {"databaseId": 3, "name": ""}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 3}, "workflowRun": {"runNumber": 78984, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/278984", "workflow": {"databaseId": 2, "name": "workflow 2"}}},
+        {"status": "COMPLETED", "conclusion": "SKIPPED", "checkRuns": {"totalCount": 1}, "workflowRun": {"runNumber": 141863, "event": "pull_request_target", "url": "https://github.com/example/one/actions/runs/1141863", "workflow": {"databaseId": 1, "name": "workflow 1"}}}
+       ]
+      }
+     }
+    }
+   }
+  },
+  "check_runs": {
+   "total_count": 14,
+   "check_runs": [
+    {"id": 1, "name": "check 1", "status": "completed", "conclusion": "neutral", "html_url": "https://github.com/example/one/runs/1", "output": {"annotations_count": 0}},
+    {"id": 2, "name": "check 2", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/2", "output": {"annotations_count": 0}},
+    {"id": 3, "name": "check 3", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/3", "output": {"annotations_count": 0}},
+    {"id": 4, "name": "check 4", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/4", "output": {"annotations_count": 0}},
+    {"id": 5, "name": "check 5", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/5", "output": {"annotations_count": 0}},
+    {"id": 6, "name": "check 3", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/6", "output": {"annotations_count": 0}},
+    {"id": 7, "name": "check 4", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/7", "output": {"annotations_count": 0}},
+    {"id": 8, "name": "check 5", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/8", "output": {"annotations_count": 0}},
+    {"id": 9, "name": "check 2", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/9", "output": {"annotations_count": 1}},
+    {"id": 10, "name": "check 3", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/10", "output": {"annotations_count": 0}},
+    {"id": 11, "name": "check 4", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/11", "output": {"annotations_count": 1}},
+    {"id": 12, "name": "check 2", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/example/one/runs/12", "output": {"annotations_count": 0}},
+    {"id": 13, "name": "check 5", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/13", "output": {"annotations_count": 4}},
+    {"id": 14, "name": "check 6", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example/one/runs/14", "output": {"annotations_count": 0}}
+   ]
+  }
+ }
+}
