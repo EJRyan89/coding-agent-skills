@@ -856,19 +856,6 @@ class ShellPathTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_git_bash_drive_paths_become_drive_letter_paths(self) -> None:
-        for value, expected in (
-            ("/c/Work Trees (dev)/repo", "C:/Work Trees (dev)/repo"),
-            ("/d", "D:/"),
-            ("/d/", "D:/"),
-            ("C:/already/native", "C:/already/native"),
-            ("relative/dir", "relative/dir"),
-            ("/cd/not-a-drive", "/cd/not-a-drive"),
-            ("/tmp/x", "/tmp/x"),  # noqa: S108 - a path string the converter must leave alone; nothing is created
-        ):
-            with self.subTest(value=value):
-                self.assertEqual(expected, platform_support.from_shell_path(value))
-
     def test_drive_letter_paths_become_git_bash_drive_paths(self) -> None:
         for value, expected in (
             ("C:/Tools With Spaces (dev)", "/c/Tools With Spaces (dev)"),
@@ -883,13 +870,13 @@ class ShellPathTests(unittest.TestCase):
 
     def test_shell_paths_round_trip(self) -> None:
         native = "C:/Work Trees (dev)/repo"
-        self.assertEqual(native, platform_support.from_shell_path(platform_support.to_shell_path(native)))
+        with mock.patch.object(sys, "platform", "win32"):
+            self.assertEqual(native, platform_support.from_shell_path(platform_support.to_shell_path(native)))
 
-    def test_off_windows_a_shell_path_is_the_path_itself(self) -> None:
+    def test_off_windows_a_path_is_its_own_shell_path(self) -> None:
         with mock.patch.object(platform_support, "WINDOWS", False):
             for value in ("/c/Work Trees/repo", "/d", "/home/you", "C:/Tools"):
                 with self.subTest(value=value):
-                    self.assertEqual(value, platform_support.from_shell_path(value))
                     self.assertEqual(value, platform_support.to_shell_path(value))
 
 

@@ -703,3 +703,29 @@ class StatFieldsTests(unittest.TestCase):
         self.assertIs(stat_fields, vars(job_tree)["stat_fields"])
         self.assertEqual(Path("/proc"), process_identity.PROC)
         self.assertEqual(frozenset({b"Z", b"X", b"x"}), process_identity.ENDED_STATES)
+
+
+class LongPathTests(unittest.TestCase):
+    def test_long_paths_are_enabled_only_where_windows_answers_for_them(self) -> None:
+        # Off Windows no ntdll is asked.
+        with mock.patch.object(sys, "platform", "linux"), mock.patch("ctypes.WinDLL", create=True) as load:
+            self.assertIs(False, process_identity.long_paths_enabled())
+            load.assert_not_called()
+        # On Windows, the real ntdll binding under a loaded library injected in ctypes.WinDLL's place: any nonzero byte
+        # is yes, and a library that will not load, or lacks the function as a Windows before 10 1607 does, is no.
+        cases: list[tuple[str, Any, bool]] = [
+            ("answers 1", SimpleNamespace(RtlAreLongPathsEnabled=mock.Mock(return_value=1)), True),
+            ("answers 2", SimpleNamespace(RtlAreLongPathsEnabled=mock.Mock(return_value=2)), True),
+            ("answers 0", SimpleNamespace(RtlAreLongPathsEnabled=mock.Mock(return_value=0)), False),
+            ("lacks the function", SimpleNamespace(), False),
+            ("will not load", OSError("ntdll.dll not found"), False),
+        ]
+        for name, library, enabled in cases:
+            loader = {"side_effect": library} if isinstance(library, OSError) else {"return_value": library}
+            with (
+                self.subTest(name),
+                mock.patch.object(sys, "platform", "win32"),
+                mock.patch("ctypes.WinDLL", create=True, **loader) as load,
+            ):
+                self.assertIs(enabled, process_identity.long_paths_enabled())
+                load.assert_called_once_with("ntdll")

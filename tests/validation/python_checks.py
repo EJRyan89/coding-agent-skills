@@ -1167,6 +1167,7 @@ MODULE_WALKS = frozenset({"ast.walk", "os.walk", "os.fwalk"})
 # The removals that discard every error when given this flag, at this position or by keyword.
 DISCARDING_REMOVALS = {
     "shutil.rmtree": (1, "ignore_errors"),
+    "tree_removal.remove_tree": (1, "ignore_errors"),
     "tempfile.TemporaryDirectory": (3, "ignore_cleanup_errors"),
 }
 # The removals whose error callbacks, at these positions or by these keywords, take each error the removal meets.

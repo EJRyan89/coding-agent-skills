@@ -45,7 +45,6 @@ WINDOWS_ROOT = re.compile(r"^[A-Za-z]:/$")
 # A POSIX absolute path: one leading slash, since POSIX leaves the meaning of a path that starts with two to the system.
 POSIX_ABSOLUTE = re.compile(r"^/(?!/)")
 POSIX_ROOT = re.compile(r"^/$")
-GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?:/(.*))?$", re.DOTALL)
 DRIVE_PATH = re.compile(r"^([A-Za-z]):(.*)$", re.DOTALL)
 # The longest command line CreateProcess accepts, in characters. A tool given one path per file batches below it.
 COMMAND_LINE_LIMIT = 32_767
@@ -302,11 +301,7 @@ def normalize_path_input(value: str) -> str:
     return normalized
 
 
-def from_shell_path(value: str) -> str:
-    """Translate a Git Bash drive path such as /c/Tools into C:/Tools; leave every other path unchanged, and every
-    path off Windows, where /c/Tools is a directory of its own."""
-    match = GIT_BASH_DRIVE.match(value) if WINDOWS else None
-    return f"{match.group(1).upper()}:/{match.group(2) or ''}" if match else value
+from_shell_path = path_keys.from_shell_path
 
 
 def to_shell_path(value: str) -> str:

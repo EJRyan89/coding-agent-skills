@@ -23,7 +23,6 @@ from typing import IO, Any, NamedTuple, NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-import ctypes_bindings
 import file_presence
 import json_writer
 import module_closure
@@ -53,6 +52,7 @@ from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_file
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
+from process_identity import long_paths_enabled
 from review_binaries import BinaryFacts
 from review_config import (
     REVIEWER_EFFORT_ORDER,
@@ -430,23 +430,12 @@ def _path_limits() -> tuple[int, int]:
     Without long-path support, MAX_PATH holds a path and its terminating NUL, and CreateDirectory keeps 12 more of it
     for an 8.3 file name. With it, an NT path holds 32,767 units counted with the volume's device name, such as
     `\\Device\\HarddiskVolume3`, in place of the drive, so MAX_PATH of them are left for that name.
+    The shorter limits hold on macOS and Linux too, so a snapshot holds the paths a Windows reviewer could write
+    wherever it is made.
     """
-    if _long_paths_enabled():
+    if long_paths_enabled():
         return LONG_PATH_UNITS - MAX_PATH, LONG_PATH_UNITS - MAX_PATH
     return MAX_PATH - 1, MAX_PATH - 12 - 1
-
-
-def _long_paths_enabled() -> bool:
-    """Whether Windows lets this process use paths over MAX_PATH. The system setting and the interpreter's manifest
-    must both allow it, and ntdll answers for the two; without the answer the shorter limits hold, as they do on every
-    other platform, so a snapshot holds the paths a Windows reviewer could write wherever it is made."""
-    if sys.platform != "win32":
-        return False
-    try:
-        query = ctypes_bindings.ntdll().RtlAreLongPathsEnabled
-    except OSError:
-        return False
-    return bool(query())
 
 
 def _utf16_units(text: str) -> int:

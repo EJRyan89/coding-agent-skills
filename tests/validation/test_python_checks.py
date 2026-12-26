@@ -8138,6 +8138,9 @@ PRESENCE_LISTINGS = {
     "shutil.rmtree given it by position": "import shutil\n\n\ndef f(p):\n    shutil.rmtree(p, True)\n",
     "shutil.rmtree given a name for it": "import shutil\n\n\ndef f(p, q):\n    shutil.rmtree(p, ignore_errors=q)\n",
     "rmtree through an alias": "from shutil import rmtree as r\n\n\ndef f(p):\n    r(p, ignore_errors=True)\n",
+    "remove_tree given ignore_errors": (
+        "from tree_removal import remove_tree\n\n\ndef f(p):\n    remove_tree(p, ignore_errors=True)\n"
+    ),
     "a TemporaryDirectory given ignore_cleanup_errors": (
         "import tempfile\n\n\ndef f():\n    return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)\n"
     ),

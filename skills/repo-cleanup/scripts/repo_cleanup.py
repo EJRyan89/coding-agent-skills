@@ -49,8 +49,6 @@ import dataclasses
 import hashlib
 import json
 import os
-import shutil
-import stat
 import tempfile
 import threading
 from collections.abc import Callable
@@ -81,6 +79,7 @@ from path_containment import refused_in, relative_within, within
 from path_keys import name_key, name_matches, path_key
 from remote_url import several_urls
 from skill_roots import skills_directory_holding
+from tree_removal import remove_tree
 from typed_fields import FieldError, FieldReader, describe
 
 # Type variables, since an entry point compiles on the oldest grammar it refuses, which has no type parameters.
@@ -1972,17 +1971,6 @@ def tracked_reason(services: Services, plan: dict[str, Any], path: str) -> str:
     return ""
 
 
-def delete_tree(path: Path) -> None:
-    """shutil.rmtree, which removes a link inside the tree without following it, clearing the read-only attribute
-    Windows refuses to delete a file with."""
-
-    def writable(function: Callable[..., Any], target: str, *_: Any) -> None:
-        Path(target).chmod(stat.S_IWRITE)
-        function(target)
-
-    shutil.rmtree(path, onexc=writable)
-
-
 def remove_detached(services: Services, plan: dict[str, Any], path: str, sha: str) -> bool:
     """Remove an offered detached worktree that has not moved and whose commit is still on the default branch or a
     remote branch.
@@ -2035,7 +2023,7 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
         record(plan, "PRESERVED", path, tracked)
         return False
     try:
-        delete_tree(Path(path))
+        remove_tree(Path(path))
     except OSError as exc:
         record(plan, "PRESERVED", path, f"could not delete it: {one_line(exc)}")
         return False

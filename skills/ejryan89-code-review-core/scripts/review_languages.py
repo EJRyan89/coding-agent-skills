@@ -29,6 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import file_presence
 import json_reader
+from atomic_file import BINARY_OPEN
+from file_lock import NONBLOCKING
 from path_containment import strictly_resolved_path, within
 from review_records import SUITE_PROFILE_PREFIX
 from typed_fields import FieldError, FieldReader
@@ -132,8 +134,8 @@ def _contained(path: Path, folder: Path, limit: int, what: str) -> tuple[Path, o
 
 # How the file `_contained` admits is opened: read-only, in binary on Windows, and on POSIX without waiting, so a
 # pipe swapped in after the examination opens at once and is refused by the status of what was opened, never held
-# open waiting for a writer. Each flag the platform lacks is no flag.
-OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+# open waiting for a writer.
+OPEN_FLAGS = os.O_RDONLY | NONBLOCKING | BINARY_OPEN
 
 
 def _contained_bytes(path: Path, folder: Path, limit: int, what: str) -> tuple[bytes, os.stat_result]:

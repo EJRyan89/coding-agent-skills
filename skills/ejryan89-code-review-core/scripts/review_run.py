@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import re
-import shutil
-import stat
 import sys
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -24,7 +21,6 @@ from executable_locator import PYTHON
 from flat_text import flat_text, reason_line
 from git_client import Runner, subprocess_runner
 from github_client import UNKNOWN_OUTCOME, GitHubError
-from link_probe import is_plain_file
 from path_containment import resolved_path, within
 from path_keys import path_key
 from process_identity import ProcessStatus, process_status
@@ -50,6 +46,7 @@ from review_runtime import (
 from review_specialists import SpecialistError
 from review_state import StateError, utc_today
 from review_vocabularies import DISPATCH_MODES, DispatchMode
+from tree_removal import remove_tree
 from typed_fields import FieldError, FieldReader, describe
 
 # The pipeline's command line, which a role's prompt names and the Copilot CLI host is started as.
@@ -81,20 +78,14 @@ SELF_CHECK_ATTEMPT = " --attempt {attempt}"
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
 PRESENCE_ALLOWED = {
-    "remove_run": "making the source repository's read-only files writable is a best effort before the removal, and "
-    "its caller passes ignore_errors only for a run it made and is removing because preparing it failed, before "
-    "raising that failure, which an error of the removal must not replace",
+    "remove_run": "its caller passes ignore_errors only for a run it made and is removing because preparing it "
+    "failed, before raising that failure, which an error of the removal must not replace",
 }
 
 
 def remove_run(run: Path, *, ignore_errors: bool = False) -> None:
-    """Remove a run folder, its fixture repository included, whose object files git leaves read-only, which Windows
-    will not delete until they are writable again."""
-    with contextlib.suppress(OSError):
-        for path in file_presence.matching(run / SOURCE_REPOSITORY, "**/*"):
-            if is_plain_file(path):
-                path.chmod(stat.S_IREAD | stat.S_IWRITE)
-    shutil.rmtree(run, ignore_errors=ignore_errors)
+    """Remove a run folder, its fixture repository included, whose object files git leaves read-only."""
+    remove_tree(run, ignore_errors=ignore_errors)
 
 
 def command_script(name: str) -> str:
