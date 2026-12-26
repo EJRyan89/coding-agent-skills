@@ -48,6 +48,7 @@ from git_client import MISSING_GIT, GitClient, GitError, GitResult
 from prose_paths import PATH_CHARACTER
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_path_containment import resolving_as_python_312
+from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from tree_reader import TreeReader
 
 
@@ -5460,3 +5461,40 @@ def test_a_folder_the_destination_walk_could_not_list_raises_the_error_the_walk_
     with mock.patch.object(TreeReader, "search", return_value=walk), pytest.raises(PermissionError) as raised:
         memory_audit.pattern_files(tmp_path, "docs/**/*.md")
     assert raised.value is recorded
+
+
+def test_no_pattern_reads_a_run_of_a_memory_s_text_again() -> None:
+    known = {
+        "memory_audit.PATH_LIKE": (
+            ["UNKNOWN"],
+            "the alternative that matches nothing is the text's end, in a lookahead whose turn always reads a name",
+        )
+    }
+    assert_known_shapes(known, memory_audit)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "alphabet"),
+    [
+        pytest.param(
+            r"^\s*(?:[—–:-]\s*)?(?P<hook>.*?)\s*$",  # noqa: RUF001 - the en dash is meant
+            memory_audit.INDEX_HOOK,
+            "a -:\t",
+            id="an-index-line-s-hook",
+        ),
+        pytest.param(
+            r"^\s*(?P<key>[A-Za-z_][\w-]*)\s*:\s*(?P<value>.*)$",
+            memory_audit.FRONTMATTER_KEY,
+            "a: -\t",
+            id="a-frontmatter-key",
+        ),
+    ],
+)
+def test_a_pattern_written_again_matches_as_it_did(old: str, new: re.Pattern[str], alphabet: str) -> None:
+    assert_matched_alike(re.compile(old), new, "match", short_texts(alphabet, 6))
+
+
+def test_a_wiki_link_is_named_as_the_earlier_pattern_named_it() -> None:
+    earlier = re.compile(r"\[\[([^\]]+)\]\]")
+    for text in short_texts("[]a", 9):
+        assert memory_audit.WIKI_LINK.findall(text) == earlier.findall(text), text

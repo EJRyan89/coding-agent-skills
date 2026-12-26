@@ -263,7 +263,7 @@ VALIDATION_FLOORS: dict[str, tuple[int, ...]] = {
     "ShellCheck": (0, 9, 0),
     "PSScriptAnalyzer": (1, 25, 0),
     "PowerShell 7 (pwsh)": (7, 0),
-    "ruff": (0, 17, 7),
+    "ruff": (0, 17, 8),
     "mypy": (2, 5, 0),
     "pytest": (9, 2, 0),
 }
@@ -291,6 +291,8 @@ MUTATION_INPUT = f"{REQUIREMENTS_FOLDER}/requirements-mutation.in"
 MUTATION_LOCK = f"{REQUIREMENTS_FOLDER}/requirements-mutation.txt"
 MUTATION_INCLUDES = (f"-r {Path(DEVELOPMENT_INPUT).name}", f"-c {Path(DEVELOPMENT_LOCK).name}")
 LOCK_HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
+# Each locked package that needs another on Windows alone, which a lock compiled on another platform leaves out.
+WINDOWS_REQUIREMENTS = {"pytest": "colorama"}
 # How CI runs pip: every download checked against the lock's hashes, and no source distribution, whose build would
 # run its own code where a Python has no wheel.
 HASH_CHECKED_INSTALL = "--require-hashes --only-binary :all:"
@@ -369,7 +371,8 @@ def locked_requirements(text: str) -> tuple[dict[str, Locked], list[str]]:
 
 def lock_problems(lock: str, inputs: str, shared: Mapping[str, Locked] | None = None) -> list[str]:
     """Report a lock that holds a requirement locked_requirements refuses, that pins a package its inputs pin at
-    another version or not at all, or that pins a package `shared` locks at another version or with other hashes."""
+    another version or not at all, that leaves out what a package it holds needs on Windows, or that pins a package
+    `shared` locks at another version or with other hashes."""
     locked, problems = locked_requirements(lock)
     for line in inputs.splitlines():
         match = REQUIREMENT_PIN.fullmatch(line.strip())
@@ -380,6 +383,12 @@ def lock_problems(lock: str, inputs: str, shared: Mapping[str, Locked] | None = 
             problems.append(f"the input pins {name}=={version}, which the lock does not hold")
         elif locked[name].version != version:
             problems.append(f"the input pins {name}=={version}, which the lock pins at {locked[name].version}")
+    problems += [
+        f"the lock holds {name}, which needs {needed} on Windows, and not {needed}, as a lock compiled elsewhere "
+        f"leaves it out: copy its entry back, as {DEPENDENCY_DOC} says"
+        for name, needed in WINDOWS_REQUIREMENTS.items()
+        if name in locked and needed not in locked
+    ]
     for name, entry in (shared or {}).items():
         if locked.get(name) != entry:
             problems.append(f"{name} is not locked as the development lock locks it, at {entry.version} and its hashes")
@@ -767,7 +776,7 @@ class ToolchainPolicies(unittest.TestCase):
                 "ShellCheck": (0, 9, 0),
                 "PSScriptAnalyzer": (1, 25, 0),
                 "PowerShell 7 (pwsh)": (7, 0),
-                "ruff": (0, 17, 7),
+                "ruff": (0, 17, 8),
                 "mypy": (2, 5, 0),
                 "pytest": (9, 2, 0),
             },
@@ -780,7 +789,7 @@ class ToolchainPolicies(unittest.TestCase):
             "| ShellCheck | 0.9.0 |",
             "| PSScriptAnalyzer | 1.25.0 |",
             "| PowerShell 7 (`pwsh`) | 7.0 |",
-            "| ruff | 0.17.7 |",
+            "| ruff | 0.17.8 |",
             "| mypy | 2.5.0 |",
             "| pytest | 9.2.0 |",
         ):
@@ -976,7 +985,7 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertIn("python -m mypy --version", workflow)
         requirements = (REPOSITORY_ROOT / DEVELOPMENT_INPUT).read_text(encoding="utf-8")
         self.assertEqual(
-            ["ruff==0.17.7", "mypy==2.5.0", "pytest==9.2.0", "hypothesis==6.177.1"],
+            ["ruff==0.17.8", "mypy==2.5.0", "pytest==9.2.0", "hypothesis==6.177.1"],
             [line for line in requirements.splitlines() if "==" in line],
         )
         # Every other line is a comment or blank, and the packages are the ones the dependency document lists.

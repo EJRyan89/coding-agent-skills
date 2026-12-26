@@ -66,7 +66,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from duplication import DUPLICATION_ROOTS, duplication_omissions
+from duplication import DUPLICATION_ROOTS, PATTERN_CALLS, duplication_omissions
 from python_checks import SKILL_CORE_SCRIPTS, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
@@ -87,10 +87,6 @@ PROSE_PATH_OWNER = f"{SKILL_CORE_SCRIPTS}/prose_paths.py"
 # The trees of the repository's own Python the policy reads are the duplication policy's, DUPLICATION_ROOTS: their
 # suites state what they test as literals of their own, and fixtures are other trees.
 FIXTURES = "tests/fixtures"
-# The `re` functions given a pattern as their first argument.
-PATTERN_CALLS = frozenset(
-    f"re.{name}" for name in ("compile", "match", "fullmatch", "search", "findall", "finditer", "sub", "subn", "split")
-)
 # What stands for an f-string's replacement field in the text a family is searched in.
 FIELD = "{}"
 

@@ -20,6 +20,7 @@ from call_tables import PLAIN_FILE_OPENERS, TEXT_OPENERS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import PATH_CONTAINMENT, claim_files, formatted_modules, sanctioned_problems
+from python_names import parent_nodes
 from skill_roots import SKILL_CORE
 from validation_support import (
     COMMON_PATH_FUNCTIONS,
@@ -718,7 +719,7 @@ def _narrows_keyed_test(node: ast.Compare, resolver: CallableResolver, gits: fro
 @functools.lru_cache(maxsize=1)
 def _module_parents(resolver: CallableResolver) -> dict[int, ast.AST]:
     """Each node of the resolver's module by identity, with the node that holds it."""
-    return {id(child): parent for parent in ast.walk(resolver.tree) for child in ast.iter_child_nodes(parent)}
+    return parent_nodes(resolver.tree)
 
 
 @functools.lru_cache(maxsize=1)
@@ -897,6 +898,51 @@ def _holds_fence_run(value: object) -> bool:
     )
 
 
+def _maps_each_parent(
+    node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
+) -> bool:
+    """Whether a comprehension maps every node of a tree, or its id, to the node that holds it, as parent_nodes does.
+    One that filters the nodes, and a loop that builds the map beside another reading of the same walk, is another
+    map."""
+    if not isinstance(node, ast.DictComp) or len(node.generators) != 2 or any(each.ifs for each in node.generators):
+        return False
+    outer, inner = node.generators
+    if not isinstance(outer.iter, ast.Call) or not isinstance(inner.iter, ast.Call):
+        return False
+    keyed_by_id = isinstance(node.key, ast.Call) and resolver.name(node.key.func) == "id"
+    held = node.key.args[0] if isinstance(node.key, ast.Call) and keyed_by_id else node.key
+    parent = ast.unparse(outer.target)
+    return (
+        resolver.name(outer.iter.func) == "ast.walk"
+        and resolver.name(inner.iter.func) == "ast.iter_child_nodes"
+        and [ast.unparse(argument) for argument in inner.iter.args] == [parent]
+        and (ast.unparse(held), ast.unparse(node.value)) == (ast.unparse(inner.target), parent)
+    )
+
+
+def _reads_string_literal(
+    node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
+) -> bool:
+    """Whether an if-expression gives a node's value when it is a string literal and None otherwise, as string_literal
+    does, in the one form the copies had."""
+    if not isinstance(node, ast.IfExp) or not isinstance(node.body, ast.Attribute) or node.body.attr != "value":
+        return False
+    if ast.unparse(node.orelse) != "None" or not isinstance(node.test, ast.BoolOp):
+        return False
+    if not isinstance(node.test.op, ast.And):
+        return False
+    tested = [
+        (resolver.name(call.func), ast.unparse(call.args[0]), resolver.name(call.args[1]))
+        for call in node.test.values
+        if isinstance(call, ast.Call) and len(call.args) == 2
+    ]
+    read = ast.unparse(node.body.value)
+    return len(node.test.values) == 2 and tested == [
+        ("isinstance", read, "ast.Constant"),
+        ("isinstance", f"{read}.value", "str"),
+    ]
+
+
 @dataclass(frozen=True)
 class SharedFact:
     """One value or function the repository keeps in one module, its owner, under one module-level name, and how
@@ -928,6 +974,8 @@ def _shared_facts() -> tuple[SharedFact, ...]:
         SharedFact(f"{SKILL_CORE_SCRIPTS}/path_keys.py", "name_matches", _matches_by_platform),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/exit_calls.py", "EXIT_CALLS", _shares_call_names),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/markdown_sections.py", "find_fences", _reads_fence_run),
+        SharedFact(f"{SKILL_CORE_SCRIPTS}/python_names.py", "parent_nodes", _maps_each_parent),
+        SharedFact(f"{SKILL_CORE_SCRIPTS}/python_names.py", "string_literal", _reads_string_literal),
     )
 
 

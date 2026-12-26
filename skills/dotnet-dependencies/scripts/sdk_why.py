@@ -36,8 +36,10 @@ HEADING = re.compile(
     r"^Project '(?P<name>.+?)' (?P<state>has the following dependency graph|does not have a dependency)"
 )
 FRAMEWORK = re.compile(r"^\s*\[(?P<framework>[^\]]+)\]\s*$")
-# A tree line: a package with its version, or a referenced project by its name alone.
-NODE = re.compile(r"^(?P<indent>[\s│]*)[├└]──\s+(?P<name>.+?)(?:\s+\(v(?P<version>[^)]+)\))?\s*$")
+# A tree line: a package with its version, or a referenced project by its name alone. The version opens at the first
+# VERSION_OPENING after any `)` but the line's last.
+NODE = re.compile(r"^(?P<indent>[\s│]*+)[├└]──\s++(?P<package>.+)$")
+VERSION_OPENING = re.compile(r"\s\(v")
 NO_ASSETS = "No assets file was found"
 # The column of the first branch, and the columns each deeper level adds.
 TREE_BASE = 2
@@ -104,6 +106,20 @@ def why_command(project: Path, package: str) -> list[str]:
     return ["dotnet", "nuget", "why", str(project), package]
 
 
+def tree_line(line: str) -> tuple[int, str, str] | None:
+    """How far a tree line's branch is indented, and its package's name and version, "" for none; None for any other
+    line. The line ends with no blank."""
+    node = NODE.match(line)
+    if node is None:
+        return None
+    indent, package = len(node["indent"]), node["package"]
+    if package.endswith(")"):
+        opening = VERSION_OPENING.search(package, package.rfind(")", 0, -1) + 1)
+        if opening is not None and opening.end() < len(package) - 1:
+            return indent, package[: opening.start()].rstrip(), package[opening.end() : -1]
+    return indent, package, ""
+
+
 def parse_why(text: str, package: str) -> ParsedWhy:
     """The chains to `package` in a run's output, per project stem, the stems the run answered, and the lines after
     the answer's last heading, framework, or tree line. A heading the CLI wraps at the console width goes on to the
@@ -130,7 +146,7 @@ def parse_why(text: str, package: str) -> ParsedWhy:
             frameworks, grouping, stack = [], False, []
             end, in_heading = index + 1, True
             continue
-        if in_heading and line.strip() and not FRAMEWORK.match(line) and not NODE.match(line):
+        if in_heading and line.strip() and not FRAMEWORK.match(line) and not tree_line(line):
             end = index + 1
             continue
         in_heading = False
@@ -142,15 +158,16 @@ def parse_why(text: str, package: str) -> ParsedWhy:
             grouping, stack = True, []
             end = index + 1
             continue
-        node = NODE.match(line)
+        node = tree_line(line)
         if not node:
             continue
+        indent, name, version = node
         grouping = False
         end = index + 1
-        depth = max(0, (len(node.group("indent")) - TREE_BASE) // TREE_STEP)
+        depth = max(0, (indent - TREE_BASE) // TREE_STEP)
         del stack[depth:]
-        stack.append((node.group("name"), node.group("version") or ""))
-        if ordinal_fold(node.group("name")) == target:
+        stack.append((name, version))
+        if ordinal_fold(name) == target:
             answer.paths[project] += [SdkPath(project, framework, tuple(stack)) for framework in frameworks or [""]]
     answer.after = lines[end:] if answer.answered else []
     return answer

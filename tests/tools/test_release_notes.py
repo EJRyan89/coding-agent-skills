@@ -28,7 +28,7 @@ from fixture_template import FixtureTemplate, remove_tree, repository_shape
 from github_client import CommandResult, GitHubClient
 from markdown_sections import markdown_section
 from test_git_client import signed_commit
-from test_pattern_shapes import assert_matched_alike, short_texts, whole_line_shapes
+from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts, whole_line_shapes
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
@@ -1862,3 +1862,7 @@ def test_a_field_line_is_matched_as_the_lazy_pattern_matched_it() -> None:
 def test_a_field_line_s_blanks_are_read_once() -> None:
     assert whole_line_shapes(QUADRATIC_NOTES_FIELD) == ["ADJACENT"]
     assert whole_line_shapes(release_notes.NOTES_FIELD) == []
+
+
+def test_no_pattern_reads_a_run_of_a_commit_s_notes_again() -> None:
+    assert_known_shapes({}, release_notes)

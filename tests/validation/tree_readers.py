@@ -144,7 +144,6 @@ import git_client
 import runtime_support
 from bash_syntax import BashSyntaxError, refusing
 from call_tables import PROCESS_STARTS
-from exit_tables import NOT_SCANNED
 from git_client import (
     GREP_GROUPS,
     GREP_OPTIONAL_SHORT,
@@ -153,8 +152,8 @@ from git_client import (
     GREP_VALUED_SHORT,
 )
 from git_subcommands import UNREAD_PART, bash_git_subcommands, powershell_program
-from path_containment import within
 from python_checks import rendered_text
+from python_names import string_literal
 from skill_layout import UnreadScript, script_git_subcommands
 from skill_scripts import powershell_script_commands
 from validation_support import (
@@ -162,9 +161,8 @@ from validation_support import (
     REPOSITORY_ROOT,
     CallableResolver,
     call_argument,
-    is_test_script,
+    code_files,
     python_trees,
-    repository_files,
     scoped_nodes,
     statement_scope,
 )
@@ -670,20 +668,6 @@ NOT_READERS: dict[tuple[str, ...], str] = {
 }
 
 
-def scanned_files(root: Path, files: Iterable[Path] | None = None) -> list[Path]:
-    """The Python, Bash, and PowerShell files the policy reads, among the repository's files or the files given: every
-    one outside the suites, the root conftest.py, and tests/fixtures/, in order of their path from the root."""
-    listed = repository_files(root) if files is None else files
-    return [
-        path
-        for path in sorted(listed, key=lambda each: each.relative_to(root).as_posix())
-        if (path.suffix == ".py" or path.suffix in SHELL_SCRIPTS)
-        and not is_test_script(path)
-        and not within(path, root / NOT_SCANNED)
-        and path.relative_to(root).as_posix() != "conftest.py"
-    ]
-
-
 def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
     """The words a sequence of values gives git, from its first string literal on, with a first word that names the git
     program passed over, and one that names its dashed program, as git-cat-file, read as its subcommand. A starred name
@@ -703,8 +687,7 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
         elif isinstance(value, ast.Starred):
             words.append(UNREAD_SPREAD)
         elif isinstance(value, ast.JoinedStr) and (text := rendered_text(value)) is not None:
-            first = value.values[0] if value.values else None
-            literal = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+            literal = string_literal(value.values[0]) if value.values else None
             opens = literal is not None and not text.startswith("-")
             named = literal is not None and literal.startswith("-") and "=" in literal
             words.append(text if opens or named else UNREAD_PART + text)
@@ -1394,7 +1377,9 @@ def tree_reader_problems(
     reader, each entry of `checks` whose scope reads no archive or does not call its check, each entry of `not_readers`
     that no sequence spells or that gives no reason, and each promise PROMISES does not name."""
     problems: list[str] = []
-    found, used, checked = _found_reads(root, scanned_files(root, files), not_readers, checks, problems)
+    found, used, checked = _found_reads(
+        root, code_files(root, files, {".py", *SHELL_SCRIPTS}), not_readers, checks, problems
+    )
     for (name, scope), reads in sorted(found.items(), key=lambda item: (item[0][0], item[1][0][0], item[0][1])):
         if (name, scope) in checked:
             reads = [(line, reader, COMMITTED if reader in ARCHIVE_READS else given) for line, reader, given in reads]
