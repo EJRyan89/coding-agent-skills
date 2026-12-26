@@ -687,6 +687,18 @@ class AddedRootTests(unittest.TestCase):
         self.assertEqual(1, len(commands), "the review ran once")
         return commands[0], settings
 
+    def test_a_snapshot_manifest_past_the_bound_of_other_run_files_is_reviewed(self) -> None:
+        run = self.root / "run"
+        run.mkdir()
+        reviewer = self.skill_reviewer(run)
+        source = RuntimeHostTests._write_request_with_snapshot(run, run / "request.json")
+        manifest = source / SOURCE_SNAPSHOT_MANIFEST
+        text = manifest.read_text(encoding="utf-8")
+        # As the manifest of a large tree holds, within the snapshot's file-count limit.
+        manifest.write_text(text + " " * (4 * 1024 * 1024), encoding="utf-8")
+        self.review(run, reviewer)
+        self.assertEqual({"protocol_version": 1}, json.loads((run / "result.json").read_text(encoding="utf-8")))
+
     def test_a_review_skill_at_its_repository_paths_is_read_through_the_run_directory_and_never_added(self) -> None:
         run = self.root / "run"
         run.mkdir()

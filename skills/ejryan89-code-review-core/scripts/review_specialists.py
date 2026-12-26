@@ -157,8 +157,9 @@ PLAN_SCHEMA_VERSION = 1
 CONDITION_TIMEOUT_SECONDS = 120
 # Bytes of each of a condition script's output streams kept for a failure's detail; the rest is cut and the cut named.
 CONDITION_OUTPUT_BYTES = 64 * 1024
-# How much a check reads of a plan, or of an entrypoint run's analyzer listing. Each lists every analyzer the pull
-# request's head names, so one bound holds both, and neither kind of review fails where the other runs.
+# The most a check reads of a plan, or of an entrypoint run's analyzer listing, and so the most either is written with.
+# Each lists every analyzer the pull request's head names, so one bound holds both, and neither kind of review fails
+# where the other runs.
 PLAN_BYTES = 64 * 1024 * 1024
 # The environment variables that name a condition script's inputs, beside its usual environment and its
 # `--source-root` argument: the run's unified diff, and the file it may write for the specialists it opens.
@@ -2535,7 +2536,8 @@ def _write_analyzers(
         [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})],
         left_out=snapshot["excluded_paths"],
     )
-    atomic_write_json(work / ANALYZERS, analyzers)
+    # No script reads the inventory back: a reviewer reads as much of it as it needs.
+    atomic_write_json(work / ANALYZERS, analyzers, maximum_bytes=None)
     return analyzers, rules
 
 
@@ -2562,7 +2564,7 @@ def write_entrypoint_analyzers(run: Path, source_root: Path, snapshot: Mapping[s
     work = entrypoint_analyzers_file(run).parent
     work.mkdir(parents=True, exist_ok=True)
     analyzers, configured = _write_analyzers(work, source_root, snapshot)
-    atomic_write_json(work / ANALYZER_LISTING, _listing_fields(analyzers, configured))
+    atomic_write_json(work / ANALYZER_LISTING, _listing_fields(analyzers, configured), maximum_bytes=PLAN_BYTES)
     return work / ANALYZERS
 
 
@@ -2934,7 +2936,7 @@ def build_plan(
             else {}
         ),
     }
-    atomic_write_json(work / "plan.json", plan)
+    atomic_write_json(work / "plan.json", plan, maximum_bytes=PLAN_BYTES)
     return plan
 
 
