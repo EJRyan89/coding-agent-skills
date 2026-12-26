@@ -96,7 +96,7 @@ def _tool_entry(pyproject: Path, table: str, key: str) -> tuple[bool, object]:
     """Whether `pyproject` sets `key` in [tool.<table>], a `tool` or `tool.<table>` that is not a table counted as set,
     and what it holds there, None for such a table. A file that cannot be read, or is not UTF-8 TOML, raises OSError,
     UnicodeDecodeError, or tomllib's TOMLDecodeError."""
-    values: object = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    values: object = tomllib.loads(file_presence.read_regular_text(pyproject))
     for name in ("tool", table, key):
         if not isinstance(values, dict):
             return True, None

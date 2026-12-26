@@ -13,10 +13,8 @@ from fault_table import (
     DIRECTORY,
     LINK_TO_NOTHING,
     MISSING,
-    OPENED_ONLY,
     READ_ONLY,
     REPOSITORY,
-    STAT_RAISES,
     UNREADABLE,
     Driver,
     Fixture,
@@ -956,7 +954,6 @@ DRIVERS: list[Driver] = [
         prepare=configured_repository,
         inputs=("{checkout}/skills/audit-ai-config/references/provenance.json",),
         from_checkout=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         MCP_HANDSHAKE,
@@ -1033,8 +1030,6 @@ DRIVERS: list[Driver] = [
             f"{MISSING} {SNAPSHOT_SKILL}": NO_SKILL_THERE,
             f"{DIRECTORY} {SNAPSHOT_SKILL}": NO_SKILL_THERE,
             f"{LINK_TO_NOTHING} {SNAPSHOT_SKILL}": NO_SKILL_THERE,
-            f"{STAT_RAISES} {DIFF}": OPENED_ONLY,
-            f"{STAT_RAISES} {SNAPSHOT_MANIFEST}": OPENED_ONLY,
         },
     ),
     Driver(
@@ -1043,7 +1038,6 @@ DRIVERS: list[Driver] = [
         ("provenance", "UNGRANTED"),
         inputs=("{checkout}/skills/audit-skill/references/provenance.json",),
         from_checkout=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # curate-agent-memory, dotnet-dependencies, and dotnet-format
     Driver(
@@ -1196,7 +1190,6 @@ DRIVERS: list[Driver] = [
         ("check", "--repo-root", "{work}", "--file-list", FILE_LIST, "--fix"),
         prepare=solution,
         inputs=(FILE_LIST,),
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         CSHARP_LAYOUT,
@@ -1221,7 +1214,6 @@ DRIVERS: list[Driver] = [
         ("config", "--repo-root", "{work}", "--file-list", FILE_LIST, "--apply"),
         prepare=solution,
         inputs=(FILE_LIST,),
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         CSHARP_LAYOUT,
@@ -1240,7 +1232,6 @@ DRIVERS: list[Driver] = [
         ("package", "--repo-root", "{work}", "--solution", "App.sln", "--file-list", FILE_LIST),
         prepare=empty_solution,
         inputs=(FILE_LIST, SOLUTION),
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         FORMAT_TARGETS,
@@ -1262,7 +1253,6 @@ DRIVERS: list[Driver] = [
         prepare=formatter_inputs,
         inputs=(FILE_LIST,),
         environment={"PATH": TOOLS},
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # ejryan89-code-review-core and review-document
     Driver(CONFIG_SCRIPT, "validate", ("validate",), prepare=configured, inputs=(CONFIG,)),
@@ -1272,7 +1262,6 @@ DRIVERS: list[Driver] = [
         ("write", CONFIG_INPUT, "--output", "{root}/written/config.json"),
         prepare=configured,
         inputs=(CONFIG_INPUT,),
-        not_run={STAT_RAISES: OPENED_ONLY},
         outputs=("{root}/written",),
     ),
     Driver(
@@ -1432,7 +1421,6 @@ DRIVERS: list[Driver] = [
         inputs=(CONFIG, f"{ARCHIVED_PULL}/review.json", f"{ARCHIVED_PULL}/review.md", FLAG_STORE),
         not_run={
             f"{MISSING} {FLAG_STORE}": EMPTY_STORE + ", which add starts with its first flag",
-            f"{STAT_RAISES} {ARCHIVED_PULL}/review.md": OPENED_ONLY,
         },
         outputs=(FLAG_STORE,),
         changes=(FLAG_STORE,),
@@ -1469,7 +1457,6 @@ DRIVERS: list[Driver] = [
         ("findings", "--repository", "example/one", "--pull", "12"),
         prepare=flag_store,
         inputs=(CONFIG, f"{ARCHIVED_PULL}/review.json", f"{ARCHIVED_PULL}/review.md"),
-        not_run={f"{STAT_RAISES} {ARCHIVED_PULL}/review.md": OPENED_ONLY},
     ),
     Driver(
         POST_SCRIPT,
@@ -1478,7 +1465,6 @@ DRIVERS: list[Driver] = [
         prepare=posting,
         inputs=(CONFIG, f"{ARCHIVED_PULL}/review-v3.json", f"{ARCHIVED_PULL}/review-v3.md"),
         gh=True,
-        not_run={f"{STAT_RAISES} {ARCHIVED_PULL}/review-v3.md": OPENED_ONLY},
     ),
     Driver(
         POST_SCRIPT,
@@ -1487,7 +1473,6 @@ DRIVERS: list[Driver] = [
         prepare=posting,
         inputs=(CONFIG, POST_FINDINGS),
         gh=True,
-        not_run={f"{STAT_RAISES} {POST_FINDINGS}": OPENED_ONLY},
     ),
     Driver(
         POST_SCRIPT,
@@ -1496,7 +1481,6 @@ DRIVERS: list[Driver] = [
         prepare=posting,
         inputs=(CONFIG, POST_BODY),
         gh=True,
-        not_run={f"{STAT_RAISES} {POST_BODY}": OPENED_ONLY},
     ),
     Driver(
         ACTIVITY,
@@ -1519,7 +1503,6 @@ DRIVERS: list[Driver] = [
         prepare=repositories,
         inputs=(CLEANUP_POLICY,),
         gh=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(
@@ -1569,7 +1552,6 @@ DRIVERS: list[Driver] = [
         REPORT_ARGUMENTS,
         prepare=insights_fixture,
         inputs=(REVIEW_RECORD.replace(".json", ".md"),),
-        not_run={STAT_RAISES: OPENED_ONLY},
         outputs=REPORT_OUTPUTS,
     ),
     Driver(
@@ -1622,7 +1604,6 @@ DRIVERS: list[Driver] = [
         ("synthesize", "--report", INSIGHTS_REPORT, "--result", SYNTHESIS_RESULT, "--host", "codex"),
         prepare=insights_fixture,
         inputs=(INSIGHTS_REPORT.replace("insights.json", "synthesis-input.jsonl"),),
-        not_run={STAT_RAISES: OPENED_ONLY},
         outputs=("{root}/summary",),
     ),
     Driver(

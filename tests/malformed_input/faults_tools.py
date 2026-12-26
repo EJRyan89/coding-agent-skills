@@ -14,7 +14,7 @@ import re
 import uuid
 from collections.abc import Callable
 
-from fault_table import GIT_EXIT, MISSING, OPENED_ONLY, STAT_RAISES, Driver, Fixture
+from fault_table import GIT_EXIT, MISSING, Driver, Fixture
 
 from deployer.manifest import MANIFEST_VERSION
 
@@ -237,7 +237,6 @@ DRIVERS: list[Driver] = [
         ("leg", "{work}/gate"),
         prepare=gate_folder,
         inputs=("{work}/gate/mutants.json",),
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     # A reach shard reads the select step's record first, and refuses a shard the selection deals no suites to before
@@ -248,7 +247,6 @@ DRIVERS: list[Driver] = [
         ("reach", "{work}/gate", "--shard", "1"),
         prepare=gate_folder,
         inputs=("{work}/gate/mutants.json",),
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     # The deal reads the select step's record, and the reach records of each leg it runs, of which this one runs none.
@@ -258,7 +256,6 @@ DRIVERS: list[Driver] = [
         ("deal", "{work}/gate"),
         prepare=gate_folder,
         inputs=("{work}/gate/mutants.json",),
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # The select step reads the changed lines through git before it makes any mutant.
     Driver(
@@ -350,7 +347,6 @@ DRIVERS: list[Driver] = [
         "",
         ("v99.0.0", "--from", "HEAD", "--write"),
         inputs=("{checkout}/docs/releasing.md", "{checkout}/docs/upgrade-notes.md"),
-        not_run={STAT_RAISES: OPENED_ONLY},
         git=True,
         from_checkout=True,
         outputs=("{checkout}/docs/upgrade-notes.md",),
@@ -370,7 +366,6 @@ DRIVERS: list[Driver] = [
             "{checkout}/.claude/skills/audit-repository/references/guidance.json",
             "{checkout}/tests/fixtures/captured-output/provenance.json",
         ),
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(
@@ -378,7 +373,6 @@ DRIVERS: list[Driver] = [
         "",
         ("--runtime", "codex", "--summary", "{work}/summary.md"),
         inputs=("{checkout}/tests/fixtures/captured-output/provenance.json",),
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(
@@ -414,7 +408,6 @@ DRIVERS: list[Driver] = [
         ("review-prs", "--scenario", "clean-change", "--model", "haiku", "--records", "{work}/records"),
         prepare=evaluation_records,
         inputs=(f"{{checkout}}/{EVALUATED}/scenario.json", "{work}/records/clean-change/haiku.json"),
-        not_run={f"{STAT_RAISES} {{work}}/records/clean-change/haiku.json": OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(

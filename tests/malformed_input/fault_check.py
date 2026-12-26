@@ -44,6 +44,7 @@ import private_folder
 from fault_table import (
     DIRECTORY,
     FAULTS,
+    FIFO,
     GH_FAILURE,
     GIT_EXIT,
     GIT_TIMEOUT,
@@ -64,6 +65,8 @@ RUNNER = Path(__file__).with_name("fault_runner.py")
 SKILL_CORE = Path("skills") / "ejryan89-skill-core" / "scripts"
 # How long one run may take before the suite stops it, far past any refusal.
 TIMEOUT = 120
+# The same for a run at a FIFO, where a command that opens it waits for as long as it is let.
+FIFO_TIMEOUT = 30
 TRACEBACK = "Traceback (most recent call last)"
 # How many changed paths a problem names before it says there are more.
 CHANGES_SHOWN = 10
@@ -188,11 +191,13 @@ def placed(fault: str, path: Path | None) -> Iterator[None]:
         path.unlink()
         if fault == DIRECTORY:
             path.mkdir()
+        elif fault == FIFO:
+            os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
         elif fault == LINK_TO_NOTHING:
             path.symlink_to(nowhere(path))
         yield
     finally:
-        if fault in {DIRECTORY, MISSING, LINK_TO_NOTHING}:
+        if fault in {DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING}:
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
             elif os.path.lexists(path):
@@ -368,10 +373,19 @@ def judged(
     return problems
 
 
+def answers(driver: Driver, fault: str, path: str) -> bool:
+    """Whether the driver's command reads what the fault puts at the input as an answer, so the run is held to
+    read_as_absent rather than to a refusal: a link to nothing where a missing file is one, or a FIFO where a directory
+    is."""
+    return (fault == LINK_TO_NOTHING and driver.absent_is_an_answer(path)) or (
+        fault == FIFO and driver.another_kind_is_an_answer(path)
+    )
+
+
 def read_as_absent(docstring: str, finished: subprocess.CompletedProcess[str], record: dict[str, Any]) -> list[str]:
-    """What is wrong with a run that may read its input missing as an answer, under a link to nothing at it: a stop, a
-    fault never reached, an exit its exit table does not name, or a traceback. It may succeed and write, as it does
-    with the file missing, so only written_through judges what it wrote."""
+    """What is wrong with a run that may read what the fault put at its input as an answer: a stop, a fault never
+    reached, an exit its exit table does not name, or a traceback. It may succeed and write, as it does with the file
+    missing, so only written_through judges what it wrote."""
     problems: list[str] = []
     if record["stopped"]:
         problems.append(f"the harness stopped it: {record['stopped']}")
@@ -469,18 +483,22 @@ def run_entry(
     }
     spec_file = fixture.root / "run.json"
     spec_file.write_text(json.dumps(spec), encoding="utf-8")
-    finished = subprocess.run(
-        [sys.executable, "-B", str(RUNNER), str(spec_file)],
-        cwd=fixture.work,
-        env=variables,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=TIMEOUT,
-        check=False,
-    )
+    allowed = FIFO_TIMEOUT if fault == FIFO else TIMEOUT
+    try:
+        finished = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), str(spec_file)],
+            cwd=fixture.work,
+            env=variables,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=allowed,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"{entry.name} under {fault} was still running after {allowed} seconds") from None
     assert record_file.is_file(), f"the runner wrote no record:\n{finished.stdout}\n{finished.stderr}"
     return finished, json.loads(record_file.read_text(encoding="utf-8"))
 
@@ -603,7 +621,7 @@ def check(driver: Driver, fault: str, path: str | None) -> None:
                 after = {str(each): tree(each) for each in watched if each != aside}
                 written = written_through(fault, target)
             docstring = ast.get_docstring(parse_python(REPOSITORY / driver.entry)) or ""
-            if fault == LINK_TO_NOTHING and path is not None and driver.absent_is_an_answer(path):
+            if path is not None and answers(driver, fault, path):
                 problems = read_as_absent(docstring, finished, record)
             else:
                 problems = judged(docstring, fault, target, finished, record, driver.refusal_gap(fault, path))

@@ -58,7 +58,9 @@ or removed fails validation until its pattern follows it.
 - **Why:** An unreadable path, a failed command, or a git error read as "not found" otherwise reads as a clean pass.
 - **Use:** `file_presence:is_present`, which tells a file, nothing, a link to nothing included, and something else
   apart, and lets a stat that fails with anything but "not found" through as the error the stat raised;
-  `file_presence:is_directory`, which answers the same for a folder; `file_presence:refusal_reason` and
+  `file_presence:is_directory`, which answers the same for a folder; `file_presence:read_regular` and
+  `file_presence:read_regular_text`, which read a file only once they know it is one, so a FIFO in its place is
+  refused, never opened and waited on; `file_presence:refusal_reason` and
   `file_presence:require`, which name a file or folder a caller needs as missing, of another kind, or not examinable,
   never the last two as missing; `file_presence:is_there`, which a reader asks in place of exists, whether anything it
   meets is at a path, a link to nothing read as nothing there; `file_presence:is_occupied`, in place of lexists,
@@ -103,11 +105,12 @@ or removed fails validation until its pattern follows it.
   update-coding-agent-skills' update script names what is there through its own presence function, which its exit
   suite runs with a folder, a link to nothing, and a link loop in deploy.py's place,
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`,
+  `tests/malformed_input/test_faults_special.py::test_each_command_refuses_a_fifo_in_a_file_s_place_without_opening_it`,
   `tests/malformed_input/test_faults_missing.py::test_each_command_refuses_a_missing_file_it_reads`,
   `tests/malformed_input/test_faults_stat.py::test_each_command_refuses_a_file_whose_stat_fails`, and
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
-  which run every command each area's driver table drives, with a file it reads unreadable, a directory, missing, or
-  unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
+  which run every command each area's driver table drives, with a file it reads unreadable, a directory, a FIFO, missing,
+  or unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
   what failed; a command a table names in NOT_RUN, with its reason, is not run, and
   `tests/malformed_input/test_faults.py::test_every_command_of_every_entry_point_is_driven_or_named_not_run` fails a
   command neither driven nor named
@@ -144,7 +147,9 @@ or removed fails validation until its pattern follows it.
   pipeline whose status no branch reads, which a script without `set -e` reads as an empty answer, and a
   `rev-parse --verify --quiet` whose exit 1 is not told from any other failure; in a shipped `.sh`,
   `rg -n '(\[\[?|test) +! +-[a-zA-Z] ' skills --glob '*.sh'` before a FAILED line, a folder, a link to nothing, or a
-  path a stat cannot examine named as missing.
+  path a stat cannot examine named as missing; `read_text(`, `read_bytes(`, or `open(` of a path the user, the
+  repository, or an earlier step gives, where nothing first says the path is a regular file, which waits for as long as
+  nothing writes to a FIFO in the file's place, and where `read_regular` should read.
 - **Examples:** #1320, #1365, #1599, #1601, #1887, #1888, #2090, #2091, #2131, #2133, #2182, #2185, #2205, #2218, #2236,
   #2245, #2727, #2301, #3185
 
@@ -234,6 +239,7 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::BatchFailureTests::test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code`,
   `skills/dotnet-format/scripts/test_msbuild_packages.py::PackageTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_a_suite_failed_unmutated_is_named_by_the_end_of_pytest_s_output_or_its_exit_code`,
+  `tests/tools/test_mutation_gate.py::SummaryFixtures::test_a_reach_the_cap_left_unmeasured_leaves_the_run_unfinished_while_a_mutant_it_ran_is_open`,
   `skills/audit-skill/scripts/test_skill_inventory.py::SubagentSettingTests::test_a_doc_that_is_not_utf8_text_fails_tools_whether_the_skill_or_a_dependency_holds_it`,
   `tests/tools/test_worktrees.py::NewWorktreeTests::test_a_check_ignore_that_fails_is_named_by_git_s_reason_never_as_an_unignored_folder`,
   `skills/repo-cleanup/scripts/test_pr_status.py::BranchTipListingTests::test_a_listing_that_failed_or_holds_no_nul_is_named_by_git_s_reason_on_one_line_or_its_exit_code`,

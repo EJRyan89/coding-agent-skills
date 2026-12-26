@@ -36,7 +36,7 @@ import zlib
 from array import array
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import override
 from xml.parsers import expat
 
@@ -52,6 +52,9 @@ from text_lines import text_lines
 from xml_reader import LONG_NAMESPACE, XmlRefused, declares_long_namespace
 
 DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
+# The other documents the design-review specialist reviews: Markdown and plain-text markup, matched by suffix, ignoring
+# case.
+DESIGN_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc"})
 # A PDF is extracted whether or not the snapshot's NUL test finds it binary: one written without compressed streams
 # holds no NUL byte, and its bytes are page-description operators, not the text a reader sees.
 EXTRACTED_WHEN_TEXT = frozenset({"pdf"})
@@ -139,6 +142,11 @@ def document_format(path: str) -> str | None:
     """The format whose text the snapshot extracts from a changed file at `path`, by its suffix ignoring case."""
     dot = path.rfind(".")
     return None if dot == -1 or "/" in path[dot:] else DOCUMENT_FORMATS.get(path[dot:].casefold())
+
+
+def reviewed_by_design(relative: str) -> bool:
+    """Whether the design-review specialist reviews a document at `relative`, by its suffix ignoring case."""
+    return document_format(relative) is not None or PurePosixPath(relative).suffix.lower() in DESIGN_SUFFIXES
 
 
 def extract(form: str, content: bytes) -> bytes:

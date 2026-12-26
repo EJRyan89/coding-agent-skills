@@ -168,12 +168,9 @@ def read_file(path: Path, *, byte_order_mark: bool = False, replaced: bool = Fal
     the replace reads the new file whole. A file not marked `replaced` that is absent raises at once. Every try reads
     the whole file afresh, so a read gives the old file or the new one, never part of either. Any other error is
     raised at once."""
-
-    def read() -> bytes:
-        file_presence.is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
-        return path.read_bytes()
-
-    data = atomic_file.while_refused(read, atomic_file.read_refusals(replaced=replaced))
+    data = atomic_file.while_refused(
+        lambda: file_presence.read_regular(path), atomic_file.read_refusals(replaced=replaced)
+    )
     return loads(data.decode("utf-8-sig" if byte_order_mark else "utf-8"))
 
 

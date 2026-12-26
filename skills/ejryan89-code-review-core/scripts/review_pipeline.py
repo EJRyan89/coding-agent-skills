@@ -129,6 +129,7 @@ from review_io import (
 )
 from review_languages import Language, LanguageError, available_languages
 from review_operation import (
+    PlannedCoverage,
     ReportInputs,
     ReviewedCommits,
     archive_base,
@@ -232,6 +233,7 @@ from review_specialists import (
     adds_file,
     assemble,
     build_plan,
+    changed_documents,
     generic_instructions_hashes,
     parse_unified_diff,
     raised_effort,
@@ -1245,15 +1247,24 @@ def _prepare_run(
             # Each file only some roles are given, with those roles, which the reviewer guard holds the others from.
             "restricted": restricted,
         }
-        if guidance:
-            # Each language guidance the prompts embed, with the file later steps hold to the hash recorded for it.
-            state["language_guidance"] = {reference: applied["path"] for reference, applied in guidance.items()}
+        _add_reviewer_fields(state, parsed, guidance)
         _write_run(run, state, default_effort=config["reviewer_effort"])
     except BaseException:
         if created:
             remove_run(run, ignore_errors=True)
         raise
     return {"status": "ready", "run": run, **state}
+
+
+def _add_reviewer_fields(
+    state: RunState, parsed: dict[str, dict[str, Any]], guidance: dict[str, dict[str, str]]
+) -> None:
+    """Add to a run's state the fields only some kinds of reviewer have."""
+    if state["kind"] == "entrypoint":
+        state["documents_without_reviewer"] = changed_documents(parsed)
+    if guidance:
+        # Each language guidance the prompts embed, with the file later steps hold to the hash recorded for it.
+        state["language_guidance"] = {reference: applied["path"] for reference, applied in guidance.items()}
 
 
 def remove_recorded_run(run: Path, recorded: dict[str, str], sleep: Callable[[float], None]) -> str | None:
@@ -1388,7 +1399,9 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         require_comment_dispositions=state["kind"] != "entrypoint",
         patches=state.get("patches"),  # absent from runs prepared before patches were recorded
         scope=state.get("scope"),
-        uncovered_files=state.get("uncovered_files"),  # absent from runs prepared before they were recorded
+        # The first is absent from runs prepared before it was recorded, and the second from every run but an
+        # entrypoint's.
+        coverage=PlannedCoverage(state.get("uncovered_files"), state.get("documents_without_reviewer")),
         report=ReportInputs(
             model_names=config["model_names"],
             flags=[] if canary_root else load_store(default_flags_path())["flags"],  # a canary reads no flag store
