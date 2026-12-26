@@ -38,6 +38,16 @@ from folder_walk import (
     outside_link_refusal,
     walk_files,
 )
+from path_containment import without_extended_prefix
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 def link_folder(target: Path, link: Path) -> None:
@@ -397,7 +407,7 @@ def reached(touched: list[tuple[str, bool]], links: list[Path], outside: Path) -
     return found
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class OutsideLinkTests(WalkTestCase):
     """`followed_inside` and `outside_link_refusal` follow a path's links inside a tree as text, never outside it, and
     a walk given that tree follows no link entry out of it."""
@@ -462,9 +472,9 @@ class OutsideLinkTests(WalkTestCase):
 
     def test_a_link_leading_outside_the_tree_is_refused_naming_the_link_whose_text_leads_out(self) -> None:
         # An absolute target, a relative one climbing out with `..`, a `..` after a folder link that leads outside
-        # (which the text alone reads as inside), a target naming the tree through `..`, and a `..` a link's text holds
-        # after a second link inside the tree, which names the first link, the one whose `..` climbs out, are each
-        # refused with no stat, lstat, readlink, or listing of anything outside the tree.
+        # (which the text alone reads as inside), and a `..` a link's text holds after a second link inside the tree,
+        # which names the first link, the one whose `..` climbs out, are each refused with no stat, lstat, readlink, or
+        # listing of anything outside the tree.
         outside = self.base / "outside"
         (outside / "sub").mkdir(parents=True)
         (outside / "F.csproj").write_text("x\n", encoding="utf-8")
@@ -473,8 +483,6 @@ class OutsideLinkTests(WalkTestCase):
         (self.root / "Rel.csproj").symlink_to("../outside/F.csproj")
         out = self.link(outside / "sub", "Out")
         (self.root / "Back.csproj").symlink_to("Out/../F.csproj")
-        alias = f"{self.root.as_posix()}/../tree/Lib.csproj"
-        (self.root / "Alias.csproj").symlink_to(alias)
         (self.root / "D2").symlink_to(self.root / "x" / "y", target_is_directory=True)
         climb = "D2/../../../outside/F.csproj"
         (self.root / "V.csproj").symlink_to(climb)
@@ -483,7 +491,6 @@ class OutsideLinkTests(WalkTestCase):
             (self.root / "Rel.csproj", self.outside(self.root / "Rel.csproj", "../outside/F.csproj")),
             (self.root / "Back.csproj", self.outside(out, outside / "sub")),
             (out / "F.csproj", self.outside(out, outside / "sub")),
-            (self.root / "Alias.csproj", self.outside(self.root / "Alias.csproj", alias)),
             (self.root / "V.csproj", self.outside(self.root / "V.csproj", climb)),
         )
         touched: list[tuple[str, bool]] = []
@@ -492,6 +499,21 @@ class OutsideLinkTests(WalkTestCase):
                 self.assertEqual((None, reason), followed_inside(path, self.root))
         self.assertIn((str(out), False), touched)
         self.assertEqual([], reached(touched, [out], outside))
+
+    def test_an_absolute_target_naming_the_tree_through_a_dot_dot_is_judged_by_the_text_the_link_holds(self) -> None:
+        # Linux and macOS keep the `..` in the link's text, so it is refused; Windows takes it out as the link is
+        # made, so the text names the tree plainly and is followed.
+        project = self.root / "Lib.csproj"
+        written = f"{self.root.as_posix()}/../{self.root.name}/Lib.csproj"
+        alias = self.root / "Alias.csproj"
+        alias.symlink_to(written)
+        held = without_extended_prefix(alias.readlink())
+        if sys.platform == "win32":
+            self.assertEqual(project, held)
+            self.assertEqual((project, None), followed_inside(alias, self.root))
+        else:
+            self.assertEqual(Path(written), held)
+            self.assertEqual((None, self.outside(alias, written)), followed_inside(alias, self.root))
 
     def test_an_absolute_target_is_followed_from_the_tree_not_from_the_links_folder(self) -> None:
         # Sub/A.csproj's absolute target names .h/B.csproj from the tree's top, never from Sub, where nothing is; that
@@ -804,7 +826,7 @@ class SidecarTests(WalkTestCase):
         plain.stat.assert_not_called()
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows, which has no pipes")
+@unittest.skipIf(sys.platform == "win32", "Windows has no pipe a folder can hold")
 class RealSidecarEntryTests(WalkTestCase):
     """A real link and a real pipe named like a sidecar beside their sibling are given unopened, on Linux and macOS."""
 
@@ -919,9 +941,9 @@ class FinderStoreTests(WalkTestCase):
         other.stat.assert_not_called()
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class RealFinderStoreEntryTests(WalkTestCase):
-    """A real link named `.DS_Store` to a file holding Finder's header is given unopened, on Linux and macOS."""
+    """A real link named `.DS_Store` to a file holding Finder's header is given unopened."""
 
     def test_a_link_named_ds_store_is_given_and_never_opened(self) -> None:
         header = self.base / "header"

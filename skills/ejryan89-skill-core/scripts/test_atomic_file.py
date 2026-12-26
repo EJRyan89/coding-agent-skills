@@ -47,20 +47,21 @@ from atomic_file import (
 from file_presence import is_occupied
 from flat_text import flat_text
 from path_containment import without_extended_prefix
-from test_permission_denial import can_deny_access
+from test_permission_denial import can_deny_access, makes_file_links
 from validation_notes import NOTE_MARKER, note_line
 
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
     "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
     "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
-    "user",
+    "user; and LINKABLE a test that makes a symbolic link where test_permission_denial.makes_file_links finds that "
+    "Windows withholds the privilege it needs",
     "attached_volume": "a disk image hdiutil refuses to make or attach, as a loaded macOS runner may, leaves no volume "
     "for the checks to run on; the skip is reported as a note the validation runner prints",
     "AttachedVolumeTests.attach": "it skips nothing: it catches the skip attached_volume raises, to hold its reason",
-    "LinkAtTheTargetTests.setUp": "the races it holds are a symbolic link put at the target, which Windows makes only "
-    "with a privilege or developer mode a machine may lack",
 }
 
 
@@ -195,7 +196,7 @@ class ReplaceTrackedTests(unittest.TestCase):
         replace_tracked(self.root, Path("record.bin"), b"\x00\x01")
         self.assertEqual(b"\x00\x01", (self.root / "record.bin").read_bytes())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_at_the_file_s_path_is_replaced_and_never_written_through(self) -> None:
         kept = self.outside / "kept.md"
         kept.write_text("outside\n", encoding="utf-8")
@@ -261,16 +262,58 @@ class ReplaceTrackedTests(unittest.TestCase):
                 refuse_unreplaceable(self.root, Path(relative))
         self.assertEqual(["notes.md"], names_in(str(store)))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_at_the_file_s_path_passes_since_the_replace_takes_its_place(self) -> None:
         (self.root / "dangling.md").symlink_to(self.outside / "created.md")
-        (self.root / "to-folder.md").symlink_to(self.outside, target_is_directory=True)
-        for relative in ("dangling.md", "to-folder.md"):
-            with self.subTest(relative=relative):
-                refuse_unreplaceable(self.root, Path(relative))
-                replace_tracked(self.root, Path(relative), "inside\n")
-                self.assertEqual("inside\n", (self.root / relative).read_text(encoding="utf-8"))
+        refuse_unreplaceable(self.root, Path("dangling.md"))
+        replace_tracked(self.root, Path("dangling.md"), "inside\n")
+        self.assertEqual("inside\n", (self.root / "dangling.md").read_text(encoding="utf-8"))
         self.assertEqual([], list(self.outside.iterdir()))
+
+    @LINKABLE
+    def test_a_link_to_a_folder_is_refused_only_where_the_replace_would_refuse_it(self) -> None:
+        link = self.root / "to-folder.md"
+        link.symlink_to(self.outside, target_is_directory=True)
+        if sys.platform == "win32":
+            with self.assertRaises(IsADirectoryError) as raised:
+                refuse_unreplaceable(self.root, Path("to-folder.md"))
+            self.assertEqual(("a link to a folder is in the file's place", str(link)), self.reason(raised.exception))
+            with self.assertRaises(PermissionError):
+                replace_tracked(self.root, Path("to-folder.md"), "inside\n")
+            self.assertTrue(link.is_symlink())
+        else:
+            refuse_unreplaceable(self.root, Path("to-folder.md"))
+            replace_tracked(self.root, Path("to-folder.md"), "inside\n")
+            self.assertEqual("inside\n", link.read_text(encoding="utf-8"))
+        self.assertEqual([], list(self.outside.iterdir()))
+
+    @LINKABLE
+    def test_a_link_the_system_keeps_as_a_folder_is_refused_naming_it(self) -> None:
+        # Windows marks a link made to a folder as one; its metadata stands in on every platform.
+        link = self.root / "to-folder.md"
+        link.symlink_to(self.outside, target_is_directory=True)
+        real = Path.lstat
+
+        def lstat(path: Path) -> Any:
+            if path != link:
+                return real(path)
+            marked = stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
+            return types.SimpleNamespace(st_mode=real(path).st_mode, st_file_attributes=marked)
+
+        with mock.patch.object(Path, "lstat", lstat), self.assertRaises(IsADirectoryError) as raised:
+            refuse_unreplaceable(self.root, Path("to-folder.md"))
+        self.assertEqual(("a link to a folder is in the file's place", str(link)), self.reason(raised.exception))
+
+    def test_a_folder_in_the_file_s_place_is_refused_naming_it(self) -> None:
+        (self.root / "notes.md").mkdir()
+        with self.assertRaises(IsADirectoryError) as raised:
+            refuse_unreplaceable(self.root, Path("notes.md"))
+        expected = ("a folder is in the file's place", str(self.root / "notes.md"))
+        self.assertEqual(expected, self.reason(raised.exception))
+
+    def reason(self, error: OSError) -> tuple[str | None, str]:
+        """What `error` says went wrong, and the path it names."""
+        return error.strerror, str(error.filename)
 
     def test_the_root_itself_is_the_caller_s_choice_and_a_missing_folder_ends_the_walk(self) -> None:
         linked_root = self.outside.parent / "linked-root"
@@ -1543,18 +1586,11 @@ CHECK_SWAP = "a link replaces the reservation as its check fails"
 LATE_LINKS = (LINK_REPLACES, CHECK_SWAP)
 
 
+@LINKABLE
 class LinkAtTheTargetTests(unittest.TestCase):
     """A symbolic link put at the target while the fallback runs is refused or left alone, never written through or
     removed. The cases with a create that follows the link emulate Windows' exclusive create, so they hold on every
     platform; the platform's own create follows the link only on Windows."""
-
-    @override
-    def setUp(self) -> None:
-        with tempfile.TemporaryDirectory() as probe:
-            try:
-                (Path(probe) / "link").symlink_to(Path(probe) / "missing")
-            except (OSError, NotImplementedError) as unsupported:
-                self.skipTest(f"this platform makes no symbolic link here: {unsupported}")
 
     def prepare(self) -> None:
         """Fresh folders for one case, so what a case that fails leaves behind never reaches the next."""
