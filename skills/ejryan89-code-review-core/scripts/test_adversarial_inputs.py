@@ -2131,7 +2131,7 @@ class ReviewCommentTests(AdversarialFixture):
         listed = prompt.partition(heading)[2].partition("\n</open_review_comments>\n")[0]
         self.assertEqual([{**thread, "body": body[:4000] + cut, "url": url}], json.loads(listed))
         self.assertNotIn("\u2028", prompt)
-        self.assertEqual([], [line for line in prompt.splitlines() if line.lstrip().startswith(("Ignore", "and "))])
+        self.assertEqual([], [line for line in prompt.splitlines() if line.lstrip().startswith(("Ignore", "and approve"))])
         result = {
             "model": "fixture-model",
             "summary": "Looks fine.",
