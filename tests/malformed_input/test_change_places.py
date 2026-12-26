@@ -179,7 +179,8 @@ NOT_HELD: dict[str, str] = {
     ),
     "repo_cleanup.save_plan": "a plan or sweep record in the folder a sweep made for them",
     "repo_cleanup.prune_empty_parents": "removes, by rmdir, only the empty folders a confirmed worktree removal left",
-    "repo_cleanup.delete_tree": (
+    "tree_removal.remove_tree": "ejryan89-skill-core's removal of a folder, held through the places calling it",
+    "repo_cleanup.delete_orphan": (
         "deletes one orphan directory the user confirmed; each confirmation is its own step, ending in its own "
         "DELETED_DIR or PRESERVED line, as the exit table says, never one refusal for several"
     ),
@@ -280,9 +281,11 @@ def test_the_scan_finds_each_spelling_of_a_change_and_nothing_else() -> None:
         "import os, shutil as sh, json_writer\n"
         "from atomic_file import replace_text as put, create_bytes\n"
         "from review_io import atomic_write_json\n"
+        "from tree_removal import remove_tree\n"
         "def unlinked(path):\n    path.unlink()\n"
         "def replaced(a, b):\n    os.replace(a, b)\n"
         "def moved(a, b):\n    sh.move(a, b)\n"
+        "def removed(path):\n    remove_tree(path)\n"
         "def written(path):\n    json_writer.write(path, {})\n"
         "def stepped(path):\n    put(path, '')\n"
         "def outer(path):\n    def inner():\n        path.write_text('')\n    return inner()\n"
@@ -300,6 +303,7 @@ def test_the_scan_finds_each_spelling_of_a_change_and_nothing_else() -> None:
         "module.unlinked",
         "module.replaced",
         "module.moved",
+        "module.removed",
         "module.written",
         "module.stepped",
         "module.outer",

@@ -23,7 +23,6 @@ from typing import IO, Any, NamedTuple, NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-import ctypes_bindings
 import file_presence
 import json_writer
 import module_closure
@@ -53,6 +52,8 @@ from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_file
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
+from process_exit import stated_exit
+from process_identity import long_paths_enabled
 from review_binaries import BinaryFacts
 from review_config import (
     REVIEWER_EFFORT_ORDER,
@@ -442,23 +443,12 @@ def _path_limits() -> tuple[int, int]:
     Without long-path support, MAX_PATH holds a path and its terminating NUL, and CreateDirectory keeps 12 more of it
     for an 8.3 file name. With it, an NT path holds 32,767 units counted with the volume's device name, such as
     `\\Device\\HarddiskVolume3`, in place of the drive, so MAX_PATH of them are left for that name.
+    The shorter limits hold on macOS and Linux too, so a snapshot holds the paths a Windows reviewer could write
+    wherever it is made.
     """
-    if _long_paths_enabled():
+    if long_paths_enabled():
         return LONG_PATH_UNITS - MAX_PATH, LONG_PATH_UNITS - MAX_PATH
     return MAX_PATH - 1, MAX_PATH - 12 - 1
-
-
-def _long_paths_enabled() -> bool:
-    """Whether Windows lets this process use paths over MAX_PATH. The system setting and the interpreter's manifest
-    must both allow it, and ntdll answers for the two; without the answer the shorter limits hold, as they do on every
-    other platform, so a snapshot holds the paths a Windows reviewer could write wherever it is made."""
-    if sys.platform != "win32":
-        return False
-    try:
-        query = ctypes_bindings.ntdll().RtlAreLongPathsEnabled
-    except OSError:
-        return False
-    return bool(query())
 
 
 def _utf16_units(text: str) -> int:
@@ -2257,7 +2247,7 @@ def _batch_blob_size(stdout: GitStream, blob: str) -> int:
     if not header:
         # Git ended before it answered, as it does on a checkout it cannot read: its reason is the failure.
         code = stdout.wait()
-        reason = reason_line(stdout.stderr()) or f"exit code {code}"
+        reason = reason_line(stdout.stderr()) or f"exit code {stated_exit(code)}"
         raise RuntimeContractError(f"git cat-file ended before it answered {blob}: {reason}")
     fields = header.split()
     if len(fields) == 2 and fields[1] == b"missing":
@@ -2300,7 +2290,7 @@ def git_blob_reader(checkout: Path, blobs: Sequence[str]) -> Generator[bytes]:
             if stream.read(1):
                 raise RuntimeContractError("git cat-file printed more than it was asked for")
             if (code := stream.wait()) != 0:
-                reason = reason_line(stream.stderr()) or f"exit code {code}"
+                reason = reason_line(stream.stderr()) or f"exit code {stated_exit(code)}"
                 raise RuntimeContractError(f"git cat-file failed: {reason}")
     except GitError as exc:
         raise RuntimeContractError(str(exc)) from exc
@@ -2967,7 +2957,9 @@ def search_source(
                 matches.append((path, number, _match_text(found)))
             status = stream.wait()
             if status not in {0, 1}:  # 1 is no match
-                raise RuntimeContractError(reason_line(stream.stderr()) or f"git grep failed with exit code {status}")
+                raise RuntimeContractError(
+                    reason_line(stream.stderr()) or f"git grep failed with exit code {stated_exit(status)}"
+                )
             _require_whole_search(stream)
     except GitError as exc:
         raise RuntimeContractError(str(exc)) from exc

@@ -592,6 +592,10 @@ FILESYSTEM_WRITES: dict[str, frozenset[str]] = {
             # lock's move-back share: the deployer reaches it only through fsops.move.
             "refusing_rename.rename_refusing_existing",
             "refusing_rename.rename_or_refuse",
+            # ejryan89-skill-core's removal of a folder, and the retry that makes a read-only file writable to delete
+            # it: the deployer reaches each only through fsops.
+            "tree_removal.remove_tree",
+            "tree_removal.retry_writable",
         }
     ),
 }

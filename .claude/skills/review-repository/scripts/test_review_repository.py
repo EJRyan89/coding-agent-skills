@@ -260,6 +260,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/test_skill_menu.py",
     f"{SKILL_CORE}/text_lines.py",
     f"{SKILL_CORE}/tree_reader.py",
+    f"{SKILL_CORE}/tree_removal.py",
     f"{SKILL_CORE}/typed_fields.py",
     # The conditions' reader of a unified diff, by which audit-skill's review input places each path the author's diff
     # names under the snapshot, refusing one git's quoting leaves unsafe.
@@ -331,6 +332,7 @@ OUTSIDE_THE_BOUNDARY = {
     ),
     f"{SKILL_CORE}/suite_names.py": "tells a suite's file name from another, opening and starting nothing",
     f"{SKILL_CORE}/exit_calls.py": "reads the exit calls of a syntax tree it is given, opening and starting nothing",
+    f"{SKILL_CORE}/process_exit.py": "states an exit code it is given as text, opening and starting nothing",
     f"{SKILL_CORE}/exit_constants.py": (
         "reads the int constants of syntax trees it is given, opening and starting nothing; the importer reads each "
         "module the constants come from"

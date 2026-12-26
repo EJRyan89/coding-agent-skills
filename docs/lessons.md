@@ -1840,6 +1840,21 @@ or removed fails validation until its pattern follows it.
   as `_version_from_name(path)` in a comprehension over `iterdir()`.
 - **Examples:** #2716, #2771, #3452
 
+### A deletion tried again changes only the entry it was refused for
+
+- **Rule:** A step that makes a file writable to delete it adds the owner's write permission to the mode the file has,
+  and never asks it of a link, which hands the change to whatever the link leads to.
+- **Why:** The deletion may be refused again, and what is left must still be readable, while a link in a folder being
+  removed may lead to a file outside it that the step does not own.
+- **Use:** `tree_removal:remove_tree`, the removal of a folder, and `tree_removal:retry_writable`, the one retry under
+  it, which `deployer.fsops:remove` and `deployer.fsops:remove_file` give a single file too.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_tree_removal.py::RemoveTreeTests`,
+  `tests/deployer/test_fsops.py::FilesystemOperationTests::test_remove_never_changes_what_a_link_it_cannot_delete_leads_to`,
+  and `skills/repo-cleanup/scripts/test_repo_cleanup_leftovers.py::LeftoverTests::test_an_orphan_whose_deletion_is_refused_keeps_its_permissions_and_those_of_what_it_links_to`
+- **Search for:** `onexc=` or `onerror=` on a `shutil.rmtree(` outside `tree_removal.py`; `.chmod(stat.S_IWRITE)` or
+  another mode given whole before an `unlink`; a `.chmod(` of a path no link test read first.
+- **Examples:** #115, #822
+
 ### A walk of a folder a user names leaves out what the operating system writes there itself
 
 - **Rule:** A walk or listing of a folder a user names leaves out the files the operating system writes beside the

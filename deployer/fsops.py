@@ -7,25 +7,22 @@ from __future__ import annotations
 
 import errno
 import os
-import shutil
-import stat
 import tarfile
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 
 import file_lock
 import file_presence
 import link_probe
 import refusing_rename
+import tree_removal
 from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only, while_refused
 
 from . import platform_support
 
 PLATFORM_ALLOWED = {
-    "chmod": "remove() adds owner write permission to retry deleting a file Windows marks read-only, such as a "
-    "version-control pack file; changing a permission is a filesystem write, so it belongs here, not in "
-    "platform_support",
+    "chmod": "write_atomic() gives its temporary copy the mode the caller names before it replaces the target; "
+    "changing a permission is a filesystem write, so it belongs here, not in platform_support",
 }
 
 # The mode Python's open gives a new file, less the umask, which write_file gives each file it creates.
@@ -131,7 +128,7 @@ def remove_file(path: Path) -> None:
         try:
             path.unlink()
         except OSError as error:
-            _retry_writable(os.unlink, os.fspath(path), error)
+            tree_removal.retry_writable(os.unlink, os.fspath(path), error)
 
     while_refused(unlink)
 
@@ -166,26 +163,6 @@ def make_directories(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _retry_writable(function: Callable[[str], object], name: str, error: BaseException) -> None:
-    """Retry a deletion that failed on a read-only file once, after making it writable; re-raise anything else.
-
-    Only a deletion, os.unlink or os.rmdir, is retried. shutil.rmtree's descriptor-based walk, which macOS and Linux
-    use, hands a failure raised here to this handler again as one of reading the folder (os.scandir, os.open, os.lstat),
-    and that is raised as it came, never retried by calling the read on the folder after making the folder writable, so
-    a refused deletion inside a tree reaches `remove`'s waits on every platform."""
-    if not isinstance(error, PermissionError) or function not in (os.unlink, os.rmdir):
-        raise error
-    try:
-        Path(name).chmod(Path(name).stat().st_mode | stat.S_IWRITE)
-    except OSError:
-        raise error from None
-    function(name)
-
-
-def _remove_tree(path: Path) -> None:
-    shutil.rmtree(path, onexc=_retry_writable)
-
-
 def remove(path: Path) -> None:
     """Delete a path; a symlink or junction is unlinked itself, never followed into its target.
 
@@ -209,12 +186,12 @@ def _remove_once(path: Path) -> None:
         except OSError:
             path.rmdir()
     elif file_presence.is_directory(path, other_is_absent=True):
-        _remove_tree(path)
+        tree_removal.remove_tree(path)
     elif file_presence.is_occupied(path):
         try:
             path.unlink()
         except OSError as error:
-            _retry_writable(os.unlink, os.fspath(path), error)
+            tree_removal.retry_writable(os.unlink, os.fspath(path), error)
 
 
 def write_file(path: Path, content: bytes) -> None:

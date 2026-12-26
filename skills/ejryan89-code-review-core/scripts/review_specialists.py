@@ -39,6 +39,7 @@ from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from name_lists import listed_names
 from ordinal_case import ordinal_fold
+from process_exit import stated_exit
 from review_analyzers import (
     ConfiguredRules,
     configured_rule,
@@ -584,7 +585,7 @@ def evaluate_condition(
     stderr, stdout = (
         reason_line(stream.decode("utf-8", "replace"), end=True) for stream in (process.stderr, process.stdout)
     )
-    detail = stderr or stdout or f"exit code {process.returncode}"
+    detail = stderr or stdout or f"exit code {stated_exit(process.returncode)}"
     if process.returncode == 0:
         return True
     if process.returncode == 1:

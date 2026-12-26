@@ -100,20 +100,32 @@ class PdfPolicyTests(unittest.TestCase):
         ):
             pdf_tool.probe_pdftotext("checked path")
         self.assertEqual("version probe could not be started: [Errno 8] Exec format error", str(raised.exception))
-        for output in (b"x" * (pdf_tool.MAX_PROBE_BYTES + 1), b"\xff"):
+        for output, reason in (
+            (b"x" * (pdf_tool.MAX_PROBE_BYTES + 1), "version probe output exceeds its limit"),
+            (b"\xff", "version probe output is not UTF-8"),
+        ):
             running = mock.Mock()
             running.read.return_value = output
+            running.wait.return_value = 0
             with (
+                self.subTest(reason=reason),
                 mock.patch.object(pdf_tool, "streaming") as stream,
-                self.assertRaises(pdf_tool.PdfToolRefused),
+                self.assertRaises(pdf_tool.PdfToolRefused) as raised,
             ):
                 stream.return_value.__enter__.return_value = running
                 pdf_tool.probe_pdftotext("checked path")
+            self.assertEqual(reason, str(raised.exception))
 
     def test_a_probe_that_fails_is_named_by_its_status_before_its_output_is_decoded_or_read_as_a_banner(self) -> None:
         # A loader's error, output that is not UTF-8, or nothing at all, each after a status no provider prints its
         # banner with; the refusal names the status and, content-free, none of the output.
-        for output, status in ((b"error while loading shared libraries: libpoppler.so\n", 127), (b"\xff", 2), (b"", 1)):
+        for output, status, named in (
+            (b"error while loading shared libraries: libpoppler.so\n", 127, "127"),
+            (b"\xff", 2, "2"),
+            (b"", 1, "1"),
+            (b"", -15, "-15 (status SIGTERM)"),
+            (b"", 3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
             running = mock.Mock()
             running.read.return_value = output
             running.wait.return_value = status
@@ -124,10 +136,10 @@ class PdfPolicyTests(unittest.TestCase):
             ):
                 stream.return_value.__enter__.return_value = running
                 pdf_tool.probe_pdftotext("checked path")
-            self.assertEqual(f"version probe failed with exit status {status}", str(raised.exception))
-        with self.assertRaises(pdf_tool.PdfToolRefused) as raised:
-            pdf_tool.parse_banner("error while loading shared libraries\n", 127)
-        self.assertEqual("version probe failed with exit status 127", str(raised.exception))
+            self.assertEqual(f"version probe failed with exit status {named}", str(raised.exception))
+            with self.subTest(banner=status), self.assertRaises(pdf_tool.PdfToolRefused) as raised:
+                pdf_tool.parse_banner("error while loading shared libraries\n", status)
+            self.assertEqual(f"version probe failed with exit status {named}", str(raised.exception))
 
 
 # Where Git for Windows keeps the Xpdf it bundles, which Git Bash's login profile puts ahead of the Windows PATH.

@@ -34,9 +34,9 @@ from test_repo_cleanup import (
     facts,
     git,
     link_folder,
-    remove_tree,
     written_plan,
 )
+from tree_removal import remove_tree
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
 LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")

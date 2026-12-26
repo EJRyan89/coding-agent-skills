@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import os
 import re
-import signal
 import stat
 import struct
 import sys
@@ -28,6 +27,7 @@ from bounded_process import ProcessTree, run_bounded, without_repository_variabl
 from flat_text import flat_text
 from git_client import output_line
 from job_tree import JobRefused
+from process_exit import stated_exit
 
 from .errors import DeployError, os_error, see_recovery
 
@@ -45,7 +45,6 @@ WINDOWS_ROOT = re.compile(r"^[A-Za-z]:/$")
 # A POSIX absolute path: one leading slash, since POSIX leaves the meaning of a path that starts with two to the system.
 POSIX_ABSOLUTE = re.compile(r"^/(?!/)")
 POSIX_ROOT = re.compile(r"^/$")
-GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?:/(.*))?$", re.DOTALL)
 DRIVE_PATH = re.compile(r"^([A-Za-z]):(.*)$", re.DOTALL)
 # The longest command line CreateProcess accepts, in characters. A tool given one path per file batches below it.
 COMMAND_LINE_LIMIT = 32_767
@@ -302,11 +301,7 @@ def normalize_path_input(value: str) -> str:
     return normalized
 
 
-def from_shell_path(value: str) -> str:
-    """Translate a Git Bash drive path such as /c/Tools into C:/Tools; leave every other path unchanged, and every
-    path off Windows, where /c/Tools is a directory of its own."""
-    match = GIT_BASH_DRIVE.match(value) if WINDOWS else None
-    return f"{match.group(1).upper()}:/{match.group(2) or ''}" if match else value
+from_shell_path = path_keys.from_shell_path
 
 
 def to_shell_path(value: str) -> str:
@@ -633,7 +628,7 @@ def _bash_beside_git() -> str | None:
         reason = flat_text(result.errors) or "it printed no reason"
         raise DeployError(
             f"ERROR: Could not find the Bash beside {normalize(git)}: git --exec-path failed with exit status "
-            f"{result.returncode}: {reason}",
+            f"{stated_exit(result.returncode)}: {reason}",
             "Put right what Git reports, or set GIT_BASH to the absolute path of Git Bash, then retry.",
         )
     # Git for Windows reports <root>/mingw64/libexec/git-core; its Bash is <root>/bin/bash.exe.
@@ -684,27 +679,6 @@ def hidden_window() -> HiddenWindow:
 
 def install_hint(tool: str) -> str:
     return INSTALL_HINTS[tool]
-
-
-# Windows reports a process that an exception or another process ended, rather than the program itself, by an NTSTATUS
-# whose severity bits put it at 0x80000000 or above, read unsigned as Python reads every exit code here. A program's
-# own exit code stays below it, as Bash's, which is at most 255, does. Git Bash ended with 0x80000004 on the hosted
-# runners before it printed anything.
-TERMINATION_STATUS_FLOOR = 0x80000000
-
-
-def termination_status(returncode: int) -> str | None:
-    """How a process was ended by an exception or by another process rather than by the program, or None for a
-    program's own exit code: on Windows the status in hexadecimal, and elsewhere the signal, which Python reports as
-    the negated signal number, by its name."""
-    if not WINDOWS:
-        if returncode >= 0:
-            return None
-        try:
-            return signal.Signals(-returncode).name
-        except ValueError:
-            return f"signal {-returncode}"
-    return f"0x{returncode:08X}" if returncode >= TERMINATION_STATUS_FLOOR else None
 
 
 @dataclass(frozen=True)

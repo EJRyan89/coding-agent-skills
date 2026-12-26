@@ -1177,7 +1177,7 @@ class LooseFileTests(DocumentTestCase):
 
         with (
             mock.patch.object(tempfile, "mkdtemp", side_effect=mkdtemp),
-            mock.patch.object(review_runtime, "_long_paths_enabled", return_value=False),
+            mock.patch.object(review_runtime, "long_paths_enabled", return_value=False),
         ):
             code, lines = run_main("build", str(document))
         self.assertEqual((1, 1), (code, len(lines)), lines)
@@ -2236,7 +2236,7 @@ class PullRequestTests(PipelineTestCase):
         room = 259 - len(str(self.output / "2" / "fixture" / "head")) - 1
         over, fitting = long_path(room + 1), long_path(room)
         stub = self.pull_with(over, fitting)
-        with mock.patch.object(review_runtime, "_long_paths_enabled", return_value=False):
+        with mock.patch.object(review_runtime, "long_paths_enabled", return_value=False):
             lines = self.build_pull(stub)
         self.assertEqual(
             [
@@ -2259,7 +2259,7 @@ class PullRequestTests(PipelineTestCase):
 
         # Named with --document, the document fails the build with the reason, and nothing is written.
         self.output = self.root / "narrowed"
-        with mock.patch.object(review_runtime, "_long_paths_enabled", return_value=False):
+        with mock.patch.object(review_runtime, "long_paths_enabled", return_value=False):
             code, lines = run_main(
                 "build",
                 "octo-org/widgets#7",
@@ -2277,7 +2277,7 @@ class PullRequestTests(PipelineTestCase):
         room = 32_507 - len(str(self.output / "2" / "fixture" / "head")) - 1
         over = long_path(room + 1)
         stub = self.pull_with(over)
-        with mock.patch.object(review_runtime, "_long_paths_enabled", return_value=True):
+        with mock.patch.object(review_runtime, "long_paths_enabled", return_value=True):
             lines = self.build_pull(stub)
         self.assertEqual(
             [
@@ -2327,7 +2327,7 @@ class PullRequestTests(PipelineTestCase):
         self.output = self.root / ("o" * name)
         self.assertEqual(226, len(str(self.output / "2" / "fixture" / "head")))
         stub = self.pull_with("docs/design/queue plan.md")
-        with mock.patch.object(review_runtime, "_long_paths_enabled", return_value=False):
+        with mock.patch.object(review_runtime, "long_paths_enabled", return_value=False):
             code, lines = run_main("build", "octo-org/widgets#7", "--output", str(self.output), github=stub.client())
         self.assertEqual(
             (

@@ -318,16 +318,19 @@ class BashBesideGitTests(DeployerTestCase):
         return found
 
     def test_a_git_whose_exec_path_fails_is_refused_with_its_reason(self) -> None:
-        for errors, reason in (
-            ("fatal: bad config line 1\nin file .gitconfig\n", "fatal: bad config line 1 in file .gitconfig"),
-            ("", "it printed no reason"),
+        bad_config = "fatal: bad config line 1\nin file .gitconfig\n"
+        for code, errors, status, reason in (
+            (128, bad_config, "128", "fatal: bad config line 1 in file .gitconfig"),
+            (128, "", "128", "it printed no reason"),
+            (-15, "", "-15 (status SIGTERM)", "it printed no reason"),
+            (3_221_225_477, "", "3221225477 (status 0xC0000005)", "it printed no reason"),
         ):
-            with self.subTest(reason=reason), self.assertRaises(DeployError) as raised:
-                self.bash_beside(platform_support.ToolResult(128, "", errors))
+            with self.subTest(code=code, reason=reason), self.assertRaises(DeployError) as raised:
+                self.bash_beside(platform_support.ToolResult(code, "", errors))
             self.assertEqual(
                 (
-                    f"ERROR: Could not find the Bash beside {self.GIT}: git --exec-path failed with exit status 128: "
-                    f"{reason}",
+                    f"ERROR: Could not find the Bash beside {self.GIT}: git --exec-path failed with exit status "
+                    f"{status}: {reason}",
                     "Put right what Git reports, or set GIT_BASH to the absolute path of Git Bash, then retry.",
                 ),
                 raised.exception.lines,
@@ -856,19 +859,6 @@ class ShellPathTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_git_bash_drive_paths_become_drive_letter_paths(self) -> None:
-        for value, expected in (
-            ("/c/Work Trees (dev)/repo", "C:/Work Trees (dev)/repo"),
-            ("/d", "D:/"),
-            ("/d/", "D:/"),
-            ("C:/already/native", "C:/already/native"),
-            ("relative/dir", "relative/dir"),
-            ("/cd/not-a-drive", "/cd/not-a-drive"),
-            ("/tmp/x", "/tmp/x"),  # noqa: S108 - a path string the converter must leave alone; nothing is created
-        ):
-            with self.subTest(value=value):
-                self.assertEqual(expected, platform_support.from_shell_path(value))
-
     def test_drive_letter_paths_become_git_bash_drive_paths(self) -> None:
         for value, expected in (
             ("C:/Tools With Spaces (dev)", "/c/Tools With Spaces (dev)"),
@@ -883,13 +873,13 @@ class ShellPathTests(unittest.TestCase):
 
     def test_shell_paths_round_trip(self) -> None:
         native = "C:/Work Trees (dev)/repo"
-        self.assertEqual(native, platform_support.from_shell_path(platform_support.to_shell_path(native)))
+        with mock.patch.object(sys, "platform", "win32"):
+            self.assertEqual(native, platform_support.from_shell_path(platform_support.to_shell_path(native)))
 
-    def test_off_windows_a_shell_path_is_the_path_itself(self) -> None:
+    def test_off_windows_a_path_is_its_own_shell_path(self) -> None:
         with mock.patch.object(platform_support, "WINDOWS", False):
             for value in ("/c/Work Trees/repo", "/d", "/home/you", "C:/Tools"):
                 with self.subTest(value=value):
-                    self.assertEqual(value, platform_support.from_shell_path(value))
                     self.assertEqual(value, platform_support.to_shell_path(value))
 
 
@@ -1164,49 +1154,6 @@ class ProcessStatusTests(unittest.TestCase):
         self.assertTrue(status.alive)
         self.assertIsInstance(status.start_time, int)
         self.assertIs(platform_support.ProcessStatus, sys.modules["process_identity"].ProcessStatus)
-
-
-class SignalTerminationTests(unittest.TestCase):
-    """Off Windows, Python reports a process a signal ended by the negated signal number."""
-
-    @override
-    def setUp(self) -> None:
-        super().setUp()
-        patcher = mock.patch.object(platform_support, "WINDOWS", False)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_a_signal_is_named(self) -> None:
-        self.assertEqual("SIGTERM", platform_support.termination_status(-15))
-        self.assertEqual("SIGINT", platform_support.termination_status(-2))
-        self.assertEqual("signal 250", platform_support.termination_status(-250))
-
-    def test_a_program_s_own_exit_code_is_not_a_termination(self) -> None:
-        for returncode in (0, 1, 2, 127, 255, 2_147_483_652):
-            with self.subTest(returncode=returncode):
-                self.assertIsNone(platform_support.termination_status(returncode))
-
-
-class TerminationStatusTests(unittest.TestCase):
-    @override
-    def setUp(self) -> None:
-        super().setUp()
-        patcher = mock.patch.object(platform_support, "WINDOWS", True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_the_floor_is_the_lowest_ntstatus_with_a_severity_bit(self) -> None:
-        self.assertEqual(2_147_483_648, platform_support.TERMINATION_STATUS_FLOOR)
-
-    def test_a_status_at_or_above_the_floor_is_named_in_hexadecimal(self) -> None:
-        self.assertEqual("0x80000004", platform_support.termination_status(2_147_483_652))
-        self.assertEqual("0x80000000", platform_support.termination_status(2_147_483_648))
-        self.assertEqual("0xC0000005", platform_support.termination_status(3_221_225_477))
-
-    def test_a_program_s_own_exit_code_is_not_a_termination(self) -> None:
-        for returncode in (0, 1, 2, 127, 255, 2_147_483_647):
-            with self.subTest(returncode=returncode):
-                self.assertIsNone(platform_support.termination_status(returncode))
 
 
 @unittest.skipUnless(sys.platform == "win32", "only Windows starts a .bat or .cmd file through cmd.exe")
