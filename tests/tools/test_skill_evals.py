@@ -58,6 +58,7 @@ from checkout_fixture import PULL_REQUEST_STEP, follow, own_checkout
 from git_client import GitClient, GitError, GitResult
 from markdown_sections import markdown_section
 from presence_denial import denied
+from review_canary import FixtureError
 from review_config import write_config
 from review_documents import document_format, extract, locations, split_label
 from review_github import GitHubClient
@@ -1310,7 +1311,7 @@ class LoaderTests(unittest.TestCase):
             directory = write_scenario(self.root, "case", scenario_spec(**fields))
             (directory / "draft.md").write_bytes(b"# Draft\n")
             (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
-            for error in (skill_evals_scenarios.FixtureError("no diff"), OSError("no diff")):
+            for error in (FixtureError("no diff"), OSError("no diff")):
                 with (
                     self.subTest(reviewed=reviewed, error=error),
                     mock.patch.object(skill_evals_scenarios, "fixture_change", side_effect=error),
