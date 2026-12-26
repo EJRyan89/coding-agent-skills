@@ -23,6 +23,7 @@ from git_client import GitError, nul_fields
 from job_pool import COMMAND_TIMEOUT_SECONDS, NEAR_LIMIT_SECONDS, UNSPLIT_SUITE_WEIGHT, Job
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
+from python_names import loaded_module
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
 from suite_discovery import (
     FIXTURE_ROOT,
@@ -310,10 +311,8 @@ def imported_names(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.ImportFrom):
             names.update((node.module or "").split("."))
             names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
-            function = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if function in ("import_module", "__import__") and isinstance(node.args[0].value, str):
-                names.update(node.args[0].value.split("."))
+        elif isinstance(node, ast.Call) and (loaded := loaded_module(node)) is not None:
+            names.update(loaded.split("."))
     return names
 
 

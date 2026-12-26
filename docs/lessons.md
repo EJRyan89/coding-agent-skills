@@ -925,14 +925,28 @@ or removed fails validation until its pattern follows it.
 - **Rule:** A regular expression that reads text somebody else writes reads each run of characters once, whether or not
   it matches: by a possessive repeat, `[ \t]*+`, where nothing after it needs a character back; by reading a value to
   its last character that is no blank, `(?:.*[^ \t\n])?`, in place of a lazy `(.*?)[ \t]*`; or by a lookbehind that
-  refuses a start inside a run. None is built from such text: a wildcard's literal pieces are found in order instead.
+  refuses a start inside a run, and then, where the match opens later in the run, a possessive repeat up to its opener.
+  None is built from such text: a wildcard's literal pieces are found in order instead.
 - **Why:** Where two repeats share a character, or a search starts again inside a run, the time grows with the square of
   the run, and with several wildcards as a higher power, so one line of a pull request stalls the review of it.
-- **Use:** `test_pattern_shapes:shapes`, a pattern's repeated reading, read from its parsed form;
+- **Use:** `test_pattern_shapes:assert_known_shapes`, which a suite gives its own module that reads such text, with why
+  each pattern it leaves flagged costs nothing; `test_pattern_shapes:shapes`, a pattern's repeated reading, read from its
+  parsed form;
   `test_pattern_shapes:whole_line_shapes`, the same for a pattern held to its whole text;
   `test_pattern_shapes:assert_matched_alike`, which holds a pattern spelled again to the one it replaced over each text
   given, as `test_pattern_shapes:short_texts` gives every short one of the characters that decide it.
-- **Guard:** `skills/ejryan89-skill-core/scripts/test_analyzer_config.py::test_a_property_line_s_blanks_are_read_once`,
+- **Guard:**
+  `skills/ejryan89-skill-core/scripts/test_pattern_shapes.py::test_the_class_a_modules_hold_no_backtracking_shape_but_those_known`,
+  `skills/audit-skill/scripts/test_skill_inventory.py::test_no_pattern_reads_a_run_of_a_skill_s_text_again`,
+  `skills/audit-skill/scripts/test_audit_findings.py::test_no_pattern_reads_a_run_of_a_report_s_text_again`,
+  `skills/audit-ai-config/scripts/test_audit_ai_config.py::test_no_pattern_reads_a_run_of_a_repository_s_text_again`,
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::test_no_pattern_reads_a_run_of_a_memory_s_text_again`,
+  `skills/ejryan89-code-review-core/scripts/test_review_reviewers.py::test_no_pattern_reads_a_run_of_a_reviewed_repository_s_text_again`,
+  `tests/tools/test_release_notes.py::test_no_pattern_reads_a_run_of_a_commit_s_notes_again`,
+  `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::test_no_pattern_reads_a_run_of_a_pull_request_s_body_again`,
+  `skills/dotnet-dependencies/scripts/test_sdk_why.py::test_no_pattern_reads_a_run_of_the_sdk_s_output_again`,
+  `skills/dotnet-format/scripts/test_run_dotnet_format.py::test_no_pattern_reads_a_run_of_the_formatter_s_output_again`,
+  `skills/ejryan89-skill-core/scripts/test_analyzer_config.py::test_a_property_line_s_blanks_are_read_once`,
   `skills/ejryan89-skill-core/scripts/test_markdown_sections.py::test_a_delimiter_row_s_blanks_are_read_once`,
   `tests/tools/test_release_notes.py::test_a_field_line_s_blanks_are_read_once`, and
   `skills/audit-skill/scripts/test_skill_inventory.py::test_a_grant_searches_a_command_once_for_each_piece_between_its_wildcards`

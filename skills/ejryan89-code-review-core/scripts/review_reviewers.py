@@ -76,8 +76,10 @@ DELEGATION_TEXT = re.compile(
     r"\bsub-?agents?\b|\bsubagent_type\b|\b(?:Agent|Task) tool\b|\bspawn(?:s|ed|ing)?\b", re.IGNORECASE
 )
 # Wording that, on the same line, makes a plain-word agent name a reference to that agent.
+# The first word of a line that starts something is the one an agent is looked for after, so the line is read once.
+_STARTS = r"(?:start|launch|run|dispatch|invoke)"
 DELEGATION_PHRASE = re.compile(
-    r"\bdelegat(?:e|es|ed|ing|ion)\b|\b(?:start|launch|run|dispatch|invoke)\w*\b.*\bagents?\b", re.IGNORECASE
+    rf"\bdelegat(?:e|es|ed|ing|ion)\b|\A(?:(?!\b{_STARTS}).)*+{_STARTS}\w*+\b.*\bagents?\b", re.IGNORECASE
 )
 AGENT_WORD = re.compile(r"\s+(?:sub-?)?agents?\b", re.IGNORECASE)
 PLAIN_WORD = re.compile(r"[A-Za-z][a-z]*")
@@ -179,9 +181,9 @@ def _path_tokens(line: str, *, code: bool = False) -> list[tuple[int, int, str]]
     spans = [(span.start, span.end, span.text) for span in found if CODE_PATH.fullmatch(span.text)]
     covered = Cover.of([(start, end) for start, end, _ in spans])
     bare = [
-        (match.start(), match.end(), match.group())
+        (match.start(1), match.end(1), match.group(1))
         for match in BARE_PATH.finditer(line)
-        if not covered.overlaps(match.start(), match.end())
+        if not covered.overlaps(match.start(1), match.end(1))
     ]
     return sorted(spans + bare)
 

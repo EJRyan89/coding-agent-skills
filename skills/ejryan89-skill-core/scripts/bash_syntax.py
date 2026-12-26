@@ -375,8 +375,10 @@ NOT_READ: dict[str, str] = {
     ),
 }
 NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
-# The start of an expansion that assigns, ${NAME:=word} or ${NAME=word}, to a subscript or not, or through ${!NAME.
-ASSIGNING = re.compile(r"\$\{(!?)([A-Za-z_]\w*(?:\[.*?\])?):?=", re.ASCII)
+# The start of an expansion that may assign, ${NAME:=word} or ${NAME=word}, or through ${!NAME: its name, then what
+# assigns, or the `[` of a subscript, which closes at the next `]` on its line that what assigns follows.
+ASSIGNING = re.compile(r"\$\{(!?)([A-Za-z_]\w*+)(?:(\[)|:?=)", re.ASCII)
+ASSIGNED_SUBSCRIPT_END = re.compile(r"\]:?=|\n")
 # A subscript after a name where Bash reads no assignment, whose `[ ]` holds only plain characters of one word.
 PLAIN_SUBSCRIPT = re.compile(r"\[[^]\s|&;()<>'\"\\$`]*\]")
 # The reserved words after which the next word starts a command, where Bash reads an assignment.
@@ -388,7 +390,8 @@ TIME_OPTIONS = {"-p": ("time",), "--": ("time", "-p")}
 # Unquoted text Bash expands into other words when the command runs: a glob, which names the files it matches, and a
 # brace expansion, `{a,b}` or `{1..3}`, read as any `{` with a later `,` or `..` and a later `}`, so nested braces, as
 # `{push,{x}}`, are one too; a word read so that Bash leaves as written, as `{a},{b}`, is only read as unsettled.
-EXPANDS_TO_WORDS = re.compile(r"[*?]|\[.*\]|\{.*(?:,|\.\.).*\}")
+# expands_at reads which of these characters opens one.
+EXPANSION_OPENER = re.compile(r"[*?\[{]")
 # What a quoted part or an expansion stands as where expands_to_words reads a word whole: a character that is no glob's
 # or brace expansion's.
 ORDINARY = "_"
@@ -896,7 +899,7 @@ class Lexer:
             self.index = start
             return False
         text = self.text[start : self.index]
-        assigns = tuple(match.group(1) + match.group(2) for match in ASSIGNING.finditer(text))
+        assigns = tuple(assigned_names(text))
         refusal = next(iter(self.refusals[refused:]), "")
         word = Word(
             text,
@@ -1385,7 +1388,7 @@ class Lexer:
         substitutions.extend(found)
         if not nested:
             # ${NAME:=word} and ${NAME=word} assign, and so does each such expansion nested in the word.
-            self.assigned.extend(match.group(1) + match.group(2) for match in ASSIGNING.finditer("${" + content))
+            self.assigned.extend(assigned_names("${" + content))
         if NAME.fullmatch(content):
             parts.append(Part("parameter", content, quoted=quoted))
         else:
@@ -1513,6 +1516,26 @@ class Lexer:
                 numbers.append(self.lines[index])
                 index += 1
         raise BashSyntaxError("a backquote is not closed")
+
+
+def assigned_names(text: str) -> Iterator[str]:
+    """The name each expansion in `text` that assigns gives its value to, with its subscript, and a leading `!` where
+    the name is read from the variable."""
+    position = 0
+    end: re.Match[str] | None = None
+    ended = False  # whether no subscript's end is left
+    while (opening := ASSIGNING.search(text, position)) is not None:
+        position = opening.end()
+        name = opening.group(1) + opening.group(2)
+        if opening.group(3):
+            if not ended and (end is None or end.start() < position):
+                end = ASSIGNED_SUBSCRIPT_END.search(text, position)
+                ended = end is None
+            if ended or end is None or end.group() == "\n":
+                continue
+            name += text[position - 1 : end.start() + 1]
+            position = end.end()
+        yield name
 
 
 def double_quoted_word(content: str, quoted: bool) -> bool:
@@ -2138,10 +2161,25 @@ def settled_text(word: Word) -> str | None:
     return None
 
 
+def expands_at(text: str) -> int | None:
+    """Where the first glob or brace expansion in `text` starts: a `*` or `?`, a `[` with a later `]` on its line, or a
+    `{` with a later `,` or `..` and then a `}`; None for neither."""
+    start = 0
+    for line in text.split("\n"):
+        bracket, brace = line.rfind("]"), max(line.rfind("}"), 0)
+        separator = max(line.rfind(",", 0, brace), line.rfind("..", 0, brace))
+        for opener in EXPANSION_OPENER.finditer(line):
+            last = {"[": bracket, "{": separator}.get(opener.group(), len(line))
+            if last > opener.start():
+                return start + opener.start()
+        start += len(line) + 1
+    return None
+
+
 def expands_to_words(word: Word) -> bool:
     """Whether Bash makes other words of a word before its command runs: the word, read whole with each quoted
     character and each expansion standing as an ordinary one (ORDINARY), holds a glob or a brace expansion
-    (EXPANDS_TO_WORDS) in its unquoted text. So `{push,"x"}` and `{pu\\,sh,x}`, whose braces and a comma are
+    (expands_at) in its unquoted text. So `{push,"x"}` and `{pu\\,sh,x}`, whose braces and a comma are
     unquoted, are, and `p[u"]"sh`, whose `]` is quoted, and `"{"a,b}` are not, as Bash reads each."""
     return expansion_start(word) is not None
 
@@ -2158,8 +2196,8 @@ def expansion_start(word: Word) -> tuple[int, int] | None:
         text = part.text if literal else ORDINARY
         texts.append(text)
         places.extend((index, offset) for offset in range(len(text)))
-    found = EXPANDS_TO_WORDS.search("".join(texts))
-    return None if found is None else places[found.start()]
+    at = expands_at("".join(texts))
+    return None if at is None else places[at]
 
 
 def option_refusal(command: Command) -> str | None:

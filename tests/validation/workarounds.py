@@ -109,7 +109,7 @@ from duplication import DUPLICATION_ROOTS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import FORMAT_ROOTS, ISSUE_REFERENCE_EXCLUDED, file_comments
-from python_names import type_parameter_names
+from python_names import parent_nodes, string_literal, type_parameter_names
 from suite_discovery import policy_module_files
 from suite_names import is_suite_name
 from validation_support import (
@@ -845,10 +845,6 @@ def clock_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
-def _literal_text(node: ast.AST | None) -> str | None:
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
-
-
 def user_reads(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int, str]]:
     """Each read of the user a module runs as: a call that reads it, and a read of an environment variable naming
     it, each with its line and what it reads."""
@@ -858,15 +854,15 @@ def user_reads(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int, 
             name = resolver.name(node.func)
             if name in USER_CALLS:
                 found.append((node.lineno, name))
-            elif name in ENVIRONMENT_READS and node.args and _literal_text(node.args[0]) in USER_VARIABLES:
-                found.append((node.lineno, f"{name}({_literal_text(node.args[0])})"))
+            elif name in ENVIRONMENT_READS and node.args and string_literal(node.args[0]) in USER_VARIABLES:
+                found.append((node.lineno, f"{name}({string_literal(node.args[0])})"))
         elif (
             isinstance(node, ast.Subscript)
             and isinstance(node.ctx, ast.Load)
             and resolver.name(node.value) == "os.environ"
-            and _literal_text(node.slice) in USER_VARIABLES
+            and string_literal(node.slice) in USER_VARIABLES
         ):
-            found.append((node.lineno, f"os.environ[{_literal_text(node.slice)}]"))
+            found.append((node.lineno, f"os.environ[{string_literal(node.slice)}]"))
     return found
 
 
@@ -1033,10 +1029,6 @@ class _Guard:
         return None
 
 
-def _parents(tree: ast.Module) -> dict[int, ast.AST]:
-    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-
-
 def _owners(
     node: ast.AST, parents: dict[int, ast.AST]
 ) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
@@ -1050,7 +1042,7 @@ def _owners(
 def mode_denials(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int, str]]:
     """Each mode a module sets that refuses only a user other than root, or that this reading cannot follow, outside a
     function or class that skips a run as root, with its line and the mode as the source spells it."""
-    parents = _parents(tree)
+    parents = parent_nodes(tree)
     modes = _ModeReading(tree, resolver)
     guard = _Guard(tree, resolver)
     found: list[tuple[int, str]] = []

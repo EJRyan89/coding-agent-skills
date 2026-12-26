@@ -267,12 +267,13 @@ OVERLAP_THRESHOLD = 0.3
 OVERLAP_LIMIT = 3
 INDEX_ENTRY = re.compile(r"^\s*-\s*\[(?P<title>[^\]]*)\]\(")
 # The separator before a hook may be an em dash, an en dash, a colon, or a hyphen, as people write index lines.
-INDEX_HOOK = re.compile(r"^\s*(?:[—–:-]\s*)?(?P<hook>.*?)\s*$")  # noqa: RUF001 - the en dash is meant
+INDEX_HOOK = re.compile(r"^\s*+(?:[—–:-]\s*+)?(?P<hook>(?:.*\S)?)\s*$")  # noqa: RUF001 - the en dash is meant
 HOOK_LIMIT = 150
-FRONTMATTER_KEY = re.compile(r"^\s*(?P<key>[A-Za-z_][\w-]*)\s*:\s*(?P<value>.*)$")
+FRONTMATTER_KEY = re.compile(r"^\s*+(?P<key>[A-Za-z_][\w-]*+)\s*+:\s*+(?P<value>.*)$")
 # A literal or folded block scalar header: chomping and an indentation digit in either order, then a comment.
 BLOCK_SCALAR = re.compile(r"^(?P<style>[|>])(?:[+-]?(?P<indent>[1-9])?|(?P<first>[1-9])[+-])\s*(?:#.*)?$")
-WIKI_LINK = re.compile(r"\[\[([^\]]+)\]\]")
+# A link's name runs from the first `[[` after the last `]`, so text that opens many links and closes none is read once.
+WIKI_LINK = re.compile(r"(?<![^\]])(?:(?!\[\[)[^\]])*+\[\[([^\]]++)\]\]")
 # One name of a cited path: a character prose_paths gives a path, but a separator, which PATH_LIKE places itself, and
 # `~`, a stated limit; or `(`, `)`, or a space. A name that is a Windows variable such as `%LOCALAPPDATA%` is none, as a
 # `$` variable is none, and neither is one made only of `&` or holding `&` beside a space, as a shell's `&&` or `&` is

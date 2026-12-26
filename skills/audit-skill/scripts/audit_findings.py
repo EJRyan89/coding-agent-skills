@@ -52,7 +52,7 @@ SEVERITY_HEADINGS = {"MUST FIX": "MUST_FIX", "SUGGESTIONS": "SUGGESTION"}
 # What a bucket with no finding holds in place of its severity headings.
 NO_ISSUES = "No issues found. ✓"
 # A finding bullet's text: its anchor, then its description and recommendation, which SEPARATOR divides.
-ANCHORED = re.compile(r"\[(?P<file>[^\]\n]+):(?P<line>[^\]\n:]+)\][ \t]+(?P<text>.*\S)[ \t]*")
+ANCHORED = re.compile(r"\[(?P<file>[^\]\n]+):(?P<line>[^\]\n:]+)\][ \t]++(?P<text>.*\S)[ \t]*")
 SEPARATOR = " — "
 FINDING_FORM = "- [<file>:<line>] <description> — <recommendation>"
 # The placeholders AUDIT_REPOSITORY and AUDIT_PULL_NUMBER, imported from the core: the audit measures a commit, not a

@@ -16,8 +16,11 @@ from python_names import (
     chosen_callables,
     chosen_callee,
     import_aliases,
+    loaded_module,
     module_imports,
+    parent_nodes,
     qualified_name,
+    string_literal,
     type_parameter_names,
 )
 
@@ -109,3 +112,41 @@ class PythonNameTests(unittest.TestCase):
                 self.assertEqual([function], chosen_callables(function))
         starred = ast.parse("[*fs, {**more}][0]", mode="eval").body
         self.assertEqual(["*fs", "{**more}"], [ast.unparse(callable_) for callable_ in chosen_callables(starred)])
+
+    def test_a_string_literal_reads_as_its_text_and_any_other_expression_or_none_as_none(self) -> None:
+        for source, text in (("'a word'", "a word"), ("''", ""), ("b'bytes'", None), ("7", None), ("name", None)):
+            with self.subTest(source=source):
+                self.assertEqual(text, string_literal(ast.parse(source, mode="eval").body))
+        self.assertIsNone(string_literal(None))
+
+    def test_parent_nodes_gives_every_node_below_the_tree_the_node_that_holds_it_and_the_tree_none(self) -> None:
+        tree = ast.parse("def f():\n    return [g(x)]\n")
+        (function,) = tree.body
+        assert isinstance(function, ast.FunctionDef)
+        (returned,) = function.body
+        assert isinstance(returned, ast.Return)
+        held = parent_nodes(tree)
+        self.assertIs(tree, held[id(function)])
+        self.assertIs(function, held[id(returned)])
+        assert isinstance(returned.value, ast.List)
+        self.assertIs(returned.value, held[id(returned.value.elts[0])])
+        self.assertNotIn(id(tree), held)
+
+    def test_a_loader_call_names_the_module_it_is_given_as_a_literal_by_position_or_by_name(self) -> None:
+        for source, module in (
+            ("importlib.import_module('a.b')", "a.b"),
+            ("import_module(name='a.b')", "a.b"),
+            ("importlib.import_module(package='c', name='.b')", ".b"),
+            ("__import__('a')", "a"),
+            ("__import__(name='a')", "a"),
+            ("importlib.import_module(module)", None),
+            ("importlib.import_module(name=module)", None),
+            ("importlib.import_module(package='c')", None),
+            ("importlib.import_module()", None),
+            ("open(name='a')", None),
+            ("handlers[0]('a')", None),
+        ):
+            with self.subTest(source=source):
+                call = ast.parse(source, mode="eval").body
+                assert isinstance(call, ast.Call)
+                self.assertEqual(module, loaded_module(call))
