@@ -800,6 +800,39 @@ def test_the_runner_reaches_a_link_to_nothing_whose_read_fails_as_the_file_missi
     assert judged(FIXTURE_DOCSTRING, LINK_TO_NOTHING, Path("work") / "input.txt", finished, record) == []
 
 
+@pytest.mark.parametrize(
+    ("fault", "resolved", "reached"),
+    [
+        (LINK_TO_NOTHING, "input.txt", True),
+        (LINK_TO_NOTHING, "other.txt", False),
+        (LINK_TO_NOTHING, ".", False),
+        (MISSING, "input.txt", False),
+    ],
+)
+def test_the_runner_reaches_a_link_to_nothing_a_run_resolves_where_resolving_calls_no_stat(
+    fault: str, resolved: str, reached: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows resolves a path through calls of its own, so a command that refuses the path a link leads to by its name
+    # alone makes no stat, open, or listing of the link.
+    monkeypatch.setattr(os.path, "realpath", lambda path, *, strict=False: os.path.normpath(path))
+    for name in ("stat", "lstat"):
+        monkeypatch.setattr(os, name, getattr(os, name))
+    for name in fault_runner.PRESENCE_CHECKS:
+        monkeypatch.setattr(os.path, name, getattr(os.path, name))
+    run = fault_runner.Run({"fault": fault, "target": str(tmp_path / "input.txt"), "writable": [], "protected": []})
+    fault_runner.note_stats(run)
+    assert os.path.realpath(tmp_path / resolved, strict=False) == str(tmp_path / resolved)
+    assert run.reached is reached
+
+
+@LINKABLE
+def test_the_runner_reaches_a_link_to_nothing_a_run_only_resolves() -> None:
+    finished, record = fixture_run("Path('input.txt').resolve()", LINK_TO_NOTHING, "input.txt")
+    assert record == {"exit": 0, "reached": True, "stopped": None}, finished
+    finished, record = fixture_run("Path('other.txt').resolve()", LINK_TO_NOTHING, "input.txt")
+    assert record == {"exit": 0, "reached": False, "stopped": None}, finished
+
+
 @LINKABLE
 def test_a_link_to_nothing_is_placed_and_a_write_through_it_is_named_and_cleared() -> None:
     with tempfile.TemporaryDirectory() as temporary:
