@@ -340,6 +340,12 @@ def folder_at(root: Path, path: Path, *, other_is_absent: bool = False) -> bool:
     return tree_reader(root).folder(path, other_is_absent=other_is_absent)
 
 
+def config_at(root: Path, path: Path) -> bool:
+    """`file_at` of a configuration file, which raises for something else in its folder's place too: file_at answers
+    that nothing is there, and a reader that reports only the file would pass by it."""
+    return folder_at(root, path.parent) and file_at(root, path)
+
+
 def anything_at(root: Path, path: Path) -> bool:
     """`file_presence.is_there` of `path` through the root's reader, a path behind a link that leads out of the root
     answering as `file_at` answers."""
@@ -763,9 +769,17 @@ GENERATOR_CANDIDATES: list[str] = [".github/scripts/ai_config.py", "scripts/ai_c
 GENERATOR_TARGETS = frozenset({"TARGET_RUNTIMES", "TARGET_SURFACES", "TARGET_FEATURES"})
 # The text a CLAUDE.md's level-two heading opens with when it holds the generated layout's maintenance section.
 MAINTAINING_SECTION = re.compile(r"Maintaining[ \t]+AI[ \t]+Agent[ \t]+Config", re.IGNORECASE | re.ASCII)
-# The folders whose presence alone a check reads, as the scope a repository's files show reads .codex and .github; the
-# inventory reports one it cannot examine, or a file in its place.
-INVENTORY_FOLDERS: list[str] = [".codex", ".copilot", ".github"]
+# Each folder the checks read files or folders in, which read one with a file in its place as holding nothing; the
+# inventory reports that file, and a folder it cannot examine. The folders below these report their own.
+INVENTORY_FOLDERS: list[str] = [
+    ".agents",
+    ".claude",
+    ".codex",
+    ".copilot",
+    ".github",
+    ".github/copilot",
+    ".vscode",
+]
 
 
 # The fixed files a check reads with no finding of its own when it cannot read or decode one, or with only a WARNING:
@@ -2806,7 +2820,7 @@ def read_mcp_json(root: Path, rel_path: str) -> tuple[dict[str, Any], list[Findi
     wrapper_key = MCP_JSON_FILES[rel_path]
     findings: list[Finding] = []
     try:
-        if not file_at(root, path):
+        if not config_at(root, path):
             return {}, findings
         data = json_reader.loads(read_text(root, path))
     # ValueError covers the decode errors, UnicodeError, an over-long integer, and nesting json_reader refuses
@@ -2944,7 +2958,7 @@ def codex_mcp_entries(root: Path) -> tuple[dict[str, Any], list[Finding]]:
     rel = CODEX_CONFIG
     path = root / rel
     try:
-        if not file_at(root, path):
+        if not config_at(root, path):
             return {}, []
         config = tomllib.loads(read_bytes(root, path).decode())
     # ValueError covers the decode errors, UnicodeError, and an over-long integer; RecursionError, deep TOML

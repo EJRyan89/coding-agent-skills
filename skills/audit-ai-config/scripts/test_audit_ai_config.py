@@ -10058,6 +10058,10 @@ class UnexaminedPathTests(unittest.TestCase):
         ".codex/config.toml": {".codex/config.toml": ""},
         ".mcp.json": {".mcp.json": "{}"},
         ".codex": {".codex/config.toml": ""},
+        ".claude": {},
+        ".agents": {},
+        ".vscode": {".vscode/mcp.json": "{}"},
+        ".github/copilot": {".github/copilot/settings.json": "{}"},
         ".github": {},
         ".agents/skills": {},
         ".claude/agents": {".claude/agents/reviewer.md": "x"},
@@ -10318,6 +10322,21 @@ class UnexaminedPathTests(unittest.TestCase):
             output.getvalue().startswith(f"FAILED {self.root} could not be examined for a .git: [Errno 13]"),
             output.getvalue(),
         )
+
+    def test_a_file_in_the_place_of_a_folder_the_audit_reads_below_is_one_error_naming_the_folder(self) -> None:
+        # Each folder that holds a file the inventory names, and those only the folder checks list.
+        parents = {Path(rel).parent.as_posix() for rel in audit.INVENTORY_FILES} - {"."}
+        self.assertLessEqual({".claude", ".codex", ".copilot", ".github", ".github/copilot", ".vscode"}, parents)
+        for rel in sorted({*parents, ".agents", ".claude/skills", ".agents/skills", ".github/skills"}):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder).resolve()
+                _write_fixture(root, {"AGENTS.md": AGENTS_TEXT, rel: "x"})
+                result = audit.audit(root)
+                self.assertEqual("ERRORS", result.result)
+                named = [f for f in result.findings if f.check == "inventory" and f.severity == "ERROR"]
+                self.assertEqual([rel], [f.path for f in named], result.findings)
+                self.assertTrue(named[0].message.startswith(UNREAD), named)
+                self.assertIn("not a directory", named[0].message)
 
     def test_a_file_in_a_skill_or_agent_folders_place_is_an_error_never_no_folder(self) -> None:
         for rel in (".github/skills", ".github/agents", ".claude/agents"):

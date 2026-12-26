@@ -1068,6 +1068,21 @@ class HandshakeTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith("CONFIG_ERROR .vscode/mcp.json "), lines)
         self.assertEqual("HANDSHAKE_OK docs source=.mcp.json protocol=2025-06-18 tools=2", lines[1])
 
+    def test_a_file_in_a_config_folders_place_is_a_config_error_never_no_servers(self) -> None:
+        for rel, reason in (
+            (".github/mcp.json", "Could not read or parse"),
+            (".vscode/mcp.json", "Could not read or parse"),
+            (".codex/config.toml", "Error reading config"),
+        ):
+            with self.subTest(rel=rel):
+                folder = (self.root / rel).parent
+                folder.write_text("x", encoding="utf-8")
+                code, lines = self._run()
+                folder.unlink()
+                self.assertEqual((1, 1), (code, len(lines)), lines)
+                self.assertTrue(lines[0].startswith(f"CONFIG_ERROR {rel} {reason}: "), lines)
+                self.assertIn("not a directory", lines[0])
+
     def test_a_config_behind_a_link_out_of_the_repository_is_not_read_and_its_servers_never_start(self) -> None:
         outside = Path(self.temp.name) / "outside"
         outside.mkdir()
