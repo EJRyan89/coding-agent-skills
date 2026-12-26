@@ -215,11 +215,13 @@ def last_line(completed: Completed) -> str:
     """Why a command could not start, else the last line it printed, else that it ran past its time limit, else its
     exit code."""
     lines = [line.strip() for line in program_lines(completed.stdout + completed.stderr) if line.strip()]
-    if completed.error or lines:
-        return completed.error or lines[-1]
-    if completed.timed_out:
-        return "ran past its time limit and printed nothing"
-    return f"exited with code {stated_exit(completed.returncode)}"
+    if completed.error:
+        return completed.error
+    if not lines:
+        if completed.timed_out:
+            return "ran past its time limit and printed nothing"
+        return f"exited with code {stated_exit(completed.returncode)}"
+    return lines[-1]
 
 
 def details(text: str) -> dict[str, set[str]]:
