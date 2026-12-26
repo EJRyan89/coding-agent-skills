@@ -1087,6 +1087,12 @@ class CheckCommandTests(Repository):
                 code, lines = self.run_script("check", *self.files_arguments(), git_client=git_client)
                 self.assertEqual((1, line), (code, lines[-1]), lines)
 
+    def test_a_base_whose_remote_has_no_url_is_a_failed_line(self) -> None:
+        # What `git config --get-all` answers for a setting that is not there.
+        git_client = self.failing_git("config", "-z", "--get-all", "remote.origin.url", result=GitResult(1, "", ""))
+        code, lines = self.run_script("check", *self.files_arguments(), git_client=git_client)
+        self.assertEqual((1, "FAILED origin has no URL"), (code, lines[-1]), lines)
+
     def test_body_and_title_problems_are_each_named(self) -> None:
         self.title.write_text("", encoding="utf-8")
         self.body.write_text(FILLED.replace("Closes #34", "Closes #34, #35"), encoding="utf-8")
