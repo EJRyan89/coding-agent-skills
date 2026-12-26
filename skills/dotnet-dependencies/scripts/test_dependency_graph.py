@@ -842,6 +842,37 @@ class GraphTests(Fixture):
         self.assertEqual([0o644, kept], [call.kwargs["mode"] for call in replace.call_args_list])
         self.assertTrue(target.read_text(encoding="utf-8").startswith("graph LR\n"))
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_the_output_is_replaced_and_what_it_leads_to_is_never_written(self) -> None:
+        # The examined tree may be one somebody else wrote, and may hold a link at the output's path to any file.
+        root = self.mixed_solution()
+        kept = self.root / "home" / "kept.txt"
+        kept.parent.mkdir()
+        kept.write_bytes(b"kept\n")
+        for leads_to in (kept, kept.parent):
+            with self.subTest(leads_to=leads_to.name):
+                target = root.parent / "graph.mmd"
+                target.unlink(missing_ok=True)
+                target.symlink_to(leads_to, target_is_directory=leads_to.is_dir())
+                code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+                self.assertEqual((0, "WROTE", target.as_posix()), (code, *rows[-2][:2]))
+                self.assertFalse(target.is_symlink())
+                self.assertTrue(target.read_text(encoding="utf-8").startswith("graph LR\n"))
+                self.assertEqual([kept], list(kept.parent.iterdir()))
+                self.assertEqual(b"kept\n", kept.read_bytes())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_an_output_that_leads_into_a_skills_directory_through_a_link_is_refused(self) -> None:
+        root = self.mixed_solution()
+        inside = SCRIPT.parent / "graph.mmd"
+        target = self.root / "graph.mmd"
+        target.symlink_to(inside)
+        code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+        self.assertEqual(1, code)
+        self.assertIn("inside the skills directory", rows[-1][0])
+        self.assertTrue(target.is_symlink())
+        self.assertFalse(inside.exists())
+
     def test_a_read_only_graph_file_is_refused_and_left_as_it_was(self) -> None:
         root = self.mixed_solution()
         target = self.root / "out" / "graph.mmd"

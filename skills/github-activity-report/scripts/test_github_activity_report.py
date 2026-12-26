@@ -7,6 +7,7 @@ import json
 import os
 import re
 import runpy
+import stat
 import subprocess
 import sys
 import threading
@@ -1579,6 +1580,24 @@ def test_a_history_is_written_once_every_user_succeeds(tmp_path: Path) -> None:
     assert "Closed months already in the history file are read from it" in stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_a_history_reached_through_a_link_is_written_where_the_link_leads_and_stays_linked(tmp_path: Path) -> None:
+    # A history linked into a synced folder was read through the link and then written in the link's place, so the
+    # synced file stopped being updated and no line said so.
+    synced = tmp_path / "synced" / "activity.csv"
+    synced.parent.mkdir()
+    synced.write_text("", encoding="utf-8")
+    synced.chmod(0o644)
+    history = tmp_path / "activity.csv"
+    history.symlink_to(synced)
+    code, stdout, _ = run_group([*GROUP, "--history", str(history)], group_github(), at(TODAY))
+    assert code == 0, stdout
+    assert synced.read_text(encoding="utf-8") == FIRST_HISTORY
+    assert stat.S_IMODE(synced.stat().st_mode) == 0o644
+    assert history.is_symlink()
+    assert [path.name for path in synced.parent.iterdir()] == ["activity.csv"]
+
+
 def test_a_second_run_changes_only_the_partial_month(tmp_path: Path) -> None:
     history = tmp_path / "activity.csv"
     github = group_github()
@@ -1871,6 +1890,35 @@ def test_a_history_inside_a_skills_directory_is_refused_before_querying() -> Non
     assert (code, stdout) == (2, "")
     assert f"is inside the skills directory {SKILLS_ROOT}" in stderr
     assert (github.endpoints, inside.exists()) == ([], False)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_a_history_that_leads_into_a_skills_directory_through_a_link_is_refused_before_querying(tmp_path: Path) -> None:
+    inside = SKILLS_ROOT / "github-activity-report" / "activity.csv"
+    history = tmp_path / "activity.csv"
+    history.symlink_to(inside)
+    github = group_github()
+    code, stdout, stderr = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout) == (2, "")
+    assert f"is inside the skills directory {SKILLS_ROOT}" in stderr
+    assert (github.endpoints, inside.exists(), history.is_symlink()) == ([], False, True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.parametrize("content", ["kept\n", "a,b\n1,2\n", "\n"])
+def test_a_history_linked_to_a_file_that_is_no_history_is_refused_before_querying_and_the_file_kept(
+    content: str, tmp_path: Path
+) -> None:
+    # A checkout somebody else wrote may hold a link at the history's path to any file.
+    kept = tmp_path / "kept.txt"
+    kept.write_text(content, encoding="utf-8")
+    history = tmp_path / "activity.csv"
+    history.symlink_to(kept)
+    github = group_github()
+    code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert code == 1
+    assert "does not start with the header" in stdout
+    assert (github.endpoints, kept.read_text(encoding="utf-8"), history.is_symlink()) == ([], content, True)
 
 
 def test_a_history_in_a_folder_that_does_not_exist_is_refused(tmp_path: Path) -> None:

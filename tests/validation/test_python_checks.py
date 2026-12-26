@@ -2133,6 +2133,16 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             ("log", "--pretty=format:%H %s"),
         )
     },
+    # Each command prints the other's NUL as the text it is: `git log --format=%H%00%s` prints `%00`.
+    **{
+        f"a {command} format joined by the other command's NUL": _form(
+            git_separator_problems, f"def f(run):\n    return run(['git', '{command}', {options}])\n"
+        )
+        for command, options in (
+            ("for-each-ref", "'--format=%(refname)%x00%(objectname)'"),
+            ("log", "'--no-show-signature', '--format=%H%00%s'"),
+        )
+    },
     "a for-each-ref format joined by NUL": _form(
         git_separator_problems,
         "def f(run):\n    return run(['git', 'for-each-ref', '--format=%(refname)%00%(objectname)'])\n",
@@ -6022,6 +6032,8 @@ def listings(client, git_output, root):
     client.output(["log", "--no-show-signature", "--format=%H", "--show-signature"])
     client.output(["log", "--grep", "--no-show-signature", "--format=%H"])
     client.output(["log", "--show-signature", "--no-show-signature", "--format=%H"])
+    client.output(["for-each-ref", "--format=%(refname)%x00%(objectname)"])
+    client.output(["log", "--no-show-signature", "--format=%H%00%s"])
     client.output(["log", "--no-show-signature", "--grep", "x", "--format=%H"])
     client.output(["log", "--no-show-signature", "--grep", "--show-signature", "--format=%H"])
 
@@ -6116,7 +6128,9 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
         f"{alpha}:21 {signed('log')}",
         f"{alpha}:23 {signed('log')}",
         f"{alpha}:24 {signed('log')}",
-        f"{alpha}:27 {signed('log')}",
+        f"{alpha}:26 {joined('for-each-ref', '%x00')}",
+        f"{alpha}:27 {joined('log', '%00')}",
+        f"{alpha}:29 {signed('log')}",
         f"{alpha}: GIT_SEPARATOR_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: GIT_SEPARATOR_ALLOWED must map each function, class, or assignment to its reason",
     ]

@@ -24,8 +24,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import json_writer
 from fixture_template import FixtureTemplate, repository_shape
-from markdown_sections import markdown_section
+from markdown_sections import markdown_section, prose_code_spans
 from presence_denial import denied
+from text_lines import text_lines
 
 from deployer import source_ref
 from deployer.errors import DEBUG_HINT, DeployError
@@ -389,14 +390,10 @@ def test_the_asset_url_is_the_repositorys_release_download() -> None:
     )
 
 
-def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugin_canarys_builders_build(
-    tmp_path: Path,
-) -> None:
-    # The plugin the procedure installs is the one whose options the install must give, as the canary's is; each
-    # option's folder is the procedure's placeholder.
-    text = (plugin_release.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-    after_tagging = markdown_section(text, "## After tagging")
-    assert after_tagging is not None
+def published_commands(tmp_path: Path) -> tuple[list[str], list[str]]:
+    """The command that adds the published marketplace and the one that installs from it the plugin whose options an
+    install must give, as the plugin canary's builders build them, with each option's folder as `<folder>`, the
+    placeholder the documents write."""
     marketplace = tmp_path / "marketplace"
     built = plugin_canary.build(marketplace, [plugin_release.REPOSITORY_ROOT])
     configured = next(item for item in built if plugin_canary.option_values(marketplace, item))
@@ -407,12 +404,47 @@ def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugi
     published = json.loads(
         (plugin_release.REPOSITORY_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
     )["name"]
-    added = shlex.join(plugin_canary.marketplace_command("claude", "EJRyan89/coding-agent-skills"))
-    installed = shlex.join(plugin_canary.install_command("claude", f"{configured.name}@{published}", options))
+    return (
+        plugin_canary.marketplace_command("claude", "EJRyan89/coding-agent-skills"),
+        plugin_canary.install_command("claude", f"{configured.name}@{published}", options),
+    )
+
+
+def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugin_canarys_builders_build(
+    tmp_path: Path,
+) -> None:
+    text = (plugin_release.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
+    after_tagging = markdown_section(text, "## After tagging")
+    assert after_tagging is not None
+    added, installed = (shlex.join(command) for command in published_commands(tmp_path))
     listed = shlex.join(plugin_canary.list_command("claude"))
     assert f"`CLAUDE_CONFIG_DIR='<folder>' {added}`" in after_tagging
     assert f"`{installed}`" in after_tagging
     assert f"`{listed}`" in after_tagging
+
+
+# The `claude plugin` commands a user document gives that no function builds, since no run here starts one:
+# each works on a plugin a user already has.
+UNBUILT_PLUGIN_COMMANDS = ("configure", "uninstall", "update")
+
+
+@pytest.mark.parametrize("document", ["docs/installation.md", ".claude-plugin/README.md"])
+def test_a_user_documents_plugin_install_is_what_the_plugin_canarys_builders_build(
+    document: str, tmp_path: Path
+) -> None:
+    lines = text_lines((plugin_release.REPOSITORY_ROOT / document).read_text(encoding="utf-8"))
+    added, installed = published_commands(tmp_path)
+    # Compared word by word: the documents quote the option in double quotes, which cmd.exe reads as every shell does,
+    # where the single quotes shlex.join writes would reach the command there.
+    given = [shlex.split(span) for _, span in prose_code_spans(lines) if span.startswith("claude plugin ")]
+    assert added in given
+    assert installed in given
+    identifier = installed[3]
+    unbuilt = [["claude", "plugin", command, identifier] for command in UNBUILT_PLUGIN_COMMANDS]
+    assert [command for command in given if command not in (added, installed, *unbuilt)] == []
+    # Claude Code's own command takes the same words, and asks for the option.
+    assert f"/{' '.join(added[1:])}" in lines
+    assert f"/{' '.join(installed[1:4])}" in lines
 
 
 def test_the_release_procedure_builds_attaches_pins_and_checks_the_archives_after_the_tag() -> None:

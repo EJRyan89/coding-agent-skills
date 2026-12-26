@@ -1429,6 +1429,15 @@ def test_plugin_policy_reads_an_agents_frontmatter_and_hooks_where_yaml_ends_a_l
     assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == []
 
 
+@pytest.mark.parametrize("key", ["hooks :", "hooks\t:"])
+def test_plugin_policy_reads_an_agents_hooks_key_as_the_frontmatter_reader_does(key: str, tmp_path: Path) -> None:
+    # The build moves the hooks of an agent whose key has blanks before its colon, so the policy expects them moved.
+    agent = PLUGIN_SOURCES["agents/helper.md"].replace("hooks:\n  PreToolUse", f"{key}\n  PreToolUse")
+    assert key in agent
+    write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
+    assert plugin_tree_problems(tmp_path, {"suite": plugin_files()}, VERSION) == []
+
+
 HELPER_STOP = (
     "  Stop:\n"
     "    - hooks:\n"
