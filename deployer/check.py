@@ -12,8 +12,17 @@ from pdf_tool import skipped_text
 from . import manifest, platform_support, source, source_commit, tools
 from .arguments import CHECK_COMMAND, parse_command
 from .errors import DeployError, debug_requested, fail, os_error
+from .kinds import AGENT_KIND, SKILL
 from .paths import Paths
-from .report import ReportLine, currently_chosen, paragraph, print_report, warn_ignored_home
+from .report import (
+    WHOLE_FOLDER,
+    ReportLine,
+    currently_chosen,
+    paragraph,
+    print_report,
+    warn_claude_config,
+    warn_ignored_home,
+)
 
 # UNTESTED marks a machine outside tools.TESTED_PLATFORMS: a warning, never a reason check exits 1.
 CHECK_ACTIONS = ("MISSING", "OUTDATED", "UNUSABLE", "UNTESTED", "FOUND", "OPTIONAL")
@@ -326,6 +335,11 @@ def execute(namespace: argparse.Namespace, paths: Paths) -> int:
     print(f"Deployed commit: {deployed}" + (f", pinned with --at {pinned}" if pinned is not None else ""))
     print(f"Home: {platform_support.normalize(paths.home)}")
     warn_ignored_home(paths.home)
+    skills, agents = owned.of(SKILL), owned.of(AGENT_KIND)
+    if skills or agents:
+        warn_claude_config(paths, skills, agents)
+    else:
+        warn_claude_config(paths, WHOLE_FOLDER, WHOLE_FOLDER)
     print_report("CHECK", CHECK_ACTIONS, [*deploy_lines, *skill_lines])
     actions = {line.action for line in deploy_lines}
     lead = BLOCKED_LEADS.get(("MISSING" in actions, "UNUSABLE" in actions))

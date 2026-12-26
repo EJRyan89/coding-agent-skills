@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -11,7 +12,15 @@ from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
-from harness import DEPLOY_COMMAND, REPOSITORY_ROOT, DeployerTestCase, Result, forward, interrupting
+from harness import (
+    DEPLOY_COMMAND,
+    REPOSITORY_ROOT,
+    DeployerTestCase,
+    Result,
+    forward,
+    interrupting,
+    make_directory_link,
+)
 
 from deployer import check, cli, configure, errors, paths, platform_support, verify
 from deployer.arguments import USAGE_ERROR, debug_given, parse_command
@@ -470,6 +479,165 @@ class CopilotHomeTests(DeployerTestCase):
         self.assertEqual(0, result.code, result.output)
         self.assertIn(self.warning(forward(self.copilot_home)), unwrapped(result.output))
         self.assertFalse(self.copilot_home.exists())
+
+
+class ClaudeConfigTests(DeployerTestCase):
+    """CLAUDE_CONFIG_DIR moves the folder Claude Code reads personal skills and agents from, and the deployer installs
+    under ~/.claude whatever it names, so a deployment, its dry run, and check say what Claude Code would not find."""
+
+    SEE = 'see "Claude Code\'s configuration directory" in docs/installation.md.'
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.named = self.root / "claude work"
+        self.make_source_json()
+        self.make_agent("reviewer")
+        self.make_skill("alpha", "Alpha", agent_deps=["reviewer"])
+        self.make_skill("beta", "Beta")
+        self.make_config()
+
+    def warning(self, *, read: str, installed: str, unlinked: str = "") -> str:
+        return (
+            f"WARNING: CLAUDE_CONFIG_DIR is set to {forward(self.named)}, so Claude Code reads {read}, not from "
+            f"{installed}, where the deployer installs them. {unlinked}To use them with this setting, link them from "
+            f"there; {self.SEE}"
+        )
+
+    @property
+    def nothing_found(self) -> str:
+        return self.warning(
+            read=f"personal skills from {forward(self.named / 'skills')} and agents from "
+            f"{forward(self.named / 'agents')}",
+            installed=f"{forward(self.skills_dir)} and {forward(self.claude_agents_dir)}",
+        )
+
+    def check(self, claude_config: str | None) -> Result:
+        found = dataclasses.replace(self.paths, claude_config=claude_config)
+        return self.run_command(partial(check.run, [], found))
+
+    def runs(self, claude_config: str | None) -> list[tuple[str, Result]]:
+        """check before anything is installed, the dry run, the deployment, and check after it."""
+        return [
+            ("first check", self.check(claude_config)),
+            ("dry run", self.deploy_ok("--all", "--dry-run", claude_config=claude_config)),
+            ("deployment", self.deploy_ok("--all", claude_config=claude_config)),
+            ("check", self.check(claude_config)),
+        ]
+
+    def test_every_run_names_the_folders_claude_code_reads_instead(self) -> None:
+        for name, result in self.runs(str(self.named)):
+            with self.subTest(run=name):
+                self.assertEqual(0, result.code, result.output)
+                self.assertEqual(1, result.output.count("WARNING"), result.output)
+                self.assertIn(self.nothing_found, unwrapped(result.stderr))
+                self.assertNotIn("CLAUDE_CONFIG_DIR", result.stdout)
+        self.assertFalse(self.named.exists(), "the deployer followed the variable")
+        self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
+
+    def test_a_deployment_and_its_dry_run_warn_after_their_report(self) -> None:
+        for title, arguments in (("DRY RUN", ["--dry-run"]), ("DEPLOYED", [])):
+            with self.subTest(report=title):
+                output = self.deploy_ok("--all", *arguments, claude_config=str(self.named)).output
+                self.assertLess(output.index(f"=== {title} ==="), output.index("WARNING: CLAUDE_CONFIG_DIR"))
+                self.assertTrue(unwrapped(output).endswith(self.SEE), output)
+
+    def test_nothing_is_said_while_claude_code_reads_the_deployed_items(self) -> None:
+        linked = self.root / "linked"
+        linked.mkdir()
+        make_directory_link(linked / "skills", self.skills_dir)
+        make_directory_link(linked / "agents", self.claude_agents_dir)
+        whole = self.root / "whole"
+        make_directory_link(whole, self.home / ".claude")
+        own = self.home / ".claude"
+        for value in (None, str(own), f"{own}/", str(own / ".." / ".claude"), str(linked), str(whole)):
+            for name, result in self.runs(value):
+                with self.subTest(claude_config=value, run=name):
+                    self.assertNotIn("WARNING", result.output)
+
+    def test_only_the_folder_that_is_not_linked_is_named(self) -> None:
+        self.named.mkdir()
+        make_directory_link(self.named / "skills", self.skills_dir)
+        agents = self.warning(
+            read=f"agents from {forward(self.named / 'agents')}", installed=forward(self.claude_agents_dir)
+        )
+        for name, result in self.runs(str(self.named)):
+            with self.subTest(run=name):
+                self.assertIn(agents, unwrapped(result.stderr))
+
+    def test_an_agent_folder_no_deployed_skill_needs_is_not_named(self) -> None:
+        skills = self.warning(
+            read=f"personal skills from {forward(self.named / 'skills')}", installed=forward(self.skills_dir)
+        )
+        output = self.deploy_ok(stdin=f"{self.selection_number('beta')}\n", claude_config=str(self.named)).stderr
+        self.assertIn(skills, unwrapped(output))
+        self.assertIn(skills, unwrapped(self.check(str(self.named)).stderr))
+
+    def test_items_linked_one_by_one_are_found_and_one_that_is_not_is_named(self) -> None:
+        (self.named / "skills" / "mine").mkdir(parents=True)
+        make_directory_link(self.named / "agents", self.claude_agents_dir)
+        make_directory_link(self.named / "skills" / "alpha", self.skills_dir / "alpha")
+        partly = self.warning(
+            read=f"personal skills from {forward(self.named / 'skills')}",
+            installed=forward(self.skills_dir),
+            unlinked="Not linked: beta. ",
+        )
+        for name, result in self.runs(str(self.named))[1:]:
+            with self.subTest(run=name):
+                self.assertIn(partly, unwrapped(result.stderr))
+        make_directory_link(self.named / "skills" / "beta", self.skills_dir / "beta")
+        for name, result in self.runs(str(self.named))[1:]:
+            with self.subTest(run=name, linked="both"):
+                self.assertNotIn("WARNING", result.output)
+
+    def test_a_value_that_names_no_one_folder_is_warned_about_and_not_refused(self) -> None:
+        for value, lead in (
+            ("work", "is set to work, which is not an absolute path"),
+            ("~/.claude", "is set to ~/.claude, which is not an absolute path"),
+            ("", "is set but empty"),
+        ):
+            expected = (
+                f"WARNING: CLAUDE_CONFIG_DIR {lead}, so Claude Code reads personal skills and agents from a folder "
+                f"that depends on the directory it starts in, not from {forward(self.skills_dir)} and "
+                f"{forward(self.claude_agents_dir)}, where the deployer installs them. Set it to an absolute path or "
+                f"unset it; {self.SEE}"
+            )
+            for name, result in self.runs(value):
+                with self.subTest(claude_config=value, run=name):
+                    self.assertEqual(0, result.code, result.output)
+                    self.assertIn(expected, unwrapped(result.stderr))
+
+    def test_a_value_with_a_line_break_or_an_escape_is_shown_on_one_line(self) -> None:
+        for value in (
+            f"{self.named}\nDeployed commit: forged\x1b[2J\u202e",
+            "work\nDeployed commit: forged\x1b[2J\u202e",
+        ):
+            with self.subTest(claude_config=value):
+                output = self.check(value).stderr
+                self.assertIn("Deployed commit: forged [2J\\u202e", unwrapped(output))
+                self.assertNotIn("\x1b", output)
+                self.assertNotIn("\u202e", output)
+                self.assertEqual(self.check(value.replace("\n", " ")).stderr, output)
+                # The update reads the first line that starts so as the deployed commit, which check's own line is.
+                self.assertTrue(self.check(value).output.split("Deployed commit: ")[1].startswith("unknown\n"))
+
+    def test_an_uninstall_and_a_canary_deployment_say_nothing(self) -> None:
+        canary = self.root / "canary"
+        canary.mkdir()
+        self.assertNotIn(
+            "WARNING", self.deploy_ok("--canary-home", str(canary), "--all", claude_config=str(self.named)).output
+        )
+        self.deploy_ok("--all")
+        self.assertNotIn("WARNING", self.deploy_ok("--uninstall", claude_config=str(self.named)).output)
+
+    def test_the_entry_point_reads_the_variable(self) -> None:
+        source_id = json.loads((REPOSITORY_ROOT / "source.json").read_text(encoding="utf-8"))["id"]
+        self.make_config(source_id)
+        environment = {"HOME": str(self.home), "USERPROFILE": str(self.home), "CLAUDE_CONFIG_DIR": str(self.named)}
+        result = self.run_entry_point("--all", "--dry-run", environment=environment)
+        self.assertEqual(0, result.code, result.output)
+        self.assertIn(self.nothing_found, unwrapped(result.output))
+        self.assertFalse(self.named.exists())
 
 
 class HomeVariableTests(DeployerTestCase):

@@ -297,8 +297,10 @@ def _deploy(
         if replaced_pin is not None:
             print(f"Would replace {replaced_pin}.")
             print("")
-        return 0
-    _apply(context, entries, staged, run_id, replaced_pin)
+    else:
+        _apply(context, entries, staged, run_id, replaced_pin)
+    # Last, since it says who will not find what the report just listed.
+    report.warn_claude_config(paths, selected, agents)
     return 0
 
 
@@ -449,8 +451,9 @@ def _prepare(
     source_id = source.load_source_id(paths) if pin is None else source_ref.exported_source_id(paths, pin)
     options = parse_arguments(namespace, source_id)
     if options.canary_home is not None:
-        # The canary's runtimes read their configuration from the canary home, never from the user's COPILOT_HOME.
-        paths = dataclasses.replace(paths, home=canary_home(options.canary_home), copilot_home=None)
+        # The canary's runtimes read their configuration from the canary home, never from the folder the
+        # user's COPILOT_HOME or CLAUDE_CONFIG_DIR names.
+        paths = dataclasses.replace(paths, home=canary_home(options.canary_home), copilot_home=None, claude_config=None)
     validate_managed_roots(paths)
     # A canary home's values are set when it is claimed, after every check; the real configuration is unread.
     values = (
