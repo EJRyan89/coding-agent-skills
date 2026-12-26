@@ -38,7 +38,16 @@ import pytest
 from folder_walk import SKIPPED_FOLDERS
 from markdown_sections import document_headings, markdown_section
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
+from test_permission_denial import makes_file_links
 from text_lines import LINE_BREAK
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
 
@@ -2871,7 +2880,7 @@ class CopilotConfigurationTests(unittest.TestCase):
         found = audit.check_copilot_configuration(self.root, {})
         self.assertEqual([], [(f.path, f.message) for f in found if "alpha" in (f.path or "")])
 
-    @unittest.skipIf(sys.platform == "win32", "Windows makes a file symbolic link only with a privilege tests lack")
+    @LINKABLE
     def test_a_link_out_spelled_as_no_runtime_opens_it_draws_no_finding(self) -> None:
         # Where the folder keeps case, Skill.md is a file no runtime opens as the skill's, so its link out of the
         # repository is not the audit's to report; where the folder folds case it is the skill's file.
@@ -8373,6 +8382,40 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
                     runtime_rows(files, SKILL_CHECKS),
                 )
 
+    def test_metadata_codex_refuses_is_an_error_only_where_codex_reads_the_skill(self) -> None:
+        files: dict[str, str | bytes] = {}
+        for folder in (".agents/skills", ".claude/skills", ".github/skills"):
+            files[f"{folder}/listed/SKILL.md"] = skill_md("listed", extra="metadata:\n  - a\n")
+            files[f"{folder}/short/SKILL.md"] = skill_md("short", extra="metadata:\n  short-description: [a]\n")
+        self.assertEqual(
+            [
+                (
+                    "ERROR",
+                    "codex-skill",
+                    ".agents/skills/listed/SKILL.md",
+                    "Codex does not load the skill: its metadata is not a mapping",
+                ),
+                (
+                    "ERROR",
+                    "codex-skill",
+                    ".agents/skills/short/SKILL.md",
+                    "Codex does not load the skill: its metadata's short-description is not text",
+                ),
+            ],
+            runtime_rows(files, SKILL_CHECKS),
+        )
+
+    def test_metadata_in_a_frontmatter_that_cannot_be_read_draws_no_second_finding(self) -> None:
+        cases: dict[str, str | bytes] = {
+            "undecodable": UNDECODABLE,
+            "unterminated": "---\nname: demo\ndescription: D.\nmetadata: text\n",
+            "repeated": skill_md("demo", extra="metadata: text\nmetadata: text\n"),
+            "an anchor": skill_md("demo", extra="metadata: &m text\n"),
+        }
+        for name, content in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual([], runtime_rows({".agents/skills/demo/SKILL.md": content}, SKILL_CHECKS))
+
     def test_a_shim_of_a_user_only_skill_is_user_only_too(self) -> None:
         rows = runtime_rows(
             {
@@ -10264,7 +10307,7 @@ class UnexaminedPathTests(unittest.TestCase):
                 (True, problem.format("Access is denied")), audit._codex_implicit_invocation(self.root, policy)
             )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_an_invocation_policy_behind_a_link_out_is_named_by_its_error_s_type_never_the_repository_s_names(
         self,
     ) -> None:
@@ -10452,7 +10495,7 @@ class PresenceAnswerTests(unittest.TestCase):
             _finding_rows(audit._missing_imports(self.root, "CLAUDE.md", ["docs/guide.md", "docs/missing.md"])),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_an_import_or_a_git_that_is_a_link_to_nothing_is_no_file(self) -> None:
         # Nothing can be read through a link to nothing, so the import loads nothing, and no checkout is there.
         (self.root / "docs").mkdir(parents=True, exist_ok=True)
@@ -10474,7 +10517,7 @@ class PresenceAnswerTests(unittest.TestCase):
             os.lstat(reach)
         self.assertEqual([reach], looked)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_git_that_is_a_link_out_of_the_root_is_no_checkout_whatever_it_leads_to(self) -> None:
         # The audit does not follow a link out of the root to learn what is there, so a .git leading out to a real
         # Git directory, or to nothing, is refused, naming the link, and nothing outside is looked at.
@@ -10668,7 +10711,7 @@ class OutsideLinkTests(unittest.TestCase):
             sorted(self._outside_links(result)),
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_to_itself_is_an_entry_it_cannot_examine_never_a_link_that_leads_out(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to("loop")
@@ -10833,7 +10876,7 @@ class OutsideLinkTests(unittest.TestCase):
         )
         self.assertNotIn(".claude/CLAUDE.md", [f.path for f in result.findings if f.severity == "INFO"])
 
-    @unittest.skipIf(sys.platform == "win32", "Windows makes a file symbolic link only with a privilege tests lack")
+    @LINKABLE
     def test_no_check_reads_a_root_file_that_is_a_link_out_of_the_repository(self) -> None:
         for rel, text in {
             "CLAUDE.md": "# Elsewhere\n",
@@ -10907,7 +10950,7 @@ class OutsideLinkTests(unittest.TestCase):
         self.assertFalse(audit.leaves_root(self.root, self.root / ".github" / ".." / "CLAUDE.md"))
         self.assertFalse(audit.leaves_root(self.root, self.root))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_a_symbolic_link_loop_inside_the_root_stays_inside(self) -> None:
         loop = self.root / "loop.md"
         loop.symlink_to(loop)

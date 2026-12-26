@@ -481,7 +481,9 @@ class MainTests(unittest.TestCase):
         # Line feeds on every platform, so a rerun on another machine changes only the seconds.
         self.assertNotIn(b"\r", table.read_bytes())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_a_folder_on_the_way_to_the_table_is_refused_and_nothing_is_written_through_it(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -494,7 +496,9 @@ class MainTests(unittest.TestCase):
             run_record(["38"], stub, root)
         self.assertEqual([], list(elsewhere.iterdir()))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_to_nothing_in_the_tables_place_is_replaced_and_never_followed(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

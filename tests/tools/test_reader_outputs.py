@@ -283,7 +283,9 @@ class MainTest(unittest.TestCase):
         )
         self.assertEqual((0, "", ""), self.run_main())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_the_records_folder_exits_2_and_nothing_is_written_or_removed_through_it(self) -> None:
         # The records' folder, moved out of the checkout with the forms it holds, and linked in its place.
         elsewhere = self.root.parent / f"{self.root.name}-elsewhere"

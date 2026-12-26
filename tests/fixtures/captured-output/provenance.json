@@ -90,6 +90,11 @@
       "captured": "2026-10-18",
       "how": "The two lines Codex logged to stderr when its Windows sandbox could start no process, from the canary's stderr transcripts as issue 1412 quotes them: its elevated sandbox with credentials from another machine, and its unelevated one starting a packaged pwsh, the home written <temp> and the command line cut short with '...' as the issue gives it."
     },
+    "codex/app-server-skill-metadata.jsonl": {
+      "versions": {"codex": "0.169.0"},
+      "captured": "2026-12-26",
+      "how": "The stdout lines of `codex app-server` up to its answer to skills/list, through deployer/discovery.py's converse and codex_requests, signed out, in a throwaway home whose .agents/skills holds the skills write_skills in tests/ai-config/test_codex_skill_metadata.py writes. Only those skills are kept; the remote-control notice's machine name is written <machine> and its installation id and time as zeros. The throwaway folder is written <temp>."
+    },
     "codex/app-server-skills-list.jsonl": {
       "versions": {"codex": "0.163.0"},
       "captured": "2026-10-24",

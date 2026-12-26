@@ -32,6 +32,15 @@ from hub_state import (
     read_record,
 )
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 class HubTestCase(unittest.TestCase):
@@ -745,7 +754,18 @@ class FileTests(ConfigurationCase):
         self.hooks.rmdir()
         self.assertEqual(self.files_changed("hooks/pre-commit removed"), self.tick())
 
-    if sys.platform != "win32":  # Windows keeps no executable bit, and a link needs a privilege there
+    @LINKABLE
+    def test_a_linked_hook_is_read_through_and_a_link_to_nothing_is_no_hook(self) -> None:
+        target = self.root / "hook target"
+        (self.hooks / "pre-commit").symlink_to(target)
+        self.assertEqual([], self.tick())
+        target.write_text("#!/bin/sh\n", encoding="utf-8")
+        target.chmod(0o755)
+        self.assertEqual(self.files_changed("hooks/pre-commit added"), self.tick())
+        target.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        self.assertEqual(self.files_changed("hooks/pre-commit changed"), self.tick())
+
+    if sys.platform != "win32":  # Windows keeps no executable bit, and decodes no name as Linux and macOS do
 
         def test_a_hook_made_executable_is_changed_and_an_info_file_s_mode_is_not(self) -> None:
             self.hook("pre-commit", "#!/bin/sh\n", executable=False)
@@ -760,16 +780,6 @@ class FileTests(ConfigurationCase):
             )
             (self.hooks / "pre-commit").chmod(0o744)
             self.assertEqual([], self.tick(), "only whether its owner may run it counts")
-
-        def test_a_linked_hook_is_read_through_and_a_link_to_nothing_is_no_hook(self) -> None:
-            target = self.root / "hook target"
-            (self.hooks / "pre-commit").symlink_to(target)
-            self.assertEqual([], self.tick())
-            target.write_text("#!/bin/sh\n", encoding="utf-8")
-            target.chmod(0o755)
-            self.assertEqual(self.files_changed("hooks/pre-commit added"), self.tick())
-            target.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-            self.assertEqual(self.files_changed("hooks/pre-commit changed"), self.tick())
 
         def test_a_hook_name_that_is_not_utf_8_is_escaped_as_a_setting_s_is(self) -> None:
             self.assertEqual("pre\\xe9", escaped_name(os.fsencode(os.fsdecode(b"pre\xe9"))))

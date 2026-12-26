@@ -184,10 +184,10 @@ DEFAULT_REASONS = {
     "agent-delegation": "It starts subagents, which this runtime cannot.",
     "workflow": "It uses Claude Code's Workflow tool, which this runtime lacks.",
     "fail-closed-agent-hooks": (
-        "This runtime lets a tool call through when a hook times out, so its subagent runs without its agent "
-        "definition's guard and its prompt is its only boundary."
+        "This runtime does not hold a subagent to its agent definition's hooks and block a call when one fails, so its "
+        "subagent runs without its guard and its prompt is its only boundary."
     ),
-    "user-only-start": "A headless copilot -p session cannot start it; start it from an interactive session.",
+    "user-only-start": "A headless session of this runtime cannot start it; start it from an interactive session.",
     "sandbox-network": "Its network calls need network access, which this runtime's default sandbox turns off.",
     "write-outside-workspace": (
         "It writes outside the working directory and the temporary folder, or in a repository's .git, which this "
@@ -212,12 +212,12 @@ CAPABILITY_GUIDES = {
 }
 # Copilot CLI starts subagents, but its `copilot -p` neither expands /<skill> for a user-only skill nor lets the model
 # start one (Copilot CLI 1.0.91; see docs/copilot-support.md). Workflow is Claude Code's alone. Codex and Copilot CLI
-# run hooks, but Codex lets a tool call through when a hook fails or times out, and Copilot CLI when one times out,
-# where Claude Code's agent definition blocks it, so a guard there holds only when it runs (the fail-closed decision in
-# docs/design.md). Codex's default
-# sandbox gives commands no network until a setting opens it ("Network access" in docs/codex-support.md), and lets them
-# write in the working directory and the temporary folder alone, its .git left out ("Writing outside the workspace"
-# there). Copilot CLI's local sandbox is off by default, so its commands write wherever the user can
+# run hooks, but a Codex agent definition cannot declare one, and Copilot CLI lets a tool call through when one times
+# out, where Claude Code's agent definition declares its guard and blocks the call (the fail-closed decision in
+# docs/design.md). Codex's default sandbox gives commands no network until a setting opens it ("Network access" in
+# docs/codex-support.md), and lets them write in the working directory and the temporary folder alone, its .git left
+# out ("Writing outside the workspace" there). Copilot CLI's local sandbox is off by default, so its commands write
+# wherever the user can
 # (https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes,
 # "Local sandboxing"). On Windows,
 # Claude Code's Bash tool is Git Bash, while Codex runs every command through PowerShell ("PowerShell app execution
