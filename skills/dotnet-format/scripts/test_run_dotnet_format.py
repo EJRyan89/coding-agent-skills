@@ -42,6 +42,9 @@ SDK_PROJECT = '<Project Sdk="Microsoft.NET.Sdk"></Project>\n'
 LEGACY_PROJECT = '<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></Project>\n'
 WEB_PROJECT = '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>\n'
 CSHARP_PROJECT_TYPE = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}"
+# Signal 6, which ends a .NET program an unhandled exception ends on Linux and macOS: Windows numbers SIGABRT 22, so
+# Python there has no name for 6.
+SIGNAL_6 = "signal 6" if sys.platform == "win32" else "SIGABRT"
 # A file outside the repository as dotnet-format names it on this platform, and as the formatter reports it.
 OUTSIDE_FILE, OUTSIDE_REPORTED = (
     ("C:\\elsewhere\\Generated.cs", "C:/elsewhere/Generated.cs")
@@ -936,8 +939,10 @@ class MainTests(unittest.TestCase):
         )
         for code, stated in (
             (1, "1"),
-            (-6, "-6 (status SIGABRT)"),  # how a .NET program an unhandled exception ends exits on Linux and macOS
-            (3_762_504_530, "3762504530 (status 0xE0434352)"),  # and on Windows
+            (-15, "-15 (status SIGTERM)"),
+            # How a .NET program an unhandled exception ends exits, on Linux and macOS, then on Windows.
+            (-6, f"-6 (status {SIGNAL_6})"),
+            (3_762_504_530, "3762504530 (status 0xE0434352)"),
         ):
             with self.subTest(code=code):
                 lines = self.assert_failed(
