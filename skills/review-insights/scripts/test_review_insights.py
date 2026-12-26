@@ -2786,14 +2786,18 @@ class KeptDecisionTests(InsightFixture):
         }
         aside = self.root / "aside"
         for name, place in places.items():
-            for in_its_place in ("nothing", "a file"):
+            for in_its_place in ("nothing", "a file", "a link to nothing"):
                 with self.subTest(place=name, there=in_its_place):
                     place.rename(aside)
                     if in_its_place == "a file":
                         place.write_text("not a folder", encoding="utf-8")
+                    elif in_its_place == "a link to nothing":
+                        place.symlink_to(self.root / "away", target_is_directory=True)
                     result = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
-                    if name == "its pulls" and in_its_place == "a file":
-                        self.assertFailed(result, "not a directory")
+                    if in_its_place == "a file":
+                        self.assertFailed(result, f"not a directory: {str(place)!r}")
+                    elif in_its_place == "a link to nothing" and name != "its pulls":
+                        self.assertFailed(result, f"a link to a folder that is not there: {str(place)!r}")
                     else:
                         gone = "owner/other" if name in {"the archive", "the owner"} else "owner/repo"
                         self.assertFailed(

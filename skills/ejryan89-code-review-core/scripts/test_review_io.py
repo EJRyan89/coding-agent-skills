@@ -360,7 +360,7 @@ class ReadJsonRefusedForAMomentTests(unittest.TestCase):
         return value, waits
 
 
-class RefuseFileAboveTests(unittest.TestCase):
+class RequireFolderAboveTests(unittest.TestCase):
     """A file in the place of a folder above a path, which the system reports as nothing at the path."""
 
     @override
@@ -376,7 +376,7 @@ class RefuseFileAboveTests(unittest.TestCase):
                 place.parent.mkdir(parents=True, exist_ok=True)
                 place.write_text("kept", encoding="utf-8")
                 with self.assertRaises(NotADirectory) as refused:
-                    review_io.refuse_file_above(self.path)
+                    review_io.require_folder_above(self.path)
                 self.assertEqual(str(place), refused.exception.filename)
                 with self.assertRaisesRegex(
                     review_io.FileUnreadable, rf"\ACannot read valid JSON from {re.escape(str(self.path))}: "
@@ -386,9 +386,29 @@ class RefuseFileAboveTests(unittest.TestCase):
                 self.assertEqual("kept", place.read_text(encoding="utf-8"))
                 place.unlink()
 
+    def test_a_link_to_nothing_above_a_missing_path_is_refused_as_one_never_as_no_record(self) -> None:
+        # No folder can be made through it, so it is never a store not made yet: a disk that is not mounted, say.
+        for place in (self.path.parent.parent, self.path.parent):
+            with self.subTest(place=place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.symlink_to(self.root / "away", target_is_directory=True)
+                with self.assertRaises(review_io.FileUnreadable) as unreadable:
+                    record_present(self.path)
+                self.assertEqual(
+                    f"Cannot read valid JSON from {self.path}: [Errno {errno.ENOENT}] a link to a folder that is not "
+                    f"there: {str(place)!r}",
+                    str(unreadable.exception),
+                )
+                self.assertNotIsInstance(unreadable.exception.__cause__, file_presence.ABSENT)
+                self.assertFalse((self.root / "away").exists())
+                (self.root / "away").mkdir()
+                self.assertFalse(record_present(self.path), "the folder is back and holds no record")
+                (self.root / "away").rmdir()
+                place.unlink()
+
     def test_folders_not_made_yet_hold_no_record(self) -> None:
         self.assertFalse(record_present(self.path))
-        review_io.refuse_file_above(self.path)
+        review_io.require_folder_above(self.path)
         self.path.parent.mkdir(parents=True)
         self.assertFalse(record_present(self.path))
 
