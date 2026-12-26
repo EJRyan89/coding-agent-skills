@@ -43,7 +43,14 @@ import review_runtime
 import review_snapshot
 import review_source
 from flat_text import flat_text
-from review_documents import ExtractionRefused, document_diff, document_format, extract, locations
+from review_documents import (
+    ExtractionRefused,
+    document_diff,
+    document_format,
+    extract,
+    locations,
+    reviewed_by_design,
+)
 from review_guard import read_log
 from review_runtime import (
     RuntimeContractError,
@@ -509,6 +516,14 @@ class ExtractionTests(unittest.TestCase):
         self.assertIsNone(document_format("docs/design.odt"))
         self.assertIsNone(document_format("docs.docx/readme"))
         self.assertIsNone(document_format("docx"))
+
+    def test_the_design_reviewer_takes_a_document_by_its_suffix_in_any_case(self) -> None:
+        for path in ("a.md", "a.MARKDOWN", "docs/a.txt", "a.b.rst", "a.adoc", "docs/A.Docx", "a.pdf"):
+            with self.subTest(path=path):
+                self.assertTrue(reviewed_by_design(path))
+        for path in ("a.py", "docs.md/a.py", "docs.md/a", ".md", "md", "a.mdx", "a.odt", "a.md.bak"):
+            with self.subTest(path=path):
+                self.assertFalse(reviewed_by_design(path))
 
     def test_locations_name_the_paragraph_the_row_and_the_heading_above(self) -> None:
         text = "[P1] # Scope\n[P3] Body\n[P4 R2] | a |\nunlabelled\n"

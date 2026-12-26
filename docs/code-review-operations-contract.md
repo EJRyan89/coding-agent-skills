@@ -651,6 +651,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | `unavailable_sources` | array | yes | Distinct changed files whose source the snapshot could not provide, so reviewers saw only their diff, and changed paths no reviewer prompt can carry safely, which no reviewer was given. One makes the verdict `INCOMPLETE` unless findings request changes. |
 | `uncovered_files` | array | no | Distinct changed files no specialist covers and no specialist that shares its files reviews, left unreviewed because the manifest sets `uncovered` to `ignore`. A deliberate opt-out that does not change the verdict. |
 | `unreviewed_files` | object | no | Keyed by the path of each changed binary file of a type the review does not read, as the [request's](#request-coverage-requestcoverage) lists it; each value is the lowercase suffix its name ends in that matched. Never one of `unavailable_sources`, and does not change the verdict. Only in a `schema_version` `2` record. |
+| `documents_without_reviewer` | array | no | Distinct changed documents a repository's own entrypoint reviewer was given with the rest of the change and no document reviewer read: each changed file the head holds with a suffix `review-document` sends to its design reviewer. Does not change the verdict. Absent when there is none, when the reviewer is not an entrypoint, and from older records, whose report says nothing of it. |
 
 #### Reviewer that ran (`record.review.reviewers[]`)
 
