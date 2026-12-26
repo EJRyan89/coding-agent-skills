@@ -3,15 +3,18 @@ from a table."""
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
 from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, stat_failing_at
@@ -34,10 +37,10 @@ class HeldStateTests(CleanupTestCase):
     def held(self, answers: Mapping[str, GitResult]) -> str:
         """held_state against a Git that answers each subcommand from `answers`, by its name."""
 
-        def answering(command: Sequence[str], timeout: float) -> GitResult:
+        def answering(command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None) -> GitResult:
             return next(answer for name, answer in answers.items() if name in command)
 
-        return rc.held_state(rc.Services(git=GitClient(answering)), str(self.worktree))
+        return rc.held_state(rc.Services(git=GitClient(answering, input_runner=answering)), str(self.worktree))
 
     def answers(self, **changed: GitResult) -> dict[str, GitResult]:
         """What a worktree with no operation under way, no refs of its own, and one marked file answers."""
@@ -50,6 +53,40 @@ class HeldStateTests(CleanupTestCase):
             "hash-object": GitResult(0, f"{'a' * 40}\n", ""),
             **{name.replace("_", "-"): answer for name, answer in changed.items()},
         }
+
+    def test_however_many_and_long_the_marked_paths_no_command_outgrows_a_command_line_and_each_edit_is_named(
+        self,
+    ) -> None:
+        for count in (1, 300):
+            paths = [f"{'folder/' * 48}{number:04}.txt" for number in range(count)]
+            # Each file's object is its number, and the last one's is not the index's.
+            objects = [f"{number + 1:040x}" for number in range(count)]
+            indexed = [*objects[:-1], "f" * 40]
+            listed = "".join(f"S 100644 {held} 0\t{path}\0" for held, path in zip(indexed, paths, strict=True))
+            answers = {"ls-files": listed, "hash-object": "".join(f"{name}\n" for name in objects)}
+            hashed: list[str] = []
+
+            def run(
+                command: Sequence[str],
+                timeout: float,
+                *,
+                input_bytes: bytes | None = None,
+                answers: dict[str, str] = answers,
+                hashed: list[str] = hashed,
+            ) -> GitResult:
+                self.assertLess(len(subprocess.list2cmdline(command)), 32_767)
+                if input_bytes is not None:
+                    hashed += [line.strip('"') for line in input_bytes.decode("utf-8").splitlines()]
+                return GitResult(0, next(answers[word] for word in command if word in answers), "")
+
+            with (
+                self.subTest(count),
+                mock.patch.object(file_presence, "is_occupied", return_value=True),
+                mock.patch.object(rc, "is_plain_file", return_value=True),
+            ):
+                services = rc.Services(git=GitClient(run, input_runner=run))
+                self.assertEqual([paths[-1]], rc.hidden_edits(services, str(self.worktree)))
+                self.assertEqual(paths, hashed)
 
     def test_a_worktree_git_answers_for_in_full_holds_nothing(self) -> None:
         self.assertEqual("", self.held(self.answers()))

@@ -175,8 +175,6 @@ WORKTREE_REFS = ("refs/worktree/", "refs/bisect/", "refs/rewritten/")
 SKIP_WORKTREE_TAG = "S"
 # File modes whose content `git hash-object` reads from the file itself.
 REGULAR_MODES = ("100644", "100755")
-# How many paths one `git hash-object` names, so its command line stays inside Windows' limit.
-HASHED_PER_CALL = 100
 # How many paths the reason a worktree was kept names before it counts the rest, so a worktree full of them does not
 # flood the line. What a removal deleted is named in full, since nothing else records it.
 NAMED_PATHS = 5
@@ -338,15 +336,15 @@ def reason(result: GitResult) -> str:
 # Git ------------------------------------------------------------------------------------------------------------
 
 
-def git(services: Services, directory: str | Path, *arguments: str) -> GitResult:
+def git(services: Services, directory: str | Path, *arguments: str, input_bytes: bytes | None = None) -> GitResult:
     try:
-        return services.git.run(["--no-optional-locks", *arguments], directory=directory)
+        return services.git.run(["--no-optional-locks", *arguments], directory=directory, input_bytes=input_bytes)
     except git_client.GitError as exc:
         raise GitUnavailable(f"could not run git: {exc}") from exc
 
 
-def git_output(services: Services, directory: str | Path, *arguments: str) -> str:
-    result = git(services, directory, *arguments)
+def git_output(services: Services, directory: str | Path, *arguments: str, input_bytes: bytes | None = None) -> str:
+    result = git(services, directory, *arguments, input_bytes=input_bytes)
     if result.returncode != 0:
         raise CleanupError(f"{git_client.command_name(arguments)} failed in {directory}: {reason(result)}")
     return result.stdout
@@ -1592,12 +1590,12 @@ def hidden_edits(services: Services, path: str) -> list[str]:
             compared.append((name, sha))
         else:
             edited.append(name)
-    for start in range(0, len(compared), HASHED_PER_CALL):
-        batch = compared[start : start + HASHED_PER_CALL]
-        hashes = git_client.output_lines(git_output(services, path, "hash-object", "--", *(name for name, _ in batch)))
-        if len(hashes) != len(batch):
+    if compared:
+        given = git_client.path_lines(name for name, _ in compared)
+        hashes = git_client.output_lines(git_output(services, path, "hash-object", "--stdin-paths", input_bytes=given))
+        if len(hashes) != len(compared):
             raise CleanupError(f"git hash-object did not hash each marked file of worktree {path}")
-        edited += [name for (name, indexed), hashed in zip(batch, hashes, strict=True) if hashed != indexed]
+        edited += [name for (name, indexed), hashed in zip(compared, hashes, strict=True) if hashed != indexed]
     return sorted(edited)
 
 

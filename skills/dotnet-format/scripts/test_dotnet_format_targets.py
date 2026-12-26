@@ -243,12 +243,12 @@ class Services(targets.Services):
 
         self.directories: list[Path] = []
 
-        def git(command: Sequence[str], timeout: float) -> GitResult:
+        def git(command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None) -> GitResult:
             # Recorded without `-C <directory>`, the way the commands read.
             self.calls.append([command[0], *command[3:]])
             if command[3] == "fetch":
                 return GitResult(128, "", "")
-            result = git_client.subprocess_runner(command, timeout)
+            result = git_client.subprocess_runner(command, timeout, input_bytes=input_bytes)
             if git_client.subcommand(command[3:]) == "ls-files" and "--others" in command:
                 return GitResult(result.returncode, result.stdout + "".join(f"{name}\0" for name in untracked), "")
             return result
@@ -264,7 +264,7 @@ class Services(targets.Services):
             return gh
 
         super().__init__(
-            git=GitClient(git),
+            git=GitClient(git, input_runner=git),
             gh=gh_in,
             which=lambda name: (
                 name if (name == "gh" and gh_output is not None) or (name == "dotnet" and dotnet) else None

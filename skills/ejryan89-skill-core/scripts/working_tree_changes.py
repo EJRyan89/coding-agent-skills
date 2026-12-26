@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import git_worktrees
-from git_client import GitClient, GitError, nul_fields, output_line, output_lines
+from git_client import GitClient, GitError, nul_fields, output_line, output_lines, path_lines
 from path_containment import text_without_extended_prefix
 from tree_reader import TreeReader, TreeRefused
 
@@ -47,8 +47,6 @@ UNTRACKED = "?"
 RAW_RECORD = re.compile(
     r":(?P<old>[0-7]{6}) (?P<new>[0-7]{6}) (?P<before>[0-9a-f]+) (?P<after>[0-9a-f]+) (?P<status>[A-Z])"
 )
-# Paths given to one `hash-object`, so its command line stays well inside every platform's limit.
-HASH_BATCH = 200
 
 
 @dataclass(frozen=True)
@@ -130,12 +128,12 @@ def _unchanged(client: GitClient, directory: str | Path, records: list[_Record])
                 same.add(record.path)
         elif record.old_mode != LINK and kind == "file":
             files.append(record)
-    for start in range(0, len(files), HASH_BATCH):
-        batch = files[start : start + HASH_BATCH]
-        hashes = output_lines(client.output(["hash-object", "--", *(record.path for record in batch)], directory=top))
-        if len(hashes) != len(batch):
-            raise GitError(f"git hash-object printed {len(hashes)} objects for {len(batch)} files")
-        same |= {record.path for record, hashed in zip(batch, hashes, strict=True) if hashed == record.before}
+    if files:
+        given = path_lines(record.path for record in files)
+        hashes = output_lines(client.output(["hash-object", "--stdin-paths"], directory=top, input_bytes=given))
+        if len(hashes) != len(files):
+            raise GitError(f"git hash-object printed {len(hashes)} objects for {len(files)} files")
+        same |= {record.path for record, hashed in zip(files, hashes, strict=True) if hashed == record.before}
     return same
 
 

@@ -785,6 +785,15 @@ class NulListingTests(unittest.TestCase):
         self.assertLess(len(reason), 600)
 
 
+class PathLinesTests(unittest.TestCase):
+    def test_each_path_is_one_line_quoted_as_git_quotes_a_name(self) -> None:
+        self.assertEqual(b"", git_client.path_lines([]))
+        self.assertEqual(
+            b'"-a b.cs"\n"x\\ny"\n"\\"q\\""\n"b\\\\n"\n"r\r"\n"\xc3\xa9\xff"\n',
+            git_client.path_lines(["-a b.cs", "x\ny", '"q"', "b\\n", "r\r", "\u00e9\udcff"]),
+        )
+
+
 class NamesTests(unittest.TestCase):
     def test_names_runs_the_listing_with_z_after_its_subcommand_and_splits_on_nul(self) -> None:
         runner, calls = scripted(
