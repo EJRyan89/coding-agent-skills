@@ -23,20 +23,13 @@ NEEDED_TO_DEPLOY = "needed to deploy"
 CODEX_SANDBOX_SECTION = '"Windows sandbox mode" in docs/codex-support.md'
 PYTHON_ALIAS_SECTION = '"Python app execution aliases" in docs/codex-support.md'
 POWERSHELL_ALIAS_SECTION = '"PowerShell app execution alias" in docs/codex-support.md'
-# What check asks for when a tool needed to deploy is missing, outdated, or unusable, keyed by
-# (missing, outdated, unusable): every kind of problem the deploy tools have is named, none in place of another.
+# What check asks for when a tool needed to deploy is missing or unusable, keyed by (missing, unusable): every kind of
+# problem the deploy tools have is named, none in place of another. None of them has a floor check holds it to but
+# Python's, which every entry point checks before check can run.
 BLOCKED_LEADS = {
-    (True, False, False): "Install the missing tools",
-    (False, True, False): "Update the outdated tools",
-    (False, False, True): "Put right what each unusable tool's line names",
-    (True, True, False): "Install the missing tools and update the outdated ones",
-    (True, False, True): "Install the missing tools and put right what each unusable tool's line names",
-    (False, True, True): "Update the outdated tools and put right what each unusable tool's line names",
-    (
-        True,
-        True,
-        True,
-    ): "Install the missing tools, update the outdated ones, and put right what each unusable tool's line names",
+    (True, False): "Install the missing tools",
+    (False, True): "Put right what each unusable tool's line names",
+    (True, True): "Install the missing tools and put right what each unusable tool's line names",
 }
 
 
@@ -104,13 +97,9 @@ def _git_deploy_line() -> ReportLine:
 
 
 def _deploy_lines(checkout: bool) -> list[ReportLine]:
-    python = tools.python_version()
+    label = f"Python {tools.format_version(tools.python_version())}"
     minimum = tools.format_version(tools.MINIMUM_PYTHON)
-    label = f"Python {tools.format_version(python)}"
-    if python < tools.MINIMUM_PYTHON:
-        lines = [ReportLine(label, "OUTDATED", f"{NEEDED_TO_DEPLOY}; needs {minimum} or newer")]
-    else:
-        lines = [ReportLine(label, "FOUND", f"{NEEDED_TO_DEPLOY}; {minimum} or newer")]
+    lines = [ReportLine(label, "FOUND", f"{NEEDED_TO_DEPLOY}; {minimum} or newer")]
     for tool in tools.DEPLOY_TOOLS:
         try:
             probe = tools.probe(tool)
@@ -339,7 +328,7 @@ def execute(namespace: argparse.Namespace, paths: Paths) -> int:
     warn_ignored_home(paths.home)
     print_report("CHECK", CHECK_ACTIONS, [*deploy_lines, *skill_lines])
     actions = {line.action for line in deploy_lines}
-    lead = BLOCKED_LEADS.get(("MISSING" in actions, "OUTDATED" in actions, "UNUSABLE" in actions))
+    lead = BLOCKED_LEADS.get(("MISSING" in actions, "UNUSABLE" in actions))
     if lead is not None:
         print(f'{lead} before deploying; see "Installing the tools" in')
         print("docs/installation.md. Open a new terminal afterwards so the tools are on PATH.")
