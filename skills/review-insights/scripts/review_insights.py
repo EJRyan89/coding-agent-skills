@@ -673,10 +673,11 @@ def not_raised(
     return sorted(kept, key=lambda item: (_rec_number(item) or 0, item["id"]))
 
 
-def _record_key(record: dict[str, Any]) -> tuple[str, int, int]:
-    """The review a report's record entry names, whatever path the archive was at: its repository, pull request, and
-    version."""
-    return record["repository"].lower(), record["pull_number"], record["review_version"]
+def _record_key(record: dict[str, Any]) -> tuple[str, int, int, str]:
+    """The review a report's record entry names, whatever path the archive was at: its repository, pull request,
+    version, and payload hash. A record is written once, so another hash is another review, as one an archive that
+    started again gave the same version is."""
+    return record["repository"].lower(), record["pull_number"], record["review_version"], record["payload_sha256"]
 
 
 def refuse_absent_archive(json_path: Path, archive_root: Path, named: Iterable[dict[str, Any]]) -> None:
@@ -692,9 +693,8 @@ def refuse_absent_archive(json_path: Path, archive_root: Path, named: Iterable[d
 
 
 def missing_records(named: Iterable[dict[str, Any]], held: Iterable[ReviewRecord]) -> list[dict[str, Any]]:
-    """The records of `named`, the entries of an earlier run of the report, that name no review of `held`, each once.
-    A record another tool wrote again, or a review an archive that started again gave the same version, is held."""
-    present = {review_key(record) for record in held}
+    """The records of `named`, the entries of an earlier run of the report, that name no review of `held`, each once."""
+    present = {(*review_key(record), artifact_hashes(record)["payload_sha256"]) for record in held}
     missing = {_record_key(record): record for record in named if _record_key(record) not in present}
     return [missing[key] for key in sorted(missing)]
 

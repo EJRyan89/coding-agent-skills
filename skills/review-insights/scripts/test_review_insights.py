@@ -2733,6 +2733,12 @@ class KeptDecisionTests(InsightFixture):
         self.decide(json_path, "REC-001", "--category", "Correctness", "--flags", "none", "accepted", "--note", "Mine")
         return json_path
 
+    def payload(self, json_path: Path, repository: str) -> str:
+        """The hash of the one review of `repository` the report analyzed."""
+        records = json.loads(json_path.read_text(encoding="utf-8"))["records"]
+        [payload] = [record["payload_sha256"] for record in records if record["repository"] == repository]
+        return str(payload)
+
     def written(self) -> dict[str, bytes]:
         return {str(path): path.read_bytes() for path in self.summary.rglob("*") if path.is_file()}
 
@@ -2825,6 +2831,28 @@ class KeptDecisionTests(InsightFixture):
         self.assertRaisedAgain(json_path, "RECOMMENDATION REC-001 Correctness findings=1 decision=accepted flags=none")
         self.assertEqual([], json.loads(json_path.read_text(encoding="utf-8"))["missing_records"])
         self.assertNotIn("no longer in the archive", json_path.with_suffix(".md").read_text(encoding="utf-8"))
+
+    def test_a_review_an_archive_that_started_again_gave_the_same_version_is_not_the_lost_one(self) -> None:
+        json_path = self.reviewed()
+        lost = [self.payload(json_path, "owner/repo")]
+        for run, category in (("once", "Security"), ("again", "Naming")):
+            with self.subTest(started=run):
+                shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+                self.commit("owner/repo", 7, [category])
+                self.report()
+                markdown = self.assertKept(json_path)
+                self.assertIn(
+                    f"\nRecords no longer in the archive: {len(lost)}, so these counts are not complete\n", markdown
+                )
+                missing = json.loads(json_path.read_text(encoding="utf-8"))["missing_records"]
+                self.assertEqual(
+                    [("owner/repo", 7, 1, payload) for payload in sorted(lost)],
+                    [
+                        (item["repository"], item["pull_number"], item["review_version"], item["payload_sha256"])
+                        for item in missing
+                    ],
+                )
+                lost.append(self.payload(json_path, "owner/repo"))
 
     def test_an_archive_that_goes_away_after_every_record_was_moved_out_is_still_refused(self) -> None:
         json_path = self.reviewed()
@@ -2983,6 +3011,12 @@ class KeptDecisionTests(InsightFixture):
                 "records[0] must name",
             ),
         }
+        for field, entry in (("records", report["records"][0]), ("missing_records", missing)):
+            for number in ("7", True):
+                broken[f"{field} with pull request {number!r}"] = (
+                    {**report, field: [{**entry, "pull_number": number}]},
+                    f"{field}[0] must name",
+                )
         for name, (value, reason) in broken.items():
             with self.subTest(report=name):
                 json_path.write_text(json.dumps(value), encoding="utf-8")
