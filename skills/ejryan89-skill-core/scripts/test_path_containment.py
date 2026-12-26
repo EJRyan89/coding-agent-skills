@@ -427,6 +427,21 @@ class ExtendedPrefixTests(unittest.TestCase):
             with self.subTest(path=spelled):
                 self.assertEqual(Path(spelled), path_containment.without_extended_prefix(Path(spelled)))
 
+    def test_a_text_with_no_prefix_is_given_back_as_written(self) -> None:
+        for text in ("", "./a", "a//b", "a/", "/a/./b/"):
+            with self.subTest(text=text):
+                self.assertEqual(text, path_containment.text_without_extended_prefix(text))
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows spells a path with an extended-length prefix")
+    def test_only_the_prefix_leaves_a_text(self) -> None:
+        cases = {
+            "\\\\?\\C:\\a\\\\b\\": "C:\\a\\\\b\\",
+            "\\\\?\\UNC\\host\\share\\a\\": "\\\\host\\share\\a\\",
+        }
+        for text, plain in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(plain, path_containment.text_without_extended_prefix(text))
+
 
 class PosixWithinTests(unittest.TestCase):
     def test_a_name_in_the_folder_is_within_and_the_folder_itself_only_when_not_strict(self) -> None:

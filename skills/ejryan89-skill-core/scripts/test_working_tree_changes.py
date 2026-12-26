@@ -15,7 +15,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import tree_reader
 import working_tree_changes
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from test_folder_walk import reached, recording
@@ -145,6 +144,29 @@ class UnchangedFileTests(RepositoryTestCase):
         with recording(touched):
             self.assertEqual([], self.listed())
         self.assertEqual([], reached(touched, [link], outside))
+
+    @LINKABLE
+    def test_a_touched_unchanged_link_is_settled_by_the_text_git_stores_whatever_its_form(self) -> None:
+        # Git stores `./`, a repeated separator, and a trailing one as the link holds them, and a separator as `/`,
+        # which Windows gives back as `\\`.
+        links = {
+            "dotted": "./text.txt",
+            "nested": "folder/inner.txt",
+            "doubled": "folder//inner.txt",
+            "ended": "folder/",
+        }
+        self.write("folder/inner.txt", b"inner\n")
+        for name, target in links.items():
+            os.symlink(target, self.repository / name)  # noqa: PTH211 - Path would rewrite the text
+        self.git(self.repository, "add", ".")
+        self.commit("links")
+        self.touch(*links)
+        self.assertEqual([], self.listed())
+
+    def test_a_link_s_text_is_hashed_with_the_separators_git_stores(self) -> None:
+        for separator, text, stored in (("\\", "docs\\a.md", b"docs/a.md"), ("/", "docs\\a.md", b"docs\\a.md")):
+            with self.subTest(separator=separator), mock.patch.object(working_tree_changes.os, "sep", separator):
+                self.assertEqual(stored, working_tree_changes.stored_link_text(text))
 
 
 class BatchTests(RepositoryTestCase):
@@ -437,7 +459,7 @@ class FailureTests(unittest.TestCase):
                         "rev-parse": GitResult(0, f"{top}\n", ""),
                     }
                 )
-                with mock.patch.object(tree_reader.TreeReader, "link_text", side_effect=raised):
+                with mock.patch.object(os, "readlink", side_effect=raised):
                     self.assertEqual([Change("M", "link")], changed_since(client, top, "base"))
                 self.assertNotIn("hash-object", [word for call in calls for word in call])
 

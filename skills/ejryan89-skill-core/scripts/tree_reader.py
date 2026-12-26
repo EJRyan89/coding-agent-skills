@@ -56,7 +56,7 @@ from atomic_file import is_read_only, present_when_replaced, read_refusals, whil
 from dotnet_solution import FileRefused, decode_text, entry_key, lexical_absolute, read_bounded, refusal
 from folder_walk import SKIPPED_FOLDERS, LeadsOutside, Walk, followed_inside, walk_files
 from folders_up import folders_up
-from link_probe import is_link_or_junction
+from link_probe import is_link_or_junction, link_text
 from path_keys import name_matches, opens_as
 
 # Why a path is refused when a `..` in it, taken after the links before it are followed, climbs above the tree's top.
@@ -157,10 +157,10 @@ class TreeReader:
         return is_link_or_junction(path)
 
     def link_text(self, path: Path) -> str:
-        """The text of the link at `path`, read from the link itself, never followed, after the folder holding it is
-        judged: a place outside the tree it names is never reached."""
+        """The text of the link at `path` as `link_probe.link_text` gives it, never followed, after the folder holding
+        it is judged: a place outside the tree it names is never reached."""
         self.judged(path.parent)
-        return str(path.readlink())
+        return link_text(path)
 
     def opens_as(self, path: Path, name: str) -> bool:
         """`path_keys.opens_as` after the folder holding `path` is judged: whether that folder gives `path`'s own entry

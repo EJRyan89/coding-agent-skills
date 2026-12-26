@@ -264,13 +264,55 @@ class ReplaceTrackedTests(unittest.TestCase):
     @LINKABLE
     def test_a_link_at_the_file_s_path_passes_since_the_replace_takes_its_place(self) -> None:
         (self.root / "dangling.md").symlink_to(self.outside / "created.md")
-        (self.root / "to-folder.md").symlink_to(self.outside, target_is_directory=True)
-        for relative in ("dangling.md", "to-folder.md"):
-            with self.subTest(relative=relative):
-                refuse_unreplaceable(self.root, Path(relative))
-                replace_tracked(self.root, Path(relative), "inside\n")
-                self.assertEqual("inside\n", (self.root / relative).read_text(encoding="utf-8"))
+        refuse_unreplaceable(self.root, Path("dangling.md"))
+        replace_tracked(self.root, Path("dangling.md"), "inside\n")
+        self.assertEqual("inside\n", (self.root / "dangling.md").read_text(encoding="utf-8"))
         self.assertEqual([], list(self.outside.iterdir()))
+
+    @LINKABLE
+    def test_a_link_to_a_folder_is_refused_only_where_the_replace_would_refuse_it(self) -> None:
+        link = self.root / "to-folder.md"
+        link.symlink_to(self.outside, target_is_directory=True)
+        if sys.platform == "win32":
+            with self.assertRaises(IsADirectoryError) as raised:
+                refuse_unreplaceable(self.root, Path("to-folder.md"))
+            self.assertEqual(("a link to a folder is in the file's place", str(link)), self.reason(raised.exception))
+            with self.assertRaises(PermissionError):
+                replace_tracked(self.root, Path("to-folder.md"), "inside\n")
+            self.assertTrue(link.is_symlink())
+        else:
+            refuse_unreplaceable(self.root, Path("to-folder.md"))
+            replace_tracked(self.root, Path("to-folder.md"), "inside\n")
+            self.assertEqual("inside\n", link.read_text(encoding="utf-8"))
+        self.assertEqual([], list(self.outside.iterdir()))
+
+    @LINKABLE
+    def test_a_link_the_system_keeps_as_a_folder_is_refused_naming_it(self) -> None:
+        # Windows marks a link made to a folder as one; its metadata stands in on every platform.
+        link = self.root / "to-folder.md"
+        link.symlink_to(self.outside, target_is_directory=True)
+        real = Path.lstat
+
+        def lstat(path: Path) -> Any:
+            if path != link:
+                return real(path)
+            marked = stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
+            return types.SimpleNamespace(st_mode=real(path).st_mode, st_file_attributes=marked)
+
+        with mock.patch.object(Path, "lstat", lstat), self.assertRaises(IsADirectoryError) as raised:
+            refuse_unreplaceable(self.root, Path("to-folder.md"))
+        self.assertEqual(("a link to a folder is in the file's place", str(link)), self.reason(raised.exception))
+
+    def test_a_folder_in_the_file_s_place_is_refused_naming_it(self) -> None:
+        (self.root / "notes.md").mkdir()
+        with self.assertRaises(IsADirectoryError) as raised:
+            refuse_unreplaceable(self.root, Path("notes.md"))
+        expected = ("a folder is in the file's place", str(self.root / "notes.md"))
+        self.assertEqual(expected, self.reason(raised.exception))
+
+    def reason(self, error: OSError) -> tuple[str | None, str]:
+        """What `error` says went wrong, and the path it names."""
+        return error.strerror, str(error.filename)
 
     def test_the_root_itself_is_the_caller_s_choice_and_a_missing_folder_ends_the_walk(self) -> None:
         linked_root = self.outside.parent / "linked-root"

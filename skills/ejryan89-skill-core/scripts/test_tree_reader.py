@@ -253,10 +253,17 @@ class FileLinkTests(TreeReaderCase):
         self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
         self.assertEqual([], reached(touched, [link, out], self.outside))
 
-    @unittest.skipIf(sys.platform == "win32", "Windows takes a `..` as text before it follows a link")
+    def test_a_link_s_text_is_given_as_the_link_holds_it(self) -> None:
+        for text in (f".{os.sep}Lib", f"Lib{os.sep}"):
+            with self.subTest(text=text):
+                link = self.root / "Spelled"
+                os.symlink(text, link, target_is_directory=True)  # noqa: PTH211 - Path would drop part of the text
+                self.assertEqual(text, self.reader.link_text(link))
+                link.unlink()
+
     def test_a_dot_dot_after_a_link_to_the_trees_own_folder_climbs_out_and_is_refused(self) -> None:
         # `Here` leads to the tree's top, so `Here/../outside` is outside once Linux and macOS follow it, though its
-        # text reads as inside.
+        # text reads as inside; the reader takes both readings on every platform.
         (self.root / "Here").symlink_to(".", target_is_directory=True)
         path = self.root / "Here" / ".." / "outside" / "Out.csproj"
         touched: list[tuple[str, bool]] = []
