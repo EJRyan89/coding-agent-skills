@@ -187,6 +187,10 @@ TREE_READ_ALLOWED = {
         "lists a repository's review records under the configured archive_root: the pipeline's own store",
         ("create_report",),
     ),
+    "refuse_absent_archive": (
+        "asks whether a repository's folder of reviews is under the configured archive_root: the pipeline's own store",
+        ("create_report",),
+    ),
     "_review_history": (
         "lists a pull request's review versions under the configured archive_root: the pipeline's own store",
         ("read_ledgers", "anchored_flags"),
