@@ -1383,6 +1383,17 @@ class RunTests(RuntimeCanaryTestCase):
                 [],
                 "exited with code 3 before running a script from the skill and printed nothing on stderr",
             ),
+            (
+                Completed(-15, "", ""),
+                [],
+                "exited with code -15 (status SIGTERM) before running a script from the skill and printed nothing on "
+                "stderr",
+            ),
+            (
+                Completed(3_221_225_477, "", "stopped\n"),
+                [],
+                "exited with code 3221225477 (status 0xC0000005) before running a script from the skill: stopped",
+            ),
             # The reason the runtime gave on stderr, on one line, follows its exit code.
             (
                 Completed(3, "{}\n", "Error: the model\nis not available\n"),

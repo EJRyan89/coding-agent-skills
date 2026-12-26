@@ -193,6 +193,7 @@ from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, output_line
 from link_probe import is_plain_directory
 from path_containment import resolved_path, within
+from process_exit import stated_exit
 from release_tags import last_release
 from runtime_support import NAMED_RUNTIMES, RUNTIME_NAMES, RuntimeTable
 from seconds_option import positive_seconds
@@ -1113,7 +1114,7 @@ def verdict(
         # What the runtime said on stderr, on one bounded line, as the reason it gave; its stdout is the event stream
         # the verdict above reads.
         said = reason_line(completed.stderr)
-        reason = f"exited with code {completed.returncode} before running a script from the skill" + (
+        reason = f"exited with code {stated_exit(completed.returncode)} before running a script from the skill" + (
             f": {said}" if said else " and printed nothing on stderr"
         )
     else:

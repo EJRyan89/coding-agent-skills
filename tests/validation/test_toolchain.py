@@ -867,6 +867,15 @@ def test_a_failed_exit_or_output_that_is_not_a_list_is_a_failure_naming_the_stat
     assert str(raised.value).startswith(f"Could not run (exit code {result.returncode}):\n")
 
 
+@pytest.mark.parametrize(
+    ("code", "stated"), [(-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")]
+)
+def test_a_pwsh_ended_after_it_printed_is_a_failure_naming_the_status(code: int, stated: str) -> None:
+    with pytest.raises(AssertionError) as raised:
+        run_script(platform_support.ToolResult(code, "partial\n"))
+    assert str(raised.value).startswith(f"Could not run (exit code {stated}):\n")
+
+
 class PytestPrerequisiteFixtures(unittest.TestCase):
     def test_missing_pytest_is_reported_with_the_install_command(self) -> None:
         self.assertIn(("pytest", "pytest", toolchain.find_pytest), toolchain.PREREQUISITES)
