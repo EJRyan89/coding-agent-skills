@@ -1,5 +1,5 @@
-"""The one reader of the files a unified diff changes: each file's paths, where its head lands under a root, and its
-hunks; and the lines a review's condition names the paths it refused by.
+"""The files a unified diff changes: each file's paths, where its head lands under a root, and its hunks; and the lines
+a review's condition names the paths it refused by.
 
 A review's conditions read a pull request's diff through it, and implement-change's local checks read the change since
 the base through it, so all take a diff's files, its renames and copies, and its refused paths alike. A condition that
