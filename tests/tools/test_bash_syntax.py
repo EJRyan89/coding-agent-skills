@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import itertools
 import re
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -18,6 +21,7 @@ import bash_agreement
 import bash_syntax
 from bash_agreement import PINNED_FROM_BASH
 from bash_syntax import BashSyntaxError
+from test_steps_in_proportion import steps
 
 from deployer import platform_support
 
@@ -442,6 +446,99 @@ def test_a_documented_limit_text_nested_past_the_recursion_limit_which_bash_read
     assert bash_agreement.bash_verdicts([text])[text][0]
     with pytest.raises(bash_syntax.NotRead, match=r"^it nests deeper than the reader follows$"):
         bash_syntax.parse(text)
+
+
+READ_AGAIN = r"^it has to be read again more often than the reader follows$"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("echo " + "$((${a:-" * 14 + "1" + "}))" * 14, id="an expansion in arithmetic, closed"),
+        pytest.param("$((${" * 100, id="an expansion in arithmetic"),
+        pytest.param("$[${" * 100, id="an expansion in the deprecated arithmetic"),
+        pytest.param("((<(" * 100, id="a process substitution in an arithmetic command"),
+        pytest.param("a[${$((" * 100, id="an expansion in a subscript"),
+        pytest.param("cat <<E\n" + "$((${" * 100, id="a here-document's body"),
+    ],
+)
+@pytest.mark.parametrize(
+    "read", [bash_syntax.parse, bash_syntax.simple_commands, bash_syntax.every_command, bash_syntax.uncommented_text]
+)
+def test_a_documented_limit_text_read_again_too_often_is_an_error(read: Callable[[str], object], text: str) -> None:
+    # Each took a time that grew with a power of its nesting.
+    for _ in range(2):
+        with pytest.raises(bash_syntax.NotRead, match=READ_AGAIN):
+            read(text)
+    assert bash_syntax.awaits_more(text)
+
+
+@pytest.mark.parametrize(
+    ("opened", "closed", "levels"),
+    [("$((${a:-", "}))", 5), ("$(( $(", "1) ))", 40), ("$(", ")", 50), ('"$(', ')"', 50), ("$((", "))", 200)],
+)
+def test_nesting_no_script_writes_is_still_read(opened: str, closed: str, levels: int) -> None:
+    text = "echo " + opened * levels + "1" + closed * levels
+    assert bash_syntax.simple_commands(text)
+
+
+# What Bash's grammar is made of, joined into texts that make a reader go over them again.
+PIECES = ["(", "((", "$((", "$(", "${", "`", ")", "))", "}", "'", '"', "[", "$[", "]", "a", "a[", "=", "<("]
+PIECES += [
+    "<<E\n",
+    "\n",
+    " ",
+    ";",
+    "case a in ",
+    "esac",
+    "\\",
+    "$'",
+    "{ ",
+    "for ",
+    "if ",
+    "#",
+    "$$",
+    "|",
+    "&&",
+    "~",
+    "$a",
+]
+
+
+def test_every_step_the_reader_takes_is_counted() -> None:
+    counts: list[bash_syntax.Looks] = []
+
+    class Counted(bash_syntax.Looks):
+        def __init__(self, text: str) -> None:
+            super().__init__(text)
+            self.given = self.left
+            counts.append(self)
+
+    def read(text: str) -> None:
+        with contextlib.suppress(BashSyntaxError):
+            bash_syntax.simple_commands(text)
+
+    # Reading a character takes a few dozen steps at most, most of them an operator's search among OPERATORS. A loop
+    # that goes over the text without counting takes more for each look counted.
+    repeated = ["".join(pieces) for size in (1, 2) for pieces in itertools.product(PIECES, repeat=size)]
+    texts = [*(text * (1600 // len(text)) for text in repeated), *(piece + "a" * 1600 for piece in PIECES)]
+    with mock.patch.object(bash_syntax, "Looks", Counted):
+        for text in texts:
+            counts.clear()
+            taken = steps(read, text)
+            [_, count] = counts
+            # The reading numbers each character's line once, too, a step for each.
+            assert taken <= 45 * (count.given - count.left) + len(text) + 200, text[:20]
+
+
+@pytest.mark.parametrize("text", ["'" + "a" * 1600 + "'", "((" + "'" + "a" * 1600 + "'))", "((" * 9 + "'" + "a" * 1600])
+def test_a_quoted_string_s_characters_are_counted(text: str) -> None:
+    # The search for its closing quote takes no step of its own, so the count above cannot see it.
+    looks = bash_syntax.Looks(text)
+    given = looks.left
+    with contextlib.suppress(BashSyntaxError):
+        bash_syntax.parse(text, looks=looks)
+    assert given - looks.left >= 1600
 
 
 # Texts where reading a file and evaluating a string could part: an empty text, a comment, an unterminated

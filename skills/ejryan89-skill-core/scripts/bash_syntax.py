@@ -82,8 +82,12 @@ here and pinned there:
   Bash runs none of a command it refuses.
 - A coprocess, `coproc [NAME] command`, is read as Bash 4 and later read it, its command as a subshell's, where Bash
   3.2 reads `coproc` as a program's name and refuses a compound command after it.
-- Text nested deeper than Python's recursion limit, such as a few hundred `$( )` one inside another, which Bash reads,
-  raises NotRead.
+- Text nested deeper than Python's recursion limit, such as a few hundred `{ }` groups one inside another, which Bash
+  reads, raises NotRead.
+- Text the reader would have to look at again too often raises NotRead, though Bash reads it: one reading, the readings
+  of its substitutions included, takes at most LOOKS_PER_CHARACTER looks for each character and LOOKS_BESIDE more. A
+  form it reads in more than one way, such as an arithmetic expansion holding a `${ }`, is read again at each level of
+  its nesting, so a few levels of the two in each other are read and a dozen are not; of `$( )` alone, a few dozen.
 - A CR outside quotes is read as a blank, where Bash reads it as a character of the word it stands in, so
   `git push<CR>` is read as git's push and `a<CR>b` as two words. A `#` right after such a CR, line continuations
   between them included, which Bash elsewhere reads as the word's text and Git Bash, which drops the CR, as a
@@ -427,6 +431,28 @@ class NotRead(BashSyntaxError):
     here-document body's substitution the grammar refuses: never text a reader may take to run nothing."""
 
 
+# How often one reading may look at a character of its text, on average, and how many looks more it may take, so a short
+# text may nest as deep as a script does.
+LOOKS_PER_CHARACTER = 32
+LOOKS_BESIDE = 10_000
+
+
+class Looks:
+    """How many more looks at a character one reading of a text may take, its substitutions' readings included. Every
+    reader of the text's characters takes its looks here; once none is left, each look raises NotRead, so no reader
+    that catches a refusal to read the text another way goes on."""
+
+    __slots__ = ("left",)
+
+    def __init__(self, text: str) -> None:
+        self.left = LOOKS_PER_CHARACTER * len(text) + LOOKS_BESIDE
+
+    def take(self, count: int) -> None:
+        self.left -= count
+        if self.left < 0:
+            raise NotRead("it has to be read again more often than the reader follows")
+
+
 @contextmanager
 def refusing(refusal: Callable[[BashSyntaxError], Exception]) -> Iterator[None]:
     """Reads Bash in its block, raising the exception `refusal` builds from a BashSyntaxError the block raises, NotRead
@@ -706,8 +732,10 @@ class Lexer:
         nested: bool = False,
         lines: Sequence[int] | None = None,
         bash_3_2: bool = False,
+        looks: Looks | None = None,
     ) -> None:
         self.text = text
+        self.looks = Looks(text) if looks is None else looks
         # Whether a case pattern's `)` inside a `$( )` ends the substitution, as Bash 3.2 reads it.
         self.bash_3_2 = bash_3_2
         self.lines = line_numbers(text) if lines is None else lines
@@ -749,6 +777,12 @@ class Lexer:
         self.holds_bare_case = False
 
     def peek(self, offset: int = 0) -> str:
+        """The character at the index, or `offset` after it, "" past the text's end. A loop, or a search, that
+        goes over the text's characters in any other way takes its looks itself, one for each."""
+        looks = self.looks
+        looks.left -= 1
+        if looks.left < 0:
+            looks.take(0)
         position = self.index + offset
         return self.text[position] if position < len(self.text) else ""
 
@@ -952,7 +986,7 @@ class Lexer:
             end = self.lines[min(self.index, len(self.text))]
             document.body = Source("\n".join(body), numbers if body else [end])
             if not document.quoted:
-                substitutions, assigns, parts, unclosed, holds = expansions(document.body, self.bash_3_2)
+                substitutions, assigns, parts, unclosed, holds = expansions(document.body, self.bash_3_2, self.looks)
                 document.unclosed, document.bare_case = unclosed is not None, bool(unclosed and unclosed.bare_case)
                 document.refusal = str(unclosed) if isinstance(unclosed, NotRead) else ""
                 document.holds_bare_case = holds
@@ -967,6 +1001,7 @@ class Lexer:
         end = self.text.find("\n", self.index)
         end = len(self.text) if end < 0 else end
         line = self.text[self.index : end]
+        self.looks.take(len(line))
         numbers = list(self.lines[self.index : end + 1])
         self.index = min(end + 1, len(self.text))
         return line, numbers
@@ -1126,6 +1161,7 @@ class Lexer:
         end = self.index + 1
         while end < len(self.text) and self.text[end] not in METACHARACTERS and self.text[end] not in "/'\"\\$`":
             end += 1
+        self.looks.take(end - self.index)
         if end == self.index + 1:
             parts.append(Part("home"))
         else:
@@ -1138,8 +1174,14 @@ class Lexer:
         if following and following != "\n":
             add_text(parts, following, quoted=True)
 
-    def single_quoted(self, start: int) -> str:
+    def single_quote(self, start: int) -> int:
+        """Where the first single quote from start stands, or -1."""
         end = self.text.find("'", start)
+        self.looks.take((len(self.text) if end < 0 else end) - start)
+        return end
+
+    def single_quoted(self, start: int) -> str:
+        end = self.single_quote(start)
         if end < 0:
             raise BashSyntaxError("a single quote is not closed")
         self.index = end + 1
@@ -1204,6 +1246,7 @@ class Lexer:
                 and self.text[end].isascii()
             ):
                 end += 1
+            self.looks.take(end - self.index)
             parts.append(Part("parameter", self.text[self.index + 1 : end], quoted=quoted))
             self.index = end
         elif following and following in SPECIAL_PARAMETERS:
@@ -1221,6 +1264,7 @@ class Lexer:
         if opened is None:
             return False
         depth = 0
+        self.looks.take(self.index - self.word_start)
         for character in self.text[opened.end() : self.index]:
             if character == "]" and depth == 0:
                 return False
@@ -1230,7 +1274,7 @@ class Lexer:
     def balanced(self, start: int, form: str = "$(") -> Source:
         """The body of a `$( )`, `<( )`, or `>( )`, the form that opens before start, read as commands up to its
         close."""
-        inner = Lexer(self.text, start, nested=True, lines=self.lines, bash_3_2=self.bash_3_2)
+        inner = Lexer(self.text, start, nested=True, lines=self.lines, bash_3_2=self.bash_3_2, looks=self.looks)
         try:
             inner.run()
         except BashSyntaxError as error:
@@ -1319,7 +1363,7 @@ class Lexer:
         read the second `$` and the quote as one, where Bash 4 and later read `$$` whole elsewhere. Refused (refuse)
         where it holds a backslash, by which the two readings may end it apart; None where no closed quote stands
         there."""
-        end = self.text.find("'", self.index + 1) if self.peek() == "'" else -1
+        end = self.single_quote(self.index + 1) if self.peek() == "'" else -1
         if end < 0:
             return None
         text = self.text[self.index + 1 : end]
@@ -1343,7 +1387,7 @@ class Lexer:
         quoted string is text Bash's parser does not read into, so it ends at the next single quote, and the
         substitutions Bash then expands in it are read wherever one starts (substitutions_in)."""
         if quote == "'":
-            end = self.text.find("'", self.index + 1)
+            end = self.single_quote(self.index + 1)
             if end < 0:
                 raise BashSyntaxError("a quote in an arithmetic command is not closed")
             found = self.substitutions_in(self.index + 1, end, "a single-quoted string in arithmetic", True)
@@ -1454,7 +1498,7 @@ class Lexer:
         where the text is or holds arithmetic, a process substitution where one closes, which Bash 3.2 runs there. One
         that does not close is refused (refuse), named as what holds it."""
         source = Source(self.text[start:end], self.lines[start : end + 1])
-        lexer = Lexer(source, lines=source.lines, bash_3_2=self.bash_3_2)
+        lexer = Lexer(source, lines=source.lines, bash_3_2=self.bash_3_2, looks=self.looks)
         found: list[str] = []
         try:
             while lexer.index < len(lexer.text):
@@ -1487,6 +1531,7 @@ class Lexer:
     def ansi_c_quoted(self, start: int) -> str:
         index = start
         while index < len(self.text):
+            self.looks.take(1)
             if self.text[index] == "\\":
                 index += 2
             elif self.text[index] == "'":
@@ -1503,6 +1548,7 @@ class Lexer:
         body: list[str] = []
         numbers: list[int] = []
         while index < len(self.text):
+            self.looks.take(1)
             character = self.text[index]
             if character == "\\" and index + 1 < len(self.text) and self.text[index + 1] in "`$\\":
                 body.append(self.text[index + 1])
@@ -1591,15 +1637,15 @@ def add_text(parts: list[Part], text: str, quoted: bool) -> None:
 
 
 def expansions(
-    text: str, bash_3_2: bool = False
+    text: str, bash_3_2: bool = False, looks: Looks | None = None
 ) -> tuple[list[str], list[str], list[Part], BashSyntaxError | None, bool]:
     """The command substitutions in text that expands as a double-quoted string does, such as an unquoted
     here-document's body, where a double quote is an ordinary character but quotes inside a `$( )` or a `${ }`, as
     Bash reads it there, the variables its expansions assign, as a word's assigns holds them, the parts its
     expansions make, as a word's parts hold them, the refusal of an expansion whose end it never reaches, or None, and
     whether any substitution in it, at any depth, holds a case pattern whose `)` no `(` opened. Each substitution keeps
-    its script line, from text's when it is a Source. bash_3_2 reads as parse says."""
-    lexer = Lexer(text, lines=source_lines(text), bash_3_2=bash_3_2)
+    its script line, from text's when it is a Source. bash_3_2 and looks read as parse says."""
+    lexer = Lexer(text, lines=source_lines(text), bash_3_2=bash_3_2, looks=looks)
     found: list[str] = []
     parts: list[Part] = []
     while lexer.index < len(lexer.text):
@@ -1996,9 +2042,10 @@ def awaits_more(text: str) -> bool:
     substitution, a here-document, or a compound command left open, or a `|`, `&&`, or `||` that ends the text. A
     limit: text Bash would refuse whatever followed, as `if then`, reads as waiting too, since only the lines after it
     tell the two apart."""
+    looks = Looks(text)
     try:
-        tokens = Lexer(text, lines=source_lines(text)).run()
-        parse(text)
+        tokens = Lexer(text, lines=source_lines(text), looks=looks).run()
+        parse(text, looks=looks)
     except BashSyntaxError:
         return True
     return any(isinstance(token, HereDocument) and not token.closed for token in tokens)
@@ -2009,16 +2056,19 @@ def source_lines(text: str) -> Sequence[int] | None:
     return text.lines if isinstance(text, Source) else None
 
 
-def parse(text: str, bash_3_2: bool = False) -> CommandList:
+def parse(text: str, bash_3_2: bool = False, looks: Looks | None = None) -> CommandList:
     """The command tree of text, read by Bash's grammar; raises BashSyntaxError where it cannot be read. Its lines
     are counted from 1, or, for a Source, are the script's lines it keeps. With bash_3_2 set, a case pattern's `)`
-    inside a `$( )` ends the substitution, as Bash 3.2 reads it, for a reader that must judge both readings."""
-    lexer = Lexer(text, lines=source_lines(text), bash_3_2=bash_3_2)
+    inside a `$( )` ends the substitution, as Bash 3.2 reads it, for a reader that must judge both readings. looks is
+    what is left to the reading this one is part of; by default, text has its own."""
+    looks = Looks(text) if looks is None else looks
+    lexer = Lexer(text, lines=source_lines(text), bash_3_2=bash_3_2, looks=looks)
     try:
         parser = Parser(lexer.run())
         result = parser.command_list()
         if parser.peek() is not None:
             raise BashSyntaxError("a `)` or `;;` closes nothing")
+        looks.take(0)
     except BashSyntaxError as error:
         error.holds_bare_case = error.holds_bare_case or lexer.holds_bare_case
         raise
@@ -2032,7 +2082,7 @@ def parse(text: str, bash_3_2: bool = False) -> CommandList:
 # What a script runs
 
 
-def uncommented_text(text: str) -> str:
+def uncommented_text(text: str, looks: Looks | None = None) -> str:
     """Everything Bash reads in text but its comments, joined by spaces, for a reader that searches what a script names
     outside one: each operator, and each word as written, quotes, a parameter's `$` and braces, and an ANSI-C string's
     text included, with the body of every command or process substitution it holds cut out where it stands and read
@@ -2042,10 +2092,13 @@ def uncommented_text(text: str) -> str:
     word as Bash reads it, so the word keeps it, a comment in it included. Where a quoted copy of a substitution's form
     and body stands earlier in the word, as a single-quoted copy before its double-quoted substitution, the copy is
     cut instead, which leaves the word the same text in another order, the copy's text being the substitution's.
-    Raises BashSyntaxError where the words cannot be read, as an unclosed quote."""
+    Raises BashSyntaxError where the words cannot be read, as an unclosed quote. looks reads as parse says."""
+    looks = Looks(text) if looks is None else looks
     try:
-        tokens = Lexer(text, lines=source_lines(text)).run()
-        return " ".join(_uncommented_token(token) for token in tokens)
+        tokens = Lexer(text, lines=source_lines(text), looks=looks).run()
+        read = " ".join(_uncommented_token(token, looks) for token in tokens)
+        looks.take(0)
+        return read
     except RecursionError:
         # The lexer and this reading follow nesting by recursion, so nesting deeper than Python's limit is text the
         # reader cannot read, as parse refuses it.
@@ -2056,17 +2109,17 @@ def uncommented_text(text: str) -> str:
 SUBSTITUTION_CLOSERS = {"$(": ")", "`": "`", "<(": ")", ">(": ")"}
 
 
-def _uncommented_token(token: Token) -> str:
+def _uncommented_token(token: Token, looks: Looks) -> str:
     if isinstance(token, Operator):
         return token.text
     if isinstance(token, HereDocument):
         try:
-            return uncommented_text(token.body)
+            return uncommented_text(token.body, looks)
         except BashSyntaxError:
             return token.body
     if token.array:
         name, opened, elements = token.raw.partition("(")
-        return f"{name}{opened} {uncommented_text(elements.removesuffix(')'))} )"
+        return f"{name}{opened} {uncommented_text(elements.removesuffix(')'), looks)} )"
     # Each substitution is cut out by its form and body, written so, at or after where the one before it ended.
     written, cursor = token.raw, 0
     cut: set[int] = set()
@@ -2081,7 +2134,7 @@ def _uncommented_token(token: Token) -> str:
             continue
         written = f"{written[:start]}{form} {closer}{written[start + len(form) + len(body) + len(closer) :]}"
         cursor = start + len(form) + 1 + len(closer)
-    return " ".join([written, *(uncommented_text(body) for body in token.substitutions)])
+    return " ".join([written, *(uncommented_text(body, looks) for body in token.substitutions)])
 
 
 def simple_commands(text: str) -> list[Simple]:
@@ -2100,21 +2153,22 @@ def every_command(text: str) -> list[Command]:
     simple_commands reads a simple one: a compound command before the commands it runs, and a function's definition
     before its body. Raises BashSyntaxError where text, or a substitution in it, cannot be read, and NotRead where a
     command turns on an option the reader does not read (option_refusal)."""
-    tree = parse(text)
+    looks = Looks(text)
+    tree = parse(text, looks=looks)
     try:
-        return list(_tree_commands(tree))
+        return list(_tree_commands(tree, looks))
     except RecursionError:
         # The walk follows each substitution by recursion too, so nesting deeper than Python's limit is text it
         # cannot read.
         raise NotRead("it nests deeper than the reader follows") from None
 
 
-def _tree_commands(node: CommandList | Command) -> Iterator[Command]:
+def _tree_commands(node: CommandList | Command, looks: Looks) -> Iterator[Command]:
     if isinstance(node, CommandList):
         for and_or, _ in node.items:
             for pipeline in [and_or.first, *(pipeline for _, pipeline in and_or.rest)]:
                 for command in pipeline.commands:
-                    yield from _tree_commands(command)
+                    yield from _tree_commands(command, looks)
         return
     refusal = option_refusal(node) or next((word.refusal for word in expanded_words(node) if word.refusal), None)
     if isinstance(node, FunctionDefinition) and node.refusal:
@@ -2123,7 +2177,7 @@ def _tree_commands(node: CommandList | Command) -> Iterator[Command]:
         raise NotRead(refusal)
     yield node
     if isinstance(node, FunctionDefinition):
-        yield from _tree_commands(node.body)
+        yield from _tree_commands(node.body, looks)
         return
     substitutions = [text for word in expanded_words(node) for text in word.substitutions]
     documents = here_documents(node)
@@ -2132,25 +2186,25 @@ def _tree_commands(node: CommandList | Command) -> Iterator[Command]:
             raise NotRead(here.refusal or "a here-document's body holds an expansion the reader does not close")
     bodies = [document.substitutions for document in documents]
     for text in substitutions:
-        yield from _tree_commands(parse(text))
+        yield from _tree_commands(parse(text, looks=looks), looks)
     for document in bodies:
-        yield from _body_commands(document)
+        yield from _body_commands(document, looks)
     for body in command_bodies(node):
-        yield from _tree_commands(body)
+        yield from _tree_commands(body, looks)
 
 
-def _body_commands(substitutions: tuple[str, ...]) -> Iterator[Command]:
+def _body_commands(substitutions: tuple[str, ...], looks: Looks) -> Iterator[Command]:
     """The commands an unquoted here-document's substitutions run. Bash runs whatever a substitution in the body holds,
     so one the grammar refuses raises NotRead, whether Bash refuses it too or not: the reader cannot tell a refusal of
     its own from Bash's, and text it cannot read is unread, never text that runs nothing."""
     for text in substitutions:
         try:
-            tree = parse(text)
+            tree = parse(text, looks=looks)
         except NotRead:
             raise
         except BashSyntaxError as error:
             raise NotRead(f"a here-document body's substitution is not read ({error})") from error
-        yield from _tree_commands(tree)
+        yield from _tree_commands(tree, looks)
 
 
 def settled_text(word: Word) -> str | None:
