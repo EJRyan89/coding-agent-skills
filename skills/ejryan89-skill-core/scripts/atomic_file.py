@@ -43,7 +43,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePath
 
 from file_presence import MISSING, NotAFile, is_occupied, is_present, refusal_reason
-from link_probe import is_link_or_junction
+from link_probe import is_link_kept_as_folder, is_link_or_junction
 from path_containment import resolved_path
 
 PLATFORM_ALLOWED = {
@@ -201,11 +201,10 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
         raise ReadOnlyTargetError(path)
     if is_occupied(path):
         metadata = path.lstat()
-        # Windows marks a link made to a folder as a folder too, and refuses to replace it.
-        marked = getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_DIRECTORY
-        if stat.S_ISDIR(metadata.st_mode) or marked:
-            entry = "a link to a folder" if is_link_or_junction(path, metadata) else "a folder"
-            raise IsADirectoryError(errno.EISDIR, f"{entry} is in the file's place", str(path))
+        if is_link_kept_as_folder(path, metadata):
+            raise IsADirectoryError(errno.EISDIR, "a link to a folder is in the file's place", str(path))
+        if stat.S_ISDIR(metadata.st_mode):
+            raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
     places = (relative, *relative.parents)
     nearest = next((place for place in places if is_occupied((root / place).parent)), relative)
     refuse_uncreatable(root / nearest)

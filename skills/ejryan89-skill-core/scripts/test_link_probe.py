@@ -14,7 +14,14 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from link_probe import UnreadableLink, is_link_or_junction, is_plain_directory, is_plain_file, link_text
+from link_probe import (
+    UnreadableLink,
+    is_link_kept_as_folder,
+    is_link_or_junction,
+    is_plain_directory,
+    is_plain_file,
+    link_text,
+)
 
 # The value Windows gives a reparse point's attribute, written out so the rule is held to it, not to the constant.
 REPARSE_POINT = 0x400
@@ -84,6 +91,19 @@ class LinkProbeTests(unittest.TestCase):
             self.assertFalse(is_plain_directory(self.folder, metadata(stat.S_IFDIR, REPARSE_POINT)))
             self.assertFalse(is_plain_file(self.file, metadata(stat.S_IFREG, REPARSE_POINT)))
             self.assertTrue(is_plain_file(self.file, metadata(stat.S_IFREG, 0x20)))
+
+    def test_a_link_is_kept_as_a_folder_only_where_windows_marks_it_as_one(self) -> None:
+        folder, plain = 0x10, 0x20
+        with mock.patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", REPARSE_POINT, create=True):
+            for mode, attributes, kept in (
+                (stat.S_IFLNK, REPARSE_POINT | folder, True),
+                (stat.S_IFDIR, REPARSE_POINT | folder, True),
+                (stat.S_IFLNK, REPARSE_POINT | plain, False),
+                (stat.S_IFLNK, 0, False),
+                (stat.S_IFDIR, folder, False),
+            ):
+                with self.subTest(mode=mode, attributes=attributes):
+                    self.assertEqual(kept, is_link_kept_as_folder(self.folder, metadata(mode, attributes)))
 
     def test_a_path_that_cannot_be_read_is_raised_by_the_probe_and_plain_to_neither_test(self) -> None:
         missing = self.root / "missing"
