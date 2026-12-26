@@ -643,9 +643,10 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "tools/context_probe.py": {"checkout_commit": COMMITTED},
     # The modules a branch changes, and each one's changed lines, a diff of the branch's commits.
     "tools/mutation_gate.py": {"tree_files": ENTRIES, "changed_modules": ENTRIES, "Gate.select": COMMITTED},
-    # The private-name scan: its listing of the tree of the commit HEAD names, every path and link in it, and its read
-    # of each blob that listing names, a file's contents or a link's target, with no attribute or filter applied.
-    "tools/private_scan.py": {"CAT_FILE": COMMITTED, "LS_TREE": ENTRIES},
+    # The private-name scan: its listing of the tree of the commit HEAD names; the paths each pushed commit changes, a
+    # raw listing given -c and --always, options the policy does not read, so it stands for a checkout's bytes; and its
+    # read of each object they name, with no attribute or filter applied.
+    "tools/private_scan.py": {"CAT_FILE": COMMITTED, "DIFF_TREE": CHECKOUT, "LS_TREE": ENTRIES},
     # The notes file at a revision, and the names, subjects, and messages of a range's commits, a log's listing.
     "tools/release_notes.py": {"_notes_at": COMMITTED, "commits": ENTRIES, "notes_commits": ENTRIES},
 }
