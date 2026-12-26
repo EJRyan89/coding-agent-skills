@@ -29,10 +29,10 @@ name: Mutation
 # mutmut refuses Windows, so one Linux job makes the mutants and hands them on as an artifact. The Linux leg runs every
 # module's mutants, and the Windows leg, which never runs mutmut, those of the modules whose behavior differs on Windows,
 # as tools/mutation_gate.py's rule selects them. Each leg's reach, the suites that reach its modules run once
-# unmutated, is measured once, in reach jobs of its own that the select job deals the suites into by their recorded
-# time, each for at most an hour. The deal job then deals each leg's mutants into shards, one job each, by what each
-# mutant costs when it survives, as the reach shows, so a large change gets its verdict in a shard's share of the time
-# and no shard measures the reach again. The `Mutation gate` job joins the shards' outcomes: a mutant either leg killed
+# unmutated, is measured once, in reach jobs of its own that the select job deals the suites into by what each is
+# expected to cost, each for at most an hour. The deal job then deals each leg's mutants into shards, one job each, by
+# what each mutant costs when it survives, as the reach shows, so a large change gets its verdict in a shard's share of
+# the time and no shard measures the reach again. The `Mutation gate` job joins the shards' outcomes: a mutant either leg killed
 # is killed, and the summary names the legs that ran each module.
 #
 # A finished run that made mutants leaves its verdict in the cache, under the pull request's ref, and the next run's
