@@ -56,6 +56,7 @@ from job_pool import UNSPLIT_SUITE_WEIGHT, Job, run_process
 from memoized_walk import MemoizedWalk
 from option_reader import OptionTable, option_table
 from path_containment import posix_within, relative_within, within, written_refusal
+from path_keys import path_order
 from python_command_line import (
     INTERPRETER_PROGRAMS,
     INTERPRETER_SHORT_FLAGS,
@@ -993,11 +994,11 @@ def unsuited_script_problems(root: Path) -> list[str]:
     if not folders:
         return [nothing_read("skill's scripts folder", "script suite")]
     for scripts in folders:
-        files = sorted(
+        files = [
             path
             for path in file_presence.matching(scripts, "**/*")
             if file_presence.is_present(path, other_is_absent=True)
-        )
+        ]
         if any(is_executable_script(path) and not is_test_script(path) for path in files) and not any(
             is_test_script(path) for path in files
         ):
@@ -1212,13 +1213,16 @@ def _suite_python_files(root: Path) -> list[Path]:
     """The Python under tests/, outside tests/fixtures/, and under each shipped or repository skill's scripts/."""
     tops = [root / "tests", *skill_script_directories(root)]
     return sorted(
-        path
-        for top in tops
-        if file_presence.is_directory(top, other_is_absent=True)
-        for path in file_presence.matching(
-            top, "**/*.py", skip=lambda folder: folder == root / FIXTURE_ROOT or folder.name == "__pycache__"
-        )
-        if not within(path, root / FIXTURE_ROOT) and "__pycache__" not in path.parts
+        (
+            path
+            for top in tops
+            if file_presence.is_directory(top, other_is_absent=True)
+            for path in file_presence.matching(
+                top, "**/*.py", skip=lambda folder: folder == root / FIXTURE_ROOT or folder.name == "__pycache__"
+            )
+            if not within(path, root / FIXTURE_ROOT) and "__pycache__" not in path.parts
+        ),
+        key=path_order,
     )
 
 
@@ -1330,7 +1334,7 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     problems += [
         f"{path.relative_to(root).as_posix()} is a pytest configuration file pytest may read for "
         f"{suite.relative_to(root).as_posix()} instead of the root's pyproject.toml; keep the configuration there"
-        for path, suite in sorted(below.items())
+        for path, suite in sorted(below.items(), key=lambda found: path_order(found[0]))
     ]
     configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     table = configuration.get("tool", {}).get("pytest", {})

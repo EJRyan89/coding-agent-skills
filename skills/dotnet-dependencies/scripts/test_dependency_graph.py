@@ -39,6 +39,7 @@ from flat_text import flat_text
 from sdk_why import DEFAULT_TIMEOUT_SECONDS, Completed, SdkPath, Services
 from test_msbuild_reader import failing_without_a_file, stat_failing_at
 from test_path_containment import resolving_as_python_312
+from test_path_keys import comparing_paths_as_windows
 
 SCRIPT = Path(__file__).resolve().parent / "dependency_graph.py"
 CSHARP = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}"
@@ -693,6 +694,14 @@ class GraphTests(Fixture):
             ],
             self.lines(rows, "PROJECT"),
         )
+
+    def test_two_solutions_are_named_in_one_order_on_every_platform(self) -> None:
+        for name in ("app.sln", "Zoo.sln"):
+            self.write(name, solution())
+        with comparing_paths_as_windows():
+            code, rows = self.run_main("where", "Lantern.Json", "--root", str(self.root))
+        self.assertEqual(1, code)
+        self.assertIn("more than one solution (Zoo.sln, app.sln)", rows[-1][0])
 
     def test_root_takes_a_slnx_a_directory_with_one_solution_or_a_directory_to_search(self) -> None:
         root = self.mixed_solution()

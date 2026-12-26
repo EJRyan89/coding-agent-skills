@@ -1384,10 +1384,10 @@ def skill_script_import_problems(root: Path) -> list[str]:
     skills = root / "skills"
     held = [
         (scripts, files)
-        for scripts in sorted(file_presence.matching(skills, "*/scripts"))
+        for scripts in file_presence.matching(skills, "*/scripts")
         if scripts.parent.name != SKILL_CORE
         and file_presence.is_present(scripts.parent / "SKILL.md", other_is_absent=True)
-        and (files := sorted(path for path in file_presence.matching(scripts, "*.py") if not is_test_script(path)))
+        and (files := [path for path in file_presence.matching(scripts, "*.py") if not is_test_script(path)])
     ]
     if not held:
         return [nothing_read("shipped skill's script", "skill script import")]

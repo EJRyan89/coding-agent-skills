@@ -158,9 +158,12 @@ def lock_entries(paths: Paths) -> list[Path]:
     """Each `.deploy.lock*` entry in the deployer's folder, sorted, less a lock file as a release keeps it
     (`lock_file_released`)."""
     return sorted(
-        path
-        for path in paths.deployer_dir.glob(".deploy.lock*")
-        if not (path == paths.lock_file and lock_file_released(path))
+        (
+            path
+            for path in paths.deployer_dir.glob(".deploy.lock*")
+            if not (path == paths.lock_file and lock_file_released(path))
+        ),
+        key=platform_support.path_order,
     )
 
 

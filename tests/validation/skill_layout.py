@@ -35,6 +35,7 @@ from markdown_sections import (
 )
 from module_assignments import assigned_names, stated_reason
 from path_containment import within
+from path_keys import path_order
 from python_checks import sanctioned_problems
 from python_names import import_aliases, qualified_name
 from runtime_support import RUNTIME_TITLES, RUNTIMES
@@ -61,7 +62,6 @@ from validation_support import (
     is_test_script,
     listed_names,
     nothing_read,
-    path_order,
     python_trees,
     scoped_nodes,
     scripts_entries,
@@ -161,7 +161,7 @@ def deploy_variable_problems(
     required_anywhere: set[str] = set()
     used_anywhere: set[str] = set()
     skills = skills_by_name(root)
-    for metadata in sorted(file_presence.matching(root / "deploy-meta", "*.json"), key=path_order):
+    for metadata in file_presence.matching(root / "deploy-meta", "*.json"):
         skill = metadata.stem
         document = json_reader.loads(metadata.read_text(encoding="utf-8"))
         required = set(listed_names(metadata, document, "required_vars", problems))
@@ -875,7 +875,7 @@ def skill_path_problems(root: Path) -> list[str]:
 def _path_documents(root: Path) -> list[tuple[Path, set[str] | None, Path | None]]:
     """Each agent, then each skill's Markdown with the skills it declares and its directory."""
     documents: list[tuple[Path, set[str] | None, Path | None]] = [
-        (path, None, None) for path in sorted(file_presence.matching(root / "agents", "*.md"), key=path_order)
+        (path, None, None) for path in file_presence.matching(root / "agents", "*.md")
     ]
     skills = skills_by_name(root)
     for metadata in file_presence.matching(root / "deploy-meta", "*.json"):
@@ -883,8 +883,7 @@ def _path_documents(root: Path) -> list[tuple[Path, set[str] | None, Path | None
         declared: set[str] = set(listed_names(metadata, document, "skill_deps", None))
         if (skill_directory := skills.get(metadata.stem)) is not None:
             documents += [
-                (path, declared, skill_directory)
-                for path in sorted(file_presence.matching(skill_directory, "**/*.md"), key=path_order)
+                (path, declared, skill_directory) for path in file_presence.matching(skill_directory, "**/*.md")
             ]
     return documents
 
@@ -1014,7 +1013,7 @@ def _sibling_path_files(root: Path) -> list[Path]:
             )
             if not within(path, root / "tests" / "fixtures")
         ]
-    return sorted(files)
+    return sorted(files, key=path_order)
 
 
 def sibling_path_problems(root: Path) -> list[str]:
@@ -1554,9 +1553,12 @@ def skill_tree_problems(root: Path) -> list[str]:
     """
     skills = root / "skills"
     directories = sorted(
-        path
-        for path in (skills.iterdir() if file_presence.is_directory(skills) else ())
-        if file_presence.is_directory(path, other_is_absent=True)
+        (
+            path
+            for path in (skills.iterdir() if file_presence.is_directory(skills) else ())
+            if file_presence.is_directory(path, other_is_absent=True)
+        ),
+        key=path_order,
     )
     if not directories:
         return [nothing_read("folder under skills/", "skill tree")]
