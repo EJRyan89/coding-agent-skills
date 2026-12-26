@@ -1,4 +1,4 @@
-"""Regression tests for the one reader of the files a unified diff changes."""
+"""Regression tests for the reader of the files a unified diff changes."""
 
 from __future__ import annotations
 

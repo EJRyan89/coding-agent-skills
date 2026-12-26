@@ -2759,6 +2759,23 @@ class _Ledger:
         """Where an entry's finding was raised, then each repeat of it, by version and finding ID."""
         return [_reference(entry), *entry["repeats"]]
 
+    def repeats_here(self, entry: LedgerEntry) -> list[FindingReference]:
+        """The repeats the entry gained in the review reported."""
+        return [repeat for repeat in entry["repeats"] if repeat["version"] == self.version]
+
+    def set_aside(self, flagged: Mapping[str, Iterable[str]]) -> str:
+        """Each entry the verdict set aside with its flags and the repeats of it this review raised, which the verdict
+        does not count either, such as `v1 F001 (RF-000001; repeated here as v3 F002)`."""
+        entries = {ledger_id(entry["version"], entry["id"]): entry for entry in self.entries}
+        named = []
+        for identifier, flags in flagged.items():
+            repeats = ", ".join(
+                display_id(item["version"], item["id"]) for item in self.repeats_here(entries[identifier])
+            )
+            text = ", ".join(_text(flag) for flag in flags) + (f"; repeated here as {repeats}" if repeats else "")
+            named.append(f"{ledger_display_id(identifier)} ({text})")
+        return ", ".join(named)
+
     def finding(self, version: int, identifier: str) -> Finding:
         finding = self.findings.get((version, identifier))
         if finding is None:
@@ -2882,14 +2899,10 @@ def render_markdown(
     ]
     set_aside = review.get("flagged", {})
     if set_aside:
-        named = ", ".join(
-            f"{ledger_display_id(identifier)} ({', '.join(_text(flag) for flag in flags)})"
-            for identifier, flags in set_aside.items()
-        )
         lines.extend(
             [
                 "> **Set aside:** the verdict does not count these open or unverified findings, which a flag says are "
-                f"a false positive or an incorrect claim; each is still listed below: {named}.",
+                f"a false positive or an incorrect claim; each is still listed below: {ledger.set_aside(set_aside)}.",
                 "",
             ]
         )
@@ -3030,7 +3043,7 @@ def _findings_section(ledger: _Ledger, re_review: bool) -> list[str]:
         if not group:
             continue
         # The count is of entries, as the ledger counts them; this review's repeats of them are named beside it.
-        repeated = sum(repeat["version"] == ledger.version for entry in group for repeat in entry["repeats"])
+        repeated = sum(len(ledger.repeats_here(entry)) for entry in group)
         count = (
             f"{len(group)} issue{'s' * (len(group) != 1)}, {repeated} repeat{'s' * (repeated != 1)}"
             if repeated
@@ -3042,13 +3055,12 @@ def _findings_section(ledger: _Ledger, re_review: bool) -> list[str]:
             block = _finding_block(
                 ledger.raised(entry), label, status=ledger.status(entry) if re_review else ledger.flag_lines(entry)
             )
-            for repeat in entry["repeats"]:
-                if repeat["version"] == ledger.version:
-                    block[-2:-2] = _finding_block(
-                        ledger.finding(repeat["version"], repeat["id"]),
-                        display_id(repeat["version"], repeat["id"]),
-                        repeats=label,
-                    )
+            for repeat in ledger.repeats_here(entry):
+                block[-2:-2] = _finding_block(
+                    ledger.finding(repeat["version"], repeat["id"]),
+                    display_id(repeat["version"], repeat["id"]),
+                    repeats=label,
+                )
             lines.extend(block)
         lines.extend(["</details>", ""])
     closed = sorted((entry for entry in ledger.entries if entry["state"] == "closed"), key=ledger.order)

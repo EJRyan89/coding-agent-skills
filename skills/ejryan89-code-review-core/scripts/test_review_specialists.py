@@ -6513,6 +6513,34 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
             str(caught.exception),
         )
 
+    def test_a_condition_whose_owner_went_missing_after_the_plan_fails_with_its_remedy(self) -> None:
+        # The owner is looked up again as the condition runs, so one removed since then is still refused by name.
+        def refusal() -> str:
+            with self.assertRaises(rs.SpecialistError) as caught:
+                rs.evaluate_condition(
+                    self.root,
+                    "suite:skill-audit",
+                    self.root / "source",
+                    self.root,
+                    diff_file=Path(self.request_args["diff_path"]),
+                    output=self.root / "outputs" / "skill-audit.txt",
+                )
+            return str(caught.exception)
+
+        measuring = self.scripts / "skill_inventory.py"
+        measuring.unlink()
+        self.assertEqual(
+            f"suite:skill-audit needs audit-skill's skill_inventory.py, but {measuring} is missing; deploy audit-skill "
+            "from a source that ships it",
+            refusal(),
+        )
+        shutil.rmtree(self.skills / "audit-skill")
+        self.assertEqual(
+            "suite:skill-audit needs the audit-skill skill deployed beside this one: skill audit-skill has no scripts "
+            f"under {self.skills}; deploy the skills that declare it in skill_deps again",
+            refusal(),
+        )
+
     def test_the_suite_declares_what_its_condition_reads_so_the_snapshot_stays_lazy(self) -> None:
         value = manifest()
         value["specialists"].append(dict(self.SKILL_AUDIT))
@@ -6676,6 +6704,12 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                 for name, body, expected, message in (
                     ("a close with a line after its statement", b"CLOSED why\nSKILL x\n", None, unstated),
                     ("a close whose word runs into its reason", b"CLOSEDwhy\n", None, unstated),
+                    ("a close whose reason is spaces", b"CLOSED    \n", None, unstated),
+                    ("a close whose reason is a tab", b"CLOSED \t\n", None, unstated),
+                    # Read in another encoding, the no-break space would be a reason, and the quoted one unreadable:
+                    # a byte of its closing quote is undefined in Windows' default one.
+                    ("a close whose reason is a no-break space", "CLOSED \u00a0\n".encode(), None, unstated),
+                    ("a close whose reason is not ASCII", "CLOSED \u201cd\u00e9j\u00e0\u201d\n".encode(), False, None),
                     ("a close that is not UTF-8", b"CLOSED why \xff\n", None, unstated),
                     # The bound is 4 KiB, line end included, the most audit-skill's review input writes.
                     ("a close of the most a statement holds", b"CLOSED " + b"x" * 4088 + b"\n", False, None),
