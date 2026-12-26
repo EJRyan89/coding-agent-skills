@@ -26,10 +26,14 @@ import atomic_file
 import ctypes_bindings
 import file_lock
 import file_presence
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
-    "FileLockTests.require_links": "the cases are a symbolic link in the lock file's place, which Windows makes "
-    "only with a privilege or developer mode a machine may lack",
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
 }
 
 # A child that takes the lock of the file its argument names, says so, and waits to be ended.
@@ -452,20 +456,8 @@ class FileLockTests(unittest.TestCase):
         self.assertEqual(1, len(opened))
         self.assertEqual(opened, closed)
 
-    def require_links(self) -> None:
-        """Skip where no symbolic link can be made, as Windows without a privilege or developer mode: the link cases
-        run on every platform that makes one, Windows included, whose exclusive create follows a link, so the lock's
-        create looks for an entry first and checks after that the file it made is the path's own (atomic_file's
-        `create_exclusive`)."""
-        probe = self.path.parent / "probe"
-        try:
-            probe.symlink_to(self.path.parent / "missing")
-        except (OSError, NotImplementedError) as unsupported:
-            self.skipTest(f"this platform makes no symbolic link here: {unsupported}")
-        probe.unlink()
-
+    @LINKABLE
     def test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created(self) -> None:
-        self.require_links()
         target = self.path.parent / "elsewhere"
         self.path.symlink_to(target)
         with self.assertRaises(FileExistsError) as raised:
@@ -475,8 +467,8 @@ class FileLockTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(target))
         self.assertTrue(self.path.is_symlink())
 
+    @LINKABLE
     def test_a_link_to_nothing_in_the_files_place_is_refused_by_held_elsewhere_as_by_take(self) -> None:
-        self.require_links()
         # A preview of a take asks held_elsewhere, so the link take refuses is refused there too, never read as free.
         target = self.path.parent / "elsewhere"
         self.path.symlink_to(target)
@@ -547,8 +539,8 @@ class FileLockTests(unittest.TestCase):
         # The attempts are pinned as a literal, never through OPEN_ATTEMPTS, so a change to the count is seen.
         self.assertEqual([self.path] * 3, stats, "the stat before the open is made once for each attempt")
 
+    @LINKABLE
     def test_a_link_put_in_the_files_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
-        self.require_links()
         # Windows' exclusive create follows a link, so a link put in the file's place between the create's look and
         # the create itself has the file made where it leads. That is emulated here on every platform: the look finds
         # nothing, and the create goes through the link. The check after the create finds the file is not the path's

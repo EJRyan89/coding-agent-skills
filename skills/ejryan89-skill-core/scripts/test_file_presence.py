@@ -29,11 +29,22 @@ from file_presence import (
     is_there,
     link_to_nothing_on,
     matching,
+    read_regular,
+    read_regular_text,
     refusal_reason,
     require,
 )
 from path_keys import path_order
 from test_path_keys import comparing_paths_as_windows
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 def link_directory(target: Path, link: Path) -> None:
@@ -115,7 +126,7 @@ class FilePresenceTests(unittest.TestCase):
     def test_a_missing_folder_above_the_file_is_absent(self) -> None:
         self.assertFalse(is_present(self.root / "missing" / "settings.json"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_link_to_nothing_reads_as_missing_and_occupies_its_place(self) -> None:
         # Nothing can be read through the link, so every reader answers as for a missing path; a writer asking
         # is_occupied still finds the link, so it never creates the link's target. The wording is written out.
@@ -329,7 +340,7 @@ class LinkToNothingOnTests(unittest.TestCase):
         self.assertIsNone(link_to_nothing_on(self.root / "folder" / "new" / "deeper"))
         self.assertIsNone(link_to_nothing_on(self.root / "missing" / "below"))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_the_first_link_to_nothing_along_the_path_as_given_is_named(self) -> None:
         link = self.root / "link"
         link.symlink_to(self.root / "nowhere", target_is_directory=True)
@@ -343,8 +354,11 @@ class LinkToNothingOnTests(unittest.TestCase):
         self.assertIsNone(link_to_nothing_on(through / "run"))
         # Resolving takes a `..` after a missing part by name alone, then follows the link after it.
         self.assertEqual(self.root / "link", link_to_nothing_on(self.root / "missing" / ".." / "link" / "out"))
-        # A `..` after a link to a folder leaves the folder it leads to, as resolving does, not the link's own folder.
-        (self.root / "folder" / "sub").mkdir()
+
+    @unittest.skipIf(sys.platform == "win32", "Windows takes a `..` as text before it follows a link")
+    def test_a_dot_dot_after_a_link_to_a_folder_leaves_the_folder_it_leads_to(self) -> None:
+        # As resolving does, never the link's own folder.
+        (self.root / "folder" / "sub").mkdir(parents=True)
         (self.root / "deep").symlink_to(self.root / "folder" / "sub", target_is_directory=True)
         (self.root / "folder" / "dang").symlink_to(self.root / "gone", target_is_directory=True)
         self.assertEqual(
@@ -434,6 +448,53 @@ class RefusalReasonTests(unittest.TestCase):
         ):
             require(self.root / "file", LookupError, "gone", "the subject")
         self.assertEqual(("the subject cannot be examined: denied",), raised.exception.args)
+
+
+class ReadRegularTests(unittest.TestCase):
+    READERS: tuple[Callable[[Path], bytes | str], ...] = (read_regular, read_regular_text)
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "record.json"
+
+    def test_the_bytes_are_as_stored_and_the_text_reads_each_line_ending_as_a_newline(self) -> None:
+        stored = "caf\u00e9\r\nsecond\rthird\n".encode()
+        self.path.write_bytes(stored)
+        self.assertEqual(stored, read_regular(self.path))
+        self.assertEqual("caf\u00e9\nsecond\nthird\n", read_regular_text(self.path))
+
+    def test_text_that_is_not_utf_8_raises_the_decode_error(self) -> None:
+        self.path.write_bytes(b"\xff")
+        with self.assertRaises(UnicodeDecodeError):
+            read_regular_text(self.path)
+
+    def test_a_missing_file_raises_the_reads_own_error(self) -> None:
+        for reader in self.READERS:
+            with self.subTest(reader=reader.__name__), self.assertRaises(FileNotFoundError):
+                reader(self.path)
+
+    def assert_refused_before_it_is_opened(self) -> None:
+        for reader in self.READERS:
+            with (
+                self.subTest(reader=reader.__name__),
+                mock.patch.object(Path, "open", side_effect=AssertionError("opened")),
+                mock.patch.object(Path, "read_bytes", side_effect=AssertionError("opened")),
+                mock.patch.object(Path, "read_text", side_effect=AssertionError("opened")),
+                self.assertRaises(NotAFile) as raised,
+            ):
+                reader(self.path)
+            self.assertEqual(str(self.path), raised.exception.filename)
+
+    def test_a_folder_is_refused_before_it_is_opened(self) -> None:
+        self.path.mkdir()
+        self.assert_refused_before_it_is_opened()
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO to put in a file's place")
+    def test_a_fifo_is_refused_before_it_is_opened(self) -> None:
+        os.mkfifo(self.path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        self.assert_refused_before_it_is_opened()
 
 
 class EveryHelperTests(unittest.TestCase):
@@ -769,7 +830,7 @@ class MatchingTests(unittest.TestCase):
                 matching(folder, "C:/x")
         listed.assert_not_called()
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @LINKABLE
     def test_a_double_star_enters_no_link_to_a_folder_but_a_wildcard_part_does(self) -> None:
         (self.root / "linked").symlink_to(self.root / "sub", target_is_directory=True)
         self.assertEqual(sorted(self.root.glob("**/c.py"), key=path_order), matching(self.root, "**/c.py"))

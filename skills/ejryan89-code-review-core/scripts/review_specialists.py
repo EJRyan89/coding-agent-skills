@@ -52,6 +52,7 @@ from review_analyzers import (
 from review_binaries import BINARY_ANCHOR_LINE, BINARY_FACTS, MAX_BINARY_FACTS
 from review_config import MODEL_ALIASES, higher_effort
 from review_config import reviewable_path as reviewable_path  # its callers import it from here too
+from review_documents import reviewed_by_design
 from review_io import (
     CONTENT_ERRORS,
     PersistenceError,
@@ -648,13 +649,31 @@ def renamed_from(diff: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
     parsed diff keys it by. Routing matches a file by each of its paths; nothing else names the earlier ones."""
     found: dict[str, list[str]] = {}
     for path, entry in diff.items():
-        lines = entry["block"].split("\n")
-        starts = [index for index, line in enumerate(lines) if line.startswith("diff --git ")]
-        for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True):
-            old = diff_block_sides("\n".join(lines[start:stop]))[0]
+        for old, _ in _entry_sides(entry):
             if old is not None and old != path and old not in found.get(path, []):
                 found.setdefault(path, []).append(old)
     return found
+
+
+def changed_documents(diff: dict[str, dict[str, Any]]) -> list[str]:
+    """Each changed file of the parsed diff that the head holds and the design-review specialist reviews, in diff
+    order."""
+    return [
+        path
+        for path, entry in diff.items()
+        if reviewed_by_design(path) and any(new is not None for _, new in _entry_sides(entry))
+    ]
+
+
+def _entry_sides(entry: dict[str, Any]) -> list[tuple[str | None, str | None]]:
+    """The two sides of each block of one path's entry in a parsed diff, which holds a second when a file's type
+    changes."""
+    lines = entry["block"].split("\n")
+    starts = [index for index, line in enumerate(lines) if line.startswith("diff --git ")]
+    return [
+        diff_block_sides("\n".join(lines[start:stop]))
+        for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True)
+    ]
 
 
 def _matched(
@@ -2359,15 +2378,26 @@ def _own_categories(manifest: dict[str, Any], routes: dict[str, list[str]]) -> d
     }
 
 
+def _generic_category_is_its_own(manifest: dict[str, Any]) -> bool:
+    """Whether a prior finding in the generic reviewer's category is one it raised: no specialist in the manifest,
+    running or not, has that category, letter case aside, and the manifest sets no finding categories, in which every
+    role reports."""
+    return not manifest.get("finding_categories") and all(
+        specialist["category"].casefold() != GENERIC_CATEGORY.casefold() for specialist in manifest["specialists"]
+    )
+
+
 def _assign(
-    request: dict[str, Any], manifest: dict[str, Any], routes: dict[str, list[str]]
+    request: dict[str, Any], manifest: dict[str, Any], routes: dict[str, list[str]], design: Collection[str] = ()
 ) -> tuple[
     dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]
 ]:
     """Prior findings and open review comments by the specialist that owns their file, then the unowned ones. A
     specialist that shares its files owns none, and their items go to whoever else reviews them, but for a prior
     finding in its own category (`_own_categories`), which it is handed: the owner's repeat of it would be of
-    another category, which the record unlinks, and only it reads what it measured."""
+    another category, which the record unlinks, and only it reads what it measured. For the same reason a prior
+    finding of the generic reviewer's own (`_generic_category_is_its_own`) in one of the `design` files, those the
+    design pass gives it to review in this run, is unowned, so it goes to the generic reviewer."""
     sharing = {specialist["id"] for specialist in manifest["specialists"] if specialist.get("shares_files")}
     own = _own_categories(manifest, routes)
 
@@ -2377,9 +2407,14 @@ def _assign(
             (i for i, files in routes.items() if i not in sharing and isinstance(path, str) and path in files), None
         )
 
+    generic_owns = _generic_category_is_its_own(manifest)
+
     def finding_owner(finding: dict[str, Any]) -> str | None:
         category = finding.get("category")
-        return own.get(category.casefold()) if isinstance(category, str) else None
+        named = category.casefold() if isinstance(category, str) else None
+        if generic_owns and named == GENERIC_CATEGORY.casefold() and finding.get("path") in design:
+            return None
+        return (own.get(named) if named is not None else None) or owner_of(finding)
 
     # Prior findings and open review comments go to the specialist that owns their file; the rest to the
     # generic reviewer, which only gives dispositions when specialists cover the change.
@@ -2388,7 +2423,7 @@ def _assign(
     unowned: list[dict[str, Any]] = []
     unowned_comments: list[dict[str, Any]] = []
     for finding in request.get("prior_findings") or []:
-        owner = finding_owner(finding) or owner_of(finding)
+        owner = finding_owner(finding)
         (assigned[owner] if owner else unowned).append(finding)
     for comment in request.get("github_comments") or []:
         owner = owner_of(comment)
@@ -2829,7 +2864,10 @@ def build_plan(
         Path(request["diff_path"]),
         request["pull_request"]["title"],
     )
-    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
+    design = design_files(manifest, diff)
+    assigned, assigned_comments, unowned, unowned_comments = _assign(
+        request, manifest, routes, _to_review(design, review_files)
+    )
     notes: list[str] = []
     roles = _specialist_roles(
         manifest,
@@ -2853,7 +2891,7 @@ def build_plan(
         review_files=review_files,
         generic_instructions=DEFAULT_GENERIC_INSTRUCTIONS if generic_instructions is None else generic_instructions,
         notes=notes,
-        design=design_files(manifest, diff),
+        design=design,
     )
     if generic is not None:
         roles.append(generic)
@@ -3473,6 +3511,28 @@ def _resolve_repeats(merged: list[dict[str, Any]], prior_severities: dict[str, s
     return resolved
 
 
+def _drop_links_across_categories(findings: Iterable[dict[str, Any]], prior_categories: Mapping[str, str]) -> None:
+    """Drop each reviewer's link to a finding of another category than its own, letter case aside, as the record does.
+    It is judged before a merge, which may give the finding another reviewer's category. A link to a prior finding the
+    request gives no category for is left for the record to judge."""
+    for finding in findings:
+        link = finding.get("link")
+        target = prior_categories.get(link) if isinstance(link, str) else link["category"] if link else None
+        if target is not None and target.casefold() != finding["category"].casefold():
+            del finding["link"]
+
+
+def _take_linked_categories(
+    merged: Sequence[dict[str, Any]], links: Mapping[int, Any], prior_categories: Mapping[str, str]
+) -> None:
+    """Give each finding that keeps a link the category of the finding it repeats, which it is counted with."""
+    for index, link in links.items():
+        item = merged[index]
+        item["category"] = (
+            prior_categories.get(link, item["category"]) if isinstance(link, str) else merged[link]["category"]
+        )
+
+
 def _role_dispositions(name: str, dispositions: Any, key: str, ids: list[str], label: str) -> list[dict[str, Any]]:
     """Exactly one disposition, with a rationale, for each prior finding or review comment the role was given."""
     try:
@@ -3599,8 +3659,15 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
         )
+    prior_categories = {
+        finding["id"]: finding["category"]
+        for finding in request.get("prior_findings") or []
+        if isinstance(finding.get("category"), str)
+    }
+    _drop_links_across_categories(findings, prior_categories)
     merged, landed = _merge_findings(findings)
     links = _resolve_repeats(merged, prior_severities)
+    _take_linked_categories(merged, links, prior_categories)
     keys = [f"{item['sources'][0]}-{index}" for index, item in enumerate(merged, start=1)]
     key_of = {id(item): key for item, key in zip(merged, keys, strict=True)}
     ci_dispositions = [

@@ -1098,6 +1098,14 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual("next\n", target.read_text(encoding="utf-8"))
         self.assertEqual(["info.json"], sorted(path.name for path in self.root.iterdir()))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows keeps no permission bits but the read-only one")
+    def test_write_atomic_gives_the_file_the_mode_asked_for_and_the_owner_s_alone_unasked(self) -> None:
+        target = self.root / "info.json"
+        for asked, given in (({"mode": 0o644}, 0o644), ({}, 0o600)):
+            with self.subTest(asked=asked):
+                fsops.write_atomic(target, b"next\n", **asked)
+                self.assertEqual(given, stat.S_IMODE(target.stat().st_mode))
+
     def test_write_atomic_never_writes_through_a_file_already_at_a_temporary_name(self) -> None:
         """A file left or planted beside the target is never opened as the copy, so nothing is written through it."""
         target = self.root / "info.json"

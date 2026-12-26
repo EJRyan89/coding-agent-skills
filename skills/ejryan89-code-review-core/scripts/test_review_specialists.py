@@ -910,6 +910,24 @@ class DiffAndRoutingTests(unittest.TestCase):
         rs.route(normalized, ["db/Procs.sql"], condition)
         self.assertEqual([], calls)
 
+    def test_the_changed_documents_are_those_the_head_holds_by_the_name_it_gives_them(self) -> None:
+        # A link replaced by a document is a deletion and an addition of one path, in either order.
+        gone = "diff --git a/{0} b/{0}\ndeleted file mode 120000\n--- a/{0}\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
+        added = "diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n@@ -0,0 +1 @@\n+x\n"
+        renamed = "diff --git a/{0} b/{1}\nsimilarity index 100%\nrename from {0}\nrename to {1}\n"
+        diff = rs.parse_unified_diff(
+            added.format("z.md")
+            + gone.format("gone.md")
+            + gone.format("typed.rst")
+            + added.format("typed.rst")
+            + added.format("untyped.rst")
+            + gone.format("untyped.rst")
+            + renamed.format("notes.txt", "notes.py")
+            + renamed.format("notes.cs", "Notes.PDF")
+            + added.format("app.py")
+        )
+        self.assertEqual(["z.md", "typed.rst", "untyped.rst", "Notes.PDF"], rs.changed_documents(diff))
+
     def test_a_renamed_file_routes_by_its_old_path_and_its_new_one(self) -> None:
         text = (
             "diff --git a/db/Procs.sql b/archive/Procs.txt\nsimilarity index 90%\nrename from db/Procs.sql\n"
@@ -3474,7 +3492,11 @@ class RepeatLinkTests(unittest.TestCase):
         self,
         roles: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]]]],
         prior: dict[str, str] | None = None,
+        categories: dict[str, str] | None = None,
+        finding_categories: list[str] | None = None,
     ) -> dict[str, Any]:
+        """The adapter result of these roles' findings and dispositions, each role's category its ID. `categories` gives
+        the category of each prior finding the request holds, and `finding_categories` those the manifest declares."""
         prior = self.PRIOR if prior is None else prior
         with tempfile.TemporaryDirectory() as temporary:
             plan: dict[str, Any] = {
@@ -3500,9 +3522,15 @@ class RepeatLinkTests(unittest.TestCase):
                         "prior_ids": list(owned),
                         "prior_severities": owned,
                         "dispositions_only": False,
+                        **({"finding_categories": finding_categories} if finding_categories else {}),
                     }
                 )
-            request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
+            request = {
+                "repository": "example/one",
+                "pull_number": 7,
+                "pull_request": {"head_sha": "b" * 40},
+                "prior_findings": [{"id": key, "category": value} for key, value in (categories or {}).items()],
+            }
             errors = rs.check(plan)
             if errors:
                 raise rs.SpecialistError("; ".join(errors.values()))
@@ -3641,6 +3669,73 @@ class RepeatLinkTests(unittest.TestCase):
             with self.subTest(first=order[0][0]):
                 merged, linked = self.assemble(order, prior={"v1:F001": "MUST_FIX"})["findings"]
                 self.assertEqual((linked["candidate_key"], kept), (merged["repeats"], merged["analyzer"]))
+
+    def linked(self, result: dict[str, Any]) -> list[tuple[str, str, str, str | None]]:
+        return [
+            (finding["source"], finding["severity"], finding["category"], finding.get("repeats"))
+            for finding in result["findings"]
+        ]
+
+    def test_a_link_is_judged_on_the_finding_that_gave_it_and_brings_its_target_s_category(self) -> None:
+        # The qualifier reviewer's longer finding is the one the merge keeps, in its own category; the link is the
+        # C# reviewer's.
+        roles: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = [
+            ("csharp-review", [self.finding(134, body=CSHARP_134, repeats="v1:F001")], self.STILL),
+            ("qualifier-review", [self.finding(134, body=QUALIFIER_134)], []),
+        ]
+        both = "csharp-review + qualifier-review"
+        for prior, expected in (
+            ("CSharp-Review", (both, "SHOULD_FIX", "CSharp-Review", "v1:F001")),
+            # A link to a finding of another category than the one that gave it is dropped, though the merged finding
+            # is of that category.
+            ("qualifier-review", (both, "SHOULD_FIX", "qualifier-review", None)),
+        ):
+            with self.subTest(prior=prior):
+                self.assertEqual([expected], self.linked(self.assemble(roles, categories={"v1:F001": prior})))
+
+    def test_a_merged_finding_more_severe_than_the_one_it_repeated_keeps_its_own_category(self) -> None:
+        result = self.assemble(
+            [
+                ("csharp-review", [self.finding(134, body=CSHARP_134, repeats="v1:F001")], self.STILL),
+                ("qualifier-review", [self.finding(134, "MUST_FIX", body=QUALIFIER_134)], []),
+            ],
+            categories={"v1:F001": "csharp-review"},
+        )
+        self.assertEqual(
+            [("csharp-review + qualifier-review", "MUST_FIX", "qualifier-review", None)], self.linked(result)
+        )
+
+    def test_a_link_to_a_finding_of_another_category_in_the_same_result_is_dropped(self) -> None:
+        for linked, expected in (("Style", ("Style", None)), ("correctness", ("Correctness", "csharp-review-1"))):
+            with self.subTest(linked=linked):
+                findings = [
+                    self.finding(134, category="Correctness"),
+                    self.finding(135, category=linked, repeats=0),
+                ]
+                result = self.assemble(
+                    [("csharp-review", findings, [])], prior={}, finding_categories=["Correctness", "Style"]
+                )
+                self.assertEqual(expected, self.linked(result)[1][2:])
+
+    def test_a_repeat_of_a_finding_merged_under_another_category_takes_that_category(self) -> None:
+        result = self.assemble(
+            [
+                (
+                    "csharp-review",
+                    [self.finding(134, body=CSHARP_134), self.finding(135, "SUGGESTION", repeats=0)],
+                    [],
+                ),
+                ("qualifier-review", [self.finding(134, body=QUALIFIER_134)], []),
+            ],
+            prior={},
+        )
+        self.assertEqual(
+            [
+                ("csharp-review + qualifier-review", "SHOULD_FIX", "qualifier-review", None),
+                ("csharp-review", "SUGGESTION", "qualifier-review", "csharp-review-1"),
+            ],
+            self.linked(result),
+        )
 
 
 # A specialist result of the kinds its output contract states, which each wrong-kind case below changes in one field.

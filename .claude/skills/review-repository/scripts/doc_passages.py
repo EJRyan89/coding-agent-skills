@@ -551,7 +551,7 @@ def _run() -> int:
         print(unset)
         return FAILURE_STATUS
     require_snapshot(arguments.source_root)
-    diff = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
+    diff = file_presence.read_regular(Path(os.environ[DIFF_VARIABLE])).decode("utf-8", errors="replace")
     files, refused = read_files(diff, arguments.source_root)
     recorded = snapshot_exclusions(arguments.source_root)
     head_text = head_texts(recorded)

@@ -4834,7 +4834,6 @@ GIT_OPTIONS_END_AT_ARGUMENT = frozenset({"grep"})
 # The listings that do nothing without an argument after the subcommand, so a sequence that gives none, as a label
 # beside an error does, is no such command.
 GIT_ARGUMENT_LISTINGS = frozenset({"check-attr", "check-ignore", "grep"})
-GIT_FORMAT_COMMANDS = frozenset({"for-each-ref", "log"})
 # The commands that print a commit's signature check before it where log.showSignature is set, and the option that
 # turns that off; a format given to one is read as fields, so the check's lines would land inside the first. reflog and
 # whatchanged read log.showSignature too, and are not held, since no module runs either.
@@ -4850,9 +4849,10 @@ ANY_SUBCOMMAND = "<any subcommand>"
 GIT_FORMAT_OPTIONS = frozenset({"--format", "--pretty"})
 GIT_FORMAT_PREFIXES = ("format:", "tformat:")
 # A format's placeholders: an atom such as %(refname), a log field such as %H or %an, NUL as for-each-ref (%00) and
-# log (%x00) write it, and the escapes that print a byte, which join fields as literal text does.
+# log (%x00) write it, and the escapes that print a byte, which join fields as literal text does. Each command reads
+# its own NUL alone and prints the other's as the text it is.
 GIT_FORMAT_TOKEN = re.compile(r"%%|%x00|%00|%x[0-9a-fA-F]{2}|%n|%\([^)]*\)|%[a-zA-Z][a-zA-Z?]?")
-GIT_FORMAT_NUL = frozenset({"%00", "%x00"})
+GIT_FORMAT_NUL = {"for-each-ref": "%00", "log": "%x00"}
 # The str and bytes methods whose result still holds the text they are given, so a split of it splits git's output.
 TEXT_KEEPING_METHODS = frozenset(
     {
@@ -4911,7 +4911,7 @@ GIT_OUTPUT_COMMANDS = frozenset(
         "write-tree",
     }
 )
-GIT_FORMAT_ESCAPES = re.compile(r"%%|%x[0-9a-fA-F]{2}|%n")
+GIT_FORMAT_ESCAPES = re.compile(r"%%|%00|%x[0-9a-fA-F]{2}|%n")
 # The types whose call of a value holds its text, given an encoding or not, by the names they are reached by, and
 # on which a string method may be named unbound, as in `str.strip(out)`.
 TEXT_TYPES = frozenset({"str", "bytes", "builtins.str", "builtins.bytes"})
@@ -5069,7 +5069,8 @@ def _stopped_reading(
     may take the next as its value; a word from it to `--` that git may read as --no-null or --no-quiet leaves -z or
     -q as not given, since it may be the option; and each --format or --pretty there is read as a format. A
     --no-show-signature there is not read as given, and one before it stands unless a word from it to `--` is
-    --show-signature, which git may read as the option."""
+    --show-signature, which git may read as the option. Limit: a `--` that an option takes as its value ends the
+    search too, so a --no-null after it, as in `git grep -z -i -e -- --no-null`, is missed; no module passes one."""
     literal = [word for word in rest if word is not None]
     ending = literal.index("--") if "--" in literal else len(literal)
     nul = nul and not any(_may_cancel(word, "null") for word in literal[:ending])
@@ -5105,13 +5106,13 @@ def _may_name_listing(option: str, listing: frozenset[str]) -> bool:
     )
 
 
-def _format_joint(text: str) -> str | None:
-    """The first text that joins two fields of a git format, when it is anything but NUL."""
+def _format_joint(text: str, nul: str) -> str | None:
+    """The first text that joins two fields of a git format, when it is anything but `nul`, the command's own NUL."""
     end: int | None = None
     for token in GIT_FORMAT_TOKEN.finditer(text):
-        if GIT_FORMAT_ESCAPES.fullmatch(token.group()) or token.group() in GIT_FORMAT_NUL:
+        if GIT_FORMAT_ESCAPES.fullmatch(token.group()):
             continue
-        if end is not None and text[end : token.start()] not in GIT_FORMAT_NUL:
+        if end is not None and text[end : token.start()] != nul:
             return text[end : token.start()]
         end = token.end()
     return None
@@ -5138,12 +5139,12 @@ def _separator_refusal(elements: Sequence[ast.expr]) -> str | None:
             f"lists names with git {command} without -z, so git quotes one holding a non-ASCII byte or a newline; "
             f"use GitClient.names, or pass -z and split on NUL, or state why in {GIT_SEPARATOR_ALLOWANCE}"
         )
-    if command in GIT_FORMAT_COMMANDS:
+    if command in GIT_FORMAT_NUL:
         for text in read.formats:
             if text is None:
                 continue
             text = text.removeprefix(GIT_FORMAT_PREFIXES[0]).removeprefix(GIT_FORMAT_PREFIXES[1])
-            if (joint := _format_joint(text)) is not None:
+            if (joint := _format_joint(text, GIT_FORMAT_NUL[command])) is not None:
                 return (
                     f"joins the fields of a git {command} format with {joint!r}, which a name or a message can hold; "
                     f"join them with NUL, %00 for for-each-ref or %x00 for log, or state why in "
@@ -8897,6 +8898,8 @@ class PythonChecksPolicies(unittest.TestCase):
         # no-any-unimported is on in mypy's table but reported only under this flag. warn_unreachable and
         # disallow_any_explicit, the flags of unreachable and explicit-any, are declined, so the keys below omit them.
         self.assertIs(True, configuration["disallow_any_unimported"])
+        # It adds no code: comparison-overlap, which --strict turns on, then reads a comparison with None too.
+        self.assertIs(True, configuration["strict_equality_for_none"])
         self.assertEqual(
             [
                 "disallow_any_unimported",
@@ -8904,6 +8907,7 @@ class PythonChecksPolicies(unittest.TestCase):
                 "explicit_package_bases",
                 "mypy_path",
                 "python_version",
+                "strict_equality_for_none",
             ],
             sorted(configuration),
         )

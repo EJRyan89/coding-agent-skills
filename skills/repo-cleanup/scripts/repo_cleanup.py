@@ -1030,8 +1030,7 @@ def read_sealed(path: str | Path, what: str) -> bytes:
     sealed = seal_file(path)
     refuse_link(path, what)
     try:
-        Path(path).stat()
-        data = Path(path).read_bytes()
+        data = file_presence.read_regular(Path(path))
     except OSError as exc:
         raise CleanupError(f"cannot read {what} {path}: {exc}") from exc
     try:

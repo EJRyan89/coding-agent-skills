@@ -16,6 +16,7 @@ import private_folder
 import search_boundary
 from flat_text import flat_text
 from git_client import GitError
+from runtime_support import NAMED_RUNTIMES, RuntimeTable
 
 from . import discovery, manifest, platform_support, tools
 from .arguments import PROG, VERIFY_COMMAND, parse_command
@@ -53,7 +54,10 @@ OMITTED_DETAIL = (
 # The lines of an adapter Copilot CLI did not list: it lists one copy per name, the one it will use, so a SHADOWED
 # adapter is one it listed another copy in place of, as it does for a same-named skill under COPILOT_HOME.
 UNLISTED = ("NOT FOUND", "SHADOWED")
-SUPPORT = {"codex": "docs/codex-support.md", "copilot": "docs/copilot-support.md"}
+SUPPORT: RuntimeTable[str] = {"codex": "docs/codex-support.md", "copilot-cli": "docs/copilot-support.md"}
+RUNTIME_ALLOWED = {
+    "SUPPORT claude-code": "verify lists no skill of Claude Code, which reads the deployed skills themselves",
+}
 # The line that names each runtime verify failed for, which the deployable workflow's report reads back.
 FAILED_FOR = "Verification failed for "
 # Each probe's failure has its own sentence, so a reader knows which command to rerun by itself.
@@ -269,7 +273,7 @@ def _verify(names: list[str], paths: Paths, environment: dict[str, str]) -> int:
         shutil.rmtree(workdir, ignore_errors=True)
     if problems:
         print(f"{FAILED_FOR}{' and '.join(discovery.LABELS[runtime] for runtime in problems)}.")
-        print(f"See {' and '.join(SUPPORT[runtime] for runtime in problems)}.")
+        print(f"See {' and '.join(SUPPORT[NAMED_RUNTIMES[runtime]] for runtime in problems)}.")
         print("")
         return 1
     if not verified:

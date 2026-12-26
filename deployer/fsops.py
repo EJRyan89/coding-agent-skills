@@ -199,8 +199,9 @@ def write_file(path: Path, content: bytes) -> None:
         handle.write(content)
 
 
-def write_atomic(path: Path, content: bytes) -> None:
-    """Replace a file through a synced copy beside it, removing the copy if the write or the replace fails.
+def write_atomic(path: Path, content: bytes, *, mode: int = 0o600) -> None:
+    """Replace a file through a synced copy beside it, given `mode`, removing the copy if the write or the replace
+    fails.
 
     A read-only target raises ReadOnlyTargetError before a copy exists, on every platform, as atomic_file refuses it:
     Windows refuses to replace a read-only file, where Linux would replace it as it would any other, so the one answer
@@ -223,6 +224,8 @@ def write_atomic(path: Path, content: bytes) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode != 0o600:  # the mode mkstemp gave the copy
+            temporary.chmod(mode)
         while_refused(lambda: temporary.replace(path))
     except BaseException:
         if os.path.lexists(temporary):

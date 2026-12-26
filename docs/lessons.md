@@ -58,7 +58,9 @@ or removed fails validation until its pattern follows it.
 - **Why:** An unreadable path, a failed command, or a git error read as "not found" otherwise reads as a clean pass.
 - **Use:** `file_presence:is_present`, which tells a file, nothing, a link to nothing included, and something else
   apart, and lets a stat that fails with anything but "not found" through as the error the stat raised;
-  `file_presence:is_directory`, which answers the same for a folder; `file_presence:refusal_reason` and
+  `file_presence:is_directory`, which answers the same for a folder; `file_presence:read_regular` and
+  `file_presence:read_regular_text`, which read a file only once they know it is one, so a FIFO in its place is
+  refused, never opened and waited on; `file_presence:refusal_reason` and
   `file_presence:require`, which name a file or folder a caller needs as missing, of another kind, or not examinable,
   never the last two as missing; `file_presence:is_there`, which a reader asks in place of exists, whether anything it
   meets is at a path, a link to nothing read as nothing there; `file_presence:is_occupied`, in place of lexists,
@@ -103,11 +105,12 @@ or removed fails validation until its pattern follows it.
   update-coding-agent-skills' update script names what is there through its own presence function, which its exit
   suite runs with a folder, a link to nothing, and a link loop in deploy.py's place,
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`,
+  `tests/malformed_input/test_faults_special.py::test_each_command_refuses_a_fifo_in_a_file_s_place_without_opening_it`,
   `tests/malformed_input/test_faults_missing.py::test_each_command_refuses_a_missing_file_it_reads`,
   `tests/malformed_input/test_faults_stat.py::test_each_command_refuses_a_file_whose_stat_fails`, and
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
-  which run every command each area's driver table drives, with a file it reads unreadable, a directory, missing, or
-  unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
+  which run every command each area's driver table drives, with a file it reads unreadable, a directory, a FIFO, missing,
+  or unstatable, and with git exiting 128, git timing out, and gh failing, and fail a run that exits 0 or never names
   what failed; a command a table names in NOT_RUN, with its reason, is not run, and
   `tests/malformed_input/test_faults.py::test_every_command_of_every_entry_point_is_driven_or_named_not_run` fails a
   command neither driven nor named
@@ -144,7 +147,9 @@ or removed fails validation until its pattern follows it.
   pipeline whose status no branch reads, which a script without `set -e` reads as an empty answer, and a
   `rev-parse --verify --quiet` whose exit 1 is not told from any other failure; in a shipped `.sh`,
   `rg -n '(\[\[?|test) +! +-[a-zA-Z] ' skills --glob '*.sh'` before a FAILED line, a folder, a link to nothing, or a
-  path a stat cannot examine named as missing.
+  path a stat cannot examine named as missing; `read_text(`, `read_bytes(`, or `open(` of a path the user, the
+  repository, or an earlier step gives, where nothing first says the path is a regular file, which waits for as long as
+  nothing writes to a FIFO in the file's place, and where `read_regular` should read.
 - **Examples:** #1320, #1365, #1599, #1601, #1887, #1888, #2090, #2091, #2131, #2133, #2182, #2185, #2205, #2218, #2236,
   #2245, #2727, #2301, #3185
 
@@ -234,6 +239,7 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::BatchFailureTests::test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code`,
   `skills/dotnet-format/scripts/test_msbuild_packages.py::PackageTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_a_suite_failed_unmutated_is_named_by_the_end_of_pytest_s_output_or_its_exit_code`,
+  `tests/tools/test_mutation_gate.py::SummaryFixtures::test_a_reach_the_cap_left_unmeasured_leaves_the_run_unfinished_while_a_mutant_it_ran_is_open`,
   `skills/audit-skill/scripts/test_skill_inventory.py::SubagentSettingTests::test_a_doc_that_is_not_utf8_text_fails_tools_whether_the_skill_or_a_dependency_holds_it`,
   `tests/tools/test_worktrees.py::NewWorktreeTests::test_a_check_ignore_that_fails_is_named_by_git_s_reason_never_as_an_unignored_folder`,
   `skills/repo-cleanup/scripts/test_pr_status.py::BranchTipListingTests::test_a_listing_that_failed_or_holds_no_nul_is_named_by_git_s_reason_on_one_line_or_its_exit_code`,
@@ -1891,6 +1897,35 @@ or removed fails validation until its pattern follows it.
   `validation_support`.
 - **Examples:** #3109, #3111, #3131, #3176, #4260, #4353
 
+### A user's file reached through a link is written where the link leads
+
+- **Rule:** A writer that replaces a file the user keeps replaces the file a link there leads to, with the mode that
+  file has, once it has read the file as the command's own kind, or unread where the path can only be the user's own,
+  as `deploy.py configure --reset`'s in the home folder is. Any other writer that never reads the file at its path
+  replaces the link itself, never what it leads to.
+- **Why:** An atomic replace puts the new file in the link's own place, so a run that read through the link leaves the
+  file in the synced or dotfiles folder stale, with nothing to say so. An output made again on each run, such as a
+  graph or a profile, has no such file to keep, and its path may lie in a checkout somebody else wrote, whose link may
+  lead to any file of the user's: writing through it would overwrite that file. A file a checkout tracks is on that
+  side too, since a branch may commit the link.
+- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and takes the link's own place
+  only where the link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
+  which refuses a link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with
+  another hard link or one that is read-only before GitHub is asked.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to_and_the_mode_it_has`,
+  a test of each writer that calls it, such as
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::ReindexTests::test_an_index_linked_to_a_memory_is_refused_by_the_preview_and_the_write_and_the_memory_kept`
+  and
+  `skills/ejryan89-code-review-core/scripts/test_review_config.py::ConfigCommandTests::test_write_refuses_a_link_to_a_file_that_is_no_configuration_and_changes_nothing`,
+  and, for an output,
+  `skills/dotnet-dependencies/scripts/test_dependency_graph.py::GraphTests::test_a_link_at_the_output_is_replaced_and_what_it_leads_to_is_never_written`
+- **Search for:** `replace_text(`, `replace_bytes(`, `atomic_write_json(`, or `fsops.write_atomic(` given a path an
+  argument, a variable, or a default in the home folder names: a file the command reads first, with no `replaced_file`
+  or `replacement` before the write, or a `replaced_file(` whose file nothing has read as the command's own and whose
+  path may lie outside the home folder (a file only the suite writes, such as a run's record, a lock, or a manifest,
+  is innocent).
+- **Examples:** #4349
+
 ### A grant is earned by a step that names its tool
 
 - **Rule:** A skill's `allowed-tools` grant counts only for a tool one of its steps names.
@@ -2285,7 +2320,7 @@ brief repeats or stands in for.
   `.claude/skills/review-repository/references/sibling-spellings.md`
 - **Guard:** `tests/fixtures/skill-evals/review-repository/input-body`, which evaluate-skill runs on each model
   and which fails a review in which sibling-spellings raises no MUST_FIX Missed sibling on the fix's added lines whose
-  cited code starts at a line the open form passes through; it does not read which form the finding's text names.
+  cited code starts at a line the open form passes through and whose title names that form, by its option or by what it sends.
   Whether the rest of an instruction still matches the code it describes is a judgment no policy can read:
   validation compares each rendered reviewer prompt with its sample under docs/runtime-prompts, which shows a change
   in the prompt but not drift in the code it describes. The release audit and the twin sweep before each tag read the
