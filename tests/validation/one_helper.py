@@ -1,7 +1,7 @@
 """Each concept read in one helper is read only through it: the place lookups, closing references, a
 checkout's status, a checkout's changes against a commit, a pull request's files, a repository path read from a
-snapshot, an owner/name pattern, a review's identity, a Markdown escape, a written date or time, a suite's listing of
-the checkout, and the order a listing is sorted in.
+snapshot, an owner/name pattern, a remote's URL, a review's identity, a Markdown escape, a written date or time, a
+suite's listing of the checkout, and the order a listing is sorted in.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -169,6 +169,22 @@ stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
   flags either. Neither is a class whose body holds what `re` reads as a set operation, as `--`.
 - A pattern joined with `+`, split by an f-string's formatted value, spelled with spaces around the `/` in a verbose
   pattern, or with a possessive quantifier, as `++`, and a bytes literal are not read.
+- A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
+
+Remote URLs. ejryan89-skill-core's github_remote.py is the one reader of the GitHub repository a checkout's remote
+names: its `remote_repository` reads the URL git fetches from, `insteadOf` applied, before the configured one, and
+refuses a remote with more than one URL. In every non-test module ruff formats but the helper, it fails git arguments
+that read a remote's URL: a list or a tuple display, or a run of strings given a call one at a time, whose subcommand is
+`remote` followed by `get-url`, or `config` reading `remote.<name>.url`, in any case and with the name formatted in or
+not. A `config` reads by one of git_client's CONFIG_READ_ACTIONS or CONFIG_READ_OPTIONS, or by naming the setting alone
+with no option that unsets it. A module states why a scope reads one itself in a module-level
+REMOTE_URL_READ_ALLOWED = {scope: reason}; an entry that sanctions nothing, or one with no reason, fails. Its stated
+limits, each one a fixture in tests/validation/test_one_helper.py shows:
+- Arguments joined with `+`, and a setting's name built any way but as a string or a formatted string, are not read.
+- A URL read another way, as by `ls-remote --get-url`, `remote -v`, `config --list`, or `config --get-regexp` with a
+  pattern, is not read; no repository code reads one so.
+- An argument list that names the program first, as `["git", "remote", "get-url", "origin"]`, reads `git` as its
+  subcommand; every git call goes through GitClient, which names the program itself.
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
 
 Review identity. ejryan89-code-review-core's review_records.py is the one reader of a review's identity: its
@@ -1304,7 +1320,7 @@ def module_repository_problems(name: str, tree: ast.Module) -> list[str]:
 
 
 def repository_modules(root: Path, files: Iterable[Path]) -> list[Path]:
-    """The modules the repository-name rule reads: every non-test module ruff formats but the helper."""
+    """The modules the repository-name and remote-URL rules read: every non-test module ruff formats but the helper."""
     return [root / name for name in formatted_modules(root, list(files)) if name != REPOSITORY_HELPER]
 
 
@@ -1317,6 +1333,87 @@ def repository_problems(root: Path, files: Iterable[Path] | None = None) -> list
     problems: list[str] = []
     for _, name, tree in python_trees(modules, root, problems):
         problems += module_repository_problems(name, tree)
+    return problems
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Remote URLs
+
+# A setting that holds a remote's URL.
+REMOTE_URL_SETTING = re.compile(r"remote\..+\.url", re.IGNORECASE | re.DOTALL)
+# The module-level allowance by which a module states why a scope reads a remote's URL itself.
+REMOTE_URL_ALLOWANCE = "REMOTE_URL_READ_ALLOWED"
+READ_REMOTE = (
+    f"read the repository a remote names through {REPOSITORY_HELPER}'s remote_repository, which reads the URL git "
+    f"fetches from first, or state why in {REMOTE_URL_ALLOWANCE}; see {POLICY}"
+)
+
+
+def _remote_word(element: ast.expr, strings: Mapping[str, ast.Constant]) -> str:
+    """What an element of git's arguments reads as: the string it spells, a formatted string's text with VALUE for
+    each value in it, or VALUE."""
+    if isinstance(element, ast.JoinedStr):
+        return "".join(
+            part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else VALUE
+            for part in element.values
+        )
+    text = _spelled(element, strings)
+    return VALUE if text is None else text
+
+
+def reads_remote_url(words: list[str]) -> bool:
+    """Whether git arguments read a remote's URL, by `remote get-url` or by a `config` read of its setting."""
+    index = git_client.subcommand_index(words)
+    if index is None:
+        return False
+    after = words[index + 1 :]
+    if words[index] == "remote":
+        return next((word for word in after if not word.startswith("-")), None) == "get-url"
+    if words[index] != "config":
+        return False
+    options, others = git_client.config_words(after)
+    if not any(REMOTE_URL_SETTING.fullmatch(word) for word in others):
+        return False
+    return (
+        others[0] in git_client.CONFIG_READ_ACTIONS
+        or any(option in git_client.CONFIG_READ_OPTIONS for option in options)
+        or (len(others) == 1 and not any(option.startswith("--unset") for option in options))
+    )
+
+
+def remote_words(node: ast.AST, strings: Mapping[str, ast.Constant]) -> list[str]:
+    """The words a list or a tuple display holds, or a call's positional arguments from the first that spells a
+    string, a starred element left out; none for anything else."""
+    if isinstance(node, ast.List | ast.Tuple):
+        return [_remote_word(element, strings) for element in node.elts if not isinstance(element, ast.Starred)]
+    words: list[str] = []
+    for argument in node.args if isinstance(node, ast.Call) else []:
+        if not isinstance(argument, ast.Starred) and (words or _spelled(argument, strings) is not None):
+            words.append(_remote_word(argument, strings))
+    return words
+
+
+def module_remote_url_problems(name: str, tree: ast.Module) -> list[str]:
+    """Each place in a module that gives git arguments reading a remote's URL, as its line and its refusal, that the
+    module's REMOTE_URL_READ_ALLOWED does not sanction, and each entry of it that sanctions nothing."""
+    strings = _module_strings(tree)
+    found = [
+        (node.lineno, scope, f"{scope} reads a remote's URL itself; {READ_REMOTE}")
+        for node, scope in scoped_nodes(tree.body)
+        if isinstance(node, ast.List | ast.Tuple | ast.Call) and reads_remote_url(remote_words(node, strings))
+    ]
+    return sanctioned_problems(name, tree, REMOTE_URL_ALLOWANCE, found)
+
+
+def remote_url_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """Report each place a module other than the helper reads a remote's URL itself that it does not sanction, and
+    each sanction that holds nothing."""
+    modules = repository_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "remote URL")]
+    problems: list[str] = []
+    for _, name, tree in python_trees(modules, root, problems):
+        problems += module_remote_url_problems(name, tree)
     return problems
 
 
@@ -1776,6 +1873,17 @@ class OneHelperPolicies(unittest.TestCase):
 
     def test_an_owner_and_name_pattern_is_built_only_on_its_one_helper(self) -> None:
         self.assertEqual([], repository_problems(REPOSITORY_ROOT))
+
+    def test_a_remote_s_url_is_read_only_through_its_one_helper(self) -> None:
+        self.assertEqual([], remote_url_problems(REPOSITORY_ROOT))
+
+    def test_the_repository_name_and_remote_url_rules_read_every_module_they_speak_of(self) -> None:
+        listed = repository_files(REPOSITORY_ROOT)
+        modules = formatted_modules(REPOSITORY_ROOT, listed)
+        read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_modules(REPOSITORY_ROOT, listed)]
+        self.assertEqual(
+            [], scope_problems("the remote URL rule", modules, read, {REPOSITORY_HELPER: "the one helper itself"})
+        )
 
     def test_reviews_are_keyed_only_by_their_one_helper_s_identity(self) -> None:
         self.assertEqual([], review_identity_problems(REPOSITORY_ROOT))

@@ -114,11 +114,10 @@ from flat_text import flat_text, prints_as_is, single_line
 from forms_considered import forms_fault, forms_section, is_fix_title
 from git_client import GitClient, GitError, command_name, nul_fields, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
-from github_remote import github_repository
+from github_remote import SeveralUrls, remote_repository
 from hidden_comments import hidden_spans
 from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
 from path_keys import path_order
-from remote_url import several_urls
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
@@ -369,20 +368,18 @@ def fetched_base(git: GitClient, repository: Path, base: Base) -> str:
 
 
 def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
-    """The GitHub repository, `owner/name`, of the base's remote, which the pull request merges into: from the URL git
-    fetches the base from, `insteadOf` applied, or else from the URL as configured, before a rewrite to a mirror or a
-    path; None when neither is a github.com URL. A remote with more than one URL is refused, since git fetches from
-    the first, an empty one resetting the list, while `config --get` answers the last, so which repository it names
-    cannot be told."""
-    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
-    values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
-    urls = [] if values is None else values.removesuffix("\0").split("\0")
-    if len(urls) > 1:
-        raise PullRequestError(several_urls(base.remote, urls))
-    fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))
-    if fetched is not None:
-        return fetched
-    return github_repository(urls[0]) if urls else None
+    """The GitHub repository, `owner/name`, of the base's remote, which the pull request merges into, as
+    `remote_repository` reads it; None when the remote names none. A remote with no URL, or with more than one, is
+    refused."""
+    try:
+        remote = remote_repository(git, repository, base.remote)
+    except SeveralUrls as exc:
+        raise PullRequestError(str(exc)) from exc
+    except GitError as exc:
+        raise PullRequestError(f"cannot read {base.remote}'s URL: {flat_text(str(exc))}") from exc
+    if remote.url is None:
+        raise PullRequestError(f"{base.remote} has no URL")
+    return remote.repository
 
 
 def branch_facts(git: GitClient, repository: Path, base: Base) -> tuple[list[str], list[str]]:

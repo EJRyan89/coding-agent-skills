@@ -369,6 +369,10 @@ GIT_STATUS_ALLOWED = {
     "_runner_blob_reader.read": "fails closed: a blob git cannot print fails the runtime contract",
     "read_blob": "fails closed: a size or a blob git cannot give fails the runtime contract",
 }
+REMOTE_URL_READ_ALLOWED = {
+    "verify_checkout_remote": "accepts a checkout by the URL git fetches from alone, since a github.com URL that git "
+    "rewrites to a mirror or a path does not say where the checkout's commits came from",
+}
 
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,

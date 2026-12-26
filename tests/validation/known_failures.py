@@ -28,12 +28,13 @@ import json_reader
 import python_reader
 import whole_number
 from closing_references import pull_request_references
+from git_client import GitError
 from github_client import GitHubClient, GitHubError, subprocess_runner
-from github_remote import github_repository
+from github_remote import SeveralUrls, remote_repository
 from module_assignments import sole_assignment
 from validation_support import REPOSITORY_ROOT, PullRequestChecks, UnreadablePython, parse_python
 
-from tools.release_notes import ReleaseNotesError, git_output
+from tools.release_notes import CLIENT
 
 KNOWN_FAILURES = Path("tests") / "malformed_input" / "known_failures.json"
 ENTRY_KEYS = ("reader", "case", "issue")
@@ -360,10 +361,11 @@ def closed_issues(body: str | None, repository: str | None, title: str | None = 
 
 
 def checkout_repository(root: Path) -> str | None:
-    """The GitHub repository the checkout's origin names, or None when git cannot say or it names none."""
+    """The GitHub repository the checkout's origin names, or None when git cannot say, or it names none or
+    more than one URL."""
     try:
-        return github_repository(git_output(root, "remote", "get-url", "origin"))
-    except ReleaseNotesError:
+        return remote_repository(CLIENT, root).repository
+    except (GitError, SeveralUrls):
         return None
 
 
@@ -400,8 +402,8 @@ def open_issue_problems(root: Path, client: GitHubClient | None = None) -> list[
     if not owed:
         return []
     try:
-        repository = github_repository(git_output(root, "remote", "get-url", "origin"))
-    except ReleaseNotesError as error:
+        repository = remote_repository(CLIENT, root).repository
+    except (GitError, SeveralUrls) as error:
         return [f"{owed[0].source} names issues, but git cannot read the checkout's origin: {error}"]
     if repository is None:
         return [

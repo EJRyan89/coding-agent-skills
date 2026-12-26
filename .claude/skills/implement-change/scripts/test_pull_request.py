@@ -1074,12 +1074,12 @@ class CheckCommandTests(Repository):
             (
                 ("remote", "get-url", "origin"),
                 GitResult(2, "", "error: No such remote 'origin'\n"),
-                "FAILED git remote: error: No such remote 'origin'",
+                "FAILED cannot read origin's URL: error: No such remote 'origin'",
             ),
             (
                 ("config", "-z", "--get-all", "remote.origin.url"),
                 GitResult(3, "", "error: could not lock config file\n"),
-                "FAILED git config: error: could not lock config file",
+                "FAILED cannot read origin's URL: error: could not lock config file",
             ),
         ):
             with self.subTest(marker=marker):

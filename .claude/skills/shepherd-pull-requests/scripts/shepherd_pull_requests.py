@@ -178,12 +178,12 @@ from flat_text import flat_text, prints_as_is, reason_line, single_line
 from git_client import GitClient, GitError, output_line, output_lines
 from git_worktrees import Worktree, list_worktrees
 from github_client import GitHubClient, GitHubError
-from github_remote import github_repository
+from github_remote import SeveralUrls, remote_repository
 from hub_state import Difference, changes, differences
 from path_keys import path_key
 from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines, unprintable_branch
 from pull_carried import carried
-from remote_url import redacted, several_urls
+from remote_url import redacted
 from review_github import FILE_STATUSES
 from text_lines import program_lines, text_lines
 
@@ -387,21 +387,16 @@ def locate(git: GitClient, directory: Path) -> Place:
     worktrees = tuple(list_worktrees(git, top))
     if not worktrees:
         raise ShepherdError(f"git lists no worktree for {top.as_posix()}")
-    # Exit 1 with nothing on stderr is git's answer that the URL is unset; any other failure raises with git's reason.
-    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
-    values = git.quiet_output(["config", "-z", "--get-all", f"remote.{REMOTE}.url"], directory=top)
-    if values is None:
+    try:
+        # The repository git fetches from, so the tick never arms one's pull requests and fast-forwards from another.
+        remote = remote_repository(git, top, REMOTE)
+    except SeveralUrls as exc:
+        raise ShepherdError(str(exc)) from exc
+    if remote.url is None:
         raise ShepherdError(f"{top.as_posix()} has no {REMOTE} remote")
-    urls = values.removesuffix("\0").split("\0")
-    if len(urls) > 1:
-        # git fetches from the first URL, an empty one resetting the list, while `config --get` answers the last; two
-        # naming different repositories would have the tick arm one's pull requests and fast-forward from the other.
-        raise ShepherdError(several_urls(REMOTE, urls))
-    url = urls[0]
-    repository = github_repository(url)
-    if repository is None:
-        raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(redacted(url))}")
-    return Place(top, Path(worktrees[0].path), worktrees, repository)
+    if remote.repository is None:
+        raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(redacted(remote.url))}")
+    return Place(top, Path(worktrees[0].path), worktrees, remote.repository)
 
 
 def hub_line(git: GitClient, place: Place, dry_run: bool) -> tuple[str, bool]:
