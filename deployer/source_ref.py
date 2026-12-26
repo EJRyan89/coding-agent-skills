@@ -21,7 +21,7 @@ from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, GitResult
 from release_tags import TAGS, releases_naming
 
-from . import fsops, platform_support, source, tools
+from . import fsops, platform_support, source
 from .arguments import usage_error
 from .errors import DeployError, SourceRefusal, os_error, see_recovery
 from .paths import Paths
@@ -284,7 +284,6 @@ def export(source_dir: Path, commit: str) -> Path:
     """
     if not COMMIT_PATTERN.fullmatch(commit):
         raise ValueError(f"not a full commit name: {commit!r}")
-    require_extraction_filters()
     refuse_archive_attributes(source_dir, commit)
     root = Path(tempfile.mkdtemp(prefix="deploy-at-", dir=private_folder.temporary_directory()))
     try:
@@ -429,17 +428,6 @@ def _remove_index(directory: Path) -> None:
     except OSError as exc:
         shown = platform_support.normalize(directory)
         print(f"WARNING: Could not remove the attributes index {shown}: {exc}. Delete it by hand.", file=sys.stderr)
-
-
-def require_extraction_filters() -> None:
-    """Refuse a Python whose tarfile cannot extract with the data filter, before --at runs git or makes a directory."""
-    if tools.python_version() < tools.MINIMUM_PYTHON:
-        floor, current = tools.format_version(tools.MINIMUM_PYTHON), tools.format_version(tools.python_version())
-        raise DeployError(
-            f"ERROR: --at needs Python {floor} or newer, whose tarfile extracts with filters; "
-            f"this is Python {current}.",
-            'See "Installing the tools" in docs/installation.md.',
-        )
 
 
 def _refuse_links(archive: Path, commit: str) -> None:

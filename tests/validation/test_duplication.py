@@ -128,6 +128,14 @@ class DuplicatedDefinitionPolicy(unittest.TestCase):
             ),
         )
 
+    def test_a_sanction_whose_other_copy_is_in_an_unread_file_is_not_reported_as_stale(self) -> None:
+        allowed = 'DUPLICATION_ALLOWED = {"shared": "a deployed skill, tools/two.py, holds a copy"}\n'
+        problems = self.problems(
+            {"deployer/one.py": allowed + self.SHARED, "tools/two.py": f"{self.SHARED}def broken(:\n"}
+        )
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tools/two.py does not parse: "), problems)
+
     def test_a_stale_or_unexplained_sanction_fails(self) -> None:
         self.assertEqual(
             [

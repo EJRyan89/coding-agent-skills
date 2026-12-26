@@ -183,15 +183,6 @@ def unheld_readers(held: set[str], root: Path = REPOSITORY) -> list[str]:
     return unheld
 
 
-def repository_readers(root: Path = REPOSITORY) -> list[str]:
-    """Every function of the repository's code that calls a shared reader."""
-    return [
-        name
-        for module, path in code_files(root)
-        for name in reading_functions(module, path.read_text(encoding="utf-8"))
-    ]
-
-
 def entry_name(name: str) -> str:
     """The function a table entry's name holds, without the label some entries add after a space or a colon."""
     return name.split(" ", 1)[0].split(":", 1)[0]

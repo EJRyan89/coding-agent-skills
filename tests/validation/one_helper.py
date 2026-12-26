@@ -1131,12 +1131,15 @@ def pull_files_problems(
     root: Path, files: Iterable[Path] | None = None, sanctions: Mapping[str, Mapping[str, str]] = PULL_FILES_SANCTIONS
 ) -> list[str]:
     """Report each place a module other than the helper reads a pull request's files itself, or reads the helper's
-    listing without checking it, that `sanctions` does not name, and each entry of it that sanctions nothing or gives
-    no reason."""
+    listing without checking it, that `sanctions` does not name, and each entry of it that sanctions nothing, in a
+    module the policy can read, or gives no reason."""
     listed = repository_files(root) if files is None else list(files)
     problems: list[str] = []
     held: set[tuple[str, str]] = set()
-    for _, name, tree in python_trees(pull_files_modules(root, listed), root, problems):
+    paths = pull_files_modules(root, listed)
+    unread = {path.relative_to(root).as_posix() for path in paths}
+    for _, name, tree in python_trees(paths, root, problems):
+        unread.remove(name)
         for line, scope, refusal in module_pull_files_problems(tree):
             if scope in sanctions.get(name, {}):
                 held.add((name, scope))
@@ -1149,7 +1152,7 @@ def pull_files_problems(
                     f"{POLICY}: PULL_FILES_SANCTIONS gives {name} {scope} no reason; state why it reads "
                     "a pull request's files itself"
                 )
-            elif (name, scope) not in held:
+            elif name not in unread and (name, scope) not in held:
                 problems.append(
                     f"{POLICY}: PULL_FILES_SANCTIONS names {name} {scope}, which reads no pull request's "
                     "files itself; remove the entry"

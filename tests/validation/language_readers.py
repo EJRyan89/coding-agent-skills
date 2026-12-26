@@ -220,10 +220,10 @@ def counts_brace(node: ast.AST, brace: str) -> bool:
     )
 
 
-def spelled_families(tree: ast.Module) -> Iterator[tuple[int, str, Family]]:
+def spelled_families(tree: ast.Module, resolver: CallableResolver | None = None) -> Iterator[tuple[int, str, Family]]:
     """Each family a module's patterns spell, and each brace-depth count it makes, as the line, the scope, and the
     family."""
-    resolver = CallableResolver(tree)
+    resolver = resolver or CallableResolver(tree)
     for node, scope in scoped_nodes(tree.body):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
             if counts_brace(node.left, "{") and counts_brace(node.right, "}"):
@@ -239,10 +239,9 @@ def spelled_families(tree: ast.Module) -> Iterator[tuple[int, str, Family]]:
                 yield node.lineno, scope, family
 
 
-def line_span_reads(tree: ast.Module) -> Iterator[tuple[int, str, str]]:
+def line_span_reads(tree: ast.Module, resolver: CallableResolver) -> Iterator[tuple[int, str, str]]:
     """Each place a module names one of the owner's readers of one line's code spans, called or passed as a value,
     resolved through its imports, as the line, the scope, and the reader's name."""
-    resolver = CallableResolver(tree)
     for node, scope in scoped_nodes(tree.body):
         if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, ast.Load):
             continue
@@ -273,6 +272,7 @@ def language_reader_problems(root: Path, files: list[Path]) -> list[str]:
         return [nothing_read("Python file", "language reader")]
     problems: list[str] = []
     for _, name, tree in python_trees(read, root, problems):
+        resolver = CallableResolver(tree)
         found = [
             (
                 line,
@@ -280,7 +280,7 @@ def language_reader_problems(root: Path, files: list[Path]) -> list[str]:
                 f"spells {family.name} outside {family.owner}, the module that owns its reading; read it through "
                 f"that module, or state why in {ALLOWANCE}",
             )
-            for line, scope, family in spelled_families(tree)
+            for line, scope, family in spelled_families(tree, resolver)
             if name != family.owner
         ]
         if name != MARKDOWN_OWNER:
@@ -292,7 +292,7 @@ def language_reader_problems(root: Path, files: list[Path]) -> list[str]:
                     f"a code block as prose; read a document's spans through {DOCUMENT_SPAN_READER}, or state in "
                     f"{ALLOWANCE} why the line is read alone",
                 )
-                for line, scope, reader in line_span_reads(tree)
+                for line, scope, reader in line_span_reads(tree, resolver)
             ]
         problems += sanctioned_problems(name, tree, ALLOWANCE, sorted(found))
     return problems

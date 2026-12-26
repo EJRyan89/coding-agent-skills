@@ -750,14 +750,21 @@ def _write_roles(
 
 
 def _read_ci(github: GitHubClient, repository: str, head: str) -> dict[str, Any]:
-    """What a review reads of the head's check runs, as `given_ci_results` takes it: one page of the runs, and the
-    first annotations of each failing run given its output; or `error`, why GitHub refused the listing, which the
-    reviewers are told of as an unread state, never as passing. A run whose annotations GitHub refuses keeps its place
-    among the failing runs, with why its annotations were not read, so no failure is lost to one failed read."""
+    """What a review reads of the head's checks, as `given_ci_results` takes it: the checks its check runs leave out,
+    one page of the runs, and the first annotations of each failing run given its output; or `others_error` or
+    `error`, why GitHub refused either listing, which the reviewers are told of as an unread state, never as passing.
+    A run whose annotations GitHub refuses keeps its place among the failing runs, with why its annotations were not
+    read, so no failure is lost to one failed read."""
+    beside: dict[str, Any] = {}
+    # Read before the runs, so a workflow that starts its jobs between the two reads is in both, never in neither.
+    try:
+        beside["others"], beside["others_unread"] = github.list_checks_without_runs(repository, head)
+    except GitHubError as exc:
+        beside["others_error"] = str(exc)
     try:
         runs, total = github.list_check_runs(repository, head)
     except GitHubError as exc:
-        return {"error": str(exc)}
+        return {**beside, "error": str(exc)}
     annotations: dict[str, list[dict[str, Any]]] = {}
     errors: dict[str, str] = {}
     for run in [run for run in runs if run["conclusion"] in FAILING_CONCLUSIONS][:CI_FAILING_GIVEN]:
@@ -769,7 +776,7 @@ def _read_ci(github: GitHubClient, repository: str, head: str) -> dict[str, Any]
             )
         except GitHubError as exc:
             errors[str(run["id"])] = str(exc)
-    return {"runs": runs, "total": total, "annotations": annotations, "annotation_errors": errors}
+    return {**beside, "runs": runs, "total": total, "annotations": annotations, "annotation_errors": errors}
 
 
 @dataclass

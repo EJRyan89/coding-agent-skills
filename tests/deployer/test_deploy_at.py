@@ -29,6 +29,7 @@ from harness import (
     SOURCE_ID,
     DeployerTestCase,
     Result,
+    forward,
     git,
     make_directory_link,
     recorded_temporary_directories,
@@ -36,7 +37,7 @@ from harness import (
 from test_private_folder import recording_temporary_folders
 from test_special_files import make_fifo
 
-from deployer import fsops, hashing, platform_support, render, source_ref, tools
+from deployer import fsops, hashing, platform_support, render, source_ref
 from deployer.errors import DeployError, SourceRefusal
 from deployer.source import SOURCE_JSON_REMEDY
 
@@ -1104,8 +1105,13 @@ class DeployAtTests(DeployerTestCase):
 
     def test_a_ref_the_clone_does_not_hold_is_refused_with_the_fetch_remedy(self) -> None:
         output = self.deploy_fails("--all", "--at", "v9.9.9", pattern=r"ERROR: --at v9\.9\.9 names no commit").output
-        self.assertIn("The deployer does not fetch: run 'git fetch --tags origin' in the checkout", output)
-        self.assertIn('See "Deploying an earlier commit" in docs/recovery.md.', output)
+        self.assert_refusal(
+            output,
+            f"ERROR: --at v9.9.9 names no commit in {forward(self.source)}.",
+            "The deployer does not fetch: run 'git fetch --tags origin' in the checkout, or name a commit it holds, "
+            "then retry.",
+            'See "Deploying an earlier commit" in docs/recovery.md.',
+        )
         self.assert_exports_removed(0)
 
     def test_a_ref_git_cannot_read_is_refused_with_gits_reason_not_the_fetch_remedy(self) -> None:
@@ -1918,24 +1924,6 @@ class DeployAtTests(DeployerTestCase):
                     refusal.lines,
                 )
                 self.assertFalse(made[0].exists())
-
-    def test_a_python_without_tarfile_extraction_filters_is_refused_before_git_or_anything_runs(self) -> None:
-        # 3.11.3 is a release whose tarfile has no extraction filters.
-        with (
-            mock.patch.object(tools, "python_version", return_value=(3, 11, 3)),
-            mock.patch.object(platform_support, "run_tool") as run_tool,
-            mock.patch.object(tempfile, "mkdtemp") as mkdtemp,
-        ):
-            result = self.deploy_fails("--all", "--at", "v1.0.0", pattern=r"--at needs Python 3\.14\.0 or newer")
-        self.assertEqual(1, result.code)
-        self.assertIn(
-            "ERROR: --at needs Python 3.14.0 or newer, whose tarfile extracts with filters; this is Python 3.11.3.\n"
-            'See "Installing the tools" in docs/installation.md.',
-            result.output,
-        )
-        run_tool.assert_not_called()
-        mkdtemp.assert_not_called()
-        self.assertFalse(self.manifest_file.exists())
 
     def test_a_recorded_ref_is_validated_when_the_manifest_is_read(self) -> None:
         self.deploy_ok("--all", "--at", "v1.0.0")

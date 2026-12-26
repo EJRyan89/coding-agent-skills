@@ -1221,7 +1221,8 @@ def duplicated_definition_problems(root: Path) -> list[str]:
     restated, unnamed = _restatement_problems(trees, allowances, copied)
     found += restated
     problems += unnamed
-    for module, allowed in allowances.items():
+    # A file that cannot be read may hold the other copy, so no allowance is called stale beside it.
+    for module, allowed in allowances.items() if len(trees) == len(ordered) else ():
         problems += [
             f"{module}: {DUPLICATION_ALLOWANCE} allows {entry}, which no other file defines identically or restates "
             "as a shared fact"

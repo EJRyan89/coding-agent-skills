@@ -495,6 +495,258 @@ class GitHubTests(unittest.TestCase):
                     listed.list_check_annotations("example/one", arguments[0], first=arguments[1])
                 self.assertEqual(message, str(raised.exception))
 
+    @staticmethod
+    def head_checks(suites: Sequence[Any] = (), contexts: Sequence[Any] | None = None, total: int | None = None) -> str:
+        """GitHub's answer to HEAD_CHECKS_QUERY for a commit with these check suites and commit statuses."""
+        listed = {"totalCount": len(suites) if total is None else total, "nodes": list(suites)}
+        commit = {"status": None if contexts is None else {"contexts": list(contexts)}, "checkSuites": listed}
+        return json.dumps({"data": {"repository": {"object": commit}}})
+
+    @staticmethod
+    def suite(
+        conclusion: str | None,
+        *,
+        status: str = "COMPLETED",
+        runs: int = 0,
+        failed: int = 0,
+        passed: int = 0,
+        branch: dict[str, str] | None = None,
+        **run: Any,
+    ) -> dict[str, Any]:
+        """A check suite an Actions workflow started, by default the first run of workflow 1 on a pull request, with
+        `runs` check runs, of which `failed` failed and `passed` passed."""
+        workflow = {"databaseId": run.pop("workflow", 1), "name": run.pop("name", "Build")}
+        started = {"runNumber": 1, "event": "pull_request", "url": "https://github.com/example/one/actions/runs/5"}
+        return {
+            "status": status,
+            "conclusion": conclusion,
+            "branch": branch,
+            "checkRuns": {"totalCount": runs},
+            "failed": {"totalCount": failed},
+            "passed": {"totalCount": passed},
+            "workflowRun": {**started, **run, "workflow": workflow},
+        }
+
+    def without_runs(self, answer: str) -> tuple[list[tuple[Any, ...]], int]:
+        checks, unread = GitHubClient(answering(CommandResult(0, answer, ""))).list_checks_without_runs(
+            "example/one", "a" * 40
+        )
+        return [(check["kind"], check["name"], check["status"], check["conclusion"]) for check in checks], unread
+
+    def test_the_checks_without_runs_are_read_in_one_query_of_the_head_in_a_check_run_s_shape(self) -> None:
+        calls: list[list[str]] = []
+        contexts = [{"context": "ci/build", "state": "FAILURE"}]
+        answer = self.head_checks([self.suite("STARTUP_FAILURE")], contexts)
+
+        def runner(arguments: Sequence[str]) -> CommandResult:
+            calls.append(list(arguments))
+            return CommandResult(0, answer, "")
+
+        checks, unread = GitHubClient(runner).list_checks_without_runs("Example/One", "a" * 40)
+        self.assertEqual(0, unread)
+        unrun = {"id": None, "summary": "", "annotations": 0}
+        self.assertEqual(
+            [
+                {
+                    **unrun,
+                    "kind": "status",
+                    "name": "ci/build",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "url": None,
+                    "title": "A commit status, whose description is not read",
+                },
+                {
+                    **unrun,
+                    "kind": "workflow",
+                    "name": "Build",
+                    "status": "completed",
+                    "conclusion": "startup_failure",
+                    "url": "https://github.com/example/one/actions/runs/5",
+                    "title": "The workflow failed before any job ran",
+                },
+            ],
+            checks,
+        )
+        [call] = calls
+        self.assertEqual(["-f", "owner=example", "-f", "name=one", "-f", f"head={'a' * 40}"], call[-6:])
+        query = call[call.index("-f") + 1]
+        self.assertIn("checkSuites(first: 100)", query)
+        # The latest attempt's runs, as the listing of check runs gives them, and the conclusions its reader fails and
+        # passes, so a suite's counts say what those runs say.
+        flat = " ".join(query.split())
+        self.assertIn(" checkRuns(first: 1, filterBy: {checkType: LATEST}) {", flat)
+        for alias, conclusions in (
+            ("failed", "FAILURE, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE"),
+            ("passed", "SUCCESS, NEUTRAL, SKIPPED"),
+        ):
+            self.assertRegex(
+                flat,
+                rf"{alias}: checkRuns\( ?first: 1,? "
+                rf"filterBy: \{{checkType: LATEST, conclusions: \[{conclusions}\]\}} ?\)",
+            )
+        for field in ("description", "targetUrl"):
+            self.assertNotIn(field, query, "a status's description and address are a service's, which no review reads")
+
+    def test_each_commit_status_state_github_gives_is_read_as_the_check_it_is(self) -> None:
+        for state, status, conclusion in (
+            ("SUCCESS", "completed", "success"),
+            ("FAILURE", "completed", "failure"),
+            ("ERROR", "completed", "failure"),
+            ("PENDING", "pending", None),
+            ("EXPECTED", "pending", None),
+        ):
+            with self.subTest(state=state):
+                contexts = [{"context": "ci/build", "state": state}]
+                self.assertEqual(
+                    ([("status", "ci/build", status, conclusion)], 0),
+                    self.without_runs(self.head_checks(contexts=contexts)),
+                )
+
+    def test_each_way_a_workflow_ends_or_waits_without_a_run_is_read_as_the_check_it_is(self) -> None:
+        for conclusion, read in (
+            ("STARTUP_FAILURE", ("completed", "startup_failure")),
+            ("FAILURE", ("completed", "startup_failure")),
+            ("TIMED_OUT", ("completed", "startup_failure")),
+            ("CANCELLED", ("completed", "cancelled")),
+            ("STALE", ("completed", "stale")),
+            (None, ("completed", None)),
+            # GitHub holds the run for a maintainer's approval: nothing failed, and nothing ran.
+            ("ACTION_REQUIRED", ("waiting", None)),
+            ("SUCCESS", None),
+            ("NEUTRAL", None),
+            ("SKIPPED", None),
+        ):
+            with self.subTest(conclusion=conclusion):
+                expected = [] if read is None else [("workflow", "Build", *read)]
+                self.assertEqual((expected, 0), self.without_runs(self.head_checks([self.suite(conclusion)])))
+        for status in ("QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING"):
+            with self.subTest(status=status):
+                suite = self.suite(None, status=status)
+                self.assertEqual(
+                    ([("workflow", "Build", status.lower(), None)], 0), self.without_runs(self.head_checks([suite]))
+                )
+
+    def test_a_workflow_is_left_out_only_when_a_check_run_of_it_says_what_it_came_to(self) -> None:
+        # A job that never got a check run, and a workflow between two jobs or superseded after its first, leave a
+        # suite whose own runs all passed.
+        for conclusion, status, (runs, failed, passed), read in (
+            ("FAILURE", "COMPLETED", (3, 1, 2), None),
+            ("FAILURE", "COMPLETED", (3, 0, 3), ("completed", "failure")),
+            # A cancelled run says the workflow did not pass, but not that it failed.
+            ("FAILURE", "COMPLETED", (3, 0, 2), ("completed", "failure")),
+            ("FAILURE", "COMPLETED", (3, 0, 0), ("completed", "failure")),
+            ("STARTUP_FAILURE", "COMPLETED", (1, 0, 1), ("completed", "failure")),
+            ("TIMED_OUT", "COMPLETED", (1, 0, 1), ("completed", "timed_out")),
+            ("CANCELLED", "COMPLETED", (3, 0, 3), ("completed", "cancelled")),
+            ("CANCELLED", "COMPLETED", (3, 0, 2), None),
+            ("ACTION_REQUIRED", "COMPLETED", (3, 0, 3), ("waiting", None)),
+            ("ACTION_REQUIRED", "COMPLETED", (3, 1, 2), None),
+            (None, "IN_PROGRESS", (3, 0, 3), ("in_progress", None)),
+            (None, "IN_PROGRESS", (3, 0, 2), None),
+            ("SUCCESS", "COMPLETED", (3, 0, 2), None),
+        ):
+            with self.subTest(conclusion=conclusion, runs=runs, failed=failed, passed=passed):
+                suite = self.suite(conclusion, status=status, runs=runs, failed=failed, passed=passed)
+                expected = [] if read is None else [("workflow", "Build", *read)]
+                self.assertEqual((expected, 0), self.without_runs(self.head_checks([suite])))
+
+    def test_a_failed_workflow_s_title_says_whether_any_job_of_it_ran(self) -> None:
+        for runs, title in (
+            (0, "The workflow failed before any job ran"),
+            (2, "The workflow failed, though no check run of it did"),
+        ):
+            with self.subTest(runs=runs):
+                answer = self.head_checks([self.suite("FAILURE", runs=runs, passed=runs)])
+                client = GitHubClient(answering(CommandResult(0, answer, "")))
+                [[check], _] = client.list_checks_without_runs("example/one", "a" * 40)
+                self.assertEqual(title, check["title"])
+
+    def test_the_suite_of_an_app_that_started_no_workflow_is_left_out(self) -> None:
+        app = {**self.suite(None, status="QUEUED"), "workflowRun": None}
+        failed_app = {**app, "status": "COMPLETED", "conclusion": "FAILURE"}
+        self.assertEqual(([], 0), self.without_runs(self.head_checks([app, failed_app])))
+
+    def test_only_a_workflow_s_newest_run_of_each_event_and_branch_counts_whatever_order_github_lists_them_in(
+        self,
+    ) -> None:
+        failed = self.suite("STARTUP_FAILURE", runNumber=7)
+        waits = self.suite("ACTION_REQUIRED", runNumber=8)
+        ran = self.suite("SUCCESS", runNumber=9, runs=2, passed=2)
+        main, tag = {"prefix": "refs/heads/", "name": "v1"}, {"prefix": "refs/tags/", "name": "v1"}
+        failure, waiting = ("workflow", "Build", "completed", "startup_failure"), ("workflow", "Build", "waiting", None)
+        for suites, expected in (
+            ([failed, waits], [waiting]),
+            ([waits, failed], [waiting]),
+            ([failed, waits, ran], []),
+            ([ran, waits, failed], []),
+            ([self.suite("SUCCESS", runNumber=6, runs=2), failed], [failure]),
+            # A push's run is no newer run of the pull request's.
+            ([failed, {**ran, "workflowRun": {**ran["workflowRun"], "event": "push"}}], [failure]),
+            ([failed, self.suite("SUCCESS", runNumber=9, runs=2, workflow=2)], [failure]),
+            # A branch and a tag may share a name, and one head may be pushed to both.
+            ([{**failed, "branch": main}, {**ran, "branch": tag}], [failure]),
+            ([{**failed, "branch": main}, {**ran, "branch": {**main, "name": "v2"}}], [failure]),
+            ([{**failed, "branch": main}, {**ran, "branch": main}], []),
+        ):
+            with self.subTest(runs=[suite["workflowRun"]["runNumber"] for suite in suites], expected=expected):
+                self.assertEqual((expected, 0), self.without_runs(self.head_checks(suites)))
+
+    def test_workflows_github_gives_no_name_share_an_id_and_none_hides_another(self) -> None:
+        suites = [
+            self.suite("STARTUP_FAILURE", name=name, runNumber=n) for n, name in enumerate(("", "", " "), start=7)
+        ]
+        read, _ = self.without_runs(self.head_checks(suites))
+        self.assertEqual(3, len(read))
+
+    def test_what_lies_past_the_page_of_suites_or_statuses_is_counted_unread(self) -> None:
+        contexts = [{"context": f"ci/{number}", "state": "SUCCESS"} for number in range(103)]
+        read, unread = self.without_runs(self.head_checks([self.suite("SUCCESS")], contexts, total=121))
+        self.assertEqual((100, 120 + 3), (len(read), unread))
+        exact, none = self.without_runs(self.head_checks([self.suite("SUCCESS")] * 100, contexts[:100]))
+        self.assertEqual((100, 0), (len(exact), none))
+
+    def test_each_malformed_status_or_suite_is_refused_by_its_whole_path(self) -> None:
+        commit = "graphql response.data.repository.object"
+        context = {"context": "ci/build", "state": "FAILURE"}
+        suite = self.suite("FAILURE")
+        started = suite["workflowRun"]
+        nodes = f"{commit}.checkSuites.nodes[0]"
+        for answer, message in (
+            (self.head_checks(contexts=[{**context, "state": "BROKEN"}]), f"{commit}.status.contexts[0].state must be"),
+            (self.head_checks(contexts=[{**context, "context": 3}]), f"{commit}.status.contexts[0].context must be"),
+            (self.head_checks([{**suite, "conclusion": "BROKEN"}]), f"{nodes}.conclusion must be"),
+            (self.head_checks([{**suite, "status": "BROKEN"}]), f"{nodes}.status must be"),
+            (self.head_checks([{**suite, "checkRuns": None}]), f"{nodes}.checkRuns must be"),
+            (self.head_checks([{**suite, "failed": {"totalCount": -1}}]), f"{nodes}.failed.totalCount must be"),
+            (self.head_checks([{**suite, "passed": None}]), f"{nodes}.passed must be"),
+            (self.head_checks([{**suite, "branch": "main"}]), f"{nodes}.branch must be"),
+            (self.head_checks([{**suite, "branch": {"prefix": "refs/heads/"}}]), f"{nodes}.branch.name must be"),
+            (self.head_checks([{**suite, "branch": {"name": "main"}}]), f"{nodes}.branch.prefix must be"),
+            (self.head_checks([{**suite, "workflowRun": []}]), f"{nodes}.workflowRun must be"),
+            (
+                self.head_checks([{**suite, "workflowRun": {**started, "runNumber": "7"}}]),
+                f"{nodes}.workflowRun.runNumber must be",
+            ),
+            (
+                self.head_checks([{**suite, "workflowRun": {**started, "workflow": None}}]),
+                f"{nodes}.workflowRun.workflow must be",
+            ),
+            (self.head_checks(total=-1), f"{commit}.checkSuites.totalCount must be"),
+            (self.head_checks([suite] * 101), f"{commit}.checkSuites.nodes must be an array of at most 100 items"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaises(GitHubFieldError) as raised:
+                    self.without_runs(answer)
+                self.assertIn(message, str(raised.exception))
+        for missing in ({"repository": None}, {"repository": {"object": None}}):
+            with self.subTest(missing=missing):
+                with self.assertRaises(GitHubError) as absent:
+                    self.without_runs(json.dumps({"data": missing}))
+                self.assertEqual("not_found", absent.exception.kind)
+        with self.assertRaises(GitHubInputError):
+            GitHubClient(answering(CommandResult(0, "{}", ""))).list_checks_without_runs("example/one", "HEAD")
+
     def test_a_closing_issue_the_viewer_may_not_read_is_counted_and_never_fails_the_read(self) -> None:
         # A private repository's issue: GitHub answers its node null with a FORBIDDEN error at that node, and gh exits
         # 1 with the body. The rest are kept, and GitHub's count keeps the one it would not show.

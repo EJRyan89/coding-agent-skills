@@ -1521,12 +1521,6 @@ def synthesize(
         return added
 
 
-def _print_notes(error: BaseException) -> None:
-    """Print each note a refusal carries as a FAILED line of its own, after the refusal's."""
-    for note in getattr(error, "__notes__", ()):
-        print(single_line(f"FAILED {note}"))
-
-
 def _existing_report_lock(
     report_path: Path, services: Services, *, writes: bool = True
 ) -> AbstractContextManager[object]:
@@ -1966,7 +1960,6 @@ def _run_synthesize(args: argparse.Namespace, services: Services | None) -> int:
         for problem in exc.problems[: synthesis_stage.PROBLEMS_SHOWN]:
             print(f"PROBLEM {flat_text(problem)}")
         print(single_line(f"FAILED {exc}"))
-        _print_notes(exc)
         return 1
     if args.check:
         print(single_line(f"VALID {args.result}"))
@@ -2087,7 +2080,6 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
         return 0
     except EXPECTED_ERRORS as exc:
         print(single_line(f"FAILED {exc}"))
-        _print_notes(exc)
         return 1
 
 

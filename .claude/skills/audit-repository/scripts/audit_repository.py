@@ -915,11 +915,6 @@ def read_guidance_record(path: Path, subjects: Sequence[str]) -> GuidanceRecord:
         raise AuditError(str(exc)) from exc
 
 
-def read_guidance(path: Path, subjects: Sequence[str]) -> list[Page]:
-    """The guidance record's pages, each about one of `subjects`, or AuditError naming what is wrong with it."""
-    return read_guidance_record(path, subjects).pages
-
-
 def write_guidance(top: Path, record: GuidanceRecord) -> None:
     write_json(top, GUIDANCE_PATH, guidance_record.document(record))
 

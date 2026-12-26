@@ -2421,6 +2421,41 @@ def test_tree_read_policy_refuses_a_named_caller_that_no_longer_calls_and_a_modu
     ]
 
 
+def test_tree_read_policy_reports_no_named_caller_in_a_module_it_cannot_read_as_stale() -> None:
+    # The callers of a module that is read, the entry's own among them, are still held to their calls.
+    sanctioned = (
+        "TREE_READ_ALLOWED = {'given': ('a path the user names', ('caller:other', 'gone', 'read:gone'))}\n"
+        "def given(path):\n    return path.resolve()\n"
+    )
+    caller = "import sanctioned\ndef other(path):\n    return sanctioned.given(path)\n"
+    files = {
+        f"{SCRIPTS}/caller.py": f"{caller}def broken(:\n",
+        f"{SCRIPTS}/read.py": "VALUE = 1\n",
+        f"{SCRIPTS}/sanctioned.py": sanctioned,
+    }
+    found = tree_read_findings(files)
+    assert len(found) == 3, found
+    assert found[0].startswith(f"{SCRIPTS}/caller.py does not parse: ")
+    assert found[1:] == [
+        f"{SCRIPTS}/sanctioned.py: TREE_READ_ALLOWED names {named} among the callers of given, but it does not call "
+        "it; remove it from the entry"
+        for named in ("gone", "read:gone")
+    ]
+
+
+def test_core_table_problems_names_an_unread_module_and_none_of_its_entries() -> None:
+    judge = sorted(TREE_JUDGES)[0].split(".")[0]
+    with tempfile.TemporaryDirectory() as temporary:
+        core = Path(temporary) / "core" / "scripts"
+        write_fixture_tree(core, {f"{judge}.py": "def broken(:\n"})
+        problems = core_table_problems(core)
+    assert problems[0].startswith(f"core/scripts/{judge}.py does not parse: ")
+    named = [problem.split(" names ")[1].split(",")[0] for problem in problems[1:]]
+    assert named == [
+        name for table in (TREE_JUDGES, OTHER_PLACE_READS) for name in sorted(table) if name.split(".")[0] != judge
+    ]
+
+
 def test_tree_read_policy_states_what_it_does_not_read() -> None:
     # Stated limits, each passing: a path method called unbound on its class, a module importing both os and os.path,
     # which the shared resolver leaves unnamed, a read in a skill-core class's method reached through an instance, and

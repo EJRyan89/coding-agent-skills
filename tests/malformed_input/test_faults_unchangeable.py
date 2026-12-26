@@ -1,7 +1,7 @@
 """The fault corpus's runs of a file a command changes made read-only: every driver that lists the files its command
 changes, judged by fault_check.check; the same file in a folder made read-only, on Linux and macOS, where a folder's
 permission refuses a change inside it and a file's does not refuse a delete, for any user but root, whom no folder's
-mode stops, so fault_check.runs_of leaves those runs out for root; and each such command shown changing every file it
+mode stops, so those runs are skipped for root; and each such command shown changing every file it
 lists when nothing stops it.
 
 A shipped skill's command that deletes, renames, or rewrites several files, or one in place, and a repository tool's
@@ -21,10 +21,18 @@ import faults
 import pytest
 from fault_check import changed, check, run_ids, runs_of
 from fault_table import READ_ONLY, READ_ONLY_FOLDER, Driver
+from test_permission_denial import can_deny_access
 
 RUNS = runs_of(READ_ONLY)
 FOLDER_RUNS = runs_of(READ_ONLY_FOLDER)
 CHANGING = [driver for driver in faults.DRIVERS if driver.changes]
+# Leaves out a run whose fault refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a run whose fault refuses root nothing there, so "
+    "that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the user",
+}
 
 
 @pytest.mark.parametrize(("driver", "fault", "path"), RUNS, ids=run_ids(RUNS))
@@ -34,6 +42,7 @@ def test_each_command_refuses_a_read_only_file_it_changes_before_its_first_chang
     check(driver, fault, path)
 
 
+@DENIABLE
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows gives a folder no permission that refuses a change",

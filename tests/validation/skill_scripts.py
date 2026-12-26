@@ -513,13 +513,15 @@ def binds_running_bash(text: str, read: list[Command]) -> bool:
 
     Limits: Bash can still assign BASH where this reading evaluates nothing, so a script that does is read as the
     program the word names, as bash; no repository script writes any of them: arithmetic that evaluates a variable's
-    value as an expression, as `y=BA$s=1; : $((y))`, or a value assigned to a variable declared integer; the operands
-    of `[[ ]]`'s arithmetic tests, as -eq; an array subscript, and a substring's offset or length, holding a name
-    only running settles; a printf or wait option word only running settles wholly, as `printf "$format"`; an ANSI-C
-    string whose escapes spell the name, as `declare $'\\x42ASH'=x`, whose text the grammar does not decode; and a
-    builtin named by a variable the script computes or never assigns, as `"$b" "BA$x"` with b from the environment,
-    since failing closed there would refuse every program a variable names, as update.sh's "$PYTHON"; one the script
-    assigns a builtin's name, as `b=read`, binds (_builtin_variables)."""
+    value as an expression, as `y=BA$s=1; : $((y))`, or a value assigned to a variable declared integer; the operands of
+    `[[ ]]`'s arithmetic tests, as -eq; an array subscript, and a substring's offset or length, holding a name only
+    running settles; a printf or wait option word only running settles wholly, as `printf "$format"`; an ANSI-C string
+    whose escapes spell the name, as `declare $'\\x42ASH'=x`, whose text the grammar does not decode; a coprocess's name
+    written with a quote, an escape, or an expansion, as `coproc BA'SH' { :; }`; an unset of a name only running
+    settles, as `unset "BA$x"`, which leaves BASH empty; and a builtin named by a variable the script computes or never
+    assigns, as `"$b" "BA$x"` with b from the environment, since failing closed there would refuse every program a
+    variable names, as update.sh's "$PYTHON"; one the script assigns a builtin's name, as `b=read`, binds
+    (_builtin_variables)."""
     if INDIRECTION in text:
         return True
     programs = sum(_running_bash_programs(command) for command in read if isinstance(command, Simple))
@@ -698,8 +700,6 @@ def _fences(markdown: str, *contexts: str) -> list[str]:
 # The calls that start a command, as call_tables' PROCESS_STARTS names them, and the position and keyword of the
 # argument that names it. An event loop's runner methods are named under EVENT_LOOP and count on any receiver.
 COMMAND_RUNNERS: dict[str, tuple[int, str]] = {name: start.command for name, start in PROCESS_STARTS.items()}
-# The name each runner has in its module, which a runner taken from a module looked up by a computed name may have.
-RUNNER_ATTRIBUTES = frozenset(runner.rpartition(".")[2] for runner in COMMAND_RUNNERS)
 # The runners that run their command through a shell, whose every program the Bash reader reads; a runner that hands its
 # keywords to subprocess.Popen does too when given shell= anything but False.
 SHELL_RUNNERS = frozenset(name for name, start in PROCESS_STARTS.items() if start.through_shell)

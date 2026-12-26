@@ -1170,9 +1170,11 @@ class RepositoryModules:
 ISOLATION_FIXTURES = {"isolated_git_module": "module", "isolated_git_class": "class", "git_home": "function"}
 # The configuration pytest runs every suite with, as pyproject.toml's native [tool.pytest] table holds it: no cache
 # written into the checkout, output not captured, every strictness option pytest has on (misspelled markers and
-# options and duplicate parametrization ids refused), and nothing selected, deselected, or skipped.
+# options and duplicate parametrization ids refused), a parameter list with nothing in it failed rather than skipped,
+# and nothing selected, deselected, or skipped.
 PYTEST_CONFIGURATION = {
     "addopts": ["-p", "no:cacheprovider", "--capture=no"],
+    "empty_parameter_set_mark": "fail_at_collect",
     "strict": True,
 }
 # The files pytest reads its configuration from, in the order it tries them in each folder, from the folder of the
@@ -2187,6 +2189,8 @@ PYTEST_STARTS = (
     "tests/tools/test_python_diagnostics.py::SuiteTimeTests.test_a_suite_that_runs_past_its_time_is_ended_and_fails",
     "tests/validation/test_job_pool.py::NoteFixtures."
     "test_a_suite_that_passes_keeps_the_report_of_a_test_volume_left_attached",
+    "tests/validation/test_suite_discovery.py::PytestConfigurationPolicy."
+    "test_a_parameter_list_filtered_to_nothing_fails_the_suite_under_the_repository_s_configuration",
     "tests/validation/test_suite_discovery.py::run_pytest",
 )
 

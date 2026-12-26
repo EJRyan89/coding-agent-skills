@@ -1,8 +1,4 @@
-"""Regression suite for tools/project_release_sync.py, with `gh api graphql` replaced by a fake board.
-
-The expected status lines and problem lines are written here as literals, not read back from the module, so a change
-to what the tool prints fails this suite until .github/CONTRIBUTING.md and docs/releasing.md are revisited too.
-"""
+"""Regression suite for tools/project_release_sync.py, with `gh api graphql` replaced by a fake board."""
 
 from __future__ import annotations
 

@@ -3048,9 +3048,14 @@ def read_deal(path: Path, selected: Selected) -> dict[str, tuple[int, dict[str, 
     mutant to run or deals one with none, deals a module's mutants other than one each, or deals no mutant to a
     shard it counts stops the read."""
     record = read_record(path, ("head", "legs"))
-    head = READ.hex_digest(record["head"], f"{path.name}.head", 40, 64)
+    # A selection of no module records no commit, and so does its deal; any other deal names one.
+    unnamed = record["head"] == "" and not selected.modules
+    head = "" if unnamed else READ.hex_digest(record["head"], f"{path.name}.head", 40, 64)
     if head != selected.head:
-        raise RecordError(f"{path.name} dealt the mutants at {head}, not {selected.head}, the selection's")
+        raise RecordError(
+            f"{path.name} dealt the mutants at {head or 'no commit'}, and the selection records "
+            f"{selected.head or 'no commit'}"
+        )
     legs = READ.json_object(record["legs"], f"{path.name}.legs")
     needed = needed_legs(selected)
     for leg in needed:

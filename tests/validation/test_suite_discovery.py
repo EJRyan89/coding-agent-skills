@@ -35,6 +35,7 @@ from job_selection import name_patterns
 from suite_discovery import (
     MAXIMUM_SHARDS,
     PYTEST_CONFIGURATION,
+    PYTEST_ENVIRONMENT,
     assertion_holder_problems,
     defined_tests,
     git_isolation_problems,
@@ -1543,6 +1544,28 @@ class GitIsolationPolicy(unittest.TestCase):
         )
 
 
+# The table pytest_configuration_problems pins, as pyproject.toml writes it.
+PINNED_TABLE = """\
+[tool.pytest]
+addopts = ["-p", "no:cacheprovider", "--capture=no"]
+empty_parameter_set_mark = "fail_at_collect"
+strict = true
+"""
+# A suite whose second test's parameter list a condition filtered to nothing.
+EMPTY_LIST_SUITE = b"""\
+import pytest
+
+
+def test_runs():
+    pass
+
+
+@pytest.mark.parametrize("value", [value for value in (1, 2) if value > 2])
+def test_never_runs(value):
+    pass
+"""
+
+
 class PytestConfigurationPolicy(unittest.TestCase):
     def problems(self, files: Mapping[str, str]) -> list[str]:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1551,14 +1574,22 @@ class PytestConfigurationPolicy(unittest.TestCase):
             return pytest_configuration_problems(root)
 
     def test_the_pinned_table_passes_and_any_other_or_an_earlier_file_fails(self) -> None:
-        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
-        self.assertEqual({"addopts": ["-p", "no:cacheprovider", "--capture=no"], "strict": True}, PYTEST_CONFIGURATION)
+        pinned = PINNED_TABLE
+        self.assertEqual(
+            {
+                "addopts": ["-p", "no:cacheprovider", "--capture=no"],
+                "empty_parameter_set_mark": "fail_at_collect",
+                "strict": True,
+            },
+            PYTEST_CONFIGURATION,
+        )
         self.assertEqual([], self.problems({"pyproject.toml": pinned}))
         deselects = pinned.replace('"--capture=no"]', '"--capture=no", "--deselect", "tests/test_a.py"]')
         self.assertEqual(
             [
                 f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {{'addopts': "
-                "['-p', 'no:cacheprovider', '--capture=no', '--deselect', 'tests/test_a.py'], 'strict': True}"
+                "['-p', 'no:cacheprovider', '--capture=no', '--deselect', 'tests/test_a.py'], "
+                "'empty_parameter_set_mark': 'fail_at_collect', 'strict': True}"
             ],
             self.problems({"pyproject.toml": deselects}),
         )
@@ -1568,16 +1599,20 @@ class PytestConfigurationPolicy(unittest.TestCase):
         self.assertEqual(
             [
                 f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {{'ini_options': "
-                "{'addopts': ['-p', 'no:cacheprovider', '--capture=no'], 'strict': True}}"
+                "{'addopts': ['-p', 'no:cacheprovider', '--capture=no'], "
+                "'empty_parameter_set_mark': 'fail_at_collect', 'strict': True}}"
             ],
             self.problems({"pyproject.toml": ini_style}),
         )
         # Both at once, which pytest refuses to read.
         self.assertEqual(1, len(self.problems({"pyproject.toml": pinned + ini_style.replace("strict = true\n", "")})))
-        # Strict mode off, or only the options pytest 8 had, which still allow a duplicate parametrization id.
+        # Strict mode off, or only the options pytest 8 had, which still allow a duplicate parametrization id; and an
+        # empty parameter list skipped, pytest's default, whether written or left out.
         for loosened in (
             pinned.replace("strict = true", "strict = false"),
             pinned.replace("strict = true", "strict_markers = true\nstrict_config = true"),
+            pinned.replace("fail_at_collect", "skip"),
+            pinned.replace('empty_parameter_set_mark = "fail_at_collect"\n', ""),
         ):
             with self.subTest(configuration=loosened):
                 self.assertEqual(1, len(self.problems({"pyproject.toml": loosened})))
@@ -1592,9 +1627,28 @@ class PytestConfigurationPolicy(unittest.TestCase):
             self.problems({"pyproject.toml": "[tool.ruff]\n", "pytest.ini": "[pytest]\n", "setup.cfg": ""}),
         )
 
+    def test_a_parameter_list_filtered_to_nothing_fails_the_suite_under_the_repository_s_configuration(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, pytest_base() as basetemp:
+            suite = Path(temporary) / "test_empty_list.py"
+            suite.write_bytes(EMPTY_LIST_SUITE)
+            # --confcutdir keeps pytest from the folders above the suite, as in test_job_pool.py.
+            command = pytest_command(
+                str(suite), "-c", str(REPOSITORY_ROOT / "pyproject.toml"), "--confcutdir", temporary, basetemp=basetemp
+            )
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                cwd=REPOSITORY_ROOT,
+                env={**os.environ, **PYTEST_ENVIRONMENT},
+                check=False,
+            )
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Empty parameter set in 'test_never_runs'", result.stdout)
+
     def test_each_configuration_file_at_the_root_beside_pyproject_toml_fails(self) -> None:
         # pytest.toml, from pytest 9, takes precedence over pyproject.toml even when empty.
-        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         for name in ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"):
             with self.subTest(name=name):
                 self.assertEqual(
@@ -1602,13 +1656,12 @@ class PytestConfigurationPolicy(unittest.TestCase):
                         f"{name} is a pytest configuration file beside pyproject.toml; keep the configuration in "
                         "[tool.pytest] alone"
                     ],
-                    self.problems({"pyproject.toml": pinned, name: ""}),
+                    self.problems({"pyproject.toml": PINNED_TABLE, name: ""}),
                 )
 
     def test_a_configuration_file_in_a_suite_s_folder_or_between_it_and_the_root_fails(self) -> None:
-        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         suites = {
-            "pyproject.toml": pinned,
+            "pyproject.toml": PINNED_TABLE,
             "tests/deployer/test_a.py": "def test_a():\n    pass\n",
             "skills/a/SKILL.md": "",
             "skills/a/scripts/test_b.py": "def test_b():\n    pass\n",
@@ -1643,12 +1696,11 @@ class PytestConfigurationPolicy(unittest.TestCase):
         self.assertEqual(["tests/Zeta/pytest.ini", "tests/alpha/pytest.ini"], named)
 
     def test_the_walk_up_from_a_suite_stops_below_the_root(self) -> None:
-        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         beside = (
             "pytest.ini is a pytest configuration file beside pyproject.toml; keep the configuration in "
             "[tool.pytest] alone"
         )
-        files = {"pyproject.toml": pinned, "pytest.ini": "", "tests/test_a.py": "def test_a():\n    pass\n"}
+        files = {"pyproject.toml": PINNED_TABLE, "pytest.ini": "", "tests/test_a.py": "def test_a():\n    pass\n"}
         # The root's own file is reported once, as the root's, never as a folder above the suite's.
         self.assertEqual([beside], self.problems(files))
         self.assertEqual(
@@ -1662,7 +1714,7 @@ class PytestConfigurationPolicy(unittest.TestCase):
         # A suite in the root itself, or outside it, has no folder of its own to search.
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as elsewhere:
             root = Path(temporary)
-            write_fixture_tree(root, {"pyproject.toml": pinned, "pytest.ini": ""})
+            write_fixture_tree(root, {"pyproject.toml": PINNED_TABLE, "pytest.ini": ""})
             write_fixture_tree(Path(elsewhere), {"pytest.ini": "", "test_b.py": ""})
             suites = [root / "test_a.py", Path(elsewhere) / "test_b.py"]
             with mock.patch.object(suite_discovery, "regression_suites", return_value=suites):
