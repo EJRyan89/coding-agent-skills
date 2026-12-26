@@ -5,6 +5,7 @@ import functools
 import io
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -28,6 +29,7 @@ from flat_text import flat_text
 from test_dotnet_format_targets import link_folder, recording_reaches, remove_link
 from test_folder_walk import reached
 from test_job_tree import SignalledTree
+from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 
 INSTALL_HINT = "dotnet-format is not installed; install it with: dotnet tool install -g dotnet-format"
 SDK_INSTALL_HINT = (
@@ -1221,3 +1223,18 @@ class OneLineFactTests(unittest.TestCase):
         file_list.write_bytes(b"")
         status, lines = self.run_formatter("check", file_list, FakeRunner(0, ""))
         self.assertEqual((1, [f"FAILED {flat_text(str(file_list))} lists no files"]), (status, lines))
+
+
+def test_no_pattern_reads_a_run_of_the_formatter_s_output_again() -> None:
+    assert_known_shapes({}, formatter)
+
+
+def test_an_issue_is_read_as_the_earlier_pattern_read_it() -> None:
+    earlier = re.compile(
+        r"^\s*(?P<path>.+?)\((?P<line>\d+),(?P<column>\d+)\): (?P<severity>error|warning|info|hidden) "
+        r"(?P<rule>[A-Za-z][A-Za-z0-9_]*): "
+    )
+    # A path is a source file's, so it is never blanks alone, which only the earlier pattern read as one.
+    texts = short_texts([" ", "\t", "a", "(", "(1,2)", "(1,2): error A1: ", ": info b: "], 6)
+    named = (text for text in texts if (found := earlier.match(text)) is None or found["path"].strip())
+    assert_matched_alike(earlier, formatter.ISSUE, "match", named)

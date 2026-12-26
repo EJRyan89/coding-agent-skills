@@ -9,6 +9,7 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
+from duplication import PATTERN_CALLS
 from python_checks import FORMAT_ROOTS, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
@@ -102,15 +103,7 @@ def misread_escapes(prefix: str, body: str, context: str) -> list[str]:
 
 def literal_context(tree: ast.Module) -> dict[int, str]:
     """The id of each string literal passed straight to a path constructor or as a pattern to re, with which."""
-
-    def readers() -> tuple[frozenset[str], frozenset[str]]:
-        paths = frozenset(
-            f"pathlib.{name}" for name in ("Path", "PurePath", "PureWindowsPath", "PurePosixPath", "WindowsPath")
-        )
-        functions = ("compile", "search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "split")
-        return paths, frozenset(f"re.{name}" for name in functions)
-
-    paths, patterns = readers()
+    paths = {f"pathlib.{name}" for name in ("Path", "PurePath", "PureWindowsPath", "PurePosixPath", "WindowsPath")}
     aliases = import_aliases(tree)
     context: dict[int, str] = {}
     for node in ast.walk(tree):
@@ -119,7 +112,7 @@ def literal_context(tree: ast.Module) -> dict[int, str]:
         name = qualified_name(node.func, aliases)
         if name in paths:
             context.update((id(argument), "path") for argument in node.args)
-        elif name in patterns:
+        elif name in PATTERN_CALLS:
             pattern = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "pattern"), None)
             if pattern is not None:
                 context[id(pattern)] = "pattern"

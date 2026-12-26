@@ -71,7 +71,6 @@ from git_subcommands import UNREAD_PART, parameters_unread, powershell_program
 from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
 from module_assignments import assigned_names, sole_assignment
-from module_closure import MODULE_LOADERS
 from path_containment import posix_within
 from powershell_commands import COMMANDS_RUN, SOURCES_VARIABLE, UNREAD_WORD
 from powershell_commands import command_words as powershell_command_words
@@ -89,7 +88,7 @@ from python_checks import (
     sanctioned_problems,
 )
 from python_command_line import started_packages
-from python_names import TYPE_PARAMETERS
+from python_names import TYPE_PARAMETERS, loaded_module, parent_nodes, string_literal
 from skill_roots import SKILL_CORE
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
 from toolchain import powershell_json
@@ -3614,7 +3613,7 @@ class _TemporaryReader:
             (node, False) for node in ast.walk(tree) if isinstance(node, FunctionNode) and id(node) not in methods
         ]
         self.calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
-        self.parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        self.parents = parent_nodes(tree)
         functions = {id(call.func) for call in self.calls}
         # Each reference to a function by its name that is no call's function: a value handed on, as to
         # functools.partial, a thread, map, or another name, whose calls the module does not show.
@@ -4413,7 +4412,7 @@ UNRESOLVED_ALIAS = re.compile(r" cannot resolve callable alias (\S+);")
 def _literal_words(node: ast.expr) -> list[str | None]:
     """Each item of a command list or tuple as the string it holds, or None for an item that is not a literal."""
     items = node.elts if isinstance(node, (ast.List, ast.Tuple)) else []
-    return [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None for item in items]
+    return [string_literal(item) for item in items]
 
 
 def _shell_text(node: ast.expr) -> str | None:
@@ -4563,10 +4562,8 @@ def _imported_modules(node: ast.AST) -> list[str]:
         return [alias.name for alias in node.names]
     if isinstance(node, ast.ImportFrom):
         return [node.module] if node.level == 0 and node.module else []
-    if isinstance(node, ast.Call) and _called_name(node) in MODULE_LOADERS and node.args:
-        first = node.args[0]
-        return [first.value] if isinstance(first, ast.Constant) and isinstance(first.value, str) else []
-    return []
+    module = loaded_module(node) if isinstance(node, ast.Call) else None
+    return [] if module is None else [module]
 
 
 def _called_name(call: ast.Call) -> str:

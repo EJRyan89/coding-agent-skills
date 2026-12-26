@@ -3660,6 +3660,10 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "import importlib\n\ndef run():\n    importlib.import_module('mypy.api').run(['.'])\n",
         "imports mypy, which would run it in this process",
     ),
+    "tools/mypy_importlib_name.py": (
+        "import importlib\n\ndef run():\n    importlib.import_module(name='mypy.api').run(['.'])\n",
+        "imports mypy, which would run it in this process",
+    ),
     "tools/ruff_dunder.py": (
         "def run():\n    return __import__('ruff')\n",
         "imports ruff, which would run it in this process",

@@ -29,5 +29,10 @@ RELATIVE_PATH = rf"{PATH_START}{PATH_CHARACTER}*"
 # word character, `%`, `.`, `-`, `/`, or `\` stands before it, any of which would put the start inside a path, so
 # `docs%20x/guide.md` and `a\b/c.md` are each one path; it may start after `@`, as Claude Code's file mention
 # `@docs/guide.md` names `docs/guide.md`, and after `+`, `~`, or `&`. A `#` ends it, so a fragment is never part of the
-# path.
-PROSE_PATH = rf"(?<![\w%./\\-]){PATH_START}{PATH_CHARACTER}*/{PATH_CHARACTER}*\.\w+"
+# path. The path is the pattern's one group: a match starts where the run of path characters does and passes over those
+# no path starts at, so each run is read from one place.
+_PATH_OPENS = rf"(?<![\w%./\\-]){PATH_START}"
+PROSE_PATH = (
+    rf"(?<!{PATH_CHARACTER})(?:(?!{_PATH_OPENS}){PATH_CHARACTER})*+"
+    rf"({PATH_START}[\w%+@~&.\\-]*+/{PATH_CHARACTER}*\.\w+)"
+)

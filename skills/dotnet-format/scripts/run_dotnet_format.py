@@ -97,7 +97,7 @@ RUNS_REPOSITORY_CODE = (
 )
 # dotnet-format's MSBuildIssueFormatter: "<file>(<line>,<column>): <severity> <id>: <message> [<project>]".
 ISSUE = re.compile(
-    r"^\s*(?P<path>.+?)\((?P<line>\d+),(?P<column>\d+)\): (?P<severity>error|warning|info|hidden) "
+    r"^\s*+(?P<path>.+?)\((?P<line>\d+),(?P<column>\d+)\): (?P<severity>error|warning|info|hidden) "
     r"(?P<rule>[A-Za-z][A-Za-z0-9_]*): "
 )
 CHECK_FAILED_EXIT_CODE = 2

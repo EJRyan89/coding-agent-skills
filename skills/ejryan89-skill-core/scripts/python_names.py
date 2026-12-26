@@ -4,13 +4,38 @@ Validation's policies read a module's imports and resolve each call's dotted nam
 `tests/validation/validation_support.py`, and audit-skill's inventory (`skills/audit-skill/scripts/skill_inventory.py`)
 resolves an exit call here, so both read `import sys as system` and `from os import _exit` alike. It also names the
 forms that choose a call's function by a value, which validation's indirection policy refuses and runtime_support
-reads a git call through, so both decide the same forms.
+reads a git call through, so both decide the same forms. The small readers of a syntax tree they share stand here
+too: a string literal's text, each node's parent, and the module a loader call names.
 """
 
 from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+
+# The last names of the calls that import a module named by a string.
+_LOADER_NAMES = frozenset({"import_module", "__import__"})
+
+
+def string_literal(node: ast.AST | None) -> str | None:
+    """The text of a string literal, or None for any other expression and for no node."""
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def parent_nodes(tree: ast.AST) -> dict[int, ast.AST]:
+    """The node that holds each node below `tree`, by the held node's id."""
+    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def loaded_module(call: ast.Call) -> str | None:
+    """The dotted name of the module an import_module or __import__ call imports, given by position or as `name=`, or
+    None for a name that is not one string literal and for any other call. The function is read by its last name
+    alone, through no alias."""
+    function = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+    if function not in _LOADER_NAMES:
+        return None
+    named = next((keyword.value for keyword in call.keywords if keyword.arg == "name"), None)
+    return string_literal(call.args[0] if call.args else named)
 
 
 @dataclass(frozen=True)

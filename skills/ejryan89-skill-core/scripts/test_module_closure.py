@@ -62,18 +62,29 @@ class ModuleClosureTests(unittest.TestCase):
             "def late():\n    import inner\n    from dotted.part import name\n"
             'loaded = importlib.import_module("loaded")\nbuilt_in = __import__("builtin_loaded")\n'
             'part = importlib.import_module("dotted_loaded.part")\n'
+            'named = importlib.import_module(name="loaded_by_name")\n'
             # A call given a string that loads no module, and one whose callee has no name of its own, import nothing.
             'notes = open("notes")\nhandlers[0]("handled")\n'
             "from . import relative\n",
         )
-        for name in ("inner", "dotted", "loaded", "builtin_loaded", "dotted_loaded", "notes", "handled", "relative"):
+        for name in (
+            "inner",
+            "dotted",
+            "loaded",
+            "builtin_loaded",
+            "dotted_loaded",
+            "loaded_by_name",
+            "notes",
+            "handled",
+            "relative",
+        ):
             self.module(name, "")
         self.assertEqual(
-            {"importlib", "os", "inner", "dotted", "loaded", "builtin_loaded", "dotted_loaded"},
+            {"importlib", "os", "inner", "dotted", "loaded", "builtin_loaded", "dotted_loaded", "loaded_by_name"},
             imported_names((self.scripts / "entry.py").read_text(encoding="utf-8")),
         )
         self.assertEqual(
-            ["builtin_loaded", "dotted", "dotted_loaded", "entry", "inner", "loaded"],
+            ["builtin_loaded", "dotted", "dotted_loaded", "entry", "inner", "loaded", "loaded_by_name"],
             closure("entry", scripts=self.scripts),
         )
 

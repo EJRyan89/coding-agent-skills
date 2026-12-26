@@ -230,7 +230,7 @@ PULL_FIELDS = (
 )
 # The line in a pull request's body that holds it from arming and merging, with its reason; deleting it releases it.
 # It is matched whole against each line of the body where CommonMark ends one.
-HOLD_LINE = re.compile(r"Shepherd-hold:[ 	]*(.*?)[ 	]*")
+HOLD_LINE = re.compile(r"Shepherd-hold:[ \t]*+((?:.*[^ \t\n])?)[ \t]*")
 RUN_FIELDS = "headSha,attempt,conclusion,status,jobs"
 # GitHub's merge state of a pull request whose merge commit cannot be made cleanly: a conflict with main.
 CONFLICTED = "DIRTY"
