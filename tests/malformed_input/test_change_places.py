@@ -147,6 +147,14 @@ NOT_HELD: dict[str, str] = {
         "it wrote when the JSON write fails; it replaces nothing"
     ),
     "review_documents._pdftotext": THROWAWAY,
+    "review_documents._read_part": "opens a member of a zip package to read it, by the member and no mode, which the "
+    "scan counts as a mode it cannot read; it writes nothing",
+    "review_guard.append_to_log": RUN,
+    "review_process.start_detached": RUN,
+    "review_process._start_session": RUN,
+    "github_client.subprocess_downloader": "writes gh's download to the file GitHubClient.download is given: a source "
+    "archive in the throwaway folder review_runtime makes for it",
+    "module_closure.copy_with_imports": "copies modules into a suite's own fixture; no shipped script calls it",
     "powershell_commands.listed": THROWAWAY,
     "review_document.left_behind": "removes, when a build fails, only the folders that build made by its own make, "
     "which refuses a name already taken: a fixture folder in the output directory, and the temporary or --output "
@@ -300,6 +308,37 @@ def test_the_scan_finds_each_spelling_of_a_change_and_nothing_else() -> None:
     ]
 
 
+def test_an_open_that_can_change_a_file_is_a_step_and_a_read_or_a_create_is_none() -> None:
+    source = (
+        "import io, shutil, tarfile\nfrom shutil import copy2 as copy\n"
+        "def replaced(path):\n    path.open('wb')\n"
+        "def appended(path):\n    open(path, 'a', encoding='utf-8')\n"
+        "def updated(path):\n    io.open(path, mode='r+b')\n"
+        "def named(path):\n    path.open(mode='w')\n"
+        "def computed(path, mode):\n    path.open(mode)\n"
+        "def unpacked(path, options):\n    open(path, **options)\n"
+        "def spread(arguments):\n    open(*arguments)\n"
+        "def copied(a, b):\n    shutil.copyfile(a, b)\n"
+        "def copied_whole(a, b):\n    copy(a, b)\n"
+        "def merged(a, b):\n    shutil.copytree(a, b, dirs_exist_ok=True)\n"
+        "def read(path):\n    path.open()\n    open(path)\n    open(path, 'rb')\n    path.open(encoding='utf-8')\n"
+        "def created(path):\n    path.open('xb')\n"
+        "def archive(path):\n    tarfile.open(path, 'w')\n"
+    )
+    assert change_scan.changing_places("module", source) == [
+        "module.replaced",
+        "module.appended",
+        "module.updated",
+        "module.named",
+        "module.computed",
+        "module.unpacked",
+        "module.spread",
+        "module.copied",
+        "module.copied_whole",
+        "module.merged",
+    ]
+
+
 def test_a_tool_is_read_for_the_one_write_of_a_tracked_file_and_its_throwaway_writes_are_no_places(
     tmp_path: Path,
 ) -> None:
@@ -327,6 +366,9 @@ def test_a_module_s_own_step_resolves_by_its_name_and_its_stated_limits_are_not_
         "remove = os.remove\n"
         "def rebound(path):\n    remove(path)\n"
         "def a_file(handle):\n    handle.write('x')\n"
+        "def a_descriptor(descriptor):\n    os.fdopen(descriptor, 'wb')\n"
+        "def a_low_open(path):\n    os.open(path, os.O_WRONLY | os.O_TRUNC)\n"
+        "def a_mode_or_time(path):\n    path.chmod(0o600)\n    path.touch()\n    os.utime(path)\n"
     )
     assert change_scan.changing_places("module", limits) == []
 

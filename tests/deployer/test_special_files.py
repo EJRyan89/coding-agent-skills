@@ -326,6 +326,17 @@ class DeploymentTests(DeploymentCase):
         self.assertTrue(self.lock_dir.is_dir())
 
 
+class LockFileFolderTests(DeploymentCase):
+    """A folder at the lock file's place, which every platform can hold."""
+
+    def test_a_folder_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
+        self.paths.lock_file.mkdir(parents=True)
+        notes = self.paths.lock_file / "notes.txt"
+        notes.write_text("the user's notes\n", encoding="utf-8")
+        self.assert_lock_file_refused("is not a regular file")
+        self.assertEqual("the user's notes\n", notes.read_text(encoding="utf-8"))
+
+
 @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
 class LockFileLinkTests(DeploymentCase):
     """A deployment, and its dry run, refuse a link at the lock file's place, wherever it leads, and keep it."""

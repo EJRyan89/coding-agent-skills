@@ -67,6 +67,7 @@ class SignalFixture(InsightFixture):
         *,
         head: str = HEAD,
         base: str = BASE,
+        base_ref: str = "main",
         mode: str = "initial",
         dispositions: tuple[tuple[str, str], ...] = (),
         reviewers: list[dict[str, Any]] | None = None,
@@ -102,7 +103,7 @@ class SignalFixture(InsightFixture):
             "pull_number": number,
             "pull_url": f"https://github.com/owner/repo/pull/{number}",
             "title": "Fixture",
-            "base_ref": "main",
+            "base_ref": base_ref,
             "base_sha": base,
             "head_sha": head,
             "mode": mode,
@@ -271,6 +272,21 @@ class VerdictFlipTests(SignalFixture):
             [line for line in lines if line.startswith("VERDICT_FLIP")],
         )
 
+    def test_a_head_retargeted_to_another_base_branch_is_no_flip_but_two_reviews_on_one_branch_are(self) -> None:
+        # The retarget changes the diff and not the head, so the reviews on `feature` and on main are not compared, and
+        # the two on main are, though a review of the other diff lies between them.
+        must_fix = [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")]
+        self.review(7, 1, must_fix)
+        self.review(7, 2, [], base_ref="feature", mode="re-review", dispositions=(("v1:F001", "addressed"),))
+        _, lines = self.signal_lines()
+        self.assertEqual([], [line for line in lines if line.startswith("VERDICT_FLIP")])
+        self.review(7, 3, [], mode="re-review", dispositions=(("v1:F001", "addressed"),))
+        _, lines = self.signal_lines()
+        self.assertEqual(
+            [f"VERDICT_FLIP V1 owner/repo#7 head={HEAD[:12]} v1=CHANGES_REQUESTED v3=APPROVED"],
+            [line for line in lines if line.startswith("VERDICT_FLIP")],
+        )
+
     def test_a_flag_that_sets_a_finding_aside_between_two_reviews_of_one_head_is_no_flip(self) -> None:
         # The reviewers held the same must-fix both times; only the flag added before the second changed its verdict.
         self.review(7, 1, [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")])
@@ -427,6 +443,22 @@ class DisagreementTests(SignalFixture):
             ],
             lines,
         )
+
+    def test_findings_on_a_head_retargeted_to_another_base_branch_do_not_disagree(self) -> None:
+        self.review(
+            7, 1, [finding("MUST_FIX", "src/a.cs", 10, "Unvalidated path", source="security")], reviewers=self.REVIEWERS
+        )
+        self.review(
+            7,
+            2,
+            [finding("SUGGESTION", "src/a.cs", 11, "Name the path variable", source="style")],
+            base_ref="feature",
+            mode="re-review",
+            dispositions=(("v1:F001", "still_present"),),
+            reviewers=self.REVIEWERS,
+        )
+        _, lines = self.signal_lines()
+        self.assertEqual([], [line for line in lines if line.startswith("REVIEWER_DISAGREEMENT")])
 
     def test_findings_on_one_head_reviewed_again_after_main_moved_still_disagree(self) -> None:
         # The second review read the same head on main's later tip: the same diff, so its findings compare with the

@@ -1,7 +1,6 @@
 {
   "env": {
     "source": "GNU coreutils 9.12, its --help",
-    "abbreviates": true,
     "options": [
       {"short": "-a", "long": "--argv0", "value": "value"},
       {"short": "-i", "long": "--ignore-environment", "value": "none"},
@@ -21,7 +20,6 @@
   },
   "xargs": {
     "source": "GNU findutils 4.11.0, its --help",
-    "abbreviates": true,
     "options": [
       {"short": "-0", "long": "--null", "value": "none"},
       {"short": "-a", "long": "--arg-file", "value": "value"},
@@ -48,7 +46,6 @@
   },
   "timeout": {
     "source": "GNU coreutils 9.12, its --help",
-    "abbreviates": true,
     "options": [
       {"short": "-p", "long": "--preserve-status", "value": "none"},
       {"short": "-f", "long": "--foreground", "value": "none"},
@@ -61,7 +58,6 @@
   },
   "nice": {
     "source": "GNU coreutils 9.12, its --help",
-    "abbreviates": true,
     "options": [
       {"short": "-n", "long": "--adjustment", "value": "value"},
       {"short": null, "long": "--help", "value": "none"},
@@ -70,7 +66,6 @@
   },
   "nohup": {
     "source": "GNU coreutils 9.12, its --help",
-    "abbreviates": true,
     "options": [
       {"short": null, "long": "--help", "value": "none"},
       {"short": null, "long": "--version", "value": "none"}
@@ -78,7 +73,6 @@
   },
   "stdbuf": {
     "source": "GNU coreutils 9.12, its --help",
-    "abbreviates": true,
     "options": [
       {"short": "-i", "long": "--input", "value": "value"},
       {"short": "-o", "long": "--output", "value": "value"},
@@ -89,7 +83,6 @@
   },
   "chroot": {
     "source": "GNU coreutils 9.12, its --help",
-    "abbreviates": true,
     "options": [
       {"short": null, "long": "--groups", "value": "value"},
       {"short": null, "long": "--userspec", "value": "value"},
@@ -100,7 +93,6 @@
   },
   "ionice": {
     "source": "util-linux ionice, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-c", "long": "--class", "value": "value"},
       {"short": "-n", "long": "--classdata", "value": "value"},
@@ -114,7 +106,6 @@
   },
   "chrt": {
     "source": "util-linux chrt, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-a", "long": "--all-tasks", "value": "none"},
       {"short": "-b", "long": "--batch", "value": "none"},
@@ -137,7 +128,6 @@
   },
   "taskset": {
     "source": "util-linux taskset, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-a", "long": "--all-tasks", "value": "none"},
       {"short": "-c", "long": "--cpu-list", "value": "none"},
@@ -148,7 +138,6 @@
   },
   "setsid": {
     "source": "util-linux setsid, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-c", "long": "--ctty", "value": "none"},
       {"short": "-f", "long": "--fork", "value": "none"},
@@ -159,14 +148,12 @@
   },
   "unbuffer": {
     "source": "expect's unbuffer, the options its script reads",
-    "abbreviates": false,
     "options": [
       {"short": "-p", "long": null, "value": "none"}
     ]
   },
   "chronic": {
     "source": "moreutils chronic, its Getopt::Std table",
-    "abbreviates": false,
     "options": [
       {"short": "-e", "long": null, "value": "none"},
       {"short": "-v", "long": null, "value": "none"}
@@ -174,7 +161,6 @@
   },
   "strace": {
     "source": "strace 6, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-A", "long": "--output-append-mode", "value": "none"},
       {"short": "-a", "long": "--columns", "value": "value"},
@@ -242,7 +228,6 @@
   },
   "ltrace": {
     "source": "ltrace 0.7, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-a", "long": "--align", "value": "value"},
       {"short": "-A", "long": null, "value": "value"},
@@ -273,7 +258,6 @@
   },
   "time": {
     "source": "GNU time 1.9, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-a", "long": "--append", "value": "none"},
       {"short": "-f", "long": "--format", "value": "value"},
@@ -287,7 +271,6 @@
   },
   "sudo": {
     "source": "sudo 1.9, its getopt table",
-    "abbreviates": true,
     "options": [
       {"short": "-A", "long": "--askpass", "value": "none"},
       {"short": "-a", "long": "--auth-type", "value": "value"},
@@ -326,7 +309,6 @@
   },
   "doas": {
     "source": "OpenBSD doas, its getopt table",
-    "abbreviates": false,
     "options": [
       {"short": "-a", "long": null, "value": "value"},
       {"short": "-C", "long": null, "value": "value"},

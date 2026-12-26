@@ -1052,6 +1052,9 @@ def table_problems(root: Path = REPOSITORY_ROOT, files: list[Path] | None = None
     problems: list[str] = []
     met: set[tuple[Path, str]] = set()
     entries = entry_points(root, problems, files)
+    # A file no policy can read may be an entry point that needs an allowance, or a module on the way to one, so none
+    # is called stale beside it.
+    every_file_read = not problems
     if not entries:
         problems.append(
             f"the exit-table policy found no entry point, no module whose __main__ block calls {RUNNER}, so it read no "
@@ -1094,7 +1097,7 @@ def table_problems(root: Path = REPOSITORY_ROOT, files: list[Path] | None = None
         "reader cannot follow from an entry point; remove it"
         for path, allowed in sorted(allowances(root, files, problems).items())
         for expression in allowed
-        if (path, expression) not in met
+        if every_file_read and (path, expression) not in met
     ]
     return problems
 

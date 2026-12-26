@@ -1184,7 +1184,6 @@ ADDING_METHODS = frozenset(
 )
 # The comprehensions a search reads: each keeps one item, or one key, per path its filters keep.
 COMPREHENSIONS = (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
-Comprehension = ast.GeneratorExp | ast.ListComp | ast.SetComp | ast.DictComp
 # The nodes whose bodies are a scope of their own, where a branch's guards stop.
 SCOPE_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
@@ -6362,9 +6361,12 @@ def _module_outputs(
     return outputs
 
 
-def _source_problems(name: str, tree: ast.Module, outputs: Mapping[str, _ProgramOutputs]) -> list[str]:
-    """Each OUTPUT_SOURCES entry of a module that names no function it defines at its top level, or one whose return
-    no call in the repository reads, and a declaration that is no dictionary of reasons."""
+def _source_problems(
+    name: str, tree: ast.Module, outputs: Mapping[str, _ProgramOutputs], *, every_module_read: bool
+) -> list[str]:
+    """Each OUTPUT_SOURCES entry of a module that names no function it defines at its top level, or, when
+    `every_module_read`, one whose return no call in the repository reads, and a declaration that is no dictionary of
+    reasons."""
     if not any(
         isinstance(target, ast.Name) and target.id == OUTPUT_SOURCE_DECLARATION
         for node in tree.body
@@ -6398,7 +6400,7 @@ def _source_problems(name: str, tree: ast.Module, outputs: Mapping[str, _Program
             problems.append(
                 f"{name}: {OUTPUT_SOURCE_DECLARATION} names {source}, which the module defines no function by"
             )
-        elif source not in outputs[name].read and f"{stem}.{source}" not in read:
+        elif every_module_read and source not in outputs[name].read and f"{stem}.{source}" not in read:
             problems.append(
                 f"{name}: {OUTPUT_SOURCE_DECLARATION} names {source}, whose return no call reads as a program's "
                 "output; remove the entry"
@@ -6419,6 +6421,7 @@ def output_split_problems(root: Path, files: list[Path]) -> list[str]:
         for _, name, tree in python_trees(claimed, root, problems)
         if name not in OUTPUT_SPLIT_OWNERS
     }
+    every_module_read = not problems
     outputs = _module_outputs(modules)
     for name, (tree, _) in modules.items():
         found = [
@@ -6435,7 +6438,7 @@ def output_split_problems(root: Path, files: list[Path]) -> list[str]:
             if isinstance(node, ast.Call) and (program := outputs[name].split(node)) is not None
         ]
         problems += sanctioned_problems(name, tree, OUTPUT_SPLIT_ALLOWANCE, found)
-        problems += _source_problems(name, tree, outputs)
+        problems += _source_problems(name, tree, outputs, every_module_read=every_module_read)
     return problems
 
 
