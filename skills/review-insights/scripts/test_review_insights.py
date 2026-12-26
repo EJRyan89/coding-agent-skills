@@ -2870,6 +2870,37 @@ class KeptDecisionTests(InsightFixture):
         kept = json.loads(json_path.read_text(encoding="utf-8"))["not_raised"]
         self.assertEqual([("REC-002", "deferred")], [(item["id"], item["decision"]) for item in kept])
 
+    def test_kept_decisions_are_listed_by_their_number(self) -> None:
+        json_path = self.reviewed()
+        self.decide(json_path, "REC-002", "--category", "Style", "--flags", "none", "rejected")
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        # Style, REC-002, is raised by this report alone, and Correctness, REC-001, kept from the one before.
+        shutil.rmtree(self.archive / "owner" / "other" / "pulls" / "3")
+        self.report()
+        kept = json.loads(json_path.read_text(encoding="utf-8"))["not_raised"]
+        self.assertEqual(["REC-001", "REC-002"], [item["id"] for item in kept])
+
+    def test_a_version_one_reports_decision_is_kept_without_a_history(self) -> None:
+        json_path = self.reviewed()
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        for item in report["recommendations"]:
+            del item["decision_history"], item["linked_flags"]
+        json_path.write_text(json.dumps({**report, "schema_version": 1}), encoding="utf-8")
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        kept = json.loads(json_path.read_text(encoding="utf-8"))["not_raised"]
+        self.assertEqual([("REC-001", "accepted", [])], [(i["id"], i["decision"], i["decision_history"]) for i in kept])
+
+    def test_a_record_the_report_names_in_another_case_is_held(self) -> None:
+        json_path = self.reviewed()
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        for entry in report["records"]:
+            entry["repository"] = entry["repository"].title()
+        json_path.write_text(json.dumps(report), encoding="utf-8")
+        self.report()
+        self.assertEqual([], json.loads(json_path.read_text(encoding="utf-8"))["missing_records"])
+
     def test_a_kept_decisions_id_is_never_given_to_another_subject(self) -> None:
         json_path = self.reviewed()
         shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
