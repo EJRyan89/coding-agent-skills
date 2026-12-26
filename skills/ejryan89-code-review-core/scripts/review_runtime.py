@@ -271,9 +271,12 @@ GENERIC_SPECIALIST = "generic-review"
 # no other file through one.
 SUITE_PROFILES = {"design-review": "design-reviewer.md", "skill-audit": "skill-audit-reviewer.md"}
 SUITE_REFERENCES = Path(__file__).resolve().parents[1] / "references"
-# The other files of the suite's references a suite profile's reviewer reads beside the profile, as the profile names
-# them, each hashed with it under its `suite:` reference, the path below the references folder.
-SUITE_PROFILE_FILES = {"skill-audit": ("skill-audit/judgment.md", "skill-audit/delegation-and-model.md")}
+# The other files of the suite's references a suite profile's reviewer follows, which its prompt names beside the
+# profile: the rules it judges by, then the file it reads only when those rules send it there. Each is hashed with the
+# profile under its `suite:` reference, the path below the references folder.
+SUITE_PROFILE_FILES: dict[str, tuple[str, str]] = {
+    "skill-audit": ("skill-audit/judgment.md", "skill-audit/delegation-and-model.md")
+}
 # The skills whose modules a suite condition's owner imports, in the order its scripts put their folders first on
 # sys.path, each found beside this skill: this skill's own scripts, then ejryan89-skill-core's, the folder this skill
 # imports its own from. The record names their modules beside the owner's scripts.

@@ -980,7 +980,7 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** A step validates everything it can before it writes anything, and a refusal leaves nothing behind.
 - **Why:** A refusal after a write leaves a half-made output or a changed home the next run trips over.
-- **Use:** `atomic_file:replace_bytes`, `review_io:atomic_write_json`.
+- **Use:** `atomic_file:replace_bytes`, `atomic_file:refuse_unreplaceable`, `review_io:atomic_write_json`.
 - **Guard:** `tests/deployer/test_invariants.py::RefusalBeforeMutationGuardTests::test_a_refusal_raised_after_the_deployment_changed_the_home_fails_the_test`,
   `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
   `tests/deployer/test_invariants.py::RefusalBeforeTheFirstWriteTests::test_every_root_refuses_a_backups_folder_it_could_not_keep_a_copy_in`,
@@ -989,9 +989,10 @@ or removed fails validation until its pattern follows it.
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`, which
   compares the home, the work folder, and each output a driver names before and after every refused run of every entry point,
   `tests/malformed_input/test_faults_unchangeable.py::test_each_command_refuses_a_read_only_file_it_changes_before_its_first_change`,
-  which makes each file but the first that each shipped skill command changing several files changes read-only, or the one file a command changing one in place changes,
+  which makes each file but the first that each driven command changing several files changes read-only, or the one file a command changing one in place changes,
   and `tests/malformed_input/test_change_places.py::test_every_place_that_changes_a_file_is_held_or_named_not_held_and_every_row_a_place`,
-  which holds every place a skill's script changes a file in to such a command or a reason it changes no file of the user's
+  which holds every place a skill's script changes a file in, and a repository tool a tracked one, to such a command or
+  a reason it changes no file a refusal must leave as it was
 - **Search for:** a `mkdir(parents=True` or `mkdtemp(` in `tools/` before the arguments are checked; a write before a
   `raise` of the step's refusal class; a check that runs only where the path is first used, after earlier writes, such
   as a destination judged in the step that creates it; a refusal added to a write the commit makes, such as
@@ -1828,10 +1829,11 @@ or removed fails validation until its pattern follows it.
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
   by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
   `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
-  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
-  untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
-  `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
-  `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A regression suite lists
+  the checkout through the last two as well. A checkout's untracked files, which git lists sidecars among, are read
+  through `git_worktrees:changes` or `git_worktrees:untracked_files`, or validation's
+  `tests.validation.validation_support:untracked_paths`, each of which drops what `file_presence:untracked_sidecars`
+  finds; a tracked file, a sidecar committed by mistake included, stays a change.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_folder_walk.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_apple_double.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
@@ -1842,7 +1844,9 @@ or removed fails validation until its pattern follows it.
   `skills/audit-ai-config/scripts/test_audit_ai_config.py::FinderStoreTests`,
   `skills/audit-skill/scripts/test_skill_inventory.py::test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other`,
   `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
-  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_suite_lists_the_checkout_only_through_its_one_helper`,
+  `tests/validation/test_one_helper.py::CheckoutListingTests::test_each_refused_form_fails`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
 - **Search for:** `os.scandir(`, `.iterdir()`, `os.walk(`, `.rglob(`, and `file_presence.matching(` over a folder a
   user names, whose names are matched by `fnmatch.fnmatch(`, `.endswith(`, or a `lambda _name: True`, with no

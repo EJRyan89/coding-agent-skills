@@ -1,5 +1,5 @@
-"""Every function in a shipped skill's scripts that changes a file, found by reading the code, so
-test_change_places.py can fail one that no row of its table holds.
+"""Every function in a shipped skill's scripts that changes a file, and every one in a repository tool that changes a
+tracked file, found by reading the code, so test_change_places.py can fail one that no row of its table holds.
 
 A call is read through ast, its name resolved through the module's imports by ejryan89-skill-core's python_names, the
 one reader of what a module's names stand for, and through the module's own functions, which stand for
@@ -10,7 +10,10 @@ METHOD_STEPS, such as `unlink` or `write_text`, on anything but a name a module 
 that makes a file only where nothing is, such as `atomic_file.create_bytes` or a `mkdir`, changes none, so it is no
 step here. A function is named as reader_scan.py names a reader: a method by `Class.method`, a function nested in
 another by the outermost function, and the module by its name alone, as a skill's scripts put one another on
-`sys.path`. Only the scripts under skills/ are read, the suites aside, and atomic_file, the change step itself.
+`sys.path`. The scripts under skills/ are read, the suites aside, and atomic_file, the change step itself; and the
+modules of tools/, the suites aside, for a call of `atomic_file.replace_tracked` alone, since validation holds a tool to
+writing a tracked file through it ("tools write tracked files only through replace_tracked", in
+tests/validation/fsops_platform.py), and a tool's other changes are to throwaway files of its own.
 
 Its stated limits, each shown by test_change_places.py's fixture: a step handed on as a value, as `map(os.remove,
 paths)`, is not a call and is not read; `list.remove` and a stream's `write` are no steps, so a path's `remove` method,
@@ -24,7 +27,7 @@ from __future__ import annotations
 
 import ast
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from reader_scan import REPOSITORY
@@ -35,9 +38,12 @@ import file_presence
 from python_names import import_aliases, qualified_name
 from suite_names import is_suite_name
 
+# The change step of a file the checkout tracks, the only one read in a tool.
+TRACKED_STEP = "atomic_file.replace_tracked"
 # Each change step by the dotted name a call resolves to.
 QUALIFIED_STEPS = frozenset(
     {
+        TRACKED_STEP,
         "atomic_file.replace_bytes",
         "atomic_file.replace_text",
         "json_writer.write",
@@ -58,6 +64,8 @@ QUALIFIED_STEPS = frozenset(
 METHOD_STEPS = frozenset({"unlink", "rename", "rmdir", "write_text", "write_bytes"})
 # The change step itself, whose callers are the places.
 STEP_MODULES = frozenset({"atomic_file"})
+# Whether a call changes a file, its name resolved through a module's names.
+Step = Callable[[ast.Call, dict[str, str]], bool]
 
 
 def skill_modules(root: Path = REPOSITORY) -> Iterator[tuple[str, Path]]:
@@ -66,6 +74,18 @@ def skill_modules(root: Path = REPOSITORY) -> Iterator[tuple[str, Path]]:
         if is_suite_name(path.name) or path.name == "conftest.py" or path.stem in STEP_MODULES:
             continue
         yield path.stem, path
+
+
+def tool_modules(root: Path = REPOSITORY) -> Iterator[tuple[str, Path]]:
+    """Each module of tools/ the scan reads, by its name, the suites aside."""
+    for path in file_presence.matching(root, "tools/*.py"):
+        if not is_suite_name(path.name):
+            yield path.stem, path
+
+
+def is_tracked_step(call: ast.Call, names: dict[str, str]) -> bool:
+    """Whether a call changes a tracked file, its name resolved as is_step resolves it."""
+    return qualified_name(call.func, names) == TRACKED_STEP
 
 
 def is_step(call: ast.Call, names: dict[str, str]) -> bool:
@@ -83,13 +103,13 @@ def is_step(call: ast.Call, names: dict[str, str]) -> bool:
     return function.attr == "replace" and len(call.args) == 1 and not call.keywords
 
 
-def _changes(node: ast.AST, names: dict[str, str]) -> bool:
+def _changes(node: ast.AST, names: dict[str, str], step: Step) -> bool:
     """Whether anything below node calls a change step."""
-    return any(isinstance(call, ast.Call) and is_step(call, names) for call in ast.walk(node))
+    return any(isinstance(call, ast.Call) and step(call, names) for call in ast.walk(node))
 
 
-def changing_places(module: str, text: str) -> list[str]:
-    """The functions of one module's source that call a change step, each named as a table row names it."""
+def changing_places(module: str, text: str, step: Step = is_step) -> list[str]:
+    """The functions of one module's source that make a call `step` answers for, each named as a table row names it."""
     tree = ast.parse(text)
     names = {
         **{
@@ -101,13 +121,13 @@ def changing_places(module: str, text: str) -> list[str]:
     }
     found: list[str] = []
     for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _changes(node, names):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _changes(node, names, step):
             found.append(f"{module}.{node.name}")
         elif isinstance(node, ast.ClassDef):
             found += [
                 f"{module}.{node.name}.{method.name}"
                 for method in node.body
-                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and _changes(method, names)
+                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and _changes(method, names, step)
             ]
     return found
 
@@ -115,3 +135,12 @@ def changing_places(module: str, text: str) -> list[str]:
 def skill_places(root: Path = REPOSITORY) -> list[str]:
     """Every function of a shipped skill's scripts that changes a file."""
     return [name for module, path in skill_modules(root) for name in changing_places(module, path.read_text("utf-8"))]
+
+
+def tool_places(root: Path = REPOSITORY) -> list[str]:
+    """Every function of a repository tool that changes a tracked file."""
+    return [
+        name
+        for module, path in tool_modules(root)
+        for name in changing_places(module, path.read_text("utf-8"), is_tracked_step)
+    ]

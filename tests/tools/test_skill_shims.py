@@ -165,6 +165,22 @@ class SkillShimsTestCase(unittest.TestCase):
         self.assertEqual((0, f"WROTE {SHIM_PATH.as_posix()}\n"), self.run_main("--write"))
         self.assertEqual(SHIM.encode("utf-8"), (self.root / SHIM_PATH).read_bytes())
 
+    def test_a_read_only_shim_among_several_stale_ones_is_refused_before_any_is_written(self) -> None:
+        # Sorted before the read-only one, so a writer that checks each in turn has rewritten it by then.
+        self.write(".claude/skills/alpha/SKILL.md", SKILL.replace("widget-check", "alpha"))
+        self.run_main("--write")
+        first, locked = self.root / ".agents/skills/alpha/SKILL.md", self.root / SHIM_PATH
+        for shim in (first, locked):
+            shim.write_text("Stale.\n", encoding="utf-8")
+        locked.chmod(0o444)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code, output = self.run_main("--write")
+        locked.chmod(0o644)
+        self.assertEqual((2, ""), (code, output))
+        self.assertRegex(errors.getvalue(), r"^FAILED .*the file is read-only.*widget-check")
+        self.assertEqual("Stale.\n", first.read_text(encoding="utf-8"), "no shim is written")
+
     def test_a_stray_shim_is_reported_and_kept(self) -> None:
         self.write(SHIM_PATH.as_posix(), SHIM)
         self.write(".agents/skills/retired/SKILL.md", "---\nname: retired\n---\n")

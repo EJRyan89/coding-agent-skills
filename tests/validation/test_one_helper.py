@@ -13,7 +13,9 @@ repository-name rule fails on a module other than github_remote.py that spells a
 copy of the repository characters, and passes on one that builds the pattern on the helper's. The review-identity rule
 fails on a module other than review_records.py that keys reviews by a record's head, and passes on one that keys them by
 review_identity. The time rule fails on a module other than calendar_date.py that reads a written date or time itself,
-and passes on one that reads it through the helper.
+and passes on one that reads it through the helper. The checkout-listing rule fails on a suite, or a module beside one,
+that lists the checkout itself with a pattern a file macOS writes matches, and passes on one that lists it through
+file_presence.
 """
 
 from __future__ import annotations
@@ -67,7 +69,8 @@ from one_helper import (
     status_problems,
     time_problems,
 )
-from validation_support import REPOSITORY_ROOT, write_fixture_tree
+from python_checks import formatted_modules
+from validation_support import REPOSITORY_ROOT, repository_files, write_fixture_tree
 
 TREES = "tools/trees.py"
 GUARD = "tools/guard.py"
@@ -2107,11 +2110,164 @@ class TimeTests(unittest.TestCase):
         self.assertTrue(problems[0].startswith("tools/broken.py"), problems)
 
 
+# Each form of a listing of the checkout the rule refuses, in a module at tests/x/test_listing.py.
+FROM_FILE = "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[2]\n"
+REFUSED_LISTINGS = {
+    "a glob of the root": FROM_FILE + 'FILES = sorted(ROOT.glob("*.py"))\n',
+    "an rglob of a joined folder": FROM_FILE + 'FILES = [path for path in (ROOT / "docs").rglob("*.md")]\n',
+    "an iterdir of a constant built from the root": FROM_FILE + 'DOCS = ROOT / "docs"\nFILES = list(DOCS.iterdir())\n',
+    "a joinpath": FROM_FILE + 'FILES = list(ROOT.joinpath("docs").iterdir())\n',
+    "a walk of a path": FROM_FILE + "FILES = list(ROOT.walk())\n",
+    "the file's own folder": "from pathlib import Path\n\nFILES = list(Path(__file__).parent.iterdir())\n",
+    "a local name": FROM_FILE + 'def files():\n    docs = ROOT / "docs"\n    return list(docs.glob("*"))\n',
+    "a loop over folders": (
+        FROM_FILE + 'FILES = [path for top in (ROOT / "a", ROOT / "b") for path in top.glob("**/*.md")]\n'
+    ),
+    "a name stepped in a loop": (
+        FROM_FILE + 'top = ROOT / "a"\nwhile not top.exists():\n    top = top.parent\nFILES = list(top.iterdir())\n'
+    ),
+    "a parameter's default": FROM_FILE + 'def files(root=ROOT):\n    return list(root.glob("*.py"))\n',
+    "os.walk": FROM_FILE + "import os\n\nFILES = list(os.walk(ROOT))\n",
+    "os.walk of its text": FROM_FILE + "import os\n\nFILES = list(os.walk(str(ROOT)))\n",
+    "os.scandir": FROM_FILE + 'from os import scandir\n\nFILES = list(scandir(ROOT / "docs"))\n',
+    "os.listdir by keyword": FROM_FILE + "import os\n\nFILES = os.listdir(path=ROOT)\n",
+    "a root imported by name": (
+        'from validation_support import REPOSITORY_ROOT\n\nFILES = list((REPOSITORY_ROOT / "docs").glob("*.md"))\n'
+    ),
+    "a root imported under another name": (
+        'from reader_table import REPOSITORY as ROOT\n\nFILES = list(ROOT.glob("*.md"))\n'
+    ),
+    "a root read from its module": ('from tools import scenarios\n\nFILES = list(scenarios.SCENARIO_ROOT.glob("*"))\n'),
+    "a pattern held in a name": FROM_FILE + 'PATTERN = "test_*.py"\nFILES = list(ROOT.glob(PATTERN))\n',
+    "a pattern by keyword": FROM_FILE + 'FILES = list(ROOT.glob(pattern="*.md"))\n',
+    "a pattern that starts with a dot": FROM_FILE + 'FILES = list(ROOT.glob("docs/.*"))\n',
+    "a pattern of the sidecars": FROM_FILE + 'FILES = list(ROOT.glob("._*.md"))\n',
+    "one sidecar's name": FROM_FILE + 'FILES = list(ROOT.rglob("._notes.md"))\n',
+    "Finder's own name": FROM_FILE + 'FILES = list(ROOT.rglob(".DS_*"))\n',
+    "an absolute path": FROM_FILE + "FILES = list(ROOT.absolute().iterdir())\n",
+    "os.walk by keyword of its text": FROM_FILE + "import os\n\nFILES = list(os.walk(top=os.fspath(ROOT)))\n",
+}
+# Each form the rule passes: the helper's listings, a pattern no file macOS writes matches, and a throwaway folder's.
+PASSED_LISTINGS = {
+    "file_presence.matching": FROM_FILE + 'import file_presence\n\nFILES = file_presence.matching(ROOT, "*.py")\n',
+    "file_presence.listed": FROM_FILE + 'import file_presence\n\nFILES = file_presence.listed(ROOT / "docs")\n',
+    "a name that starts with a letter": FROM_FILE + 'FILES = list(ROOT.rglob("test_*.py"))\n',
+    "a name that starts with a letter, by keyword": FROM_FILE + 'FILES = list(ROOT.rglob(pattern="test_*.py"))\n',
+    "a whole last name": FROM_FILE + 'FILES = list((ROOT / "skills").glob("*/SKILL.md"))\n',
+    "a name that starts with a dot and a letter": FROM_FILE + 'FILES = list(ROOT.glob(".git*"))\n',
+    "a throwaway name stepped in a loop": (
+        'def files(tmp_path):\n    top = tmp_path / "a"\n    while not top.exists():\n        top = top.parent\n'
+        "    return list(top.iterdir())\n"
+    ),
+    "a suite's own folder of a name the rule reads": (
+        "class Suite:\n    def files(self):\n        return list(self.REPOSITORY.iterdir())\n"
+    ),
+    "a throwaway folder": 'def files(tmp_path):\n    return list(tmp_path.glob("*.py")), list(tmp_path.iterdir())\n',
+    "a throwaway folder named by a repository path": (
+        FROM_FILE + "def files(tmp_path, path):\n    return list((tmp_path / path.relative_to(ROOT)).iterdir())\n"
+    ),
+    "a call that is no listing": FROM_FILE + 'TEXT = (ROOT / "README.md").read_text(encoding="utf-8")\n',
+    "a tree's walk": "import ast\n\nNODES = list(ast.walk(ast.parse(__file__)))\n",
+}
+
+
+class CheckoutListingTests(unittest.TestCase):
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture_tree(root, dict(files))
+            return one_helper.checkout_listing_problems(root, [root / name for name in files])
+
+    def test_each_refused_form_fails(self) -> None:
+        for name, text in REFUSED_LISTINGS.items():
+            with self.subTest(name):
+                problems = self.problems({"tests/x/test_listing.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn(" lists the checkout with ", problems[0])
+
+    def test_each_passed_form_passes(self) -> None:
+        for name, text in PASSED_LISTINGS.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tests/x/test_listing.py": text}))
+
+    def test_a_refusal_names_the_module_line_scope_call_and_remedy(self) -> None:
+        self.assertEqual(
+            [
+                "tests/x/test_listing.py:6 files lists the checkout with glob, which also gives the ._ sidecars and "
+                ".DS_Store macOS writes there; list it with file_presence.matching or file_presence.listed; see "
+                "tests/validation/one_helper.py"
+            ],
+            self.problems({"tests/x/test_listing.py": REFUSED_LISTINGS["a local name"]}),
+        )
+
+    def test_the_rule_reads_the_suites_and_the_modules_beside_them_and_no_other(self) -> None:
+        listing = REFUSED_LISTINGS["a glob of the root"]
+        read = [
+            ".claude/skills/x/scripts/test_x.py",
+            "conftest.py",
+            "skills/x/scripts/test_x.py",
+            "tests/deployer/harness.py",
+            "tests/x/test_x.py",
+        ]
+        unread = ["skills/x/scripts/x.py", "tests/fixtures/x/test_x.py", "tests/x/README.md", "tools/x.py"]
+        problems = self.problems(dict.fromkeys([*read, *unread], listing))
+        self.assertEqual(read, sorted(problem.split(":")[0] for problem in problems))
+
+    def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
+        limits = {
+            "a root through a parameter": 'def files(root):\n    return list(root.glob("*.py"))\n',
+            "a root held in an attribute": (
+                FROM_FILE + "class Suite:\n    def setUp(self):\n        self.root = ROOT\n\n"
+                "    def files(self):\n        return list(self.root.iterdir())\n"
+            ),
+            "a folder a call gives": (
+                FROM_FILE + 'def docs():\n    return ROOT / "docs"\n\n\nFILES = list(docs().iterdir())\n'
+            ),
+            "a folder looped over from a listing": (
+                FROM_FILE + "import file_presence\n\n"
+                "FILES = [path for folder in file_presence.listed(ROOT) for path in folder.iterdir()]\n"
+            ),
+            "another module's folder": 'from fixture import SAMPLES\n\nFILES = list(SAMPLES.glob("*.md"))\n',
+            "the glob module": FROM_FILE + 'import glob\n\nFILES = glob.glob("*.md", root_dir=ROOT)\n',
+            "a method called unbound": FROM_FILE + 'FILES = list(Path.glob(ROOT, "*.md"))\n',
+        }
+        for name, text in limits.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tests/x/test_listing.py": text}))
+
+    def test_each_folder_the_rule_reads_by_name_is_a_folder_of_the_checkout_where_it_is_defined(self) -> None:
+        # Pinned against independent literals, each read in a module that defines it from its own file.
+        names = {"FIXTURE_SOURCE", "REPOSITORY", "REPOSITORY_ROOT", "SCENARIO_ROOT", "SKILLS_ROOT"}
+        self.assertEqual(names, one_helper.CHECKOUT_FOLDERS)
+        modules = formatted_modules(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
+        texts = [(REPOSITORY_ROOT / module).read_text(encoding="utf-8") for module in modules]
+        for name in sorted(names):
+            with self.subTest(name):
+                defined = re.compile(rf"^{name} = .*(?:__file__|REPOSITORY_ROOT / )", re.MULTILINE)
+                text = next(text for text in texts if "__file__" in text and defined.search(text))
+                listing = f"{text}\n\nAPPENDED = list({name}.iterdir())\n"
+                found = [
+                    problem for problem in self.problems({"tests/x/test_listing.py": listing}) if "APPENDED" in problem
+                ]
+                self.assertEqual(1, len(found), found)
+
+    def test_a_module_that_does_not_parse_is_named(self) -> None:
+        problems = self.problems({"tests/x/test_broken.py": "def f(:\n"})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tests/x/test_broken.py"), problems)
+
+
 # A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
 # listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
 @pytest.mark.parametrize(
     ("policy", "kept_out", "line"),
     [
+        pytest.param(
+            one_helper.checkout_listing_problems,
+            "tools/x.py",
+            "no suite was read, so the checkout listing policy could not judge anything",
+            id="checkout listing",
+        ),
         pytest.param(
             one_helper.closing_reference_problems,
             "README.md",
