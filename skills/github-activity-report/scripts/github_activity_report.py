@@ -1014,6 +1014,17 @@ def _quoted(field: str) -> str:
     return repr(field) if len(field) <= QUOTED_FIELD else f"of {len(field)} characters"
 
 
+def history_to_extend(path: Path) -> History:
+    """read_history's rows of a history the run then writes to, refused before GitHub is asked when a link at `path`
+    leads to nothing, which the write would refuse."""
+    history = read_history(path)
+    try:
+        replaced_file(path)
+    except OSError as exc:
+        raise ReportFailure(f"History file {path} cannot be written: {exc.strerror or exc}", "history") from exc
+    return history
+
+
 def read_history(path: Path) -> History:
     """The rows of the history file at `path`; a file that does not exist yet, or is empty, holds none.
 
@@ -1330,7 +1341,7 @@ def main(
             activity = collect_activity(search, options.org, users[0], options.months, current)
             write_report(render_report(activity, options.org, users[0], current))
             return 0
-        history = read_history(options.history) if options.history is not None else {}
+        history = history_to_extend(options.history) if options.history is not None else {}
         if options.team is not None:
             users = search.team_members(options.org, options.team)
         comparison = compare(

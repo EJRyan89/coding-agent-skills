@@ -316,6 +316,22 @@ class ConfigCommandTests(unittest.TestCase):
         self.assertTrue(output.is_symlink())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_write_refuses_a_link_to_nothing_and_keeps_the_link(self) -> None:
+        candidate = self.write_json("candidate.json", valid_config())
+        output = self.root / "config.json"
+        output.symlink_to(self.root / "away" / "code-review.json")
+        self.assertEqual(
+            (
+                1,
+                f"FAILED [Errno {errno.ENOENT}] a link to a file that is not there; bring the file back, or remove the "
+                f"link: '{output}'\n",
+                "",
+            ),
+            self.run_main("write", str(candidate), "--output", str(output)),
+        )
+        self.assertEqual((True, False), (output.is_symlink(), (self.root / "away").exists()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_write_refuses_a_link_to_a_file_that_is_no_configuration_and_changes_nothing(self) -> None:
         # A checkout somebody else wrote may hold a link at the output's path to any file.
         candidate = self.write_json("candidate.json", valid_config())

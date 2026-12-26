@@ -66,6 +66,8 @@ def execute(namespace: argparse.Namespace, paths: Paths, stdin: TextIO | None = 
         # Checked with --reset too, which would otherwise ask every question and then fail to write over it.
         if config.is_saved(config_file) and not reset:
             existing = config.read(config_file, source_id, dropped)
+        # A link it would refuse to write through is refused before the first question.
+        replaced_file(config_file)
         print("")
         print(f"Source: {source.label(source_id, source.load_source_name(paths))}")
         print(f"Config: {platform_support.normalize(config_file)}")

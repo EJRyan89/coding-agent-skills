@@ -372,9 +372,22 @@ class ReplacedFileTests(unittest.TestCase):
         self.assertTrue((self.root / "between.csv").is_symlink())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
-    def test_a_link_to_nothing_is_its_own_place_so_no_write_creates_the_file_it_leads_to(self) -> None:
-        self.path.symlink_to(self.root / "missing.csv")
-        self.assertEqual((self.path, 0o600), replaced_file(self.path))
+    def test_a_link_to_nothing_is_refused_naming_the_link_with_the_link_kept_and_nothing_made(self) -> None:
+        # Whether the folder it leads into is there or not: replacing the link would leave a file on a disk that is not
+        # mounted with nothing leading to it, and writing through it would create a file outside the writer's folder.
+        for target in (self.root / "missing.csv", self.root / "away" / "missing.csv"):
+            with self.subTest(target=target.name):
+                self.path.symlink_to(target)
+                with self.assertRaises(file_presence.LinkToNothing) as refused:
+                    replaced_file(self.path)
+                self.assertEqual(
+                    f"[Errno {errno.ENOENT}] a link to a file that is not there; bring the file back, or remove the "
+                    f"link: {str(self.path)!r}",
+                    str(refused.exception),
+                )
+                self.assertNotIsInstance(refused.exception, file_presence.ABSENT)
+                self.assertEqual([self.path], list(self.root.iterdir()))
+                self.path.unlink()
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_link_to_anything_but_a_file_and_a_loop_are_refused(self) -> None:

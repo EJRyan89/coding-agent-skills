@@ -2797,7 +2797,11 @@ class KeptDecisionTests(InsightFixture):
                     if in_its_place == "a file":
                         self.assertFailed(result, f"not a directory: {str(place)!r}")
                     elif in_its_place == "a link to nothing" and name != "its pulls":
-                        self.assertFailed(result, f"a link to a folder that is not there: {str(place)!r}")
+                        self.assertFailed(
+                            result,
+                            "a link to a folder that is not there; bring the folder back, or remove the link: "
+                            f"{str(place)!r}",
+                        )
                     else:
                         gone = "owner/other" if name in {"the archive", "the owner"} else "owner/repo"
                         self.assertFailed(

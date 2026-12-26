@@ -122,6 +122,7 @@ def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]])
             f"{path} is inside the skills directory {root}; name a review state outside every skills directory"
         )
     load_state(path)
+    replaced_file(path)
     if is_read_only(path):
         raise StateError(f"The review state {path} is read-only; make it writable to record the batch")
     lock_path = path.parent / ".locks" / "state.lock"

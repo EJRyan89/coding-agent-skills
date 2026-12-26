@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import errno
 import functools
 import os
 import secrets
@@ -150,24 +149,16 @@ def map_in_order[Item, Value](
             raise
 
 
-class FolderNotThere(OSError):
-    """A link to nothing stands where a folder is read. It is not a FileNotFoundError, which `file_presence.ABSENT`
-    reads as nothing being there."""
-
-    def __init__(self, path: Path) -> None:
-        super().__init__(errno.ENOENT, "a link to a folder that is not there", str(path))
-
-
 def require_folder_above(path: Path) -> None:
     """Refuse, naming it, something other than a folder at the nearest place above `path` where anything is: a link to
-    nothing as FolderNotThere, and anything else as file_presence's NotADirectory. The system reports a path below
+    nothing as its LinkToNothing, and anything else as its NotADirectory. The system reports a path below
     either as nothing there, and no store can be made below one, so a reader that takes nothing at `path` for an empty
     store asks this before it answers so."""
     for folder in path.parents:
         if file_presence.is_directory(folder):
             return
         if file_presence.is_occupied(folder):
-            raise FolderNotThere(folder)
+            raise file_presence.LinkToNothing(folder, directory=True)
 
 
 def record_present(path: Path, *, replaced: bool = False) -> bool:

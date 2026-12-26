@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import file_presence
-from atomic_file import read_refusals, while_refused
+from atomic_file import read_refusals, replaced_file, while_refused
 
 from . import fsops, platform_support, state_files
 from .arguments import CONFIGURE_COMMAND_LINE
@@ -213,6 +213,10 @@ def is_saved(path: Path) -> bool:
 
 def load(path: Path, source_id: str, home: Path, source_dir: Path) -> dict[str, str]:
     if not is_saved(path):
+        try:
+            replaced_file(path)
+        except OSError as exc:  # A link to nothing, which `configure` would refuse to write in the place of.
+            raise os_error(exc, "read the configuration") from exc
         raise DeployError(
             f"ERROR: No config found at {platform_support.normalize(path)}", f"Run '{CONFIGURE_COMMAND_LINE}' first."
         )
