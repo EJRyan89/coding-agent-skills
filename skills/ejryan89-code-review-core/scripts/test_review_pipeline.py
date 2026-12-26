@@ -7207,6 +7207,41 @@ class ProfileModelTests(PipelineFixture):
         self.assertIn(f"\nDESIGN_FILES_LIST={run / 'work' / 'generic-review.design-files.txt'}\n", prompt)
         self.assertEqual("app/report.py\n", (run / "work" / "generic-review.design-files.txt").read_text("utf-8"))
 
+    def test_a_design_finding_the_generic_reviewer_raises_again_is_counted_once(self) -> None:
+        # python-review owns app/report.py, which the design pass also gives the generic reviewer. The generic
+        # reviewer's finding there is handed back to it on a re-review, so its repeat links to it and the ledger holds
+        # one entry; handed to the owner, it opened a second one.
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        manifest = {**json.loads(json.dumps(SPECIALIST_MANIFEST)), "design_pass": {"include": [r"\.py$"]}}
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "design pass")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        self.push({"app/report.py": "class Report:\n    pass\n"})
+        found = {**self.finding(), "path": "app/report.py", "line": 1, "title": "Report owns nothing"}
+        first = self.prepare()
+        for role in first["roles"]:
+            self.write_role_result(role, findings=[found] if role["id"] == "generic-review" else [])
+        rp.finalize(first["run"])
+        self.push({"app/report.py": "class Report:\n    title = ''\n"})
+        again = self.prepare(re_review=True, scope="full")
+        judged = {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "It still owns nothing."}
+        for role in again["roles"]:
+            own = role["id"] == "generic-review"
+            self.write_role_result(
+                role,
+                findings=[{**found, "repeats": "v1:F001"}] if own else [],
+                dispositions=[judged] if own else [],
+            )
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(again["run"])))
+        rp.finalize(again["run"])
+        (entry,) = archived_record(self.archive, 12)["ledger"]
+        self.assertEqual(
+            (1, "F001", "open", [{"version": 2, "id": "F001"}]),
+            (entry["version"], entry["id"], entry["state"], entry["repeats"]),
+        )
+
     def test_validate_reviewer_counts_a_design_file_as_reviewed_though_uncovered_files_are_ignored(self) -> None:
         # The manifest ignores uncovered files but selects added Markdown for the design pass: the pull request
         # modifies CLAUDE.md, which no reviewer reviews, and adds docs/new.md, which the generic reviewer reviews.
