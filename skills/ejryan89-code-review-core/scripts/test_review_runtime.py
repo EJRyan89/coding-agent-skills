@@ -193,12 +193,13 @@ class RuntimeContractTests(unittest.TestCase):
     def test_a_runtime_with_no_stated_dispatch_is_refused_rather_than_reviewed_inline(self) -> None:
         offers: dict[str, set[str]] = {"example-cli": {"read-diff", "write-result"}}
         with mock.patch.dict(RUNTIME_CAPABILITIES, offers):
-            for refused in (
+            cases: tuple[Callable[[], object], ...] = (
                 lambda: resolve_runtime("example-cli"),
                 lambda: resolve_runtime("auto", "example-cli"),
                 lambda: choose_dispatch("example-cli", "generic"),
                 lambda: choose_dispatch("example-cli", "generic", inline=True),
-            ):
+            )
+            for refused in cases:
                 with self.assertRaises(RuntimeContractError) as caught:
                     refused()
                 self.assertEqual("Unknown runtime host: example-cli", str(caught.exception))

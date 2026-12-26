@@ -393,8 +393,8 @@ def started_efforts(state: RunState) -> dict[str, str]:
 
 def _starts_at_given_effort(runtime: str, dispatch: DispatchMode) -> bool:
     """Whether a run's reviewers start at a reasoning effort the pipeline gives them: a native subagent of a runtime
-    whose SUBAGENT_SETTINGS hold it, from its `EFFORT` line, or the Copilot CLI host, from its command. The Workflow tool
-    reads the configured effort when its script is written, and an inline role works at the session's."""
+    whose SUBAGENT_SETTINGS hold it, from its `EFFORT` line, or the Copilot CLI host, from its command. The Workflow
+    tool reads the configured effort when its script is written, and an inline role works at the session's."""
     return dispatch == "copilot-host" or (dispatch == "subagents" and "effort" in SUBAGENT_SETTINGS[runtime])
 
 
