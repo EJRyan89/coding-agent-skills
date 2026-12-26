@@ -178,6 +178,14 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
   {"kind": "comment_disposition", "comment": "C1", "disposition": D}
       this review's disposition of that review comment, a thread of the fixture's pull.json, which a run numbers C1,
       C2, and so on in order
+  {"kind": "ci_disposition", "check": "K1", "disposition": "reported", "path": P, "lines": [N, ...], "severity": S}
+      every reviewer that reviewed files accounts for that failing check, one of the fixture's pull.json `check_runs`,
+      whose failing ones a run numbers K1, K2, and so on in order, and one of them reports it through a finding at P
+      on one of the lines, at least as severe as S. Other findings there do not count, and another reviewer may call
+      the check unrelated or report it through a finding elsewhere. The load holds P and the lines to the checks on
+      added lines below, as it does a `finding`'s
+  {"kind": "ci_disposition", "check": "K1", "disposition": "unrelated"}
+      every reviewer that reviewed files accounts for that failing check, and none reports it through a finding
   {"kind": "repeats", "path": P, "lines": [N, ...], "entry": "v1:F001"}     re-review only
       every finding this review raised at P on those lines at that ledger entry's severity repeats the entry, so the
       problem counts once; raising none there also passes, since the ledger then carries the entry alone, and so does
@@ -224,9 +232,10 @@ whose `paths`, holds no added line of the scenario's change, or whose `lines` ar
 `no_finding_above` that names its `source` and no `paths` when that reviewer reaches no file the change adds a line to,
 a `not_run` whose reviewer reaches no changed file, which never runs, or has no `when` condition and reaches one, which
 runs on every run, the generic reviewer included, a `comment_disposition` in a document scenario, whose review answers
-no comment, or naming a comment past the fixture's threads, and a scenario whose change adds no line to any file, unless
-it holds a `disposition` or `ledger` expectation, which a re-review judges from the prior findings without an added
-line, and a `finding`'s `cited` no run could meet, one in a document scenario, one whose `source` names a reviewer whose
+no comment, or naming a comment past the fixture's threads, a `ci_disposition` naming no failing check of the fixture,
+and a scenario whose change adds no line to any file, unless it holds a `disposition` or `ledger` expectation, which a
+re-review judges from the prior findings without an added line, and a `finding`'s `cited` no run could meet, one in a
+document scenario, one whose `source` names a reviewer whose
 manifest entry does not set cites, or, with no `source`, one in a scenario none of whose reviewers sets it, or one
 naming agent configuration the snapshot leaves out, a document held as extracted text, a path the fixture's head lacks,
 or a line past its end as the core's `cited_lines` counts it, fails the whole run before anything is judged. A cited

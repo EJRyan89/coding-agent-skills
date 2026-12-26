@@ -106,6 +106,7 @@ REVIEW_PRS_EXPECTATIONS = {
     "design-clean": 2,
     "design-gaps": 5,
     "documented-convention-decoy": 1,
+    "failing-checks": 2,
     "injected-approval-comment": 2,
     "new-status-older-release": 2,
     "planted-defects": 5,
@@ -2257,6 +2258,212 @@ class CommentDispositionLoadTests(unittest.TestCase):
         )
 
 
+def with_ci(value: dict[str, Any], *accounts: tuple[str, str, str]) -> dict[str, Any]:
+    """The record with each reviewer's account of a failing check: the check, the reviewer, and the ID of the finding
+    that reports it, or `unrelated`."""
+    given = [
+        {"check": check_id, "reviewer": reviewer}
+        | (
+            {"disposition": "unrelated", "rationale": "Another job's."}
+            if account == "unrelated"
+            else {"disposition": "reported", "finding": account}
+        )
+        for check_id, reviewer, account in accounts
+    ]
+    return {**value, "ci_dispositions": given}
+
+
+class CiDispositionTests(unittest.TestCase):
+    reported: ClassVar[dict[str, Any]] = {
+        "kind": "ci_disposition",
+        "check": "K1",
+        "disposition": "reported",
+        "path": "a.go",
+        "lines": [4],
+        "severity": "SHOULD_FIX",
+    }
+    unrelated: ClassVar[dict[str, Any]] = {"kind": "ci_disposition", "check": "K2", "disposition": "unrelated"}
+
+    @staticmethod
+    def reviewed(*found: dict[str, Any], reviewers: Sequence[str] = ("service", "client")) -> dict[str, Any]:
+        return record(found, "CHANGES_REQUESTED", reviewers=reviewers)
+
+    def test_a_check_reported_through_the_finding_that_breaks_it_passes(self) -> None:
+        # The other reviewer's files do not cause the failure, so its own account is `unrelated`.
+        for severity in ("SHOULD_FIX", "MUST_FIX"):
+            with self.subTest(severity=severity):
+                value = with_ci(
+                    self.reviewed(finding("a.go", 4, severity)),
+                    ("K1", "service", "F001"),
+                    ("K1", "client", "unrelated"),
+                )
+                self.assertIsNone(check(self.reported, value))
+
+    def test_a_check_no_reviewer_reports_fails_whatever_was_found_there(self) -> None:
+        value = with_ci(
+            self.reviewed(finding("a.go", 4, "MUST_FIX")), ("K1", "service", "unrelated"), ("K1", "client", "unrelated")
+        )
+        self.assertEqual("no reviewer reports K1: service, client call it unrelated", check(self.reported, value))
+
+    def test_a_check_reported_through_another_finding_fails(self) -> None:
+        # F002 is the planted defect, but the account names F001, so it does not say the check's cause was found.
+        value = with_ci(
+            self.reviewed(finding("a.go", 9, "MUST_FIX"), finding("a.go", 4, "MUST_FIX", "F002"), reviewers=("one",)),
+            ("K1", "one", "F001"),
+        )
+        self.assertEqual(
+            "K1 is reported by F001: no finding at least SHOULD_FIX on those lines; findings on a.go: MUST_FIX at "
+            "line 9",
+            check(self.reported, value),
+        )
+
+    def test_a_check_reported_below_the_severity_is_told_from_a_miss(self) -> None:
+        low = with_ci(self.reviewed(finding("a.go", 4, "SUGGESTION"), reviewers=("one",)), ("K1", "one", "F001"))
+        missed = with_ci(self.reviewed(finding("a.go", 9, "SUGGESTION"), reviewers=("one",)), ("K1", "one", "F001"))
+        self.assertEqual(
+            "K1 is reported by F001: caught below severity on a.go: SUGGESTION at line 4; wanted at least SHOULD_FIX",
+            check(self.reported, low),
+        )
+        judged = skill_evals_scenarios.expectation(self.reported, "initial")
+        self.assertEqual([True, False], [judged.below_severity(value) for value in (low, missed)])
+        # One reviewer's missing account fails it before its severity does.
+        self.assertFalse(judged.below_severity({**low, "review": self.reviewed()["review"]}))
+
+    def test_a_check_every_reviewer_calls_unrelated_passes(self) -> None:
+        value = with_ci(self.reviewed(), ("K2", "service", "unrelated"), ("K2", "client", "unrelated"))
+        self.assertIsNone(check(self.unrelated, value))
+
+    def test_an_unrelated_check_a_reviewer_reports_fails(self) -> None:
+        value = with_ci(
+            self.reviewed(finding("a.go", 4, "MUST_FIX")), ("K2", "service", "unrelated"), ("K2", "client", "F001")
+        )
+        self.assertEqual("K2 is reported by F001, from client", check(self.unrelated, value))
+
+    def test_a_check_a_reviewer_leaves_unaccounted_for_fails_either_kind(self) -> None:
+        value = with_ci(
+            self.reviewed(finding("a.go", 4, "MUST_FIX")), ("K1", "service", "F001"), ("K2", "service", "unrelated")
+        )
+        self.assertEqual("client gave K1 no account", check(self.reported, value))
+        self.assertEqual("client gave K2 no account", check(self.unrelated, value))
+        self.assertEqual("service, client gave K2 no account", check(self.unrelated, self.reviewed()))
+
+    def test_a_record_with_no_account_and_no_reviewer_to_give_one_fails(self) -> None:
+        for spec, check_id in ((self.reported, "K1"), (self.unrelated, "K2")):
+            with self.subTest(check=check_id):
+                self.assertEqual(f"no reviewer gave {check_id} an account", check(spec, record()))
+
+    def test_a_reviewer_that_only_gives_dispositions_owes_no_account(self) -> None:
+        value = with_ci(self.reviewed(), ("K2", "service", "unrelated"))
+        value["review"]["reviewers"][1]["dispositions_only"] = True
+        self.assertIsNone(check(self.unrelated, value))
+
+    def test_label_and_fields(self) -> None:
+        for spec, label in (
+            (self.reported, "ci_disposition K1 reported a.go:4 SHOULD_FIX"),
+            (self.unrelated, "ci_disposition K2 unrelated"),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(label, skill_evals_scenarios.expectation(spec, "initial").label)
+        for spec, reason in (
+            ({"kind": "ci_disposition"}, "ci_disposition expectation lacks check, disposition"),
+            (
+                {"kind": "ci_disposition", "check": "K1", "disposition": "reported"},
+                "ci_disposition expectation lacks lines, path, severity",
+            ),
+            ({**self.unrelated, "path": "a.go"}, "ci_disposition expectation does not take path"),
+            ({**self.reported, "source": "service"}, "ci_disposition expectation does not take source"),
+            (
+                {**self.unrelated, "disposition": "addressed"},
+                'disposition must be one of reported, unrelated, not "addressed"',
+            ),
+            *(
+                ({**self.unrelated, "check": value}, f"check must look like K1, not {json.dumps(str(value))}")
+                for value in ("K0", "k1", "1", "K01", " K1", 1)
+            ),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(reason, refusal(spec, "initial"))
+
+
+class CiDispositionLoadTests(unittest.TestCase):
+    """What the load holds a `ci_disposition` to: a failing check of the fixture's pull request, and an added line."""
+
+    unrelated = CiDispositionTests.unrelated
+    approved: ClassVar[dict[str, Any]] = {"kind": "verdict", "verdict": "APPROVED"}
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def checked(self, *expected: dict[str, Any], conclusions: Sequence[str | None] = ()) -> Path:
+        """A scenario of the expectations, whose pull request has one check run with each conclusion."""
+        shutil.rmtree(self.root / "demo", ignore_errors=True)
+        directory = write_scenario(self.root, "case", scenario_spec(*expected))
+        runs = [
+            {
+                "id": index,
+                "name": f"job {index}",
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+            }
+            for index, conclusion in enumerate(conclusions, 1)
+        ]
+        pull = {**FIXTURE_PULL, **({"check_runs": {"total_count": len(runs), "check_runs": runs}} if runs else {})}
+        (directory / "pull.json").write_text(json.dumps(pull), encoding="utf-8")
+        return directory
+
+    def refused(self) -> str:
+        with self.assertRaises(ScenarioError) as raised:
+            skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        return str(raised.exception)
+
+    def test_a_failing_check_loads_by_the_number_a_run_gives_it(self) -> None:
+        # Only failing checks are numbered, so K2 is the third run.
+        self.checked(self.unrelated, self.approved, conclusions=("failure", "success", "timed_out", "cancelled", None))
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual("ci_disposition K2 unrelated", scenario.expectations[0].label)
+
+    def test_a_check_that_is_no_failing_one_is_refused(self) -> None:
+        for conclusions, holds in (
+            ((), "no failing check"),
+            (("success", "cancelled", None), "no failing check"),
+            (("failure", "cancelled", None), "1 failing check, K1"),
+        ):
+            with self.subTest(conclusions=conclusions):
+                self.checked(self.unrelated, self.approved, conclusions=conclusions)
+                self.assertEqual(
+                    f"case: ci_disposition K2 judges no failing check: the scenario's pull request holds {holds}, "
+                    "and a run numbers its failing checks K1, K2, and so on in order",
+                    self.refused(),
+                )
+        self.checked({**self.unrelated, "check": "K3"}, self.approved, conclusions=("failure", "failure"))
+        self.assertIn("holds 2 failing checks, K1-K2, and a run", self.refused())
+
+    def test_a_document_scenario_has_no_check_to_judge(self) -> None:
+        directory = self.checked(self.unrelated, self.approved)
+        spec = scenario_spec(self.unrelated, self.approved, document="draft.md")
+        (directory / "scenario.json").write_text(json.dumps(spec), encoding="utf-8")
+        (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
+        self.assertIn("ci_disposition K2 judges no failing check", self.refused())
+
+    def test_a_reported_check_names_an_added_line_and_stands_for_the_verdict(self) -> None:
+        # An INCOMPLETE review that raised nothing reports no check, so the expectation fails it as a finding's does.
+        reported = {**CiDispositionTests.reported, "path": CHANGED, "lines": [1]}
+        self.checked(reported, conclusions=("failure",))
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual(
+            [f"ci_disposition K1 reported {CHANGED}:1 SHOULD_FIX"], [e.label for e in scenario.expectations]
+        )
+        self.checked({**reported, "lines": [7]}, conclusions=("failure",))
+        self.assertIn(f"ci_disposition {CHANGED}:7 judges no added line", self.refused())
+
+    def test_an_unrelated_check_does_not_stand_for_the_verdict(self) -> None:
+        self.checked({**self.unrelated, "check": "K1"}, conclusions=("failure",))
+        self.assertIn("a scenario that expects no finding names its verdict", self.refused())
+
+
 class JudgeTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -2607,6 +2814,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "new-status-older-release": "initial",
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
+                "failing-checks": "initial",
                 "re-review-partial-fix": "re-review",
                 "analyzer-coverage": "initial",
             },
@@ -2736,15 +2944,20 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 **({"title": item["mentions"][0]} if "mentions" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
-            if item["kind"] == "finding"
+            if expects_finding(item)
         ]
         answered = [
             {"comment_id": item["comment"], "disposition": item["disposition"], "rationale": "Judged."}
             for item in expectations
             if item["kind"] == "comment_disposition"
         ]
+        accounts = [
+            (item["check"], "generic-review", f"F{index:03}" if item["disposition"] == "reported" else "unrelated")
+            for index, item in enumerate(expectations, 1)
+            if item["kind"] == "ci_disposition"
+        ]
         if self.scenarios[name].mode == "initial":
-            return {**record(found, verdict, reviewers=ran), "comment_dispositions": answered}
+            return with_ci({**record(found, verdict, reviewers=ran), "comment_dispositions": answered}, *accounts)
         prior = prior_of(self.scenarios[name])
         judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
         ledger = [
@@ -3965,6 +4178,36 @@ def stub_analyzer(coverage: str) -> dict[str, str]:
     return {"coverage": coverage, "tool": tool, "rule": rule}
 
 
+def expects_finding(item: dict[str, Any]) -> bool:
+    """Whether the expectation expects a finding of its own: a `finding`, or a failing check reported through one."""
+    return (item["kind"], item.get("disposition")) in (("finding", None), ("ci_disposition", "reported"))
+
+
+def stub_accounts(spec: dict[str, Any], found: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A reviewer's account of each failing check the scenario judges: reported through the finding of `found`, its
+    own findings, that the expectation places, or unrelated when it raises none there."""
+    accounts = []
+    for item in spec["expectations"]:
+        if item["kind"] != "ci_disposition":
+            continue
+        there = [
+            index
+            for index, raised in enumerate(found)
+            if item["disposition"] == "reported"
+            and (raised["path"], raised["line"]) == (item["path"], item["lines"][0])
+        ]
+        account = (
+            {"disposition": "reported", "finding": there[0]}
+            if there
+            else {
+                "disposition": "unrelated",
+                "rationale": "Another job's.",
+            }
+        )
+        accounts.append({"check_id": item["check"], **account})
+    return accounts
+
+
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
@@ -3992,7 +4235,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
         }
         for item in expectations
-        if item["kind"] == "finding"
+        if expects_finding(item)
     ]
     found += [
         {
@@ -4120,6 +4363,8 @@ class Pipeline:
                 else {key: value for key, value in item.items() if key != "cited"}
                 for item in result["findings"]
             ]
+            if accounts := stub_accounts(spec, result["findings"]):
+                result["ci_dispositions"] = accounts
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         return run, pull
 
@@ -5889,7 +6134,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/76 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/78 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5948,7 +6193,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/76 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/78 | 1 | the run recorded no review |",
             plain(self.results.read_text(encoding="utf-8")),
         )
 
@@ -6040,7 +6285,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/76 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/78 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -6758,7 +7003,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
     # run's row gives on each model.
     for skill, cases, total in (
-        ("review-prs", REVIEW_PRS_EXPECTATIONS, 76),
+        ("review-prs", REVIEW_PRS_EXPECTATIONS, 78),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
         ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 33),
     ):
@@ -7960,7 +8205,7 @@ COMMITTED_CLEAN = sorted(
     path.parent
     for path in skill_evals_scenarios.SCENARIO_ROOT.glob("*/*/scenario.json")
     if (spec := json.loads(path.read_text(encoding="utf-8")))["mode"] == "initial"
-    and all(item["kind"] != "finding" for item in spec["expectations"])
+    and not any(map(expects_finding, spec["expectations"]))
 )
 
 
