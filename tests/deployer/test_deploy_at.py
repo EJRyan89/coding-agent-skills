@@ -1468,7 +1468,8 @@ class DeployAtTests(DeployerTestCase):
         # git killed, or exiting, without printing leaves its exit code as the reason; lines it printed are one line.
         for result, reason in (
             (platform_support.ToolResult(128, ""), "exit code 128"),
-            (platform_support.ToolResult(-9, " \r\n"), "exit code -9"),
+            (platform_support.ToolResult(-15, " \r\n"), "exit code -15 (status SIGTERM)"),
+            (platform_support.ToolResult(3_221_225_477, ""), "exit code 3221225477 (status 0xC0000005)"),
             (
                 platform_support.ToolResult(128, "fatal: bad object\r\nerror: \x1b  short read\n"),
                 "fatal: bad object error: short read",

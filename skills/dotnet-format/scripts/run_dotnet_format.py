@@ -87,6 +87,7 @@ from dotnet_format_targets import (
 from dotnet_process import Completed, Services
 from flat_text import fact_line, flat_text
 from path_containment import relative_within
+from process_exit import stated_exit
 from seconds_option import positive_seconds
 
 # The formatter this starts loads the solution through MSBuild and runs its analyzers, and the .NET host picks the SDK
@@ -249,8 +250,8 @@ def run_failure(formatter: str, mode: str, root: Path, result: Completed) -> str
     if result.returncode == 0:
         return None
     if formatter != SDK_FORMATTER and ANALYZER_LOAD_FAILURE in result.output:
-        return f"{formatter} exited with code {result.returncode}: {ANALYZER_LOAD_REASON}; see the log"
-    return f"{formatter} exited with code {result.returncode}; see the log"
+        return f"{formatter} exited with code {stated_exit(result.returncode)}: {ANALYZER_LOAD_REASON}; see the log"
+    return f"{formatter} exited with code {stated_exit(result.returncode)}; see the log"
 
 
 def run_batches(

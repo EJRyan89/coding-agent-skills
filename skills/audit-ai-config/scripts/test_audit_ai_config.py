@@ -8382,6 +8382,40 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
                     runtime_rows(files, SKILL_CHECKS),
                 )
 
+    def test_metadata_codex_refuses_is_an_error_only_where_codex_reads_the_skill(self) -> None:
+        files: dict[str, str | bytes] = {}
+        for folder in (".agents/skills", ".claude/skills", ".github/skills"):
+            files[f"{folder}/listed/SKILL.md"] = skill_md("listed", extra="metadata:\n  - a\n")
+            files[f"{folder}/short/SKILL.md"] = skill_md("short", extra="metadata:\n  short-description: [a]\n")
+        self.assertEqual(
+            [
+                (
+                    "ERROR",
+                    "codex-skill",
+                    ".agents/skills/listed/SKILL.md",
+                    "Codex does not load the skill: its metadata is not a mapping",
+                ),
+                (
+                    "ERROR",
+                    "codex-skill",
+                    ".agents/skills/short/SKILL.md",
+                    "Codex does not load the skill: its metadata's short-description is not text",
+                ),
+            ],
+            runtime_rows(files, SKILL_CHECKS),
+        )
+
+    def test_metadata_in_a_frontmatter_that_cannot_be_read_draws_no_second_finding(self) -> None:
+        cases: dict[str, str | bytes] = {
+            "undecodable": UNDECODABLE,
+            "unterminated": "---\nname: demo\ndescription: D.\nmetadata: text\n",
+            "repeated": skill_md("demo", extra="metadata: text\nmetadata: text\n"),
+            "an anchor": skill_md("demo", extra="metadata: &m text\n"),
+        }
+        for name, content in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual([], runtime_rows({".agents/skills/demo/SKILL.md": content}, SKILL_CHECKS))
+
     def test_a_shim_of_a_user_only_skill_is_user_only_too(self) -> None:
         rows = runtime_rows(
             {

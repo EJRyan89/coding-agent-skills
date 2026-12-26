@@ -152,6 +152,12 @@ class ClientTests(unittest.TestCase):
             GitClient(runner).output(["fetch", "--all"])
         self.assertEqual("git fetch failed with exit code 5", str(context.exception))
 
+    def test_a_git_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        for code, ended in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            with self.subTest(code=code), self.assertRaises(GitError) as context:
+                GitClient(scripted(GitResult(code, "", ""))[0]).output(["fetch"])
+            self.assertEqual(f"git fetch failed with exit code {ended}", str(context.exception))
+
     def test_an_empty_stderr_names_the_subcommand_behind_git_s_own_options(self) -> None:
         # Each failing call names its subcommand, never git's first option, and a call with none names git alone.
         for arguments, message in (

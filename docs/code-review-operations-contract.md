@@ -131,7 +131,7 @@ The model does not cover these, by design:
 
 - **Native PDF parser safety.** `pdftotext` parses author-controlled bytes with the invoking user's access. The provider-specific maintained-release support floors are backed by [vendor release evidence](design.md#decisions) and enforced before extraction, but are not vulnerability certifications. Version banners do not authenticate binaries, and a same-user process can replace a checked executable. Version gating and the size and timeout checks do not guarantee memory safety, isolate credentials, sandbox extraction, or prevent other effects of a vulnerable native parser. The execution environment remains part of the user's trust decision. Reviewing a generated PDF's source can avoid parsing that PDF, but does not make a PDF safe to parse.
 - **A reviewer persuaded to miss a problem.** Hostile content can still talk a reviewer out of a finding; no check can tell an honest "no findings" from a persuaded one. The verdict, the ledger, and the coverage gaps stay the core's.
-- **Reviewers outside the guard.** Codex reviewers and the Codex `review-insights` synthesis, the general-purpose subagent `review-insights` starts its synthesis as on Copilot CLI, and the general-purpose subagent `review-prs` and `review-document` fall back to on Codex, and `review-insights` on Codex or Copilot CLI, when a session lacks the `code-review-reviewer` type, run without the reviewer guard, so their prompt is their only boundary, and what they read of their diff is not counted. On Claude Code that fallback's result is refused, as a reviewer that ran without its guard. Codex runs `PreToolUse` hooks, but one that fails, times out, or returns output Codex does not support lets the call through, and one that is not managed runs only once the user trusts it, so a guard there would hold only while it runs; reviewers start under it only on a runtime that blocks the call when its hook fails, as Claude Code's reviewer agent does (the fail-closed decision in [Design](design.md#decisions)).
+- **Reviewers outside the guard.** Codex reviewers and the Codex `review-insights` synthesis, the general-purpose subagent `review-insights` starts its synthesis as on Copilot CLI, and the general-purpose subagent `review-prs` and `review-document` fall back to on Codex, and `review-insights` on Codex or Copilot CLI, when a session lacks the `code-review-reviewer` type, run without the reviewer guard, so their prompt is their only boundary, and what they read of their diff is not counted. On Claude Code that fallback's result is refused, as a reviewer that ran without its guard. Codex runs `PreToolUse` hooks, and one can be set to block a call when it fails, but an agent definition there cannot declare one, and one that is not managed runs only once the user trusts it, so nothing holds every reviewer to a guard; reviewers start under it only on a runtime whose agent definition declares the guard and blocks the call when it fails, as Claude Code's does (the fail-closed decision in [Design](design.md#decisions)).
 - **Inline reviewers.** An inline reviewer is the orchestrating session itself, so it keeps that session's tools, permissions, instruction files, and context: no hook confines what it reads, writes, or runs, and hostile content it reads reaches a session that can do whatever that session is allowed. Each role also sees the roles before it in its context. The seal catches a changed run file, but not one rewritten together with the digests in `run.json`, and the source snapshot is not hashed again between roles, because hashing a large one takes minutes. Run inline reviews from a directory outside the checkout, in a session allowed nothing beyond what the pipeline's commands need. The skills' own grants hold to that: each skill pre-approves by name the `ejryan89-code-review-core` scripts its `allowed-tools` lists, and `review-document` its `review_document.py`, each pattern ending at the script's closing quote, because Claude Code normalizes no path in a shell grant and a pattern ending in the folder would also approve every other `ejryan89-code-review-core` script, such as `review_config.py write`, and any `..` path out of it. Validation fails a grant of a sibling skill's folder, and any pattern whose `*` continues a path, such as another skill's own `scripts/*`, which would approve these scripts through `scripts/../../` in that skill's turn ("Granting tools" in [Adding a skill](adding-a-skill.md#granting-tools)), and `advance` refuses a batch file dated after the pipeline's own today or one that would move a watermark past it, so a batch file cannot set a watermark no merged pull request passes.
 - **The guard's failure on an older Claude Code.** The guard's hook declares `onFailure: "block"`, so a guard that cannot start, as when no Python is on the hook's `PATH`, that the machine slows past its timeout, such as a temporary directory or profile folder on a network share that stops answering, or that exits with a status other than 0 or 2 denies the call, as a guard that fails inside Python, a missing deployed script included, already did. A Claude Code older than its floor in [Dependency updates](dependency-updates.md#runtime-tool-floors) ignores the setting and lets that one call through; `python deploy.py check` reports such a Claude Code as `OUTDATED`. On Windows, the first releases that honor the setting still let a call through when Git for Windows is not installed, because the hook names no shell, until a later release made such a hook block; the deployer and every skill need Git, so that takes removing it after deploying.
 - **The claim's proof.** An attempt's read log is a file in its run folder, so it shows that the guard claimed that attempt, not that it held every call or that the reviewer it claimed wrote the result: a reviewer that ran with no guard could create the log itself, or write the result file of an attempt a guarded reviewer claimed, which holds of every release. Only a claim makes a log, the log of the attempt `run.json`'s `attempts` named when the guard read the prompt the claim is made through, and a read, or a `source-search` the guard allows, appends only to the log of the attempt its claim names, and only while that log is there. No step moves, renames, or removes a log but the one that removes the run, so a step stopped part way leaves nothing to put back, a log a reader holds open on Windows changes nothing a step does, and an attempt's log never stands for another attempt's claim, a claim made through a prompt the guard read before `check` named the next attempt included, which is of the attempt it read. A run an earlier release prepared, whose `run.json` schema version is below this release's, is refused by every step that reads it, the pipeline's steps, the reviewer guard, and `source-file` and `source-search`, naming the remedy, and a `review-insights` synthesis run one staged is refused by the guard and by recording, naming its own, running `report` again, and a claim an earlier release of the guard made, which names no attempt, denies its reviewer every call. A `review-insights` synthesis record judges the attempt the guard claimed once: it moves the synthesis run to the next attempt before it reads the result, so after every refusal from there on, the result not being there included, the agent that claimed the judged attempt is denied every call and the rerun of the same prompt is recorded only once a fresh agent claims the next attempt. A record refused before that, for a wrong result path or a `run.json` it cannot replace, keeps the claim for the next record, and one whose run names no attempt, as a run an earlier release staged, is refused, naming `report` as the remedy. The refusal catches hooks that never ran, not a reviewer that forges a claim.
@@ -1013,13 +1013,13 @@ A fixture canary, `prepare --canary --fixture <directory>`, reviews a fixture di
 
 ### Insights report
 
-The report `review-insights report` writes to `<summary_root>/<set>/<start>--<end>/insights.json`, with a Markdown projection beside it, and that `synthesize`, `decide`, and `decide-custom` record into. `load_report` in `review_insights.py` reads it back. It upgrades a report of any earlier version, 1 to 9, to the current one, 10, and refuses any other version, but outside `signals` it checks only the fields it uses and rejects no unlisted field. The `signals` subtree is validated against its tables by `review_signals.read`, which refuses a missing field, a field of the wrong type, and a field its table does not list, so a report whose signals carry an unlisted field is refused on load as `<path> has invalid signals: <reason>`. So the other tables are checked against the reports `create_report`, `synthesize`, `decide`, and `decide-custom` write, as the adapter request's are against what its writer writes, and not against a validator. A change to the report's shape raises `SCHEMA_VERSION`, adds the step that upgrades the version before it, and records the new shape in `tests/code-review/test_format_contract.py`, which fails while the report's tables differ from the shape recorded for the current version. "Review insights" and "Synthesis" in [Code-review operations](code-review-operations.md#review-insights) describe how the report is built.
+The report `review-insights report` writes to `<summary_root>/<set>/<start>--<end>/insights.json`, with a Markdown projection beside it, and that `synthesize`, `decide`, and `decide-custom` record into. `load_report` in `review_insights.py` reads it back. It upgrades a report of any earlier version, 1 to 10, to the current one, 11, and refuses any other version, but outside `signals` it checks only the fields it uses and rejects no unlisted field. The `signals` subtree is validated against its tables by `review_signals.read`, which refuses a missing field, a field of the wrong type, and a field its table does not list, so a report whose signals carry an unlisted field is refused on load as `<path> has invalid signals: <reason>`. So the other tables are checked against the reports `create_report`, `synthesize`, `decide`, and `decide-custom` write, as the adapter request's are against what its writer writes, and not against a validator. A change to the report's shape raises `SCHEMA_VERSION`, adds the step that upgrades the version before it, and records the new shape in `tests/code-review/test_format_contract.py`, which fails while the report's tables differ from the shape recorded for the current version. "Review insights" and "Synthesis" in [Code-review operations](code-review-operations.md#review-insights) describe how the report is built.
 
 #### Report (`insights`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `schema_version` | integer | yes | One of `10`. |
+| `schema_version` | integer | yes | One of `11`. |
 | `repository_set` | string | yes | The set the report summarizes, or `repositories-<digest>` for an explicit repository list. |
 | `repositories` | array | yes | The `owner/repo` identities analyzed, sorted. |
 | `start_date` | string | yes | The first day of the range, as `YYYY-MM-DD`. |
@@ -1029,12 +1029,14 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `severity_counts` | object | yes | The analyzed findings keyed by severity, each a count. |
 | `category_counts` | object | yes | The analyzed findings keyed by category, each a count. |
 | `recommendations` | array | yes | The category recommendations, then the analyzer recommendations, then the synthesized ones. |
+| `not_raised` | array | yes | The category and analyzer recommendations with a recorded decision that the report's records no longer raise, each as the last report that raised it had it, by number; empty in a report upgraded from before version 11. |
 | `next_recommendation_number` | integer | yes | The first `REC-` number the report has never given, so a subject a regeneration drops never has its ID given again. |
 | `records` | array | yes | Every review record the report analyzed. |
+| `missing_records` | array | yes | The records an earlier run of the report analyzed, of the repositories it covers, that the archive no longer holds; empty in a report upgraded from before version 11 until it is regenerated. |
 | `synthesis` | object or null | yes | The synthesis of this range; null in a report upgraded from before version 7 until it is regenerated. |
 | `signals` | object | yes | The consistency signals of this range and the candidates found in its guidance, computed before the synthesis and never decided; empty in a report upgraded from before version 9 until it is regenerated. |
 
-#### Analyzed record (`insights.records[]`)
+#### Analyzed record (`insights.records[]`, `insights.missing_records[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1044,7 +1046,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `review_version` | integer | yes | Its review version. |
 | `payload_sha256` | string | yes | The record's payload hash, from its `artifacts`. |
 
-#### Recommendation (`insights.recommendations[]`, `insights.synthesis.superseded[].recommendations[]`)
+#### Recommendation (`insights.recommendations[]`, `insights.not_raised[]`, `insights.synthesis.superseded[].recommendations[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1070,7 +1072,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `change` | string | no | A synthesized recommendation's change, exactly what to add, change, or remove. |
 | `rationale` | string | no | Why a synthesized recommendation is made. |
 
-#### Reviewer count (`insights.recommendations[].reviewers[]`, `insights.synthesis.superseded[].recommendations[].reviewers[]`)
+#### Reviewer count (`insights.recommendations[].reviewers[]`, `insights.not_raised[].reviewers[]`, `insights.synthesis.superseded[].recommendations[].reviewers[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1081,7 +1083,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `addressed` | integer or null | yes | How many of them a later review judged addressed; null in a report upgraded from before version 6 until it is regenerated. |
 | `still_present` | integer or null | yes | How many of them a later review judged still present; null as `addressed` is. |
 
-#### Analyzer tool count (`insights.recommendations[].tools[]`)
+#### Analyzer tool count (`insights.recommendations[].tools[]`, `insights.not_raised[].tools[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1089,7 +1091,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `tool` | string | yes | The tool they named, in its first spelling in review order; matched without regard to case, so no two rows of one coverage name the same tool. |
 | `findings` | integer | yes | How many of the recommendation's findings named it, at least 1; the rows together count every one. |
 
-#### Covered finding (`insights.recommendations[].evidence[]`)
+#### Covered finding (`insights.recommendations[].evidence[]`, `insights.not_raised[].evidence[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1101,7 +1103,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `line` | integer | yes | Its line. |
 | `title` | string or null | yes | Its headline, or null when the record gives none. |
 
-#### Decision (`insights.recommendations[].decision_history[]`, `insights.synthesis.superseded[].recommendations[].decision_history[]`)
+#### Decision (`insights.recommendations[].decision_history[]`, `insights.not_raised[].decision_history[]`, `insights.synthesis.superseded[].recommendations[].decision_history[]`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |

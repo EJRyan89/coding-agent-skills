@@ -203,9 +203,11 @@ class SourceCommitTests(DeployerTestCase):
             (platform_support.ToolResult(0, "HEAD\n"), ": HEAD\n"),
             (platform_support.ToolResult(0, "a" * 40 + "\n" + "b" * 40 + "\n"), ""),
             (platform_support.ToolResult(129, ""), ": git exited with 129\n"),
+            (platform_support.ToolResult(-15, ""), ": git exited with -15 (status SIGTERM)\n"),
+            (platform_support.ToolResult(3_221_225_477, ""), ": git exited with 3221225477 (status 0xC0000005)\n"),
         ):
             with (
-                self.subTest(output=result.output),
+                self.subTest(result=result),
                 mock.patch("deployer.platform_support.run_tool", return_value=result),
             ):
                 (self.source / ".git").mkdir(exist_ok=True)

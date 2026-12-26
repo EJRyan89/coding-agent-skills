@@ -321,6 +321,15 @@ def _copilot_frontmatter(path: Path) -> object:
     return values
 
 
+def _codex_metadata(path: Path) -> object:
+    """What Codex refuses of an audited SKILL.md's metadata: nothing for a file it cannot read, which _validate_skill
+    reports."""
+    problem = audit_ai_config._codex_metadata_problem(path.parents[3], path)
+    if problem is None:
+        raise Refused("no metadata read, so nothing to report")
+    return problem
+
+
 def _skill_body(path: Path) -> object:
     """The body of an audited SKILL.md: none for a frontmatter that never closes, which _validate_skill reports."""
     text = text_of(path, "utf-8-sig")
@@ -828,6 +837,18 @@ READERS = [
             "bom": UTF8_SIG,
             "nul_bytes": "the body after the frontmatter's closing line is never read",
             "deep_nesting": "a nested mapping is accepted without reading its entries, as the audit reads one",
+        },
+    ),
+    Reader(
+        "audit_ai_config._codex_metadata_problem",
+        "frontmatter",
+        b"---\nname: example\ndescription: An example.\nmetadata:\n  short-description: [a]\n---\n\nBody.\n",
+        _codex_metadata,
+        (Refused,),
+        filename=".agents/skills/example/SKILL.md",
+        accepts={
+            "bom": UTF8_SIG,
+            "nul_bytes": "the body after the frontmatter's closing line is never read",
         },
     ),
     Reader(

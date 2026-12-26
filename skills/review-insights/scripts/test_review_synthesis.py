@@ -1201,12 +1201,30 @@ class RegenerationTests(SynthesisFixture):
         self.assertEqual(1, len(superseded))
         kept = superseded[0]["recommendations"][0]
         self.assertEqual(("REC-003", "rejected"), (kept["id"], kept["decision"]))
+        # A decision on a recommendation the report no longer makes is shown, not only stored.
+        _, _, section = json_path.with_suffix(".md").read_text(encoding="utf-8").partition("\n## Earlier decisions\n")
+        self.assertIn(f"#### REC-003 — {markdown_line(TITLE)}\n", section)
+        self.assertIn("rejected — Covered elsewhere", section)
+        arguments = ("--report", str(json_path), "REC-003", "--synthesized", TITLE, "--flags", self.unlinked)
+        code, out, _ = self.run_main("decide", *arguments, "accepted")
+        self.assertEqual(1, code)
+        self.assertIn("FAILED REC-003 is an earlier decision this report keeps", out)
         self.synthesize(json_path, self.write_result(json_path, self.valid_result(json_path)))
         report = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
             ["REC-001", "REC-002", "REC-004"],
             [item["id"] for item in report["recommendations"]],
             "a superseded recommendation's ID is never given again",
+        )
+        # REC-004 was never decided, so once another synthesis replaces it nothing of it is shown.
+        self.unlinked_flag("noise", "Another observation.")
+        self.run_report()
+        markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
+        self.assertIn("REC-003", markdown)
+        self.assertNotIn("REC-004", markdown)
+        arguments = ("--report", str(json_path), "REC-004", "--synthesized", TITLE, "--flags", "none")
+        self.assertEqual(
+            (1, "FAILED Unknown recommendation: REC-004\n"), self.run_main("decide", *arguments, "accepted")[:2]
         )
 
     def test_the_previous_period_feeds_a_comparison_that_must_then_be_given(self) -> None:
