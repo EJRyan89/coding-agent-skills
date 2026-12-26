@@ -1310,7 +1310,16 @@ DRIVERS: list[Driver] = [
     run_driver("finalize", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
     run_driver("unfinalized", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
     Driver(PIPELINE, "advance", ("advance", "--batch", BATCH), prepare=batch, inputs=(BATCH, CONFIG)),
-    Driver(PIPELINE, "advance", ("advance", "--batch", BATCH), prepare=batch_over_state, changes=(REVIEW_STATE,)),
+    Driver(
+        PIPELINE,
+        "advance",
+        ("advance", "--batch", BATCH),
+        prepare=batch_over_state,
+        inputs=(REVIEW_STATE,),
+        not_run={MISSING: "no review state is one with no repository, as review_state.load_state documents"},
+        handed_to_writer=(REVIEW_STATE,),
+        changes=(REVIEW_STATE,),
+    ),
     Driver(
         PIPELINE,
         "inspect-reviewer",
@@ -1422,6 +1431,7 @@ DRIVERS: list[Driver] = [
         not_run={
             f"{MISSING} {FLAG_STORE}": EMPTY_STORE + ", which add starts with its first flag",
         },
+        handed_to_writer=(FLAG_STORE,),
         outputs=(FLAG_STORE,),
         changes=(FLAG_STORE,),
     ),
@@ -1432,6 +1442,7 @@ DRIVERS: list[Driver] = [
         prepare=flag_store,
         inputs=(FLAG_STORE,),
         not_run={"missing": EMPTY_STORE + ", which holds no flag to edit"},
+        handed_to_writer=(FLAG_STORE,),
         changes=(FLAG_STORE,),
     ),
     Driver(
@@ -1441,6 +1452,7 @@ DRIVERS: list[Driver] = [
         prepare=flag_store,
         inputs=(FLAG_STORE,),
         not_run={"missing": EMPTY_STORE + ", which holds no flag to resolve"},
+        handed_to_writer=(FLAG_STORE,),
         changes=(FLAG_STORE,),
     ),
     Driver(
@@ -1491,10 +1503,8 @@ DRIVERS: list[Driver] = [
         gh=True,
         not_run={
             "missing": "a history file that does not exist yet holds no rows, as read_history documents",
-            LINK_TO_NOTHING: "a history that is a link to nothing holds no rows, as a missing one does, so the run "
-            "goes on to ask GitHub, which this fault does not answer; replace_text writes the history over the link, "
-            "never through it",
         },
+        handed_to_writer=("{work}/history.csv",),
     ),
     Driver(
         CLEANUP,

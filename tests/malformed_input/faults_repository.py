@@ -216,6 +216,7 @@ DRIVERS: list[Driver] = [
             "each value, not a file it fails to read; tests/deployer/test_configure.py drives its prompts and the "
             "end of input"
         },
+        handed_to_writer=(CONFIG,),
     ),
     # check reads the manifest before it starts each prerequisite program to report its version, which the harness
     # stops, so only the faults it refuses there are run.
