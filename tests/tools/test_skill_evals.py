@@ -5113,6 +5113,11 @@ class RunPieceTests(unittest.TestCase):
             f"{missing}; Claude Code exited with code 3 and printed nothing on stderr",
             skill_evals_runs.run_failure("haiku", completed(3, "", ""), 60, "review-prs", missing),
         )
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            self.assertEqual(
+                f"{missing}; Claude Code exited with code {stated} and printed nothing on stderr",
+                skill_evals_runs.run_failure("haiku", completed(code, "", ""), 60, "review-prs", missing),
+            )
         # The reason Claude Code gave on stderr follows its exit code, on one line.
         self.assertEqual(
             f"{missing}; Claude Code exited with code 3: Error: the model is not available",

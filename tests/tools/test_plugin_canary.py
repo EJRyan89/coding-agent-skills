@@ -443,7 +443,11 @@ class FailingClaude(FakeClaude):
 
 FAILED_COMMANDS = [
     (Completed(1, "", "Error: settings unreadable\n"), "Error: settings unreadable"),
-    (Completed(-1, "", "", timed_out=True), "exited with code -1"),
+    # A run past its time limit is given -1, no exit of its own, so no signal is named.
+    (Completed(-1, "", "", timed_out=True), "ran past its time limit and printed nothing"),
+    (Completed(3, "", ""), "exited with code 3"),
+    (Completed(-15, "", ""), "exited with code -15 (status SIGTERM)"),
+    (Completed(3_221_225_477, "", ""), "exited with code 3221225477 (status 0xC0000005)"),
     (Completed(-1, "", "", error="cannot run claude: gone"), "cannot run claude: gone"),
 ]
 

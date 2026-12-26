@@ -375,6 +375,20 @@ class LocalChecksTests(ClonedRepository):
         )
         self.assertEqual(2, len(self.runs))
 
+    def test_a_run_s_status_is_one_field_whatever_ended_it(self) -> None:
+        self.write("skills/alpha/scripts/run.py", "# changed\n")
+        self.statuses = [-15, 3_221_225_477]
+        code, lines = self.run_script()
+        self.assertEqual(1, code)
+        self.assertEqual(
+            [
+                "NOT_PASSED pre-push -15",
+                "NOT_PASSED windows-types 3221225477",
+                "NOT_READY 2",
+            ],
+            [line for line in lines if line.startswith(("NOT_", "PASSED", "READY"))],
+        )
+
     def test_a_runner_that_cannot_start_is_a_failure_to_report(self) -> None:
         self.write("docs/guide.md", "# changed\n")
 

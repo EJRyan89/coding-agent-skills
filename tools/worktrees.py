@@ -32,6 +32,7 @@ import git_worktrees
 from flat_text import flat_text, reason_line
 from forms_considered import TITLE_TYPES
 from git_client import GitClient, GitError, GitResult, failure_message, output_line, output_lines
+from process_exit import stated_exit
 
 from deployer import platform_support
 
@@ -109,7 +110,7 @@ def checkout_of(path: Path) -> Checkout | None:
     result = git(directory, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
     lines = output_lines(result.stdout)
     if result.returncode != 0 and below_a_checkout(directory):
-        said = reason_line(result.stderr) or f"git rev-parse exited with {result.returncode}"
+        said = reason_line(result.stderr) or f"git rev-parse exited with {stated_exit(result.returncode)}"
         raise GitError(f"git could not read the checkout at {directory}: {said}", returncode=result.returncode)
     if result.returncode != 0:
         return None

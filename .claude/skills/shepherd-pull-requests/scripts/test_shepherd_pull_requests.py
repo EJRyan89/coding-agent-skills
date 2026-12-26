@@ -805,6 +805,30 @@ class HubTest(FixtureTestCase):
         self.assertTrue(self.line(lines, "HUB ").endswith("not fast-forwarded: fatal: unable to access origin"))
         self.assertEqual("REMAINING 0", lines[-1])
 
+    def test_a_git_that_printed_nothing_is_named_by_its_exit_status(self) -> None:
+        real = GitClient.run
+        for code, stated in (
+            (3, "3"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            for failing, line in (
+                ("show-ref", f"could not read refs/remotes/origin/main (git show-ref exited {stated})"),
+                ("merge", f"git merge --ff-only exited {stated}"),
+            ):
+
+                def run(
+                    client: GitClient,
+                    arguments: Sequence[str],
+                    failing: str = failing,
+                    code: int = code,
+                    **options: Any,
+                ) -> GitResult:
+                    return GitResult(code, "", "") if arguments[0] == failing else real(client, arguments, **options)
+
+                with self.subTest(code=code, failing=failing), mock.patch.object(GitClient, "run", run):
+                    self.assertEqual(f"not fast-forwarded: {line}", shepherd.fast_forward(GitClient(), self.hub, False))
+
     def test_a_hub_whose_main_diverged_names_git_s_refusal(self) -> None:
         self.advance_origin()
         (self.hub / "local.md").write_text("local\n", encoding="utf-8")

@@ -81,6 +81,7 @@ import search_boundary
 from flat_text import flat_text, single_line
 from git_client import GitError
 from markdown_literal import markdown_line
+from process_exit import stated_exit
 from runtime_support import NAMED_RUNTIMES, RuntimeTable
 from runtime_support import RUNTIMES as RUNTIME_NAMES
 from seconds_option import positive_seconds
@@ -374,12 +375,16 @@ def command_lines(
 
 def own_message(completed: Completed) -> str:
     """What the runtime said last, on one line: why it could not start, else its last line of stderr, else of
-    stdout, else its status."""
+    stdout, else that it printed nothing, with its status where it ended by itself."""
     for stream in (completed.stderr, completed.stdout):
         lines = [line.strip() for line in program_lines(stream) if line.strip()]
         if lines:
             return completed.error or single_line(lines[-1])
-    return completed.error or f"exited with status {completed.returncode} and printed nothing"
+    if completed.error:
+        return completed.error
+    if completed.timed_out:
+        return "it printed nothing"
+    return f"exited with status {stated_exit(completed.returncode)} and printed nothing"
 
 
 def judge(line: CommandLine, completed: Completed, unlisted: Sequence[str], timeout: float) -> Fact:
@@ -450,7 +455,7 @@ def help_failure(shown: Completed, timeout: float) -> str:
     if shown.timed_out:
         return f"its help did not finish within {timeout:g} seconds"
     if shown.returncode != 0:
-        return f"its help exited with status {shown.returncode}: {own_message(shown)}"
+        return f"its help exited with status {stated_exit(shown.returncode)}: {own_message(shown)}"
     return ""
 
 

@@ -410,6 +410,15 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNotNone(problem)
         self.assertTrue(str(problem).startswith("the probe exited 3: "), problem)
 
+    def test_a_probe_or_a_suite_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            ended = subprocess.CompletedProcess([], code, b"", b"stopped")
+            with self.subTest(code=code), mock.patch.object(python_diagnostics, "run_bounded", return_value=ended):
+                _, problem = python_diagnostics.probe_problem({}, self.record)
+                self.assertEqual(f"the probe exited {stated}: stopped", problem)
+                outcome = python_diagnostics.run_suite("tests/test_x.py", {}, self.record)
+                self.assertEqual(f"pytest exited {stated}", outcome.failure)
+
     def test_a_probe_that_prints_no_json_is_named(self) -> None:
         (self.site / "sitecustomize.py").write_bytes(b"print('not the settings')\n")
         _, problem = python_diagnostics.probe_problem(self.environment(**DIAGNOSTIC_ENVIRONMENT), self.record)

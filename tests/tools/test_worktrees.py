@@ -357,19 +357,21 @@ class CheckoutFailureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             checkout = Path(folder) / "checkout"
             (checkout / ".git").mkdir(parents=True)
-            for stderr, said in (
-                ("fatal: one\n  two\n", "fatal: one two"),
-                ("fatal: \x1b[31mred\x1b[0m\n", "fatal: [31mred [0m"),
-                ("", "git rev-parse exited with 128"),
+            for code, stderr, said in (
+                (128, "fatal: one\n  two\n", "fatal: one two"),
+                (128, "fatal: \x1b[31mred\x1b[0m\n", "fatal: [31mred [0m"),
+                (128, "", "git rev-parse exited with 128"),
+                (-15, "", "git rev-parse exited with -15 (status SIGTERM)"),
+                (3_221_225_477, "", "git rev-parse exited with 3221225477 (status 0xC0000005)"),
             ):
                 with (
-                    self.subTest(stderr=stderr),
-                    mock.patch.object(worktrees, "git", return_value=git_client.GitResult(128, "", stderr)),
+                    self.subTest(code=code, stderr=stderr),
+                    mock.patch.object(worktrees, "git", return_value=git_client.GitResult(code, "", stderr)),
                     self.assertRaises(git_client.GitError) as raised,
                 ):
                     worktrees.checkout_of(checkout)
                 self.assertEqual(f"git could not read the checkout at {checkout}: {said}", str(raised.exception))
-                self.assertEqual(128, raised.exception.returncode)
+                self.assertEqual(code, raised.exception.returncode)
 
     def test_a_successful_answer_that_is_not_two_lines_raises_and_is_never_read_as_no_checkout(self) -> None:
         # On Linux a path holding a newline makes rev-parse print more lines than the two it was asked for.

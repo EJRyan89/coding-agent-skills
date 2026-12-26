@@ -28,6 +28,7 @@ import json_writer
 import whole_number
 from flat_text import reason_line
 from git_client import NO_HOOKS, GitClient, GitError
+from process_exit import stated_exit
 from review_archive import ArchiveError, latest_record, list_versions
 from review_io import PersistenceError
 from search_boundary import CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES
@@ -803,7 +804,7 @@ def run_failure(
             # The results file records a fixed phrase, since what Claude Code said on stderr may name the machine's
             # paths; the printed reason names it, on one bounded line.
             said = reason_line(completed.stderr)
-            exited = f"Claude Code exited with code {completed.returncode}"
+            exited = f"Claude Code exited with code {stated_exit(completed.returncode)}"
             reasons.append(
                 exited if recorded else f"{exited}: {said}" if said else f"{exited} and printed nothing on stderr"
             )
