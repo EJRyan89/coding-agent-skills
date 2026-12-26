@@ -3716,11 +3716,7 @@ def _layering_code_review(root: Path, sources: InstructionSources) -> list[Findi
     CLAUDE.md it names is read directly."""
     review_sources = _code_review_sources(root, sources)
     if review_sources:
-        first = Finding(
-            severity="INFO",
-            check="layering",
-            message=f"Code review: effective sources: {', '.join(review_sources)}",
-        )
+        first = _effective_sources("Code review", review_sources, sources)
     else:
         first = Finding(
             severity="ERROR",

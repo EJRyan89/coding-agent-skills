@@ -3811,6 +3811,14 @@ class CodeReviewSourceTests(unittest.TestCase):
             [(f.severity, f.message) for f in layering if f.message.startswith("Code review:")],
         )
 
+    def test_a_redirect_to_nothing_is_named_beside_code_reviews_other_sources(self) -> None:
+        (self.root / "CLAUDE.md").unlink()
+        layering = audit.check_instruction_layering(self.root, {"surfaces": ["code_review"]})
+        self.assertEqual(
+            [("INFO", f"Code review: effective sources: .github/copilot-instructions.md{REDIRECT_TO_NOTHING}")],
+            [(f.severity, f.message) for f in layering if f.message.startswith("Code review:")],
+        )
+
     def test_path_specific_and_user_agents_md_count(self) -> None:
         (self.root / ".github/copilot-instructions.md").unlink()
         (self.root / "AGENTS.md").write_text("# Rules\n\nUse tabs.\n", encoding="utf-8")
@@ -6157,6 +6165,11 @@ class ReviewLinesTests(unittest.TestCase):
             # Without a root AGENTS.md or CLAUDE.md, GEMINI.md; the cloud agent never reads .claude/CLAUDE.md.
             ({".claude/CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["GEMINI.md"]),
             ({".github/copilot-instructions.md": AGENTS_TEXT}, [".github/copilot-instructions.md"]),
+            # Copilot's own files are read beside the file it selects, not in its place.
+            (
+                {"CLAUDE.md": AGENTS_TEXT, ".github/copilot-instructions.md": AGENTS_TEXT},
+                [".github/copilot-instructions.md", "CLAUDE.md"],
+            ),
         ]
         for selected, expected in cloud_cases:
             with self.subTest(selected=sorted(selected)):
