@@ -1780,6 +1780,7 @@ DRIVERS: list[Driver] = [
             MISSING: "no tracker record is the one no update has written yet, which read_tracker_record documents as "
             "None and update writes"
         },
+        handed_to_writer=(TRACKER,),
         outputs=(DASHBOARD_FILE,),
         changes=(DASHBOARD_FILE, TRACKER),
         folders=(CODE_REVIEW,),
