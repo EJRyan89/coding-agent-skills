@@ -48,6 +48,7 @@ from bounded_process import streaming
 from executable_locator import find_executables
 from flat_text import flat_text
 from pdf_tool import PdfToolRefused, install_text, probe_pdftotext, select_pdftotext
+from process_exit import stated_exit
 from text_lines import text_lines
 from xml_reader import LONG_NAMESPACE, XmlRefused, declares_long_namespace
 
@@ -253,7 +254,7 @@ def _pdftotext(content: bytes) -> bytes:
         except OSError as exc:
             raise ExtractionRefused(f"{PDFTOTEXT} could not be started: {flat_text(str(exc))}") from exc
     if status != 0:
-        raise ExtractionRefused(f"{PDFTOTEXT} could not read it (exit status {status})")
+        raise ExtractionRefused(f"{PDFTOTEXT} could not read it (exit status {stated_exit(status)})")
     return output
 
 

@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import whole_number
 from bounded_process import Finished, run_bounded
 from credentials import without_credentials
+from process_exit import termination_status
 from text_lines import program_lines
 from validation_notes import NOTE_MARKER
 from validation_support import REPOSITORY_ROOT
@@ -110,7 +111,7 @@ class Terminated(Exception):
 
 def refuse_termination(arguments: Sequence[str], returncode: int, output: str | bytes) -> None:
     """Raise Terminated when a program was ended with a termination status before it wrote anything."""
-    status = platform_support.termination_status(returncode)
+    status = termination_status(returncode)
     if status is not None and not output:
         raise Terminated(status, arguments)
 
@@ -140,7 +141,7 @@ def run_process(arguments: list[str], environment: dict[str, str] | None = None,
         _keep_notes(_text(finished.stdout), _text(finished.stderr))
         return
     refuse_termination(arguments, finished.returncode, finished.stdout + finished.stderr)
-    status = platform_support.termination_status(finished.returncode)
+    status = termination_status(finished.returncode)
     ended = f" (status {status}, ended after its output began)" if status else ""
     raise AssertionError(
         f"Command failed with exit code {finished.returncode}{ended}: {command}\n"

@@ -238,6 +238,8 @@ LOCALIZED_TEXT = f'\r\n  {CYAN}Projekt "Harbor.Core" weist keine Abh\u00e4ngigke
         pytest.param(NO_ASSETS_TEXT, 0, "(no restored assets file)", id="no-assets-file"),
         pytest.param("boom", 1, f"(exit code 1){UNREAD}boom", id="unread-line"),
         pytest.param("", 1, "(exit code 1)", id="no-output"),
+        pytest.param("", -15, "(exit code -15 (status SIGTERM))", id="a-signal"),
+        pytest.param("", 3_221_225_477, "(exit code 3221225477 (status 0xC0000005))", id="a-windows-status"),
         pytest.param(
             LOCALIZED_TEXT,
             0,
@@ -284,20 +286,24 @@ PARTIAL_TEXT = CORE_TEXT[: CORE_TEXT.index("  [net472]")]
 # Part of a package tree, or a heading saying there is no dependency, followed by a failed exit, whichever code other
 # than 0 it exits with.
 @pytest.mark.parametrize(
-    ("text", "code"),
+    ("text", "code", "stated"),
     [
-        pytest.param(PARTIAL_TEXT, 1, id="partial-tree-1"),
-        pytest.param(ABSENT_TEXT, 1, id="no-dependency-1"),
-        pytest.param(PARTIAL_TEXT, 2, id="partial-tree-2"),
-        pytest.param(ABSENT_TEXT, 2, id="no-dependency-2"),
+        pytest.param(PARTIAL_TEXT, 1, "1", id="partial-tree-1"),
+        pytest.param(ABSENT_TEXT, 1, "1", id="no-dependency-1"),
+        pytest.param(PARTIAL_TEXT, 2, "2", id="partial-tree-2"),
+        pytest.param(ABSENT_TEXT, 2, "2", id="no-dependency-2"),
+        pytest.param(PARTIAL_TEXT, -15, "-15 (status SIGTERM)", id="a-signal"),
+        pytest.param(PARTIAL_TEXT, 3_221_225_477, "3221225477 (status 0xC0000005)", id="a-windows-status"),
     ],
 )
-def test_a_run_that_exits_nonzero_after_printing_a_heading_is_a_failure_not_an_answer(text: str, code: int) -> None:
+def test_a_run_that_exits_nonzero_after_printing_a_heading_is_a_failure_not_an_answer(
+    text: str, code: int, stated: str
+) -> None:
     runs = Runs({"Harbor.Core.csproj": Completed(code, text)})
     answer = run_why([Path("Harbor.Core.csproj")], "Lantern.Json", Services(run=runs), 30)
     # Nothing followed the part of an answer, so the exit code is all the run said about its failure.
     assert {
-        Path("Harbor.Core.csproj"): f"dotnet nuget why exited with code {code} after printing part of an answer"
+        Path("Harbor.Core.csproj"): f"dotnet nuget why exited with code {stated} after printing part of an answer"
     } == answer.failures
     assert ({}, set()) == (answer.paths, answer.answered)
 

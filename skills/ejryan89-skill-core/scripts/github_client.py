@@ -34,6 +34,7 @@ from bounded_process import Finished, run_bounded
 from executable_locator import located_command
 from flat_text import flat_text, reason_line
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
+from process_exit import stated_exit
 from text_lines import program_lines
 
 T = TypeVar("T")
@@ -704,7 +705,9 @@ class GitHubClient:
             )
         if result.returncode != 0:
             kind = classify_failure(result.stderr, response.status, response.headers)
-            message = reason_line(result.stderr) or f"gh {command[1]} failed with exit code {result.returncode}"
+            message = (
+                reason_line(result.stderr) or f"gh {command[1]} failed with exit code {stated_exit(result.returncode)}"
+            )
             if command[1] == "api":
                 reasons = [reason for reason in body_reasons(result.stdout) if reason not in message]
                 message = reason_line(f"{message}: {'; '.join(reasons)}") if reasons else message

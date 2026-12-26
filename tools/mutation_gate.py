@@ -318,6 +318,7 @@ from job_selection import (
 )
 from path_containment import relative_within, resolved_path
 from path_keys import path_order
+from process_exit import stated_exit
 from suite_discovery import (
     PYTEST_ENVIRONMENT,
     RECORDED_TEST_SECONDS,
@@ -1411,14 +1412,6 @@ def suite_environment() -> dict[str, str]:
     return {**environment, **PYTEST_ENVIRONMENT, **NO_COLOR_ENVIRONMENT, "PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def exit_read(returncode: int) -> str:
-    """A process's exit as the log and a reach's reason give it: its number, with the termination status
-    platform_support.termination_status names beside it when a signal or a Windows status ended the process, as
-    tests/validation/job_pool.py's failure line names it, and the number alone for a program's own exit."""
-    status = platform_support.termination_status(returncode)
-    return f"{returncode} (status {status})" if status else f"{returncode}"
-
-
 def collection_heading(output: BinaryIO) -> bool | None:
     """Whether a line of a suite's output is COLLECTION_ERROR whole: True when one is, False when the output holds
     none, and None when none lies in its first COLLECTION_SCAN_LIMIT bytes and more follows them, which are not read.
@@ -1445,7 +1438,7 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     collection_heading finds in its output, an interruption or, when the run named tests, a usage error, or for a
     conftest.py it failed to import, a usage error, or for a SystemExit that ended a test module's import, an
     internal error, timed out past `timeout`, and errored on any other exit, which judges nothing and logs pytest's
-    exit, with what it means when UNJUDGED_EXITS names it or the termination status exit_read names, and the start of
+    exit, with what it means when UNJUDGED_EXITS names it or the termination status stated_exit names, and the start of
     its output, with COLLECTION_SCAN_CUT when the heading's search stopped at its bound. The node ids go to pytest in
     an argument file, which no command line's length limits."""
     with scratch_folder("mutation-tests-") as temporary:
@@ -1485,7 +1478,7 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     if finished.returncode == 0:
         return PASSED
     if MEMORY_ERROR.search(start) or MEMORY_ERROR.search(end):
-        print(f"{KILLED:<11} {suite}: pytest exited {exit_read(finished.returncode)}: {MEMORY_REASON}", flush=True)
+        print(f"{KILLED:<11} {suite}: pytest exited {stated_exit(finished.returncode)}: {MEMORY_REASON}", flush=True)
         return KILLED
     collection_exited = finished.returncode == INTERNAL_ERROR_EXIT and any(
         COLLECTION_EXIT_FRAME.search(part) for part in (start, end)
@@ -1495,7 +1488,7 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     # The log is where the summary sends a reader to see why: pytest names its error at the start of its output.
     output = flat_text(start.decode("utf-8", "replace"))[:STEP_OUTPUT_CHARACTERS]
     meaning = UNJUDGED_EXITS.get(finished.returncode)
-    exited = f"{finished.returncode} ({meaning})" if meaning else exit_read(finished.returncode)
+    exited = f"{finished.returncode} ({meaning})" if meaning else stated_exit(finished.returncode)
     cut = COLLECTION_SCAN_CUT if collection_failed is None else ""
     print(f"{ERRORED:<11} {suite}: pytest exited {exited}: {output}{cut}", flush=True)
     return ERRORED
@@ -1745,7 +1738,7 @@ def measured_reach(
     seconds = time.monotonic() - started
     if finished.returncode != 0:
         output = output_end(end)
-        ended = exit_read(finished.returncode)
+        ended = stated_exit(finished.returncode)
         return f"failed unmutated with exit code {ended}" + (f": {code(output)}" if output else "")
     report = folder / "report.json"
     for command in (["combine", rcfile, "-q"], ["json", rcfile, "-q", "--show-contexts", "-o", str(report)]):
@@ -1765,7 +1758,7 @@ def measured_reach(
             output = output_end(done.stderr + done.stdout)
             if command[0] == "json" and done.returncode == COVERAGE_ERROR_EXIT and output == NO_DATA_TO_REPORT:
                 return Reach(seconds, {module: frozenset[int]() for module in modules})
-            return f"failed in {code(step)} with exit code {exit_read(done.returncode)}" + (
+            return f"failed in {code(step)} with exit code {stated_exit(done.returncode)}" + (
                 f": {code(output)}" if output else ""
             )
     reason = file_presence.refusal_reason(report)

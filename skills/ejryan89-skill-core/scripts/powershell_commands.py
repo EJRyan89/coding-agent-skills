@@ -35,6 +35,7 @@ import private_folder
 from bounded_process import Finished, non_interactive_environment, run_bounded
 from executable_locator import find_executable, program_name
 from flat_text import reason_line
+from process_exit import stated_exit
 from text_lines import program_lines
 
 # The environment variable naming the JSON file that holds the sources COMMANDS_RUN reads.
@@ -682,7 +683,7 @@ def unlisted_reason(finished: Finished, lines: Sequence[str]) -> str:
     line held, then anything it printed to stderr."""
     errors = reason_line(finished.stderr.decode("utf-8", "replace"))
     if finished.returncode != 0:
-        return errors or f"exit code {finished.returncode}"
+        return errors or f"exit code {stated_exit(finished.returncode)}"
     if lines:
         found = f"it exited 0 and its last line is not a list of commands: {reason_line(lines[-1])}"
     else:

@@ -39,6 +39,7 @@ from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from name_lists import listed_names
 from ordinal_case import ordinal_fold
+from process_exit import stated_exit
 from review_analyzers import (
     ConfiguredRules,
     configured_rule,
@@ -584,7 +585,7 @@ def evaluate_condition(
     stderr, stdout = (
         reason_line(stream.decode("utf-8", "replace"), end=True) for stream in (process.stderr, process.stdout)
     )
-    detail = stderr or stdout or f"exit code {process.returncode}"
+    detail = stderr or stdout or f"exit code {stated_exit(process.returncode)}"
     if process.returncode == 0:
         return True
     if process.returncode == 1:
@@ -2736,10 +2737,10 @@ def _write_role(
 
 
 def role_reads(role: dict[str, Any], work: Path, request: dict[str, Any], reviewer_root: Path | None) -> list[str]:
-    """Every path a role that is withheld a pull-request text may read, for the reviewer guard to hold it to: its own
-    files, the analyzer inventory, the snapshot, the trusted reviewer files, and the closing issues when it is given
-    them, and the head's check runs, which every role is given. The rest of the run, whose request, description,
-    comments, and other roles' prompts hold the texts it is withheld, stays out of its reach."""
+    """Every path a role withheld the description or the comments may read, for the reviewer guard to hold it to: its
+    own files, the analyzer inventory, the snapshot, the trusted reviewer files, each pull-request text it is given,
+    and the head's check runs, which every role is given. The rest of the run, whose request and other roles' prompts
+    hold the texts it is withheld, stays out of its reach."""
     identity = role["id"]
     own = ["prompt.md", "files.txt", "design-files.txt", "diff", "other-changes.diff", "other-files.txt", "result.json"]
     paths = [work / f"{identity}.{suffix}" for suffix in own]
@@ -2749,10 +2750,16 @@ def role_reads(role: dict[str, Any], work: Path, request: dict[str, Any], review
     paths.extend([work / ANALYZERS, Path(request["source_snapshot"]["root"])])
     if reviewer_root is not None:
         paths.append(reviewer_root)
-    closing = request["pull_request"].get("closing_issues")
-    if closing is not None and "closing-issues" in specialist_inputs(role):
+    pull = request["pull_request"]
+    given = specialist_inputs(role)
+    if "description" in given and "body_file" in pull:
+        paths.append(Path(pull["body_file"]))
+    if "comments" in given:
+        paths.append(work / "github-comments.json")
+    closing = pull.get("closing_issues")
+    if closing is not None and "closing-issues" in given:
         paths.append(Path(closing["file"]))
-    ci = request["pull_request"].get("ci")
+    ci = pull.get("ci")
     if ci is not None:
         paths.append(Path(ci["file"]))
     return [str(path) for path in paths]

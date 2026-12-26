@@ -236,7 +236,7 @@
         "passage": "When a hook's output is not one Codex supports, Codex marks the hook run as failed, reports the error, and continues the tool call."
       },
       {
-        "decision": "A skill's runtime_support is full on a runtime only when the runtime offers every capability the skill's grants, a hooked agent it starts, its network tools, and its network git commands need, the capabilities ejryan89-skill-core's runtime_support.py catalogues: Metadata in this source's docs/adding-a-skill.md, and the decision in docs/design.md that reviewers run under the guard only on a runtime that blocks a tool call when its hook fails."
+        "decision": "A skill's runtime_support is full on a runtime only when the runtime offers every capability the skill's grants, a hooked agent it starts, its network tools, and its network git commands need, the capabilities ejryan89-skill-core's runtime_support.py catalogues: Metadata in this source's docs/adding-a-skill.md, and the decision in docs/design.md that reviewers run under the guard only on a runtime whose agent definition declares the guard and blocks a tool call when it fails."
       }
     ],
     "RUNTIME_PROMPT": [
