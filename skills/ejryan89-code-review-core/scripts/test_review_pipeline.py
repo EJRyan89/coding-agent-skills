@@ -6283,21 +6283,34 @@ class InlineReviewTests(PipelineFixture):
             worked.append(identity)
 
     def test_an_inline_run_records_its_sealed_results_whatever_stands_at_a_copys_path(self) -> None:
-        # Another run's inline role, following its pull request's content, could write this run's copy path; the
-        # seal holds the results, so finalize records them and no copy, which nothing holds.
+        # An inline role, following its pull request's content, could write any path beside a result, before check or
+        # after it; the seal holds the results, so check judges and finalize records them and nothing kept beside one.
         run = self.prepare_inline()
         self.work_inline(run)
-        self.assertEqual(0, self.run_main("check", "--run", str(run))[0])
         role = self.role(run, "python-reviewer")
         copy = review_run.accepted_result(role)
+        edited = json.dumps({"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []})
+        beside = [Path(f"{role['result_file']}.{ending}") for ending in ("rejected-1", "another")]
+        for path in beside:
+            path.write_text(edited, encoding="utf-8")
+        self.assertEqual(0, self.run_main("check", "--run", str(run))[0])
         self.assertFalse(copy.exists(), "check copies no inline result")
-        edited = {"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}
-        copy.write_text(json.dumps(edited), encoding="utf-8")
+        for path in (copy, *beside):
+            path.write_text(edited, encoding="utf-8")
         code, out, err = self.run_main("finalize", "--run", str(run))
         self.assertEqual((0, ""), (code, err), out)
         self.assertEqual(
             ["Empty input returns an int"], [f["title"] for f in archived_record(self.archive, 12)["findings"]]
         )
+
+    def test_an_inline_run_s_seal_holds_every_file_prepare_wrote_outside_the_snapshot_but_run_json(self) -> None:
+        # The seal passes over a result and whatever is kept beside one, and prepare writes neither.
+        run = self.prepare_inline()
+        written = {path.relative_to(run).as_posix() for path in run.rglob("*") if path.is_file()}
+        outside = {name for name in written if not name.startswith("source/")} - {"run.json"}
+        self.assertIn("work/python-reviewer.prompt.md", outside)
+        seal = json.loads((run / "run.json").read_text(encoding="utf-8"))["seal"]
+        self.assertEqual(outside, set(seal["files"]))
 
     def test_a_specialists_review_completes_inline_and_records_the_subagent_path_s_shape(self) -> None:
         run = self.prepare_inline()
