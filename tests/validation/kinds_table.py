@@ -10,9 +10,9 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Protocol
 
-import file_presence
 from validation_support import (
     REPOSITORY_ROOT,
+    deployer_files,
     docstring_ids,
     import_aliases,
     module_allowance,
@@ -55,16 +55,6 @@ KIND_NAMES = frozenset(
 KINDS_ALLOWANCE = "KINDS_ALLOWED"
 # The table itself, which names every kind on purpose.
 KINDS_MODULE = "deployer/kinds.py"
-
-
-def _scanned_files(root: Path) -> list[Path]:
-    """The deployer's code, other than the table."""
-    files = [root / "deploy.py", *file_presence.matching(root / "deployer", "**/*.py")]
-    return [
-        path
-        for path in files
-        if file_presence.is_present(path, other_is_absent=True) and path.relative_to(root).as_posix() != KINDS_MODULE
-    ]
 
 
 def _names_a_kind(node: ast.AST, aliases: dict[str, str]) -> bool:
@@ -170,7 +160,7 @@ def kinds_table_problems(root: Path) -> list[str]:
     """
     problems: list[str] = []
     found: list[str] = []
-    ordered = sorted(_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    ordered = [path for path in deployer_files(root) if path != root / KINDS_MODULE]
     if not ordered:
         return [nothing_read("deployer module", "kinds table")]
     for _, name, tree in python_trees(ordered, root, problems):

@@ -487,6 +487,7 @@ class SharedFactPolicy(unittest.TestCase):
     PATH_KEYS = "skills/ejryan89-skill-core/scripts/path_keys.py"
     EXIT_CALLS = "skills/ejryan89-skill-core/scripts/exit_calls.py"
     MARKDOWN_SECTIONS = "skills/ejryan89-skill-core/scripts/markdown_sections.py"
+    PYTHON_NAMES = "skills/ejryan89-skill-core/scripts/python_names.py"
     OWNERS: ClassVar[dict[str, str]] = {
         GIT_CLIENT: (
             'GLOBAL_VALUE_OPTIONS = frozenset({"-c", "-C", "--attr-source", "--config-env", "--git-dir", '
@@ -526,6 +527,12 @@ class SharedFactPolicy(unittest.TestCase):
         MARKDOWN_SECTIONS: (
             'import re\n\nFENCE_OPENER = re.compile(r"(?P<marker>`{3,}|~{3,})(?P<info>.*)")\n\n\n'
             "def find_fences(lines):\n    return [line for line in lines if FENCE_OPENER.match(line)]\n"
+        ),
+        PYTHON_NAMES: (
+            "import ast\n\n\ndef parent_nodes(tree):\n"
+            "    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}\n\n\n"
+            "def string_literal(node):\n"
+            "    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None\n"
         ),
     }
 
@@ -1106,6 +1113,96 @@ class SharedFactPolicy(unittest.TestCase):
             ],
             self.problems({canary: 'GIT = ".git"\ntype GIT = int\nfound = name == GIT\n'}),
         )
+
+    def test_a_parent_map_of_a_whole_tree_built_by_hand_fails_and_one_built_with_another_reading_passes(self) -> None:
+        inventory = "skills/audit-skill/scripts/skill_inventory.py"
+        for source, line in (
+            (
+                "import ast\n\nheld = {id(child): node for node in ast.walk(tree) "
+                "for child in ast.iter_child_nodes(node)}\n",
+                3,
+            ),
+            # Keyed by the node itself, as refusal_steps' map was, and inline in a method.
+            (
+                "from ast import iter_child_nodes, walk\n\n\nclass Reader:\n    def __init__(self, tree):\n"
+                "        self.parents = {held: node for node in walk(tree) for held in iter_child_nodes(node)}\n",
+                6,
+            ),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    [self.restated(inventory, line, "parent_nodes", self.PYTHON_NAMES)],
+                    self.problems({inventory: source}),
+                )
+        passing = (
+            "import ast\n\nfrom python_names import parent_nodes\n\nheld = parent_nodes(tree)\n"
+            # One node's children, a map of a walk that reads more than parents, and a map to anything but the parent.
+            "children = {id(child): node for child in ast.iter_child_nodes(node)}\n"
+            "for node in ast.walk(tree):\n    held |= {id(child): node for child in ast.iter_child_nodes(node)}\n"
+            "depths = {id(child): depth[node] for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}\n"
+            "lines = {id(node): node.lineno for node in ast.walk(tree)}\n"
+            "kinds = {type(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}\n"
+            "some = {id(child): node for node in statements(tree) for child in ast.iter_child_nodes(node)}\n"
+            "named = {id(child): node for node in ast.walk(tree) for child in names(node)}\n"
+            "under = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(owner)}\n"
+            "leaves = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node) if keep}\n"
+        )
+        self.assertEqual([], self.problems({inventory: passing}))
+
+    def test_a_string_literal_read_by_hand_fails_wherever_it_stands_and_one_with_another_default_passes(self) -> None:
+        policy = "tests/validation/one_helper.py"
+        for source, line in (
+            (
+                "import ast\n\n\ndef _string(node):\n"
+                "    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None\n",
+                5,
+            ),
+            (
+                "import ast\n\nwords = [\n    item.value if isinstance(item, ast.Constant) "
+                "and isinstance(item.value, str) else None\n    for item in items\n]\n",
+                4,
+            ),
+            (
+                "import ast\n\nfirst = call.args[0].value if isinstance(call.args[0], ast.Constant) "
+                "and isinstance(call.args[0].value, str) else None\n",
+                3,
+            ),
+            # The class under each name an import may give it.
+            (
+                "from ast import Constant\n\n"
+                "text = node.value if isinstance(node, Constant) and isinstance(node.value, str) else None\n",
+                3,
+            ),
+            (
+                "import ast as syntax\n\n"
+                "text = node.value if isinstance(node, syntax.Constant) and isinstance(node.value, str) else None\n",
+                3,
+            ),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    [self.restated(policy, line, "string_literal", self.PYTHON_NAMES)], self.problems({policy: source})
+                )
+        passing = (
+            "import ast\n\nfrom python_names import string_literal\n\ntext = string_literal(node)\n"
+            "word = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else 'x'\n"
+            "data = node.value if isinstance(node, ast.Constant) and isinstance(node.value, bytes) else None\n"
+            "value = node.value if isinstance(node, ast.Constant) else None\n"
+            "other = node.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None\n"
+        )
+        self.assertEqual([], self.problems({policy: passing}))
+        # Another module's class of the same name, and tests of another shape.
+        others = (
+            "from tokens import Constant\n\n"
+            "text = node.value if isinstance(node, Constant) and isinstance(node.value, str) else None\n"
+            "import ast\n\n"
+            "either = node.value if isinstance(node, ast.Constant) or isinstance(node.value, str) else None\n"
+            "more = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) and keep else None\n"
+            "kind = node.kind if isinstance(node, ast.Constant) and isinstance(node.value, str) else None\n"
+            "within = node.value if isinstance(node, ast.Constant) and issubclass(node.value, str) else None\n"
+            "named = node.value if isinstance(node, ast.Constant) and isinstance(node.kind, str) else None\n"
+        )
+        self.assertEqual([], self.problems({policy: others}))
 
     def test_the_owner_and_the_suites_may_hold_the_fact(self) -> None:
         literal = 'PATTERNS = ("test_*", "*_test")\nOPTIONS = ("-c", "-C", "--git-dir", "--work-tree")\n'

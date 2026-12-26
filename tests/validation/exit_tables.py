@@ -51,14 +51,13 @@ from skill_scripts import RESULTS_DOC, ParserBindings, Spellings, main_blocks, p
 from validation_support import (
     REPOSITORY_ROOT,
     UnreadablePython,
+    code_files,
     import_aliases,
-    is_test_script,
     module_allowance,
     parse_python,
     python_source,
     qualified_name,
     relative_import_aliases,
-    repository_files,
 )
 
 RUNNER = "console.run_main"
@@ -76,8 +75,6 @@ PARSING_CALLS = frozenset({"parse_args", "parse_known_args", "parse_intermixed_a
 # read as the usage exit only on a receiver skill_scripts.parser_names reads as a parser where the call sits, the one
 # reader the script-results policy reads parser.error by too.
 USAGE_ERROR_CALL = "error"
-# The folder below the repository whose Python never runs as a program the repository ships or uses.
-NOT_SCANNED = Path("tests") / "fixtures"
 SKILL_CORE_SCRIPTS = Path("skills") / "ejryan89-skill-core" / "scripts"
 
 
@@ -100,27 +97,13 @@ def runs_the_runner(tree: ast.Module) -> bool:
     )
 
 
-def scanned_files(root: Path, files: list[Path] | None = None) -> list[Path]:
-    """The Python files the policy reads, among the repository's files or the files given: every one outside the
-    suites, the root conftest.py, and tests/fixtures/, in order of their path from the root."""
-    listed = repository_files(root) if files is None else files
-    return [
-        path
-        for path in sorted(listed, key=lambda each: each.relative_to(root).as_posix())
-        if path.suffix == ".py"
-        and not is_test_script(path)
-        and not within(path, root / NOT_SCANNED)
-        and path.name != "conftest.py"
-    ]
-
-
 def entry_points(
     root: Path = REPOSITORY_ROOT, problems: list[str] | None = None, files: list[Path] | None = None
 ) -> list[EntryPoint]:
     """Every entry point among the repository's files, or the files given, by its path from the root; a file no
     policy can read goes in problems."""
     found: list[EntryPoint] = []
-    for path in scanned_files(root, files):
+    for path in code_files(root, files, {".py"}):
         name = path.relative_to(root).as_posix()
         try:
             tree = parse_python(path)
@@ -1121,7 +1104,7 @@ def allowances(root: Path, files: list[Path] | None, problems: list[str]) -> dic
     reaches it, so an allowance no return needs any longer fails wherever it is left; one that is no literal
     dictionary of non-empty reasons, as module_allowance reads every policy's allowance, is a problem."""
     found: dict[Path, dict[str, str]] = {}
-    for path in scanned_files(root, files):
+    for path in code_files(root, files, {".py"}):
         try:
             if ALLOWANCE not in python_source(path):
                 continue

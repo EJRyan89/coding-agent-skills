@@ -5,6 +5,7 @@ Each policy fails on a violating input and passes on a conforming one.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import fnmatch
 import io
@@ -136,6 +137,16 @@ def checkout_imports(root: Path, names: Iterable[str]) -> dict[str, set[str]]:
 def imports_read_once_for_the_checkout() -> Iterator[None]:
     with mock.patch.object(job_selection, "python_imports", checkout_imports):
         yield
+
+
+def test_a_module_loaded_by_a_literal_name_is_imported_by_each_part_of_it() -> None:
+    source = (
+        'import importlib\nimportlib.import_module("tools.worktrees")\n__import__("deployer")\n'
+        'importlib.import_module(name="tests.job_pool")\nimportlib.import_module(computed)\nopen("notes")\n'
+    )
+    assert job_selection.imported_names(ast.parse(source)) == {
+        *("importlib", "tools", "worktrees", "deployer", "tests", "job_pool")
+    }
 
 
 def test_a_fixture_tree_s_imports_are_read_on_every_call_and_the_checkout_s_once(tmp_path: Path) -> None:
