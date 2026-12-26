@@ -5827,6 +5827,10 @@ class PriorJudgeTests(unittest.TestCase):
         general = {**self.AUDIT, "category": "general"}
         self.assertEqual(["skill-audit"], self.judges(["skill-audit"], "general", general, self.DOCS))
 
+    def test_an_owner_of_another_category_that_did_not_raise_it_is_not_handed_one_several_raised(self) -> None:
+        # Only the reviewers of a merged finding may link it across categories, so the owner's link would not hold.
+        self.assertEqual(["skill-audit"], self.judges(["skill-audit", "names"], "Skill audit", self.AUDIT, self.DOCS))
+
     def test_the_owner_judges_it_too_where_its_link_to_it_would_hold(self) -> None:
         # Its own category, letter case aside, or categories every role reports in.
         owner = {**self.DOCS, "category": "SKILL audit"}

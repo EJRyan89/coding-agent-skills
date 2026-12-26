@@ -2376,6 +2376,12 @@ def _as_its_own(prior: dict[str, Any], role: Mapping[str, Any]) -> dict[str, Any
     return {**prior, "category": role["category"]} if _link_holds(role["id"], role["category"], prior) else prior
 
 
+def _files_of(item: Mapping[str, Any], changed: Collection[str], renamed: Mapping[str, Sequence[str]]) -> set[str]:
+    """The changed files a prior finding or an open comment is on: each whose path, or an earlier path `renamed` gives
+    it, the item names. Empty when the diff does not name the item's path."""
+    return {path for path in changed if item.get("path") in (path, *renamed.get(path, ()))}
+
+
 def _assign(
     request: dict[str, Any],
     manifest: dict[str, Any],
@@ -2387,9 +2393,8 @@ def _assign(
     dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]
 ]:
     """Prior findings and open review comments by the specialist each goes to, then those that go to the generic
-    reviewer. An item's file is each `changed` file whose path, or an earlier path `renamed` gives it, the item names. A
-    comment goes to its file's owner: the specialist routed to the file that does not share its files, else the generic
-    reviewer.
+    reviewer. A comment goes to its file's owner: the specialist routed to the file that does not share its files, else
+    the generic reviewer.
 
     A prior finding goes to each role that raised it and reviews its file in this run (`reviewing`, by role), so
     whichever raises it again can link it, and to the owner when that reviews the file and its own link would hold.
@@ -2399,15 +2404,12 @@ def _assign(
     reviewer."""
     by_id = {specialist["id"]: specialist for specialist in manifest["specialists"]}
 
-    def files_of(item: Mapping[str, Any]) -> set[str]:
-        return {path for path in changed if item.get("path") in (path, *renamed.get(path, ()))}
-
     def owner_of(files: set[str]) -> str:
         owners = (i for i, routed in routes.items() if not by_id[i].get("shares_files") and files.intersection(routed))
         return next(owners, GENERIC_SPECIALIST)
 
     def judges(finding: dict[str, Any]) -> list[str]:
-        files, raised = files_of(finding), finding.get("sources") or []
+        files, raised = _files_of(finding, changed, renamed), finding.get("sources") or []
         owner, linking = owner_of(files), set(raised)
         category = by_id[owner]["category"] if owner in by_id else GENERIC_CATEGORY
         if files and (manifest.get("finding_categories") or _link_holds(owner, category, finding)):
@@ -2423,7 +2425,7 @@ def _assign(
         for judge in judges(finding):
             assigned[judge].append(finding)
     for comment in request.get("github_comments") or []:
-        assigned_comments[owner_of(files_of(comment))].append(comment)
+        assigned_comments[owner_of(_files_of(comment, changed, renamed))].append(comment)
     return assigned, assigned_comments, assigned.pop(GENERIC_SPECIALIST), assigned_comments.pop(GENERIC_SPECIALIST)
 
 
@@ -2508,6 +2510,7 @@ def _generic_files(
 def _generic_role(
     manifest: dict[str, Any],
     changed: list[str],
+    renamed: Mapping[str, Sequence[str]],
     routes: dict[str, list[str]],
     *,
     reviewed: list[str],
@@ -2522,7 +2525,8 @@ def _generic_role(
     """The generic reviewer's role, or None when it has nothing to do, and the changed files left unreviewed.
 
     `reviewed` is what `_generic_files` gives it to review; the role names those the manifest's design pass selects as
-    `design_files`."""
+    `design_files`. With nothing to review, its files are those its items are on, or every changed file when a prior
+    finding is on none of them."""
     matched = len(outside) < len(changed)
     ignore = ignores_uncovered(manifest, changed, outside)
     ignored = [path for path in unreviewed(manifest, outside, routes) if path not in design] if ignore else []
@@ -2534,8 +2538,9 @@ def _generic_role(
         )
     # Every review needs a role, even when closed conditions or incremental scope leave nothing to review.
     if not routes or reviewed or unowned or unowned_comments or not specialists_planned:
-        paths = {item.get("path") for item in (*unowned, *unowned_comments)}
-        files = reviewed or (changed if not matched else [p for p in changed if p in paths] or changed)
+        judged = [_files_of(finding, changed, renamed) or set(changed) for finding in unowned]
+        named = set().union(*judged, *(_files_of(comment, changed, renamed) for comment in unowned_comments))
+        files = reviewed or (changed if not matched else [path for path in changed if path in named] or changed)
         role = {
             "id": GENERIC_SPECIALIST,
             "category": GENERIC_CATEGORY,
@@ -2895,6 +2900,7 @@ def build_plan(
     generic, ignored = _generic_role(
         manifest,
         changed,
+        renamed,
         routes,
         reviewed=generic_files,
         outside=outside,
