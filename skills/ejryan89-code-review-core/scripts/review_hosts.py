@@ -55,7 +55,7 @@ from review_runtime import (
 )
 from review_specialists import entrypoint_analyzers_file, parse_unified_diff, render_entrypoint_prompt, symbolic_links
 from search_boundary import bound_search
-from snapshot_manifest import REWRITABLE
+from snapshot_manifest import REWRITABLE, SNAPSHOT_HELD
 from typed_fields import FieldError
 
 
@@ -767,6 +767,7 @@ def _copilot_prompt(
             analyzers=analyzers,
             self_check="",
             links=links,
+            held_code=bool(snapshot.get(SNAPSHOT_HELD)),
         )
     except (KeyError, TypeError) as exc:
         raise RuntimeContractError(f"Copilot request prompt inputs are invalid: {exc}") from exc

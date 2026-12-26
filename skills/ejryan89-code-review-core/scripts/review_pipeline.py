@@ -679,6 +679,7 @@ def _write_roles(
                     links=links,
                     local_checkout=checkout,
                     source_commands=_source_commands(run, adapter["name"], script, lazy) if hosting.commands else None,
+                    held_code=bool(manifest.get(SNAPSHOT_HELD)),
                 ),
             )
         entrypoint_role: RunRole = {
