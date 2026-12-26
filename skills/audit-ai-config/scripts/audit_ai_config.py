@@ -3493,7 +3493,13 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
 
 
 def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
-    """The one root instruction file the cloud agent selects."""
+    """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
+    Copilot's own it reads beside one."""
+    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
+    no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
+    copilot_files = _copilot_files(sources)
+    if copilot_files and (broken_redirect or no_agent_file):
+        return Finding("INFO", "layering", message=f"Cloud agent: effective sources: {', '.join(copilot_files)}")
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
     if not scheme and sources.agents_md and not sources.project_claude_md:
@@ -3519,7 +3525,7 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
     return Finding(
         severity=no_source,
         check="layering",
-        message="Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available",
+        message="Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
     )
 
 
@@ -3597,17 +3603,19 @@ def _codex_sources(root: Path, sources: InstructionSources) -> list[str]:
 
 def _cloud_agent_sources(sources: InstructionSources) -> list[str]:
     """The root file the cloud agent selects, as its layering finding does: AGENTS.md, with the CLAUDE.md a redirecting
-    one sends it to, else CLAUDE.md, else GEMINI.md."""
+    one sends it to, else CLAUDE.md, else GEMINI.md; and Copilot's own files, which it reads beside that one."""
+    copilot_files = _copilot_files(sources)
     if sources.agents_md:
-        return ["AGENTS.md", *(_claude_md_files(sources) if sources.agents_redirects else [])]
-    return next(
+        return ["AGENTS.md", *(_claude_md_files(sources) if sources.agents_redirects else []), *copilot_files]
+    selected = next(
         ([name] for name, present in (("CLAUDE.md", sources.claude_md), ("GEMINI.md", sources.gemini_md)) if present),
         [],
     )
+    return [*selected, *copilot_files]
 
 
-def _jetbrains_sources(sources: InstructionSources) -> list[str]:
-    """The repository files JetBrains reads, Copilot's own; never CLAUDE.md or AGENTS.md."""
+def _copilot_files(sources: InstructionSources) -> list[str]:
+    """The instruction file and folder of Copilot's own, which are all JetBrains reads."""
     return [
         name
         for name, present in (
@@ -3623,7 +3631,7 @@ def _vscode_sources(sources: InstructionSources) -> list[str]:
     generated-layout.md's surface table gives them."""
     return [
         name for name, present in (("CLAUDE.md", sources.claude_md), ("AGENTS.md", sources.agents_md)) if present
-    ] + _jetbrains_sources(sources)
+    ] + _copilot_files(sources)
 
 
 def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
@@ -3646,7 +3654,7 @@ def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
     if "vscode" in surfaces:
         names.update(_vscode_sources(sources))
     if "jetbrains" in surfaces:
-        names.update(_jetbrains_sources(sources))
+        names.update(_copilot_files(sources))
     if "cloud_agent" in surfaces:
         names.update(_cloud_agent_sources(sources))
     if "code_review" in surfaces:

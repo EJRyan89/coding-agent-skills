@@ -745,12 +745,54 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         result = self._audit({".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n"})
         self.assertEqual(
             [
-                ("WARNING", "Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available"),
+                (
+                    "WARNING",
+                    "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions "
+                    "available",
+                ),
                 ("WARNING", "Copilot CLI/app: no instruction sources available"),
             ],
             sorted((f.severity, f.message) for f in result.findings if "no instruction" in f.message),
         )
         self.assertEqual([], self._checks(result, "ERROR"))
+
+    def test_copilots_own_instruction_files_are_sources_of_the_cloud_agent(self) -> None:
+        # GitHub's custom-instructions-support page has the cloud agent read them beside its agent instruction file, so
+        # neither a repository without one nor an AGENTS.md redirecting to nothing leaves it without instructions.
+        copilot: dict[str, str | bytes] = {".github/copilot-instructions.md": AGENTS_TEXT}
+        path_specific: dict[str, str | bytes] = {
+            ".github/instructions/a.instructions.md": "---\napplyTo: '**'\n---\nRules\n"
+        }
+        for files, names in (
+            (copilot, ".github/copilot-instructions.md"),
+            (path_specific, ".github/instructions"),
+            ({**copilot, **path_specific}, ".github/copilot-instructions.md, .github/instructions"),
+        ):
+            for redirect in (False, True):
+                for scheme in (False, True):
+                    with (
+                        self.subTest(names=names, redirect=redirect, scheme=scheme),
+                        tempfile.TemporaryDirectory() as folder,
+                    ):
+                        root = Path(folder)
+                        _write_fixture(root, {**files, **({"AGENTS.md": REDIRECTING_AGENTS} if redirect else {})})
+                        found = audit.check_instruction_layering(root, {"surfaces": ["cloud_agent"]}, scheme=scheme)
+                        self.assertEqual(
+                            [("INFO", None, f"Cloud agent: effective sources: {names}")],
+                            [(f.severity, f.path, f.message) for f in found if f.message.startswith("Cloud agent")],
+                        )
+
+    def test_copilots_own_files_leave_the_cloud_agents_choice_of_agent_file_named(self) -> None:
+        for name, message in (
+            ("AGENTS.md", "Cloud agent: effective root source: AGENTS.md"),
+            ("CLAUDE.md", "Cloud agent: no AGENTS.md, CLAUDE.md selected directly"),
+            ("GEMINI.md", "Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative"),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {name: AGENTS_TEXT, ".github/copilot-instructions.md": AGENTS_TEXT})
+                found = audit.check_instruction_layering(root, {"surfaces": ["cloud_agent"]}, scheme=False)
+                self.assertEqual([message], [f.message for f in found if f.message.startswith("Cloud agent")])
 
     def test_the_no_source_severity_is_an_error_only_inside_the_scheme(self) -> None:
         self.assertEqual(("ERROR", "WARNING"), (audit.no_source_severity(True), audit.no_source_severity(False)))
@@ -978,7 +1020,11 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                         "AGENTS.override.md masks CLAUDE.md — Codex loads the root override instead of AGENTS.md or a "
                         "fallback",
                     ),
-                    ("ERROR", "Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available"),
+                    (
+                        "ERROR",
+                        "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions "
+                        "available",
+                    ),
                 ],
             ),
             (
@@ -4334,7 +4380,12 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "JetBrains: no .github/copilot-instructions.md or path-specific "
             "instructions — JetBrains cannot load CLAUDE.md directly",
         ),
-        ("ERROR", "layering", None, "Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available"),
+        (
+            "ERROR",
+            "layering",
+            None,
+            "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
+        ),
         (
             "ERROR",
             "layering",
@@ -5583,7 +5634,6 @@ class GeneratedLayoutReferenceTests(unittest.TestCase):
         self.assertEqual(set(), documented - set(audit.MANIFEST_ALLOWED_PATHS))
 
     def test_the_surface_tables_instruction_columns_agree_with_the_layering_resolvers(self) -> None:
-        # The cloud agent's resolver selects its agent instruction file only, so its other columns are not compared.
         resolvers: dict[str, Callable[[Path, audit.InstructionSources], audit.Finding]] = {
             "JetBrains": lambda _, sources: audit._layering_jetbrains(sources)[0],
             "Copilot app": lambda _, sources: audit._layering_copilot_cli(sources, "ERROR")[0],
@@ -5597,11 +5647,10 @@ class GeneratedLayoutReferenceTests(unittest.TestCase):
             ".github/copilot-instructions.md": {".github/copilot-instructions.md": "# Copilot\n"},
             "Path-specific": {".github/instructions/a.instructions.md": "---\napplyTo: '**'\n---\nRules\n"},
         }
-        compared = {"Cloud agent": 2}
         for row in self._table("### Copilot surface capabilities"):
             if row[0] not in resolvers:
                 continue
-            for column, cell in list(zip(columns, row[1:], strict=False))[: compared.get(row[0], len(columns))]:
+            for column, cell in zip(columns, row[1:], strict=False):
                 with self.subTest(surface=row[0], column=column), tempfile.TemporaryDirectory() as temp:
                     root = Path(temp)
                     _write_fixture(root, columns[column])
@@ -6044,8 +6093,11 @@ class ReviewLinesTests(unittest.TestCase):
             "CLAUDE.md",
         ]
         for surface, expected in (
-            # The cloud agent selects the nearest AGENTS.md, else CLAUDE.md, else GEMINI.md.
-            ("cloud_agent", ["AGENTS.md"]),
+            # The cloud agent selects the nearest AGENTS.md, else CLAUDE.md, else GEMINI.md, beside Copilot's own files.
+            (
+                "cloud_agent",
+                [".github/copilot-instructions.md", ".github/instructions/a.instructions.md", "AGENTS.md"],
+            ),
             # JetBrains reads Copilot's own files, never CLAUDE.md or AGENTS.md.
             ("jetbrains", [".github/copilot-instructions.md", ".github/instructions/a.instructions.md"]),
             ("vscode", every),
@@ -6060,6 +6112,7 @@ class ReviewLinesTests(unittest.TestCase):
             ({"CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["CLAUDE.md"]),
             # Without a root AGENTS.md or CLAUDE.md, GEMINI.md; the cloud agent never reads .claude/CLAUDE.md.
             ({".claude/CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["GEMINI.md"]),
+            ({".github/copilot-instructions.md": AGENTS_TEXT}, [".github/copilot-instructions.md"]),
         ]
         for selected, expected in cloud_cases:
             with self.subTest(selected=sorted(selected)):
