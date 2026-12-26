@@ -654,6 +654,21 @@ def _replace(
     fsops.move(source_path, destination)
 
 
+def changed_roots(entries: list[PlanEntry]) -> list[str]:
+    """The root of each item carrying the plan out changes, once each, in the plan's order."""
+    return list(dict.fromkeys(entry.kind.root for entry in entries if _changes(entry.action)))
+
+
+def _changes(action: Action) -> bool:
+    match action:
+        case "REMOVE" | "RENAME" | "INSTALL" | "UPDATE" | "ADOPT" | "REPLACE":
+            return True
+        case "UNCHANGED" | "SKIP" | "PRESERVE" | "KEEP" | "DROP":
+            return False
+        case _:
+            assert_never(action)
+
+
 def carry_out(record: journal.Journal, paths: Paths, staging_dir: Path, entry: PlanEntry) -> None:
     """Make the one filesystem change the plan entry names; unchanged, skipped, preserved, kept, and dropped items
     need none."""

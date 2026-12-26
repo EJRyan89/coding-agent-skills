@@ -236,7 +236,7 @@ expect_not_deployed "git cannot list the variables"
 # lines exactly.
 expect_listed() {
   local listed
-  listed=$(printf '%s\n' "$OUTPUT" | awk 'NR > 1 && ($0 == "fake deploy ran" || /^CROSSED /) { exit } NR > 1')
+  listed=$(awk 'NR > 1 && ($0 == "fake deploy ran" || /^CROSSED /) { exit } NR > 1' <<<"$OUTPUT")
   [ "$listed" = "$1" ] || fail "$2: expected the commits:"$'\n'"$1"$'\n'"got: $OUTPUT"
 }
 

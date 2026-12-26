@@ -74,6 +74,7 @@ LEFT_ASIDE = ".deploy.lock.stale.*"
 # What a failed open of the lock file and a failed read of the record name, in the deployment and in its dry run alike.
 OPEN_THE_LOCK = "open the deployment lock"
 READ_THE_RECORD = "read the deployment lock's record"
+MAKE_THE_RECORD = "make the deployment lock's record"
 
 
 @dataclass(frozen=True)
@@ -382,7 +383,8 @@ def check_holder(paths: Paths, probe: ProcessProbe = platform_support.process_st
     """Judge the lock as acquire judges it, taking and changing nothing, for the dry run: wait as acquire waits while
     another process holds the file lock, then refuse, refuse a record acquire refuses, and warn of what the deployment
     would remove. The file lock is tried and let go at once when it is free. Anything but a regular file in the lock
-    file's place, a link included, and a stat or open that fails are refused with the line acquire gives."""
+    file's place, a link included, a stat or open that fails, and a lock file or a deployer folder this account cannot
+    write are refused with the line acquire gives."""
 
     def free() -> bool | None:
         _lock_file_of_its_kind(paths)
@@ -390,14 +392,21 @@ def check_holder(paths: Paths, probe: ProcessProbe = platform_support.process_st
 
     try:
         _waiting(paths, free)
+        refusal = platform_support.refused_write(paths.lock_file)
     except file_lock.FileLockError as exc:
         raise _unlockable(paths, exc) from exc
     except OSError as exc:
         raise os_error(exc, OPEN_THE_LOCK) from exc
+    if refusal is not None:
+        raise os_error(refusal, OPEN_THE_LOCK)
     try:
-        _judge_left_record(paths, probe)
+        judged = _judge_left_record(paths, probe)
+        # The run moves a stale record aside, and makes its own, in the deployer folder.
+        refusal = platform_support.refused_write(paths.lock_dir if judged is None else paths.deployer_dir)
     except OSError as exc:
         raise os_error(exc, READ_THE_RECORD) from exc
+    if refusal is not None:
+        raise os_error(refusal, MAKE_THE_RECORD) if judged is None else _stale_kept(paths, refusal)
 
 
 def held_now(paths: Paths) -> bool:
@@ -456,6 +465,15 @@ def _moved_record(aside: Path) -> Judged | None:
         return None
 
 
+def _stale_kept(paths: Paths, error: OSError) -> DeployError:
+    return DeployError(
+        f"ERROR: Could not remove the stale lock {platform_support.normalize(paths.lock_dir)}: "
+        f"{error.strerror or error}.",
+        "Delete it once no deployment is running, then retry.",
+        see_recovery(LOCK),
+    )
+
+
 def _remove_stale(paths: Paths, token: str, judged: Judged) -> None:
     """Remove the record judged stale, holding the file lock.
 
@@ -470,12 +488,7 @@ def _remove_stale(paths: Paths, token: str, judged: Judged) -> None:
     except FileNotFoundError:
         return  # Gone meanwhile; making this run's record decides whether another deployer took it.
     except OSError as exc:
-        raise DeployError(
-            f"ERROR: Could not remove the stale lock {platform_support.normalize(paths.lock_dir)}: "
-            f"{exc.strerror or exc}.",
-            "Delete it once no deployment is running, then retry.",
-            see_recovery(LOCK),
-        ) from exc
+        raise _stale_kept(paths, exc) from exc
     moved = _moved_record(aside)
     if moved != judged:
         try:
@@ -514,7 +527,7 @@ def _make_record(paths: Paths, token: str, probe: ProcessProbe) -> None:
         # Only a deployer from before the file lock makes a record without holding it.
         raise _running(_read_info(paths.lock_dir).get("pid")) from None
     except OSError as exc:
-        raise os_error(exc, "make the deployment lock's record") from exc
+        raise os_error(exc, MAKE_THE_RECORD) from exc
     _write_metadata(paths, token, probe)
 
 

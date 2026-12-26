@@ -126,6 +126,10 @@ COMMANDS_ALLOWED = {
     "subprocess_runner": "the default Copilot CLI runner, which this module's calls reach through _run_bounded, "
     "where the policy reads the program each passes",
 }
+PLATFORM_ALLOWED = {
+    "USERPROFILE": "gives the Copilot process a home of its own by both names a program may read one from, `HOME` and "
+    "this, on every platform alike"
+}
 # The messages that name a command's exit status without its output, with the reason.
 REASON_ALLOWED = {
     "_require_copilot_result": "Copilot runs on a prompt that carries the pull request's diff, title, comments, and "

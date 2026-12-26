@@ -31,6 +31,11 @@ from process_exit import stated_exit
 
 from .errors import DeployError, os_error, see_recovery
 
+# The presence reads here that read a path they cannot stat as nothing there, each with why that is the answer.
+PRESENCE_ALLOWED = {
+    "refused_write": "os.access answers whether this account may write, asked only of what file_presence just found "
+    "there; False refuses, so a path it cannot stat is never read as one the run could write",
+}
 # The platforms the deployer runs on, by sys.platform.
 SUPPORTED_PLATFORMS = {"win32": "Windows", "linux": "Linux", "darwin": "macOS"}
 WINDOWS = sys.platform == "win32"
@@ -45,7 +50,6 @@ WINDOWS_ROOT = re.compile(r"^[A-Za-z]:/$")
 # A POSIX absolute path: one leading slash, since POSIX leaves the meaning of a path that starts with two to the system.
 POSIX_ABSOLUTE = re.compile(r"^/(?!/)")
 POSIX_ROOT = re.compile(r"^/$")
-GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?:/(.*))?$", re.DOTALL)
 DRIVE_PATH = re.compile(r"^([A-Za-z]):(.*)$", re.DOTALL)
 # The longest command line CreateProcess accepts, in characters. A tool given one path per file batches below it.
 COMMAND_LINE_LIMIT = 32_767
@@ -302,11 +306,7 @@ def normalize_path_input(value: str) -> str:
     return normalized
 
 
-def from_shell_path(value: str) -> str:
-    """Translate a Git Bash drive path such as /c/Tools into C:/Tools; leave every other path unchanged, and every
-    path off Windows, where /c/Tools is a directory of its own."""
-    match = GIT_BASH_DRIVE.match(value) if WINDOWS else None
-    return f"{match.group(1).upper()}:/{match.group(2) or ''}" if match else value
+from_shell_path = path_keys.from_shell_path
 
 
 def to_shell_path(value: str) -> str:
@@ -488,6 +488,21 @@ def refuse_existing_destination(destination: Path) -> None:
     """
     if RENAME_REPLACES and file_presence.is_occupied(destination):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination))
+
+
+def refused_write(path: Path) -> PermissionError | None:
+    """The refusal this account would meet writing the file at `path`, making an entry in the folder there, or making
+    either where nothing is there, or None; it changes nothing. The refusal names `path`, or the first missing folder on
+    the way to it, and always gives the reason as permission denied. A path in a folder this account cannot search
+    raises its OSError. Its stated limit: on Windows only a read-only file is refused, since the operating system does
+    not tell os.access of an access list."""
+    missing, place = path, path
+    while not file_presence.is_occupied(place):
+        missing, place = place, place.parent
+    needed = os.W_OK | os.X_OK if file_presence.is_directory(place, other_is_absent=True) else os.W_OK
+    if os.access(place, needed, effective_ids=os.access in os.supports_effective_ids):
+        return None
+    return PermissionError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(missing))
 
 
 def is_link_or_junction(path: str | os.PathLike[str]) -> bool:

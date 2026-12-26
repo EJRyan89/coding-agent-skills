@@ -837,6 +837,8 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     f"deployer/files.py:12 names LOCALAPPDATA{move}",
                     f"deployer/files.py:12 names ProgramFiles{move}",
                     f"deployer/files.py:12 names os.name{move}",
+                    "skills/alpha/scripts/tool.py:2 names sys.platform; move it into one of ejryan89-skill-core's seam "
+                    "modules, or state why in its PLATFORM_ALLOWED",
                     f"tests/known_failure_issues.py:1 names LOCALAPPDATA{move}",
                     f"tests/run_validation.py:1 names APPDATA{move}",
                     f"tests/validation/fsops_platform.py:10 names USERPROFILE{move}",
@@ -1011,12 +1013,14 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 platform_code_problems(root),
             )
 
-    def test_platform_policy_reads_skill_core_modules_but_its_suites_and_its_seam_modules(self) -> None:
+    def test_platform_policy_reads_every_skills_scripts_but_the_suites_and_skill_cores_seam_modules(self) -> None:
         # ejryan89-skill-core holds platform behavior a skill's script needs too, in the seam modules CLAUDE.md names,
         # which the policy leaves whole as it leaves platform_support, whether or not one names a token; any other of
-        # its modules is held to its own PLATFORM_ALLOWED, and its suites, like tools/' suites under tests/tools/, and
-        # other skills' scripts are not read.
+        # its modules, and every other skill's, shipped or this repository's own, is held to its own PLATFORM_ALLOWED.
+        # Suites, like tools/' suites under tests/tools/, are not read.
         core = "skills/ejryan89-skill-core/scripts"
+        platform = "import sys\n\nWINDOWS = sys.platform == 'win32'\n"
+        allowed = 'PLATFORM_ALLOWED = {"sys.platform": "a reason"}\n'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_fixture_tree(
@@ -1030,14 +1034,26 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     f"{core}/job_tree.py": "import ctypes\nimport sys\n\nWINDOWS = sys.platform == 'win32'\n",
                     f"{core}/path_keys.py": "VALUE = 1\n",
                     f"{core}/test_held.py": "import sys\n\nWINDOWS = sys.platform == 'win32'\n",
-                    "skills/other/scripts/tool.py": "import sys\n\nWINDOWS = sys.platform == 'win32'\n",
+                    "skills/other/scripts/tool.py": platform,
+                    "skills/other/scripts/parts/nested.py": platform,
+                    "skills/other/scripts/sanctioned.py": platform + allowed,
+                    "skills/other/scripts/stale.py": allowed,
+                    "skills/other/scripts/job_tree.py": platform,
+                    "skills/other/scripts/test_tool.py": platform,
+                    ".claude/skills/own/scripts/tool.py": platform,
+                    ".claude/skills/own/scripts/test_tool.py": platform,
                 },
             )
+            remedy = "move it into one of ejryan89-skill-core's seam modules, or state why in its PLATFORM_ALLOWED"
             self.assertEqual(
                 [
-                    f"{core}/held.py:1 names pathlib.PureWindowsPath; move it into one of ejryan89-skill-core's seam "
-                    "modules, or state why in its PLATFORM_ALLOWED",
+                    f".claude/skills/own/scripts/tool.py:3 names sys.platform; {remedy}",
+                    f"{core}/held.py:1 names pathlib.PureWindowsPath; {remedy}",
+                    f"skills/other/scripts/job_tree.py:3 names sys.platform; {remedy}",
+                    f"skills/other/scripts/parts/nested.py:3 names sys.platform; {remedy}",
+                    f"skills/other/scripts/tool.py:3 names sys.platform; {remedy}",
                     f"{core}/stale.py: PLATFORM_ALLOWED allows sys.platform, which it no longer names",
+                    "skills/other/scripts/stale.py: PLATFORM_ALLOWED allows sys.platform, which it no longer names",
                 ],
                 platform_code_problems(root),
             )
@@ -1667,6 +1683,35 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     f"deployer/renamed.py:2 writes with refusing_rename.rename_or_refuse{route}",
                     f"deployer/renamed.py:6 writes with refusing_rename.rename_refusing_existing{route}",
                     f"deployer/renamed.py:7 writes with refusing_rename.rename_or_refuse{route}",
+                ],
+                filesystem_write_problems(root),
+            )
+
+    def test_filesystem_write_policy_counts_skill_cores_tree_removal_outside_fsops(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deployer/removed.py": "import shutil\n"
+                    "\n"
+                    "import tree_removal\n"
+                    "\n"
+                    "\n"
+                    "def run(path):\n"
+                    "    tree_removal.remove_tree(path)\n"  # 7
+                    "    shutil.rmtree(path, onexc=tree_removal.retry_writable)\n",  # 8, each call and value of it
+                    "deployer/fsops.py": "import tree_removal\n\n\n"
+                    "def remove(path):\n"
+                    "    tree_removal.remove_tree(path)\n",
+                },
+            )
+            route = "; route it through deployer/fsops.py"
+            self.assertEqual(
+                [
+                    f"deployer/removed.py:7 writes with tree_removal.remove_tree{route}",
+                    f"deployer/removed.py:8 writes with shutil.rmtree{route}",
+                    f"deployer/removed.py:8 writes with tree_removal.retry_writable{route}",
                 ],
                 filesystem_write_problems(root),
             )
@@ -2912,7 +2957,8 @@ def test_tree_read_policy_reads_no_suite_in_a_policed_folder() -> None:
                 "deployer/platform_support.py",
                 "skills/ejryan89-skill-core/scripts/job_tree.py",
                 "tests/test_tool.py",
-                "skills/alpha/scripts/run.py",
+                "skills/alpha/scripts/test_run.py",
+                "skills/alpha/run.py",
             ),
             "no module this policy reads was read, so the platform code policy could not judge anything",
             id="platform code",
