@@ -775,6 +775,16 @@ class PipelineFixture(unittest.TestCase):
     def prepare(self, selector: str = SELECTOR, **options: Any) -> dict[str, Any]:
         return rp.prepare(selector, config_path=self.config_path, services=self.services, **options)
 
+    def add_report(self, manifest: Mapping[str, Any]) -> None:
+        """Have `manifest`, committed on a trusted branch, review the pull request, which now adds app/report.py."""
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "a second reviewer of the file")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        self.push({"app/report.py": "class Report:\n    pass\n"})
+
     @staticmethod
     def write_role_result(
         role: Mapping[str, Any],
@@ -3346,7 +3356,10 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(flags, request["prior_findings"][0]["flags"])
         role = ready["roles"][0]
         prompt = Path(role["prompt_file"]).read_text(encoding="utf-8")
-        self.assertIn(json.dumps(request["prior_findings"], indent=2, ensure_ascii=False), prompt)
+        # The prompt gives the finding without who raised it, which only the suite reads.
+        (given,) = request["prior_findings"]
+        self.assertEqual(["generic-review"], given.pop("sources"))
+        self.assertIn(json.dumps([given], indent=2, ensure_ascii=False), prompt)
         self.assertIn("A prior finding's `flags` are the user's judgment", prompt)
 
         self.write_role_result(
@@ -7260,13 +7273,7 @@ class ProfileModelTests(PipelineFixture):
         """The second review's record when `raiser` raises its finding in app/report.py, which python-review owns, in
         both reviews, linking the second to the first. With `owner_too`, python-review reports the same issue in the
         second, with the longer body a merge keeps. With `flagged`, a flag says the first review's finding is wrong."""
-        git(self.checkout, "switch", "-c", "trusted", self.base)
-        self.write({"review/specialists.json": json.dumps(manifest)})
-        git(self.checkout, "add", ".")
-        git(self.checkout, "commit", "-m", "a second reviewer of the file")
-        git(self.checkout, "switch", "feature")
-        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
-        self.push({"app/report.py": "class Report:\n    pass\n"})
+        self.add_report(manifest)
         body = "The Report class owns nothing"
         found = {**self.finding(), "path": "app/report.py", "line": 1, "title": "Report owns nothing", "body": body}
         first = self.prepare()
@@ -7836,6 +7843,177 @@ class ProfileModelTests(PipelineFixture):
         self.assertEqual(1, lines.count(note))
         self.assertEqual(within, [line for line in lines if line != note], "every other line as below the limit")
         self.assertTrue(any("/compare/" in call[-1] for call in self.github.calls), "the merge base is GitHub's")
+
+
+class PriorJudgeTests(PipelineFixture):
+    """Who judges a finding that several reviewers of app/report.py raised or could raise again, and what the record
+    keeps of it: python-review owns the file, and the generic reviewer's design pass or names-review also reviews it."""
+
+    PYTHON, GENERIC, NAMES = "python-review", "generic-review", "names-review"
+    BODY = "The Report class owns nothing"
+    LONGER = f"{BODY}, so no caller can tell who closes it, or when."
+
+    @classmethod
+    def manifest(
+        cls, *, design: bool = False, categories: bool = False, names: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The python specialist's manifest with a design pass, one category for every role, or names-review."""
+        manifest: dict[str, Any] = json.loads(json.dumps(SPECIALIST_MANIFEST))
+        (python,) = manifest["specialists"]
+        if design:
+            manifest["design_pass"] = {"include": [r"\.py$"]}
+        if categories:
+            manifest["finding_categories"] = ["Design", "Correctness"]
+        if names is not None:
+            manifest["specialists"].append({**python, "id": cls.NAMES, "category": "Names", **names})
+        return manifest
+
+    def found(self, manifest: Mapping[str, Any], body: str = BODY) -> dict[str, Any]:
+        category = {"category": "Design"} if "finding_categories" in manifest else {}
+        return {
+            **self.finding(),
+            "path": "app/report.py",
+            "line": 1,
+            "title": "Report owns nothing",
+            "body": body,
+            **category,
+        }
+
+    def first_review(self, manifest: Mapping[str, Any], raised: Mapping[str, str]) -> None:
+        """The first review, in which each reviewer in `raised` reports the problem in the body it names."""
+        self.add_report(manifest)
+        ready = self.prepare()
+        for role in ready["roles"]:
+            body = raised.get(role["id"])
+            self.write_role_result(role, findings=[] if body is None else [self.found(manifest, body)])
+        rp.finalize(ready["run"])
+
+    def judges(self, ready: Mapping[str, Any]) -> list[str]:
+        """The reviewers a prepared re-review hands v1's finding."""
+        plan = json.loads((Path(ready["run"]) / "work" / "plan.json").read_text(encoding="utf-8"))
+        return [role["id"] for role in plan["roles"] if "v1:F001" in role["prior_ids"]]
+
+    def review_again(
+        self, manifest: Mapping[str, Any], raisers: Sequence[str], said: Mapping[str, str] | None = None
+    ) -> tuple[list[str], ReviewRecord]:
+        """Who a full re-review hands v1's finding, and its record, once each reviewer in `raisers` reports the
+        problem again, linking v1's finding when handed it, and each one handed it gives the disposition `said`
+        names, still_present by default."""
+        lines = (self.checkout / "app/report.py").read_text(encoding="utf-8").count("\n")
+        self.push({"app/report.py": "class Report:\n" + "    title = ''\n" * lines})
+        ready = self.prepare(re_review=True, scope="full")
+        judges = self.judges(ready)
+        for role in ready["roles"]:
+            identity = role["id"]
+            link = {"repeats": "v1:F001"} if identity in judges else {}
+            disposition = (said or {}).get(identity, "still_present")
+            self.write_role_result(
+                role,
+                findings=[{**self.found(manifest), **link}] if identity in raisers else [],
+                dispositions=[{"finding_id": "v1:F001", "disposition": disposition, "rationale": f"{identity} looked."}]
+                if identity in judges
+                else [],
+            )
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(ready["run"])))
+        rp.finalize(ready["run"])
+        return judges, archived_record(self.archive, 12)
+
+    def assert_one_entry(self, record: ReviewRecord, state: str, *repeated: int) -> None:
+        """The ledger holds v1's finding alone, in `state`, repeated in each version `repeated` names."""
+        self.assertEqual(
+            [(1, "F001", state, [{"version": version, "id": "F001"} for version in repeated])],
+            [(entry["version"], entry["id"], entry["state"], entry["repeats"]) for entry in record["ledger"]],
+        )
+
+    def assert_merged_and_counted_once(self, longer: str, shorter: str, raiser: str) -> None:
+        """A finding both reviewers of the design file raised, whose merge keeps `longer`'s account and category, is
+        handed back to both, and counts once when `raiser` raises it again."""
+        manifest = self.manifest(design=True)
+        self.first_review(manifest, {longer: self.LONGER, shorter: self.BODY})
+        judges, record = self.review_again(manifest, [raiser])
+        self.assertEqual([self.PYTHON, self.GENERIC], judges)
+        self.assert_one_entry(record, "open", 2)
+
+    def test_a_merged_finding_raised_again_by_the_reviewer_whose_category_it_lost_is_counted_once(self) -> None:
+        self.assert_merged_and_counted_once(self.PYTHON, self.GENERIC, self.GENERIC)
+
+    def test_a_merged_finding_raised_again_by_the_owner_whose_category_it_lost_is_counted_once(self) -> None:
+        self.assert_merged_and_counted_once(self.GENERIC, self.PYTHON, self.PYTHON)
+
+    def test_a_merged_finding_raised_again_by_the_reviewer_whose_category_it_kept_is_counted_once(self) -> None:
+        self.assert_merged_and_counted_once(self.PYTHON, self.GENERIC, self.PYTHON)
+
+    def test_a_merged_finding_is_listed_for_each_reviewer_that_raised_it_in_that_reviewer_s_own_category(self) -> None:
+        # A reviewer is told that a link to a finding of another category is dropped, so listed in the category the
+        # merge kept, the finding would tell the other reviewer not to link it.
+        manifest = self.manifest(design=True)
+        self.first_review(manifest, {self.PYTHON: self.LONGER, self.GENERIC: self.BODY})
+        self.push({"app/report.py": "class Report:\n    title = ''\n"})
+        ready = self.prepare(re_review=True, scope="full")
+        listed = {}
+        for role in ready["roles"]:
+            prompt = Path(role["prompt_file"]).read_text(encoding="utf-8")
+            (finding,) = json.loads(prompt.partition("<prior_findings>\n")[2].partition("\n</prior_findings>")[0])
+            listed[role["id"]] = (finding["id"], finding["category"], "sources" in finding)
+        self.assertEqual(
+            {self.PYTHON: ("v1:F001", "Python", False), self.GENERIC: ("v1:F001", "General", False)}, listed
+        )
+        request = json.loads(Path(ready["request_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [("Python", [self.PYTHON, self.GENERIC])],
+            [(finding["category"], finding["sources"]) for finding in request["prior_findings"]],
+        )
+
+    def test_a_merged_finding_one_raises_in_v2_and_the_other_in_v3_is_counted_once(self) -> None:
+        manifest = self.manifest(design=True)
+        self.first_review(manifest, {self.PYTHON: self.LONGER, self.GENERIC: self.BODY})
+        self.review_again(manifest, [self.GENERIC])
+        judges, record = self.review_again(manifest, [self.PYTHON])
+        self.assertEqual([self.PYTHON, self.GENERIC], judges)
+        self.assert_one_entry(record, "open", 2, 3)
+
+    def assert_design_finding_counted_once(self, *raisers: str) -> None:
+        """A design finding the generic reviewer alone raised, under a manifest whose categories every role reports
+        in, is handed to it and to the file's owner, and counts once when `raisers` raise it again."""
+        manifest = self.manifest(design=True, categories=True)
+        self.first_review(manifest, {self.GENERIC: self.BODY})
+        judges, record = self.review_again(manifest, raisers)
+        self.assertEqual([self.PYTHON, self.GENERIC], judges)
+        self.assert_one_entry(record, "open", 2)
+
+    def test_a_design_finding_in_the_manifest_s_categories_raised_again_is_counted_once(self) -> None:
+        self.assert_design_finding_counted_once(self.GENERIC)
+
+    def test_a_design_finding_in_the_manifest_s_categories_the_owner_raises_too_is_counted_once(self) -> None:
+        self.assert_design_finding_counted_once(self.PYTHON)
+
+    def test_a_finding_of_the_second_specialist_that_matches_a_file_is_counted_once(self) -> None:
+        manifest = self.manifest(names={})
+        self.first_review(manifest, {self.NAMES: self.BODY})
+        judges, record = self.review_again(manifest, [self.NAMES])
+        self.assertEqual([self.NAMES], judges)
+        self.assert_one_entry(record, "open", 2)
+
+    def test_a_finding_its_reviewers_judge_differently_keeps_the_open_disposition_and_each_rationale(self) -> None:
+        manifest = self.manifest(design=True)
+        self.first_review(manifest, {self.PYTHON: self.LONGER, self.GENERIC: self.BODY})
+        _judges, record = self.review_again(manifest, [self.GENERIC], {self.PYTHON: "addressed"})
+        rationale = (
+            "python-review (addressed): python-review looked.\n\ngeneric-review (still_present): generic-review looked."
+        )
+        self.assertEqual(
+            [{"finding_id": "v1:F001", "disposition": "still_present", "rationale": rationale}],
+            record["prior_dispositions"],
+        )
+        self.assert_one_entry(record, "open", 2)
+
+    def test_a_finding_closes_only_when_no_reviewer_that_judged_it_still_sees_it(self) -> None:
+        manifest = self.manifest(design=True)
+        self.first_review(manifest, {self.PYTHON: self.LONGER, self.GENERIC: self.BODY})
+        _judges, record = self.review_again(manifest, [], {self.PYTHON: "addressed"})
+        self.assert_one_entry(record, "open")
+        _judges, record = self.review_again(manifest, [], {self.PYTHON: "addressed", self.GENERIC: "unable_to_verify"})
+        self.assert_one_entry(record, "closed")
 
 
 class ReviewerSourceTests(PipelineFixture):

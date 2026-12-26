@@ -2176,8 +2176,10 @@ PRIOR = {
     "line": 2,
     "title": "Empty input",
     "body": "An empty list sums to zero.",
+    "sources": ["generic"],
     "flags": [{"id": "RF-000001", "category": "false-positive", "rationale": "Zero is the intended total."}],
 }
+# As a prompt lists it: without its sources.
 PRIOR_TEXT = (
     "[\n"
     "  {\n"

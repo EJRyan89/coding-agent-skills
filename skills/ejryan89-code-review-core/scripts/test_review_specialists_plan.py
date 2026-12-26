@@ -1361,7 +1361,12 @@ class SpecialistTests(PlanFixture):
         for category in (rs.GENERIC_CATEGORY, "GENERAL"):
             with self.subTest(category=category):
                 self.work_reset()
-                found = {**PRIOR_DB, "path": "src/Generated/G.cs", "category": category}
+                found = {
+                    **PRIOR_DB,
+                    "path": "src/Generated/G.cs",
+                    "category": category,
+                    "sources": ["generic-review"],
+                }
                 self.request("re-review", prior=[found], comments=[{**COMMENT_CS, "path": "src/Generated/G.cs"}])
                 roles = self.design_plan(design_pass=design)
                 self.assertEqual([found["id"]], roles["generic-review"]["prior_ids"])

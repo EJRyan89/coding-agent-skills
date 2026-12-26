@@ -521,8 +521,8 @@ class CarriedFlag(TypedDict):
 
 
 class CarriedFinding(TypedDict):
-    """A prior finding a re-review disposes, as `carried_findings` builds it: its ledger ID and where it was last
-    reported, with the flags that name it, if any."""
+    """A prior finding a re-review disposes, as `carried_findings` builds it: its ledger ID, where it was last
+    reported, and every reviewer that raised it, with the flags that name it, if any."""
 
     id: str
     severity: Severity
@@ -532,6 +532,7 @@ class CarriedFinding(TypedDict):
     cited: NotRequired[Cited]
     title: NotRequired[str]
     body: str
+    sources: list[str]
     flags: NotRequired[list[CarriedFlag]]
 
 
@@ -1122,6 +1123,20 @@ def ledger_history(records: Iterable[ReviewRecord]) -> dict[int, list[LedgerEntr
     return history
 
 
+def _raised_by(entry: LedgerEntry, by_version: Mapping[int, ReviewRecord]) -> list[str]:
+    """The reviewers that raised an entry's finding, at first or in a repeat, in the order they did, as the records
+    given hold them."""
+    places = [_reference(entry), *entry["repeats"]]
+    raised = [
+        source_parts(finding["source"])
+        for place in places
+        if place["version"] in by_version
+        for finding in by_version[place["version"]]["findings"]
+        if finding["id"] == place["id"]
+    ]
+    return list(dict.fromkeys(reviewer for reviewers in raised for reviewer in reviewers))
+
+
 def carried_findings(records: Iterable[ReviewRecord], flags: Iterable[dict[str, Any]] = ()) -> list[CarriedFinding]:
     """The prior findings a re-review disposes: every open or unverified entry of the latest ledger, where it was
     last reported. A finding a review only judged stays here until a review closes it. An entry with flags in the
@@ -1163,6 +1178,7 @@ def carried_findings(records: Iterable[ReviewRecord], flags: Iterable[dict[str, 
             "line": finding["line"],
             "title": finding.get("title", ""),
             "body": finding["body"],
+            "sources": _raised_by(entry, by_version),
         }
         if "title" not in finding:
             del item["title"]

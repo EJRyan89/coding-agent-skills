@@ -247,6 +247,7 @@ class CarriedFindingTests(unittest.TestCase):
                         "line": 10,
                         "title": "Problem leak",
                         "body": "Problem leak breaks the rule.",
+                        "sources": ["generic"],
                     }
                 ],
                 carried,
