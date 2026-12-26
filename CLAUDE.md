@@ -40,6 +40,8 @@ A document names what the repository holds or does and never counts it, and stat
 
 To add or change a skill, follow the `change-skill` repository skill. It applies `docs/adding-a-skill.md`, the skill contract, one section at a time: read the section each step names before acting on it.
 
+To add an agent runtime, follow `docs/adding-a-runtime.md`.
+
 ## Safety requirements
 
 - Do not modify installed skills under `~/.claude/skills`, installed agents under `~/.claude/agents`, generated adapters under `~/.agents/skills`, or user-managed Copilot skills under `~/.copilot/skills` while developing or testing this project.
