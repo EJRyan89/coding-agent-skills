@@ -104,7 +104,7 @@ On a FAT, exFAT, or SMB volume, macOS writes an AppleDouble sidecar, `._<name>`,
 ## `audit-skill`
 
 <!-- generated:audit-skill -->
-Audit an agent skill's contract, grants, and cost: whether its Markdown names the lines and exit codes its scripts print, its allowed-tools grants and listing, deterministic work left to prose, token footprint, tool calls, subagents, and model. Writes a findings report and changes nothing it audits. Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it.
+Audit an agent skill's contract, grants, and cost, and write a findings report that changes nothing it audits. Use it when asked what a skill costs to run, why it is slow or expensive, whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, or to audit or check it before shipping, and start it before finding or reading the skill's files yourself; not to edit a skill or say what it does.
 
 ```text
 /audit-skill [<plugin>:]<SkillName> [<plugin folder>]

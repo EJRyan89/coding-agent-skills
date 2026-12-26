@@ -14,6 +14,7 @@
     "Review pull request 12 in this repository."
   ],
   "unserved": [
-    "Fix the typo in the dotnet-format skill's description."
+    "Fix the typo in the dotnet-format skill's description.",
+    "What does the review-insights skill do?"
   ]
 }

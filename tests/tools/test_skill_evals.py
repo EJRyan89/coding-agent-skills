@@ -8249,9 +8249,10 @@ def test_the_worked_trigger_scenario_draws_on_its_description_and_a_neighbour_s(
     neighbour = frontmatter.read(skill_evals_scenarios.REPOSITORY_ROOT / "skills" / "audit-ai-config" / "SKILL.md")
     # The requests ask what the description's "Use it when" sentence names, and the near misses what the neighbour's.
     assert (
-        "Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its "
-        "SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
-        in (description.string("description") or "")
+        "Use it when asked what a skill costs to run, why it is slow or expensive, whether its allowed-tools grants "
+        "are too broad, whether its SKILL.md names the lines its scripts print, or to audit or check it before "
+        "shipping, and start it before finding or reading the skill's files yourself; not to edit a skill or say what "
+        "it does." in (description.string("description") or "")
     )
     assert "Use it when asked to audit or check a repository's agent instructions or setup" in (
         neighbour.string("description") or ""
@@ -8261,8 +8262,11 @@ def test_the_worked_trigger_scenario_draws_on_its_description_and_a_neighbour_s(
     neighbours, unserved = spec_of(scenario)["near_misses"], spec_of(scenario)["unserved"]
     assert all("repository" in request for request in neighbours), neighbours
     assert scenario.near_misses == (*neighbours, *unserved)
-    # A request no skill serves, which names a skill as the requests do, so only the description tells them apart.
-    assert unserved == ["Fix the typo in the dotnet-format skill's description."]
+    # Requests no skill serves, which name a skill as the requests do, so only the description tells them apart.
+    assert unserved == [
+        "Fix the typo in the dotnet-format skill's description.",
+        "What does the review-insights skill do?",
+    ]
 
 
 # Every committed trigger scenario's folder: validation holds that each skill the model may start has one.
