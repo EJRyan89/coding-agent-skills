@@ -1,0 +1,10 @@
+{
+  "skill": "review-prs",
+  "reviewer": "review-repository",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": ".claude/skills/triage-issues/SKILL.md", "lines": [21], "severity": "SUGGESTION", "source": "skill-contract"},
+    {"kind": "finding", "path": ".claude/skills/triage-issues/SKILL.md", "lines": [22], "severity": "SUGGESTION", "source": "skill-contract"},
+    {"kind": "finding", "path": ".claude/skills/triage-issues/SKILL.md", "lines": [23], "severity": "SUGGESTION", "source": "skill-contract"}
+  ]
+}

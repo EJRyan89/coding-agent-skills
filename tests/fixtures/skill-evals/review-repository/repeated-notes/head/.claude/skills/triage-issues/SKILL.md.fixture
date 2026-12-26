@@ -1,0 +1,23 @@
+---
+name: triage-issues
+description: Group this repository's open issues by label. Use it when asked what is open or what to work on next.
+allowed-tools: Bash(gh issue list *) PowerShell(gh issue list *)
+---
+
+# Triage issues
+
+1. List the fifty issues opened last:
+
+   ```bash
+   gh issue list --state open --limit 50
+   ```
+
+2. When the listing is empty, say that no issue is open and stop.
+3. Group the issues by label: one with several labels goes under each of them, and one with none under Unlabeled.
+4. Name the first three issues of each group, each by its number and title.
+
+## Notes
+
+- An issue that has more than one label appears in every one of its groups.
+- If there is no open issue, tell the user so and end the run.
+- Give the number and the title of each issue you name.

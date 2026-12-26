@@ -5,9 +5,7 @@
 
 Without --root, the repository is the one holding the working directory, as the audit finds it.
 
-A --root holding `..` is taken by its text, each `..` dropping the name before it, as the audit takes it: an absolute
-one is read as written, and a relative one is first joined to the process's working directory, which can differ from a
-shell's cd when the shell reached its directory through a link, a stated limit.
+A --root holding `..` is read as the system opens it, as the audit reads it.
 
 This STARTS repository-configured commands, so run it only after the user explicitly
 authorizes operational validation of a trusted repository. Each stdio server declared in
@@ -94,7 +92,6 @@ from audit_ai_config import (
     read_mcp_json,
 )
 from bounded_process import Streaming, streaming
-from dotnet_solution import lexical_absolute
 from executable_locator import find_executable
 from flat_text import flat_text, single_line
 from path_containment import resolved_path
@@ -467,9 +464,8 @@ def main(arguments: list[str] | None = None) -> int:
         # The audit's own search for the repository holding the current directory.
         given, refusal = enclosing_checkout(Path.cwd())
     else:
-        # A root holding `..` is made absolute, each `..` taken as text, before a reader is bound to it, as the
-        # audit's is.
-        given = lexical_absolute(args.root) if ".." in args.root.parts else args.root
+        # A root holding `..` is resolved as the system opens it before a reader is bound to it, as the audit's is.
+        given = handshake_root(args.root) if ".." in args.root.parts else args.root
         refusal = not_a_checkout(given)
     if refusal is not None:
         print(single_line(f"FAILED {refusal}"))
