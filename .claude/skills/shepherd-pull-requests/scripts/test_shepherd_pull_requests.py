@@ -858,6 +858,18 @@ class HubTest(FixtureTestCase):
             f'HUB_DIFFERS "{self.hub.as_posix()}" it is 1 commit ahead of origin/main', self.line(lines, "HUB_DIFFERS")
         )
 
+    def test_a_tick_works_on_the_repository_git_fetches_from_whatever_the_configured_url_names(self) -> None:
+        # The rewrite sends git to GitHub, which a test never reaches, so only the checkout is read.
+        git("config", "--unset", f"url.{self.origin.as_posix()}.insteadOf", directory=self.hub)
+        for configured, base, rewritten, expected in (
+            (REMOTE_URL, "https://github.com/second/", "https://github.com/owner/", "second/repo"),
+            ("gh:owner/repo", "git@github.com:", "gh:", "owner/repo"),
+        ):
+            with self.subTest(configured=configured):
+                git("remote", "set-url", "origin", configured, directory=self.hub)
+                git("config", f"url.{base}.insteadOf", rewritten, directory=self.hub)
+                self.assertEqual(expected, shepherd.locate(GitClient(), self.hub).repository)
+
     def test_an_origin_with_more_than_one_url_is_refused_before_github_is_asked(self) -> None:
         # `git config --get` answers the last URL, while git fetches from the first.
         git("config", "--add", "remote.origin.url", "https://github.com/other/repo", directory=self.hub)
@@ -901,6 +913,13 @@ class HubTest(FixtureTestCase):
             ],
             lines,
         )
+
+    def test_a_hub_with_no_origin_is_refused_before_github_is_asked(self) -> None:
+        git("remote", "remove", "origin", directory=self.hub)
+        gh = StubGh([pull(12)])
+        status, lines = self.tick(gh)
+        self.assertEqual((1, [f"FAILED {self.hub.as_posix()} has no origin remote"]), (status, lines))
+        self.assertEqual([], gh.calls)
 
     def test_an_origin_on_another_host_holding_a_token_is_named_with_it_redacted(self) -> None:
         git("remote", "set-url", "origin", "https://SECRETTOK@gitlab.example/o/r", directory=self.hub)

@@ -158,9 +158,12 @@ class DefaultBranchTests(CleanupTestCase):
         self.assertIsNone(rc.name_with_owner(rc.Services(), root), "a URL that names no GitHub repository")
         git(root, "config", "url.https://github.com/Owner/.insteadOf", "https://example.invalid/owner/")
         self.assertEqual("Owner/name", rc.name_with_owner(rc.Services(), root), "through insteadOf")
+        git(root, "remote", "set-url", "origin", "https://github.com/Owner/Name.git")
+        git(root, "config", "url.https://github.com/Fork/.insteadOf", "https://github.com/Owner/")
+        self.assertEqual("Fork/Name", rc.name_with_owner(rc.Services(), root), "the repository git fetches from")
         (root / ".git" / "config").write_text("[core\nbogus\n", encoding="utf-8")
         with self.assertRaisesRegex(
-            rc.CleanupError, f"^git config failed in {re.escape(str(root))}: .*bad config line 1"
+            rc.CleanupError, f"^reading origin's URL failed in {re.escape(str(root))}: .*bad config line 1"
         ):
             rc.name_with_owner(rc.Services(), root)
 

@@ -1452,6 +1452,44 @@ class SweepTests(SweepFixture):
         self.assertEqual("refs/heads/topic", git(self.clone, "symbolic-ref", "HEAD"))
         self.assertEqual([], facts(lines, "PLAN"))
 
+    def test_a_pull_request_merged_only_in_the_repository_origin_was_rewritten_from_deletes_nothing(self) -> None:
+        # origin names owner/repo and insteadOf has git fetch from second/repo, so the branch's commits are judged by
+        # second/repo's, and a pull request of owner/repo at the same tip proves nothing of them. The rewrite is set
+        # once the commits are fetched, since git reaches no GitHub repository here.
+        tip = self.finished_branch("done", merged=False)
+        git(self.clone, "fetch", "--quiet", "--prune", "origin")
+        git(self.clone, "config", "--unset", f"url.{self.remote.as_posix()}.insteadOf")
+        git(self.clone, "config", "url.https://github.com/second/repo.insteadOf", REMOTE_URL)
+        merged_in_first = self.github
+        asked: list[str] = []
+
+        def github(command: Sequence[str]) -> CommandResult:
+            if "--repo" in command:
+                asked.append(command[command.index("--repo") + 1])
+                if asked[-1] != "owner/repo":
+                    return CommandResult(0, "[]", "")
+            return merged_in_first(command)
+
+        plan = rc.build_plan(str(self.clone), str(self.repos), rc.Services(gh=github))
+        rc.save_plan(self.plan_file, plan)
+        self.assertEqual("NONE", self.branch_fact(plan_lines(plan, self.plan_file), "done")[2])
+        self.assertEqual(["second/repo"], asked)
+        _, applied = self.apply()
+        self.assertEqual(tip, self.tip("done"), applied)
+        self.assertEqual([], facts(applied, "DELETED"))
+
+    def test_a_branch_pushed_to_another_repository_than_origin_fetches_from_is_kept(self) -> None:
+        # With pushInsteadOf, git fetches from owner/repo and pushes to second/repo: the pull request is owner/repo's
+        # with its head in second/repo, a fork's, which never proves a branch finished.
+        tip = self.finished_branch("done", merged=False)
+        git(self.clone, "config", "url.https://github.com/second/repo.pushInsteadOf", REMOTE_URL)
+        self.assertEqual("owner/repo", rc.name_with_owner(rc.Services(), self.clone))
+        self.github.pulls["done"][0]["headRepositoryOwner"] = {"login": "second"}
+        planned, applied = self.clean()
+        self.assertEqual("NONE", self.branch_fact(planned, "done")[2])
+        self.assertEqual(tip, self.tip("done"), applied)
+        self.assertEqual([], facts(applied, "DELETED"))
+
     def test_an_origin_with_more_than_one_url_is_refused_before_github_is_asked(self) -> None:
         # `git config --get` answers the last URL, while git fetches from the first: GitHub would be asked about one
         # repository while the branches were judged by the other's commits.

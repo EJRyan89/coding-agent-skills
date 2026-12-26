@@ -1074,18 +1074,24 @@ class CheckCommandTests(Repository):
             (
                 ("remote", "get-url", "origin"),
                 GitResult(2, "", "error: No such remote 'origin'\n"),
-                "FAILED git remote: error: No such remote 'origin'",
+                "FAILED cannot read origin's URL: error: No such remote 'origin'",
             ),
             (
                 ("config", "-z", "--get-all", "remote.origin.url"),
                 GitResult(3, "", "error: could not lock config file\n"),
-                "FAILED git config: error: could not lock config file",
+                "FAILED cannot read origin's URL: error: could not lock config file",
             ),
         ):
             with self.subTest(marker=marker):
                 git_client = self.failing_git(*marker, result=result)
                 code, lines = self.run_script("check", *self.files_arguments(), git_client=git_client)
                 self.assertEqual((1, line), (code, lines[-1]), lines)
+
+    def test_a_base_whose_remote_has_no_url_is_a_failed_line(self) -> None:
+        # What `git config --get-all` answers for a setting that is not there.
+        git_client = self.failing_git("config", "-z", "--get-all", "remote.origin.url", result=GitResult(1, "", ""))
+        code, lines = self.run_script("check", *self.files_arguments(), git_client=git_client)
+        self.assertEqual((1, "FAILED origin has no URL"), (code, lines[-1]), lines)
 
     def test_body_and_title_problems_are_each_named(self) -> None:
         self.title.write_text("", encoding="utf-8")

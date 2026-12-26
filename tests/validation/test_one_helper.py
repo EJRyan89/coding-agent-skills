@@ -63,6 +63,7 @@ from one_helper import (
     pattern_functions,
     place_lookup_problems,
     pull_files_problems,
+    remote_url_problems,
     repository_problems,
     review_identity_problems,
     snapshot_path_problems,
@@ -797,6 +798,121 @@ PASSED_DIFF = {
 SANCTIONED_DIFF = (
     'WORKING_TREE_DIFF_ALLOWED = {"f": "a reason"}\n\n\ndef f(git):\n    return git.output(["diff", "-z", "HEAD"])\n'
 )
+
+
+# Each form of a read of a remote's URL the rule's paragraph names, which it refuses.
+REFUSED_REMOTE_URL = {
+    "get-url in a list": 'def f(git, d):\n    return git.output(["remote", "get-url", "origin"], directory=d)\n',
+    "get-url of a remote by value": 'def f(git, r):\n    return git.output(("remote", "get-url", r))\n',
+    "get-url one at a time": 'def f(root):\n    return git_output(root, "remote", "get-url", "origin")\n',
+    "get-url with an option": 'def f(git):\n    return git.output(["-C", "d", "remote", "-v", "get-url", "o"])\n',
+    "get-url after a starred element": 'def f(git, o):\n    return git.output([*o, "remote", "get-url", "origin"])\n',
+    "the arguments bound to a name first": (
+        'def f(git):\n    arguments = ["remote", "get-url", "origin"]\n    return git.output(arguments)\n'
+    ),
+    "a setting by --get": 'def f(git):\n    return git.output(["config", "--get", "remote.origin.url"])\n',
+    "a setting by --get-all": (
+        'def f(s, r):\n    return quiet(s, r, "config", "-z", "--get-all", "remote.origin.url")\n'
+    ),
+    "a setting by get": 'def f(git):\n    return git.output(["config", "get", "remote.origin.url"])\n',
+    "a setting named alone": 'def f(git):\n    return git.output(["config", "remote.origin.url"])\n',
+    "a setting in another case": 'def f(git):\n    return git.output(["config", "--get", "Remote.origin.URL"])\n',
+    "a formatted setting": 'def f(git, r):\n    return git.output(["config", "--get-all", f"remote.{r}.url"])\n',
+    "a setting bound to a name": (
+        'KEY = "remote.origin.url"\n\n\ndef f(git):\n    return git.output(["config", "--get", KEY])\n'
+    ),
+    "at module level": 'URL = git.output(["remote", "get-url", "origin"])\n',
+}
+# Reads through the helper, writes of a remote's URL, and arguments that read something else, which the rule passes.
+PASSED_REMOTE_URL = {
+    "through the helper": (
+        "from github_remote import remote_repository\n\n\n"
+        "def f(git, d):\n    return remote_repository(git, d).repository\n"
+    ),
+    "the remotes' names": 'def f(git):\n    return git.output(["remote"])\n',
+    "another remote subcommand": 'def f(git, u):\n    return git.output(["remote", "set-url", "origin", u])\n',
+    "a write of the setting": 'def f(git, u):\n    return git.output(["config", "remote.origin.url", u])\n',
+    "an added value": 'def f(git, u):\n    return git.output(["config", "--add", "remote.origin.url", u])\n',
+    "an unset": 'def f(git):\n    return git.output(["config", "--unset-all", "remote.origin.url"])\n',
+    "another setting of a remote": 'def f(git):\n    return git.output(["config", "--get", "remote.origin.fetch"])\n',
+    "a message naming the setting": 'def f(r):\n    return refuse(f"remote.{r}.url", "keep one")\n',
+    "a pattern matched against arguments": (
+        'def f(a):\n    match a:\n        case ["remote", "get-url", "origin"]:\n            return True\n'
+    ),
+}
+SANCTIONED_REMOTE_URL = (
+    'REMOTE_URL_READ_ALLOWED = {"f": "a reason"}\n\n\n'
+    'def f(git):\n    return git.output(["remote", "get-url", "origin"])\n'
+)
+
+
+class RemoteUrlTests(unittest.TestCase):
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture_tree(root, dict(files))
+            return remote_url_problems(root, [root / name for name in files])
+
+    def test_each_refused_form_fails(self) -> None:
+        for name, text in REFUSED_REMOTE_URL.items():
+            with self.subTest(name):
+                problems = self.problems({"tools/reader.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn(
+                    "reads a remote's URL itself; read the repository a remote names through "
+                    "skills/ejryan89-skill-core/scripts/github_remote.py's remote_repository",
+                    problems[0],
+                )
+
+    def test_each_passed_form_passes(self) -> None:
+        for name, text in PASSED_REMOTE_URL.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/reader.py": text}))
+
+    def test_only_the_helper_suites_and_scripts_are_not_read(self) -> None:
+        reader = 'def f(git):\n    return git.output(["remote", "get-url", "origin"])\n'
+        files = {
+            REPOSITORY_HELPER: reader,
+            "skills/x/scripts/test_reader.py": reader,
+            "skills/x/scripts/reader.sh": "git remote get-url origin\n",
+            "docs/reader.md": f"```python\n{reader}```\n",
+            "skills/x/scripts/reader.py": reader,
+        }
+        problems = self.problems(files)
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("skills/x/scripts/reader.py:2 f reads a remote's URL itself"), problems)
+
+    def test_an_allowance_beside_the_code_sanctions_its_scope_and_one_that_holds_nothing_or_no_reason_fails(
+        self,
+    ) -> None:
+        self.assertEqual([], self.problems({"tools/reader.py": SANCTIONED_REMOTE_URL}))
+        stale = SANCTIONED_REMOTE_URL.replace('{"f": "a reason"}', '{"f": "a reason", "g": "a reason"}')
+        empty = SANCTIONED_REMOTE_URL.replace('"a reason"', '" "')
+        self.assertEqual(
+            [
+                "tools/stale.py: REMOTE_URL_READ_ALLOWED allows g, which holds nothing it sanctions; remove the entry",
+                "tools/empty.py: REMOTE_URL_READ_ALLOWED must map each function, class, or assignment to its reason",
+            ],
+            [*self.problems({"tools/stale.py": stale}), *self.problems({"tools/empty.py": empty})[:1]],
+        )
+
+    def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
+        limits = {
+            "joined with +": 'def f(git, r):\n    return git.output(["remote"] + ["get-url", r])\n',
+            "a setting joined with +": (
+                'def f(git, r):\n    return git.output(["config", "--get", "remote." + r + ".url"])\n'
+            ),
+            "ls-remote --get-url": 'def f(git):\n    return git.output(["ls-remote", "--get-url", "origin"])\n',
+            "remote -v": 'def f(git):\n    return git.output(["remote", "-v"])\n',
+            "config --list": 'def f(git):\n    return git.output(["config", "--list"])\n',
+            "config --get-regexp": (
+                'def f(git):\n    return git.output(["config", "--get-regexp", "^remote[.].*[.]url$"])\n'
+            ),
+            "the program named first": 'def f(run):\n    return run(["git", "remote", "get-url", "origin"])\n',
+        }
+        for name, text in limits.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/reader.py": text}))
 
 
 class WorkingTreeDiffTests(unittest.TestCase):
@@ -2407,6 +2523,12 @@ class ListingOrderTests(unittest.TestCase):
             "README.md",
             "no module this policy reads was read, so the Markdown escape policy could not judge anything",
             id="markdown escape",
+        ),
+        pytest.param(
+            one_helper.remote_url_problems,
+            "README.md",
+            "no module this policy reads was read, so the remote URL policy could not judge anything",
+            id="remote URL",
         ),
         pytest.param(
             one_helper.repository_problems,
