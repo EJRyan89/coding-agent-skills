@@ -1589,15 +1589,12 @@ def unless_a_deployment_ran(paths: Paths, baseline: DryRunBaseline) -> Iterator[
         raise
 
 
-def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalEntry] | None]]:
-    """Each interrupted run the next deployment's recovery will meet, with the entries it will replay, or None where it
-    stops at the run's journal and the user must reconcile the run by hand.
-
-    Changes nothing. A run without journal entries is not listed, since recovery only deletes it, unless the manifest
-    cannot decide whether a run was committed (decided is false), when recovery stops at any run whose journal remains.
-    """
+def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, Entries | None]]:
+    """Each run folder that holds a journal, with the journal the next deployment's recovery will replay, or None where
+    it stops at the run's journal and the user must reconcile the run by hand, as at every one when the manifest cannot
+    decide whether a run was committed (decided is false). Changes nothing."""
     run_dirs = _listed_run_folders(paths)
-    journals: list[tuple[str, list[JournalEntry] | None]] = []
+    journals: list[tuple[str, Entries | None]] = []
     for run_dir in run_dirs:
         if platform_support.is_link_or_junction(run_dir):
             journals.append((run_dir.name, None))
@@ -1621,18 +1618,18 @@ def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalE
         except OSError:
             journals.append((run_dir.name, None))
             continue
-        if read.malformed is not None:
-            journals.append((run_dir.name, None))
-        elif read.entries:
-            journals.append((run_dir.name, read.entries))
+        journals.append((run_dir.name, None if read.malformed is not None else read))
     return journals
 
 
 def parsed_runs(paths: Paths) -> list[tuple[str, bool]]:
     """Each interrupted run the next deployment's recovery will meet, with whether it can replay the run's journal:
-    the journal's own verdict, before any step judges what stands on disk. Changes nothing."""
+    the journal's own verdict, before any step judges what stands on disk. A run that recorded no change is left out,
+    since recovery only deletes it. Changes nothing."""
     decided = _committed_run_id(paths) is not None
-    return [(run_id, entries is not None) for run_id, entries in _read_journals(paths, decided)]
+    return [
+        (run_id, read is not None) for run_id, read in _read_journals(paths, decided) if read is None or read.entries
+    ]
 
 
 @dataclass(frozen=True)
@@ -1648,6 +1645,13 @@ class PendingRun:
     cannot_tell: str | None = None
 
 
+def _unwritable_run(paths: Paths, run_id: str) -> tuple[str, ...]:
+    """The lines of a recovery that stops at the run's own folder because this account cannot write in it, or none."""
+    run_dir = paths.staging_root / run_id
+    refusal = platform_support.refused_write(run_dir)
+    return () if refusal is None else _recovery_failure(run_id, run_dir, refusal).lines
+
+
 def pending_runs(paths: Paths, *, replaced: bool = False) -> list[PendingRun]:
     """Each interrupted run the next deployment will reconcile, with whether it can do so without the user.
 
@@ -1655,18 +1659,26 @@ def pending_runs(paths: Paths, *, replaced: bool = False) -> list[PendingRun]:
     recovery's order, against a PreviewIO, which answers each read as the disk would stand after the steps before it
     and records their writes and lines instead of making them. One preview serves every run, as one recovery does,
     and a run's steps go on past one that stops, as _guarded's do, so a run is recoverable only when every step
-    reconciles. What the preview cannot see is a write that fails while recovery acts, such as of a file another
-    program holds open. A run whose steps meet a read the preview cannot answer as the disk would is one the dry run
-    cannot tell about, and so is every run after it whose journal recovery can replay, since each is judged on the
-    tree that run's recovery leaves. The dry run passes `replaced`, as for check_manifest_beside_runs.
+    reconciles. A run whose steps meet a read the preview cannot answer as the disk would is one the dry run cannot tell
+    about, and so is every run after it whose journal recovery can replay, since each is judged on the tree that run's
+    recovery leaves. A run whose own folder this account cannot write in is one recovery stops on, naming the journal
+    there where the line here names the folder. A run that recorded no change is listed only then. The dry run passes
+    `replaced`, as for check_manifest_beside_runs.
     """
     committed = _committed_run_id(paths, replaced=replaced)
     preview = PreviewIO()
     pending: list[PendingRun] = []
     untold: str | None = None  # the first run the dry run cannot tell about
-    for run_id, entries in _read_journals(paths, committed is not None):
-        if entries is None:
+    for run_id, read in _read_journals(paths, committed is not None):
+        if read is None:
             pending.append(PendingRun(run_id, recoverable=False))
+            continue
+        entries, unwritable = read.entries, _unwritable_run(paths, run_id)
+        # Recovery drops a cut last line before the first step, and deletes the journal after the last.
+        if unwritable and (read.torn is not None or not entries):
+            pending.append(PendingRun(run_id, recoverable=False, lines=unwritable))
+            continue
+        if not entries:
             continue
         if untold is not None:
             reason = f"recovery of run {untold} comes first, and the dry run cannot tell what it leaves"
@@ -1681,7 +1693,9 @@ def pending_runs(paths: Paths, *, replaced: bool = False) -> list[PendingRun]:
             untold = run_id
             pending.append(PendingRun(run_id, recoverable=False, cannot_tell=preview.cannot_tell))
             continue
-        pending.append(PendingRun(run_id, recoverable, tuple(preview.lines[before:])))
+        if recoverable:
+            preview.report(unwritable)
+        pending.append(PendingRun(run_id, recoverable and not unwritable, tuple(preview.lines[before:])))
     return pending
 
 

@@ -7,8 +7,9 @@ made before it, holds those writes in memory instead of making them, and records
 steps print. Recovery and finalization pass DiskIO, which is the calls the steps made before they took one, so what
 they do and print is unchanged.
 
-What the preview cannot see is a write that fails while recovery acts, such as of a file another program holds open.
-A read it cannot answer as the disk would, it records, so the dry run says it cannot tell rather than answer.
+A write this account's own access refuses, the preview refuses as the disk would. What it cannot see is a write that
+fails for another reason while recovery acts, such as of a file another program holds open. A read it cannot answer as
+the disk would, it records, so the dry run says it cannot tell rather than answer.
 """
 
 from __future__ import annotations
@@ -188,7 +189,8 @@ class PreviewIO:
 
     A move refuses a destination where something stands, with fsops.move's FileExistsError, and a source where
     nothing does, or a destination whose folder is not there, with the FileNotFoundError fsops.move raises, naming
-    the source and then the destination. Following a link the preview moved into another folder is refused with an
+    the source and then the destination. A write in a place platform_support.refused_write refuses this account raises
+    the disk's PermissionError. Following a link the preview moved into another folder is refused with an
     OSError naming the path, since a relative link there leads elsewhere than it did, and so is a hash or listing of a
     folder the preview changed something inside, and a path resolved through a copy it moved; recovery's steps hash
     and list only copies and roots they move whole. Each is a read the preview cannot answer as the disk would, not one
@@ -344,6 +346,15 @@ class PreviewIO:
 
     # Writes, kept in memory.
 
+    def _refuse_unwritable(self, place: Path, named: Path, destination: Path | None = None) -> None:
+        """Raise the PermissionError the disk would for a write of `named`, and a move's `destination`, in `place`. A
+        place the preview made is this account's own."""
+        found = self._found(place, follow=True)
+        refusal = None if found.disk is None else platform_support.refused_write(found.disk)
+        if refusal is not None:
+            second = None if destination is None else os.fspath(destination)
+            raise PermissionError(refusal.errno, refusal.strerror, os.fspath(named), None, second)
+
     def _set(self, path: Path, entry: _Entry) -> None:
         for other in self._below(path):
             del self._changed[other]
@@ -369,6 +380,12 @@ class PreviewIO:
             raise FileNotFoundError(
                 errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(source), None, os.fspath(destination)
             )
+        written_in = [source.parent, destination.parent]
+        if self._key(source.parent) != self._key(destination.parent) and not self.is_link_or_junction(source):
+            # A folder moved into another records which folder holds it, so the move writes in it too.
+            written_in += [source] if self.is_directory(source, other_is_absent=True) else []
+        for place in written_in:
+            self._refuse_unwritable(place, source, destination)
         inside = list(self._moved_inside(source, destination))
         self._set(destination, _Entry(destination, found.disk, found.made))
         for moved, entry in inside:
@@ -381,12 +398,14 @@ class PreviewIO:
     def remove_file(self, path: Path) -> None:
         if not self.is_occupied(path):
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(path))
+        self._refuse_unwritable(path.parent, path)
         self._set(path, _Entry(path))
 
     def remove_empty_folder(self, path: Path) -> None:
         """fsops.remove_empty_folder's refusal of a folder that holds anything, after the preview's changes."""
         if self.listing(path):
             raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), os.fspath(path))
+        self._refuse_unwritable(path.parent, path)
         self._set(path, _Entry(path))
 
     def recorded_lines(self, journal_file: Path) -> list[str]:
@@ -396,6 +415,7 @@ class PreviewIO:
         return [*on_disk, *self._recorded.get(self._key(journal_file), [])]
 
     def record_line(self, journal_file: Path, line: str) -> None:
+        self._refuse_unwritable(journal_file, journal_file)
         self._recorded.setdefault(self._key(journal_file), []).append(line)
 
     def make_directories(self, path: Path) -> None:
@@ -406,6 +426,8 @@ class PreviewIO:
             if self.is_occupied(folder):
                 raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(folder))
             missing.append(folder)
+        if missing:
+            self._refuse_unwritable(missing[-1].parent, missing[-1])
         for folder in reversed(missing):
             self._set(folder, _Entry(folder, made=True))
 

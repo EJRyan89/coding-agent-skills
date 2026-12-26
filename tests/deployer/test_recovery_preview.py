@@ -22,6 +22,7 @@ import file_presence
 import path_keys
 from harness import backup_entry, install_entry, make_directory_link, tree_state
 from test_recovery_migration import RecoveryTestCase
+from test_write_access import DENIABLE, FOLDERS_DENIABLE, read_only
 
 from deployer import fsops, hashing, journal, lock, platform_support
 from deployer.errors import DeployError, see_recovery
@@ -478,6 +479,62 @@ class PreviewIOTests(unittest.TestCase):
         self.preview.relocate(self.alpha, beta)
         with self.assertRaises(FileNotFoundError):
             self.preview.relocate(self.alpha, self.root / "again")
+
+    @FOLDERS_DENIABLE
+    def test_a_write_the_disk_refuses_this_account_is_refused_as_the_disk_refuses_it(self) -> None:
+        beta = self.root / "beta"
+        inside, moved, run = self.alpha / "SKILL.md", beta / "alpha", beta / "made" / "run"
+        sub = self.alpha / "sub"
+        beta.mkdir()
+        sub.mkdir()
+        self.laid_out()
+        writes: tuple[tuple[str, Path, Callable[[RecoveryIO], None]], ...] = (
+            ("moved out of", self.root, lambda disk: disk.relocate(self.alpha, moved)),
+            ("moved into", beta, lambda disk: disk.relocate(self.alpha, moved)),
+            ("moved to another folder", self.alpha, lambda disk: disk.relocate(self.alpha, moved)),
+            ("a file deleted", self.alpha, lambda disk: disk.remove_file(inside)),
+            ("a folder deleted", self.alpha, lambda disk: disk.remove_empty_folder(sub)),
+            ("folders made", beta, lambda disk: disk.make_directories(run)),
+        )
+        for name, place, write in writes:
+            with self.subTest(name):
+                with read_only(place):
+                    with self.assertRaises(PermissionError) as previewed:
+                        write(PreviewIO())
+                    with self.assertRaises(PermissionError) as refused:
+                        write(DISK)
+                self.assertEqual(
+                    (refused.exception.errno, refused.exception.strerror),
+                    (previewed.exception.errno, previewed.exception.strerror),
+                )
+                self.assertEqual(
+                    (refused.exception.filename, refused.exception.filename2),
+                    (previewed.exception.filename, previewed.exception.filename2),
+                )
+        with read_only(self.alpha):
+            # A folder keeps its place in the folder that holds it, so the same folder renamed is not written in.
+            PreviewIO().relocate(self.alpha, self.root / "alpha.deploying-bak")
+            # What the preview moved is written in where it stands on disk, and what it made is this account's own.
+            preview = PreviewIO()
+            preview.make_directories(run)
+            preview.relocate(self.alpha, self.root / "aside")
+            with self.assertRaises(PermissionError):
+                preview.remove_file(self.root / "aside" / "SKILL.md")
+        with read_only(beta):
+            made = PreviewIO()
+            made.make_directories(self.root / "run")
+            made.relocate(self.alpha, self.root / "run" / "alpha")
+
+    @DENIABLE
+    def test_a_journal_this_account_cannot_write_takes_no_line(self) -> None:
+        journal_file = self.root / "journal.jsonl"
+        journal_file.write_text("", encoding="utf-8")
+        self.laid_out()
+        with read_only(journal_file):
+            for disk in (PreviewIO(), DISK):
+                with self.assertRaises(PermissionError) as refused:
+                    disk.record_line(journal_file, "{}")
+                self.assertEqual(str(journal_file), os.fspath(refused.exception.filename))
 
     def test_a_copy_moved_into_a_folder_and_a_made_folder_move_with_what_holds_them(self) -> None:
         beta = self.root / "beta"

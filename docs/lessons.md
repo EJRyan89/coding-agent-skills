@@ -1033,7 +1033,8 @@ or removed fails validation until its pattern follows it.
   so a run recovery would stop on is refused, with the lines its recovery will print, before
   `deployer.report:stop_for_pending_recovery` promises it. For the writes, `deployer.platform_support:refused_write`
   asks whether this account can write at a path, writing nothing: `deployer.lock:check_holder` asks it of the lock,
-  and `deployer.journal:refuse_unwritable` of every other place the run writes, in the order it writes them.
+  `deployer.journal:refuse_unwritable` of every other place whose refusal would stop the run, in the order it writes
+  them, and `deployer.recovery_io:PreviewIO` and `deployer.journal:pending_runs` of those that would stop a recovery.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   a table of each state the deployment refuses before it recovers, each with a pending recovery beside it and without,
   `tests/deployer/test_source_validation.py::OtherCheckoutTests::test_a_dry_run_with_take_over_source_from_a_linked_worktree_is_refused_as_the_deployment_refuses_it`,
