@@ -350,8 +350,7 @@ def anything_at(root: Path, path: Path) -> bool:
 def found_file(root: Path, path: Path) -> bool:
     """Whether a regular file is at `path`, for a check that only names or counts what it finds. One whose stat fails,
     or something else in its place, is not found here: the inventory, or the check that reads the file, reports it as
-    an ERROR, so the audit never passes by it, and Path.is_file, which raises the stat's error before Python 3.14 and
-    answers False from it, is not asked."""
+    an ERROR, so the audit never passes by it."""
     try:
         return file_at(root, path)
     except OSError:

@@ -55,6 +55,7 @@ from suite_discovery import (
     unsuited_script_problems,
     untested_module_problems,
 )
+from test_path_keys import comparing_paths_as_windows
 from toolchain import find_git_bash
 from validation_support import REPOSITORY_ROOT, SUITE_NAME_PATTERNS, is_test_script, write_fixture_tree
 
@@ -1684,6 +1685,14 @@ class PytestConfigurationPolicy(unittest.TestCase):
                 )
         # A folder no suite sits in or below is never searched.
         self.assertEqual([], self.problems({**suites, "docs/pytest.ini": ""}))
+
+    def test_the_files_below_the_root_are_named_in_one_order_on_every_platform(self) -> None:
+        files = {"pyproject.toml": PINNED_TABLE}
+        for folder in ("alpha", "Zeta"):
+            files |= {f"tests/{folder}/test_a.py": "def test_a():\n    pass\n", f"tests/{folder}/pytest.ini": ""}
+        with comparing_paths_as_windows():
+            named = [problem.split()[0] for problem in self.problems(files)]
+        self.assertEqual(["tests/Zeta/pytest.ini", "tests/alpha/pytest.ini"], named)
 
     def test_the_walk_up_from_a_suite_stops_below_the_root(self) -> None:
         beside = (

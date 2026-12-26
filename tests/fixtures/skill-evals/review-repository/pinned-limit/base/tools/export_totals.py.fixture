@@ -1,0 +1,30 @@
+"""Print the data rows of the report exports a listing names.
+
+    python -B export_totals.py <listing>
+
+Prints one `ROWS <name> <rows>` line per export the listing names.
+The exporter adds each export it writes to the listing, one path to a line, so one it wrote again is listed again.
+"""
+
+from __future__ import annotations
+
+import csv
+import sys
+from pathlib import Path
+
+
+def data_rows(path: Path) -> int:
+    """How many rows an export holds below its header."""
+    with path.open(encoding="utf-8", newline="") as file:
+        return max(0, sum(1 for _ in csv.reader(file)) - 1)
+
+
+def main(argv: list[str]) -> int:
+    exports = [Path(line) for line in Path(argv[0]).read_text(encoding="utf-8").splitlines() if line]
+    for path in exports:
+        print(f"ROWS {path.name} {data_rows(path)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

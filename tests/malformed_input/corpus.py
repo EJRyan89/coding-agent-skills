@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from path_keys import path_order
 from test_permission_denial import can_deny_access, link_privilege_withheld
 
 # Past the int-to-string limit Python applies to a decimal integer, 4300 digits by default.
@@ -288,7 +289,7 @@ def entries(folder: Path) -> list[Path]:
     found: list[Path] = []
     for directory, folders, files in os.walk(folder, onerror=failed):
         found.extend(Path(directory) / name for name in [*folders, *files])
-    return sorted(found)
+    return sorted(found, key=path_order)
 
 
 @contextmanager

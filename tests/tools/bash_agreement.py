@@ -187,7 +187,7 @@ def rendered_fragments(directory: Path) -> list[str]:
     """The Bash a rendered skill holds, as the deployer checks it: each .sh or .bash file, and the body of each
     Markdown fence it substitutes as shell, each line as CommonMark gives it to the fence's content."""
     fragments: list[str] = []
-    for path in sorted(directory.rglob("*")):
+    for path in sorted(directory.rglob("*"), key=platform_support.path_order):
         suffix = path.suffix.casefold()
         if suffix in (".sh", ".bash"):
             fragments.append(path.read_text(encoding="utf-8"))

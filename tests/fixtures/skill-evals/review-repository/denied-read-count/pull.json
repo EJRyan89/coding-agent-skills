@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/review-bot",
+  "number": 34,
+  "title": "Refuse a result whose reviewer read no source",
+  "base_ref": "main",
+  "head_ref": "source-read",
+  "threads": [],
+  "body": "`check` can now ask `read_the_source` whether a reviewer read a file of the snapshot before it accepts the result.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

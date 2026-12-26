@@ -2132,12 +2132,6 @@ def scope_problems(policy: str, modules: Iterable[str], roots: Sequence[str], om
     return problems
 
 
-def path_order(path: PurePath) -> tuple[str, ...]:
-    """A path's place in a listing that is the same on every platform: its parts compared without regard to case, as
-    Windows compares paths, so a policy reports in one order wherever it runs."""
-    return tuple(part.casefold() for part in path.parts)
-
-
 def relative(path: Path) -> str:
     return path.relative_to(REPOSITORY_ROOT).as_posix()
 

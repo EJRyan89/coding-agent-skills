@@ -72,6 +72,7 @@ from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
 from module_assignments import assigned_names, sole_assignment
 from path_containment import posix_within
+from path_keys import path_order
 from powershell_commands import COMMANDS_RUN, SOURCES_VARIABLE, UNREAD_WORD
 from powershell_commands import command_words as powershell_command_words
 from powershell_startup import POWERSHELL_PROGRAMS, UnknownWord, startup_command
@@ -1809,11 +1810,11 @@ def _file_commands(
 
 def _skill_files(directory: Path) -> list[Path]:
     """A skill's files, without its tests."""
-    return sorted(
+    return [
         path
         for path in file_presence.matching(directory, "**/*")
         if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
-    )
+    ]
 
 
 NAMED_SCRIPT = re.compile(r"/([a-z0-9-]+)/scripts/([A-Za-z_]\w*)\.py\b")
@@ -3408,10 +3409,13 @@ def print_choke_point_problems(root: Path) -> list[str]:
     and no PRINT_ALLOWED entry sanctions, then each entry that sanctions nothing."""
     problems: list[str] = []
     paths = sorted(
-        path
-        for scripts in skill_script_directories(root)
-        for path in file_presence.matching(scripts, "*.py")
-        if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
+        (
+            path
+            for scripts in skill_script_directories(root)
+            for path in file_presence.matching(scripts, "*.py")
+            if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
+        ),
+        key=path_order,
     )
     if not paths:
         return [nothing_read("skill script", "print choke point")]
@@ -4244,12 +4248,15 @@ def script_contract_problems(root: Path) -> list[str]:
     problems: list[str] = []
     finder = _ConstantsFinder(root)
     paths = sorted(
-        path
-        for scripts in skill_script_directories(root)
-        for path in file_presence.matching(scripts, "*")
-        if path.suffix in {".py", ".sh", ".bash"}
-        and file_presence.is_present(path, other_is_absent=True)
-        and not is_test_script(path)
+        (
+            path
+            for scripts in skill_script_directories(root)
+            for path in file_presence.matching(scripts, "*")
+            if path.suffix in {".py", ".sh", ".bash"}
+            and file_presence.is_present(path, other_is_absent=True)
+            and not is_test_script(path)
+        ),
+        key=path_order,
     )
     if not paths:
         return [nothing_read("skill script", "script contract")]
@@ -4320,11 +4327,14 @@ def client_command_problems(root: Path) -> list[str]:
     problems: list[str] = []
     clients = skill_client_classes(root)
     paths = sorted(
-        path
-        for scripts in skill_script_directories(root)
-        for path in file_presence.matching(scripts, "**/*.py")
-        if not is_test_script(path)
-        and not posix_within(path.relative_to(root).as_posix(), SKILL_CORE_SCRIPTS, strict=True)
+        (
+            path
+            for scripts in skill_script_directories(root)
+            for path in file_presence.matching(scripts, "**/*.py")
+            if not is_test_script(path)
+            and not posix_within(path.relative_to(root).as_posix(), SKILL_CORE_SCRIPTS, strict=True)
+        ),
+        key=path_order,
     )
     if not paths:
         return [nothing_read("skill script", "client command")]
@@ -4483,10 +4493,13 @@ def started_checkers(reader: CommandReader, call: ast.Call) -> set[str]:
 def _checker_files(root: Path, files: list[Path]) -> list[tuple[Path, str]]:
     names = [(path, path.relative_to(root).as_posix()) for path in files if path.suffix == ".py"]
     return sorted(
-        (path, name)
-        for path, name in names
-        if not is_test_script(path)
-        and (is_validation_program(name) or any(posix_within(name, top) for top in CHECKER_ROOTS))
+        (
+            (path, name)
+            for path, name in names
+            if not is_test_script(path)
+            and (is_validation_program(name) or any(posix_within(name, top) for top in CHECKER_ROOTS))
+        ),
+        key=lambda found: path_order(found[0]),
     )
 
 

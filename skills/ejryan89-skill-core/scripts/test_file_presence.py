@@ -32,6 +32,8 @@ from file_presence import (
     refusal_reason,
     require,
 )
+from path_keys import path_order
+from test_path_keys import comparing_paths_as_windows
 from test_permission_denial import makes_file_links
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
@@ -519,7 +521,19 @@ class MatchingTests(unittest.TestCase):
     def test_it_matches_what_path_glob_matches_in_a_folder_it_can_list(self) -> None:
         for pattern in MATCHED_PATTERNS:
             with self.subTest(pattern=pattern):
-                self.assertEqual(sorted(self.root.glob(pattern)), matching(self.root, pattern))
+                self.assertEqual(sorted(self.root.glob(pattern), key=path_order), matching(self.root, pattern))
+
+    def test_a_listing_has_one_order_on_every_platform(self) -> None:
+        ordered = ["local/SKILL.md", "local/Zeta.md", "local/alpha.md", "local/references/steps.md", "local-two/A.md"]
+        tree = self.root / "ordered"
+        for name in ordered:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text("", encoding="utf-8")
+        with comparing_paths_as_windows():
+            found = matching(tree, "**/*.md")
+            entries = file_presence.listed(tree / "local")
+        self.assertEqual(ordered, [path.relative_to(tree).as_posix() for path in found])
+        self.assertEqual(["SKILL.md", "Zeta.md", "alpha.md", "references"], [path.name for path in entries])
 
     def test_two_names_the_file_system_keeps_apart_are_two_matches(self) -> None:
         # Windows' path comparison lowers the Kelvin sign to k, while NTFS and Linux's file systems keep the sign and K
@@ -701,10 +715,10 @@ class MatchingTests(unittest.TestCase):
                 ):
                     matching(folder, pattern)
 
-    def test_a_part_windows_reads_as_other_than_one_name_in_its_folder_is_refused_on_every_python(self) -> None:
-        # A drive before a character other than an ASCII letter, which pathlib reads as a drive from Python 3.12 on
-        # and as a name before; a stream of a file; a NUL; a trailing dot or space, which Windows drops; and a device
-        # name, alone or before an extension, in any part. Each is refused on every platform and Python version.
+    def test_a_part_windows_reads_as_other_than_one_name_in_its_folder_is_refused(self) -> None:
+        # A drive before a character other than an ASCII letter, which pathlib reads as a drive; a stream of a file; a
+        # NUL; a trailing dot or space, which Windows drops; and a device name, alone or before an extension, in any
+        # part. Each is refused on every platform.
         for pattern in (
             "1:x",
             "_:x",
@@ -770,7 +784,7 @@ class MatchingTests(unittest.TestCase):
     @LINKABLE
     def test_a_double_star_enters_no_link_to_a_folder_but_a_wildcard_part_does(self) -> None:
         (self.root / "linked").symlink_to(self.root / "sub", target_is_directory=True)
-        self.assertEqual(sorted(self.root.glob("**/c.py")), matching(self.root, "**/c.py"))
+        self.assertEqual(sorted(self.root.glob("**/c.py"), key=path_order), matching(self.root, "**/c.py"))
         self.assertIn(self.root / "linked" / "c.py", matching(self.root, "*/c.py"))
 
 

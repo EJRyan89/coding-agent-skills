@@ -1498,7 +1498,9 @@ def _run_folders(paths: Paths) -> list[Path]:
     """The folders in the staging root, by name: anything else there is no run, and an entry whose stat fails raises
     its OSError rather than reading as no run."""
     return [
-        path for path in sorted(paths.staging_root.iterdir()) if file_presence.is_directory(path, other_is_absent=True)
+        path
+        for path in sorted(paths.staging_root.iterdir(), key=platform_support.path_order)
+        if file_presence.is_directory(path, other_is_absent=True)
     ]
 
 
@@ -1679,7 +1681,9 @@ def journaled_runs(paths: Paths) -> list[tuple[str, bool]] | None:
         if not file_presence.is_directory(paths.staging_root):
             return []
         run_dirs = [
-            path for path in sorted(paths.staging_root.iterdir()) if file_presence.is_occupied(path / JOURNAL_FILE)
+            path
+            for path in sorted(paths.staging_root.iterdir(), key=platform_support.path_order)
+            if file_presence.is_occupied(path / JOURNAL_FILE)
         ]
     except OSError:
         return None

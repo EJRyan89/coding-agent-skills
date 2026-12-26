@@ -16,6 +16,7 @@ from file_presence import is_present
 from flat_text import flat_text
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import top_level_sections
+from path_keys import path_order
 from text_lines import text_lines
 from validation_support import REPOSITORY_ROOT, nothing_read, repository_files, repository_paths
 
@@ -99,7 +100,7 @@ def private_references(root: Path, paths: list[Path]) -> list[str]:
     if not paths:
         return [NO_FILES_SCANNED]
     found: list[str] = []
-    for path in sorted(paths):
+    for path in sorted(paths, key=path_order):
         relative = path.relative_to(root).as_posix()
         if PRIVATE_REFERENCE.search(relative):
             found.append(f"{flat_text(relative)}: path")
@@ -149,7 +150,7 @@ def dated_row_references(root: Path, paths: list[Path]) -> list[str]:
     if not paths:
         return [NO_FILES_SCANNED]
     found: list[str] = []
-    for path in sorted(paths):
+    for path in sorted(paths, key=path_order):
         relative = path.relative_to(root).as_posix()
         if path.suffix not in DATED_RECORD_SUFFIXES or relative.startswith(DATED_RECORD_EXEMPT):
             continue

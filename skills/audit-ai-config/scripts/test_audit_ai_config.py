@@ -37,7 +37,6 @@ import path_keys
 import pytest
 from folder_walk import SKIPPED_FOLDERS
 from markdown_sections import document_headings, markdown_section
-from test_path_containment import resolving_as_python_312
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from text_lines import LINE_BREAK
 
@@ -9797,13 +9796,11 @@ def os_stat_denied(target: Path) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def stat_denied(target: Path, *, older: bool, walked: bool = True) -> Iterator[None]:
+def stat_denied(target: Path, *, walked: bool = True) -> Iterator[None]:
     """Path.stat, os.stat, and os.lstat refuse `target` alone, as a file system does a path the audit may not examine,
-    and it cannot be listed either (listing_denied). Path.exists, is_file, and is_dir raise that error for it, as
-    before Python 3.14, when `older`, and answer False, as from 3.14 on, when not, and the os.path predicates answer
-    False, as they always have, so every Python the suite runs on meets a predicate left on the path as either does.
-    The folder walk's own examination of the entry is refused too, unless not `walked`, as when a listing found the
-    entry by its name alone."""
+    and it cannot be listed either (listing_denied). Path.exists, is_file, and is_dir, and the os.path predicates,
+    answer False for it. The folder walk's own examination of the entry is refused too, unless not `walked`, as when
+    a listing found the entry by its name alone."""
     real = Path.stat
 
     def refuse(path: object) -> None:
@@ -9818,10 +9815,7 @@ def stat_denied(target: Path, *, older: bool, walked: bool = True) -> Iterator[N
 
     def predicate(name: str) -> Callable[..., bool]:
         def answer(path: Path, *args: Any, **kwargs: Any) -> bool:
-            if path == target and not older:
-                return False
-            refuse(path)
-            return bool(predicates[name](path, *args, **kwargs))
+            return path != target and bool(predicates[name](path, *args, **kwargs))
 
         return answer
 
@@ -9901,12 +9895,6 @@ class UnexaminedPathTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    # Whether a predicate left on a refused path raises, as before Python 3.14, or answers False, as from 3.14 on.
-    OLDER = True
-
-    def denied(self, target: Path) -> contextlib.AbstractContextManager[None]:
-        return stat_denied(target, older=self.OLDER)
-
     # Each path the inventory reports when its stat fails, with what makes it there, which the stat then hides.
     INVENTORY_DENIED: ClassVar[dict[str, dict[str, str | bytes]]] = {
         "CLAUDE.md": {},
@@ -9924,7 +9912,7 @@ class UnexaminedPathTests(unittest.TestCase):
         for rel, files in self.INVENTORY_DENIED.items():
             with self.subTest(rel=rel):
                 _write_fixture(self.root, files)
-                with self.denied(self.root / rel):
+                with stat_denied(self.root / rel):
                     errors = [row for row in _finding_rows(audit.check_inventory(self.root)) if row[0] == "ERROR"]
                 self.assertEqual(
                     [("ERROR", "inventory", rel, f"{UNREAD} [Errno {errno.EACCES}] Access is denied: ")],
@@ -9944,7 +9932,7 @@ class UnexaminedPathTests(unittest.TestCase):
         for rel, files in rows:
             with self.subTest(rel=rel):
                 _write_fixture(self.root, files)
-                with self.denied(self.root / rel):
+                with stat_denied(self.root / rel):
                     findings = audit.audit(self.root).findings
                 self.assertEqual(
                     ["inventory"], [f.check for f in findings if f.path == rel and f.severity == "ERROR"], findings
@@ -10001,7 +9989,7 @@ class UnexaminedPathTests(unittest.TestCase):
                 continue
             with self.subTest(rel=rel, walked=walked):
                 _write_fixture(self.root, files)
-                with stat_denied(self.root / rel, older=self.OLDER, walked=walked):
+                with stat_denied(self.root / rel, walked=walked):
                     rows = _finding_rows(audit.check_inventory(self.root))
                     # The positive checks, such as those of the scope a repository's files show, take such a path for
                     # no find, leaving it to the ERROR, never raising its stat's error and ending the audit.
@@ -10065,7 +10053,7 @@ class UnexaminedPathTests(unittest.TestCase):
             with self.subTest(rel=rel):
                 # No name and no description: each check's own ERROR at the file.
                 _write_fixture(self.root, {rel: 'model = "x"\n' if rel.endswith(".toml") else "---\nx: y\n---\n"})
-                with self.denied(self.root / rel):
+                with stat_denied(self.root / rel):
                     errors = {row[1] for row in _finding_rows(run(self.root)) if row[0] == "ERROR" and row[2] == rel}
                 self.assertIn(check, errors)
 
@@ -10075,7 +10063,7 @@ class UnexaminedPathTests(unittest.TestCase):
         _write_fixture(self.root, {".claude/skills/demo/SKILL.md": "x"})
         with listing_denied(skills):
             self.assertEqual(([], [skills]), self._paths_and_unread(audit.skill_files(self.root, skills)))
-        with stat_denied(skill, older=self.OLDER, walked=False):
+        with stat_denied(skill, walked=False):
             self.assertEqual(([skill], [skill]), self._paths_and_unread(audit.skill_files(self.root, skills)))
 
     @staticmethod
@@ -10088,7 +10076,7 @@ class UnexaminedPathTests(unittest.TestCase):
         _write_fixture(self.root, {".claude/skills/demo/SKILL.md": "x"})
         with listing_denied(skills):
             self.assertEqual([(skills, str(_denied_error(skills)))], audit.skill_files(self.root, skills).unread)
-        with stat_denied(skill, older=self.OLDER, walked=False):
+        with stat_denied(skill, walked=False):
             self.assertEqual([(skill, str(_denied_error(skill)))], audit.skill_files(self.root, skills).unread)
 
     def test_the_files_of_a_listing_keep_its_links_out_and_what_it_could_not_list_or_examine(self) -> None:
@@ -10099,7 +10087,7 @@ class UnexaminedPathTests(unittest.TestCase):
         _write_fixture(self.root, {".claude/agents/reviewer.md": "x", ".claude/agents/nested/helper.md": "x"})
         _link_directory(Path(elsewhere.name).resolve(), agents / "linked")
         # A folder is no file, a link out stays one, and an entry whose stat fails is kept with its reason.
-        with stat_denied(reviewer, older=self.OLDER, walked=False):
+        with stat_denied(reviewer, walked=False):
             files = audit.regular_files(self.root, audit.list_directory(self.root, agents))
         self.assertEqual(
             ([reviewer], [agents / "linked"], [(reviewer, str(_denied_error(reviewer)))]),
@@ -10154,13 +10142,13 @@ class UnexaminedPathTests(unittest.TestCase):
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 _write_fixture(root, files)
-                with self.denied(root / rel):
+                with stat_denied(root / rel):
                     self.assertEqual(scope, audit.derive_file_scope(root))
 
     def test_code_review_takes_a_review_file_it_cannot_examine_for_no_source(self) -> None:
         _write_fixture(self.root, {"REVIEW.md": "x"})
         sources = audit._instruction_sources(self.root)
-        with self.denied(self.root / "REVIEW.md"):
+        with stat_denied(self.root / "REVIEW.md"):
             first = audit._layering_code_review(self.root, sources)[0]
         self.assertNotIn("REVIEW.md", first.message)
 
@@ -10178,7 +10166,7 @@ class UnexaminedPathTests(unittest.TestCase):
         # limitation is noted for it; the inventory reports the path as an ERROR.
         projection = self.root / ".github/agents/reviewer.md"
         _write_fixture(self.root, {".github/agents/reviewer.md": f"<!-- {OWNERSHIP} -->\n"})
-        with stat_denied(projection, older=self.OLDER, walked=False):
+        with stat_denied(projection, walked=False):
             rows = _finding_rows(audit.check_limitations(self.root, {}))
             with self.assertRaises(PermissionError):
                 audit.read_text(self.root, projection)
@@ -10207,14 +10195,14 @@ class UnexaminedPathTests(unittest.TestCase):
     def test_an_import_it_cannot_examine_is_a_warning_saying_so_never_a_missing_file(self) -> None:
         _write_fixture(self.root, {"docs/guide.md": "x"})
         self.assertEqual([], audit._missing_imports(self.root, "CLAUDE.md", ["docs/guide.md"]))
-        with self.denied(self.root / "docs/guide.md"):
+        with stat_denied(self.root / "docs/guide.md"):
             rows = _finding_rows(audit._missing_imports(self.root, "CLAUDE.md", ["docs/guide.md"]))
         self.assertEqual([("WARNING", "claude-memory", "CLAUDE.md")], [row[:3] for row in rows])
         self.assertTrue(rows[0][3].startswith("Import @docs/guide.md names a path that could not be examined"), rows)
 
     def test_a_canonical_source_it_cannot_examine_is_there_to_the_manifest_and_a_folder_is_not(self) -> None:
         manifest = json.loads((self.root / MANIFEST_PATH).read_text(encoding="utf-8"))
-        with self.denied(self.root / "CLAUDE.md"):
+        with stat_denied(self.root / "CLAUDE.md"):
             self.assertEqual("manifest", audit._validate_claude_manifest(self.root, manifest)[0])
         (self.root / "CLAUDE.md").unlink()
         (self.root / "CLAUDE.md").mkdir()
@@ -10226,7 +10214,7 @@ class UnexaminedPathTests(unittest.TestCase):
         with (
             contextlib.redirect_stdout(output),
             mock.patch.object(sys, "argv", ["audit_ai_config.py", "--root", str(self.root)]),
-            self.denied(self.root / ".git"),
+            stat_denied(self.root / ".git"),
         ):
             code = audit.main()
         self.assertEqual(1, code)
@@ -10246,7 +10234,7 @@ class UnexaminedPathTests(unittest.TestCase):
                 (self.root / rel).unlink()
 
     def test_a_skill_folder_that_cannot_be_examined_is_an_error_never_no_folder(self) -> None:
-        with self.denied(self.root / ".agents/skills"):
+        with stat_denied(self.root / ".agents/skills"):
             rows = _finding_rows(audit.check_copilot_configuration(self.root, {}))
         self.assertIn(
             ("ERROR", "copilot-config", ".agents/skills", "Could not list the directory: Access is denied"), rows
@@ -10258,7 +10246,7 @@ class UnexaminedPathTests(unittest.TestCase):
         self.assertEqual((None, "generator-scope-unreadable"), audit.derive_generator_scope(self.root))
         generator.rmdir()
         _write_fixture(self.root, {".github/scripts/ai_config.py": "TARGET_RUNTIMES = []\n"})
-        with self.denied(generator):
+        with stat_denied(generator):
             self.assertEqual((None, "generator-scope-unreadable"), audit.derive_generator_scope(self.root))
 
     def test_an_invocation_policy_that_is_a_folder_or_cannot_be_examined_is_a_problem_never_no_policy(self) -> None:
@@ -10271,7 +10259,7 @@ class UnexaminedPathTests(unittest.TestCase):
         _write_fixture(
             self.root, {".agents/skills/demo/agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"}
         )
-        with self.denied(policy):
+        with stat_denied(policy):
             self.assertEqual(
                 (True, problem.format("Access is denied")), audit._codex_implicit_invocation(self.root, policy)
             )
@@ -10303,7 +10291,7 @@ class UnexaminedPathTests(unittest.TestCase):
 
     def test_a_manifest_that_is_a_folder_or_cannot_be_examined_is_there_to_the_scope_check(self) -> None:
         manifest = self.root / MANIFEST_PATH
-        with self.denied(manifest):
+        with stat_denied(manifest):
             self.assertEqual("manifest-declared-only", audit.check_scope_and_roles(self.root, {})[0])
         manifest.unlink()
         manifest.mkdir()
@@ -10312,7 +10300,7 @@ class UnexaminedPathTests(unittest.TestCase):
     def test_an_artifact_that_is_a_folder_or_cannot_be_examined_could_not_be_read_never_is_missing(self) -> None:
         # Each is named by its own error, on one line, so a denied examination and a folder are told apart.
         prefix = "Generated artifact exists but could not be read: "
-        with self.denied(self.root / "AGENTS.md"):
+        with stat_denied(self.root / "AGENTS.md"):
             content, denied = audit._read_artifact(self.root, "AGENTS.md")
         self.assertIsNone(content)
         self.assertRegex(denied or "", f"^{re.escape(prefix)}\\[Errno 13\\] ")
@@ -10338,7 +10326,7 @@ class UnexaminedPathTests(unittest.TestCase):
     def test_codex_chooses_an_instruction_file_it_cannot_examine_as_holding_text_and_passes_a_folder_by(self) -> None:
         (self.root / "AGENTS.md").write_text("  \n", encoding="utf-8")
         self.assertEqual(("AGENTS.md", False), audit._codex_choice(self.root, self.root, []))
-        with self.denied(self.root / "AGENTS.md"):
+        with stat_denied(self.root / "AGENTS.md"):
             self.assertEqual(("AGENTS.md", True), audit._codex_choice(self.root, self.root, []))
         (self.root / "AGENTS.md").unlink()
         (self.root / "AGENTS.md").mkdir()
@@ -10370,24 +10358,22 @@ class PresenceAnswerTests(unittest.TestCase):
                 audit.found_folder(self.root, file),
             ),
         )
-        for older in (True, False):
-            with self.subTest(older=older):
-                with stat_denied(file, older=older):
-                    self.assertFalse(audit.found_file(self.root, file))
-                with stat_denied(folder, older=older):
-                    self.assertFalse(audit.found_folder(self.root, folder))
+        with stat_denied(file):
+            self.assertFalse(audit.found_file(self.root, file))
+        with stat_denied(folder):
+            self.assertFalse(audit.found_folder(self.root, folder))
 
     def test_the_ci_parity_signal_reads_workflow_files_alone_and_none_in_a_folder_it_cannot_examine(self) -> None:
         _write_fixture(self.root, {".github/workflows/notes.txt": "run: ai_config --check"})
         self.assertFalse(audit._has_ci_parity_workflow(self.root))
         _write_fixture(self.root, {".github/workflows/parity.yaml": "run: ai_config --check"})
         self.assertTrue(audit._has_ci_parity_workflow(self.root))
-        with stat_denied(self.root / ".github/workflows", older=False):
+        with stat_denied(self.root / ".github/workflows"):
             self.assertFalse(audit._has_ci_parity_workflow(self.root))
 
     def test_an_orphan_candidate_it_cannot_examine_leaves_the_next_one_checked(self) -> None:
         _setup_conforming_repo(self.root)
-        with stat_denied(self.root / ".github/copilot-instructions.md", older=False):
+        with stat_denied(self.root / ".github/copilot-instructions.md"):
             rows = _finding_rows(audit.check_orphans(self.root, {"artifacts": []}))
         self.assertIn(("WARNING", "orphan", "AGENTS.md", "Generated file is no longer listed in the manifest"), rows)
         self.assertNotIn(".github/copilot-instructions.md", [row[2] for row in rows])
@@ -10408,7 +10394,7 @@ class PresenceAnswerTests(unittest.TestCase):
         note = ("INFO", "limitation", ".github/agents/reviewer.md")
         self.assertIn(note, [row[:3] for row in _finding_rows(audit.check_limitations(self.root, {}))])
         (self.root / ".github/skills").mkdir()
-        with stat_denied(self.root / ".github/skills", older=False):
+        with stat_denied(self.root / ".github/skills"):
             rows = _finding_rows(audit.check_limitations(self.root, {}))
         self.assertIn(note, [row[:3] for row in rows])
 
@@ -10445,10 +10431,10 @@ class PresenceAnswerTests(unittest.TestCase):
                 ".claude/agents/second.md": "x",
             },
         )
-        with stat_denied(self.root / ".claude/skills", older=False):
+        with stat_denied(self.root / ".claude/skills"):
             rows = _finding_rows(audit._inventory_skill_directories(self.root))
         self.assertIn(("INFO", "inventory", ".agents/skills", "Skills found: second"), rows)
-        with stat_denied(self.root / ".github/agents", older=False):
+        with stat_denied(self.root / ".github/agents"):
             rows = _finding_rows(audit._inventory_agent_directories(self.root))
         self.assertIn(("INFO", "inventory", ".claude/agents", "Custom agent files found: second.md"), rows)
 
@@ -10510,12 +10496,6 @@ class PresenceAnswerTests(unittest.TestCase):
                 )
 
 
-class UnexaminedPathOnNewerPythonTests(UnexaminedPathTests):
-    """The same rows with each predicate left on a refused path answering False, as from Python 3.14 on."""
-
-    OLDER = False
-
-
 class UnlistableDirectoryTests(unittest.TestCase):
     """A directory the audit cannot list is a finding at that directory, never a traceback."""
 
@@ -10550,7 +10530,7 @@ class UnlistableDirectoryTests(unittest.TestCase):
         # names it too: whether a link on its way leads out cannot be told, so it is never read through one.
         agent = self.root / ".github/agents/reviewer.md"
         agent.write_text("---\nname: reviewer\n---\n", encoding="utf-8")
-        with stat_denied(agent, older=True):
+        with stat_denied(agent):
             inventory = audit.check_inventory(self.root)
             copilot = audit.check_copilot_configuration(self.root, {})
         self.assertIn(
@@ -10928,15 +10908,11 @@ class OutsideLinkTests(unittest.TestCase):
         self.assertFalse(audit.leaves_root(self.root, self.root))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    def test_a_symbolic_link_loop_inside_the_root_stays_inside_on_every_python_version(self) -> None:
-        # Python 3.12's Path.resolve raised RuntimeError for the loop, which leaves_root read as a path that cannot be
-        # resolved, so the audit warned that the loop leads out of the repository; from 3.13 on it stayed inside.
+    def test_a_symbolic_link_loop_inside_the_root_stays_inside(self) -> None:
         loop = self.root / "loop.md"
         loop.symlink_to(loop)
-        for version, resolving in (("this Python", contextlib.nullcontext), ("Python 3.12", resolving_as_python_312)):
-            with self.subTest(version), resolving():
-                self.assertFalse(audit.leaves_root(self.root, loop))
-                self.assertFalse(audit.leaves_root(self.root, loop / "inner.md"))
+        self.assertFalse(audit.leaves_root(self.root, loop))
+        self.assertFalse(audit.leaves_root(self.root, loop / "inner.md"))
 
 
 class UnreadInputTests(unittest.TestCase):

@@ -209,14 +209,14 @@ def _never(path: Path) -> bool:
 
 
 def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _never) -> list[Path]:
-    """The paths below `folder` a relative glob pattern matches, in path order, as `Path.glob` matches them: `*`, `?`,
-    and `[...]` within one name, and a `**` part before another any depth of folders, the folder itself included,
-    without entering a symbolic link to a folder. A name is compared as the folder that lists it compares names,
-    through path_keys' `name_matches`, so `*.md` matches `Notes.MD` on NTFS and macOS's default APFS and not on a
-    case-sensitive file system, whatever the platform, where `Path.glob` folds case on Windows alone. Nothing when
-    nothing is at `folder`, a link to nothing included, `NotADirectory` when something else is, and the `OSError` of a
-    folder it cannot list, where `Path.glob` matches nothing in it from Python 3.15 on. A pattern not of the one form
-    `_pattern_parts` accepts raises ValueError, so a pattern it never looked for is never read as matching
+    """The paths below `folder` a relative glob pattern matches, sorted by `path_keys.path_order`, as `Path.glob`
+    matches them: `*`, `?`, and `[...]` within one name, and a `**` part before another any depth of folders, the
+    folder itself included, without entering a symbolic link to a folder. A name is compared as the folder that lists
+    it compares names, through path_keys' `name_matches`, so `*.md` matches `Notes.MD` on NTFS and macOS's default
+    APFS and not on a case-sensitive file system, whatever the platform, where `Path.glob` folds case on Windows alone.
+    Nothing when nothing is at `folder`, a link to nothing included, `NotADirectory` when something else is, and the
+    `OSError` of a folder it cannot list, where `Path.glob` matches nothing in it from Python 3.15 on. A pattern not of
+    the one form `_pattern_parts` accepts raises ValueError, so a pattern it never looked for is never read as matching
     nothing.
 
     `skip` names the folders below `folder` a caller leaves out, such as `node_modules` or a folder of fixtures: one it
@@ -253,7 +253,7 @@ def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _neve
             if path_keys.name_matches(entry.name, part, base)
             and (last or (entry.is_dir() and not skip(Path(entry.path))))
         ]
-    return sorted({os.fspath(path): path for path in found}.values())
+    return sorted({os.fspath(path): path for path in found}.values(), key=path_keys.path_order)
 
 
 def _pattern_parts(pattern: str) -> tuple[str, ...]:
@@ -279,11 +279,11 @@ def _is_one_name(part: str) -> bool:
 
 
 def listed(folder: Path) -> list[Path]:
-    """The entries of `folder`, in path order, as `Path.iterdir` lists them, raising its `OSError` for a folder it
-    cannot list, a missing one included, but the AppleDouble sidecars and Finder's `.DS_Store` the module names, which
-    are the system's, not the folder's. An entry is examined only when its name starts with `._` and its sibling is
-    listed, or it is named exactly `.DS_Store`."""
-    return sorted(Path(entry.path) for entry in _without_system_files(_entries(folder)))
+    """The entries of `folder`, sorted by `path_keys.path_order`, as `Path.iterdir` lists them, raising its `OSError`
+    for a folder it cannot list, a missing one included, but the AppleDouble sidecars and Finder's `.DS_Store` the
+    module names, which are the system's, not the folder's. An entry is examined only when its name starts with `._` and
+    its sibling is listed, or it is named exactly `.DS_Store`."""
+    return sorted((Path(entry.path) for entry in _without_system_files(_entries(folder))), key=path_keys.path_order)
 
 
 def sidecars(folder: str | os.PathLike[str], names: Iterable[str]) -> set[str]:

@@ -861,7 +861,7 @@ class PolicySeconds(unittest.TestCase):
         lines = run_validation.policy_seconds_lines(result)
         self.assertEqual([f"ok   12.3s {passes.id()}", f"FAIL    0.4s {fails.id()}"], lines)
         # The recorder reads the passing check's line under its ID, and the failed one's not at all.
-        leg = "Windows shard 2/6, Python 3.12\tRun repository validation\t2026-12-10T06:17:04.4226827Z "
+        leg = "Windows shard 2/6, Python 3.14\tRun repository validation\t2026-12-10T06:17:04.4226827Z "
         log = "".join(f"{leg}{line}\n" for line in lines)
         self.assertEqual({"Windows": {passes.id(): 12.3}}, record_job_seconds.job_seconds_from_log(log))
 

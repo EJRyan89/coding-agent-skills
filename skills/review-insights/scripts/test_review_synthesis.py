@@ -36,6 +36,7 @@ from review_flags import add_flag, load_store, resolve_flag
 from review_io import PersistenceError, atomic_write_text
 from review_records import Finding, ReviewRecord, build_record, review_hashes, write_record_pair
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_path_keys import comparing_paths_as_windows
 from test_review_archive import unstatable
 from test_review_config import PI_HOST_REFUSAL, pi_session_refusal
 from test_review_insights import DECIDED_AT, LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, covered, record
@@ -1638,6 +1639,17 @@ class StageTests(unittest.TestCase):
             Path("b.json"): reviewed("2026-01-02T01:00:00+00:00", "earlier.md"),
         }
         self.assertEqual({"owner/repo": ["later.md"]}, review_guidance.guidance_files(["owner/repo"], records))
+
+    def test_two_records_of_one_moment_give_the_same_guidance_on_every_platform(self) -> None:
+        def reviewed(path: str) -> ReviewRecord:
+            adapter = {"name": "reviewer", "scope": "repository", "source_hashes": {path: "b" * 64}}
+            review = {"reviewed_at": "2026-01-01T00:00:00+00:00", "adapter": adapter}
+            return cast(ReviewRecord, {"repository": "owner/repo", "review": review})
+
+        records = {Path("alpha.json"): reviewed("alpha.md"), Path("Zeta.json"): reviewed("zeta.md")}
+        with comparing_paths_as_windows():
+            found = review_guidance.guidance_files(["owner/repo"], records)
+        self.assertEqual({"owner/repo": ["zeta.md"]}, found)
 
     def test_guidance_is_the_latest_record_of_each_repository_scoped_reviewer(self) -> None:
         def reviewed(name: str, scope: str, stamp: str, files: list[str]) -> ReviewRecord:

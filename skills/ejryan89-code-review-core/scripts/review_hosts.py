@@ -592,7 +592,7 @@ def run_copilot(
         run_directory, materialized_root, request_path, result_path, staging_path, diagnostic_path
     )
     request = _read_copilot_request(request_path)
-    source_resolved = _verified_copilot_source(run_directory, request, snapshot_stamp)
+    source_resolved, snapshot = _verified_copilot_source(run_directory, request, snapshot_stamp)
     execution_directory, environment = isolated_copilot_environment(
         isolation_root, base_environment, added_roots=copilot_added_roots(run_directory)
     )
@@ -604,6 +604,7 @@ def run_copilot(
         entrypoint_resolved,
         materialized_resolved,
         source_resolved,
+        snapshot,
         staging_path,
         entrypoint_analyzers_file(run_directory),
     )
@@ -686,9 +687,12 @@ def _read_copilot_request(request_path: Path) -> _CopilotRequest:
     return _CopilotRequest(request, source_snapshot, source_root, source_manifest, diff_path, repository, head_sha)
 
 
-def _verified_copilot_source(run_directory: Path, request: _CopilotRequest, stamp: str | None) -> Path:
-    """The resolved source snapshot root, once the diff and the snapshot are inside the run directory and the snapshot
-    verifies against the request's repository and head, and against `stamp` as far as it still holds."""
+def _verified_copilot_source(
+    run_directory: Path, request: _CopilotRequest, stamp: str | None
+) -> tuple[Path, dict[str, Any]]:
+    """The resolved source snapshot root and the snapshot's manifest, once the diff and the snapshot are inside the run
+    directory and the snapshot verifies against the request's repository and head, and against `stamp` as far as it
+    still holds."""
     run_resolved = strictly_resolved_path(run_directory)
     try:
         source_resolved = strictly_resolved_path(request.source_root)
@@ -705,13 +709,13 @@ def _verified_copilot_source(run_directory: Path, request: _CopilotRequest, stam
         raise RuntimeContractError("Copilot source snapshot manifest path is invalid")
     if request.source_snapshot.get("source_commit") != request.head_sha:
         raise RuntimeContractError("Copilot source snapshot commit is invalid")
-    verify_stamped_snapshot(
+    snapshot = verify_stamped_snapshot(
         request.source_root,
         expected_repository=request.repository,
         expected_commit=request.head_sha,
         stamp=stamp,
     )
-    return source_resolved
+    return source_resolved, snapshot
 
 
 def _copilot_version(
@@ -737,15 +741,15 @@ def _copilot_prompt(
     entrypoint_resolved: Path,
     materialized_resolved: Path,
     source_resolved: Path,
+    snapshot: Mapping[str, Any],
     staging_path: Path,
     analyzers: Path,
 ) -> str:
     """The prepared entrypoint's contracts, with the host's staging destination, the run's analyzer inventory at
-    `analyzers`, and no shell-based self-check or source commands. The caller has verified the reviewer and source
-    snapshot before rendering."""
+    `analyzers`, and no shell-based self-check or source commands. The caller has verified the reviewer and the source
+    snapshot, whose manifest is `snapshot`, before rendering."""
     request = {**request, "source_snapshot": {**request["source_snapshot"], "root": str(source_resolved)}}
     metadata = read_json(materialized_resolved / MATERIALIZATION_FILE, reviewer_written=True)
-    snapshot = read_json(source_resolved / SOURCE_SNAPSHOT_MANIFEST, reviewer_written=True)
     links = symbolic_links(parse_unified_diff(read_diff(Path(request["diff_path"]))), snapshot["excluded_paths"])
     try:
         prompt = render_entrypoint_prompt(

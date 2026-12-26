@@ -673,13 +673,13 @@ class SkillLayoutFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     f"agents/b.md:1 finds a file through $HOME; see {agents_doc}",
-                    "skills/alpha/references/deep/notes.md:1 reaches ../stranger without declaring it in skill_deps",
-                    "skills/alpha/references/deep/notes.md:1 names ${CLAUDE_SKILL_DIR}/../stranger/x.md, "
-                    "which does not exist",
                     f"skills/alpha/SKILL.md:1 names `scripts/` by a bare relative path; see {doc}",
                     f"skills/alpha/SKILL.md:3 names skill inner by its install path; see {doc}",
                     f"skills/alpha/SKILL.md:7 runs a script by a bare relative path; see {doc}",
                     f"skills/alpha/SKILL.md:13 runs a script by a bare relative path; see {doc}",
+                    "skills/alpha/references/deep/notes.md:1 reaches ../stranger without declaring it in skill_deps",
+                    "skills/alpha/references/deep/notes.md:1 names ${CLAUDE_SKILL_DIR}/../stranger/x.md, "
+                    "which does not exist",
                     f"skills/inner/SKILL.md:1 names `scripts/run.py` by a bare relative path; see {doc}",
                 ],
                 skill_path_problems(root),
