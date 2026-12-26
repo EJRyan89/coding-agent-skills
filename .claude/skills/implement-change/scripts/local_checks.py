@@ -60,8 +60,9 @@ Every line of its own is one fact:
     NOT_PASSED <name> <status>      the run failed with that exit status, or `timeout` when it ran past RUN_SECONDS
     READY                           every run passed
     NOT_READY <count>               how many runs did not pass
-    FAILED <reason>                 the script could not finish, such as an interpreter without one of
-                                    DEVELOPMENT_TOOLS, refused before the base is fetched
+    FAILED <reason>                 the script could not finish, such as an interpreter of another minor version than
+                                    the Python floor's, or one without one of DEVELOPMENT_TOOLS, each refused before
+                                    the base is fetched
 
 Exit status:
   0  every run passed: READY
@@ -76,6 +77,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 from console import run_main
+from python_floor import MINIMUM_PYTHON
 
 import argparse
 import ast
@@ -86,6 +88,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import IO
 
+import versions
 from bounded_process import non_interactive_environment, run_bounded
 from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitError
@@ -269,14 +272,27 @@ def run_check(check: Check, top: Path, branch: str, command: str) -> str:
     return f"PASSED {check.name}" if finished.returncode == 0 else f"NOT_PASSED {check.name} {finished.returncode}"
 
 
+def python_version() -> tuple[int, int, int]:
+    """The running interpreter's version, without its release level."""
+    return sys.version_info[:3]
+
+
 def missing_tools() -> list[str]:
     """Each of DEVELOPMENT_TOOLS this interpreter cannot import, in their order."""
     return [name for name in DEVELOPMENT_TOOLS if importlib.util.find_spec(name) is None]
 
 
 def local_checks(git: GitClient, repository: Path, options: argparse.Namespace) -> int:
-    """Refuse an interpreter that lacks a development tool, then fetch the base, run each check, print a line for each,
-    and return the exit status."""
+    """Refuse an interpreter of another minor version than the floor's, or that lacks a development tool, then fetch
+    the base, run each check, print a line for each, and return the exit status."""
+    version, floor = python_version(), versions.text(MINIMUM_PYTHON[:2])
+    if version[:2] != MINIMUM_PYTHON[:2]:
+        raise PullRequestError(
+            f"the interpreter {sys.executable} is Python {versions.text(version)}, and the local checks run on "
+            f"Python {floor}, the floor continuous integration runs every pull request on; make an environment with "
+            f"`python{floor} -m venv <folder>`, or `py -{floor} -m venv <folder>` on Windows, and set it up as "
+            '"Development environment" in .github/CONTRIBUTING.md says'
+        )
     missing = missing_tools()
     if missing:
         raise PullRequestError(

@@ -7884,8 +7884,9 @@ WINTYPES_LAYOUTS = frozenset(
 )
 # Each name the private _ctypes module holds, each referred to as _ctypes.<name>, judged once: owner-only, a name that
 # loads or frees a library, calls or makes a foreign function or its type, lays out memory, or reads a call's error;
-# or inert, one that measures, addresses, or converts a value. Every name a supported Python's _ctypes holds is one or
-# the other, so a name a release adds fails the fixture that reads dir(_ctypes) until it is judged here.
+# or inert, one that measures, addresses, or converts a value, or, as dllist does, names the libraries already loaded
+# and loads none. Every name a supported Python's _ctypes holds is one or the other, so a name a release adds fails the
+# fixture that reads dir(_ctypes) until it is judged here.
 CTYPES_PRIVATE_OWNER_ONLY = frozenset(
     {
         "Structure",
@@ -7939,6 +7940,7 @@ CTYPES_PRIVATE_INERT = frozenset(
         "Py_DECREF",
         "_unpickle",
         "_dyld_shared_cache_contains_path",
+        "dllist",
         "_cast_addr",
         "_memmove_addr",
         "_memset_addr",
@@ -8969,12 +8971,15 @@ class PythonChecksPolicies(unittest.TestCase):
         self.assertEqual(["max-complexity"], sorted(lint["mccabe"]))
         self.assertEqual(["max-args", "max-positional-args", "max-statements"], sorted(lint["pylint"]))
         self.assertEqual(["exclude", "format", "line-length", "lint", "target-version"], sorted(configuration))
+        # Behind the floor: from py314 the formatter writes `except A, B:`, which an older Python cannot compile, so an
+        # entry point would end there in a SyntaxError and never name the floor.
+        self.assertEqual("py313", configuration["target-version"])
         # ruff's default exclusions are emptied, so every Python file under the roots is formatted and linted.
         self.assertEqual([], configuration["exclude"])
 
     def test_type_check_configuration_is_pinned(self) -> None:
         configuration = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["mypy"]
-        self.assertEqual("3.12", configuration["python_version"])
+        self.assertEqual("3.14", configuration["python_version"])
         self.assertIs(True, configuration["explicit_package_bases"])
         # Default strictness, and no module, suite, or import is exempt; every root is also checked with --strict, as
         # [tool.validation] lists them. No platform: each host checks the code as it runs there, so every platform's

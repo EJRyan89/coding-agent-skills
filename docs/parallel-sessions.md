@@ -116,7 +116,8 @@ green or pending, and not blocked by GitHub for anything but its checks merges n
 the other behind branches alone, since an update cancels the run in flight on the branch it updates; it holds every
 update but that pull request's own while one that changes the validation policies or the runner's selection is open.
 It checks that a red run tested the pull request's
-current head before judging it, reruns a failure of the runner or a service once per head, counting every run on it, and names every other
+current head before judging it, reruns a failure of the runner or a service once per head, counting every run on it (the skill leaves `gh run`
+ungranted, so the user sees and approves any further rerun), and names every other
 failure for the session that owns the branch, a red title and body check always among them, since an edit or a push
 fixes it and a rerun never does. Each worktree whose pull request merged is named for the user to retire with
 `repo-cleanup`, run from outside it, judged by the commit it has checked out and never by its branch's name, so a later task on a

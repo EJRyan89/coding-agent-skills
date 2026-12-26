@@ -4,7 +4,7 @@ Your files are skills' `SKILL.md`, their `deploy-meta` metadata, agent definitio
 
 Ask of each change:
 
-1. **Grants match what runs.** Each `allowed-tools` pattern covers a command a step or script runs, in both shells, and no more. A command that starts code from the target repository (a configured server, a build) stays ungranted so the user approves it; a grant over `scripts/*` covers every script there. A skill that runs nothing needs no grant.
+1. **Grants match what runs.** Each `allowed-tools` pattern covers a command a step or script runs, in both shells, and no more. A command that starts code from the target repository (a configured server, a build) stays ungranted so the user approves it; a grant over `scripts/*` covers every script there.
 2. **Script over prose.** A deterministic step (collecting, parsing, applying a rule, writing a record) is a tested script that prints one fact per line, not prose the agent improvises.
 3. **The prose matches the scripts.** Each line format, exit status, limit, and file the prose names is what the script prints or does. Read the script before accepting a claim about it. A line a changed script newly prints that its `SKILL.md` does not name is owed in this pull request, even when naming it costs an `evaluate-skill` run. A limit the prose or a changed script's docstring states describes only a case where the step refuses or fails closed; one that records as known a wrong result on the real inputs the step exists to judge, such as a double count, a lost line, or a result accepted that should be refused, is a finding, since that gap is a defect. A check's or a guard's miss of a crafted form no repository code writes, such as a form a reader leaves unread, is an allowed limit, not this finding.
 4. **Metadata matches the skill.** `required_vars`, `tools`, `skill_deps`, `agent_deps`, and `runtime_support` agree with the frontmatter and what the scripts run.
@@ -15,7 +15,7 @@ Ask of each change:
 
 The audit found this drift here: a grant that pre-approved a script starting repository-configured servers; a grant in a hidden skill that runs nothing; grants hard-coding one repository in a skill that says it is generic, while its git steps went ungranted; prose pointing at a table its file does not have; a line format the next step parses that no step states; a document saying a value is read whole while the script cuts it.
 
-A finding question 7 or 8 found opens its title with `Successive runs:` or `Installed copy:`, so later audits can count them.
+A finding question 7 or 8 found opens its title with `Successive runs:` or `Installed copy:`.
 
 Categories: `Grant mismatch`; `Correctness` for a limit that records a wrong result; `Code-document drift` for prose or metadata a script does not keep; `Documents disagree`; `Test coverage`.
 

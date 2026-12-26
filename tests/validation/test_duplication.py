@@ -2154,3 +2154,40 @@ def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
     if kept_out is not None:
         write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
     assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]
+
+
+# Each file a row writes is one its policy's own filter leaves out.
+@pytest.mark.parametrize(
+    ("policy", "left_out", "line"),
+    [
+        pytest.param(
+            duplicated_definition_problems,
+            ("tools/test_tool.py", "docs/tool.py"),
+            "no module under the duplication roots was read, so the duplicated definition policy could not judge "
+            "anything",
+            id="duplicated definition",
+        ),
+        pytest.param(
+            skill_core_copy_problems,
+            ("skills/ejryan89-skill-core/scripts/flat_text.py", "tools/test_tool.py"),
+            "no module outside ejryan89-skill-core was read, so the shared module copy policy could not judge anything",
+            id="shared module copy",
+        ),
+        pytest.param(
+            skill_script_import_problems,
+            (
+                "skills/ejryan89-skill-core/SKILL.md",
+                "skills/ejryan89-skill-core/scripts/flat_text.py",
+                "skills/alpha/SKILL.md",
+                "skills/alpha/scripts/test_run.py",
+            ),
+            "no shipped skill's script was read, so the skill script import policy could not judge anything",
+            id="skill script import",
+        ),
+    ],
+)
+def test_a_policy_that_walks_the_repository_and_keeps_none_of_its_files_says_so(
+    policy: Callable[[Path], list[str]], left_out: tuple[str, ...], line: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, dict.fromkeys(left_out, "x = 1\n"))
+    assert policy(tmp_path) == [line]

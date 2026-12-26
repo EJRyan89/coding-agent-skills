@@ -1179,10 +1179,10 @@ def _skip_problems(tree: Node, jobs: tuple[str, ...], skips: Mapping[str, str]) 
 # The Linux legs' name, shaped as the Windows legs' is, from which tools/record_job_seconds.py reads each Linux leg's
 # shard index and count. Its Python is the matrix's, which setup-python installs, so the name says what runs.
 LINUX_LEG_NAME = "Linux shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}"
-# The Linux legs' Python, as the Windows legs': the floor in deployer/tools.py on every run, and the latest stable
+# The Linux legs' Python, as the Windows legs': the floor on every run, and the latest stable
 # release beside it on the weekly schedule only, so the Linux-only branches meet a new interpreter without it blocking
 # a pull request through the required check.
-LINUX_PYTHON = "${{ github.event_name == 'schedule' && fromJSON('[\"3.12\", \"3.x\"]') || fromJSON('[\"3.12\"]') }}"
+LINUX_PYTHON = "${{ github.event_name == 'schedule' && fromJSON('[\"3.14\", \"3.x\"]') || fromJSON('[\"3.14\"]') }}"
 # What every leg's validation step runs, its whole script but its comments, on Windows, Linux, and macOS alike: its own
 # shard, every suite outside a pull request, and on a pull request none of the checks that judge its title and body,
 # which TEXT_WORKFLOW runs on each edit, so an edit of the text never touches the legs.
@@ -1310,7 +1310,7 @@ TEXT_JOBS: dict[str, dict[str, object]] = {
         "strategy": None,
         "timeout-minutes": "5",
         "checkout": dict(NO_STORED_CREDENTIAL),
-        "python": {"python-version": "3.12"},
+        "python": {"python-version": "3.14"},
         "scripts": [[TEXT_BASE_CHECK]],
         "shells": [None],
         "envs": [{"GH_TOKEN": "${{ github.token }}"}],
@@ -1327,7 +1327,7 @@ TEXT_JOBS: dict[str, dict[str, object]] = {
         "strategy": None,
         "timeout-minutes": "10",
         "checkout": {"fetch-depth": "0", **NO_STORED_CREDENTIAL},
-        "python": {"python-version": "3.12"},
+        "python": {"python-version": "3.14"},
         "scripts": [TEXT_BASE_GATE, TEXT_SCRIPT],
         "shells": [None, None],
         "envs": [{"BASE": "${{ needs.base.result }}"}, None],
@@ -2274,7 +2274,7 @@ def changelog_job_problems(workflow: str) -> list[str]:
     return problems
 
 
-# What python-diagnostics.yml's one job runs: the diagnostic run on Ubuntu, on the floor in deployer/tools.py and the
+# What python-diagnostics.yml's one job runs: the diagnostic run on Ubuntu, on the floor and the
 # latest stable release, as the last and only line of a step whose own env holds the settings every Python process it
 # starts inherits. The settings are the step's alone, so the install before it runs without them.
 DIAGNOSTICS_JOB = (
@@ -2283,7 +2283,7 @@ DIAGNOSTICS_JOB = (
     'python -B tools/python_diagnostics.py --summary "$GITHUB_STEP_SUMMARY"',
 )
 DIAGNOSTIC_SETTINGS = {"PYTHONDEVMODE": "1", "PYTHONWARNINGS": "error"}
-DIAGNOSTIC_PYTHONS = ["3.12", "3.x"]
+DIAGNOSTIC_PYTHONS = ["3.14", "3.x"]
 # What the job's one actions/setup-python step is given: the leg's own interpreter, so a leg never runs another.
 DIAGNOSTIC_SETUP = {"python-version": "${{ matrix.python-version }}"}
 
@@ -2324,6 +2324,46 @@ def diagnostics_job_problems(workflow: str) -> list[str]:
         problems.append(f"an env other than the run's own step sets {sorted(DIAGNOSTIC_SETTINGS)}")
     if "continue-on-error" in job or any("continue-on-error" in step for step in steps):
         problems.append(f"the {name} job goes on after an error, so a diagnostic would not fail it")
+    return problems
+
+
+# What a `python-version` may be beside the floor's minor version: in a step, the matrix's own; in a matrix, the latest
+# stable release, or the choice that adds it to the floor on the schedule alone.
+MATRIX_PYTHON = "${{ matrix.python-version }}"
+LATEST_PYTHON = "3.x"
+SCHEDULED_PYTHON = (
+    "${{{{ github.event_name == 'schedule' && fromJSON('[\"{floor}\", \"3.x\"]') || fromJSON('[\"{floor}\"]') }}}}"
+)
+
+
+def workflow_python_problems(workflow: str, floor: tuple[int, ...]) -> list[str]:
+    """Report a workflow that holds no job, each job that sets up Python without naming a version or from a matrix that
+    names none, each matrix that names a Python but never the floor's minor version, and each `python-version` that is
+    anything but that version, the matrix's, or, in a matrix, the latest stable release or the scheduled choice."""
+    tree = read_workflow(workflow)
+    jobs = _mapping(tree, "jobs")
+    if not jobs:
+        return ["the workflow holds no job, so no Python was read"]
+    minor = ".".join(map(str, floor[:2]))
+    scheduled = SCHEDULED_PYTHON.format(floor=minor)
+    problems: list[str] = []
+    for name, job in jobs.items():
+        matrix = _mapping(job, "strategy", "matrix")
+        for step in _steps(_mapping(job)):
+            version = _mapping(step, "with").get("python-version")
+            if _uses(step, "setup-python") and version is None:
+                problems.append(f"the {name} job sets up Python without naming its version")
+            elif version == MATRIX_PYTHON and "python-version" not in matrix:
+                problems.append(f"the {name} job sets up the Python of a matrix that names none")
+        named = {text for _, text, is_key in _strings(matrix.get("python-version")) if not is_key}
+        if "python-version" in matrix and not named & {minor, scheduled}:
+            problems.append(f"the {name} job's matrix never names the floor {minor}")
+    for path, text, is_key in _strings(tree):
+        if is_key or not re.search(r"\.python-version(?:\[\d+\])?$", path):
+            continue
+        beside = {LATEST_PYTHON, scheduled} if ".strategy.matrix." in path else {MATRIX_PYTHON}
+        if text not in {minor, *beside}:
+            problems.append(f"{path} is {text!r}, not the floor {minor}")
     return problems
 
 
@@ -2615,7 +2655,7 @@ MUTATION_WINDOWS_SHELLCHECK_ENV = {"SHELLCHECK_CACHED": "${{ steps.shellcheck.ou
 # The verify step's ShellCheck lines, which the validation legs' verify step runs too.
 MUTATION_SHELLCHECK_VERIFY = list(PINNED_TOOL_LINES[:2])
 MUTATION_LOCKED_PYTHON = {
-    "python-version": "3.12",
+    "python-version": "3.14",
     "cache": "pip",
     "cache-dependency-path": "requirements/requirements-mutation.txt",
 }
@@ -2789,7 +2829,7 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
         "checkout": NO_STORED_CREDENTIAL,
-        "python": {"python-version": "3.12"},
+        "python": {"python-version": "3.14"},
         "scripts": [[f"{MUTATION_GATE} deal mutation"]],
         "shells": [None],
         "envs": [None],
@@ -2823,7 +2863,7 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
         "checkout": NO_STORED_CREDENTIAL,
-        "python": {"python-version": "3.12"},
+        "python": {"python-version": "3.14"},
         "scripts": [[f"{MUTATION_GATE} join mutation"]],
         "shells": [None],
         "envs": [None],
@@ -3108,6 +3148,14 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_runtime_changelogs_workflow_runs_the_watch_whose_own_failure_alone_fails_it(self) -> None:
         workflow = (REPOSITORY_ROOT / WORKFLOWS_DIRECTORY / "runtime-changelogs.yml").read_text(encoding="utf-8")
         self.assertEqual([], changelog_job_problems(workflow))
+
+    def test_every_workflow_sets_up_the_python_floor(self) -> None:
+        found = sorted(file_presence.matching(REPOSITORY_ROOT / WORKFLOWS_DIRECTORY, "*.y*ml"))
+        self.assertIn("deployable.yml", [path.name for path in found])
+        for path in found:
+            with self.subTest(workflow=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual([], workflow_python_problems(text, VALIDATION_FLOORS["Python"]))
 
     def test_python_diagnostics_workflow_runs_its_suites_with_the_settings_in_their_step_alone(self) -> None:
         workflow = (REPOSITORY_ROOT / WORKFLOWS_DIRECTORY / "python-diagnostics.yml").read_text(encoding="utf-8")

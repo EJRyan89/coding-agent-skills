@@ -424,10 +424,13 @@ def shell_token_problems(root: Path) -> list[str]:
         (
             path
             for path in file_presence.matching(root / "skills", "**/*")
-            if file_presence.is_present(path, other_is_absent=True)
+            if render.SUFFIX_CONTEXT.get(path.suffix.casefold()) in {*SHELL_LABELS, "markdown"}
+            and file_presence.is_present(path, other_is_absent=True)
         ),
         key=lambda path: path.relative_to(root).as_posix(),
     )
+    if not files:
+        return [nothing_read("shipped shell script or Markdown", "shell token")]
     for path in files:
         name = path.relative_to(root).as_posix()
         for context, start, text in _shell_units(path):
@@ -483,9 +486,12 @@ def interpreter_problems(root: Path) -> list[str]:
     A script under scripts/ runs from the checkout in its suite, unrendered, so it names the interpreter itself.
     """
     problems: list[str] = []
-    for path in sorted(
+    paths = sorted(
         file_presence.matching(root / "skills", "**/*.md"), key=lambda found: found.relative_to(root).as_posix()
-    ):
+    )
+    if not paths:
+        return [nothing_read("shipped skill's Markdown", "interpreter")]
+    for path in paths:
         name = path.relative_to(root).as_posix()
         for context, start, text in _shell_units(path):
             for offset, line in enumerate(text.split("\n")):
@@ -619,7 +625,7 @@ def script_analyzer_check(root: Path, files: list[Path]) -> None:
         raise AssertionError(f"PSScriptAnalyzer was not found: {platform_support.install_hint('PSScriptAnalyzer')}")
     targets = powershell_targets(root, files)
     if not targets:
-        return
+        raise AssertionError(nothing_read("PowerShell script or fence", "PSScriptAnalyzer"))
     findings = powershell_json(
         SCRIPT_ANALYZER_RUN,
         [{"path": str(target.path) if target.path else None, "text": target.text} for target in targets],
@@ -694,7 +700,7 @@ def markdown_shell_check(root: Path, files: list[Path]) -> None:
         raise AssertionError(f"ShellCheck was not found: {platform_support.install_hint('ShellCheck')}")
     targets = markdown_shell_targets(root, files)
     if not targets:
-        return
+        raise AssertionError(nothing_read("Bash fence in Markdown", "Markdown ShellCheck"))
     header_lines = render.SHELLCHECK_HEADER.count("\n")
     with tempfile.TemporaryDirectory(prefix="markdown-shellcheck-") as directory:
         fragments: dict[str, BashFence] = {}

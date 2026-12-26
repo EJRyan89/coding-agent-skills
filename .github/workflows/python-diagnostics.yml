@@ -6,8 +6,8 @@ name: Python Diagnostics
 # development mode with warnings as errors, and records each unraisable exception, such as a ResourceWarning raised in a
 # destructor, that a process's exit status never shows. A warning, an unraisable exception, or a failed suite fails the
 # job, named in the step summary with the interpreter and the settings the run exercised. It runs on the floor in
-# deployer/tools.py and on the latest stable release, where a new deprecation first shows. It starts no model and needs
-# no secret.
+# ejryan89-skill-core's python_floor.py and on the latest stable release, where a new deprecation first shows. It starts
+# no model and needs no secret.
 
 on:
   workflow_dispatch:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.12', '3.x']
+        python-version: ['3.14', '3.x']
 
     steps:
       - name: Check out source
