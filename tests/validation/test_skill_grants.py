@@ -491,6 +491,22 @@ class SkillGrantsFixtures(unittest.TestCase):
                     self.assertEqual(expected, len(found), found)
                     self.assertTrue(all("names the `Skill` tool" in problem for problem in found), found)
 
+    def test_wording_policy_reports_files_in_the_order_of_their_posix_paths(self) -> None:
+        # Path objects sort by their parts, and on Windows without regard to case, so each platform would print its own
+        # order: a hyphen sorts before the slash that ends a shorter folder's name, and a capital before a small letter.
+        ordered = [
+            "local-two/SKILL.md",
+            "local/SKILL.md",
+            "local/Zeta.md",
+            "local/alpha.md",
+            "local/references/steps.md",
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {f".claude/skills/{name}": "Type `/local`.\n" for name in reversed(ordered)})
+            found = [problem.partition(":")[0] for problem in runtime_wording_problems(root)]
+        self.assertEqual([f".claude/skills/{name}" for name in ordered], found)
+
     def test_wording_policy_cannot_pass_when_it_reads_no_repository_skill(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

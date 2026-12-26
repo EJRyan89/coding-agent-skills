@@ -950,7 +950,10 @@ def runtime_wording_problems(root: Path) -> list[str]:
     that names Claude Code passes whatever it says of the tool, so one that sends every runtime to Claude Code's tool
     is not refused; no repository skill writes one. A code block, such as a quoted transcript, is not read, nor is text
     outside a code span. User documentation, which gives each runtime's own form, is not read."""
-    files = file_presence.matching(root / REPOSITORY_SKILLS, "*/**/*.md")
+    files = sorted(
+        file_presence.matching(root / REPOSITORY_SKILLS, "*/**/*.md"),
+        key=lambda path: path.relative_to(root).as_posix(),
+    )
     if not files:
         return [nothing_read("repository skill's Markdown", "code span")]
     held = {*skills_by_name(root), *(path.parent.name for path in repository_skill_files(root))}
