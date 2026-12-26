@@ -9,6 +9,7 @@ from typing import Any, Literal, NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import calendar_date
+from atomic_file import replaced_file
 from github_client import GitHubError
 from path_containment import resolved_path
 from pr_change import UNCHANGED, ChangeDetector, ComparisonError, Query
@@ -121,6 +122,8 @@ def enumerate_batch(
     )
     archive_root = Path(config["archive_root"])
     state = load_state()
+    # `advance` would refuse a state that is a link to nothing only once the whole batch had been reviewed.
+    replaced_file(default_state_path())
     today = services.today()
     batch: dict[str, Any] = {"schema_version": BATCH_SCHEMA_VERSION, "today": today.isoformat(), "repositories": {}}
 

@@ -383,6 +383,13 @@ def review_core_config(fixture: Fixture, repositories: dict[str, object] | None 
     return config
 
 
+def configured_over_state(fixture: Fixture) -> None:
+    """The configuration, and a review state holding no repository."""
+    review_core_config(fixture)
+    state = Path(REVIEW_STATE.format(**fixture.values()))
+    state.write_text(json.dumps({"schema_version": 1, "repositories": {}}), encoding="utf-8")
+
+
 def configured(fixture: Fixture) -> None:
     """The configuration, and a copy of it to write elsewhere."""
     config = review_core_config(fixture)
@@ -1316,6 +1323,15 @@ DRIVERS: list[Driver] = [
         folders=(CODE_REVIEW,),
         # No outputs: a repository that fails to list is that batch item's failure, which the batch file records for
         # advance, as the docstring says, so the file is written under the gh fault too.
+    ),
+    Driver(
+        PIPELINE,
+        "enumerate",
+        ("enumerate", "--output", "{root}/batch/batch.json"),
+        prepare=configured_over_state,
+        inputs=(REVIEW_STATE,),
+        not_run={MISSING: "no review state is one with no repository, as review_state.load_state documents"},
+        handed_to_writer=(REVIEW_STATE,),
     ),
     Driver(
         PIPELINE,

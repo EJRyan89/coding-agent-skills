@@ -29,6 +29,7 @@ import private_folder
 import refusing_rename
 from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
 from flat_text import prints_as_is
+from link_probe import is_link_or_junction
 from process_identity import ProcessStatus, process_status, read_pid
 from review_json import CONTENT_ERRORS as CONTENT_ERRORS
 from review_json import content_reason as content_reason
@@ -157,7 +158,12 @@ def require_folder_above(path: Path) -> None:
     for folder in path.parents:
         if file_presence.is_directory(folder):
             return
-        if file_presence.is_occupied(folder):
+        # A link alone is left to refuse: a folder another process makes after the check above is a sound one.
+        try:
+            linked = is_link_or_junction(folder)
+        except file_presence.ABSENT:
+            continue
+        if linked:
             raise file_presence.LinkToNothing(folder, directory=True)
 
 

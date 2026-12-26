@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import github_client
 import review_batches
 import review_github
@@ -938,6 +939,24 @@ class EnumerateBatchTests(unittest.TestCase):
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         state = {"schema_version": 1, "repositories": {self.REPOSITORY: {"merged_since": value}}}
         self.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_state_linked_to_nothing_is_refused_before_github_is_asked_and_the_link_kept(self) -> None:
+        # Read as a first run's, the whole batch would be reviewed before advance refused to write the watermark.
+        self.pull(1, is_open=True)
+        kept = self.root / "disk" / "state.json"
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.symlink_to(kept)
+        with self.assertRaises(file_presence.LinkToNothing) as refused:
+            self.enumerate()
+        self.assertEqual(str(self.state_path), refused.exception.filename)
+        self.assertEqual([], self.endpoints)
+        self.assertFalse((self.root / "batch.json").exists())
+        self.assertTrue(self.state_path.is_symlink())
+        self.assertFalse(kept.exists())
+        kept.parent.mkdir()
+        kept.write_text(json.dumps({"schema_version": 1, "repositories": {}}), encoding="utf-8")
+        self.assertEqual("full", self.enumerate()["listing"]["scan"], "the state is back, and is read through the link")
 
     def test_first_run_lists_the_whole_history_once_then_advance_records_a_watermark(self) -> None:
         for number in range(1, 151):

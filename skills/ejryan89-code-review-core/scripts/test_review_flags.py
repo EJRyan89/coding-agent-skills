@@ -108,6 +108,13 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         self.assertEqual([flag], [item["id"] for item in load_store(self.path)["flags"]])
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_first_flag_for_a_store_linked_to_nothing_is_refused_before_the_lock_makes_its_folder(self) -> None:
+        self.path.symlink_to(self.path.parent / "disk" / "flags.json")
+        with self.assertRaises(file_presence.LinkToNothing):
+            add_flag(self.path, category="Guideline", body="New.")
+        self.assertEqual([self.path], list(self.path.parent.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_store_linked_to_a_file_that_is_no_store_is_refused_and_the_file_kept(self) -> None:
         kept = self.path.parent / "kept.txt"
         self.path.symlink_to(kept)
