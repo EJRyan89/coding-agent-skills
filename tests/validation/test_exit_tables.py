@@ -1829,6 +1829,21 @@ def test_an_allowance_in_a_module_no_entry_point_reaches_fails_when_it_names_no_
     ]
 
 
+def test_an_allowance_an_unread_entry_point_may_need_is_not_reported_as_stale() -> None:
+    allowed = "EXIT_CODES_ALLOWED = {'thing.code': 'the thing says 0 or 2'}\ndef answer():\n    return thing.code\n"
+    body = "import helper\ndef main() -> int:\n    return helper.answer()\n"
+    ending = "if __name__ == '__main__':\n    run_main(main)\n"
+    files = {
+        "tools/helper.py": allowed,
+        "tools/other.py": script(f"Another tool.\n\n{TABLE}"),
+        "tools/tool.py": script(f"A tool.\n\n{TABLE}", body + ending),
+    }
+    assert problems(files) == []
+    found = problems(files | {"tools/tool.py": script(f"A tool.\n\n{TABLE}", f"{body}def broken(:\n{ending}")})
+    assert len(found) == 1, found
+    assert found[0].startswith("tools/tool.py does not parse: ")
+
+
 def test_an_allowed_return_lets_the_table_name_a_code_the_reader_cannot_see() -> None:
     # thing.code may be 3, which no path the reader follows exits with; the allowance's reason says where it comes from.
     body = (

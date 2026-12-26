@@ -634,7 +634,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci failing id out of place",
         _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][1], "id": "K2"}]}),
         R,
-        "Review record.pull_request.ci.failing[0].id must be K1, the run's place among the failing runs",
+        "Review record.pull_request.ci.failing[0].id must be K1, the check's place among the failing checks",
     ),
     (
         "ci failing name empty",
@@ -659,13 +659,13 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci failing state without runs",
         _set(CI, {**CI_FAILING, "failing": []}),
         R,
-        "Review record.pull_request.ci lists failing runs only when its state is failing",
+        "Review record.pull_request.ci lists failing checks only when its state is failing",
     ),
     (
         "ci passing state with runs",
         _set(CI, {**CI_FAILING, "state": "passing"}),
         R,
-        "Review record.pull_request.ci lists failing runs only when its state is failing",
+        "Review record.pull_request.ci lists failing checks only when its state is failing",
     ),
     (
         "ci unread without reason",
@@ -695,7 +695,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci disposition of a run not failing",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "check": "K3"}])),
         R,
-        "Review record.ci_dispositions[0].check names K3, which is no failing run the record lists",
+        "Review record.ci_dispositions[0].check names K3, which is no failing check the record lists",
     ),
     (
         "ci disposition reporting an unknown finding",
@@ -1533,7 +1533,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci failing id",
         _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][1], "id": "K2"}]}),
         R,
-        "Review record.pull_request.ci.failing[0].id must be K1, the run's place among the failing runs",
+        "Review record.pull_request.ci.failing[0].id must be K1, the check's place among the failing checks",
     ),
     (
         "ci failing name",
@@ -1558,7 +1558,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci failing state",
         _set(CI, {**CI_FAILING, "failing": []}),
         R,
-        "Review record.pull_request.ci lists failing runs only when its state is failing",
+        "Review record.pull_request.ci lists failing checks only when its state is failing",
     ),
     (
         "ci reason",
@@ -1934,7 +1934,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci disposition check",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "check": "K3"}])),
         R,
-        "Review record.ci_dispositions[0].check names K3, which is no failing run the record lists",
+        "Review record.ci_dispositions[0].check names K3, which is no failing check the record lists",
     ),
     (
         "ci disposition twice",

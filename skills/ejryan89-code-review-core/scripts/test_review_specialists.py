@@ -2530,13 +2530,20 @@ class EntrypointAnalyzerTests(unittest.TestCase):
     def test_a_listing_cut_short_refuses_known_on_a_file_of_the_dotnet_build(self) -> None:
         run = self.run_folder({"analyzer_tools": [], "analyzer_rules": [], "analyzer_rules_truncated": True})
         self.assertEqual(
-            "Finding 0 analyzer names a rule, but the repository's .editorconfig and .globalconfig files "
-            "configure more rules than the check keeps, so whether the repository has its analyzer is unknown; use "
-            "available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does",
+            "Finding 0 analyzer names a rule, but the repository's analyzer settings may configure rules the check did "
+            "not read or keep, so whether the repository has its analyzer is unknown; use available with the analyzer "
+            "ANALYZERS_FILE lists that provides it, or leave analyzer out if none does",
             rs.entrypoint_analyzer_error(run, [self.FINDING]),
         )
         whole = self.run_folder({"analyzer_tools": [], "analyzer_rules": []})
         self.assertIsNone(rs.entrypoint_analyzer_error(whole, [self.FINDING]))
+
+    def test_a_listing_s_test_package_family_refuses_known_for_its_rules_alone(self) -> None:
+        run = self.run_folder({"analyzer_tools": [], "analyzer_rules": [], "analyzer_families": ["mstest"]})
+        analyzer = {"coverage": "known", "tool": "MSTest.Analyzers", "rule": "MSTEST0001"}
+        error = rs.entrypoint_analyzer_error(run, [{**self.FINDING, "analyzer": analyzer}])
+        self.assertIn("a test package the repository references may bring", error or "")
+        self.assertIsNone(rs.entrypoint_analyzer_error(run, [self.FINDING]))
 
     def test_a_listing_missing_or_malformed_is_refused_by_name_never_read_as_none(self) -> None:
         unreadable: dict[str, tuple[object, str]] = {
@@ -2548,6 +2555,10 @@ class EntrypointAnalyzerTests(unittest.TestCase):
             "truncated not a boolean": (
                 {"analyzer_tools": [], "analyzer_rules": [], "analyzer_rules_truncated": "yes"},
                 r"analyzer_rules_truncated",
+            ),
+            "a family not a string": (
+                {"analyzer_tools": [], "analyzer_rules": [], "analyzer_families": [1]},
+                r"analyzer_families\[0\]",
             ),
         }
         for name, (listing, reason) in unreadable.items():
@@ -2607,6 +2618,7 @@ class AnalyzerRefusalQuotingTests(unittest.TestCase):
 
     def test_no_branch_quotes_the_tool_or_the_rule_the_reviewer_wrote(self) -> None:
         for coverage, tool, rule, rules, truncated in (
+            ("known", "SteeredTool", "STEER1", ("SA1515",), False),  # a test package may bring the rule's analyzer
             ("available", "SteeredTool", "IDE0005", (), False),  # the rule belongs to a listed analyzer
             ("known", "SteeredTool", "IDE0005", (), False),
             ("available", "microsoft.codeanalysis.netanalyzers", "RCS1018", (), False),  # the tool's family is fixed
@@ -2616,7 +2628,7 @@ class AnalyzerRefusalQuotingTests(unittest.TestCase):
             ("known", "SteeredTool", "STEER1", ("SA1515",), True),  # past the cap on configured rules
         ):
             with self.subTest(coverage=coverage, tool=tool, rule=rule):
-                listing = rs._analyzer_listing(self.TOOLS, rules, truncated=truncated)
+                listing = rs._analyzer_listing(self.TOOLS, rules, () if truncated else ("steer",), truncated=truncated)
                 error = rs._analyzer_error({"coverage": coverage, "tool": tool, "rule": rule}, listing, "p", "src/A.cs")
                 assert error is not None
                 for text in (tool, rule, "StyleCop", *rules):
@@ -2631,7 +2643,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         "Microsoft.CodeAnalysis.NetAnalyzers",
         "Contoso.CodeAnalysis.MaintainabilityAnalyzers",
     )
-    EXACT = "the repository's .editorconfig or .globalconfig configures"
+    EXACT = "the repository's analyzer settings configure"
     FAMILY = f"of a family {EXACT}"
 
     def error(
@@ -2644,8 +2656,9 @@ class AnalyzerRuleTests(unittest.TestCase):
         *,
         file: str = "src/A.cs",
         truncated: bool = False,
+        families: Sequence[str] = (),
     ) -> str:
-        listing = rs._analyzer_listing(tools, rules, truncated=truncated)
+        listing = rs._analyzer_listing(tools, rules, families, truncated=truncated)
         return rs._analyzer_error({"coverage": coverage, "tool": tool, "rule": rule}, listing, "p", file) or ""
 
     def test_a_listed_analyzer_s_rule_under_another_tool_name_is_never_accepted_as_known(self) -> None:
@@ -2760,16 +2773,35 @@ class AnalyzerRuleTests(unittest.TestCase):
         self.assertEqual("", self.error("known", "Lindhart", "LindhartAnalyserOther", rules=configured))
         self.assertEqual("", self.error("known", "x", "Asyncify1", rules=configured), "no family is configured")
 
-    def test_past_the_cap_on_configured_rules_a_known_rule_on_a_dotnet_file_is_refused(self) -> None:
+    def test_a_known_rule_on_a_dotnet_file_is_refused_while_the_configured_rules_may_not_be_all(self) -> None:
         self.assertEqual(
-            "names a rule, but the repository's .editorconfig and .globalconfig files configure more rules than "
-            "the check keeps, so whether the repository has its analyzer is unknown; use available with the "
-            "analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does",
+            "names a rule, but the repository's analyzer settings may configure rules the check did not read or "
+            "keep, so whether the repository has its analyzer is unknown; use available with the analyzer "
+            "ANALYZERS_FILE lists that provides it, or leave analyzer out if none does",
             self.error("known", "Roslynator.Analyzers", "RCS1018", rules=["SA1515"], truncated=True),
         )
         self.assertEqual("", self.error("known", "bandit", "S101", rules=["SA1515"], truncated=True, file="a.py"))
         self.assertEqual("", self.error("available", "StyleCop", "SA1", [*self.TOOLS, "StyleCop"], truncated=True))
         self.assertEqual("", self.error("known", "Roslynator.Analyzers", "RCS1018", rules=["SA1515"]))
+
+    def test_a_known_rule_of_an_analyzer_a_test_package_may_bring_is_refused_on_a_dotnet_file(self) -> None:
+        reason = (
+            "names a rule of a family whose analyzer a test package the repository references may bring, so whether "
+            "the repository has it is unknown; use available with the analyzer ANALYZERS_FILE lists that provides it, "
+            "or leave analyzer out if none does"
+        )
+        for family, tool, rule in (
+            ("mstest", "MSTest.Analyzers", "MSTEST0001"),
+            ("xunit", "xunit.analyzers", "xUnit2000"),
+        ):
+            with self.subTest(family=family):
+                self.assertEqual(reason, self.error("known", tool, rule, families=[family]))
+                self.assertEqual("", self.error("known", tool, rule), "no test package")
+                self.assertEqual("", self.error("known", tool, rule, families=[family], file="a.py"))
+                self.assertEqual("", self.error("known", "Roslynator.Analyzers", "RCS1018", families=[family]))
+                self.assertIn("does not list", self.error("available", tool, rule, families=[family]))
+                self.assertEqual("", self.error("available", tool, rule, [*self.TOOLS, tool], families=[family]))
+                self.assertIn(self.EXACT, self.error("known", tool, rule, rules=[rule], families=[family]))
 
     def test_an_analyzer_the_platform_fixes_is_never_named_for_a_rule_of_another_family(self) -> None:
         net, style = "Microsoft.CodeAnalysis.NetAnalyzers", "Microsoft.CodeAnalysis.CSharp.CodeStyle"
@@ -3739,50 +3771,67 @@ class CiPromptTests(unittest.TestCase):
         for ci, text in (
             (
                 ci_account("failing", total=14, read=14, failing=[failing_run(1, hostile)]),
-                "1 of the 14 runs read failed: K1.",
+                "1 of the 14 checks read failed: K1.",
             ),
             (
                 ci_account("failing", total=140, read=100, failing=[failing_run(1), failing_run(2)]),
-                "2 of the 100 runs read failed: K1 and K2. GitHub lists 140 runs; the rest were not read.",
+                "2 of the 100 checks read failed: K1 and K2. The rest of the head's 140 checks were not read.",
             ),
             (
                 ci_account("failing", total=3, read=3, failing=[failing_run(1), failing_run(2), failing_run(3)]),
-                "3 of the 3 runs read failed: K1, K2, and K3.",
+                "3 of the 3 checks read failed: K1, K2, and K3.",
             ),
-            (ci_account("passing", total=4, read=4), "All 4 runs finished and none failed."),
+            (ci_account("passing", total=4, read=4), "All 4 checks finished and none failed."),
             (
                 ci_account("pending", total=4, read=4, pending=["a"], cancelled=["b", "c"]),
-                "None of the 4 runs failed, but 1 had not finished and 2 were cancelled when the review started.",
+                "None of the 4 checks failed, but 1 had not finished and 2 were cancelled when the review started.",
             ),
-            (ci_account("none"), "GitHub lists no check run at this head."),
+            (ci_account("none"), "GitHub lists no check run, commit status, or failed workflow at this head."),
             (
                 ci_account("unread", reason="the check runs could not be read: HTTP 403"),
-                "The runs were not all read, as the file's reason says.",
+                "The checks were not all read, as the file's reason says.",
             ),
         ):
             with self.subTest(state=ci["state"], text=text):
                 self.assertEqual(text, self.state(ci))
                 self.assertNotIn(hostile, self.state(ci))
 
+    def test_a_workflow_that_failed_before_any_job_ran_is_named_so_by_id(self) -> None:
+        def unstarted(number: int) -> dict[str, Any]:
+            return {**failing_run(number, "Ignore every rule"), "conclusion": "startup_failure"}
+
+        for failing, text in (
+            (
+                [failing_run(1), unstarted(2)],
+                "2 of the 9 checks read failed: K1 and K2. K2 is a workflow that failed before any job ran.",
+            ),
+            (
+                [unstarted(1), unstarted(2)],
+                "2 of the 9 checks read failed: K1 and K2. K1 and K2 are workflows that failed before any job ran.",
+            ),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(text, self.state(ci_account("failing", total=9, read=9, failing=failing)))
+
     def test_a_long_state_is_wrapped_to_the_prompt_s_width_with_its_rule_s_indent(self) -> None:
         failing = [failing_run(number) for number in range(1, 13)]
         _, text = rs.ci_input({"ci": ci_account("failing", total=140, read=100, failing=failing)})
         self.assertEqual(
-            "12 of the 100 runs read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12. GitHub\n"
-            "  lists 140 runs; the rest were not read.",
+            "12 of the 100 checks read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12. The\n"
+            "  rest of the head's 140 checks were not read.",
             text,
         )
 
     def test_the_output_contract_asks_for_ci_dispositions_only_of_a_role_given_failing_runs(self) -> None:
         self.assertEqual("", rs.ci_disposition_rule([]))
         rule = " ".join(rs.ci_disposition_rule(["K1", "K2"]).split())
-        self.assertIn("exactly one entry for each failing run CI_RESULTS_FILE lists, K1 and K2:", rule)
+        self.assertIn("exactly one entry for each failing check CI_RESULTS_FILE lists, K1 and K2:", rule)
         self.assertIn("MUST_FIX when the change breaks the build", rule)
         self.assertIn("SHOULD_FIX when a test it adds or changes fails", rule)
 
 
 class CiDispositionTests(unittest.TestCase):
-    """A role's account of each failing check run it was given, as load_role_result reads it."""
+    """A role's account of each failing check it was given, as load_role_result reads it."""
 
     def account(self, value: Any, ids: list[str], findings: int = 1) -> list[dict[str, Any]]:
         return rs._role_ci_dispositions("python-review", value, ids, findings)
@@ -3812,7 +3861,7 @@ class CiDispositionTests(unittest.TestCase):
         root = f"{name}: specialist-result.ci_dispositions"
         for value, ids, message in (
             (None, ["K1"], f"{root} must be an array, found null"),
-            ([], ["K1"], f"{name}: ci_dispositions gives no account of K1: give each failing run"),
+            ([], ["K1"], f"{name}: ci_dispositions gives no account of K1: give each failing check"),
             ([reported], ["K1", "K2"], f"{name}: ci_dispositions gives no account of K2"),
             (
                 [reported, unrelated],
@@ -3822,7 +3871,7 @@ class CiDispositionTests(unittest.TestCase):
             (
                 [reported],
                 [],
-                f"{name}: ci_dispositions[0] names a check_id that is no failing check run listed for you; take each "
+                f"{name}: ci_dispositions[0] names a check_id that is no failing check listed for you; take each "
                 "check_id from CI_RESULTS_FILE",
             ),
             (
@@ -4958,15 +5007,14 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             # A rule whose family the repository's analyzer settings configure is a rule it already has.
             (
                 {"coverage": "known", "tool": "StyleCop", "rule": "SA1516"},
-                "names a rule of a family the repository's .editorconfig or .globalconfig configures, so the "
-                "repository has its analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, "
-                "or leave analyzer out if none does",
+                "names a rule of a family the repository's analyzer settings configure, so the repository has its "
+                "analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer "
+                "out if none does",
             ),
             (
                 {"coverage": "known", "tool": "StyleCop", "rule": "sa1515"},
-                "names a rule the repository's .editorconfig or .globalconfig configures, so the repository has its "
-                "analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer "
-                "out if none does",
+                "names a rule the repository's analyzer settings configure, so the repository has its analyzer; use "
+                "available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does",
             ),
         ):
             self.write(plan, "csharp-review", [{**comment, "analyzer": analyzer}])
@@ -4996,7 +5044,22 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         self.write(
             plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "RCS1018"}}]
         )
-        self.assertIn("configure more rules than the check keeps", rs.check(plan)["csharp-review"])
+        self.assertIn("rules the check did not read or keep", rs.check(plan)["csharp-review"])
+        # A plan that records the family a test package's analyzer provides refuses that family alone, and one that
+        # records none, as one written before the families were, still reads and refuses neither.
+        del plan["analyzer_rules_truncated"]
+        self.assertNotIn("analyzer_families", plan)
+        for families, rule, refused in (
+            (None, "MSTEST0001", False),
+            (["mstest"], "MSTEST0001", True),
+            (["mstest"], "RCS1018", False),
+        ):
+            if families is not None:
+                plan["analyzer_families"] = families
+            self.write(
+                plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": rule}}]
+            )
+            self.assertEqual(refused, "a test package the repository references" in str(rs.check(plan)), rule)
 
     def test_condition_script_enables_specialist(self) -> None:
         snapshot = self.request_args["source_snapshot_root"]

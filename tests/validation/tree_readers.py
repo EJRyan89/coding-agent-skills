@@ -138,6 +138,7 @@ import re
 import unittest
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import git_client
@@ -1276,16 +1277,28 @@ def checked_scopes(tree: ast.Module, checks: Mapping[str, str]) -> set[str]:
     }
 
 
+@dataclass(frozen=True)
+class _Found:
+    """Each scope's reads of a commit's tree as (line, reader, bytes), the NOT_READERS words a sequence spells, the
+    scopes that call the check named for them, and the files whose reads are not known, whose entries no check calls
+    stale."""
+
+    reads: dict[tuple[str, str], list[tuple[int, str, str]]]
+    used: set[tuple[str, ...]]
+    checked: set[tuple[str, str]]
+    unread: set[str]
+
+
 def _found_reads(
     root: Path,
     paths: list[Path],
     not_readers: Mapping[tuple[str, ...], str],
     checks: Mapping[str, Mapping[str, str]],
     problems: list[str],
-) -> tuple[dict[tuple[str, str], list[tuple[int, str, str]]], set[tuple[str, ...]], set[tuple[str, str]]]:
-    """Each scope's reads of a commit's tree as (line, reader, bytes), the NOT_READERS words a sequence spells, and the
-    scopes that call the check `checks` names for them; a script, or a module's shell command or grep, whose git cannot
-    be read is added to `problems`, and the module's reads go unread."""
+) -> _Found:
+    """What the files hold; a file no reader can read, or one whose git cannot be read, is added to `problems` and
+    named in the answer's `unread`, and its reads go unread."""
+    unread: set[str] = set()
     found: dict[tuple[str, str], list[tuple[int, str, str]]] = defaultdict(list)
     for path in (path for path in paths if path.suffix in SHELL_SCRIPTS):
         name = path.relative_to(root).as_posix()
@@ -1293,12 +1306,15 @@ def _found_reads(
             script_reads = _script_reads(path)
         except UnreadScript as error:
             problems.append(f"{name}: cannot read the git it runs: {error.reason}")
+            unread.add(name)
             continue
         for line, scope, reader, given in script_reads:
             found[(name, scope)].append((line, reader, given))
     used: set[tuple[str, ...]] = set()
     checked: set[tuple[str, str]] = set()
-    trees = list(python_trees([path for path in paths if path.suffix == ".py"], root, problems))
+    modules = [path for path in paths if path.suffix == ".py"]
+    trees = list(python_trees(modules, root, problems))
+    unread |= {path.relative_to(root).as_posix() for path in modules} - {name for _, name, _ in trees}
     tables = {path: literal_tuples(tree) for path, _, tree in trees}
     for path, name, tree in trees:
         if name == POLICY:
@@ -1309,11 +1325,12 @@ def _found_reads(
             module_reads = python_tree_reads(tree, not_readers, used, spliced_words(tree, path, tables))
         except UnreadCommand as error:
             problems.append(f"{name}:{error.line}: cannot read the git it runs: {error.reason}")
+            unread.add(name)
             continue
         for line, scope, reader, given in module_reads:
             found[(name, scope)].append((line, reader, given))
         checked |= {(name, scope) for scope in checked_scopes(tree, checks.get(name, {}))}
-    return found, used, checked
+    return _Found(found, used, checked, unread)
 
 
 def _reader_problem(name: str, scope: str, reads: list[tuple[int, str, str]], listed: str | None) -> str | None:
@@ -1340,22 +1357,20 @@ def _reader_problem(name: str, scope: str, reads: list[tuple[int, str, str]], li
     return None
 
 
-def _check_problems(
-    checks: Mapping[str, Mapping[str, str]],
-    found: Mapping[tuple[str, str], list[tuple[int, str, str]]],
-    checked: set[tuple[str, str]],
-) -> list[str]:
+def _check_problems(checks: Mapping[str, Mapping[str, str]], found: _Found) -> list[str]:
     """Each entry of `checks` whose scope reads no archive of a commit's tree, or does not call the check it names, a
     function its module defines."""
     problems: list[str] = []
     for name, scopes in sorted(checks.items()):
+        if name in found.unread:
+            continue
         for scope, check in sorted(scopes.items()):
-            if not any(reader in ARCHIVE_READS for _, reader, _ in found.get((name, scope), [])):
+            if not any(reader in ARCHIVE_READS for _, reader, _ in found.reads.get((name, scope), [])):
                 problems.append(
                     f"{POLICY}: CHECKED_READERS names {name} {scope}, which reads no archive of a commit's tree; "
                     "remove the entry"
                 )
-            elif (name, scope) not in checked:
+            elif (name, scope) not in found.checked:
                 problems.append(
                     f"{name} {scope} does not call {check!r} by its name, a function its module defines, which "
                     f"CHECKED_READERS in {POLICY} names as the check that holds its archive to the committed bytes; "
@@ -1375,13 +1390,12 @@ def tree_reader_problems(
     its entry promises, an archive's read giving the committed bytes only in a scope that calls the check `checks`
     names for it, each scope that gives both a checkout's and the committed bytes, each entry of `readers` that names no
     reader, each entry of `checks` whose scope reads no archive or does not call its check, each entry of `not_readers`
-    that no sequence spells or that gives no reason, and each promise PROMISES does not name."""
+    that no sequence spells or that gives no reason, and each promise PROMISES does not name. A file whose git cannot
+    be read is named, and no entry it may need is called stale."""
     problems: list[str] = []
-    found, used, checked = _found_reads(
-        root, code_files(root, files, {".py", *SHELL_SCRIPTS}), not_readers, checks, problems
-    )
-    for (name, scope), reads in sorted(found.items(), key=lambda item: (item[0][0], item[1][0][0], item[0][1])):
-        if (name, scope) in checked:
+    found = _found_reads(root, code_files(root, files, {".py", *SHELL_SCRIPTS}), not_readers, checks, problems)
+    for (name, scope), reads in sorted(found.reads.items(), key=lambda item: (item[0][0], item[1][0][0], item[0][1])):
+        if (name, scope) in found.checked:
             reads = [(line, reader, COMMITTED if reader in ARCHIVE_READS else given) for line, reader, given in reads]
         problem = _reader_problem(name, scope, reads, readers.get(name, {}).get(scope))
         if problem is not None:
@@ -1390,13 +1404,15 @@ def tree_reader_problems(
         f"{POLICY}: TREE_READERS names {name} {scope}, which reads no commit's tree; remove the entry"
         for name, scopes in sorted(readers.items())
         for scope in sorted(scopes)
-        if (name, scope) not in found
+        if name not in found.unread and (name, scope) not in found.reads
     ]
-    problems += _check_problems(checks, found, checked)
+    problems += _check_problems(checks, found)
+    # Only a Python sequence can use a NOT_READERS entry, so an unread script leaves that check as it is.
+    every_module_read = not any(name.endswith(".py") for name in found.unread)
     problems += [
         f"{POLICY}: NOT_READERS names the words {words!r}, which no sequence spells; remove the entry"
         for words in sorted(not_readers)
-        if words not in used
+        if every_module_read and words not in found.used
     ]
     problems += [
         f"{POLICY}: NOT_READERS gives the words {words!r} no reason; state why they never reach git"

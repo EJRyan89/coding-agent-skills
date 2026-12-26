@@ -13,10 +13,12 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import language_readers
 from language_readers import (
     BASH_OWNER,
     DOCUMENT_SPAN_READER,
@@ -28,7 +30,7 @@ from language_readers import (
     spelled_families,
     unread_python,
 )
-from validation_support import REPOSITORY_ROOT, parse_python, write_fixture_tree
+from validation_support import REPOSITORY_ROOT, CallableResolver, parse_python, write_fixture_tree
 
 READER = "tools/reader.py"
 # One pattern of each family as a reader outside the owner would write it, with the family it spells and its owner.
@@ -256,6 +258,19 @@ class LanguageReaderFixtures(LanguageReaderCase):
         for label, module in limits.items():
             with self.subTest(label):
                 self.assertEqual([], self.problems({READER: module}))
+
+    def test_each_module_s_imports_are_resolved_once_for_both_rules(self) -> None:
+        reads = "from markdown_sections import code_spans\n\n\ndef read(line):\n    return code_spans(line)\n"
+        built: list[ast.Module] = []
+
+        def build(tree: ast.Module) -> CallableResolver:
+            built.append(tree)
+            return CallableResolver(tree)
+
+        with mock.patch.object(language_readers, "CallableResolver", side_effect=build):
+            problems = self.problems({"tools/plain.py": "VALUE = 1\n", READER: reads})
+        self.assertEqual(1, len(problems), problems)
+        self.assertEqual(2, len(built))
 
     def test_a_module_that_does_not_parse_is_named_and_the_others_are_still_read(self) -> None:
         # A file no policy can read is a problem by its name, never one read as holding no pattern, and the policy

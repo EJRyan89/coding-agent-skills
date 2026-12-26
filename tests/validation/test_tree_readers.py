@@ -710,6 +710,47 @@ class TreeReaderFixtures(TreeReaderCase):
         self.assertEqual([], self.problems({"tool.py": tool}, {"tool.py": {"run": CHECKOUT}}))
         self.assertTrue(self.problems({"tool.py": tool}, {}))
 
+    def test_a_file_whose_git_cannot_be_read_has_no_entry_reported_as_stale(self) -> None:
+        # Each file holds a valid entry of every table it can, and only the file itself is a problem.
+        refused = 'import subprocess\n\n\ndef run():\n    subprocess.run("echo \'unclosed", shell=True)\n\n\n'
+        module = f"FOLDERS = ('archive', 'folders')\n{GITHUB}"
+        readers = {"tool.py": GITHUB_CATALOGUE["github.py"]}
+        checks = {"tool.py": GITHUB_CHECKS["github.py"]}
+        not_readers: dict[tuple[str, ...], str] = {("archive", "folders"): "a fixture's folders"}
+        self.assertEqual([], self.problems({"tool.py": module}, readers, not_readers, checks))
+        rows = {
+            "a shell command the grammar refuses": (refused + module, "tool.py:5: cannot read the git it runs: "),
+            "a module that does not parse": (f"{module}def broken(:\n", "tool.py does not parse: "),
+        }
+        for label, (text, opening) in rows.items():
+            with self.subTest(label):
+                problems = self.problems({"tool.py": text}, readers, not_readers, checks)
+                self.assertEqual(1, len(problems), problems)
+                self.assertTrue(problems[0].startswith(opening), problems)
+        with self.subTest("a script the grammar refuses"):
+            script = "#!/usr/bin/env bash\ngit archive HEAD\nif then\n"
+            self.assertEqual(
+                ["broken.sh: cannot read the git it runs: not Bash the grammar reads (expected `fi`)"],
+                self.problems({"broken.sh": script}, {"broken.sh": {MODULE_SCOPE: CHECKOUT}}),
+            )
+
+    def test_an_unread_file_hides_no_other_file_s_stale_entry(self) -> None:
+        files = {"broken.sh": "#!/usr/bin/env bash\nif then\n", "tool.py": READERS}
+        readers = {"broken.sh": {MODULE_SCOPE: CHECKOUT}, "tool.py": {**CATALOGUE["tool.py"], "gone": ENTRIES}}
+        checks = {"tool.py": {"listing": "check"}}
+        self.assertEqual(
+            [
+                "broken.sh: cannot read the git it runs: not Bash the grammar reads (expected `fi`)",
+                "tests/validation/tree_readers.py: TREE_READERS names tool.py gone, which reads no commit's tree; "
+                "remove the entry",
+                "tests/validation/tree_readers.py: CHECKED_READERS names tool.py listing, which reads no archive of a "
+                "commit's tree; remove the entry",
+                "tests/validation/tree_readers.py: NOT_READERS names the words ('archive', 'folders'), which no "
+                "sequence spells; remove the entry",
+            ],
+            self.problems(files, readers, {("archive", "folders"): "a script holds no such sequence"}, checks),
+        )
+
     def test_an_unread_command_carries_its_line_and_its_reason(self) -> None:
         error = UnreadCommand(5, "not Bash the grammar reads (why)")
         self.assertEqual((5, "not Bash the grammar reads (why)"), (error.line, error.reason))

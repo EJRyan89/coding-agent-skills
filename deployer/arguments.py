@@ -17,7 +17,7 @@ INDIRECTION_ALLOWED = {
     "dest its action names",
 }
 # deploy.py run by the command that runs Python here, so every command line the deployer prints is one the platform
-# runs: python on Windows, and python3 on Linux, where a distribution may install no python command.
+# runs: python on Windows, and python3 on every other platform, where a system may install no python command.
 PROG = f"{PYTHON} deploy.py"
 CONFIGURE_COMMAND = "configure"
 CONFIGURE_COMMAND_LINE = f"{PROG} {CONFIGURE_COMMAND}"

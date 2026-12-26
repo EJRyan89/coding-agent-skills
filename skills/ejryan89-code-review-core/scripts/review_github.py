@@ -54,6 +54,25 @@ CHECK_RUN_CONCLUSIONS = (
 ANNOTATION_LEVELS = ("notice", "warning", "failure")
 # The one page of a commit's check runs read: GitHub's largest. Its total_count says how many the page leaves out.
 CHECK_RUN_PAGE = 100
+# A commit status's state in GitHub's GraphQL API, with the check run status and conclusion it is read as.
+COMMIT_STATUS_STATES: dict[str, tuple[str, str | None]] = {
+    "SUCCESS": ("completed", "success"),
+    "FAILURE": ("completed", "failure"),
+    "ERROR": ("completed", "failure"),
+    "PENDING": ("pending", None),
+    "EXPECTED": ("pending", None),
+}
+# How a workflow run that ended without a check run is read, by its conclusion: one that failed did so before any job
+# ran, whatever word GitHub gives it, and one that needs approval waits for it.
+UNRUN_WORKFLOW_ENDS: dict[str, tuple[str, str | None]] = {
+    "startup_failure": ("completed", "startup_failure"),
+    "failure": ("completed", "startup_failure"),
+    "timed_out": ("completed", "startup_failure"),
+    "action_required": ("waiting", None),
+    "cancelled": ("completed", "cancelled"),
+    "stale": ("completed", "stale"),
+}
+PASSED_CONCLUSIONS = ("success", "neutral", "skipped")
 
 
 class GitHubFieldError(FieldError, GitHubError):
@@ -227,6 +246,39 @@ query($owner: String!, $name: String!, $number: Int!, $first: Int!) {
       closingIssuesReferences(first: $first) {
         totalCount
         nodes { number state title body repository { nameWithOwner } }
+      }
+    }
+  }
+}
+""".strip()
+
+
+# What a commit's check runs leave out: its commit statuses, and the check suite of each workflow run, which exists
+# even when the workflow failed or waits before any job gave a check run, with how many of its own check runs failed
+# and passed. The latest attempt's runs count, as in the listing of check runs.
+HEAD_CHECKS_QUERY = """
+query($owner: String!, $name: String!, $head: GitObjectID!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $head) {
+      ... on Commit {
+        status { contexts { context state } }
+        checkSuites(first: 100) {
+          totalCount
+          nodes {
+            status
+            conclusion
+            branch { prefix name }
+            checkRuns(first: 1, filterBy: {checkType: LATEST}) { totalCount }
+            failed: checkRuns(
+              first: 1
+              filterBy: {checkType: LATEST, conclusions: [FAILURE, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE]}
+            ) { totalCount }
+            passed: checkRuns(first: 1, filterBy: {checkType: LATEST, conclusions: [SUCCESS, NEUTRAL, SKIPPED]}) {
+              totalCount
+            }
+            workflowRun { runNumber event url workflow { databaseId name } }
+          }
+        }
       }
     }
   }
@@ -709,6 +761,34 @@ class GitHubClient:
         ARGUMENTS.hex_digest(head, "head commit", 40, 64)
         return read_check_runs(self.api_json(f"repos/{repository}/commits/{head}/check-runs?per_page={CHECK_RUN_PAGE}"))
 
+    def list_checks_without_runs(self, repository: str, head: str) -> tuple[list[dict[str, Any]], int]:
+        """The checks of a commit its check runs leave out, each in the shape `list_check_runs` gives with an `id` of
+        None and its `kind`: each commit `status`, then each `workflow` whose newest run for an event on a branch or
+        tag did not succeed, where none of its own check runs says so. Also how many statuses and check suites past
+        the first CHECK_RUN_PAGE of each were not read. The suite of an app that started no workflow is no check:
+        GitHub opens one for every installed app, and most never report."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.hex_digest(head, "head commit", 40, 64)
+        owner, name = repository.split("/", 1)
+        arguments = ["api", "graphql", "-f", f"query={HEAD_CHECKS_QUERY}"]
+        arguments.extend(["-f", f"owner={owner}", "-f", f"name={name}", "-f", f"head={head}"])
+        path = "graphql response.data"
+        commit: Any = READ.json_object(self.github.json(arguments, graphql=True), "graphql response").get("data")
+        for key in ("repository", "object"):
+            commit = READ.json_object(commit, path).get(key)
+            path = f"{path}.{key}"
+            if commit is None:
+                raise GitHubError(f"GraphQL {path} was not found", kind="not_found")
+        commit = READ.json_object(commit, path)
+        status = READ.optional(READ.json_object, commit.get("status"), f"{path}.status") or {"contexts": []}
+        contexts = READ.array(status.get("contexts"), f"{path}.status.contexts", _commit_status)
+        connection = READ.json_object(commit.get("checkSuites"), f"{path}.checkSuites")
+        total = READ.integer(connection.get("totalCount"), f"{path}.checkSuites.totalCount", minimum=0)
+        nodes = f"{path}.checkSuites.nodes"
+        suites = READ.array(connection.get("nodes"), nodes, _workflow_suite, maximum=CHECK_RUN_PAGE)
+        unread = max(total - len(suites), 0) + max(len(contexts) - CHECK_RUN_PAGE, 0)
+        return [*contexts[:CHECK_RUN_PAGE], *_unrun_workflows(suites)], unread
+
     def list_check_annotations(self, repository: str, run: int, *, first: int) -> list[dict[str, Any]]:
         """The first `first` annotations of a check run: each one's `path`, `line`, `level`, `title` (empty when it
         gives none), and `message`."""
@@ -1017,6 +1097,112 @@ def _check_run(value: Any, path: str) -> dict[str, Any]:
         )
         or 0,
     }
+
+
+def _without_run(kind: str, name: str, state: tuple[str, str | None], url: str | None, title: str) -> dict[str, Any]:
+    """A check no check run shows, as `list_checks_without_runs` gives it."""
+    status, conclusion = state
+    named = {"id": None, "kind": kind, "name": name, "status": status, "conclusion": conclusion, "url": url}
+    return {**named, "title": title, "summary": "", "annotations": 0}
+
+
+def _commit_status(value: Any, path: str) -> dict[str, Any]:
+    """One commit status of GitHub's GraphQL answer, as `list_checks_without_runs` gives it, without its address,
+    which whoever posts the status chooses."""
+    status = READ.json_object(value, path)
+    return _without_run(
+        "status",
+        READ.string(status.get("context"), f"{path}.context"),
+        COMMIT_STATUS_STATES[READ.one_of(status.get("state"), f"{path}.state", tuple(COMMIT_STATUS_STATES))],
+        None,
+        "A commit status, whose description is not read",
+    )
+
+
+@dataclass(frozen=True)
+class _WorkflowSuite:
+    """The check suite of a workflow run: the workflow's name, what the run is a run of (the workflow's ID, the event,
+    and the branch or tag, empty when GitHub names none), its number, and `check`, the check it is when it did not
+    succeed and none of its own check runs says so, or None."""
+
+    name: str
+    runs_of: tuple[int, str, str]
+    number: int
+    check: dict[str, Any] | None
+
+
+def _workflow_suite(value: Any, path: str) -> _WorkflowSuite | None:
+    """One check suite of GitHub's GraphQL answer, or None for an app's that started no workflow."""
+    suite = READ.json_object(value, path)
+    status = READ.one_of(suite.get("status"), f"{path}.status", _graphql_names(CHECK_RUN_STATUSES)).lower()
+    ended = READ.optional(
+        READ.one_of, suite.get("conclusion"), f"{path}.conclusion", _graphql_names(CHECK_RUN_CONCLUSIONS)
+    )
+    ran, failed, passed = (
+        READ.integer(
+            READ.json_object(suite.get(key), f"{path}.{key}").get("totalCount"), f"{path}.{key}.totalCount", minimum=0
+        )
+        for key in ("checkRuns", "failed", "passed")
+    )
+    branch = READ.optional(READ.json_object, suite.get("branch"), f"{path}.branch")
+    ref = (
+        ""
+        if branch is None
+        else "".join(READ.string(branch.get(key), f"{path}.branch.{key}") for key in ("prefix", "name"))
+    )
+    run = READ.optional(READ.json_object, suite.get("workflowRun"), f"{path}.workflowRun")
+    if run is None:
+        return None
+    workflow = READ.json_object(run.get("workflow"), f"{path}.workflowRun.workflow")
+    name = READ.string(workflow.get("name"), f"{path}.workflowRun.workflow.name", empty=True)
+    url = READ.optional(READ.string, run.get("url"), f"{path}.workflowRun.url")
+    state = _unshown_state(status, None if ended is None else ended.lower(), ran, failed, passed)
+    title = "The workflow failed, though no check run of it did" if ran else "The workflow failed before any job ran"
+    return _WorkflowSuite(
+        name=name,
+        runs_of=(
+            READ.integer(workflow.get("databaseId"), f"{path}.workflowRun.workflow.databaseId", minimum=1),
+            READ.string(run.get("event"), f"{path}.workflowRun.event"),
+            ref,
+        ),
+        number=READ.integer(run.get("runNumber"), f"{path}.workflowRun.runNumber", minimum=1),
+        check=None if state is None else _without_run("workflow", name, state, url, title),
+    )
+
+
+def _unshown_state(
+    status: str, conclusion: str | None, ran: int, failed: int, passed: int
+) -> tuple[str, str | None] | None:
+    """The status and conclusion of a workflow run that did not succeed, as a check's, or None when it did or one of
+    its `ran` check runs says as much: a failure is said only by a run that `failed`, and any other end or wait by a
+    run that is not one of those that `passed`."""
+    if conclusion in PASSED_CONCLUSIONS:
+        return None
+    state = (status, None) if conclusion is None else UNRUN_WORKFLOW_ENDS[conclusion]
+    if state[1] != "startup_failure":
+        return None if ran > passed else state
+    if failed:
+        return None
+    return (status, "timed_out" if conclusion == "timed_out" else "failure") if ran else state
+
+
+def _graphql_names(names: Sequence[str]) -> tuple[str, ...]:
+    """The checks API's names as GitHub's GraphQL API spells them."""
+    return tuple(name.upper() for name in names)
+
+
+def _unrun_workflows(suites: Sequence[_WorkflowSuite | None]) -> list[dict[str, Any]]:
+    """The check of each workflow whose newest run for an event on a branch or tag is one, in GitHub's order. GitHub
+    gives every workflow file it cannot name one shared workflow ID, so none of those is another's newer run."""
+    started = [suite for suite in suites if suite is not None]
+    newest: dict[tuple[int, str, str], int] = {}
+    for suite in started:
+        newest[suite.runs_of] = max(suite.number, newest.get(suite.runs_of, 0))
+    return [
+        suite.check
+        for suite in started
+        if suite.check is not None and (not suite.name.strip() or suite.number == newest[suite.runs_of])
+    ]
 
 
 def _annotation(value: Any, path: str) -> dict[str, Any]:
