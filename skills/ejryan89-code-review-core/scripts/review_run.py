@@ -33,7 +33,7 @@ from review_canary import FixtureError
 from review_config import ConfigurationError, read_source_root
 from review_flags import FlagError
 from review_github import GitHubClient
-from review_guard import quoted_value_refusal, run_version_refusal, unquotable_command_path
+from review_guard import accepted_copy, quoted_value_refusal, run_version_refusal, unquotable_command_path
 from review_hosts import Runner as CopilotRunner
 from review_hosts import subprocess_runner as copilot_subprocess_runner
 from review_io import PersistenceError, atomic_write_json, read_json
@@ -661,8 +661,7 @@ def _files_below(run: Path) -> list[Path]:
 def accepted_result(role: Mapping[str, Any]) -> Path:
     """Where check keeps the copy of a role's result it judged, beside the result: a path the reviewer guard never lets
     a reviewer write, so finalize records the bytes check accepted even while the reviewer still edits its own file."""
-    result = Path(role["result_file"])
-    return result.with_name(f"{result.name}.accepted")
+    return accepted_copy(Path(role["result_file"]))
 
 
 def sealed_files(run: Path, state: RunState) -> dict[str, str]:

@@ -54,6 +54,7 @@ from review_binaries import BINARY_ANCHOR_LINE, BINARY_FACTS, MAX_BINARY_FACTS
 from review_config import MODEL_ALIASES, higher_effort
 from review_config import reviewable_path as reviewable_path  # its callers import it from here too
 from review_documents import reviewed_by_design
+from review_guard import attempt_files
 from review_io import (
     CONTENT_ERRORS,
     PersistenceError,
@@ -2655,16 +2656,6 @@ def role_diff_file(work: Path, identity: str) -> Path:
     return work / f"{identity}.diff"
 
 
-def retry_files(folder: Path, name: str, attempt: int) -> dict[str, str]:
-    """The prompt and result file of a role's retry `attempt`, beside its first prompt, named `name`: none of them is
-    a path an earlier attempt's prompt names, so a reviewer set aside that is still running never writes the result the
-    retry's check judges."""
-    return {
-        "prompt_file": str(folder / f"{name}.retry-{attempt}.prompt.md"),
-        "result_file": str(folder / f"{name}.retry-{attempt}.result.json"),
-    }
-
-
 def _write_role(
     role: dict[str, Any],
     work: Path,
@@ -2686,10 +2677,10 @@ def _write_role(
     prompt of each of its `retries`, the same prompt naming a result file of its own. `source_reads` is where the
     snapshot holds each of the role's files, for `render_prompt`."""
     identity = role["id"]
-    role["result_file"] = str(work / f"{identity}.result.json")
-    role["prompt_file"] = str(work / f"{identity}.prompt.md")
+    first = attempt_files(work, identity, 0)
+    role["result_file"], role["prompt_file"] = first["result_file"], first["prompt_file"]
     if retries:
-        role["retries"] = [retry_files(work, identity, attempt) for attempt in range(1, retries + 1)]
+        role["retries"] = [attempt_files(work, identity, attempt) for attempt in range(1, retries + 1)]
     role["prior_ids"] = [f["id"] for f in prior]
     role["prior_severities"] = {f["id"]: f.get("severity") for f in prior}
     role["comment_ids"] = [c["id"] for c in comments]

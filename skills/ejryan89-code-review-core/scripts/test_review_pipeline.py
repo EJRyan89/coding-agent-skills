@@ -9224,8 +9224,8 @@ class FixtureCanaryTests(PipelineFixture):
         )
         completeness = state["roles"][0]
         self.assertIn(str(run / "closing-issues.json"), completeness["reads"])
-        self.assertNotIn("reads", state["roles"][1], "a role given every text keeps the whole run")
-        # The other roles keep their whole run but this file, which the guard keeps from them.
+        self.assertNotIn("reads", state["roles"][1], "a role given every text has no list of reads")
+        # The guard keeps this file from every other role.
         self.assertEqual({str(run / "closing-issues.json"): ["completeness"]}, state.get("restricted"))
         lines = self.finish(state)
         _, record = self.canary_record(lines)

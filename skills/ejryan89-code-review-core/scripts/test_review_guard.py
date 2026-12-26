@@ -213,6 +213,13 @@ class GuardFixture(unittest.TestCase):
         (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
         return retry["prompt_file"], retry["result_file"]
 
+    def leave_one_role(self, role: str = "csharp-review") -> None:
+        """Take every other role out of run.json, so no folder of the run holds another role's result and a search of
+        the run's folder is judged by the other rules."""
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        state["roles"] = [entry for entry in state["roles"] if entry["id"] == role]
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+
     def assert_no_claim(self, message: str = "a denied call claims nothing") -> None:
         """No claim file lies in the claims folder, which a call the guard got as far as judging made, empty and owner
         only, and one it denied before that left unmade."""
@@ -419,11 +426,110 @@ class WithheldInputTests(GuardFixture):
         self.assert_denied(self.decide("Glob", pattern="../*.md", path=str(run / "source")), "without '..'")
 
     def test_a_role_with_no_reads_keeps_the_whole_run(self) -> None:
-        # Only a withheld role is held to its reads; every other role still reads anywhere in its own run.
+        # Only a withheld role is held to its reads; every other role still reads its own run but the other roles'
+        # results.
         self.claim("csharp-review")
         for path in (self.run_directory / "pull-request-body.md", self.run_directory / "work" / "github-comments.json"):
             with self.subTest(path=path):
                 self.assertIsNone(self.decide("Read", file_path=str(path)))
+
+    def test_a_role_opens_its_own_results_and_no_other_role_s(self) -> None:
+        # Both roles, so the rule holds for one with a list of reads and for one without. The other role's result may
+        # quote a text this one is withheld, and check keeps a copy of each beside it while a retry still runs.
+        work = self.run_directory / "work"
+        names = [
+            f"{role}{retry}.result.json{copy}"
+            for role in ("csharp-review", "sql-review")
+            for retry in ("", ".retry-1")
+            for copy in ("", ".accepted")
+        ]
+        for name in names:
+            (work / name).write_text("{}", encoding="utf-8")
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        for role in state["roles"]:
+            role["retries"] = [
+                {
+                    "prompt_file": str(work / f"{role['id']}.retry-1.prompt.md"),
+                    "result_file": str(work / f"{role['id']}.retry-1.result.json"),
+                }
+            ]
+            role.pop("reads", None)
+        state.pop("restricted")  # so a search of the run's folder is judged by this rule alone
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        for agent, role, other in ((AGENT, "csharp-review", "sql-review"), ("b" * 17, "sql-review", "csharp-review")):
+            self.claim(role, agent=agent)
+            for name in names:
+                with self.subTest(role=role, name=name):
+                    decision = self.decide("Read", agent=agent, file_path=str(work / name))
+                    if name.startswith(f"{role}."):
+                        self.assertIsNone(decision)
+                    else:
+                        self.assert_denied(decision, f"{work / name} is or holds another reviewer's result")
+            # A spelling some file system may take as the other role's result, there or not, and the path below it
+            # by which macOS opens the file itself.
+            for name in (
+                f"{other}.RESULT.json",
+                f"{other}.re\N{LATIN SMALL LETTER LONG S}ult.json",
+                f"{other}.result.json/..namedfork/data",
+            ):
+                with self.subTest(role=role, name=name):
+                    self.assert_denied(self.decide("Read", agent=agent, file_path=str(work / name)))
+            for folder in (work, self.run_directory):
+                with self.subTest(role=role, folder=folder.name):
+                    decision = self.decide("Grep", agent=agent, pattern="x", path=str(folder))
+                    self.assert_denied(decision, f"{folder} is or holds another reviewer's result")
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows opens a file by these spellings of its name")
+    def test_a_windows_spelling_of_a_kept_file_is_refused_as_the_file_is(self) -> None:
+        # NTFS opens a file's default stream as the file, and Windows drops a name's trailing dots and spaces. Each
+        # spelling is first seen to open the file, so a refusal is never of a name Windows takes for nothing.
+        self.claim("csharp-review")
+        kept = (
+            (Path(self.result("sql-review")), "is or holds another reviewer's result"),
+            (self.run_directory / "closing-issues.json", "holds one it does not"),
+        )
+        for path, reason in kept:
+            path.write_text("KEPT", encoding="utf-8")
+            for ending in ("::$DATA", ".", " "):
+                with self.subTest(name=path.name, ending=ending):
+                    spelled = f"{path}{ending}"
+                    with open(spelled, encoding="utf-8") as stream:  # noqa: PTH123 - the spelling as Windows opens it
+                        self.assertEqual("KEPT", stream.read())
+                    self.assert_denied(self.decide("Read", file_path=spelled), reason)
+
+    def test_a_result_stays_out_of_reach_once_its_role_is_set_aside(self) -> None:
+        # check then names the retry's result file for the role, and the first attempt's is still there.
+        self.claim("csharp-review")
+        first = Path(self.result("sql-review"))
+        first.write_text("{}", encoding="utf-8")
+        _, retry = self.set_aside("sql-review")
+        for path in (first, Path(retry)):
+            with self.subTest(path=path.name):
+                self.assert_denied(self.decide("Read", file_path=str(path)))
+
+    def test_a_search_of_a_folder_holding_another_role_s_result_is_told_where_to_search(self) -> None:
+        self.claim("csharp-review")
+        run, work = self.run_directory, self.run_directory / "work"
+        for tool, tool_input in (
+            ("Grep", {"pattern": "Closes", "path": str(work)}),
+            ("Glob", {"pattern": "*.json", "path": str(work)}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertEqual(
+                    f"Code-review reviewer boundary: {tool} may only look at the inputs your prompt names; {work} is "
+                    "or holds another reviewer's result. Search the source with the source-search command your prompt "
+                    "gives, and read each input at the path your prompt gives.",
+                    (self.decide(tool, **tool_input) or "").partition(" Findings")[0],
+                )
+        # The snapshot, and the role's own files, hold no other role's result.
+        self.assertIsNone(self.decide("Grep", pattern="class", path=str(run / "source")))
+        for name in ("csharp-review.diff", "sql-review.prompt.md", "analyzers.json"):
+            with self.subTest(name=name):
+                self.assertIsNone(self.decide("Read", file_path=str(work / name)))
+
+    def test_the_one_role_of_a_run_searches_its_work_folder(self) -> None:
+        self.claim(run=self.other_run)
+        self.assertIsNone(self.decide("Grep", pattern="x", path=str(self.other_run / "work")))
 
     def test_a_named_path_outside_the_run_is_still_outside_it(self) -> None:
         # A path in `reads` widens nothing past the run: the run is the outer limit whatever the record names.
@@ -452,8 +558,8 @@ class WithheldInputTests(GuardFixture):
         guard._claim(AGENT, Path(self.prompt("sql-review")))  # its own prompt, which its reads name
 
     def test_the_closing_issues_reach_only_the_roles_the_run_gives_them(self) -> None:
-        # A role with no reads keeps its whole run but the closing issues, which only the roles given them read, and a
-        # search of a folder holding the file is refused as a read of the file is.
+        # A role with no reads keeps its run but the other roles' results, and the closing issues, which only the roles
+        # given them read, and a search of a folder holding the file is refused as a read of the file is.
         run = self.run_directory
         self.claim("csharp-review")
         for tool, tool_input in (
@@ -819,6 +925,7 @@ class LeftOutPathTests(GuardFixture):
         self.assertEqual([], guard.read_log(self.run_directory, "csharp-review", 0).read_text("utf-8").splitlines())
 
     def test_a_read_or_search_naming_a_left_out_path_is_denied_unlogged_and_a_held_spelling_allowed(self) -> None:
+        self.leave_one_role()
         for tool, relative, spelling in (
             ("Read", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
             ("Read", "foo.ix.test/.EDITORCONFIG", "foo.ix.test/.EDITORCONFIG"),  # a third spelling
@@ -885,6 +992,7 @@ class LeftOutPathTests(GuardFixture):
                 )
 
     def test_below_the_snapshot_only_a_path_its_manifest_holds_spelled_exactly_is_opened(self) -> None:
+        self.leave_one_role()
         # Each spelling opens a held file, or a folder holding one, on some file system, though none is a path the
         # manifest leaves out: an allowlist refuses them, and a spelling no one has listed, by one rule.
         for tool, relative in (
@@ -1361,6 +1469,7 @@ class ReadLogTests(GuardFixture):
         log = guard.read_log(self.run_directory, "csharp-review", 0)
         self.assertEqual(self.run_directory / "work" / "reads-csharp-review.0.log", log)
         self.assertFalse(log.exists())
+        self.leave_one_role()
         self.claim()
         self.assertEqual([], self.logged(), "a claim starts an empty log, so a guarded reviewer is told from others")
         service = str(self.source / "app" / "Service.cs")
