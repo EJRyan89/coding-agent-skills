@@ -928,16 +928,70 @@ class InventoryTests(unittest.TestCase):
             ('<GlobalAnalyzerConfigFiles Remove="analyzers.txt" />', False),
         ):
             with self.subTest(element=element):
+                held = {
+                    "team.ruleset": "<RuleSet />",
+                    "a.globalconfig": "",
+                    "team.globalconfig": "",
+                    ".editorconfig": "",
+                }
                 self.assertEqual(
                     ConfiguredRules([], truncated=truncated),
-                    self.configured({"A.csproj": f"<Project><Group>{element}</Group></Project>"}),
+                    self.configured({"A.csproj": f"<Project><Group>{element}</Group></Project>", **held}),
                 )
 
+    def test_a_settings_file_a_project_names_that_the_repository_does_not_hold_leaves_the_rules_not_all(self) -> None:
+        for element, truncated in (
+            ("<CodeAnalysisRuleSet>AllRules.ruleset</CodeAnalysisRuleSet>", True),
+            ("<CodeAnalysisRuleSet>$(PkgTeam_Rules)\\build\\other.ruleset</CodeAnalysisRuleSet>", True),
+            ("<CodeAnalysisRuleSet>$(Name).ruleset</CodeAnalysisRuleSet>", True),
+            ("<CompilerResponseFile>flags.rsp</CompilerResponseFile>", True),
+            ('<GlobalAnalyzerConfigFiles Include="build/team.ruleset; ../outside/other.globalconfig" />', True),
+            ('<EditorConfigFiles Include="..\\..\\outside\\.editorconfig" />', True),
+            ("<CodeAnalysisRuleSet>..\\rules\\TEAM.ruleset</CodeAnalysisRuleSet>", False),
+            ("<CodeAnalysisRuleSet>$([MSBuild]::Up('a/b'))team.ruleset</CodeAnalysisRuleSet>", False),
+            ('<GlobalAnalyzerConfigFiles Include="config/*.globalconfig;config/tea?.globalconfig" />', False),
+        ):
+            with self.subTest(element=element):
+                self.assertEqual(
+                    ConfiguredRules([], truncated=truncated),
+                    self.configured(
+                        {"A.csproj": f"<Project><G>{element}</G></Project>", "build/team.ruleset": "<RuleSet />"}
+                    ),
+                )
+
+    def test_a_file_a_project_imports_that_no_reader_takes_leaves_the_rules_not_known_to_be_all(self) -> None:
+        for imported, truncated in (
+            ("..\\Shared\\Shared.projitems", True),
+            ("$(MSBuildThisFileDirectory)SHARED.projitems", True),
+            ("team.props;Shared/Shared.projitems", True),
+            ("build/*", True),
+            ("team.ruleset", True),
+            ("team.props", False),
+            ("build/*.targets", False),
+            ("$(MSBuildExtensionsPath)\\Other\\Other.projitems", False),
+            ("$(MSBuildToolsPath)\\Microsoft.CSharp.targets", False),
+            ("$(TeamImport)", False),
+        ):
+            with self.subTest(imported=imported):
+                files: dict[str, str | bytes] = {
+                    "A.csproj": f'<Project><Import Project="{imported}" /></Project>',
+                    "Shared/Shared.projitems": "<Project><P><NoWarn>SA1601</NoWarn></P></Project>",
+                    "team.props": "<Project />",
+                    "team.ruleset": "<RuleSet />",
+                }
+                self.assertEqual(ConfiguredRules([], truncated=truncated), self.configured(files))
+        self.root = Path(self.temporary.name)
+        paths = self.write({"A.csproj": '<Project><Import Project="Shared.projitems" /></Project>'})
+        for left_out, truncated in ((["Shared/Shared.projitems"], True), ([], False)):
+            with self.subTest(left_out=left_out):
+                self.assertIs(truncated, inventory_with_rules(self.root, paths, left_out=left_out)[1].truncated)
+
     def test_a_rule_set_that_includes_a_file_no_reader_takes_leaves_the_rules_not_known_to_be_all(self) -> None:
-        for path, truncated in (("..\\base.ruleset", False), ("base.xml", True)):
+        for path, truncated in (("..\\base.ruleset", False), ("base.xml", True), ("allrules.ruleset", True)):
             with self.subTest(path=path):
                 text = f'<RuleSet><Include Path="{path}" Action="Default" /></RuleSet>'
-                self.assertEqual(ConfiguredRules([], truncated=truncated), self.configured({"team.ruleset": text}))
+                files: dict[str, str | bytes] = {"team.ruleset": text, "build/base.ruleset": "<RuleSet />"}
+                self.assertEqual(ConfiguredRules([], truncated=truncated), self.configured(files))
 
     def test_each_analyzer_an_item_names_in_one_list_is_listed(self) -> None:
         self.root = Path(self.temporary.name)
@@ -950,7 +1004,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_a_rule_set_s_rules_are_configured_whatever_action_it_gives_them_and_never_listed(self) -> None:
         text = (
-            '<RuleSet Name="Team" ToolsVersion="17.0"><Include Path="other.ruleset" Action="Default" />'
+            '<RuleSet Name="Team" ToolsVersion="17.0"><Include Path="team.ruleset" Action="Default" />'
             '<IncludeAll Action="Warning" /><Rules AnalyzerId="StyleCop.Analyzers" RuleNamespace="StyleCop.Analyzers">'
             '<Rule Id="SA1633" Action="None" /><Rule Id=" SA1600 " Action="Error" /><Rule Action="None" />'
             '<Rule Id="Not.a.rule" Action="None" /></Rules></RuleSet>'
@@ -977,6 +1031,10 @@ class InventoryTests(unittest.TestCase):
                 reference.format(name): ("xunit",)
                 for name in ("xunit", "xunit.v3", "xunit.v3.mtp-v1", "xunit.v3.mtp-v2", "xunit.v3.mtp-off")
             },
+            **{
+                reference.format(name): ("tm", "tums", "tunit", "tunitassertions", "tunu", "tuxu")
+                for name in ("TUnit", "tunit.core", "TUnit.Assertions", "TUnit.Playwright")
+            },
             '<Project><ItemGroup><GlobalPackageReference Include="xUnit" /></ItemGroup></Project>': ("xunit",),
             '<Project><ItemGroup><packagereference Include="xunit" /></ItemGroup></Project>': ("xunit",),
             '<Project Sdk="MSTest.Sdk" />': ("mstest",),
@@ -984,6 +1042,7 @@ class InventoryTests(unittest.TestCase):
             '<Project><Sdk Name="MSTest.Sdk" Version="3.8.0" /></Project>': ("mstest",),
             '<Project><Import Project="Sdk.props" Sdk="MSTest.Sdk/3.8.0" /></Project>': ("mstest",),
             reference.format("xunit.core"): (),
+            reference.format("TUnitExtras"): (),
             reference.format("M\u017fTest"): (),
             '<Project><ItemGroup><PackageVersion Include="xunit" Version="2.9.0" /></ItemGroup></Project>': (),
             '<Project><ItemGroup><PackageReference Update="xunit" Version="2.9.0" /></ItemGroup></Project>': (),

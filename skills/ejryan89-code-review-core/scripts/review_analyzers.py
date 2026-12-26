@@ -75,20 +75,17 @@ ANALYZER_ITEMS = PACKAGE_ITEMS | {"analyzer"}
 # ASCII never equals an ASCII one, so an id spelling AsyncFixer with a long s names another package.
 ANALYZER_PACKAGE = re.compile(r"analy[sz]er")
 OTHER_ANALYZER_PACKAGES = frozenset({"asyncfixer"})
-# The test packages, and the project SDK, that bring an analyzer without naming one, each with its analyzer's rule
-# family. Which versions bring it has changed from release to release, so no version is judged: the inventory does not
-# list the analyzer, and the coverage check refuses to call its rules `known`. A package missing here is read as one
-# that brings none.
-TEST_PACKAGE_FAMILIES = {
-    "mstest": "mstest",
-    "mstest.testframework": "mstest",
-    "mstest.sdk": "mstest",
-    "xunit": "xunit",
-    "xunit.v3": "xunit",
-    "xunit.v3.mtp-off": "xunit",
-    "xunit.v3.mtp-v1": "xunit",
-    "xunit.v3.mtp-v2": "xunit",
-}
+# The test packages, and the project SDK, that bring an analyzer without naming one, each by its id as NuGet compares
+# ids, with the families of its analyzers' rules. Which versions bring it has changed from release to release, so no
+# version is judged: the inventory does not list the analyzer, and the coverage check refuses to call its rules `known`.
+# A package missing here is read as one that brings none. Every package of TUnit holds its analyzers or depends on one
+# that does, so any of them may bring the rules of all: its own, its assertions', its mocks', and those that move tests
+# over from other frameworks.
+TEST_PACKAGE_FAMILIES = (
+    (re.compile(r"mstest(?:\.testframework|\.sdk)?"), frozenset({"mstest"})),
+    (re.compile(r"xunit(?:\.v3(?:\.mtp-(?:off|v1|v2))?)?"), frozenset({"xunit"})),
+    (re.compile(r"tunit(?:\..+)?"), frozenset({"tm", "tums", "tunit", "tunitassertions", "tunu", "tuxu"})),
+)
 # The properties whose value names rules.
 RULE_PROPERTIES = frozenset({"nowarn", "warningsaserrors", "warningsnotaserrors"})
 MSBUILD_PROPERTIES = RULE_PROPERTIES | {
@@ -109,6 +106,8 @@ RULE_FILE_ITEMS = frozenset({"globalanalyzerconfigfiles", "editorconfigfiles"})
 RULE_FILE_PROPERTIES = frozenset({"codeanalysisruleset", "compilerresponsefile"})
 RULE_FILE_NAME = re.compile(r"(?:(?i:\.ruleset|\.rsp)|\.globalconfig|(?:\A|[\\/)])\.editorconfig)\Z")
 RESPONSE_FILE_SUFFIX = ".rsp"
+# The characters that make a file's name in an MSBuild item or import a pattern.
+WILDCARD = re.compile(r"[*?]")
 # A rule property's reference to one of the three, whose rules are collected where each is set, and what else in its
 # value only MSBuild could evaluate: a property, an item, an item's metadata, or an escaped character.
 RULE_PROPERTY_REFERENCE = re.compile(rf"\$\((?:{'|'.join(sorted(RULE_PROPERTIES))})\)", re.ASCII | re.IGNORECASE)
@@ -205,6 +204,10 @@ class _Inventory:
         self.rules: dict[str, str] = {}
         self.rules_truncated = False
         self.families: set[str] = set()
+        # The last part of the path of each settings file an MSBuild file or a rule set names, which the repository may
+        # not hold, and of each file a project imports that is not read as an MSBuild file, which it may.
+        self.named: set[str] = set()
+        self.imported: set[str] = set()
 
     def tool(self, name: str, path: str) -> None:
         """A tool the repository has, merged with one NuGet's ordinal comparison ignoring case finds the same: the
@@ -304,19 +307,43 @@ def _analyzer_items(found: _Inventory, path: str, name: str, include: str) -> No
             found.tool(package, path)
 
 
+def _file_name(path: str) -> str:
+    """The last part of a path an MSBuild file or a rule set names, as names are compared, without the expression it
+    may start with, as `$(MSBuildThisFileDirectory)team.ruleset` does."""
+    name = re.split(r"[\\/]", path)[-1]
+    return ordinal_fold(name.rpartition(")")[2] if MSBUILD_EXPRESSION.search(path) else name)
+
+
 def _rule_files(found: _Inventory, element: Element) -> None:
-    """Judge the settings files an MSBuild item or property names, as `_names_rule_files` does."""
+    """Judge the settings files an MSBuild item or property names, as `_names_rule_files` does, and the files an import
+    names: one no reader takes as an MSBuild file is kept, to mark the rules when the repository holds it, and a pattern
+    that may name such a file marks them."""
     name = ordinal_fold(local_name(element))
     if name in RULE_FILE_ITEMS:
         _names_rule_files(found, element.get("Include"))
     elif name in RULE_FILE_PROPERTIES:
         _names_rule_files(found, element.text)
+    elif name == "import":
+        for imported in map(_file_name, _listed(element.get("Project"))):
+            if PurePosixPath(imported).suffix in MSBUILD_SUFFIXES:
+                continue
+            found.imported.add(imported)
+            found.rules_truncated |= WILDCARD.search(imported) is not None
+
+
+def _listed(value: str | None) -> list[str]:
+    """The files a value separated by semicolons names."""
+    return [file for file in map(str.strip, (value or "").split(";")) if file]
 
 
 def _names_rule_files(found: _Inventory, named: str | None) -> None:
-    """Mark the rules as not known to be all where `named` holds a settings file's name that no reader takes."""
-    for file in filter(None, map(str.strip, (named or "").split(";"))):
-        found.rules_truncated |= RULE_FILE_NAME.search(file) is None
+    """Mark the rules as not known to be all where `named` holds a settings file's name that no reader takes, and keep
+    each other name, to mark them when the repository does not hold it. A pattern names only files that are read."""
+    for file in _listed(named):
+        if RULE_FILE_NAME.search(file) is None:
+            found.rules_truncated = True
+        elif not WILDCARD.search(name := _file_name(file)):
+            found.named.add(name)
 
 
 def _test_packages(found: _Inventory, element: Element) -> None:
@@ -330,8 +357,10 @@ def _test_packages(found: _Inventory, element: Element) -> None:
         named = element.get("Sdk") if name in {"Project", "Import"} else None
     for package in (named or "").split(";"):
         # An SDK's name may carry its version, as `MSTest.Sdk/3.8.0` does; no package id holds a slash.
-        if family := TEST_PACKAGE_FAMILIES.get(ordinal_fold(package.split("/")[0].strip())):
-            found.families.add(family)
+        name = ordinal_fold(package.split("/")[0].strip())
+        for packages, families in TEST_PACKAGE_FAMILIES:
+            if packages.fullmatch(name):
+                found.families |= families
 
 
 def _rule_property(found: _Inventory, value: str) -> None:
@@ -468,8 +497,8 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
 
 class ConfiguredRules(NamedTuple):
     """The rule IDs a snapshot's .NET settings configure; whether they may configure others, past MAX_RULES or where a
-    settings file, a response file, or an MSBuild expression was not read; and the rule families whose analyzer a test
-    package or SDK the snapshot references may bring."""
+    settings file, a response file, an imported file, or an MSBuild expression was not read; and the rule families
+    whose analyzer a test package or SDK the snapshot references may bring."""
 
     rules: list[str]
     truncated: bool
@@ -484,7 +513,9 @@ def inventory_with_rules(
     property, and that its rule sets name: each shaped as a rule ID, once, in the compiler's case, under its last
     spelling, the first MAX_RULES in path order. One of those files left unread, or named in `left_out`, the
     paths the snapshot holds no text of, configures none and leaves the rules not known to be all, as a response file
-    does, which is never read."""
+    does, which is never read. So do a settings file one of them names that neither `paths` nor `left_out` holds, and a
+    file in either that an MSBuild file imports and no reader takes: both are matched by name alone, so a file outside
+    the repository that shares its name with one inside counts as that one."""
     found = _Inventory()
     paths, left_out = sorted(paths, key=str.casefold), list(left_out)
     found.rules_truncated = any(_settings_handler(path) in RULE_HANDLERS for path in left_out) or any(
@@ -510,6 +541,8 @@ def inventory_with_rules(
                 found.tool(NAMED_BY_FILE[name], path)
             found.unread(path)
             found.rules_truncated |= handler in RULE_HANDLERS
+    held = {ordinal_fold(PurePosixPath(path).name) for path in (*paths, *left_out)}
+    found.rules_truncated |= not (found.named <= held and found.imported.isdisjoint(held))
     return found.result(), ConfiguredRules(
         [found.rules[key] for key in sorted(found.rules)], found.rules_truncated, tuple(sorted(found.families))
     )
