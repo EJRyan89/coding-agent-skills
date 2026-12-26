@@ -5028,10 +5028,17 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "RCS1018"}}]
         )
         self.assertIn("rules the check did not read or keep", rs.check(plan)["csharp-review"])
-        # A plan that records the family a test package's analyzer provides refuses that family alone.
+        # A plan that records the family a test package's analyzer provides refuses that family alone, and one that
+        # records none, as one written before the families were, still reads and refuses neither.
         del plan["analyzer_rules_truncated"]
-        plan["analyzer_families"] = ["mstest"]
-        for rule, refused in (("MSTEST0001", True), ("RCS1018", False)):
+        self.assertNotIn("analyzer_families", plan)
+        for families, rule, refused in (
+            (None, "MSTEST0001", False),
+            (["mstest"], "MSTEST0001", True),
+            (["mstest"], "RCS1018", False),
+        ):
+            if families is not None:
+                plan["analyzer_families"] = families
             self.write(
                 plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": rule}}]
             )
