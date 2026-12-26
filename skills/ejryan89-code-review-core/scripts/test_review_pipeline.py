@@ -5460,7 +5460,8 @@ class CitedPipelineTests(PipelineFixture):
     def test_an_entrypoint_finding_on_a_dotnet_file_is_held_to_the_rules_the_settings_configure(self) -> None:
         self.push(
             {
-                ".editorconfig": "[*.cs]\ndotnet_diagnostic.SA1600.severity = warning\n",
+                "Directory.Build.props": "<Project><PropertyGroup><NoWarn>SA1600</NoWarn></PropertyGroup></Project>",
+                "tests/T.csproj": '<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>',
                 "src/A.cs": "class A {}\n",
             }
         )
@@ -5468,15 +5469,15 @@ class CitedPipelineTests(PipelineFixture):
         self.configure(self.repository_reviewer("review/entrypoint.json"))
         ready = self.prepare()
         listing = json.loads((Path(ready["run"]) / "work" / "analyzer-listing.json").read_text("utf-8"))
-        self.assertEqual({"analyzer_tools": [], "analyzer_rules": ["SA1600"]}, listing)
+        self.assertEqual({"analyzer_tools": [], "analyzer_rules": ["SA1600"], "analyzer_families": ["xunit"]}, listing)
         self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "SA1600"})
         result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
         result["findings"][0].update(path="src/A.cs", line=1, evidence="src/A.cs:1 adds: class A {}")
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
         self.assertEqual(
-            "Finding 0 analyzer names a rule the repository's .editorconfig or .globalconfig configures, so the "
-            "repository has its analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or "
-            "leave analyzer out if none does",
+            "Finding 0 analyzer names a rule the repository's analyzer settings configure, so the repository has its "
+            "analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out "
+            "if none does",
             review_dispatch.validate_result(Path(ready["run"]), "fixture-review"),
         )
 

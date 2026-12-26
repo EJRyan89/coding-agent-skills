@@ -2535,8 +2535,10 @@ def _listing_fields(analyzers: dict[str, Any], configured: ConfiguredRules) -> d
     return {
         "analyzer_tools": tool_names(analyzers),
         "analyzer_rules": configured.rules,
-        # Only a listing whose configured rules were cut short says so.
+        # Only a listing whose configured rules may not be all, past the cap or beside an unread setting, says so.
         **({"analyzer_rules_truncated": True} if configured.truncated else {}),
+        # Only a listing of a repository that references a test package that may bring an analyzer names its family.
+        **({"analyzer_families": list(configured.families)} if configured.families else {}),
     }
 
 
@@ -2583,7 +2585,7 @@ def _entrypoint_listing(path: Path) -> _Listed:
             value,
             LISTING_PATH,
             required=("analyzer_tools", "analyzer_rules"),
-            optional=("analyzer_rules_truncated",),
+            optional=("analyzer_rules_truncated", "analyzer_families"),
         )
         tools = READ.array(
             listing["analyzer_tools"], f"{LISTING_PATH}.analyzer_tools", partial(READ.string, empty=True)
@@ -2594,9 +2596,10 @@ def _entrypoint_listing(path: Path) -> _Listed:
         truncated = READ.boolean(
             listing.get("analyzer_rules_truncated", False), f"{LISTING_PATH}.analyzer_rules_truncated"
         )
+        families = READ.array(listing.get("analyzer_families", []), f"{LISTING_PATH}.analyzer_families", READ.string)
     except SpecialistFieldError as exc:
         raise AnalyzerListingError(str(exc)) from exc
-    return _analyzer_listing(tools, rules, truncated=truncated)
+    return _analyzer_listing(tools, rules, families, truncated=truncated)
 
 
 def role_diff_file(work: Path, identity: str) -> Path:
@@ -3073,18 +3076,23 @@ def _merge_findings(findings: Sequence[dict[str, Any]]) -> tuple[list[dict[str, 
 
 class _Listed(NamedTuple):
     """What a role's analyzer coverage is checked against: the inventory's tools (as NuGet compares their names), the
-    rule IDs its settings configure (as the compiler lowers them) with their families, and whether the settings
-    configured more rules than the plan kept. No name is kept as the repository's files spell it, so no refusal can
-    quote one."""
+    rule IDs its settings configure (as the compiler lowers them) with their families, whether the settings may
+    configure rules the plan does not hold, and the families whose analyzer a test package may bring. No name is kept as
+    the repository's files spell it, so no refusal can quote one."""
 
     tools: frozenset[str]
     rules: frozenset[str]
     families: frozenset[str]
     truncated: bool
+    test_families: frozenset[str]
 
 
 def _analyzer_listing(
-    analyzer_tools: Iterable[str], analyzer_rules: Iterable[str], *, truncated: bool = False
+    analyzer_tools: Iterable[str],
+    analyzer_rules: Iterable[str],
+    analyzer_families: Iterable[str] = (),
+    *,
+    truncated: bool = False,
 ) -> _Listed:
     """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
     rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
@@ -3094,6 +3102,7 @@ def _analyzer_listing(
         frozenset(map(roslyn_lower, rules)),
         frozenset(family for rule in rules if (family := rule_family(rule))),
         truncated,
+        frozenset(analyzer_families),
     )
 
 
@@ -3102,8 +3111,8 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     repository's inventory. A rule of a family the platform fixes belongs to its listed analyzer whatever tool the
     reviewer named or file it is on, and an analyzer the platform fixes provides its own families alone, listed or
     not. On a file of the .NET build, a rule whose ID or family the repository's analyzer settings configure is one
-    it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
-    judged by its tool alone."""
+    it already has, one of a family whose analyzer a test package brings may be, and so may any rule while the settings
+    may configure rules the listing does not hold; none is `known`. Any other rule is judged by its tool alone."""
     analyzer = read_analyzer(RESULT, analyzer, path)
     coverage, tool, rule = analyzer["coverage"], ordinal_fold(analyzer["tool"]), analyzer["rule"]
     if coverage == "custom-candidate":
@@ -3136,8 +3145,8 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
 
 
 def _configured_error(rule: str, listed: _Listed, file: str) -> str | None:
-    """Why a `known` rule on `file` is one the repository's .NET analyzer settings show it already has, or may have
-    past the cap on configured rules; None on a file outside the .NET build, which those settings never reach."""
+    """Why a `known` rule on `file` is one the repository's .NET analyzer settings or test packages show it already has
+    or may have; None on a file outside the .NET build, which neither reaches."""
     if not in_dotnet_build(file):
         return None
     advice = "use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does"
@@ -3146,13 +3155,18 @@ def _configured_error(rule: str, listed: _Listed, file: str) -> str | None:
     exact = roslyn_lower(rule) in listed.rules
     if exact or rule_family(rule) in listed.families:
         return (
-            f"names a rule {'' if exact else 'of a family '}the repository's .editorconfig or .globalconfig "
-            f"configures, so the repository has its analyzer; {advice}"
+            f"names a rule {'' if exact else 'of a family '}the repository's analyzer settings configure, so the "
+            f"repository has its analyzer; {advice}"
+        )
+    if rule_family(rule) in listed.test_families:
+        return (
+            "names a rule of a family whose analyzer a test package the repository references may bring, so whether "
+            f"the repository has it is unknown; {advice}"
         )
     if listed.truncated:
         return (
-            "names a rule, but the repository's .editorconfig and .globalconfig files configure more rules than the "
-            f"check keeps, so whether the repository has its analyzer is unknown; {advice}"
+            "names a rule, but the repository's analyzer settings may configure rules the check did not read or keep, "
+            f"so whether the repository has its analyzer is unknown; {advice}"
         )
     return None
 
@@ -3293,6 +3307,7 @@ def load_role_result(
     analyzer_tools: Iterable[str] = (),
     analyzer_rules: Iterable[str] = (),
     *,
+    analyzer_families: Iterable[str] = (),
     rules_truncated: bool = False,
     cited_source: CitedSource | None = None,
 ) -> dict[str, Any]:
@@ -3303,7 +3318,7 @@ def load_role_result(
     anchor's added line. `cited_source` is where a cited file is read; with none, a finding citing code elsewhere
     raises CitedFileError."""
     name = role["id"]
-    listed = _analyzer_listing(analyzer_tools, analyzer_rules, truncated=rules_truncated)
+    listed = _analyzer_listing(analyzer_tools, analyzer_rules, analyzer_families, truncated=rules_truncated)
     path = Path(role["result_file"])
     # A path whose stat fails raises, never reported as one that is not there, and a directory in its place is not a
     # file, never a missing one.
@@ -3472,6 +3487,7 @@ def _load(plan: dict[str, Any], role: dict[str, Any], cited_source: CitedSource 
         plan["added_lines"],
         plan.get("analyzer_tools", []),
         plan.get("analyzer_rules", []),
+        analyzer_families=plan.get("analyzer_families", []),
         rules_truncated=plan.get("analyzer_rules_truncated", False),
         cited_source=cited_source,
     )

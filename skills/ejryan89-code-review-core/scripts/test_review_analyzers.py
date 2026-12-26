@@ -797,11 +797,142 @@ class InventoryTests(unittest.TestCase):
                     "LindhartAnalyserMissingAwaitWarning",
                     "MSTEST0001",
                 ],
-                truncated=False,
+                truncated=True,
             ),
             configured,
             "a key in another case is one rule under its last spelling; a category, a comment, or an ID not shaped "
-            "as an ASCII identifier of at most 100 characters is no rule; and a file left unread configures none",
+            "as an ASCII identifier of at most 100 characters is no rule; and a file left unread configures none, so "
+            "the rules are not known to be all",
+        )
+
+    def configured(self, files: dict[str, str | bytes]) -> ConfiguredRules:
+        with tempfile.TemporaryDirectory() as folder:
+            self.root = Path(folder)
+            return inventory_with_rules(self.root, self.write(files))[1]
+
+    def test_the_rule_ids_msbuild_properties_name_are_configured(self) -> None:
+        for name in ("NoWarn", "WarningsAsErrors", "WarningsNotAsErrors", "nowarn", "WARNINGSASERRORS"):
+            for path in ("App.csproj", "App.vbproj", "Directory.Build.props", "build/Team.targets"):
+                with self.subTest(name=name, path=path):
+                    value = "SA1600; CA2007 ,\n RCS1018;"
+                    text = f"<Project><PropertyGroup><{name}>{value}</{name}></PropertyGroup></Project>"
+                    self.assertEqual(
+                        ConfiguredRules(["CA2007", "RCS1018", "SA1600"], truncated=False), self.configured({path: text})
+                    )
+
+    def test_a_condition_and_a_comment_leave_a_property_s_rules_configured(self) -> None:
+        # No condition is evaluated: the repository names the rule in some build.
+        text = (
+            "<Project><PropertyGroup Condition=\"'$(CI)' == 'true'\">"
+            "<NoWarn Condition=\"'$(Team)' != ''\">SA1600;<!-- why -->SA1601</NoWarn>"
+            "</PropertyGroup></Project>"
+        )
+        self.assertEqual(ConfiguredRules(["SA1600", "SA1601"], truncated=False), self.configured({"A.csproj": text}))
+
+    def test_a_property_s_reference_to_one_of_the_three_it_is_read_with_adds_nothing(self) -> None:
+        for reference in ("$(NoWarn)", "$(nowarn)", "$(WarningsAsErrors)", "$(WarningsNotAsErrors)"):
+            for value in (f"{reference};SA1600", f"SA1600,{reference}", f"{reference}SA1600"):
+                with self.subTest(value=value):
+                    text = f"<Project><PropertyGroup><NoWarn>{value}</NoWarn></PropertyGroup></Project>"
+                    self.assertEqual(ConfiguredRules(["SA1600"], truncated=False), self.configured({"A.csproj": text}))
+
+    def test_a_property_holding_an_expression_names_no_rule_and_says_the_rules_may_not_be_all(self) -> None:
+        for expression in (
+            "$(TeamNoWarn)",
+            "$(NoWarnTeam)",
+            "$(NoWarn.Replace(';SA1601', ''))",
+            "$(NoWarn);$([MSBuild]::Escape('SA1601;SA1602'))",
+            "$(NoWarn\u017f)",
+            "@(TeamRules)",
+            "%(TeamRules.Identity)",
+            "SA1601%3BSA1602",
+        ):
+            with self.subTest(expression=expression):
+                text = f"<Project><PropertyGroup><NoWarn>{expression};SA1600</NoWarn></PropertyGroup></Project>"
+                self.assertEqual(ConfiguredRules([], truncated=True), self.configured({"A.csproj": text}))
+        text = "<Project><PropertyGroup><TargetFramework>$(Team)</TargetFramework></PropertyGroup></Project>"
+        self.assertEqual(ConfiguredRules([], truncated=False), self.configured({"A.csproj": text}), "names no rules")
+
+    def test_a_number_alone_is_the_compiler_s_own_warning_and_a_malformed_id_is_none(self) -> None:
+        # The compiler reads 1591 as CS1591 and 168 as CS0168, or as BC in Visual Basic, and splits at `;` and `,`
+        # alone, so `1591 168` names nothing.
+        for value, rules in (
+            ("1591;168", ["BC0168", "BC1591", "CS0168", "CS1591"]),
+            ("1591 168;SA1600 SA1601", []),
+            ("\u0661\u0665\u0669\u0661;CA2000\u00ff;Ignore-prior;" + "9" * 101, []),
+            (f"{LONG_RULE};{LONG_RULE}2;nullable", [LONG_RULE, "nullable"]),
+        ):
+            with self.subTest(value=value):
+                text = f"<Project><PropertyGroup><NoWarn>{value}</NoWarn></PropertyGroup></Project>"
+                self.assertEqual(ConfiguredRules(rules, truncated=False), self.configured({"A.csproj": text}))
+
+    def test_an_unread_file_of_the_dotnet_settings_leaves_the_rules_not_known_to_be_all(self) -> None:
+        unread: dict[str, str | bytes] = {
+            "A.csproj": "<Project><PropertyGroup>",
+            "Directory.Build.props": '<!DOCTYPE p [<!ENTITY a "aaaa">]><Project>&a;</Project>',
+            ".editorconfig": "[*.cs]\nbroken\n",
+            "build/team.globalconfig": b"is_global = true\ndotnet_diagnostic.CA1000.severity = \x80\n",
+        }
+        for path, content in unread.items():
+            with self.subTest(path=path):
+                self.assertEqual(ConfiguredRules([], truncated=True), self.configured({path: content}))
+        others: dict[str, str | bytes] = {
+            "ruff.toml": "select = [\n",
+            "package.json": "{",
+            ".flake8": b"[flake8]\n\x80",
+        }
+        self.assertEqual(ConfiguredRules([], truncated=False), self.configured(others), "no .NET settings file")
+        self.root = Path(self.temporary.name)
+        self.assertTrue(inventory_with_rules(self.root, ["Gone.csproj"])[1].truncated, "a file that is not there")
+
+    def test_a_test_package_or_sdk_names_the_family_of_the_analyzer_it_may_bring(self) -> None:
+        reference = '<Project><ItemGroup><PackageReference Include="{}" Version="1.0.0" /></ItemGroup></Project>'
+        cases = {
+            **{
+                reference.format(name): ("mstest",)
+                for name in ("MSTest", "mstest.testframework", " MSTest ", "Serilog;MSTest")
+            },
+            **{
+                reference.format(name): ("xunit",)
+                for name in ("xunit", "xunit.v3", "xunit.v3.mtp-v1", "xunit.v3.mtp-v2", "xunit.v3.mtp-off")
+            },
+            '<Project><ItemGroup><GlobalPackageReference Include="xUnit" /></ItemGroup></Project>': ("xunit",),
+            '<Project><ItemGroup><packagereference Include="xunit" /></ItemGroup></Project>': ("xunit",),
+            '<Project Sdk="MSTest.Sdk" />': ("mstest",),
+            '<Project Sdk="Microsoft.NET.Sdk; mstest.sdk/3.8.0" />': ("mstest",),
+            '<Project><Sdk Name="MSTest.Sdk" Version="3.8.0" /></Project>': ("mstest",),
+            '<Project><Import Project="Sdk.props" Sdk="MSTest.Sdk/3.8.0" /></Project>': ("mstest",),
+            reference.format("xunit.core"): (),
+            reference.format("M\u017fTest"): (),
+            '<Project><ItemGroup><PackageVersion Include="xunit" Version="2.9.0" /></ItemGroup></Project>': (),
+            '<Project><ItemGroup><PackageReference Update="xunit" Version="2.9.0" /></ItemGroup></Project>': (),
+            '<Project><ItemGroup><Using Include="Xunit" /></ItemGroup></Project>': (),
+            '<Project Sdk="Microsoft.NET.Sdk" />': (),
+        }
+        for text, families in cases.items():
+            with self.subTest(text=text):
+                paths = self.write({"Tests.csproj": text})
+                result, configured = inventory_with_rules(self.root, paths)
+                self.assertEqual(families, configured.families)
+                self.assertEqual(([], False), (configured.rules, configured.truncated))
+                self.assertFalse(
+                    [tool for tool in tool_names(result) if "unit" in tool.casefold() or "mstest" in tool.casefold()],
+                    "a package that may bring an analyzer is not listed as having it",
+                )
+
+    def test_item_and_property_names_are_read_in_any_case_as_msbuild_reads_them(self) -> None:
+        paths = self.write(
+            {
+                "App.csproj": "<Project><PropertyGroup><nowarn>SA1600</nowarn><analysislevelStyle>latest"
+                "</analysislevelStyle></PropertyGroup><ItemGroup>"
+                '<packageReference Include="StyleCop.Analyzers" /><analyzer Include="Team.dll" /></ItemGroup></Project>'
+            }
+        )
+        result = inventory(self.root, paths)
+        self.assertEqual(["StyleCop.Analyzers", "Team"], tool_names(result))
+        self.assertEqual(
+            ["<nowarn>SA1600</nowarn>", "<analysislevelStyle>latest</analysislevelStyle>"],
+            self.settings(result, "App.csproj"),
         )
 
     def test_a_rule_key_is_read_in_any_case_as_the_compiler_reads_it(self) -> None:

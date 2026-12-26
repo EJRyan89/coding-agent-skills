@@ -14,11 +14,11 @@ AnalyzerConfig files are read line by line as the compiler reads them: `=` or `:
 value or a header starting a comment, and keys the compiler reads as the same, in any case, merged; the format has
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
 
-Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
-configure, kept as `configured_rule` keeps one, as an identifier no longer than a finding's rule, and at most
-MAX_RULES of them, saying when there were more; `rule_owners` gives the listed analyzer a rule belongs to by a
-family the platform fixes; and `in_dotnet_build` whether a file is one those keys reach or one of the .NET build's
-own files. So the coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
+Beside the inventory, `inventory_with_rules` gives the rule IDs the .NET settings among those files configure, saying
+when they may not be all, and the rule families whose analyzer a referenced test package may bring; `rule_owners` gives
+the listed analyzer a rule belongs to by a family the platform fixes; and `in_dotnet_build` whether a file is one those
+settings reach or one of the .NET build's own files. So the coverage check can tell a rule the repository already has
+whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
+from xml.etree.ElementTree import Element
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -65,30 +66,47 @@ CODE_STYLE_ANALYZERS = {
     ".vbproj": "Microsoft.CodeAnalysis.VisualBasic.CodeStyle",
 }
 MSBUILD_SUFFIXES = frozenset({".csproj", ".vbproj", ".fsproj", ".props", ".targets"})
-# Items that put an analyzer into every build they reach; a PackageVersion only pins a version centrally.
-ANALYZER_ITEMS = frozenset({"PackageReference", "GlobalPackageReference", "Analyzer"})
+# Items that put a package, or an analyzer, into every build they reach; a PackageVersion only pins a version centrally.
+# MSBuild reads an item's or a property's name in any case, so each is matched as `ordinal_fold` folds it.
+PACKAGE_ITEMS = frozenset({"packagereference", "globalpackagereference"})
+ANALYZER_ITEMS = PACKAGE_ITEMS | {"analyzer"}
 # A package that names an analyzer, and the analyzer packages that do not, each matched against the package's
 # id as NuGet compares ids, `ordinal_fold`: .NET's ordinal comparison ignoring case, under which a letter beyond
 # ASCII never equals an ASCII one, so an id spelling AsyncFixer with a long s names another package.
 ANALYZER_PACKAGE = re.compile(r"analy[sz]er")
 OTHER_ANALYZER_PACKAGES = frozenset({"asyncfixer"})
-MSBUILD_PROPERTIES = frozenset(
-    {
-        "EnableNETAnalyzers",
-        "EnforceCodeStyleInBuild",
-        "TreatWarningsAsErrors",
-        "WarningsAsErrors",
-        "WarningsNotAsErrors",
-        "NoWarn",
-        "CodeAnalysisTreatWarningsAsErrors",
-        "CodeAnalysisRuleSet",
-        "RunAnalyzers",
-        "RunAnalyzersDuringBuild",
-        "TargetFramework",
-        "TargetFrameworks",
-    }
-)
-MSBUILD_PROPERTY_PREFIXES = ("AnalysisLevel", "AnalysisMode")
+# The test packages, and the project SDK, that bring an analyzer without naming one, each with its analyzer's rule
+# family. Which versions bring it has changed from release to release, so no version is judged: the inventory does not
+# list the analyzer, and the coverage check refuses to call its rules `known`. A package missing here is read as one
+# that brings none.
+TEST_PACKAGE_FAMILIES = {
+    "mstest": "mstest",
+    "mstest.testframework": "mstest",
+    "mstest.sdk": "mstest",
+    "xunit": "xunit",
+    "xunit.v3": "xunit",
+    "xunit.v3.mtp-off": "xunit",
+    "xunit.v3.mtp-v1": "xunit",
+    "xunit.v3.mtp-v2": "xunit",
+}
+# The properties whose value names rules.
+RULE_PROPERTIES = frozenset({"nowarn", "warningsaserrors", "warningsnotaserrors"})
+MSBUILD_PROPERTIES = RULE_PROPERTIES | {
+    "enablenetanalyzers",
+    "enforcecodestyleinbuild",
+    "treatwarningsaserrors",
+    "codeanalysistreatwarningsaserrors",
+    "codeanalysisruleset",
+    "runanalyzers",
+    "runanalyzersduringbuild",
+    "targetframework",
+    "targetframeworks",
+}
+MSBUILD_PROPERTY_PREFIXES = ("analysislevel", "analysismode")
+# A rule property's reference to one of the three, whose rules are collected where each is set, and what else in its
+# value only MSBuild could evaluate: a property, an item, an item's metadata, or an escaped character.
+RULE_PROPERTY_REFERENCE = re.compile(rf"\$\((?:{'|'.join(sorted(RULE_PROPERTIES))})\)", re.ASCII | re.IGNORECASE)
+MSBUILD_EXPRESSION = re.compile(r"[$@]\(|%")
 # A diagnostic key and the key that sets one rule's severity, whose middle part is the rule ID it configures, each
 # matched against the key as the compiler lowers it, `roslyn_lower`, and compares it, ordinally: Unicode
 # case-insensitive matching would read a long s as `s` or a dotless i as `i`, which the compiler does not.
@@ -175,10 +193,12 @@ class _Inventory:
         self.tools: dict[str, tuple[str, set[str]]] = {}  # name as NuGet compares it -> (name as first seen, files)
         self.settings: list[dict[str, str]] = []
         self.truncated = False
-        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES; past it
-        # `rules_truncated` says so, and the coverage check refuses what a rule left out might have refused.
+        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES. Past it,
+        # or where a setting or a settings file was not read, `rules_truncated` says so, and the coverage check refuses
+        # what a rule left out might have refused.
         self.rules: dict[str, str] = {}
         self.rules_truncated = False
+        self.families: set[str] = set()
 
     def tool(self, name: str, path: str) -> None:
         """A tool the repository has, merged with one NuGet's ordinal comparison ignoring case finds the same: the
@@ -253,10 +273,11 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
         if suffix in CODE_STYLE_ANALYZERS:
             found.tool(CODE_STYLE_ANALYZERS[suffix], path)
     for element in project.iter():
-        name = local_name(element)
+        _test_packages(found, element)
+        name = ordinal_fold(local_name(element))
         if name in ANALYZER_ITEMS:
             package = (element.get("Include") or "").strip()
-            if name == "Analyzer" and package:
+            if name == "analyzer" and package:
                 found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
             elif package and (
                 ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES
@@ -268,7 +289,41 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
             and element.text.strip()
             and not len(element)
         ):
-            found.setting(path, f"<{name}>{element.text.strip()}</{name}>")
+            found.setting(path, f"<{local_name(element)}>{element.text.strip()}</{local_name(element)}>")
+            if name in RULE_PROPERTIES:
+                _rule_property(found, element.text)
+
+
+def _test_packages(found: _Inventory, element: Element) -> None:
+    """Add the rule family of each test package or SDK the element names, whose analyzer the project may have."""
+    name = local_name(element)
+    if ordinal_fold(name) in PACKAGE_ITEMS:
+        named = element.get("Include")
+    elif name == "Sdk":
+        named = element.get("Name")
+    else:
+        named = element.get("Sdk") if name in {"Project", "Import"} else None
+    for package in (named or "").split(";"):
+        # An SDK's name may carry its version, as `MSTest.Sdk/3.8.0` does; no package id holds a slash.
+        if family := TEST_PACKAGE_FAMILIES.get(ordinal_fold(package.split("/")[0].strip())):
+            found.families.add(family)
+
+
+def _rule_property(found: _Inventory, value: str) -> None:
+    """Add the rules a NoWarn, WarningsAsErrors, or WarningsNotAsErrors value names, whatever condition it is set under.
+    A value holding an expression only MSBuild could evaluate names none, and leaves the rules not known to be all."""
+    value = RULE_PROPERTY_REFERENCE.sub(";", value)
+    if MSBUILD_EXPRESSION.search(value):
+        found.rules_truncated = True
+        return
+    for rule in re.split("[;,]", value):
+        rule = rule.strip()
+        if rule.isascii() and rule.isdecimal():
+            # A number alone is the compiler's own warning, which C# and Visual Basic each name with their own prefix.
+            found.rule(f"CS{rule.zfill(4)}")
+            found.rule(f"BC{rule.zfill(4)}")
+        else:
+            found.rule(rule)
 
 
 def _editorconfig(found: _Inventory, path: str, text: str) -> None:
@@ -376,16 +431,20 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
 
 
 class ConfiguredRules(NamedTuple):
-    """The rule IDs a snapshot's settings configure, and whether there were more than MAX_RULES of them."""
+    """The rule IDs a snapshot's .NET settings configure; whether they may configure others, past MAX_RULES or where a
+    settings file or an MSBuild expression was not read; and the rule families whose analyzer a test package or SDK the
+    snapshot references may bring."""
 
     rules: list[str]
     truncated: bool
+    families: tuple[str, ...] = ()
 
 
 def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], ConfiguredRules]:
     """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
-    `dotnet_diagnostic.<ID>.severity` key: each shaped as a rule ID, once, in the compiler's case, under its last
-    spelling, the first MAX_RULES in path order. A file left unread configures none."""
+    `dotnet_diagnostic.<ID>.severity` key and its MSBuild files with a NoWarn, WarningsAsErrors, or WarningsNotAsErrors
+    property: each shaped as a rule ID, once, in the compiler's case, under its last spelling, the first MAX_RULES in
+    path order. One of those files left unread configures none, and leaves the rules not known to be all."""
     found = _Inventory()
     for path in sorted(paths, key=str.casefold):
         posix = PurePosixPath(path)
@@ -406,7 +465,10 @@ def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, An
             if name in NAMED_BY_FILE:
                 found.tool(NAMED_BY_FILE[name], path)
             found.unread(path)
-    return found.result(), ConfiguredRules([found.rules[key] for key in sorted(found.rules)], found.rules_truncated)
+            found.rules_truncated |= handler in RULE_HANDLERS
+    return found.result(), ConfiguredRules(
+        [found.rules[key] for key in sorted(found.rules)], found.rules_truncated, tuple(sorted(found.families))
+    )
 
 
 def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, path: str, text: str) -> bool:
@@ -432,6 +494,10 @@ PARSED_BY_NAME: dict[str, Callable[[_Inventory, str, str], None]] = {
     "shellcheckrc": _shellcheckrc,
     "package.json": _package_json,
 }
+
+
+# The readers of the files that configure .NET rules.
+RULE_HANDLERS = frozenset({_msbuild, _editorconfig})
 
 
 def _settings_handler(path: str) -> Callable[[_Inventory, str, str], None] | None:
