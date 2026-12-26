@@ -1366,17 +1366,11 @@ class ReadAheadTests(unittest.TestCase):
 
 
 class ReplacementTests(unittest.TestCase):
-    def test_a_place_whose_own_stat_fails_after_its_target_is_not_found_is_refused_never_written(self) -> None:
-        # The stat through the path answers "not found", as for a link to nothing, and the stat of the place itself
-        # fails, so whether a link stands there cannot be told: the replacement is refused, naming the stat's reason.
+    def test_a_place_that_cannot_be_looked_at_is_refused_never_written(self) -> None:
+        # Whether a link stands there cannot be told, so the replacement is refused, naming the stat's reason.
         path = Path("tracker.json")
-
-        def stat(self: Path, *, follow_symlinks: bool = True) -> object:
-            if follow_symlinks:
-                raise FileNotFoundError(2, "No such file or directory", str(self))
-            raise PermissionError(13, "Permission denied", str(self))
-
-        with mock.patch.object(Path, "stat", stat), self.assertRaises(TrackerError) as raised:
+        denied = PermissionError(13, "Permission denied", str(path))
+        with mock.patch.object(os, "lstat", side_effect=denied), self.assertRaises(TrackerError) as raised:
             replacement(path)
         self.assertEqual(f"Cannot examine {path}: Permission denied", str(raised.exception))
 

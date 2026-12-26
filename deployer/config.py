@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import file_presence
-from atomic_file import read_refusals, while_refused
+from atomic_file import read_refusals, replaced_file, while_refused
 
 from . import fsops, platform_support, state_files
 from .arguments import CONFIGURE_COMMAND_LINE
@@ -211,8 +211,19 @@ def is_saved(path: Path) -> bool:
     )
 
 
+def refuse_link_to_nothing(path: Path, action: str) -> None:
+    """Refuse a configuration whose place is a link to nothing, which `configure` never writes over, with both ways on:
+    the file back, or the link removed and a new configuration."""
+    try:
+        replaced_file(path)
+    except file_presence.LinkToNothing as exc:
+        step = f"Once the file is back, retry; once the link is removed, run '{CONFIGURE_COMMAND_LINE}'."
+        raise os_error(exc, action, step) from exc
+
+
 def load(path: Path, source_id: str, home: Path, source_dir: Path) -> dict[str, str]:
     if not is_saved(path):
+        refuse_link_to_nothing(path, "read the configuration")
         raise DeployError(
             f"ERROR: No config found at {platform_support.normalize(path)}", f"Run '{CONFIGURE_COMMAND_LINE}' first."
         )

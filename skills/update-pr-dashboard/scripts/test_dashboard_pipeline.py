@@ -31,6 +31,7 @@ import review_io
 import skill_roots
 import test_review_fixture as review_fixture
 from github_client import CommandResult, GitHubError, GitHubErrorKind
+from path_containment import without_extended_prefix
 from pr_change import ChangeDetector
 from review_archive import commit_record
 from review_config import load_config, write_config
@@ -2943,21 +2944,41 @@ class OverrideTests(TrackerPipelineFixture):
         self.assertEqual({}, load_config(self.config_path)["dashboard"]["status_overrides"])
 
     @LINKABLE
-    def test_a_record_that_is_a_link_to_nothing_is_no_update_and_is_written_in_the_links_place(self) -> None:
-        # Nothing can be read through the link, so no update has written the record; update then writes it where the
-        # link stands, never creating the file the link leads to.
+    def test_a_record_or_dashboard_that_is_a_link_to_nothing_is_refused_before_github_is_asked_and_stays(self) -> None:
+        # The file it leads to may be on a disk that is not mounted: a new one in the link's place would leave the
+        # record, which holds the bases of the user's own reviews, with nothing leading to it.
         self.serve_default_pages()
         code, _, err = self.run_main("collect", "--output", str(self.input))
         self.assertEqual(0, code, err)
-        target = self.root / "elsewhere" / "tracker.json"
-        self.record.symlink_to(target)
-        code, out, err = self.run_main("update", "--input", str(self.input))
-        self.assertEqual(0, code, err)
-        self.assertNotIn("STALE_SINCE_LAST_UPDATE", out)
-        self.assertFalse(self.record.is_symlink())
-        self.assertIn("pulls", json.loads(self.record.read_text(encoding="utf-8")))
-        self.assertFalse(target.exists())
-        self.assertFalse(target.parent.exists())
+        target = self.root / "elsewhere" / "kept"
+        reason = "a link to a file that is not there; bring the file back, or remove the link"
+        calls, config = len(self.github.calls), self.config_path.read_bytes()
+        for place, refusal in (
+            (self.record, f"Cannot examine {self.record}: {reason}"),
+            (self.dashboard, f"[Errno {errno.ENOENT}] {reason}: {str(self.dashboard)!r}"),
+        ):
+            with self.subTest(place=place.name):
+                before = place.read_bytes() if place.exists() else None
+                place.unlink(missing_ok=True)
+                place.symlink_to(target)
+                code, out, err = self.run_main("update", "--input", str(self.input))
+                self.assertEqual((1, [f"FAILED {refusal}"], ""), (code, out.splitlines(), err))
+                self.assertEqual(target, without_extended_prefix(place.readlink()))
+                self.assertFalse(target.parent.exists())
+                place.unlink()
+                if before is not None:
+                    place.write_bytes(before)
+        self.assertEqual((calls, config), (len(self.github.calls), self.config_path.read_bytes()))
+        self.assertFalse(self.record.exists())
+
+    @LINKABLE
+    def test_the_overrides_are_listed_while_the_record_is_a_link_to_nothing(self) -> None:
+        # Reading takes a link to nothing for a file that is not there, as every reader of a store does.
+        self.configure(overrides={"example/one#2": "waiting"})
+        self.record.symlink_to(self.root / "elsewhere" / "kept")
+        code, out, err = self.run_main("override")
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(["OVERRIDE_UNTRACKED example/one#2 waiting", "OVERRIDES 1"], out.splitlines())
 
     @LINKABLE
     def test_a_configuration_reached_through_a_link_has_the_record_update_wrote_and_stays_linked(self) -> None:

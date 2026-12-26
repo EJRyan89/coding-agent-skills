@@ -394,7 +394,7 @@ class RequireFolderAboveTests(unittest.TestCase):
                     record_present(self.path)
                 self.assertEqual(
                     f"Cannot read valid JSON from {self.path}: [Errno {errno.ENOENT}] a link to a folder that is not "
-                    f"there: {str(place)!r}",
+                    f"there; bring the folder back, or remove the link: {str(place)!r}",
                     str(unreadable.exception),
                 )
                 self.assertNotIsInstance(unreadable.exception.__cause__, file_presence.ABSENT)

@@ -14,15 +14,14 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-from atomic_file import read_refusals, refuse_uncreatable, while_refused
-from file_presence import NotAFile, is_occupied, is_present
+from atomic_file import read_refusals, refuse_uncreatable, replaced_file, while_refused
+from file_presence import NotAFile, is_present
 from markdown_literal import markdown_line, navigation_url
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from path_containment import resolved_path
 from pr_change import CHANGED, UNCHANGED, UNKNOWN, ChangeDetector, ComparisonError, Query
 from review_config import (
     COMPUTED_DASHBOARD_STATES,
@@ -603,13 +602,12 @@ def _record_reviews(rows: list[Row]) -> dict[str, dict[str, Any]]:
 def replacement(path: Path, writer: str = "the update") -> tuple[Path, int]:
     """Where a replacement of `path` is written and the mode it takes: the file the path leads to, through any
     symbolic link, so a link stays a link and its target is what changes, with the mode that file has, or
-    `NEW_FILE_MODE` for a file not yet written. A link to nothing reads as a file not yet written, and its replacement
-    takes the link's own place, so no write creates the file the link leads to. A file with another hard link is
-    refused, since a replacement would
-    leave that name with the old content, and so is a read-only file, which ejryan89-skill-core's `atomic_file` would
-    refuse only once GitHub had been asked; the refusal names `writer`, the command that would replace it. A folder
-    that takes no new file, which the replace writes its copy in, is refused too (atomic_file's `refuse_uncreatable`),
-    so a caller that asks this of every file before it replaces the first leaves them all as they were."""
+    `NEW_FILE_MODE` for a file not yet written. A link `atomic_file.replaced_file` refuses, such as one to nothing, is
+    refused. A file with another hard link is refused, since a replacement would leave that name with the old content,
+    and so is a read-only file, which ejryan89-skill-core's `atomic_file` would refuse only once GitHub had been
+    asked; the refusal names `writer`, the command that would replace it. A folder that takes no new file, which the
+    replace writes its copy in, is refused too (atomic_file's `refuse_uncreatable`), so a caller that asks this of
+    every file before it replaces the first leaves them all as they were."""
     target, mode = _replacement(path, writer)
     try:
         refuse_uncreatable(target)
@@ -620,15 +618,12 @@ def replacement(path: Path, writer: str = "the update") -> tuple[Path, int]:
 
 def _replacement(path: Path, writer: str) -> tuple[Path, int]:
     """Where the replacement of `path` is written and its mode, or the TrackerError `replacement` names."""
-    target = resolved_path(path)
     try:
-        status = target.stat()
-    except FileNotFoundError:
+        target, _ = replaced_file(path)
         try:
-            linked = is_occupied(path)
-        except OSError as exc:
-            raise TrackerError(f"Cannot examine {path}: {exc.strerror or exc}") from exc
-        return (path if linked else target), NEW_FILE_MODE
+            status = target.stat()
+        except FileNotFoundError:
+            return target, NEW_FILE_MODE
     except OSError as exc:
         raise TrackerError(f"Cannot examine {path}: {exc.strerror or exc}") from exc
     if status.st_nlink > 1:
@@ -1028,13 +1023,15 @@ def _read_dashboard(dashboard: Path) -> str:
     while it fails with one of `atomic_file.read_refusals` for a replaced file, since on Windows such a read may be
     refused while the replace runs, or find the name absent for a moment. A dashboard absent throughout fails once the
     waits are spent; any other error fails at once. Something other than a regular file at the path, such as a folder
-    or a FIFO, whose open blocks until a writer comes, is refused by its kind before it is opened."""
+    or a FIFO, whose open blocks until a writer comes, is refused by its kind before it is opened, and a link to
+    nothing as one, since the file it led to may be back."""
 
     def read() -> bytes:
         is_present(dashboard)
         return dashboard.read_bytes()
 
     try:
+        replaced_file(dashboard)
         return while_refused(read, read_refusals(replaced=True)).decode("utf-8")
     except NotAFile as exc:
         raise TrackerError(

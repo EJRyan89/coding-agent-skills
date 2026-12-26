@@ -159,10 +159,11 @@ class Driver:
     environment: Mapping[str, str] = field(default_factory=dict)
     from_checkout: bool = False
     outputs: tuple[str, ...] = ()
-    # Each input the command reads missing as an answer and then hands to a writer, such as a role's result file
-    # next-role hands to the reviewer that writes it: a link to nothing there is refused, as a missing file is
-    # elsewhere, since the writer's write would follow the link and create the file it leads to. Each is formatted as
-    # the arguments are.
+    # Each input the command reads missing as an answer and then writes, or hands to a writer: a link to nothing there
+    # is refused, as a missing file is elsewhere. A role's result file next-role hands to the reviewer that writes it is
+    # one, since the reviewer's write would follow the link and create the file it leads to; and so is a file the user
+    # keeps, such as the flag store, since a write in the link's place would leave the file it led to with nothing
+    # leading to it. Each is formatted as the arguments are.
     handed_to_writer: tuple[str, ...] = ()
     # The files the command changes, in the order it changes them, each formatted as the arguments are. Each change
     # fault is placed at each but the first, or at the one file of a command that changes one, one at a time, so a

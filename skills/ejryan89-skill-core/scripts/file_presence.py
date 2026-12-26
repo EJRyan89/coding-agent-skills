@@ -82,6 +82,16 @@ class NotADirectory(OSError):
         super().__init__(errno.ENOTDIR, "not a directory", str(path))
 
 
+class LinkToNothing(OSError):
+    """A symbolic link to nothing stands where a file the user keeps is written, or, with `directory`, where a folder
+    is read. It is not a FileNotFoundError, which `ABSENT` reads as nothing being there."""
+
+    def __init__(self, path: Path, *, directory: bool = False) -> None:
+        kind = "folder" if directory else "file"
+        reason = f"a link to a {kind} that is not there; bring the {kind} back, or remove the link"
+        super().__init__(errno.ENOENT, reason, str(path))
+
+
 def _refuse_nul(path: Path) -> None:
     if "\0" in str(path):
         raise OSError(errno.EINVAL, "the path holds a NUL character, which no file name holds", str(path))
