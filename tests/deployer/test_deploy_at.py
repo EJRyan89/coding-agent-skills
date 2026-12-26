@@ -29,6 +29,7 @@ from harness import (
     SOURCE_ID,
     DeployerTestCase,
     Result,
+    forward,
     git,
     make_directory_link,
     recorded_temporary_directories,
@@ -1104,8 +1105,13 @@ class DeployAtTests(DeployerTestCase):
 
     def test_a_ref_the_clone_does_not_hold_is_refused_with_the_fetch_remedy(self) -> None:
         output = self.deploy_fails("--all", "--at", "v9.9.9", pattern=r"ERROR: --at v9\.9\.9 names no commit").output
-        self.assertIn("The deployer does not fetch: run 'git fetch --tags origin' in the checkout", output)
-        self.assertIn('See "Deploying an earlier commit" in docs/recovery.md.', output)
+        self.assert_refusal(
+            output,
+            f"ERROR: --at v9.9.9 names no commit in {forward(self.source)}.",
+            "The deployer does not fetch: run 'git fetch --tags origin' in the checkout, or name a commit it holds, "
+            "then retry.",
+            'See "Deploying an earlier commit" in docs/recovery.md.',
+        )
         self.assert_exports_removed(0)
 
     def test_a_ref_git_cannot_read_is_refused_with_gits_reason_not_the_fetch_remedy(self) -> None:
