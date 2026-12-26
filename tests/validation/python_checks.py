@@ -1184,7 +1184,6 @@ ADDING_METHODS = frozenset(
 )
 # The comprehensions a search reads: each keeps one item, or one key, per path its filters keep.
 COMPREHENSIONS = (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
-Comprehension = ast.GeneratorExp | ast.ListComp | ast.SetComp | ast.DictComp
 # The nodes whose bodies are a scope of their own, where a branch's guards stop.
 SCOPE_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 

@@ -27,8 +27,8 @@ import skill_scripts
 from presence_denial import denied
 from worktree_fixture import (
     HUB,
+    HUB_TEMPLATE,
     REPOSITORY_ROOT,
-    TEMPLATE_DIRECTORY,
     TREE,
     WORKTREES_SCRIPT,
     HubTestCase,
@@ -70,15 +70,15 @@ class FixtureTemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as fresh_directory, tempfile.TemporaryDirectory() as copy_directory:
             fresh, copied = Path(fresh_directory).resolve(), Path(copy_directory).resolve()
             fresh_environment, copied_environment = isolated_environment(), isolated_environment()
+            (fresh / HUB).mkdir()
             build_hub(fresh / HUB, fresh_environment)
             copy_hub(copied / HUB, copied_environment)
             copied_shape = shape(copied, copied_environment)
             self.assertEqual(shape(fresh, fresh_environment), copied_shape)
             self.assertEqual("<root>/Repo With Spaces/.git\n", copied_shape["tree common directory"])
-            template = Path(TEMPLATE_DIRECTORY.name).resolve()
             for record in (copied / HUB / TREE / ".git", *(copied / HUB / ".git" / "worktrees").rglob("gitdir")):
                 text = record.read_text(encoding="utf-8")
-                self.assertNotIn(template.as_posix(), text)
+                self.assertNotIn(HUB_TEMPLATE.root.as_posix(), text)
                 self.assertIn(copied.as_posix(), text)
 
 
