@@ -79,6 +79,7 @@ from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import COUNT_START, listed_name, quoted
 from path_containment import refused_in, relative_within, within
 from path_keys import name_key, name_matches, path_key
+from process_exit import stated_exit
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
@@ -332,7 +333,7 @@ def emit(kind: str, *fields: Any) -> None:
 
 
 def reason(result: GitResult) -> str:
-    return one_line(result.stderr or result.stdout or "").strip() or f"exit status {result.returncode}"
+    return one_line(result.stderr or result.stdout or "").strip() or f"exit status {stated_exit(result.returncode)}"
 
 
 # Git ------------------------------------------------------------------------------------------------------------
@@ -492,7 +493,7 @@ def refresh_origin_head(services: Services, root: str | Path) -> tuple[str | Non
     result = git(services, root, "remote", "set-head", "origin", "--auto")
     if result.returncode != 0:
         first = next((line for line in git_client.output_lines(result.stderr or result.stdout) if line.strip()), "")
-        return None, one_line(first).strip() or f"exit status {result.returncode}"
+        return None, one_line(first).strip() or f"exit status {stated_exit(result.returncode)}"
     name = origin_head(services, root)
     if name is None or not origin_has(services, root, name):
         return None, "origin/HEAD still names no branch origin has"
@@ -1022,8 +1023,7 @@ def read_sealed(path: str | Path, what: str) -> bytes:
     sealed = seal_file(path)
     refuse_link(path, what)
     try:
-        Path(path).stat()
-        data = Path(path).read_bytes()
+        data = file_presence.read_regular(Path(path))
     except OSError as exc:
         raise CleanupError(f"cannot read {what} {path}: {exc}") from exc
     try:

@@ -896,7 +896,7 @@ def supported_runtimes(top: Path) -> dict[str, str]:
     assignment is passed over."""
     path = top / RUNTIME_CATALOGUE
     try:
-        tree = python_reader.parse(path.read_text(encoding="utf-8"))
+        tree = python_reader.parse(file_presence.read_regular_text(path))
     except (OSError, UnicodeDecodeError, python_reader.PythonRefused) as exc:
         raise AuditError(f"cannot read the runtime catalogue {path.as_posix()}: {exc}") from exc
     runtimes, titles = (catalogue_value(tree, name, path.as_posix()) for name in CATALOGUE_NAMES)

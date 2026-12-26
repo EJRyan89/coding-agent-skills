@@ -63,6 +63,7 @@ from dotnet_format_targets import (
 from dotnet_process import Completed, Services
 from dotnet_solution import listed_projects, project_path, refusal
 from flat_text import fact_line, flat_text
+from process_exit import stated_exit
 from text_lines import program_lines
 from tree_reader import TreeReader
 from xml_reader import XmlRefused
@@ -114,7 +115,7 @@ def msbuild_failure(result: Completed) -> str:
     text = result.output.decode("utf-8", errors="replace")
     errors = [line for line in program_lines(text) if MSBUILD_ERROR.search(line)]
     reason = flat_text("\n".join(errors) or text)
-    stated = f"it exited with code {result.returncode}"
+    stated = f"it exited with code {stated_exit(result.returncode)}"
     if not reason:
         return stated
     if len(reason) > MSBUILD_REASON_CHARACTERS:

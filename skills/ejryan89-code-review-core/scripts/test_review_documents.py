@@ -43,7 +43,14 @@ import review_runtime
 import review_snapshot
 import review_source
 from flat_text import flat_text
-from review_documents import ExtractionRefused, document_diff, document_format, extract, locations
+from review_documents import (
+    ExtractionRefused,
+    document_diff,
+    document_format,
+    extract,
+    locations,
+    reviewed_by_design,
+)
 from review_guard import read_log
 from review_runtime import (
     RuntimeContractError,
@@ -510,6 +517,14 @@ class ExtractionTests(unittest.TestCase):
         self.assertIsNone(document_format("docs.docx/readme"))
         self.assertIsNone(document_format("docx"))
 
+    def test_the_design_reviewer_takes_a_document_by_its_suffix_in_any_case(self) -> None:
+        for path in ("a.md", "a.MARKDOWN", "docs/a.txt", "a.b.rst", "a.adoc", "docs/A.Docx", "a.pdf"):
+            with self.subTest(path=path):
+                self.assertTrue(reviewed_by_design(path))
+        for path in ("a.py", "docs.md/a.py", "docs.md/a", ".md", "md", "a.mdx", "a.odt", "a.md.bak"):
+            with self.subTest(path=path):
+                self.assertFalse(reviewed_by_design(path))
+
     def test_locations_name_the_paragraph_the_row_and_the_heading_above(self) -> None:
         text = "[P1] # Scope\n[P3] Body\n[P4 R2] | a |\nunlabelled\n"
 
@@ -915,6 +930,17 @@ class PdfExtractionTests(unittest.TestCase):
         StubPdftotext(self, output="partial", status=1)
 
         self.assertRefused("pdftotext could not read it (exit status 1)")
+
+    def test_a_pdftotext_a_signal_or_a_windows_status_ended_is_named_with_the_status(self) -> None:
+        StubPdftotext(self, output="Scope\n")
+        for code, stated in ((-11, "-11 (status SIGSEGV)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            running = mock.MagicMock()
+            running.__enter__.return_value = running
+            running.__exit__.return_value = None
+            running.read.return_value = b"Scope\n"
+            running.wait.return_value = code
+            with self.subTest(code=code), mock.patch.object(documents, "streaming", return_value=running):
+                self.assertRefused(f"pdftotext could not read it (exit status {stated})")
 
     def test_a_pdftotext_that_cannot_be_started_is_refused_naming_the_error_it_gave(self) -> None:
         StubPdftotext(self, output="Scope\n")

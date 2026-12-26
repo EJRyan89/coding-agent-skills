@@ -39,6 +39,7 @@ from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from name_lists import listed_names
 from ordinal_case import ordinal_fold
+from process_exit import stated_exit
 from review_analyzers import (
     ConfiguredRules,
     configured_rule,
@@ -52,6 +53,7 @@ from review_analyzers import (
 from review_binaries import BINARY_ANCHOR_LINE, BINARY_FACTS, MAX_BINARY_FACTS
 from review_config import MODEL_ALIASES, higher_effort
 from review_config import reviewable_path as reviewable_path  # its callers import it from here too
+from review_documents import reviewed_by_design
 from review_io import (
     CONTENT_ERRORS,
     PersistenceError,
@@ -583,7 +585,7 @@ def evaluate_condition(
     stderr, stdout = (
         reason_line(stream.decode("utf-8", "replace"), end=True) for stream in (process.stderr, process.stdout)
     )
-    detail = stderr or stdout or f"exit code {process.returncode}"
+    detail = stderr or stdout or f"exit code {stated_exit(process.returncode)}"
     if process.returncode == 0:
         return True
     if process.returncode == 1:
@@ -648,13 +650,31 @@ def renamed_from(diff: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
     parsed diff keys it by. Routing matches a file by each of its paths; nothing else names the earlier ones."""
     found: dict[str, list[str]] = {}
     for path, entry in diff.items():
-        lines = entry["block"].split("\n")
-        starts = [index for index, line in enumerate(lines) if line.startswith("diff --git ")]
-        for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True):
-            old = diff_block_sides("\n".join(lines[start:stop]))[0]
+        for old, _ in _entry_sides(entry):
             if old is not None and old != path and old not in found.get(path, []):
                 found.setdefault(path, []).append(old)
     return found
+
+
+def changed_documents(diff: dict[str, dict[str, Any]]) -> list[str]:
+    """Each changed file of the parsed diff that the head holds and the design-review specialist reviews, in diff
+    order."""
+    return [
+        path
+        for path, entry in diff.items()
+        if reviewed_by_design(path) and any(new is not None for _, new in _entry_sides(entry))
+    ]
+
+
+def _entry_sides(entry: dict[str, Any]) -> list[tuple[str | None, str | None]]:
+    """The two sides of each block of one path's entry in a parsed diff, which holds a second when a file's type
+    changes."""
+    lines = entry["block"].split("\n")
+    starts = [index for index, line in enumerate(lines) if line.startswith("diff --git ")]
+    return [
+        diff_block_sides("\n".join(lines[start:stop]))
+        for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True)
+    ]
 
 
 def _matched(

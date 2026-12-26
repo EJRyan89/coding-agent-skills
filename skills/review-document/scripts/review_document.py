@@ -54,8 +54,8 @@ failure git reports reading the commit or the file fails the build with git's re
 A pull request is named as owner/repo#number or by its URL, and validated as review-prs validates its --pull selectors.
 It is read as review-prs reads one, so a pull request closed without being merged fails, with `FAILED Pull request is
 closed without being merged`, and an open or merged one is reviewed. Its changed files are read from GitHub, through
-ejryan89-code-review-core's GitHubClient and with no checkout, and those the design reviewer reviews (DESIGN_SUFFIXES,
-or a document format) are kept, or the one `--document` names. The listing is the review core's, `list_pull_files`, and
+ejryan89-code-review-core's GitHubClient and with no checkout, and those the design reviewer reviews
+(`reviewed_by_design`) are kept, or the one `--document` names. The listing is the review core's, `list_pull_files`, and
 is refused as `prepare` refuses it: when it is shorter than the files the pull request changes, as GitHub's files API
 cuts it, and when the pull request's head moved while it was read, before its pages or after them, or its base was
 retargeted by the end of them. Each kept document's head is its blob at the pull request's head commit, and its base its
@@ -163,7 +163,7 @@ from path_containment import resolved_path, within
 from path_keys import name_key
 from review_batches import load_run_list
 from review_config import LOCAL_OWNER, ConfigurationError, refuse_pi
-from review_documents import ExtractionRefused, document_format, extract, unlabeled
+from review_documents import ExtractionRefused, document_format, extract, reviewed_by_design, unlabeled
 from review_github import GitHubClient, NotOneFile
 from review_io import PersistenceError, working_path
 from review_operation import parse_pull_selector
@@ -183,8 +183,6 @@ from review_runtime import (
 from review_specialists import reviewable_path
 from tree_reader import TreeReader, TreeRefused
 
-# The documents the design-review specialist reviews: Markdown and plain-text markup, matched by suffix, ignoring case.
-DESIGN_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc"})
 ROUTED_KINDS = "a Markdown, plain-text, Word, or PDF document"
 # A pull request's URL, as GitHub shows it; anything after its number, such as /files, is refused.
 PULL_URL = re.compile(r"(?ai:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
@@ -671,11 +669,6 @@ def refuse_unchanged(document: Document, change: str, where: str = "") -> None:
             f"{document.relative} has no {change} to its text{where}, only to formatting, layout, images, or parts "
             "whose text is not extracted; pass --base none to review the whole document"
         )
-
-
-def reviewed_by_design(relative: str) -> bool:
-    """Whether the design-review specialist reviews a document at `relative`, by its suffix ignoring case."""
-    return document_format(relative) is not None or PurePosixPath(relative).suffix.lower() in DESIGN_SUFFIXES
 
 
 def refuse_unreviewable(relative: str) -> None:

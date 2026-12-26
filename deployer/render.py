@@ -19,6 +19,7 @@ from agent_skills import CODEX_METADATA as CODEX_METADATA
 from agent_skills import MAX_DESCRIPTION as MAX_DESCRIPTION
 from bash_syntax import awaits_more
 from markdown_sections import DATA_FENCES, FENCE_LANGUAGES, TEXT_FENCES, Fence, find_fences, session_commands
+from process_exit import stated_exit
 from suite_names import is_suite_name
 from text_lines import lines_and_breaks, program_lines, text_lines
 
@@ -583,7 +584,7 @@ def _check_bash_syntax(units: list[ShellUnit], bash: str, workspace: Path) -> No
         # Otherwise Bash failed on its own: lines that name no file, or nothing, which is named by its exit code.
         raise DeployError(
             f"ERROR: {platform_support.BASH_NAME} failed checking rendered Bash {kind}: {unit.origin}",
-            *(lines or [f"bash exited with code {result.returncode} and printed nothing"]),
+            *(lines or [f"bash exited with code {stated_exit(result.returncode)} and printed nothing"]),
             tool_failed_remedy(platform_support.BASH_NAME, bash),
         )
 
@@ -618,7 +619,7 @@ def _run_shellcheck(units: list[ShellUnit], shellcheck: str, workspace: Path) ->
         failed = True
         if not result.output.strip():
             # A batch that failed printing nothing is named by its exit code, never by an empty report.
-            unattributed.append(f"ShellCheck exited with code {result.returncode} and printed nothing")
+            unattributed.append(f"ShellCheck exited with code {stated_exit(result.returncode)} and printed nothing")
             continue
         for line in program_lines(result.output):
             path = next((path for path in batch if line.startswith(path + ":")), None)
@@ -733,7 +734,7 @@ def _parse_powershell(files: dict[str, bytes], workspace: Path, powershell: str)
     # Otherwise pwsh failed on its own: lines that name no file, or nothing, which is named by its exit code.
     raise DeployError(
         "ERROR: PowerShell failed parsing rendered .ps1 files",
-        *(lines or [f"pwsh exited with code {result.returncode} and printed nothing"]),
+        *(lines or [f"pwsh exited with code {stated_exit(result.returncode)} and printed nothing"]),
         tool_failed_remedy("PowerShell", powershell),
     )
 

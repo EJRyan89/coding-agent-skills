@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from fault_table import LINK_TO_NOTHING, MISSING, OPENED_ONLY, STAT_RAISES, UNREADABLE, Driver, Fixture
+from fault_table import LINK_TO_NOTHING, MISSING, UNREADABLE, Driver, Fixture
 from faults_tools import MANIFEST, MANIFEST_MISSING
 
 from deployer.manifest import MANIFEST_VERSION
@@ -259,7 +259,6 @@ DRIVERS: list[Driver] = [
         inputs=(ROTATION,),
         git=True,
         gh=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(
@@ -269,7 +268,6 @@ DRIVERS: list[Driver] = [
         inputs=(GUIDANCE, CATALOGUE),
         git=True,
         gh=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(AUDIT, "duplicates", ("duplicates", "--repository", "{work}", "audit finding"), gh=True),
@@ -312,7 +310,7 @@ DRIVERS: list[Driver] = [
         )
         for command in ("check", "open")
         for inputs, git, not_run in (
-            ((TITLE_FILE, BODY_FILE), True, {STAT_RAISES: OPENED_ONLY}),
+            ((TITLE_FILE, BODY_FILE), True, {}),
             ((PR_TEMPLATE,), False, {MISSING: NO_TEMPLATE}),
         )
     ),
@@ -323,7 +321,6 @@ DRIVERS: list[Driver] = [
         strict_list_branch,
         (PYPROJECT,),
         git=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # The checks read the base, the changed files, and pyproject.toml before they start the validation runner, so each
     # fault stops them before any run; the fixture holds no runner for an unfaulted run to start.
@@ -334,7 +331,6 @@ DRIVERS: list[Driver] = [
         strict_list_branch,
         (PYPROJECT,),
         git=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     Driver(
         LESSONS_PATTERNS,
@@ -366,10 +362,9 @@ DRIVERS: list[Driver] = [
         inputs=("{checkout}/.claude/skills/implement-change/references/brief.md",),
         git=True,
         gh=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
-    condition(DOC_PASSAGES, (DIFF,), stat_raises=OPENED_ONLY),
+    condition(DOC_PASSAGES, (DIFF,)),
     condition(
         DOC_PASSAGES,
         (f"{SNAPSHOT}/docs/guide.md",),
@@ -377,11 +372,11 @@ DRIVERS: list[Driver] = [
         "when the snapshot holds none of them, as its docstring says",
         directory="a folder is no document, so it is one the route does not search, as a document that is not there",
     ),
-    condition(DOC_PASSAGES, (SNAPSHOT_MANIFEST,), missing=NO_MANIFEST, stat_raises=OPENED_ONLY),
-    condition(UNTESTED, (DIFF,), stat_raises=OPENED_ONLY),
+    condition(DOC_PASSAGES, (SNAPSHOT_MANIFEST,), missing=NO_MANIFEST),
+    condition(UNTESTED, (DIFF,)),
     condition(UNTESTED, (f"{SNAPSHOT}/tools/widget_tool.py",)),
-    condition(UNTESTED, (SNAPSHOT_MANIFEST,), missing=NO_MANIFEST, stat_raises=OPENED_ONLY),
-    condition(MENTIONS_CONDITION, (DIFF,), stat_raises=OPENED_ONLY),
+    condition(UNTESTED, (SNAPSHOT_MANIFEST,), missing=NO_MANIFEST),
+    condition(MENTIONS_CONDITION, (DIFF,)),
     Driver(SHEPHERD, "", ("--dry-run",), shepherd_hub, git=True, gh=True),
     Driver(
         "tests/known_failure_issues.py",
@@ -394,7 +389,6 @@ DRIVERS: list[Driver] = [
         # has none, which one run may not add for all. tests/validation/test_known_failures.py holds a gh that cannot
         # answer to a FAILED line.
         git=True,
-        not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(
