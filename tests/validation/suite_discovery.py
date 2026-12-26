@@ -91,6 +91,7 @@ from validation_support import (
     module_lookup,
     module_statements,
     name_values,
+    nothing_read,
     parse_python,
     parse_source,
     path_parts,
@@ -181,9 +182,15 @@ def untested_module_problems(root: Path) -> list[str]:
             tested |= set(modules.imports(suite, unique_loads=True))
     scripts = [directory.relative_to(root).as_posix() for directory in skill_script_directories(root)]
     problems: list[str] = []
-    for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
-        name = path.relative_to(root).as_posix()
-        if _needs_a_test(name, scripts) and path.resolve() not in tested:
+    held = [
+        (path, name)
+        for path, name in ((path, path.relative_to(root).as_posix()) for path in files)
+        if _needs_a_test(name, scripts)
+    ]
+    if not held:
+        return [nothing_read("module that needs a test", "untested module")]
+    for path, name in sorted(held, key=lambda item: item[1]):
+        if path.resolve() not in tested:
             problems.append(f"{name} is imported by no Python regression suite; add a test that imports it")
     return problems + modules.unreadable_problems()
 
@@ -480,10 +487,15 @@ def recorded_shard_problems(
     tests take.
     """
     problems: list[str] = []
-    for name, seconds in recorded.items():
+    suites = [
+        (name, seconds)
+        for name, seconds in recorded.items()
+        if (root / name).suffix == ".py" and file_presence.is_present(root / name, other_is_absent=True)
+    ]
+    if not suites:
+        return [nothing_read("suite with recorded test costs", "recorded shard")]
+    for name, seconds in suites:
         path = root / name
-        if not (path.suffix == ".py" and file_presence.is_present(path, other_is_absent=True)):
-            continue
         try:
             defined = defined_tests(parse_python(path))
         except UnreadablePython:
@@ -506,6 +518,8 @@ def suite_shape_problems(root: Path) -> list[str]:
     """
     problems: list[str] = []
     suites = [path for path in regression_suites(root) if path.suffix.casefold() == ".py"]
+    if not suites:
+        return [nothing_read("Python suite", "suite shape")]
     for _, name, tree in python_trees(suites, root, problems):
         if not defined_tests(tree):
             problems.append(f"{name} defines no test pytest collects: no test* method of a class and no test* function")
@@ -902,9 +916,10 @@ def pipe_race_problems(root: Path) -> list[str]:
     read as a reader of the pipe, so `seq ... | coproc head -1` is reported as a race.
     """
     problems: list[str] = []
-    for suite in regression_suites(root):
-        if not is_shell_script(suite):
-            continue
+    suites = [suite for suite in regression_suites(root) if is_shell_script(suite)]
+    if not suites:
+        return [nothing_read("Bash suite", "pipe race")]
+    for suite in suites:
         name = suite.relative_to(root).as_posix()
         try:
             text = suite.read_text(encoding="utf-8")
@@ -959,7 +974,10 @@ def assertion_holder_problems(root: Path) -> list[str]:
     checks with assert, and a unittest test case with its own assertion methods.
     """
     problems: list[str] = []
-    for _, name, tree in python_trees(suite_python_modules(root), root, problems):
+    modules = suite_python_modules(root)
+    if not modules:
+        return [nothing_read("test module", "assertion holder")]
+    for _, name, tree in python_trees(modules, root, problems):
         problems += [
             f"{name}:{line} makes a unittest.TestCase to check through; check with a plain assert, which pytest "
             "rewrites to show both sides"
@@ -971,7 +989,10 @@ def assertion_holder_problems(root: Path) -> list[str]:
 def unsuited_script_problems(root: Path) -> list[str]:
     """Report a shipped or repository skill whose scripts/ holds executable files but no regression suite."""
     problems: list[str] = []
-    for scripts in skill_script_directories(root):
+    folders = skill_script_directories(root)
+    if not folders:
+        return [nothing_read("skill's scripts folder", "script suite")]
+    for scripts in folders:
         files = sorted(
             path
             for path in file_presence.matching(scripts, "**/*")
@@ -2188,6 +2209,8 @@ def pinned_start_problems(pinned: Sequence[str], read: Sequence[str]) -> list[st
 def pytest_root_problems(root: Path) -> list[str]:
     """Report each pytest a Python regression suite starts from the repository on a suite outside it whose root it does
     not pin, and each such start this policy cannot read; see pytest_root_reading."""
+    if not any(suite.suffix.casefold() == ".py" for suite in regression_suites(root)):
+        return [nothing_read("Python suite", "pytest root")]
     return pytest_root_reading(root)[0]
 
 

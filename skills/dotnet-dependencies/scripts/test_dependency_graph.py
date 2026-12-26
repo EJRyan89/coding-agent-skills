@@ -5760,8 +5760,7 @@ class MSBuildEvaluationTests(Fixture):
 @contextlib.contextmanager
 def unlistable(folder: Path) -> Iterator[None]:
     """`folder` as one whose listing is refused: os.scandir and os.listdir raise PermissionError naming it, so
-    Path.iterdir raises on every supported Python, through os.listdir on 3.11 and os.scandir from 3.12. Its stat, and
-    every other folder, are read as they are."""
+    Path.iterdir raises on every supported Python. Its stat, and every other folder, are read as they are."""
 
     def refusing(real: Callable[..., Any]) -> Callable[..., Any]:
         def call(path: Any = ".", *rest: Any, **options: Any) -> Any:

@@ -762,7 +762,7 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertIn(platform_support.BASH_NAME, ("Git Bash", "Bash"))
         self.assertEqual(
             {
-                "Python": (3, 12, 0),
+                "Python": (3, 14, 0),
                 platform_support.BASH_NAME: (5, 2),
                 "ShellCheck": (0, 9, 0),
                 "PSScriptAnalyzer": (1, 25, 0),
@@ -775,7 +775,7 @@ class ToolchainPolicies(unittest.TestCase):
         )
         document = (REPOSITORY_ROOT / DEPENDENCY_DOC).read_text(encoding="utf-8")
         for row in (
-            "| Python | 3.12.0 |",
+            "| Python | 3.14.0 |",
             "| Git Bash, or Bash on Linux and macOS | 5.2 |",
             "| ShellCheck | 0.9.0 |",
             "| PSScriptAnalyzer | 1.25.0 |",
@@ -903,6 +903,7 @@ class ToolchainPolicies(unittest.TestCase):
         catalogue = {**tools.SKILL_TOOLS, **tools.VERIFY_TOOLS}
         floors = {name: tools.format_version(tool.minimum) for name, tool in catalogue.items() if tool.minimum}
         python = tools.format_version(python_floor.MINIMUM_PYTHON)
+        minor = tools.format_version(python_floor.MINIMUM_PYTHON[:2])
         shellcheck = tools.format_version(VALIDATION_FLOORS["ShellCheck"])
         found_python = r"Python (\d+\.\d+\.\d+)"
         copilot = r"Copilot CLI (?:older than )?(\d+(?:\.\d+)+)"
@@ -913,10 +914,11 @@ class ToolchainPolicies(unittest.TestCase):
         copies = (
             ("| Python |", "CLAUDE.md", found_python, python),
             ("| Python |", ".github/CONTRIBUTING.md", found_python, python),
+            ("| Python |", ".github/CONTRIBUTING.md", r"python@?(\d+\.\d+)", minor),
             ("| Python |", "README.md", found_python, python),
             ("| Python |", "docs/installation.md", found_python, python),
+            ("| Python |", "docs/installation.md", r"`Python\.Python\.(\d+\.\d+)`", minor),
             ("| Python |", "docs/code-review-operations.md", found_python, python),
-            ("| Python |", "docs/design.md", r"the Python floor is (\d+\.\d+\.\d+)", python),
             ("| ShellCheck |", "docs/installation.md", r"CI uses (\d+\.\d+\.\d+)", shellcheck),
             ("## Runtime tool floors", "docs/installation.md", r"GitHub CLI \(`gh`\) (\S+) or newer", floors["gh"]),
             ("## Runtime tool floors", "docs/installation.md", r"Codex CLI (\S+) or newer", floors["codex"]),
@@ -961,8 +963,8 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertEqual(
             3,
             workflow.count(
-                "python-version: ${{ github.event_name == 'schedule' && fromJSON('[\"3.12\", \"3.x\"]') "
-                "|| fromJSON('[\"3.12\"]') }}"
+                "python-version: ${{ github.event_name == 'schedule' && fromJSON('[\"3.14\", \"3.x\"]') "
+                "|| fromJSON('[\"3.14\"]') }}"
             ),
         )
         self.assertIn("if: github.event_name == 'schedule' && matrix.python-version == '3.x'", workflow)

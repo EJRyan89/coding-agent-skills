@@ -39,6 +39,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 # Why the __main__ block below calls main itself rather than through ejryan89-skill-core's run_main.
 MAIN_ALLOWED = {
@@ -51,6 +52,10 @@ STOPPED = 97
 GIT_FAILURE = b"fatal: bad config line 1 in file .git/config\n"
 GH_FAILURE = b"HTTP 422: Validation Failed (https://api.github.com/graphql)\n"
 GIT_EXIT = 128
+# The entry points that refuse an interpreter of another minor version than the Python floor's, by name. Each is shown
+# the floor, so a run on a newer Python, as the weekly run on the latest release is, reaches the fault and not that
+# refusal.
+FLOOR_ONLY = frozenset({"local_checks.py"})
 # The audit events that start a program, a fork among them, since os.spawn forks and execs outside Windows, where only
 # the child would see its exec, and those that write, make, move, or remove a path, by the argument that names it.
 STARTS = frozenset(
@@ -352,6 +357,9 @@ def main() -> int:
     run = Run(spec)
     entry = Path(spec["entry"])
     sys.path[:0] = [str(entry.parent), *spec["path"]]
+    from python_floor import MINIMUM_PYTHON
+
+    shown = (*MINIMUM_PYTHON, "final", 0) if entry.name in FLOOR_ONLY else sys.version_info
     if run.fault.startswith("git_"):
         replace_git(run, Path(spec["repository"]))
     elif run.fault.startswith("gh_"):
@@ -367,7 +375,8 @@ def main() -> int:
     sys.addaudithook(run.hook)
     code: object = 0
     try:
-        runpy.run_path(str(entry), run_name="__main__")
+        with mock.patch.object(sys, "version_info", shown):
+            runpy.run_path(str(entry), run_name="__main__")
     except SystemExit as exit_:
         code = exit_.code
     except Stopped:

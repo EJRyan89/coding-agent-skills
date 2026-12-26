@@ -180,7 +180,12 @@ class MarkdownLinkPolicy(unittest.TestCase):
         self.assertEqual(
             [],
             self.problems(
-                {".gitignore": "ignored.md\n", "ignored.md": broken, ".claude/worktrees/feat-x/README.md": broken}
+                {
+                    ".gitignore": "ignored.md\n",
+                    "README.md": "No link.\n",
+                    "ignored.md": broken,
+                    ".claude/worktrees/feat-x/README.md": broken,
+                }
             ),
         )
 
@@ -991,12 +996,16 @@ class MovedPathPolicy(unittest.TestCase):
         }
         self.assertEqual([], self.problems(files))
 
-    def test_a_tree_with_no_document_passes_only_because_the_documents_are_read(self) -> None:
-        # The files the policy does not read name every moved file from the root, so the empty report says no
-        # document names one; the same tree with one document naming one is reported, so the read is not skipped.
+    def test_a_tree_with_no_document_is_refused_and_the_files_beside_one_are_not_read(self) -> None:
+        # The files the policy does not read name every moved file from the root, so alone they leave it nothing to
+        # judge, and beside a document that names none they are not reported.
         unread = {"tools/demo.py": "".join(f"# {moved}\n" for moved in markdown_links.MOVED_OFF_ROOT)}
         unread["requirements/requirements-mutation.in"] = "-r requirements-dev.in\n"
-        self.assertEqual([], self.problems(unread))
+        self.assertEqual(
+            ["no document this policy reads was read, so the moved path policy could not judge anything"],
+            self.problems(unread),
+        )
+        self.assertEqual([], self.problems({**unread, "README.md": "Nothing moved.\n"}))
         for moved, folder in markdown_links.MOVED_OFF_ROOT.items():
             with self.subTest(moved=moved):
                 self.assertEqual(

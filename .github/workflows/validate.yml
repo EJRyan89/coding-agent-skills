@@ -71,9 +71,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor in deployer/tools.py on every run. The latest stable release runs on the weekly schedule only, so
-        # a new interpreter is a signal there and never blocks a pull request through the required `Validation` check.
-        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.12", "3.x"]') || fromJSON('["3.12"]') }}
+        # The floor in ejryan89-skill-core's python_floor.py on every run. The latest stable release runs on the weekly
+        # schedule only, so a new interpreter is a signal there and never blocks a pull request through the required
+        # `Validation` check.
+        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.14", "3.x"]') || fromJSON('["3.14"]') }}
         # One run's jobs dealt across six runners, so a leg's four cores run a sixth of them; each interpreter runs
         # every leg. The count is the second number of each entry.
         shard: ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6']
@@ -233,9 +234,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor in deployer/tools.py on every run, and the latest stable release on the weekly schedule only, as on
-        # the Windows legs, so the Linux-only branches meet a new interpreter without it blocking a pull request.
-        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.12", "3.x"]') || fromJSON('["3.12"]') }}
+        # The floor on every run, and the latest stable release on the weekly schedule only, as on the Windows legs, so
+        # the Linux-only branches meet a new interpreter without it blocking a pull request.
+        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.14", "3.x"]') || fromJSON('["3.14"]') }}
         # One run's jobs dealt across three runners; each interpreter runs every leg. The count is the second number of
         # each entry. Two legs reached their time limit as the run grew: on Linux a leg's length is its share of the
         # policy checks, which the runner runs in its own process beside the pool's workers, so a third leg shortens
@@ -381,9 +382,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor in deployer/tools.py on every run, and the latest stable release on the weekly schedule only, as on
-        # the other legs.
-        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.12", "3.x"]') || fromJSON('["3.12"]') }}
+        # The floor on every run, and the latest stable release on the weekly schedule only, as on the other legs.
+        python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.14", "3.x"]') || fromJSON('["3.14"]') }}
         # One run's jobs dealt across three runners, as on Linux, since two legs reached their time limit as the run
         # grew; each interpreter runs every leg. The count is the second number of each entry.
         shard: ['1/3', '2/3', '3/3']
@@ -541,7 +541,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: '3.14'
 
       - name: Ask whether each known failure's issue is open
         env:

@@ -7,9 +7,9 @@ types.
 Each library is handed out as a record holding exactly the functions declared here, never as the library itself: a
 caller that reads a function the record lacks is a type error where mypy checks it, and an AttributeError where it
 runs. `kernel32()` is loaded once and shared by the process tree, the process probe, the machine probe, and the review
-pipeline's shared open; every kernel32 function it declares but IsWow64Process2 exists on every Windows Python 3.12
-runs on, 8.1 and later, which added the process snapshot functions, so a missing one is an OSError, while a Windows
-without IsWow64Process2, which Windows 10 1511 added, leaves that field None and the rest whole.
+pipeline's shared open; every kernel32 function it declares but IsWow64Process2 exists on Windows 8.1, which added the
+process snapshot functions, and later, as every Windows the floor's Python runs on is, so a missing one is an OSError,
+while a Windows without IsWow64Process2, which Windows 10 1511 added, leaves that field None and the rest whole.
 
 Every structure is declared inside `_layouts`, built from fixed-width types and the two pointer-sized types it is
 given, never a `ctypes.wintypes` alias, whose DWORD is a C long, 8 bytes on Linux and macOS. The module binds it with

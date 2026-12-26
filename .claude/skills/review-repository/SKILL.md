@@ -11,7 +11,7 @@ allowed-tools: ["Bash(python -B skills/ejryan89-code-review-core/scripts/review_
 
 # This repository's reviewer
 
-`review-prs` reviews a pull request of this repository with the specialists manifest `.claude/skills/review-repository/references/specialists.json`, read at the pull request's base as every repository reviewer is. This skill does not review: it sets the reviewer up, checks it, and tunes it. "Specialist reviewers" in `docs/code-review-operations.md` describes the mechanism. Each route's profile, under `references/`, names the invariant or decision in `docs/design.md` it holds and the drift an audit found there; "The repository skills" in `.github/CONTRIBUTING.md` lists each route, the files it reads, and what it holds.
+`review-prs` reviews a pull request of this repository with the specialists manifest `.claude/skills/review-repository/references/specialists.json`, read at the pull request's base as every repository reviewer is. This skill does not review. "Specialist reviewers" in `docs/code-review-operations.md` describes the mechanism. "The repository skills" in `.github/CONTRIBUTING.md` lists each route, the files it reads, and what it holds.
 
 ## 1. Configure
 
@@ -28,8 +28,6 @@ The configuration stays on each machine and never in the repository. Add this en
 }
 ```
 
-"The repository skills" in `.github/CONTRIBUTING.md` says why `snapshot_exclude` leaves out each folder it names and leaves in the option catalogues, and what the snapshot leaves out whatever the configuration says.
-
 ## 2. Check
 
 Check the reviewer against each pull request given, or a recent merged one of each route, from a worktree on `origin/main`, never the hub:
@@ -42,4 +40,4 @@ Act on these lines: an `UNMATCHED <specialist> <pattern>` line for an include pa
 
 ## 3. Tune
 
-Tune from records, not from reading the profiles. Commit the change, set `trusted_ref` to the branch that holds it, as `refs/heads/<branch>`, and run `/review-prs --canary EJRyan89/coding-agent-skills#<number>` on merged pull requests that reach each route it changes. Compare each record's findings, by reviewer and category, with what the pull request later needed, then reset `trusted_ref` to `null`. A profile is what a reviewer reads on every turn, so keep each one short. Run `audit-skill` on this skill before the pull request, as for any repository skill.
+Tune from records, not from reading the profiles. Commit the change, set `trusted_ref` to the branch that holds it, as `refs/heads/<branch>`, and start `review-prs` with `--canary EJRyan89/coding-agent-skills#<number>` on merged pull requests that reach each route it changes. Compare each record's findings, by reviewer and category, with what the pull request later needed, then reset `trusted_ref` to `null`. A profile is what a reviewer reads on every turn, so keep each one short. Run `audit-skill` on this skill before the pull request, as for any repository skill.
