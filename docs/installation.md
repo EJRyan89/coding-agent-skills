@@ -169,6 +169,23 @@ Deployer configuration is stored under `~/.claude/deployer/config/`. Deployed au
 
 Any program that reads the Agent Skills folder `~/.agents/skills/` loads these adapters, not only the runtimes they are generated for. [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) is one: it loads every adapter as a skill of its own, though this repository does not support it yet. Code review refuses to run in a Pi session, which it recognizes by the `AI_AGENT=pi` and `PI_CODING_AGENT` variables that Pi [sets in every process it starts](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/environment-variables.md). A runtime started from a shell inside Pi inherits those variables and is refused too, so start reviews from a terminal outside Pi. The other skills run there on the shared guidance their adapters name, which tells the session to have your yes before a command a skill leaves to your approval, since Pi asks before none. To keep Pi from loading the adapters, add `"!~/.agents/skills/**"` to the `skills` list of its [settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#resources).
 
+### Claude Code's configuration directory
+
+Claude Code keeps its configuration in `~/.claude`, personal skills and agents among it, unless `CLAUDE_CONFIG_DIR` names another folder ([settings](https://code.claude.com/docs/en/settings)). It then reads the `skills` and `agents` folders of that folder and none of those under `~/.claude`. The deployer still installs under `~/.claude`, for the reason [Design](design.md#decisions) records, so a deployment, its dry run, and `python deploy.py check` warn when Claude Code would not find what is deployed. A value that is not an absolute path, or is empty, gets a warning of its own: Claude Code completes it from the directory each session starts in.
+
+To use the deployed skills with the variable set, make the two folders links to the ones under `~/.claude`. On macOS or Linux:
+
+```bash
+ln -s "$HOME/.claude/skills" "$CLAUDE_CONFIG_DIR/skills"
+ln -s "$HOME/.claude/agents" "$CLAUDE_CONFIG_DIR/agents"
+```
+
+If the folder the variable names already holds a `skills` or `agents` folder of its own, link each deployed skill's folder and each agent's file into that instead. Once some are linked, the warning names those that are not, such as a skill a later release adds, or a hidden one other skills need.
+
+Claude Code documents a link in place of one personal skill's folder ([skills](https://code.claude.com/docs/en/skills)). The links above were tried on macOS alone, where Claude Code listed the deployed skills and the reviewer agent through them; no skill was run that way. Links on Windows are untested, so no command is given for them.
+
+The deployer reads the variable from the environment it runs in, so it gives no warning for one set only in Claude Code's own settings.
+
 ### Checking runtime discovery
 
 If you use Codex CLI or Copilot CLI, check that each one finds the deployed skills. This starts no AI session and changes nothing:
