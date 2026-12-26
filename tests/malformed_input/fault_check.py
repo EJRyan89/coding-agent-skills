@@ -57,7 +57,6 @@ from fault_table import (
     Fixture,
     git_environment,
 )
-from test_permission_denial import can_deny_access
 from validation_support import parse_python, repository_files
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -73,32 +72,14 @@ NOT_INHERITED = re.compile(
     r"^(?:CLAUDE|CODEX|COPILOT|CODE_REVIEW|GITHUB|GH|GIT|ANTHROPIC|OPENAI)_|^HOME$|^USERPROFILE$"
 )
 Run = tuple[Driver, str, str | None]
-# The faults a mode makes that root passes through: no file mode refuses root a read, and no folder mode a change in
-# the folder. The read-only file fault is judged by its mode bits, which atomic_file reads, so it holds for root too.
-MODE_FAULTS = frozenset({UNREADABLE, READ_ONLY_FOLDER})
 # argparse's usage error, as ArgumentParser.error prints it: the program's name, then `error:` and the message.
 USAGE_ERROR = re.compile(r"^\S+: error: \S")
 
 
 def runs_of(*kinds: str) -> list[Run]:
-    """Every driver's runs of the given faults that hold for this process, each with the input it is placed at, or
-    None for git's and gh's."""
-    return [
-        (driver, fault, path)
-        for driver in faults.DRIVERS
-        for fault, path in driver.runs()
-        if fault in kinds and holds(fault)
-    ]
-
-
-def holds(fault: str) -> bool:
-    """Whether the user this process runs as leaves the fault anything to refuse. The unreadable fault and the read-only
-    folder fault are a mode, which refuses root neither a read nor a change in a folder on Linux and macOS, so neither
-    holds there for root, as ejryan89-skill-core's test_permission_denial.can_deny_access reads it; a run that cannot
-    hold is left out, never run to a verdict the fault did not make. Every other fault holds for every user. A
-    platform where the fault refuses nothing is left out by its platform condition, as test_faults_unchangeable.py
-    leaves out the read-only folder fault on Windows, never here."""
-    return fault not in MODE_FAULTS or can_deny_access()
+    """Every driver's runs of the given faults, each with the input it is placed at, or None for git's and gh's. A
+    fault that refuses this platform or user nothing is listed all the same: its suite skips its runs."""
+    return [(driver, fault, path) for driver in faults.DRIVERS for fault, path in driver.runs() if fault in kinds]
 
 
 def run_ids(runs: list[Run]) -> list[str]:

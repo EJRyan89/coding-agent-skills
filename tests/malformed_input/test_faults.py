@@ -42,7 +42,6 @@ from fault_check import (
     changes,
     environment,
     evidence,
-    holds,
     judged,
     named_another_kind,
     nowhere,
@@ -76,6 +75,15 @@ from fault_table import (
     git_environment,
 )
 from module_assignments import sole_assignment
+from test_permission_denial import can_deny_access
+
+# Leaves out a run whose fault refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a run whose fault refuses root nothing there, so "
+    "that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the user",
+}
 
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
 
@@ -331,26 +339,15 @@ def test_a_change_fault_is_placed_once_at_each_file_a_driver_changes_but_the_fir
     assert alone.runs() == [(fault, "{work}/a.json") for fault in CHANGE_FAULTS]
 
 
-def test_a_mode_fault_holds_for_any_user_but_root_outside_windows_and_every_other_fault_for_every_user(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_every_fault_has_the_same_runs_for_root_as_for_any_other_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A run whose fault refuses root nothing is a skip its suite states, never a run missing from the list.
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
-    assert [fault for fault in FAULTS if not holds(fault)] == [UNREADABLE, READ_ONLY_FOLDER]
-    assert fault_check.runs_of(UNREADABLE, READ_ONLY_FOLDER) == []
-    assert fault_check.runs_of(READ_ONLY)
-    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
-    assert [fault for fault in FAULTS if not holds(fault)] == []
-    assert {fault for _, fault, _ in fault_check.runs_of(UNREADABLE, READ_ONLY_FOLDER)} == {
-        UNREADABLE,
-        READ_ONLY_FOLDER,
-    }
-    # On Windows no user leaves a mode fault nothing to refuse: a handle that shares nothing denies a read to every
-    # user, and the read-only folder fault, which refuses nothing there, is left out by its platform condition, never
-    # by holds.
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
-    assert [fault for fault in FAULTS if not holds(fault)] == []
+    found = []
+    for user in (0, 1000):
+        monkeypatch.setattr(os, "geteuid", lambda user=user: user, raising=False)
+        found.append({fault: fault_check.runs_of(fault) for fault in FAULTS})
+    assert found[0] == found[1]
+    assert all(found[0].values()), found[0]
 
 
 def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(tmp_path: Path) -> None:
@@ -364,15 +361,15 @@ def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(
     assert evidence(READ_ONLY, target) == ("b.json",)
 
 
+@DENIABLE
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows gives a folder no permission that refuses a new file")
-@pytest.mark.parametrize("fault", [fault for fault in (READ_ONLY_FOLDER,) if holds(fault)])
-def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_back(fault: str, tmp_path: Path) -> None:
+def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_back(tmp_path: Path) -> None:
     # Linux and macOS, where a folder's permission refuses a new file in it to any user but root.
     target = tmp_path / "store" / "b.json"
     target.parent.mkdir()
     target.write_bytes(b"{}")
     mode = stat.S_IMODE(target.parent.stat().st_mode)
-    with placed(fault, target), pytest.raises(PermissionError):
+    with placed(READ_ONLY_FOLDER, target), pytest.raises(PermissionError):
         (target.parent / "new").write_bytes(b"")
     assert stat.S_IMODE(target.parent.stat().st_mode) == mode
     assert target.read_bytes() == b"{}"
@@ -564,17 +561,13 @@ def test_the_runner_stops_a_connection_a_handler_opens_after_a_stop() -> None:
 @pytest.mark.parametrize(
     ("body", "fault", "target", "said"),
     [
-        run
-        for run in [
-            ("GitClient().output(['status'])", GIT_EXIT, None, "bad config"),
-            ("GitClient().output(['status'])", GIT_TIMEOUT, None, "did not finish"),
-            ("GitHubClient().json(['api', 'user'], retry=False)", GH_FAILURE, None, "Validation Failed"),
-            ("Path('input.txt').stat()", STAT_RAISES, "input.txt", "Permission denied"),
-            ("Path('input.txt').read_text()", UNREADABLE, "input.txt", "input.txt"),
-            ("Path('input.txt').read_text()", DIRECTORY, "input.txt", "input.txt"),
-            ("Path('input.txt').read_text()", MISSING, "input.txt", "input.txt"),
-        ]
-        if holds(run[1])
+        ("GitClient().output(['status'])", GIT_EXIT, None, "bad config"),
+        ("GitClient().output(['status'])", GIT_TIMEOUT, None, "did not finish"),
+        ("GitHubClient().json(['api', 'user'], retry=False)", GH_FAILURE, None, "Validation Failed"),
+        ("Path('input.txt').stat()", STAT_RAISES, "input.txt", "Permission denied"),
+        pytest.param("Path('input.txt').read_text()", UNREADABLE, "input.txt", "input.txt", marks=DENIABLE),
+        ("Path('input.txt').read_text()", DIRECTORY, "input.txt", "input.txt"),
+        ("Path('input.txt').read_text()", MISSING, "input.txt", "input.txt"),
     ],
 )
 def test_the_runner_injects_each_fault_and_notes_that_the_run_reached_it(

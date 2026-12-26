@@ -44,7 +44,7 @@ from fixture_template import FixtureTemplate, repository_shape
 from fsops_platform import PLATFORM_TOKENS
 from git_client import GitClient
 from job_selection import suites_naming
-from suite_discovery import regression_suites
+from suite_discovery import pytest_base, pytest_command, regression_suites
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from workflows import read_workflow
 
@@ -706,14 +706,15 @@ class MeasurementCanaryFixtures(unittest.TestCase):
 
         def reach(tree: Path, suite: str, modules: Sequence[str], timeout: float) -> Reach | str:
             asked.append((suite, list(modules), timeout))
-            done = subprocess.run(
-                [sys.executable, "-B", "-m", "pytest", suite, "-q", "-p", "no:cacheprovider"],
-                cwd=tree,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-            )
+            with pytest_base() as basetemp:
+                done = subprocess.run(
+                    pytest_command(suite, "-q", "-p", "no:cacheprovider", basetemp=basetemp),
+                    cwd=tree,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                )
             self.assertEqual(0, done.returncode, done.stdout + done.stderr)
             if isinstance(tests, str):
                 return tests
