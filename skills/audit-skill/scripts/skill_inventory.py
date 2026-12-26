@@ -283,11 +283,11 @@ $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding str
 `Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits; and it exits 1, as pwsh ends a
 script a terminating error ends, where it sets `$ErrorActionPreference` or gives a command `-ErrorAction` other than
 Continue, SilentlyContinue, or Ignore, or throws, by a `throw` where a statement starts or a ThrowTerminatingError
-call. A script a command runs whose suffix is none of `.py`, `.sh`, `.bash`, and `.ps1`, as one a `.js`, `.mjs`,
-`.cjs`, or `.ts` path names, is not read. Each
-status word its text holds may be one it prints and may start a line it prints, at the line where it first appears, each
-word's start a non-word character follows may be completed at run time, and its exit is unread, on its first line, as
-`<the whole .<suffix> script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file>
+call. A script a command runs whose suffix is none of `.py`, `.sh`, `.bash`, and `.ps1`, as one a `.js` or `.rb` path
+names, is not read. Each status word its text holds may be one it prints and may start a line it prints, at the line
+where it first appears, each word's start a non-word character follows may be completed at run time, and its exit is
+unread, on its first line, as `<the whole .<suffix> script, not read>`, or `<the whole script, not read>` for one with
+no suffix. UNPRINTED <file>
 <line> <word> is a word that leads a code span on a prose line about output (one that says print, line, output, report,
 ends with, or exit) that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH
 <file> <line> <code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches
@@ -441,7 +441,9 @@ PLUGIN_CACHE = Path(".claude") / "plugins" / "cache"
 PLUGIN_DEPTH = 3
 PLUGIN_SCOPE = "plugin"
 SKILLS_FOLDER = "skills"
-HELPER_SUFFIXES = frozenset({".sh", ".bash", ".ps1", ".py", ".js", ".mjs", ".cjs", ".ts"})
+HELPER_SUFFIXES = frozenset({".sh", ".bash", ".ps1", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php"})
+# The interpreters of the languages whose scripts are named by their suffix and never read, beside Node.
+UNREAD_LANGUAGES = frozenset({"ruby", "perl", "php"})
 CATEGORIES = ("main", "helper", "test", "doc", "data")
 # Structure limits from Anthropic's skill authoring best practices
 # (https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices): "Keep SKILL.md body under
@@ -562,11 +564,10 @@ SKILL_DIR_SCRIPT = re.compile(
 )
 # A command's words: a quoted string, or a run of other text up to a space or a quote.
 COMMAND_WORD = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s\"']+")
+# The end of a script's name: its suffix, whichever of HELPER_SUFFIXES it is.
+SCRIPT_SUFFIX = rf"\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})"
 # A script's path, as a command or a grant names the file it runs.
-SCRIPT_FILE = re.compile(
-    rf"(?<![^\s;&|<>()*`])[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})",
-    re.IGNORECASE,
-)
+SCRIPT_FILE = re.compile(rf"(?<![^\s;&|<>()*`])[^\s;&|<>()*`]+{SCRIPT_SUFFIX}", re.IGNORECASE)
 # The programs a grant may name by a subcommand, which must follow the program directly.
 SUBCOMMAND_PROGRAMS = frozenset({"git", "gh"})
 # The programs that read or list files, which a skill's own tools do instead.
@@ -1051,7 +1052,7 @@ CLAUSE_START = re.compile(r"[,;:\u2014]")
 RUNTIME_PROMPT = re.compile(
     r"(?i)(?<![^>])(?:(?!\bread <)[^>])*+\bread <(?=[^>]*+>)(?:[^>]*\bprompt\b|[^>]++>,?\s+and follow it\b)"
 )
-SCRIPT_PATH = re.compile(r"(?<![\w./{}$-])[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
+SCRIPT_PATH = re.compile(rf"(?<![\w./{{}}$-])[\w./{{}}$-]*scripts/[\w.-]+{SCRIPT_SUFFIX}(?![\w-])")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
 # in capitals; a word of a status value such as MUST_FIX or NOT_FOUND is not emphasis.
 OUTPUT_CONTRACT = re.compile(r"(?i)^\s*(?:output contract\b|write (?:exactly )?one\b.*\b(?:object|file|line)\b)")
@@ -1963,12 +1964,12 @@ def runs_a_script(words: list[str]) -> bool:
 def script_index(program: str, arguments: list[str]) -> int | None:
     """Where, among an interpreter's arguments, the file it runs as its script stands, read by its program's options:
     Python's and the Windows launcher's (python_script_index), Node's (node_script_index), and a POSIX shell's, as
-    command_wrappers' SCRIPT_SHELLS names one, or PowerShell's, each read as running the word right after it. None for
-    a program that is no interpreter, which runs no script it is given. Two stated limits, each reading a grant as
-    running no script, which reports it rather than passing it, and neither a form any skill here writes: a shell's or
-    PowerShell's option before the script, as in `bash -e` or `pwsh -File`, and a runtime outside these, such as Bun
-    or Deno."""
-    if command_wrappers.bash_program(program) in command_wrappers.SCRIPT_SHELLS:
+    command_wrappers' SCRIPT_SHELLS names one, PowerShell's, or one of UNREAD_LANGUAGES', each read as running the word
+    right after it. None for a program that is no interpreter, which runs no script it is given. Two stated limits,
+    each reading a grant as running no script, which reports it rather than passing it, and neither a form any skill
+    here writes: an option of one of those before the script, as in `bash -e`, `pwsh -File`, or `perl -w`, and a
+    runtime outside these, such as Bun or Deno."""
+    if command_wrappers.bash_program(program) in command_wrappers.SCRIPT_SHELLS | UNREAD_LANGUAGES:
         return 0
     interpreter = INTERPRETER.fullmatch(program)
     if interpreter is None:
@@ -5859,7 +5860,7 @@ def command_script_names(
             for text, at in first.items():
                 if text.startswith(SKILL_DIR_PREFIX):
                     found.append((path, line, command, at, text, folder / text.removeprefix(SKILL_DIR_PREFIX)))
-                elif root is not None and not text.startswith(("$", "~", "/")):
+                elif root is not None and not text.startswith(("$", "~", "/")) and "://" not in text:
                     found.append((path, line, command, at, text, root / text))
     return found
 
