@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from bash_syntax import ASSIGNING_BUILTINS, GLOB_TAG
 from executable_locator import program_name
@@ -464,6 +464,18 @@ def awk_start(program: str) -> str | None:
         return AWK_UNSETTLED
     if AWK_STARTING_TEXT.search(program) is None:
         return None
+    for part in awk_tokens(program):
+        if part is None:
+            return "may start a program in text whose reading is in doubt"
+        if part in AWK_STARTS:
+            return f"may start a program through {AWK_STARTS[part]}"
+    return None
+
+
+def awk_tokens(program: str) -> Iterator[str | None]:
+    """Each token of an awk program past its blanks and comments, a string or a regular expression given as `"`. It
+    ends with None at text whose reading is in doubt: a slash that may divide or open a regular expression, or a string
+    or regular expression that does not close."""
     position, previous = 0, "\n"
     while position < len(program):
         if blank := AWK_BLANK.match(program, position):
@@ -476,12 +488,11 @@ def awk_start(program: str) -> str | None:
         else:
             part = AWK_TOKEN.match(program, position)
             previous = part.group() if part is not None else ""
-            if previous in AWK_STARTS:
-                return f"may start a program through {AWK_STARTS[previous]}"
         if part is None:
-            return "may start a program in text whose reading is in doubt"
+            yield None
+            return
+        yield previous
         position = part.end()
-    return None
 
 
 def _awk_operand(token: str) -> bool:

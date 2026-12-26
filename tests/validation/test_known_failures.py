@@ -505,6 +505,24 @@ class OpenIssueTests(KnownFailureFixture):
         self.assertIn("names no GitHub repository", problem)
         self.assertEqual([], self.calls)
 
+    def test_a_checkout_fetched_from_a_mirror_asks_the_repository_its_url_names_as_configured(self) -> None:
+        # Written to the file, since a plain GitClient refuses to set a rewrite.
+        with (self.root / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write('[url "https://mirror.example.invalid/"]\n\tinsteadOf = https://github.com/\n')
+        self.write([ENTRY])
+        self.assertEqual([], self.problems())
+        self.assertIn(REPOSITORY, " ".join(self.calls[0]))
+        self.assertEqual(REPOSITORY, checkout_repository(self.root))
+
+    def test_a_checkout_whose_origin_has_more_than_one_url_fails_and_names_no_repository(self) -> None:
+        with (self.root / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write('[remote "origin"]\n\turl = https://github.com/other/repo\n')
+        self.write([ENTRY])
+        [problem] = self.problems()
+        self.assertIn("origin has more than one URL", problem)
+        self.assertEqual([], self.calls)
+        self.assertIsNone(checkout_repository(self.root))
+
 
 class RepositoryTests(unittest.TestCase):
     def test_the_repository_list_has_its_shape(self) -> None:

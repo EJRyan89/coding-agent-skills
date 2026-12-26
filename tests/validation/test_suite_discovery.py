@@ -769,6 +769,16 @@ def test_the_pipe_race_policy_finds_the_reader_in_every_shape_and_spelling(
         pytest.param("echo '$(printf a | head)'", id="a substitution in single quotes"),
         pytest.param("echo hi # $(printf a | head)", id="a substitution in a comment"),
         pytest.param("printf a | command -v head", id="a lookup"),
+        pytest.param("printf a | awk 'NR > 1'", id="awk with no exit"),
+        pytest.param("printf a | awk '{ n++ } END { if (n) { print n }; exit !n }'", id="awk's exit in END"),
+        pytest.param("printf a | awk '/exit/ { print \"exit\" } # exit'", id="exit in awk's pattern, string, comment"),
+        pytest.param("printf a | awk '{ exits = 1 }'", id="a longer awk name"),
+        pytest.param("printf a | awk -f program.awk exit", id="awk's program in a file"),
+        pytest.param("awk '{ exit }' <<<a", id="awk's exit on a here-string"),
+        pytest.param("printf a | sed -n 2p", id="sed with no q"),
+        pytest.param("printf a | sed -f script.sed q", id="sed's script in a file"),
+        pytest.param("printf a | sed '$q'", id="sed's q at the last line"),
+        pytest.param("printf a | sed -e 's/a/;q;/' -e 's|q|;q|' -e '/;q/d'", id="q in sed's patterns"),
         pytest.param("printf a | xargs head -n 1", id="xargs, which reads to the end"),
         pytest.param("printf a | gxargs head -n 1", id="xargs under a prefix, which reads to the end"),
         pytest.param("printf a '|' head -n 1", id="a single-quoted pipe, a word"),
@@ -885,13 +895,27 @@ BASH_RACES = [
     pytest.param("seq 1 200000 | eval 'echo $(head -n 1)'", "head -n", id="a substitution in eval"),
     pytest.param("seq 1 200000 | bash -c 'f() { echo $(head -n 1); }; f'", "head -n", id="a function in bash -c"),
     pytest.param("eval 'seq 1 200000 | echo $(head -n 1)'", "head -n", id="a fed substitution inside eval"),
+    # The form test_update_refs.sh held, which ended a hosted run with 141.
+    pytest.param(
+        """seq 1 200000 | awk 'NR > 1 && ($0 == "5" || /^CROSSED /) { exit } NR > 1'""", "awk exit", id="awk's exit"
+    ),
+    pytest.param("seq 1 200000 | awk -F '\\t' -v n=2 'NR == n { exit 0 }'", "awk exit", id="awk's exit after options"),
+    pytest.param("seq 1 200000 | awk 'NR == 2 { exit } END { print NR }'", "awk exit", id="awk's exit before END"),
+    pytest.param("seq 1 200000 | awk 'END { print NR } NR == 2 { exit }'", "awk exit", id="awk's exit after END"),
+    pytest.param("seq 1 200000 | sed 2q", "sed q", id="sed's q at a line"),
+    pytest.param("seq 1 200000 | sed -n '/5/{p;q;}'", "sed q", id="sed's q in a group"),
+    pytest.param("seq 1 200000 | sed -n -e 's/1/x/p' -e '/5/q'", "sed q", id="sed's q in a later -e"),
+    pytest.param("seq 1 200000 | sed '$!q'", "sed q", id="sed's q before the last line"),
 ]
 
 
-# Forms whose program GNU's userland has and macOS's lacks: macOS ships no timeout, and its env reads no long option.
+# Forms whose program GNU's userland has and macOS's lacks: macOS ships no timeout, its env
+# and sed read no long option, and its sed has no Q.
 GNU_RACES = [
     pytest.param("seq 1 200000 | /usr/bin/timeout 5 head -n 1", "head -n", id="timeout by a path"),
     pytest.param("seq 1 200000 | env --split-string='head -n 1'", "head -n", id="env --split-string"),
+    pytest.param("seq 1 200000 | sed 2Q", "sed Q", id="sed's Q"),
+    pytest.param("seq 1 200000 | sed --expression='2q'", "sed q", id="sed --expression"),
 ]
 
 
@@ -916,7 +940,7 @@ def test_each_bash_form_the_policy_refuses_fails_under_pipefail_in_bash(script: 
     assert_fails_under_pipefail(script)
 
 
-@pytest.mark.skipif(sys.platform == "darwin", reason="macOS ships no timeout, and its env reads no long option")
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS ships no timeout, and its env and sed lack these options")
 @pytest.mark.parametrize(("script", "reader"), GNU_RACES)
 def test_each_gnu_form_the_policy_refuses_fails_under_pipefail_in_bash(script: str, reader: str) -> None:
     del reader
@@ -936,6 +960,11 @@ def test_each_gnu_form_the_policy_refuses_fails_under_pipefail_in_bash(script: s
         pytest.param("seq 1 200000 | rg -m1 1", "3 pipes into rg -m", id="rg -m"),
         pytest.param("seq 1 200000 | rg -l 1", "3 pipes into rg -l", id="rg -l"),
         pytest.param("seq 1 200000 | rg --quiet 1", "3 pipes into rg --quiet", id="rg --quiet"),
+        pytest.param("seq 1 200000 | gawk '{ exit }'", "3 pipes into gawk exit", id="gawk's exit"),
+        # An option the reader's table does not hold may hide the program, and a slash in doubt what follows it.
+        pytest.param("seq 1 200000 | awk --posix '{ exit }'", "3 pipes into awk --posix", id="awk's other option"),
+        pytest.param("seq 1 200000 | awk 'END { if (a) /b/; exit }'", "3 pipes into awk exit", id="awk in doubt"),
+        pytest.param("seq 1 200000 | sed --quie 2q", "3 pipes into sed --quie", id="sed's option abbreviated"),
         pytest.param("seq 1 200000 | sudo head -n 1", "3 pipes into head -n", id="sudo"),
         pytest.param("seq 1 200000 | sudo -u someone VAR=1 head -n 1", "3 pipes into head -n", id="sudo's options"),
         pytest.param("seq 1 200000 | doas -u someone head -n 1", "3 pipes into head -n", id="doas"),

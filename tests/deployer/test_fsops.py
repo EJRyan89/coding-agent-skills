@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import atomic_file
 import ctypes_bindings
 import file_presence
+import tree_removal
 from harness import NO_WAITS, make_directory_link
 
 from deployer import fsops, platform_support
@@ -873,7 +874,7 @@ class FilesystemOperationTests(unittest.TestCase):
                 self.subTest(failure=failure),
                 mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
                 mock.patch.object(os, "lstat", side_effect=lstat),
-                mock.patch.object(fsops, "_remove_tree") as removed_tree,
+                mock.patch.object(tree_removal, "remove_tree") as removed_tree,
                 self.assertRaises(OSError) as raised,
             ):
                 fsops.remove(tree)
@@ -926,6 +927,20 @@ class FilesystemOperationTests(unittest.TestCase):
         with mock.patch("os.unlink", side_effect=failure), self.assertRaises(OSError) as raised:
             fsops.remove(tree)
         self.assertIs(failure, raised.exception)
+
+    def test_remove_never_changes_what_a_link_it_cannot_delete_leads_to(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        tree = self.root / "skill"
+        tree.mkdir()
+        make_directory_link(tree / "link", outside)
+        outside.chmod(0o444)
+        self.addCleanup(outside.chmod, 0o755)
+        before = stat.S_IMODE(outside.stat().st_mode)
+        self.held_open("link", None)
+        with self.assertRaises(PermissionError):
+            fsops.remove(tree)
+        self.assertEqual(before, stat.S_IMODE(outside.stat().st_mode))
 
     def held_open(self, name: str, refusals: int | None) -> list[str]:
         """Make os.unlink refuse to delete a file called `name` with WinError 5, as Windows does while another process
