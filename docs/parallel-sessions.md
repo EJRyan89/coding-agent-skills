@@ -149,8 +149,10 @@ that review every pull request no review covers, and the shepherd runs `review-p
 records covers that pull request from the next tick on, so a tick starts a review only for one none covers, and never
 holds, disarms, or delays a merge for one. A covered pull request's line names the record's verdict and report,
 which the shepherd gives the orchestrating session and the session that owns the branch. It posts nothing on the
-pull request: a public text passes a private-term scan the skill cannot run, so the orchestrating session relays the
-findings and posts any public summary itself after that scan.
+pull request: a public text first passes
+`python -B tools/private_scan.py --terms '<list>' --file '<file>'`, which needs the maintainer's private-term list, so the
+orchestrating session relays the findings and posts any public summary itself after that scan prints `CLEAN`. A
+contributor who keeps no list owes no scan.
 [Pull requests](implementing-changes.md#pull-requests) states what the author answers and how a kind of finding is
 promoted to blocking.
 

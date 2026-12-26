@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sys
+import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -12,11 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import nesting_depth
 import xml_reader
-from xml_reader import CONTENT_ERRORS, XmlRefused, read_xml
+from xml_reader import CONTENT_ERRORS, XmlRefused, declares_long_namespace, read_xml
 
 DOCTYPE_REFUSED = "the document declares a DOCTYPE, which could expand entities without bound"
 ENTITY_REFUSED = "the document declares an ENTITY, which could expand without bound"
 NOT_WELL_FORMED = "the document is not well-formed XML: "
+LONG_NAMESPACE = "the document declares an XML namespace longer than 200 characters, which this reader refuses"
 
 
 class ReaderTestCase(unittest.TestCase):
@@ -98,6 +101,79 @@ class DepthTests(ReaderTestCase):
         for _ in range(limit - 1):
             element = element[0]
         self.assertEqual("b", element.tag)
+
+
+class NamespaceTests(ReaderTestCase):
+    def test_a_namespace_past_the_limit_is_refused_wherever_and_however_it_is_declared(self) -> None:
+        long = "u" * 201
+        for text in (
+            f'<Project xmlns="{long}"/>',
+            f'<Project xmlns:x="{long}"/>',
+            f'<Project xmlns="short" xmlns:x="{long}"/>',
+            f'<Project><Item><Inner xmlns="{long}"/></Item></Project>',
+            f'<Project xmlns="{"&amp;" * 201}"/>',
+            # The refusal is given for what the parser reached first, so a fault after it is not the reason.
+            f'<Project xmlns="{long}"><unclosed></Project>',
+        ):
+            with self.subTest(text[:40]):
+                self.assert_refused(text, LONG_NAMESPACE)
+
+    def test_a_namespace_at_the_limit_is_read_as_the_parser_reads_it(self) -> None:
+        name = "u" * 200
+        root = read_xml(f'<P xmlns="{name}" xmlns:x="{name}">a<!-- b -->c<x:Q x:r="1"/>d<R xmlns=""/><?s t?>e</P>')
+        self.assertEqual([f"{{{name}}}P", f"{{{name}}}Q", "R"], [element.tag for element in root.iter()])
+        self.assertEqual({f"{{{name}}}r": "1"}, root[0].attrib)
+        self.assertEqual(["ac", "d", "e"], [root.text, root[0].tail, root[1].tail])
+
+    def test_a_long_namespace_that_no_element_declares_is_text(self) -> None:
+        written = f'xmlns="{"u" * 201}"'
+        for text in (
+            f"<P>{written}</P>",
+            f"<P><!-- <a {written}/> --></P>",
+            f"<P><![CDATA[<a {written}/>]]></P>",
+            f"<P a='{written}'/>",
+            f"<P xmlnsa='{written}'/>",
+        ):
+            with self.subTest(text[:20]):
+                self.assertEqual("P", read_xml(text).tag)
+
+    def test_a_refused_namespace_is_never_copied_into_the_names_that_use_it(self) -> None:
+        namespace = "u" * 100_000
+        elements = "".join(f"<a{index}/>" for index in range(1_000))
+        attributes = " ".join(f'x:a{index}="1"' for index in range(1_000))
+        for text in (
+            f'<Project xmlns="{namespace}">{elements}</Project>',
+            f'<Project xmlns:x="{namespace}" {attributes}/>',
+        ):
+            with self.subTest(text[:12]):
+                tracemalloc.start()
+                try:
+                    self.assert_refused(text, LONG_NAMESPACE)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 20 * len(text), "these names hold the namespace a thousand times")
+
+    def test_the_parse_that_reads_declarations_refuses_a_document_type_and_an_entity_itself(self) -> None:
+        # Each caller refuses these in the text first, so only a direct call shows this parser's own refusal.
+        for declared in (
+            "<!DOCTYPE P>",
+            '<!DOCTYPE P [<!ENTITY a "aaaa">]>',
+            '<!DOCTYPE P [<!ENTITY a SYSTEM "file:///a">]>',
+            '<!DOCTYPE P SYSTEM "https://example.invalid/p.dtd">',
+        ):
+            for document in (f"{declared}<P/>", f"{declared}<P/>".encode()):
+                with self.subTest(declared, kind=type(document).__name__):
+                    with self.assertRaises(XmlRefused) as raised:
+                        declares_long_namespace(document)
+                    self.assertEqual("the document declares a document type or an entity", str(raised.exception))
+
+    def test_a_refused_namespace_never_reaches_the_parser_that_expands_names(self) -> None:
+        # That parser reads on past a refusal its target raises, and expands each later element's attributes too.
+        text = f'<Project xmlns:x="{"u" * 201}"><a x:b="1"/></Project>'
+        with mock.patch("xml.etree.ElementTree.fromstring") as parsed:
+            self.assert_refused(text, LONG_NAMESPACE)
+        parsed.assert_not_called()
 
 
 class ParseTests(ReaderTestCase):

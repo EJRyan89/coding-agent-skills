@@ -454,7 +454,7 @@ ADAPTED_RUNTIME_FACTS = (
     (".github/workflows/deployable.yml", "the runtime version it installs and the Codex sandbox it writes"),
     (
         "tools/skill_shims.py",
-        "the `PROTECTED_WRITES` constant and the shim text on how Codex resolves paths and what it protects",
+        "the `SANDBOX_NEEDS` constant and the shim text on how Codex resolves paths and what its sandbox refuses",
     ),
 )
 RUNTIME_FACTS = {

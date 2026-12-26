@@ -591,9 +591,10 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
         self.assertEqual(
             frontmatter + "\nRead and follow `../../../.claude/skills/widget-check/SKILL.md`, a path relative to "
             "this file, as the authoritative workflow.\nRun its commands from the repository root, the folder that "
-            "holds `.agents` and `.claude`, and resolve every relative path it names from there.\nA command that "
-            "writes a shim under `.agents` needs an approval to run outside Codex's sandbox, which keeps `.agents` "
-            "read-only.\n",
+            "holds `.agents` and `.claude`, and resolve every relative path it names from there.\nOn Codex, a command "
+            "that reaches the network, or writes in `.agents`, in `.git`, or outside the checkout and the temporary "
+            'folder, needs an approval to run outside the sandbox: see "Network access" and "Writing outside the '
+            'workspace" in `docs/codex-support.md`.\n',
             (self.root / ".agents/skills/widget-check/SKILL.md").read_text(encoding="utf-8"),
         )
         self.assertEqual([], skill_shims.problems(self.root))

@@ -10,4 +10,4 @@ allowed-tools: ["Bash(python -B tools/skill_evals.py *)", "PowerShell(python -B 
 
 Read and follow `../../../.claude/skills/evaluate-skill/SKILL.md`, a path relative to this file, as the authoritative workflow.
 Run its commands from the repository root, the folder that holds `.agents` and `.claude`, and resolve every relative path it names from there.
-A command that writes a shim under `.agents` needs an approval to run outside Codex's sandbox, which keeps `.agents` read-only.
+On Codex, a command that reaches the network, or writes in `.agents`, in `.git`, or outside the checkout and the temporary folder, needs an approval to run outside the sandbox: see "Network access" and "Writing outside the workspace" in `docs/codex-support.md`.

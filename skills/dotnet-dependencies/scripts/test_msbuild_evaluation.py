@@ -516,6 +516,7 @@ class EvaluationTests(unittest.TestCase):
             "<Project><ItemGroup></Project>": "not well-formed",
             "<!DOCTYPE project><Project />": "DOCTYPE",
             '<?xml version="1.0"?><!ENTITY x "y"><Project />': "ENTITY",
+            f'<Project xmlns="{"u" * 201}" />': "declares an XML namespace longer than 200 characters",
         }
         for text, reason in cases.items():
             with self.subTest(reason=reason), self.assertRaises(Unreadable) as refused:
