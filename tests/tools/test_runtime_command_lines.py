@@ -23,6 +23,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import runtime_support
 import search_boundary
 from git_client import GitClient, GitError
 from skill_roots import sibling_scripts
@@ -35,7 +36,7 @@ from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
 from tools import captured_samples, outside_review, plugin_canary, runtime_canary
 from tools import runtime_command_lines as lines
-from tools.runtime_canary import DECLARED_RUNTIME, Completed
+from tools.runtime_canary import Completed
 
 # Real output, captured with its provenance in tests/fixtures/captured-output/provenance.json.
 CAPTURED = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "captured-output"
@@ -80,7 +81,7 @@ FIXED_VERSIONS = {
 
 def recorded_version(runtime: str) -> str:
     """The version provenance.json records for the runtime's captured --version, which the reader must find in it."""
-    return str(RECORDED[f"{runtime}/version.txt"]["versions"][DECLARED_RUNTIME[runtime]])
+    return str(RECORDED[f"{runtime}/version.txt"]["versions"][runtime_support.NAMED_RUNTIMES[runtime]])
 
 
 def rendered(markdown: str) -> str:
@@ -612,6 +613,14 @@ class BuilderTests(RuntimeCommandLinesTestCase):
         settings = json.loads((run / "copilot-isolation-1" / "copilot-home" / "settings.json").read_text("utf-8"))
         self.assertEqual({str(run), str(run.resolve())}, set(settings["ignoredSkillsLocations"]))
         self.assertEqual(str(run / "copilot-isolation-1" / "copilot-home"), review.environment["COPILOT_HOME"])
+
+    def test_each_catalogued_runtime_has_command_lines_of_its_own_and_no_other_gets_copilots(self) -> None:
+        for runtime, name in runtime_support.RUNTIME_NAMES.items():
+            with self.subTest(runtime=runtime):
+                found = lines.command_lines(name, name, self.root / name, {}, None)
+                self.assertEqual({name}, {line.runtime for line in found})
+        with self.assertRaisesRegex(ValueError, "no command lines for pi"):
+            lines.command_lines("pi", "pi", self.root / "pi", {}, None)
 
     def test_the_deployer_commands_come_from_its_exported_builders(self) -> None:
         self.assertEqual(["codex", "app-server"], discovery.listing_command("codex", "codex"))

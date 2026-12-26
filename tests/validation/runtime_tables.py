@@ -177,7 +177,17 @@ class RuntimeTablePolicies(unittest.TestCase):
         # A runtime added to runtime_support.RUNTIMES then fails every table that has no entry for it.
         self.assertEqual([], runtime_table_problems(REPOSITORY_ROOT, RUNTIMES))
 
-    def test_the_policy_finds_the_tables_runtime_support_marks(self) -> None:
+    def test_the_policy_finds_the_tables_the_repository_marks(self) -> None:
         # A regression in how the marker is recognised would otherwise pass the check above on no tables at all.
-        expected = [f"{MARKER_MODULE} RUNTIME_TITLES", f"{MARKER_MODULE} RUNTIME_CAPABILITIES"]
+        expected = [
+            f"{MARKER_MODULE} RUNTIME_TITLES",
+            f"{MARKER_MODULE} RUNTIME_NAMES",
+            f"{MARKER_MODULE} RUNTIME_CAPABILITIES",
+            "deployer/discovery.py LISTING_ARGUMENTS",
+            "deployer/verify.py SUPPORT",
+            "tools/runtime_canary.py KEPT",
+            "tools/runtime_canary.py MENTION",
+            "tools/runtime_canary.py USER_ONLY_UNSUPPORTED",
+            "tools/runtime_command_lines.py SESSION_STARTED",
+        ]
         self.assertEqual([], unfound_tables(REPOSITORY_ROOT, expected))
