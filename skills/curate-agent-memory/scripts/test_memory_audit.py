@@ -2390,7 +2390,7 @@ class ReindexTests(unittest.TestCase):
         # TreeReader judges the link before anything asks what it leads to.
         self.index.unlink()
         self.index.symlink_to(self.memory_dir.parent / "outside.md")
-        with self.assertRaises(memory_audit.TreeRefused):
+        with self.assertRaises(tree_reader.TreeRefused):
             memory_audit.write_index(self.index, "# Memory Index\n")
         self.assertTrue(self.index.is_symlink())
 

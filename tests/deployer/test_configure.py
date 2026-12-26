@@ -169,9 +169,9 @@ class ConfigureTests(DeployerTestCase):
                 self.assertEqual(1, result.code, result.output)
                 self.assertIn(f"ERROR: Could not write the configuration: {reason}", result.output)
                 self.assertNotIn("REPOS_ROOT:", result.output, "it asked a question whose answer it cannot save")
-        for arguments in (("--all", "--dry-run"), ("--all",)):
-            with self.subTest(arguments=arguments):
-                output = self.deploy_fails(*arguments, pattern="Could not read the configuration").output
+        for extra in ((), ("--dry-run",)):
+            with self.subTest(deployment=extra):
+                output = self.deploy_fails("--all", *extra, pattern="Could not read the configuration").output
                 self.assertIn(f"ERROR: Could not read the configuration: {reason}", output)
         self.assertEqual([target], list(target.parent.iterdir()))
         self.assertEqual((True, False), (target.is_symlink(), (self.root / "away").exists()))
