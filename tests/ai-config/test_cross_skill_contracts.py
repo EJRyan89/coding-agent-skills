@@ -99,6 +99,21 @@ def canary_mentions(source: str, module: str) -> list[int]:
     ]
 
 
+# The skill evaluation calls models, so the runner and the policies may name it only within the path of its regression
+# suite, which CI runs and which starts none.
+EVALUATION = "skill_evals"
+EVALUATION_SUITE = "tests/tools/test_skill_evals.py"
+
+
+def evaluation_mentions(source: str) -> list[int]:
+    """Each line of `source` that names the skill evaluation anywhere but in EVALUATION_SUITE, written whole."""
+    return [
+        number
+        for number, line in enumerate(source.splitlines(), start=1)
+        if EVALUATION in line.replace(EVALUATION_SUITE, "")
+    ]
+
+
 def literal_assignment(path: Path, name: str) -> object:
     """The literal a module assigns a name once at its top level, through module_assignments' sole_assignment, so a
     chained, unpacking, augmented, or repeated assignment of it fails rather than being read by position."""
@@ -464,7 +479,7 @@ class CrossSkillContractTests(unittest.TestCase):
         runner = validation_programs()
         for path in runner:
             with self.subTest(path=path.name):
-                self.assertNotIn("skill_evals", path.read_text(encoding="utf-8"))
+                self.assertEqual([], evaluation_mentions(path.read_text(encoding="utf-8")))
 
     def test_the_review_pipeline_delegates_reviewers_only_where_the_matrix_offers_delegation(self) -> None:
         # The matrix says which runtimes start subagents; the review pipeline decides how reviewers run from its own
@@ -1614,6 +1629,30 @@ class CanaryMentionTests(unittest.TestCase):
         source = (REPOSITORY_ROOT / "tests/validation/tree_readers.py").read_text(encoding="utf-8")
         self.assertEqual([], canary_mentions(source, "tests/validation/tree_readers.py"))
         self.assertNotEqual([], canary_mentions(source + "import runtime_canary\n", "tests/validation/tree_readers.py"))
+
+
+class EvaluationMentionTests(unittest.TestCase):
+    """The one form the runner and the policies may name the skill evaluation in: its regression suite's path."""
+
+    ROW = '(("tests/fixtures/skill-evals/*",), ("tests/tools/test_skill_evals.py",)),\n'
+
+    def test_each_form_that_could_start_the_evaluation_is_refused(self) -> None:
+        refused = {
+            "an import": "import skill_evals\n",
+            "an import from": "from tools import skill_evals\n",
+            "an import of one of its modules": "from tools.skill_evals_runs import run\n",
+            "an import of its suite": "import test_skill_evals\n",
+            "importlib": 'importlib.import_module("tools.skill_evals")\n',
+            "runpy": 'runpy.run_path("tools/skill_evals.py")\n',
+            "a subprocess word": 'subprocess.run(["python", "tools/skill_evals.py"])\n',
+            "a run on the suite's own line": 'run("tools/skill_evals.py", "tests/tools/test_skill_evals.py")\n',
+        }
+        for form, source in refused.items():
+            with self.subTest(form=form):
+                self.assertEqual([2], evaluation_mentions(self.ROW + source))
+
+    def test_a_selection_row_naming_the_suite_is_no_run(self) -> None:
+        self.assertEqual([], evaluation_mentions(self.ROW))
 
 
 class QuoteBreakTests(unittest.TestCase):
