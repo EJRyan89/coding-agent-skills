@@ -914,6 +914,13 @@ class HubTest(FixtureTestCase):
             lines,
         )
 
+    def test_a_hub_with_no_origin_is_refused_before_github_is_asked(self) -> None:
+        git("remote", "remove", "origin", directory=self.hub)
+        gh = StubGh([pull(12)])
+        status, lines = self.tick(gh)
+        self.assertEqual((1, [f"FAILED {self.hub.as_posix()} has no origin remote"]), (status, lines))
+        self.assertEqual([], gh.calls)
+
     def test_an_origin_on_another_host_holding_a_token_is_named_with_it_redacted(self) -> None:
         git("remote", "set-url", "origin", "https://SECRETTOK@gitlab.example/o/r", directory=self.hub)
         status, lines = self.tick(StubGh())
