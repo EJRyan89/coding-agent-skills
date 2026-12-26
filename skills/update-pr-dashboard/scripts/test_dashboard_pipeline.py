@@ -31,6 +31,7 @@ import review_io
 import skill_roots
 import test_review_fixture as review_fixture
 from github_client import CommandResult, GitHubError, GitHubErrorKind
+from path_containment import without_extended_prefix
 from pr_change import ChangeDetector
 from review_archive import commit_record
 from review_config import load_config, write_config
@@ -2962,7 +2963,7 @@ class OverrideTests(TrackerPipelineFixture):
                 place.symlink_to(target)
                 code, out, err = self.run_main("update", "--input", str(self.input))
                 self.assertEqual((1, [f"FAILED {refusal}"], ""), (code, out.splitlines(), err))
-                self.assertEqual(target, place.readlink())
+                self.assertEqual(target, without_extended_prefix(place.readlink()))
                 self.assertFalse(target.parent.exists())
                 place.unlink()
                 if before is not None:
