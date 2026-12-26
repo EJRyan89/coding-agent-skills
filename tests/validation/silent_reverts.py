@@ -45,7 +45,6 @@ COMMITS_BEFORE_MERGE_BASE = 200
 # span markdown_sections' code_spans reads right after it, by whole backtick runs, then what closes it.
 DECLARATION_OPENING = re.compile(r"[ \t]*(?:[-*][ \t]+)?Reverts ")
 DECLARATION_CLOSING = re.compile(r" to its state before (?P<commit>[0-9a-fA-F]{7,64})\b")
-DECLARATION_SHAPE = "Reverts `<path>` to its state before <commit>"
 ABSENT = "0" * 40
 # Paths per git call, well inside the longest command line Windows starts.
 PATH_BATCH = 100

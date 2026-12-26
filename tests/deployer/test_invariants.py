@@ -649,11 +649,10 @@ class RefusalBeforeTheFirstWriteTests(DeployerTestCase):
     def name(self, root: Path) -> str:
         return root.relative_to(self.home).as_posix()
 
-    def refused(self, *arguments: str, lines: tuple[str, ...]) -> None:
-        """The forced deployment, with arguments, is refused with each of lines, the home unchanged."""
-        result = self.deploy_fails("--all", "--force", *arguments, pattern=re.escape(lines[0]))
-        for line in lines:
-            self.assertIn(line, result.output.splitlines())
+    def refused(self, *arguments: str, error: str, step: str) -> None:
+        """The forced deployment, with arguments, is refused with the error line and its step, the home unchanged."""
+        result = self.deploy_fails("--all", "--force", *arguments, pattern=re.escape(error))
+        self.assert_refusal(result.output, error, step)
 
     @DENIABLE
     def deny_writes(self, folder: Path) -> Callable[[], None]:
@@ -685,13 +684,15 @@ class RefusalBeforeTheFirstWriteTests(DeployerTestCase):
                 make_directory_link(backups, target)
                 for arguments in (("--dry-run",), ()):
                     self.refused(
-                        *arguments, lines=(f"ERROR: Backup path contains a symlink or junction: {shown}", self.REPLACE)
+                        *arguments,
+                        error=f"ERROR: Backup path contains a symlink or junction: {shown}",
+                        step=self.REPLACE,
                     )
                 remove_directory_link(backups)
             with self.subTest(root=self.name(root), form="a file"):
                 self.write(backups, "not a folder\n")
                 for arguments in (("--dry-run",), ()):
-                    self.refused(*arguments, lines=(f"ERROR: Backup path is not a directory: {shown}", self.REPLACE))
+                    self.refused(*arguments, error=f"ERROR: Backup path is not a directory: {shown}", step=self.REPLACE)
                 backups.unlink()
 
     def test_every_root_refuses_a_backups_folder_it_cannot_write_before_the_first_change(self) -> None:
@@ -703,11 +704,16 @@ class RefusalBeforeTheFirstWriteTests(DeployerTestCase):
                 # The dry run changes nothing, so it cannot try a write; the deployment does, under its lock.
                 self.deploy_ok("--all", "--force", "--dry-run")
                 result = self.deploy_fails("--all", "--force", pattern="Backup path is not writable")
-                self.assertIn(
+                # The line ends with the system's own reason, which each platform words its own way.
+                opening = f"ERROR: Backup path is not writable: {forward(backups)}: "
+                errors = [line for line in result.output.splitlines() if line.startswith(opening)]
+                self.assertEqual(1, len(errors), result.output)
+                self.assert_refusal(
+                    result.output,
+                    errors[0],
                     "Give your account write access to it, or replace it with a directory you own, then retry.",
-                    result.output.splitlines(),
+                    self.SEE_BACKUPS,
                 )
-                self.assertIn(self.SEE_BACKUPS, result.output.splitlines())
                 restore()
                 backups.rmdir()
 
@@ -750,12 +756,12 @@ class RefusalBeforeTheFirstWriteTests(DeployerTestCase):
                         pattern=re.escape("ERROR: Permanent backup folder for this run already exists"),
                         changes_home="the test makes this run's backups folder once the run has drawn its ID",
                     )
-                for line in (
+                self.assert_refusal(
+                    result.output,
                     f"ERROR: Permanent backup folder for this run already exists: {forward(planted)}",
                     "Move it out of the deployment root after checking its contents, then retry.",
                     self.SEE_BACKUPS,
-                ):
-                    self.assertIn(line, result.output.splitlines())
+                )
                 planted.rmdir()
                 (root / ".backups").rmdir()
                 self.assertEqual(before, tree_state(self.home))

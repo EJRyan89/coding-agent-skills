@@ -64,11 +64,6 @@ FAULTS = {
 # first: an open, on Windows and elsewhere, takes no stat the harness can fail, so the read succeeds and the command
 # goes on.
 OPENED_ONLY = "the command opens and reads the file without a stat, so a stat that raises never reaches it"
-# A fault the content corpus holds instead, since it is a record's shape, not the environment's.
-CONTENT_FAULTS = {
-    "wrong_type": "a member of a record of another type: test_malformed_input.py's field cases, for every reader of "
-    "a record",
-}
 
 
 @dataclass(frozen=True)
