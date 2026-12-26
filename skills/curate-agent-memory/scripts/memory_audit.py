@@ -497,6 +497,11 @@ TREE_READ_ALLOWED = {
         "creates the skill's own report under the private temporary directory",
         ("audit_lines",),
     ),
+    "given_path": (
+        "resolves a --repo or --memory-dir the user names that holds a `..`, up to its last `..`, before git or any "
+        "reader is given it, since it chooses the folder",
+        ("run",),
+    ),
     "root_folder_reason": (
         "judges the memory directory a command is given, and the --repo and --user-dir an audit is given, before a "
         "reader is bound to each, since each is the tree",
