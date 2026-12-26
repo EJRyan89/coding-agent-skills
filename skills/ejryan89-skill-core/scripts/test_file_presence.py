@@ -32,6 +32,8 @@ from file_presence import (
     refusal_reason,
     require,
 )
+from path_keys import path_order
+from test_path_keys import comparing_paths_as_windows
 
 
 def link_directory(target: Path, link: Path) -> None:
@@ -507,7 +509,19 @@ class MatchingTests(unittest.TestCase):
     def test_it_matches_what_path_glob_matches_in_a_folder_it_can_list(self) -> None:
         for pattern in MATCHED_PATTERNS:
             with self.subTest(pattern=pattern):
-                self.assertEqual(sorted(self.root.glob(pattern)), matching(self.root, pattern))
+                self.assertEqual(sorted(self.root.glob(pattern), key=path_order), matching(self.root, pattern))
+
+    def test_a_listing_has_one_order_on_every_platform(self) -> None:
+        ordered = ["local/SKILL.md", "local/Zeta.md", "local/alpha.md", "local/references/steps.md", "local-two/A.md"]
+        tree = self.root / "ordered"
+        for name in ordered:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text("", encoding="utf-8")
+        with comparing_paths_as_windows():
+            found = matching(tree, "**/*.md")
+            entries = file_presence.listed(tree / "local")
+        self.assertEqual(ordered, [path.relative_to(tree).as_posix() for path in found])
+        self.assertEqual(["SKILL.md", "Zeta.md", "alpha.md", "references"], [path.name for path in entries])
 
     def test_two_names_the_file_system_keeps_apart_are_two_matches(self) -> None:
         # Windows' path comparison lowers the Kelvin sign to k, while NTFS and Linux's file systems keep the sign and K
@@ -758,7 +772,7 @@ class MatchingTests(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
     def test_a_double_star_enters_no_link_to_a_folder_but_a_wildcard_part_does(self) -> None:
         (self.root / "linked").symlink_to(self.root / "sub", target_is_directory=True)
-        self.assertEqual(sorted(self.root.glob("**/c.py")), matching(self.root, "**/c.py"))
+        self.assertEqual(sorted(self.root.glob("**/c.py"), key=path_order), matching(self.root, "**/c.py"))
         self.assertIn(self.root / "linked" / "c.py", matching(self.root, "*/c.py"))
 
 

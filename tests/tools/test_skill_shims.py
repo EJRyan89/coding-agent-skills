@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from markdown_sections import document_headings
 from presence_denial import denied as stat_denied
+from test_path_keys import comparing_paths_as_windows
 from text_lines import text_lines
 
 from tools import skill_shims
@@ -425,6 +426,25 @@ class SkillShimsTestCase(unittest.TestCase):
         (self.root / SHIM_PATH).unlink()
         self.assertIn(
             ".claude/skills/widget-check/SKILL.md has no .agents/skills/widget-check/SKILL.md shim", self.run_main()[1]
+        )
+
+    def test_every_line_is_printed_in_one_order_on_every_platform(self) -> None:
+        for name in ("alpha", "Zeta"):
+            self.write(f".claude/skills/{name}/SKILL.md", SKILL.replace("name: widget-check", f"name: {name}"))
+        for name in ("beta", "Yankee"):
+            self.write(f".agents/skills/{name}/SKILL.md", SHIM)
+        with comparing_paths_as_windows():
+            code, output = self.run_main("--write")
+        self.assertEqual(1, code)
+        self.assertEqual(
+            [
+                "WROTE .agents/skills/Zeta/SKILL.md",
+                "WROTE .agents/skills/alpha/SKILL.md",
+                "WROTE .agents/skills/widget-check/SKILL.md",
+                "STALE .agents/skills/Yankee/SKILL.md",
+                "STALE .agents/skills/beta/SKILL.md",
+            ],
+            [" ".join(line.split()[:2]) for line in output.splitlines()],
         )
 
     def test_write_can_be_limited_to_named_skills(self) -> None:

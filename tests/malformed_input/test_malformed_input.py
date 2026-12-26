@@ -40,6 +40,7 @@ import corpus
 import reader_scan
 import readers
 from known_failures import KNOWN_FAILURES, read_known_failures
+from test_path_keys import comparing_paths_as_windows
 from test_permission_denial import can_deny_access
 from text_lines import program_lines
 
@@ -426,6 +427,15 @@ def test_a_snapshot_refuses_a_folder_it_cannot_list_rather_than_read_it_as_empty
     assert tree(tmp_path) == {"kept": None, "kept/a": b"1", "shut": None, "shut/b": b"2"}
     with corpus.unlistable(tmp_path / "shut"), pytest.raises(PermissionError):
         tree(tmp_path)
+
+
+def test_a_snapshot_s_walk_has_one_order_on_every_platform(tmp_path: Path) -> None:
+    for name in ("alpha", "Zeta"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file").write_bytes(b"")
+    with comparing_paths_as_windows():
+        found = [path.relative_to(tmp_path).as_posix() for path in corpus.entries(tmp_path)]
+    assert found == ["Zeta", "Zeta/file", "alpha", "alpha/file"]
 
 
 def test_the_scan_reads_each_validation_program_directly_under_tests(tmp_path: Path) -> None:

@@ -54,7 +54,8 @@ def path_forms(root: PurePath) -> list[str]:
 
 def git_configs(root: Path) -> list[Path]:
     """The config file of every repository under `root`: a work tree's `.git/config` and a bare repository's own."""
-    return sorted(path for path in root.rglob("config") if path.is_file() and (path.parent / "HEAD").is_file())
+    found = (path for path in root.rglob("config") if path.is_file() and (path.parent / "HEAD").is_file())
+    return sorted(found, key=lambda path: path.parts)
 
 
 def relocate_configs(root: Path, template: Path) -> None:

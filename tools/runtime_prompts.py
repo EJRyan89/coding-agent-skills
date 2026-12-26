@@ -58,6 +58,7 @@ import file_presence
 import json_reader
 import json_writer
 import path_containment
+import path_keys
 import private_folder
 import review_dispatch
 import review_document
@@ -424,14 +425,14 @@ def _listed(root: Path) -> tuple[list[Path], list[Path]]:
             files.extend(Path(folder, name) for name in names if name in own)
     except OSError as exc:
         raise RenderError(f"cannot read {SAMPLES.as_posix()}: {exc}") from exc
-    return sorted(files), sorted(folders)
+    return sorted(files, key=path_keys.path_order), sorted(folders, key=path_keys.path_order)
 
 
 def problems(root: Path, renderers: Renderers | None = None) -> list[str]:
     """Every sample that is missing, differs from what renders now, or renders from nothing; empty when current."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     found: list[str] = []
-    for relative, text in sorted(expected.items()):
+    for relative, text in sorted(expected.items(), key=lambda sample: path_keys.path_order(sample[0])):
         if not _present(root, relative):
             found.append(f"{relative.as_posix()} does not exist; {WRITE_HINT}")
         elif _sample(root, relative) != text:

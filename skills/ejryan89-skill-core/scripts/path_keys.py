@@ -53,6 +53,9 @@ fixed name a program opens. `opens_as` is that recognizer: whether a folder give
 fixed name there, such as `SKILL.md`, `AGENTS.md`, or `.git`, which only the folder's file system can answer, since
 each folds its own letters: APFS folds the long s (U+017F) onto `s`, which a key keeps apart, while NTFS and ext4 keep
 the Kelvin sign apart from `K`, which a key merges, as APFS, comparing names in a decomposed form, does.
+
+`path_order` is the one key a listing is sorted by. `Path` objects compare as their platform does, on Windows without
+regard to case, so a listing sorted without a key prints, writes, and reports in another order there.
 """
 
 from __future__ import annotations
@@ -164,6 +167,11 @@ def opens_as(path: Path, name: str) -> bool:
     if _loose(path.name) != _loose(name):
         return False
     return _one_entry(os.fspath(path.parent), path.name, name, folds=False)
+
+
+def path_order(path: PurePath) -> tuple[str, ...]:
+    """A path's place in a listing, the same on every platform: its parts, compared with their case."""
+    return path.parts
 
 
 def part_folds(parts: Sequence[str]) -> tuple[bool, ...]:

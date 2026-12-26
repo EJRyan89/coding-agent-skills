@@ -436,6 +436,7 @@ def same_directory(first: Path, second: Path) -> bool:
 name_key = path_keys.name_key
 name_matches = path_keys.name_matches
 folds_case = path_keys.folds_case
+path_order = path_keys.path_order
 
 
 # The device names Windows reserves in every directory, alone or before an extension: con and con.md each open the

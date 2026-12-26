@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+from path_keys import path_order
 from suite_names import is_suite_name
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -42,8 +43,8 @@ def code_files(root: Path = REPOSITORY) -> Iterator[tuple[str, Path]]:
     folders = [
         ("tools.", root / "tools"),
         ("deployer.", root / "deployer"),
-        *(("", folder) for folder in sorted(root.glob("skills/*/scripts"))),
-        *(("", folder) for folder in sorted(root.glob(".claude/skills/*/scripts"))),
+        *(("", folder) for folder in sorted(root.glob("skills/*/scripts"), key=path_order)),
+        *(("", folder) for folder in sorted(root.glob(".claude/skills/*/scripts"), key=path_order)),
         # A validation program reads what a run is handed, such as the event payload a workflow names.
         ("tests.", root / "tests"),
         # Validation's policies read the repository's tables and records too, such as the known-failure list.
