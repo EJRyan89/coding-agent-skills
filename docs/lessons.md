@@ -70,7 +70,8 @@ or removed fails validation until its pattern follows it.
   examined tree and `msbuild_reader:exists_above_tree` for the folders above the tree, and
   `msbuild_evaluation:Evaluation.import_file` for an Import, each one of MSBuild's File.Exists lookups;
   `file_presence:matching`, which lists what a glob pattern matches but raises for a folder it cannot list;
-  `link_probe:is_link_or_junction`, which lets the error of an unreadable path through; and
+  `review_io:require_folder_above`, which a reader that answers nothing there with an empty store asks first, since a
+  path below a file or a link to nothing is reported as nothing there; `link_probe:is_link_or_junction`, which lets the error of an unreadable path through; and
   `deployer.source_ref:TagsUnreadable`, which keeps git's reason when the tags cannot be read; and git's found,
   absent, and could-not-tell lookups, `git_client:GitClient.rev_parse_paths` for a path query,
   `git_client:GitClient.commit_of` for a ref, `git_client:GitClient.ref_commit` for a ref by its full name alone,
@@ -99,6 +100,7 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_presence_reads.py::PresenceReadTests`,
   `tests/deployer/test_state_files.py::ReaderTests::test_a_state_file_whose_stat_fails_is_refused_with_the_reason_not_read_as_absent`,
   `skills/ejryan89-code-review-core/scripts/test_review_source.py::SearchErrorTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_io.py::RequireFolderAboveTests`,
   `tests/malformed_input/test_faults_unreadable.py::test_each_command_refuses_a_file_it_reads_that_it_cannot_read`,
   `tests/validation/shell_targets.py::ShellTargetsPolicies::test_no_shell_presence_test_reads_another_kind_as_missing`,
   which refuses a test of a file's presence or kind in a skill's Bash script whose False reaches a FAILED line, where
