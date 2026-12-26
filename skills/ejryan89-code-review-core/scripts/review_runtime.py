@@ -268,10 +268,10 @@ MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
 DEFAULT_PULL_REQUEST_INPUTS = ("description", "comments")
 # What each runtime's native delegation starts a subagent with when the pipeline gives it: `model`, one of
-# MODEL_ALIASES, and `effort`, a reasoning effort in the values REVIEWER_EFFORTS names. Codex's takes only its own model identifiers,
-# so there a reviewer starts on the session's model. Claude Code's Agent tool takes `effort`, over the agent's own, and
-# Codex's spawn_agent takes `reasoning_effort`. The Workflow tool reads a role's effort from the run, and the Copilot
-# CLI host, which is no native delegation, takes `--reasoning-effort`.
+# MODEL_ALIASES, and `effort`, a reasoning effort in the values REVIEWER_EFFORTS names. Codex's takes only its own model
+# identifiers, so there a reviewer starts on the session's model. Claude Code's Agent tool takes `effort`, over the
+# agent's own, and Codex's spawn_agent takes `reasoning_effort`. The Workflow tool reads a role's effort from the run,
+# and the Copilot CLI host, which is no native delegation, takes `--reasoning-effort`.
 SUBAGENT_SETTINGS: RuntimeTable[set[str]] = {
     "claude-code": {"model", "effort"},
     "codex": {"effort"},
