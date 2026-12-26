@@ -424,12 +424,13 @@ def shell_token_problems(root: Path) -> list[str]:
         (
             path
             for path in file_presence.matching(root / "skills", "**/*")
-            if file_presence.is_present(path, other_is_absent=True)
+            if render.SUFFIX_CONTEXT.get(path.suffix.casefold()) in {*SHELL_LABELS, "markdown"}
+            and file_presence.is_present(path, other_is_absent=True)
         ),
         key=lambda path: path.relative_to(root).as_posix(),
     )
     if not files:
-        return [nothing_read("shipped skill's file", "shell token")]
+        return [nothing_read("shipped shell script or Markdown", "shell token")]
     for path in files:
         name = path.relative_to(root).as_posix()
         for context, start, text in _shell_units(path):

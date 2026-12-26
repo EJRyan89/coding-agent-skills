@@ -980,15 +980,17 @@ def script_dependency_problems(root: Path) -> list[str]:
     """
     problems: list[str] = []
     skills = skills_by_name(root)
-    declarations = file_presence.matching(root / "deploy-meta", "*.json")
-    if not declarations:
-        return [nothing_read("deploy-meta file", "script dependency")]
-    for metadata in declarations:
+    held: list[tuple[str, set[str], list[Path]]] = []
+    for metadata in file_presence.matching(root / "deploy-meta", "*.json"):
         skill = metadata.stem
         document = json_reader.loads(metadata.read_text(encoding="utf-8"))
         declared = set(listed_names(metadata, document, "skill_deps", problems))
         scripts = file_presence.matching(skills[skill] / "scripts", "*.py") if skill in skills else []
-        for path, _, tree in python_trees([path for path in scripts if not is_test_script(path)], root, problems):
+        held.append((skill, declared, [path for path in scripts if not is_test_script(path)]))
+    if not any(scripts for _, _, scripts in held):
+        return [*problems, nothing_read("skill script", "script dependency")]
+    for skill, declared, scripts in held:
+        for path, _, tree in python_trees(scripts, root, problems):
             problems.extend(
                 f"{path.relative_to(root).as_posix()} puts {name}'s scripts on sys.path without declaring "
                 f"{name} in skill_deps; see {SKILL_PATHS_DOC}"

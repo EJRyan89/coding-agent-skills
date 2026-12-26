@@ -3114,3 +3114,46 @@ class PytestEnvironmentFixtures(unittest.TestCase):
             suite_discovery.run_test_script(REPOSITORY_ROOT / "tests" / "test_a.py")
         expected = {"PYTEST_ADDOPTS": "", "PYTEST_PLUGINS": "", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
         self.assertEqual([expected, expected], [call.args[1] for call in run.call_args_list])
+
+
+# Each file a row writes is one its policy's own filter leaves out.
+@pytest.mark.parametrize(
+    ("policy", "left_out", "line"),
+    [
+        pytest.param(
+            assertion_holder_problems,
+            ("tests/fixtures/test_tool.py", "tools/run.py"),
+            "no test module was read, so the assertion holder policy could not judge anything",
+            id="assertion holder",
+        ),
+        pytest.param(
+            pipe_race_problems,
+            ("tests/test_tool.py", "tools/run.sh"),
+            "no Bash suite was read, so the pipe race policy could not judge anything",
+            id="pipe race",
+        ),
+        pytest.param(
+            recorded_shard_problems,
+            ("tests/test_unrecorded.py",),
+            "no suite with recorded test costs was read, so the recorded shard policy could not judge anything",
+            id="recorded shard",
+        ),
+        pytest.param(
+            suite_shape_problems,
+            ("tests/test_tool.sh", "tools/run.py"),
+            "no Python suite was read, so the suite shape policy could not judge anything",
+            id="suite shape",
+        ),
+        pytest.param(
+            suite_discovery.pytest_root_problems,
+            ("tests/test_tool.sh", "tools/run.py"),
+            "no Python suite was read, so the pytest root policy could not judge anything",
+            id="pytest root",
+        ),
+    ],
+)
+def test_a_policy_that_walks_the_repository_and_keeps_none_of_its_files_says_so(
+    policy: Callable[[Path], list[str]], left_out: tuple[str, ...], line: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, dict.fromkeys(left_out, "x = 1\n"))
+    assert policy(tmp_path) == [line]

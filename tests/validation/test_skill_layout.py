@@ -1108,6 +1108,7 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "deploy-meta/beta.json": json.dumps({"required_vars": None, "skill_deps": None}),
                     "skills/alpha/SKILL.md": "# alpha\n",
                     "skills/beta/SKILL.md": "# beta\n",
+                    "skills/beta/scripts/run.py": "x = 1\n",
                 },
             )
             self.assertEqual(
@@ -2326,3 +2327,22 @@ def test_the_runtime_page_policy_reads_no_skill_support_in_the_installation_guid
 def test_the_runtime_programs_a_code_span_may_start_are_each_runtimes_command() -> None:
     # Derived from the deployer's tool catalogue by leaving Git out, so pinned against each runtime's own command.
     assert {"claude", "codex", "copilot"} == skill_layout.RUNTIME_PROGRAMS
+
+
+def test_the_script_dependency_policy_says_so_when_the_declared_skills_hold_no_script(tmp_path: Path) -> None:
+    line = "no skill script was read, so the script dependency policy could not judge anything"
+    alpha = {"skills/alpha/SKILL.md": "# alpha\n", "skills/alpha/scripts/test_run.py": "x = 1\n"}
+    write_fixture_tree(tmp_path, {**alpha, "deploy-meta/alpha.json": "{}"})
+    assert script_dependency_problems(tmp_path) == [line]
+    write_fixture_tree(tmp_path, {"deploy-meta/alpha.json": '{"skill_deps": "beta"}'})
+    assert script_dependency_problems(tmp_path) == [
+        "deploy-meta/alpha.json skill_deps is not a list of names, which the deployer refuses",
+        line,
+    ]
+
+
+def test_the_sibling_path_policy_says_so_when_it_reads_no_module(tmp_path: Path) -> None:
+    write_fixture_tree(tmp_path, {"tests/fixtures/run.py": "x = 1\n", "tools/run.sh": "x=1\n"})
+    assert sibling_path_problems(tmp_path) == [
+        "no module this policy reads was read, so the sibling path policy could not judge anything"
+    ]

@@ -38,12 +38,14 @@ from skill_scripts import (
     gh_filter_problems,
     main_blocks,
     optional_tool_placement_problems,
+    print_choke_point_problems,
     reading_words,
     script_contract_problems,
     secret_named_function_problems,
     shell_commands,
     skill_client_classes,
     skill_command_problems,
+    temporary_folder_problems,
 )
 from validation_support import REPOSITORY_ROOT, write_fixture_tree
 
@@ -3373,7 +3375,6 @@ def test_skill_command_policy_reads_every_command_shell_fence(tmp_path: Path, la
 # its main with a stub that raises each failure in turn, then execute the block as written, and print each outcome.
 ENTRY_POINT_PROBE = r"""
 import ast, contextlib, importlib.util, io, json, sys
-from collections.abc import Callable
 from pathlib import Path
 
 path = Path(sys.argv[1])
@@ -3915,17 +3916,24 @@ def test_command_policies_name_a_tools_list_of_another_kind_and_read_a_null_one_
 
 
 @pytest.mark.parametrize(
-    ("policy", "name"),
+    ("policy", "what", "name"),
     [
-        pytest.param(client_command_problems, "client command", id="client command"),
-        pytest.param(gh_filter_problems, "gh filter", id="gh filter"),
-        pytest.param(script_contract_problems, "script contract", id="script contract"),
+        pytest.param(client_command_problems, "skill script", "client command", id="client command"),
+        pytest.param(console_setup_problems, "program", "console setup", id="console setup"),
+        pytest.param(gh_filter_problems, "skill script", "gh filter", id="gh filter"),
+        pytest.param(print_choke_point_problems, "skill script", "print choke point", id="print choke point"),
+        pytest.param(script_contract_problems, "skill script", "script contract", id="script contract"),
+        pytest.param(
+            secret_named_function_problems, "module this policy reads", "secret-named function", id="secret name"
+        ),
+        pytest.param(
+            temporary_folder_problems, "script or module this policy reads", "temporary folder", id="temporary folder"
+        ),
     ],
 )
 def test_a_script_policy_whose_filter_keeps_no_script_says_so(
-    policy: Callable[[Path], list[str]], name: str, tmp_path: Path
+    policy: Callable[[Path], list[str]], what: str, name: str, tmp_path: Path
 ) -> None:
-    write_fixture_tree(
-        tmp_path, {"skills/demo/SKILL.md": "# demo\n", "skills/demo/scripts/test_run.py": "def test_a():\n    pass\n"}
-    )
-    assert policy(tmp_path) == [f"no skill script was read, so the {name} policy could not judge anything"]
+    left_out = {"skills/demo/scripts/test_run.py": "def test_a():\n    pass\n", "skills/demo/scripts/table.json": "{}"}
+    write_fixture_tree(tmp_path, {"skills/demo/SKILL.md": "# demo\n", **left_out})
+    assert policy(tmp_path) == [f"no {what} was read, so the {name} policy could not judge anything"]

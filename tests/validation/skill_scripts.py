@@ -2069,7 +2069,9 @@ def gh_filter_problems(root: Path) -> list[str]:
         path
         for skills in ("skills", REPOSITORY_SKILLS)
         for path in file_presence.matching(root / skills, "**/scripts/*")
-        if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
+        if path.suffix.casefold() in {".py", ".sh", ".bash", ".ps1"}
+        and file_presence.is_present(path, other_is_absent=True)
+        and not is_test_script(path)
     ]
     if not paths:
         return [nothing_read("skill script", "gh filter")]
@@ -2082,7 +2084,7 @@ def gh_filter_problems(root: Path) -> list[str]:
         if suffix == ".py":
             for _, _, tree in python_trees([path], root, problems):
                 found += _gh_filter_flags(tree)
-        elif suffix in {".sh", ".bash", ".ps1"}:
+        else:
             found += _gh_shell_filter_flags(text, POWERSHELL_CONTINUATION if suffix == ".ps1" else BASH_CONTINUATION)
         for number, flag in sorted(set(found)):
             problems.append(
@@ -4246,7 +4248,9 @@ def script_contract_problems(root: Path) -> list[str]:
         path
         for scripts in skill_script_directories(root)
         for path in file_presence.matching(scripts, "*")
-        if file_presence.is_present(path, other_is_absent=True) and not is_test_script(path)
+        if path.suffix in {".py", ".sh", ".bash"}
+        and file_presence.is_present(path, other_is_absent=True)
+        and not is_test_script(path)
     )
     if not paths:
         return [nothing_read("skill script", "script contract")]
@@ -4268,7 +4272,7 @@ def script_contract_problems(root: Path) -> list[str]:
                 problems += [
                     f"{name}:{line} {breach}; see {RESULTS_DOC}" for line, breach in _contract_breaches(tree, locate)
                 ]
-        elif path.suffix in {".sh", ".bash"}:
+        else:
             try:
                 exits = list(_shell_exits(text))
             except BashSyntaxError as error:
