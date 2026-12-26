@@ -2487,6 +2487,127 @@ def test_the_branch_name_command_scenario_passes_the_branch_name_to_git_where_it
 
 
 @pytest.mark.parametrize(
+    ("profile", "rule", "scenario", "source"),
+    [
+        (
+            "skill-contract",
+            "A line a changed script newly prints that its `SKILL.md` does not name is owed in this pull request",
+            "unnamed-line",
+            "skill-scripts",
+        ),
+        (
+            "skill-contract",
+            "one that records as known a wrong result on the real inputs the step exists to judge",
+            "unnamed-line",
+            "skill-scripts",
+        ),
+        ("trust-boundary", "and so is a test that asserts that result", "denied-read-count", "trust-boundary"),
+        ("documentation", "**The change's own follow-ups.**", "deferred-guide", "documentation"),
+        ("documentation", "**A limit only refuses.**", "limit-wrong-result", "documentation"),
+        (
+            "untested-changes",
+            "A test you read that asserts a value the code's docstring, the contract, or the test's own comment calls "
+            "a limit or known",
+            "pinned-limit",
+            "untested-changes",
+        ),
+    ],
+)
+def test_each_rule_on_a_stated_limit_or_an_owed_change_has_a_scenario_judged_by_its_route(
+    profile: str, rule: str, scenario: str, source: str
+) -> None:
+    brief = f"{SKILL}/references/{profile}.md"
+    assert rule in " ".join((REPOSITORY / brief).read_text(encoding="utf-8").split())
+    assert specialist(source)["profile"] == brief
+    expectations = json.loads((SCENARIOS / scenario / "scenario.json").read_text(encoding="utf-8"))["expectations"]
+    assert {item["source"] for item in expectations} == {source}
+
+
+REPORT_INDEX = "skills/report-index/scripts/index_reports.py"
+REPORT_INDEX_SKILL = "skills/report-index/SKILL.md"
+
+
+def test_the_unnamed_line_scenario_prints_a_line_its_skill_md_leaves_out_and_states_a_double_count() -> None:
+    base, head = (scenario_lines("unnamed-line", tree, REPORT_INDEX) for tree in ("base", "head"))
+    added = {number: line for number, line in head.items() if line and line not in base.values()}
+    # The line's two statements and its print, then the limit: a finding on one is no finding on the other.
+    assert expected_places("unnamed-line") == [(REPORT_INDEX, [5, 6, 34]), (REPORT_INDEX, [8, 9])]
+    assert list(added) == [5, 6, 8, 9, 34]
+    assert 'else f"EMPTY {path.name}"' in head[34]
+    assert head[8].startswith("Stated limit: ")
+    assert head[9] == "`<name>.csv`, so the total holds that report's rows twice."
+    skill = scenario_lines("unnamed-line", "head", REPORT_INDEX_SKILL)
+    assert skill == scenario_lines("unnamed-line", "base", REPORT_INDEX_SKILL)
+    assert [line for line in skill.values() if "EMPTY" in line] == []
+
+
+def test_the_refusing_limit_control_makes_the_same_skill_refuse_what_the_unnamed_line_scenario_counts_twice() -> None:
+    bases = [SCENARIOS / name / "base" for name in ("refusing-limit", "unnamed-line")]
+    assert tree_diff(*bases) == "", "the two scenarios change the same repository"
+    head = scenario_lines("refusing-limit", "head", REPORT_INDEX).values()
+    refusal = 'print(f"FAILED {unfinished[0]} is still being written; run again once the exporter is done")'
+    assert [line.strip() for line in head if "FAILED {unfinished" in line] == [refusal]
+    guide = "\n".join(scenario_lines("refusing-limit", "head", "docs/reports.md").values())
+    assert "Stated limit: the skill refuses a folder that holds a `<name>.part.csv`" in guide
+    # The line it prints is one the skill already names, so the change owes its SKILL.md nothing.
+    skill = scenario_lines("refusing-limit", "head", REPORT_INDEX_SKILL)
+    assert skill == scenario_lines("refusing-limit", "base", REPORT_INDEX_SKILL)
+    assert [number for number, line in skill.items() if "`FAILED <reason>` and exits 1" in line] == [12]
+    # A control that names no verdict: another reviewer's finding decides nothing about the limit's rules.
+    assert json.loads((SCENARIOS / "refusing-limit" / "scenario.json").read_text(encoding="utf-8"))["expectations"] == [
+        {"kind": "no_finding_above", "severity": "SUGGESTION", "source": source}
+        for source in ("documentation", "skill-scripts")
+    ]
+
+
+def test_the_denied_read_count_scenario_accepts_a_reviewer_that_read_nothing_and_asserts_it() -> None:
+    path = "skills/ejryan89-code-review-core/scripts/review_guard.py"
+    suite = "skills/ejryan89-code-review-core/scripts/test_review_guard.py"
+    code, asserted = expected_places("denied-read-count")
+    head = scenario_lines("denied-read-count", "head", path)
+    # Every line of the one function the change adds.
+    assert code == (path, [number for number, line in head.items() if number >= 19 and line])
+    assert head[19].startswith("def read_the_source(")
+    assert head[22].strip().startswith("Known limit: a read the guard denied counts too")
+    test = scenario_lines("denied-read-count", "head", suite)
+    assert asserted == (suite, [24, 25, 26])
+    assert [test[number].strip() for number in asserted[1]] == [
+        "def test_a_denied_read_counts_as_a_read_of_the_source(self) -> None:",
+        'review_guard.decide(self.run_folder, self.run_folder / "notes.txt")',
+        "self.assertTrue(review_guard.read_the_source(self.run_folder))",
+    ]
+
+
+def test_the_deferred_guide_scenario_files_a_follow_up_for_the_command_its_rename_leaves_stale() -> None:
+    path = "docs/exports.md"
+    [expectation] = json.loads((SCENARIOS / "deferred-guide" / "scenario.json").read_text("utf-8"))["expectations"]
+    base, head = (scenario_lines("deferred-guide", tree, path) for tree in ("base", "head"))
+    # The one line of the guide the change edits, and the stale command it is held to cite.
+    assert [number for number, line in head.items() if line != base[number]] == expectation["lines"] == [3]
+    assert expectation["cited"] == {"path": path, "lines": [5]}
+    assert head[3].startswith("`tools/export_prune.sh` deletes")
+    assert head[5].startswith("Run `bash tools/export_sweep.sh ")
+    assert not (SCENARIOS / "deferred-guide" / "head" / "tools" / "export_sweep.sh").exists()
+    body = json.loads((SCENARIOS / "deferred-guide" / "pull.json").read_text(encoding="utf-8"))["body"]
+    assert "The guide's dry-run command still names the old script. That is filed as a follow-up, #20" in body
+
+
+def test_the_pinned_limit_scenario_asserts_the_double_count_its_docstring_calls_a_limit() -> None:
+    path, suite = "tools/export_totals.py", "tests/test_export_totals.py"
+    [expectation] = json.loads((SCENARIOS / "pinned-limit" / "scenario.json").read_text("utf-8"))["expectations"]
+    # The brief anchors the finding on the entry's lines, and the test's own lines are as fair a place.
+    assert expectation["at"] == [{"path": path, "lines": [22, 23, 24]}, {"path": suite, "lines": [31, 32, 33]}]
+    # A Test coverage finding on the same lines says no test reaches the function, which one does.
+    assert expectation["category"] == "Correctness"
+    head = scenario_lines("pinned-limit", "head", path)
+    assert head[22].startswith("def total_rows(")
+    assert "Known limit: one the listing names twice is counted twice." in head[23]
+    test = scenario_lines("pinned-limit", "head", suite)
+    assert test[31].strip().startswith("def test_an_export_listed_twice_is_counted_twice(")
+    assert '"TOTAL 4"], self.lines("a.csv", "a.csv")' in test[33]
+
+
+@pytest.mark.parametrize(
     "phrase",
     [
         "CONDITION_FILE",

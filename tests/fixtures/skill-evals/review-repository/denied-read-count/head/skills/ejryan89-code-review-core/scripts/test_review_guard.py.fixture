@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import review_guard
+
+
+class GuardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.run_folder = Path(temporary.name)
+        (self.run_folder / "source").mkdir()
+
+    def test_only_a_file_below_the_snapshot_is_allowed(self) -> None:
+        self.assertEqual("allow", review_guard.decide(self.run_folder, self.run_folder / "source" / "a.py"))
+        self.assertEqual("deny", review_guard.decide(self.run_folder, self.run_folder / "notes.txt"))
+
+    def test_a_run_with_no_logged_read_did_not_read_the_source(self) -> None:
+        self.assertFalse(review_guard.read_the_source(self.run_folder))
+
+    def test_a_denied_read_counts_as_a_read_of_the_source(self) -> None:
+        review_guard.decide(self.run_folder, self.run_folder / "notes.txt")
+        self.assertTrue(review_guard.read_the_source(self.run_folder))
+
+
+if __name__ == "__main__":
+    unittest.main()

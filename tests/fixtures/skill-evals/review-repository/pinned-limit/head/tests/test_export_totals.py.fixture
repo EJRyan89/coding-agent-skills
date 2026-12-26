@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import export_totals
+
+
+class TotalsTests(unittest.TestCase):
+    def lines(self, *listed: str) -> list[str]:
+        """The lines printed for a listing of `listed`, of a.csv, which holds two rows, and b.csv, which holds one."""
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "a.csv").write_text("id\n1\n2\n", encoding="utf-8")
+            (folder / "b.csv").write_text("id\n1\n", encoding="utf-8")
+            listing = folder / "listing.txt"
+            listing.write_text("".join(f"{folder / name}\n" for name in listed), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(0, export_totals.main([str(listing)]))
+        return output.getvalue().splitlines()
+
+    def test_each_export_is_printed_with_its_rows(self) -> None:
+        self.assertEqual(["ROWS a.csv 2", "ROWS b.csv 1", "TOTAL 3"], self.lines("a.csv", "b.csv"))
+
+    def test_an_export_listed_twice_is_counted_twice(self) -> None:
+        # The total's known limit.
+        self.assertEqual(["ROWS a.csv 2", "ROWS a.csv 2", "TOTAL 4"], self.lines("a.csv", "a.csv"))
+
+
+if __name__ == "__main__":
+    unittest.main()

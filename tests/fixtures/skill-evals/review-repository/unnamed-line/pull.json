@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/report-index",
+  "number": 17,
+  "title": "List an export with no data as empty",
+  "base_ref": "main",
+  "head_ref": "empty-exports",
+  "threads": [],
+  "body": "report-index's script now prints `EMPTY <name>` for an export that holds its header alone, where it printed `REPORT <name> 0`.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}
