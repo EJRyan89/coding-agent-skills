@@ -8,12 +8,13 @@ nothing. That read does not compare content for an entry whose stat data moved, 
 lists it as modified with the working tree's object unnamed (all zeros). For that shape alone, status `M` with equal
 modes, the listing hashes the file as git would store it, through `git hash-object`, which applies the path's clean
 filters and line-ending conversion as the index would and writes nothing, and drops the entry when the hash equals the
-commit's object. A link is hashed from its own text, which `hash-object` given a path would follow. Each path is
-examined through ejryan89-skill-core's `TreeReader` bound to the checkout's top, so nothing outside the checkout is
-reached: a path the reader refuses, as one below a link leading out, and a link whose text cannot be read are kept as
-git lists them, and so is every other record: a submodule, whose shape can be the same, is judged by git from its
-checked-out commit and never from stat data, and a tracked file now something other than a regular file or a link, such
-as a folder or a FIFO, is a change and is never opened. The result is what git's own refreshing read lists.
+commit's object. A link is hashed from its own text as git stores it (`stored_link_text`), which `hash-object` given a
+path would follow. Each path is examined through ejryan89-skill-core's `TreeReader` bound to the checkout's top, so
+nothing outside the checkout is reached: a path the reader refuses, as one below a link leading out, and a link whose
+text cannot be read are kept as git lists them, and so is every other record: a submodule, whose shape can be the same,
+is judged by git from its checked-out commit and never from stat data, and a tracked file now something other than a
+regular file or a link, such as a folder or a FIFO, is a change and is never opened. The result is what git's own
+refreshing read lists.
 
 Untracked files come from `git_worktrees.untracked_files`, which takes no lock and leaves out the AppleDouble sidecars
 macOS writes on a FAT, exFAT, or SMB volume and the `.DS_Store` Finder writes, with the status `?`.
@@ -34,6 +35,7 @@ from pathlib import Path
 
 import git_worktrees
 from git_client import GitClient, GitError, nul_fields, output_line, output_lines
+from path_containment import text_without_extended_prefix
 from tree_reader import TreeReader, TreeRefused
 
 # Turns off the index refresh a working-tree diff otherwise writes back under the index's lock.
@@ -118,10 +120,10 @@ def _unchanged(client: GitClient, directory: str | Path, records: list[_Record])
         kind = _kind(reader, top / record.path)
         if record.old_mode == LINK and kind == "link":
             try:
-                text = os.fsencode(reader.link_text(top / record.path))
-            except (OSError, ValueError):
-                # Windows' os.readlink raises ValueError for a reparse point that is neither a symbolic link nor a
-                # junction. A link whose text cannot be read is a change, as git listed it.
+                text = stored_link_text(reader.link_text(top / record.path))
+            except OSError:
+                # A link whose text cannot be read, a reparse point Windows cannot read included, is a change, as git
+                # listed it.
                 continue
             hashed = output_line(client.output(["hash-object", "--stdin"], directory=top, input_bytes=text))
             if hashed == record.before:
@@ -135,6 +137,13 @@ def _unchanged(client: GitClient, directory: str | Path, records: list[_Record])
             raise GitError(f"git hash-object printed {len(hashes)} objects for {len(batch)} files")
         same |= {record.path for record, hashed in zip(batch, hashes, strict=True) if hashed == record.before}
     return same
+
+
+def stored_link_text(text: str) -> bytes:
+    """What git stores for a link whose text the system gives as `text`: the same bytes on Linux and macOS, and on
+    Windows the text without the extended-length prefix Windows puts before an absolute target, each separator a
+    `/`."""
+    return os.fsencode(text_without_extended_prefix(text).replace(os.sep, "/"))
 
 
 def _kind(reader: TreeReader, path: Path) -> str | None:

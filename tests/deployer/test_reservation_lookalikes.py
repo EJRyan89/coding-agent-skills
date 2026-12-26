@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
@@ -20,11 +19,20 @@ from unittest import mock
 import ctypes_bindings
 import pytest
 from harness import RECOVERS, backup_entry, forward, install_entry
+from test_permission_denial import makes_file_links
 from test_recovery_migration import RecoveryTestCase
 
 from deployer import hashing, journal, platform_support
 from deployer.errors import DeployError
 from deployer.recovery_io import PreviewIO
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 RUN = "20260101-000000-look"
 # How Windows' own rename words its refusal of an existing destination, injected so a test reads it on every platform.
@@ -143,7 +151,7 @@ class ReservationLookalikeTests(RecoveryTestCase):
         self.assertTrue((agents / "reviewer.md").is_dir())
         self.assertEqual("the user's agent\n", transient.read_text(encoding="utf-8"))
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="a link to nothing needs no privilege only off Windows")
+    @LINKABLE
     def test_an_empty_folder_beside_a_link_at_the_backup_name_is_kept_and_named(self) -> None:
         """A link to nothing stands at alpha's backup name, which fsops.move never reserves for, beside an empty
         folder at alpha's path."""

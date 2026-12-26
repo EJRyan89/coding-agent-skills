@@ -21,9 +21,19 @@ import folder_walk
 import path_keys
 from dotnet_solution import FileRefused, FileTooLarge, refusal, same_path
 from folder_walk import LINKED, LINKED_OUT_REASON, LINKED_REASON, LOOP, LOOP_REASON, NotEntered
+from path_containment import without_extended_prefix
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_folder_walk import link_folder, reached, recording, remove_link
+from test_permission_denial import makes_file_links
 from tree_reader import CLIMBS_OUT, TreeReader, TreeRefused
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 
 class TreeReaderCase(unittest.TestCase):
@@ -186,7 +196,7 @@ class TextRefusalTests(TreeReaderCase):
         self.assertEqual(expected, self.reader.refusal(nul))
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class FileLinkTests(TreeReaderCase):
     def test_a_file_link_leading_outside_is_refused_by_every_read_with_nothing_outside_reached(self) -> None:
         link = self.root / "Linked.csproj"
@@ -235,15 +245,25 @@ class FileLinkTests(TreeReaderCase):
         out = self.link(self.outside / "sub", "Out")
         touched: list[tuple[str, bool]] = []
         with recording(touched):
-            self.assertEqual(str(self.outside / "Out.csproj"), self.reader.link_text(link))
+            text = self.reader.link_text(link)
             with self.assertRaises(TreeRefused) as caught:
                 self.reader.link_text(out / "Deep.csproj")
+        # Windows gives an absolute target with its extended-length prefix.
+        self.assertEqual(self.outside / "Out.csproj", without_extended_prefix(Path(text)))
         self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
         self.assertEqual([], reached(touched, [link, out], self.outside))
 
+    def test_a_link_s_text_is_given_as_the_link_holds_it(self) -> None:
+        for text in (f".{os.sep}Lib", f"Lib{os.sep}"):
+            with self.subTest(text=text):
+                link = self.root / "Spelled"
+                os.symlink(text, link, target_is_directory=True)  # noqa: PTH211 - Path would drop part of the text
+                self.assertEqual(text, self.reader.link_text(link))
+                link.unlink()
+
     def test_a_dot_dot_after_a_link_to_the_trees_own_folder_climbs_out_and_is_refused(self) -> None:
         # `Here` leads to the tree's top, so `Here/../outside` is outside once Linux and macOS follow it, though its
-        # text reads as inside.
+        # text reads as inside; the reader takes both readings on every platform.
         (self.root / "Here").symlink_to(".", target_is_directory=True)
         path = self.root / "Here" / ".." / "outside" / "Out.csproj"
         touched: list[tuple[str, bool]] = []
@@ -349,7 +369,7 @@ class LeadsOutTests(TreeReaderCase):
             self.assertFalse(self.reader.leads_out(inside / "Lib.csproj"))
 
 
-@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+@LINKABLE
 class LeadsOutFileLinkTests(TreeReaderCase):
     def test_a_links_dot_dot_climbing_out_leads_out(self) -> None:
         (self.root / "Rel.csproj").symlink_to("../outside/Out.csproj")
