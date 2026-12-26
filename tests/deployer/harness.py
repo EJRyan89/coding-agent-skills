@@ -118,6 +118,10 @@ def assert_refusal(lines: Sequence[str], error: str, *steps: str) -> None:
     )
 
 
+# The variables that move a runtime's configuration folder, which deploy.py reads.
+RUNTIME_FOLDER_VARIABLES = ("CLAUDE_CONFIG_DIR", "COPILOT_HOME")
+
+
 def make_directory_link(link: Path, target: Path) -> None:
     """A link to a directory, of the kind each platform makes without privileges: a junction on Windows, a symbolic
     link elsewhere. The deployer refuses both as a link."""
@@ -954,6 +958,10 @@ class DeployerTestCase(unittest.TestCase, Deployment):
     @override
     def setUp(self) -> None:
         self.start(Path(self.enterContext(tempfile.TemporaryDirectory(prefix="deploy-test."))))
+        # A contributor's own runtime folders are no fixture: a run a test starts would warn of them.
+        self.enterContext(mock.patch.dict(os.environ))
+        for name in RUNTIME_FOLDER_VARIABLES:
+            os.environ.pop(name, None)
         # check and verify meet a home with no manifest in many tests, and on Windows they wait out its name for a
         # replace that never comes: zero-length waits keep their tries and spend no time. A test that counts tries
         # sets the waits itself.

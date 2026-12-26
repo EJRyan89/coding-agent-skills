@@ -46,7 +46,8 @@ from .report import DEPLOY_ACTIONS, DEPLOYED, RECOVERY_FAILED
 KINDS_ALLOWED = {
     "_commit_manifest": "a skill entry also records the items it depends on, and a shared asset entry its role",
     "_deploy": "each kind's wanted items come from their own step (the selected skills, the shared assets staged for "
-    "them, their runtime adapters, and the agents they need), and plan.build plans each kind its own way",
+    "them, their runtime adapters, and the agents they need), and plan.build plans each kind its own way; the last "
+    "warning is about the two kinds Claude Code reads from its configuration directory",
 }
 
 INDIRECTION_ALLOWED = {
@@ -299,8 +300,9 @@ def _deploy(
             print("")
     else:
         _apply(context, entries, staged, run_id, replaced_pin)
-    # Last, since it says who will not find what the report just listed.
-    report.warn_claude_config(paths, selected, agents)
+    # Last, since it says who will not find what the report just listed, and of what the run leaves, as check judges it.
+    left = {kind: plan.left_installed(context, entries, kind) for kind in (SKILL, AGENT_KIND)}
+    report.warn_claude_config(paths, left[SKILL], left[AGENT_KIND])
     return 0
 
 

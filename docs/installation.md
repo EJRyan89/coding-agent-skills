@@ -179,7 +179,7 @@ ln -s "$HOME/.claude/skills" "$CLAUDE_CONFIG_DIR/skills"
 ln -s "$HOME/.claude/agents" "$CLAUDE_CONFIG_DIR/agents"
 ```
 
-If the folder the variable names already holds a `skills` or `agents` folder of its own, link each deployed skill's folder and each agent's file into that instead. The warning then names the ones not linked yet, such as a skill a later release adds, or a hidden one other skills need.
+If the folder the variable names already holds a `skills` or `agents` folder of its own, link each deployed skill's folder and each agent's file into that instead. Once some are linked, the warning names those that are not, such as a skill a later release adds, or a hidden one other skills need.
 
 Claude Code documents a link in place of one personal skill's folder ([skills](https://code.claude.com/docs/en/skills)). The links above were tried on macOS alone, where Claude Code listed the deployed skills and the reviewer agent through them; no skill was run that way. Links on Windows are untested, so no command is given for them.
 

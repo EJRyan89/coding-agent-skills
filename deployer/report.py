@@ -15,7 +15,7 @@ from flat_text import flat_text
 from . import journal, manifest, platform_support, source
 from .arguments import VERIFY_COMMAND_LINE
 from .errors import DeployError, see_recovery
-from .kinds import ADAPTER, AGENT_KIND, DIFFERS, DIFFERS_FROM_SKILL, KINDS, MODIFIED
+from .kinds import ADAPTER, DIFFERS, DIFFERS_FROM_SKILL, KINDS, MODIFIED
 from .paths import CLAUDE_CONFIG_DIR, COPILOT_HOME, Paths
 
 KINDS_ALLOWED = {
@@ -199,7 +199,8 @@ WHOLE_FOLDER = ("",)
 
 def warn_claude_config(paths: Paths, skills: Collection[str], agents: Collection[str]) -> None:
     """Warn on stderr when Claude Code, started with this run's CLAUDE_CONFIG_DIR, would not find each of these skills
-    and agents. An item is found through any link that leads to it, its folder's or its own."""
+    and agents, given by their deployed names. An item is found through any link that leads to it, its folder's or its
+    own."""
     if paths.claude_config is None or not (skills or agents):
         return
     skills_dir, agents_dir = (platform_support.normalize(folder) for folder in (paths.dest_dir, paths.agent_dest_dir))
@@ -218,18 +219,15 @@ def warn_claude_config(paths: Paths, skills: Collection[str], agents: Collection
         )
         return
     read, installed, unlinked = [], [], []
-    for what, folder, dest, names, suffix in (
-        ("personal skills", named / "skills", paths.dest_dir, skills, ""),
-        ("agents", named / "agents", paths.agent_dest_dir, agents, AGENT_KIND.suffix),
+    for what, folder, dest, names in (
+        ("personal skills", named / "skills", paths.dest_dir, skills),
+        ("agents", named / "agents", paths.agent_dest_dir, agents),
     ):
-        deployed = {name: f"{name}{suffix}" if name else "" for name in names}
-        missing = [
-            name for name, item in deployed.items() if not platform_support.same_directory(folder / item, dest / item)
-        ]
+        missing = [name for name in names if not platform_support.same_directory(folder / name, dest / name)]
         if missing:
             read.append(f"{what} from {_shown(folder)}")
             installed.append(platform_support.normalize(dest))
-            unlinked += missing if len(missing) < len(deployed) else []
+            unlinked += missing if len(missing) < len(names) else []
     if not read:
         return
     not_linked = f"Not linked: {', '.join(sorted(unlinked))}. " if unlinked else ""

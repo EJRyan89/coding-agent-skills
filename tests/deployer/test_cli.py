@@ -5,8 +5,11 @@ import dataclasses
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import unittest
+from collections.abc import Collection
 from functools import partial
 from pathlib import Path
 from typing import Any, override
@@ -22,7 +25,7 @@ from harness import (
     make_directory_link,
 )
 
-from deployer import check, cli, configure, errors, paths, platform_support, verify
+from deployer import check, cli, configure, errors, paths, platform_support, report, verify
 from deployer.arguments import USAGE_ERROR, debug_given, parse_command
 
 
@@ -643,14 +646,106 @@ class ClaudeConfigTests(DeployerTestCase):
                 # The update reads the first line that starts so as the deployed commit, which check's own line is.
                 self.assertTrue(self.check(value).output.split("Deployed commit: ")[1].startswith("unknown\n"))
 
-    def test_an_uninstall_and_a_canary_deployment_say_nothing(self) -> None:
+    def test_a_canary_deployment_says_nothing(self) -> None:
         canary = self.root / "canary"
         canary.mkdir()
         self.assertNotIn(
             "WARNING", self.deploy_ok("--canary-home", str(canary), "--all", claude_config=str(self.named)).output
         )
+
+    def test_a_run_that_leaves_nothing_installed_says_nothing(self) -> None:
+        for value in (str(self.named), "work", ""):
+            with self.subTest(claude_config=value):
+                self.deploy_ok("--all")
+                for arguments in (["--dry-run"], []):
+                    self.assertNotIn("WARNING", self.deploy_ok("--uninstall", *arguments, claude_config=value).output)
+
+    def test_a_deselected_skill_that_stays_is_judged_with_its_agent_as_check_judges_it(self) -> None:
         self.deploy_ok("--all")
-        self.assertNotIn("WARNING", self.deploy_ok("--uninstall", claude_config=str(self.named)).output)
+        with (self.skills_dir / "alpha" / "SKILL.md").open("a", encoding="utf-8") as skill:
+            skill.write("A change of the user's own.\n")
+        beta = f"{self.selection_number('beta')}\n"
+        self.named.mkdir()
+        make_directory_link(self.named / "skills", self.skills_dir)
+        agents = self.warning(
+            read=f"agents from {forward(self.named / 'agents')}", installed=forward(self.claude_agents_dir)
+        )
+        runs = [
+            self.deploy_ok("--dry-run", stdin=beta, claude_config=str(self.named)),
+            self.deploy_ok(stdin=beta, claude_config=str(self.named)),
+            self.check(str(self.named)),
+        ]
+        self.assertTrue((self.claude_agents_dir / "reviewer.md").is_file(), "the skill that stayed kept its agent")
+        for result in runs:
+            self.assertEqual(1, result.output.count("WARNING"), result.output)
+            self.assertIn(agents, unwrapped(result.stderr))
+        # An uninstall leaves it too, so it says the same.
+        for arguments in (["--dry-run"], []):
+            left = self.deploy_ok("--uninstall", *arguments, claude_config=str(self.named))
+            self.assertIn(agents, unwrapped(left.stderr))
+
+    def test_a_run_and_its_dry_run_judge_the_items_the_manifest_then_records(self) -> None:
+        judged: list[tuple[set[str], set[str]]] = []
+
+        def record(_paths: object, skills: Collection[str], agents: Collection[str]) -> None:
+            judged.append((set(skills), set(agents)))
+
+        def judge(*arguments: str, stdin: str = "") -> tuple[set[str], set[str]]:
+            """What the dry run and then the deployment judged, each held to the manifest the deployment left."""
+            judged.clear()
+            self.deploy_ok(*arguments, "--dry-run", stdin=stdin)
+            self.deploy_ok(*arguments, stdin=stdin)
+            recorded = (set(self.owned("skills")), set(self.owned("agents")))
+            self.assertEqual([recorded, recorded], judged)
+            return recorded
+
+        with mock.patch.object(report, "warn_claude_config", record):
+            self.assertEqual(({"alpha", "beta"}, {"reviewer.md"}), judge("--all"))
+            self.make_skill("omega", "Omega", agent_deps=["reviewer"])
+            shutil.rmtree(self.source / "skills" / "alpha")
+            (self.source / "deploy-meta" / "alpha.json").unlink()
+            self.make_source_json(renamed={"alpha": "omega"})
+            self.assertEqual(({"omega", "beta"}, {"reviewer.md"}), judge("--all"), "renamed")
+            only_beta = f"{self.selection_number('beta')}\n"
+            with (self.skills_dir / "omega" / "SKILL.md").open("a", encoding="utf-8") as skill:
+                skill.write("A change of the user's own.\n")
+            self.assertEqual(({"omega", "beta"}, {"reviewer.md"}), judge(stdin=only_beta), "preserved and kept")
+            self.assertEqual(({"omega", "beta"}, {"reviewer.md"}), judge("--all"), "skipped")
+            self.deploy_ok("--all", "--force-item", "omega")
+            self.assertEqual(({"beta"}, set()), judge(stdin=only_beta), "removed")
+            shutil.rmtree(self.skills_dir / "beta")
+            self.assertEqual((set(), set()), judge("--uninstall"), "dropped")
+
+    def test_a_skill_of_the_users_own_that_the_run_skips_is_not_judged(self) -> None:
+        own = self.skills_dir / "alpha"
+        own.mkdir(parents=True)
+        (own / "SKILL.md").write_text("The user's own skill.\n", encoding="utf-8")
+        (self.named / "skills").mkdir(parents=True)
+        make_directory_link(self.named / "skills" / "beta", self.skills_dir / "beta")
+        make_directory_link(self.named / "agents", self.claude_agents_dir)
+        for name, result in self.runs(str(self.named))[1:]:
+            with self.subTest(run=name):
+                self.assertNotIn("WARNING", result.output)
+
+    @unittest.skipIf(platform_support.WINDOWS, "Windows makes a link to a file only with a privilege")
+    def test_an_agent_linked_by_its_own_file_is_found_and_one_that_is_not_is_named(self) -> None:
+        self.make_agent("second")
+        self.make_skill("gamma", "Gamma", agent_deps=["second"])
+        (self.named / "agents").mkdir(parents=True)
+        make_directory_link(self.named / "skills", self.skills_dir)
+        (self.named / "agents" / "reviewer.md").symlink_to(self.claude_agents_dir / "reviewer.md")
+        partly = self.warning(
+            read=f"agents from {forward(self.named / 'agents')}",
+            installed=forward(self.claude_agents_dir),
+            unlinked="Not linked: second.md. ",
+        )
+        for name, result in self.runs(str(self.named))[1:]:
+            with self.subTest(run=name):
+                self.assertIn(partly, unwrapped(result.stderr))
+        (self.named / "agents" / "second.md").symlink_to(self.claude_agents_dir / "second.md")
+        for name, result in self.runs(str(self.named))[1:]:
+            with self.subTest(run=name, linked="both"):
+                self.assertNotIn("WARNING", result.output)
 
     def test_the_entry_point_reads_the_variable(self) -> None:
         source_id = json.loads((REPOSITORY_ROOT / "source.json").read_text(encoding="utf-8"))["id"]
