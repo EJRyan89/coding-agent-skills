@@ -34,6 +34,8 @@ from review_config import is_unreviewed_suffix, verdict_policy
 from review_io import atomic_write_json
 from review_records import calculate_verdict
 from review_runtime import (
+    REVIEW_DISPATCHES,
+    RUNTIME_CAPABILITIES,
     SOURCE_SNAPSHOT_MANIFEST,
     PrepareGitRunner,
     RuntimeContractError,
@@ -51,6 +53,7 @@ from review_runtime import (
     verify_checkout_remote,
     verify_source_snapshot,
 )
+from review_vocabularies import RUNTIMES
 from test_review_archive import unstatable
 from test_review_records import field_pattern
 from test_review_runtime_validation import directory_link
@@ -176,6 +179,29 @@ class RuntimeContractTests(unittest.TestCase):
         for runtime, kind, inline, dispatch in cases:
             with self.subTest(runtime=runtime, kind=kind, inline=inline):
                 self.assertEqual(dispatch, choose_dispatch(runtime, kind, inline=inline))
+
+    def test_every_runtime_a_record_names_states_how_it_works_each_kind_of_reviewer(self) -> None:
+        # The record's runtimes are a written-out type, which this holds to the table the policy holds to the catalogue.
+        self.assertEqual(list(RUNTIMES), list(REVIEW_DISPATCHES))
+        needed = {"subagents": "agent-delegation", "copilot-host": "isolated-added-root", "inline": "write-result"}
+        for runtime, dispatches in REVIEW_DISPATCHES.items():
+            with self.subTest(runtime=runtime):
+                self.assertEqual({"generic", "specialists", "entrypoint"}, set(dispatches))
+                for dispatch in dispatches.values():
+                    self.assertIn(needed[dispatch], RUNTIME_CAPABILITIES[runtime])
+
+    def test_a_runtime_with_no_stated_dispatch_is_refused_rather_than_reviewed_inline(self) -> None:
+        offers: dict[str, set[str]] = {"example-cli": {"read-diff", "write-result"}}
+        with mock.patch.dict(RUNTIME_CAPABILITIES, offers):
+            for refused in (
+                lambda: resolve_runtime("example-cli"),
+                lambda: resolve_runtime("auto", "example-cli"),
+                lambda: choose_dispatch("example-cli", "generic"),
+                lambda: choose_dispatch("example-cli", "generic", inline=True),
+            ):
+                with self.assertRaises(RuntimeContractError) as caught:
+                    refused()
+                self.assertEqual("Unknown runtime host: example-cli", str(caught.exception))
 
     def test_runtime_auto_detection_uses_priority_and_the_shared_locator(self) -> None:
         with mock.patch(

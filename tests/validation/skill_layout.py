@@ -70,7 +70,7 @@ from validation_support import (
     skills_by_name,
 )
 
-from deployer import platform_support, tools
+from deployer import platform_support, tools, verify
 from deployer.render import shipped_files
 from tools.plugin_agents import DEPLOYED_SCRIPT
 from tools.plugin_build import README as PLUGIN_README
@@ -457,7 +457,7 @@ def runtime_support_problems(root: Path) -> list[str]:
 
 
 # Each runtime's support page: how the runtime behaves, and each skill's support on it.
-RUNTIME_PAGES = {"codex": "docs/codex-support.md", "copilot-cli": "docs/copilot-support.md"}
+RUNTIME_PAGES = verify.SUPPORT
 # Where a support page's sentence ends: after a full stop, a question mark, or an exclamation mark, at the space after.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 

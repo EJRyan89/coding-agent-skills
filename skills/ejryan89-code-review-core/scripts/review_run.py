@@ -41,15 +41,14 @@ from review_operation import ReviewOperationError
 from review_process import start_detached
 from review_records import ADAPTER_SOURCES, RE_REVIEW_SCOPES, SCOPE_FIELDS, RecordError, Scope
 from review_runtime import (
-    MODEL_ALIAS_RUNTIMES,
-    NATIVE_EFFORT_RUNTIMES,
+    SUBAGENT_SETTINGS,
     RuntimeContractError,
     github_tarball_fetcher,
     resolve_runtime,
 )
 from review_specialists import SpecialistError
 from review_state import StateError, utc_today
-from review_vocabularies import DISPATCH_MODES, DispatchMode
+from review_vocabularies import DISPATCH_MODES, RUNTIMES, DispatchMode
 from typed_fields import FieldError, FieldReader, describe
 
 # The pipeline's command line, which a role's prompt names and the Copilot CLI host is started as.
@@ -379,7 +378,7 @@ def _unapplied_model_reason(runtime: str, dispatch: DispatchMode) -> str | None:
     if dispatch == "inline":
         # The orchestrating session works every role on its own model; no subagent can be started on another.
         return "an inline review works every role on this session's model"
-    if runtime not in MODEL_ALIAS_RUNTIMES:
+    if "model" not in SUBAGENT_SETTINGS[runtime]:
         return f"{runtime} starts every reviewer on this session's model"
     return None
 
@@ -393,10 +392,10 @@ def started_efforts(state: RunState) -> dict[str, str]:
 
 
 def _starts_at_given_effort(runtime: str, dispatch: DispatchMode) -> bool:
-    """Whether a run's reviewers start at a reasoning effort the pipeline gives them: a native subagent of a runtime in
-    NATIVE_EFFORT_RUNTIMES, from its `EFFORT` line, or the Copilot CLI host, from its command. The Workflow tool reads
+    """Whether a run's reviewers start at a reasoning effort the pipeline gives them: a native subagent of a runtime
+    whose SUBAGENT_SETTINGS hold it, from its `EFFORT` line, or the Copilot CLI host, from its command. The Workflow tool reads
     the configured effort when its script is written, and an inline role works at the session's."""
-    return dispatch == "copilot-host" or (dispatch == "subagents" and runtime in NATIVE_EFFORT_RUNTIMES)
+    return dispatch == "copilot-host" or (dispatch == "subagents" and "effort" in SUBAGENT_SETTINGS[runtime])
 
 
 def load_run(run: Path) -> RunState:
@@ -428,7 +427,7 @@ def _read_run(state: dict[str, Any]) -> RunState:
         "fixture": READ.optional(_read_fixture, state["fixture"], "run.fixture"),
         "config_path": READ.string(state["config_path"], "run.config_path"),
         "host": READ.optional(READ.string, state["host"], "run.host"),
-        "runtime": READ.string(state["runtime"], "run.runtime"),
+        "runtime": READ.one_of(state["runtime"], "run.runtime", RUNTIMES),
         "kind": READ.one_of(state["kind"], "run.kind", ("entrypoint", "generic", "specialists")),
         "request_path": READ.string(state["request_path"], "run.request_path"),
         "reviewer_root": READ.optional(READ.string, state["reviewer_root"], "run.reviewer_root"),
