@@ -1241,6 +1241,35 @@ class AnalyzerInventoryTests(AdversarialFixture):
             self.assertNotIn(text, self.prompts(ready))
             self.assertNotIn(text, analyzers)
 
+    def test_a_dotnet_settings_file_left_out_or_refused_marks_the_plan_s_rules_as_possibly_not_all(self) -> None:
+        # The author can have a file left out, as by growing it past the size limit, so its rules are never taken as
+        # not configured. Each file is unchanged by the pull request, so no diff shows it either.
+        rules = '<RuleSet><Rules><Rule Id="SA1601" Action="None" /></Rules></RuleSet>'
+        padding = f"<!--{'x' * review_runtime.MAX_SOURCE_FILE_BYTES}-->"
+        for path, mode, content, exclude, reason in (
+            ("team.ruleset", "100644", rules.encode(), (), ""),
+            ("build/team.ruleset", "100644", rules.encode(), ("build/**",), "configured"),
+            ("large.ruleset", "100644", (rules + padding).encode(), (), "file-size-limit"),
+            ("large.props", "100644", f"<Project>{padding}</Project>".encode(), (), "file-size-limit"),
+            ("team.globalconfig", "100644", "is_global = true\n".encode("utf-16"), (), "binary"),
+            ("src/.editorconfig", "120000", b"../shared.txt", (), "symbolic-link"),
+            ("Directory.Build.rsp", "100644", b"/nowarn:SA1601\n", (), "response file"),
+            ("refused.ruleset", "100644", b"<RuleSet><Rules>", (), "refused"),
+            ("Refused.csproj", "100644", b"<!DOCTYPE p><Project />", (), "refused"),
+        ):
+            with self.subTest(path=path, reason=reason):
+                self.configure(exclude=exclude)
+                base = {**BASE, path.encode(): (mode, content)}
+                self.pull_request({**base, **files({"app/new.cs": b"class New { }\n"})}, base)
+                ready = self.prepare()
+                snapshot = json.loads(
+                    (ready["run"] / "source" / review_runtime.SOURCE_SNAPSHOT_MANIFEST).read_text(encoding="utf-8")
+                )
+                left_out = {} if reason in ("", "response file", "refused") else {path: reason}
+                self.assertEqual(left_out, snapshot["excluded_paths"])
+                plan = json.loads((ready["run"] / "work" / "plan.json").read_text(encoding="utf-8"))
+                self.assertIs(bool(reason), plan.get("analyzer_rules_truncated", False))
+
     def test_shellcheckrc_directives_stay_bounded_and_one_that_is_not_utf8_is_listed_unread(self) -> None:
         directives = b"".join(b"disable=SC%04d\n" % index for index in range(1_000))
         tools, settings = self.inventoried({"a/.shellcheckrc": b"disable=\x80\n", "z/.shellcheckrc": directives})

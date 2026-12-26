@@ -2524,7 +2524,9 @@ def _write_analyzers(
     """The analyzer inventory of `snapshot`, written to `work` as ANALYZERS, and the rule IDs its settings configure."""
     # A lazy snapshot's fetchable paths are named too: it holds every settings file the inventory reads.
     analyzers, rules = inventory_with_rules(
-        source_root, [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})]
+        source_root,
+        [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})],
+        left_out=snapshot["excluded_paths"],
     )
     atomic_write_json(work / ANALYZERS, analyzers)
     return analyzers, rules

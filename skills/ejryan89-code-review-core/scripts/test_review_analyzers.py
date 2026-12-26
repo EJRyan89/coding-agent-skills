@@ -888,6 +888,66 @@ class InventoryTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.assertTrue(inventory_with_rules(self.root, ["Gone.csproj"])[1].truncated, "a file that is not there")
 
+    def test_a_dotnet_settings_file_left_out_of_the_snapshot_leaves_the_rules_not_known_to_be_all(self) -> None:
+        self.root = Path(self.temporary.name)
+        paths = self.write({"A.csproj": "<Project><PropertyGroup><NoWarn>SA1600</NoWarn></PropertyGroup></Project>"})
+        for left_out, truncated in (
+            ("build/team.ruleset", True),
+            ("B.csproj", True),
+            ("src/.editorconfig", True),
+            ("build/team.globalconfig", True),
+            ("Directory.Build.rsp", True),
+            ("ruff.toml", False),
+            ("src/huge.cs", False),
+            (".", False),
+        ):
+            with self.subTest(left_out=left_out):
+                result, configured = inventory_with_rules(self.root, paths, left_out=[left_out])
+                self.assertEqual(ConfiguredRules(["SA1600"], truncated=truncated), configured)
+                self.assertEqual(inventory(self.root, paths), result, "a file left out is not listed")
+
+    def test_a_response_file_leaves_the_rules_not_known_to_be_all_and_is_never_read(self) -> None:
+        for path in ("Directory.Build.rsp", "build/CSC.RSP"):
+            with self.subTest(path=path):
+                self.assertEqual(ConfiguredRules([], truncated=True), self.configured({path: "/nowarn:SA1601"}))
+                self.assertFalse(reads_settings(path))
+                # A lazy snapshot names a file it has not written.
+                self.assertTrue(inventory_with_rules(self.root, ["gone/" + path])[1].truncated)
+
+    def test_a_settings_file_a_project_names_that_no_reader_takes_leaves_the_rules_not_known_to_be_all(self) -> None:
+        for element, truncated in (
+            ('<GlobalAnalyzerConfigFiles Include="Style.editorconfig" />', True),
+            ('<globalanalyzerconfigfiles Include="a.globalconfig;analyzers.txt" />', True),
+            ('<EditorConfigFiles Include="$(TeamConfig)" />', True),
+            ("<CodeAnalysisRuleSet>rules.xml</CodeAnalysisRuleSet>", True),
+            ("<CompilerResponseFile>flags.txt</CompilerResponseFile>", True),
+            ('<GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)team.globalconfig" />', False),
+            ('<EditorConfigFiles Include="$(MSBuildThisFileDirectory).editorconfig; ..\\.editorconfig" />', False),
+            ("<CodeAnalysisRuleSet>$(MSBuildThisFileDirectory)TEAM.RuleSet</CodeAnalysisRuleSet>", False),
+            ("<CodeAnalysisRuleSet> </CodeAnalysisRuleSet>", False),
+            ('<GlobalAnalyzerConfigFiles Remove="analyzers.txt" />', False),
+        ):
+            with self.subTest(element=element):
+                self.assertEqual(
+                    ConfiguredRules([], truncated=truncated),
+                    self.configured({"A.csproj": f"<Project><Group>{element}</Group></Project>"}),
+                )
+
+    def test_a_rule_set_that_includes_a_file_no_reader_takes_leaves_the_rules_not_known_to_be_all(self) -> None:
+        for path, truncated in (("..\\base.ruleset", False), ("base.xml", True)):
+            with self.subTest(path=path):
+                text = f'<RuleSet><Include Path="{path}" Action="Default" /></RuleSet>'
+                self.assertEqual(ConfiguredRules([], truncated=truncated), self.configured({"team.ruleset": text}))
+
+    def test_each_analyzer_an_item_names_in_one_list_is_listed(self) -> None:
+        self.root = Path(self.temporary.name)
+        items = (
+            '<PackageReference Include="StyleCop.Analyzers; Newtonsoft.Json;AsyncFixer;" />'
+            '<Analyzer Include="tools\\One.dll; tools/Two.dll" />'
+        )
+        paths = self.write({"A.csproj": f"<Project><ItemGroup>{items}</ItemGroup></Project>"})
+        self.assertEqual(["AsyncFixer", "One", "StyleCop.Analyzers", "Two"], tool_names(inventory(self.root, paths)))
+
     def test_a_rule_set_s_rules_are_configured_whatever_action_it_gives_them_and_never_listed(self) -> None:
         text = (
             '<RuleSet Name="Team" ToolsVersion="17.0"><Include Path="other.ruleset" Action="Default" />'

@@ -103,6 +103,12 @@ MSBUILD_PROPERTIES = RULE_PROPERTIES | {
     "targetframeworks",
 }
 MSBUILD_PROPERTY_PREFIXES = ("analysislevel", "analysismode")
+# The MSBuild items and properties that name a settings or response file of the .NET build, and the names by which the
+# inventory finds such a file by itself, wherever it is; it never looks for one under any other name.
+RULE_FILE_ITEMS = frozenset({"globalanalyzerconfigfiles", "editorconfigfiles"})
+RULE_FILE_PROPERTIES = frozenset({"codeanalysisruleset", "compilerresponsefile"})
+RULE_FILE_NAME = re.compile(r"(?:(?i:\.ruleset|\.rsp)|\.globalconfig|(?:\A|[\\/)])\.editorconfig)\Z")
+RESPONSE_FILE_SUFFIX = ".rsp"
 # A rule property's reference to one of the three, whose rules are collected where each is set, and what else in its
 # value only MSBuild could evaluate: a property, an item, an item's metadata, or an escaped character.
 RULE_PROPERTY_REFERENCE = re.compile(rf"\$\((?:{'|'.join(sorted(RULE_PROPERTIES))})\)", re.ASCII | re.IGNORECASE)
@@ -274,15 +280,10 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
             found.tool(CODE_STYLE_ANALYZERS[suffix], path)
     for element in project.iter():
         _test_packages(found, element)
+        _rule_files(found, element)
         name = ordinal_fold(local_name(element))
         if name in ANALYZER_ITEMS:
-            package = (element.get("Include") or "").strip()
-            if name == "analyzer" and package:
-                found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
-            elif package and (
-                ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES
-            ):
-                found.tool(package, path)
+            _analyzer_items(found, path, name, element.get("Include") or "")
         elif (
             (name in MSBUILD_PROPERTIES or name.startswith(MSBUILD_PROPERTY_PREFIXES))
             and element.text
@@ -292,6 +293,30 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
             found.setting(path, f"<{local_name(element)}>{element.text.strip()}</{local_name(element)}>")
             if name in RULE_PROPERTIES:
                 _rule_property(found, element.text)
+
+
+def _analyzer_items(found: _Inventory, path: str, name: str, include: str) -> None:
+    """List each analyzer an `Analyzer` item's Include names, or each analyzer package a package item's does."""
+    for package in filter(None, map(str.strip, include.split(";"))):
+        if name == "analyzer":
+            found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
+        elif ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES:
+            found.tool(package, path)
+
+
+def _rule_files(found: _Inventory, element: Element) -> None:
+    """Judge the settings files an MSBuild item or property names, as `_names_rule_files` does."""
+    name = ordinal_fold(local_name(element))
+    if name in RULE_FILE_ITEMS:
+        _names_rule_files(found, element.get("Include"))
+    elif name in RULE_FILE_PROPERTIES:
+        _names_rule_files(found, element.text)
+
+
+def _names_rule_files(found: _Inventory, named: str | None) -> None:
+    """Mark the rules as not known to be all where `named` holds a settings file's name that no reader takes."""
+    for file in filter(None, map(str.strip, (named or "").split(";"))):
+        found.rules_truncated |= RULE_FILE_NAME.search(file) is None
 
 
 def _test_packages(found: _Inventory, element: Element) -> None:
@@ -333,6 +358,8 @@ def _ruleset(found: _Inventory, path: str, text: str) -> None:
     for element in read_xml(text).iter():
         if local_name(element) == "Rule":
             found.rule((element.get("Id") or "").strip())
+        elif local_name(element) == "Include":
+            _names_rule_files(found, element.get("Path"))
 
 
 def _editorconfig(found: _Inventory, path: str, text: str) -> None:
@@ -441,22 +468,29 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
 
 class ConfiguredRules(NamedTuple):
     """The rule IDs a snapshot's .NET settings configure; whether they may configure others, past MAX_RULES or where a
-    settings file or an MSBuild expression was not read; and the rule families whose analyzer a test package or SDK the
-    snapshot references may bring."""
+    settings file, a response file, or an MSBuild expression was not read; and the rule families whose analyzer a test
+    package or SDK the snapshot references may bring."""
 
     rules: list[str]
     truncated: bool
     families: tuple[str, ...] = ()
 
 
-def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], ConfiguredRules]:
+def inventory_with_rules(
+    root: Path, paths: Iterable[str], *, left_out: Iterable[str] = ()
+) -> tuple[dict[str, Any], ConfiguredRules]:
     """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
     `dotnet_diagnostic.<ID>.severity` key and its MSBuild files with a NoWarn, WarningsAsErrors, or WarningsNotAsErrors
     property, and that its rule sets name: each shaped as a rule ID, once, in the compiler's case, under its last
-    spelling, the first MAX_RULES in path order. One of those files left unread configures none, and
-    leaves the rules not known to be all."""
+    spelling, the first MAX_RULES in path order. One of those files left unread, or named in `left_out`, the
+    paths the snapshot holds no text of, configures none and leaves the rules not known to be all, as a response file
+    does, which is never read."""
     found = _Inventory()
-    for path in sorted(paths, key=str.casefold):
+    paths, left_out = sorted(paths, key=str.casefold), list(left_out)
+    found.rules_truncated = any(_settings_handler(path) in RULE_HANDLERS for path in left_out) or any(
+        PurePosixPath(path).suffix.lower() == RESPONSE_FILE_SUFFIX for path in (*paths, *left_out)
+    )
+    for path in paths:
         posix = PurePosixPath(path)
         name, suffix = posix.name, posix.suffix.lower()
         if name in CONFIG_FILES:
@@ -514,7 +548,7 @@ def _settings_handler(path: str) -> Callable[[_Inventory, str, str], None] | Non
     """The reader of a file whose text the inventory parses for settings, by its name, or None."""
     posix = PurePosixPath(path)
     name, suffix = posix.name, posix.suffix.lower()
-    if name in CONFIG_FILES or (posix.parts[0] == ".semgrep" and suffix in {".yml", ".yaml"}):
+    if name in CONFIG_FILES or (posix.parts[:1] == (".semgrep",) and suffix in {".yml", ".yaml"}):
         return None  # named by the file alone
     if suffix in MSBUILD_SUFFIXES:
         return _msbuild
