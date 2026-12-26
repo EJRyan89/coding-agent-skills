@@ -135,7 +135,7 @@ def _stored(root: Path, path: Path) -> str:
     """A file the reference is made from or checked against, decoded with its line endings as they are; one that is
     not UTF-8 is a SkillReferenceError naming it, which ends the run as FAILED rather than as a stale reference."""
     try:
-        return path.read_bytes().decode("utf-8")
+        return file_presence.read_regular(path).decode("utf-8")
     except UnicodeError as exc:
         raise SkillReferenceError(f"{path.relative_to(root).as_posix()} is not UTF-8: {exc}") from exc
 
