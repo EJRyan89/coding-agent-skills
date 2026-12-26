@@ -910,6 +910,24 @@ class DiffAndRoutingTests(unittest.TestCase):
         rs.route(normalized, ["db/Procs.sql"], condition)
         self.assertEqual([], calls)
 
+    def test_the_changed_documents_are_those_the_head_holds_by_the_name_it_gives_them(self) -> None:
+        # A link replaced by a document is a deletion and an addition of one path, in either order.
+        gone = "diff --git a/{0} b/{0}\ndeleted file mode 120000\n--- a/{0}\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
+        added = "diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n@@ -0,0 +1 @@\n+x\n"
+        renamed = "diff --git a/{0} b/{1}\nsimilarity index 100%\nrename from {0}\nrename to {1}\n"
+        diff = rs.parse_unified_diff(
+            added.format("z.md")
+            + gone.format("gone.md")
+            + gone.format("typed.rst")
+            + added.format("typed.rst")
+            + added.format("untyped.rst")
+            + gone.format("untyped.rst")
+            + renamed.format("notes.txt", "notes.py")
+            + renamed.format("notes.cs", "Notes.PDF")
+            + added.format("app.py")
+        )
+        self.assertEqual(["z.md", "typed.rst", "untyped.rst", "Notes.PDF"], rs.changed_documents(diff))
+
     def test_a_renamed_file_routes_by_its_old_path_and_its_new_one(self) -> None:
         text = (
             "diff --git a/db/Procs.sql b/archive/Procs.txt\nsimilarity index 90%\nrename from db/Procs.sql\n"
