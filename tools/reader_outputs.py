@@ -477,7 +477,7 @@ def reproductions(root: Path, name: str) -> dict[str, str]:
     form's text as written."""
     relative = forms_path(name).as_posix()
     try:
-        value = json_reader.loads((root / forms_path(name)).read_bytes())
+        value = json_reader.loads(file_presence.read_regular(root / forms_path(name)))
     except OSError as error:
         raise OutputError(f"cannot read {relative}: {error}") from error
     except (json_reader.JsonRefused, ValueError) as error:

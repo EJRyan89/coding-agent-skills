@@ -32,6 +32,8 @@ GH_FAILURE = "gh_failure"
 READ_ONLY = "read_only"
 READ_ONLY_FOLDER = "read_only_folder"
 FILE_FAULTS = (UNREADABLE, DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING, STAT_RAISES)
+# A FIFO is placed only at a file a command reads: dependency_graph.py graph and review_config.py write replace one at
+# the output path the user named, as they replace a file there, opening nothing and losing nothing.
 # The faults placed at each file a command changes but the first, or at its one file, each one the platform reports
 # before anything is written, so a command that checks every file before its first change refuses with all of them as it
 # found them.
@@ -63,10 +65,6 @@ FAULTS = {
     "macOS: there a folder's permission, not the file's, refuses a delete, a rename, and a new file in it, the copy "
     "an atomic replace writes beside its target included",
 }
-# The reason a stat fault does not apply to a file a command opens and reads without asking its kind or presence
-# first: an open, on Windows and elsewhere, takes no stat the harness can fail, so the read succeeds and the command
-# goes on.
-OPENED_ONLY = "the command opens and reads the file without a stat, so a stat that raises never reaches it"
 
 
 @dataclass(frozen=True)
@@ -197,6 +195,12 @@ class Driver:
         fault for it, with the reason, and it hands no writer the path. A link to nothing at such an input is held only
         to never being written through."""
         return (MISSING in self.not_run or f"{MISSING} {path}" in self.not_run) and path not in self.handed_to_writer
+
+    def another_kind_is_an_answer(self, path: str) -> bool:
+        """Whether the command reads something other than a file at the input as an answer rather than a fault:
+        `not_run` names the directory fault for it, with the reason. A FIFO at such an input is held only to never being
+        opened and waited on."""
+        return DIRECTORY in self.not_run or f"{DIRECTORY} {path}" in self.not_run
 
     def runs(self) -> list[tuple[str, str | None]]:
         """Each fault the driver runs, with the input or the changed file it is placed at, or None for git's and gh's.

@@ -373,10 +373,19 @@ def judged(
     return problems
 
 
+def answers(driver: Driver, fault: str, path: str) -> bool:
+    """Whether the driver's command reads what the fault puts at the input as an answer, so the run is held to
+    read_as_absent rather than to a refusal: a link to nothing where a missing file is one, or a FIFO where a directory
+    is."""
+    return (fault == LINK_TO_NOTHING and driver.absent_is_an_answer(path)) or (
+        fault == FIFO and driver.another_kind_is_an_answer(path)
+    )
+
+
 def read_as_absent(docstring: str, finished: subprocess.CompletedProcess[str], record: dict[str, Any]) -> list[str]:
-    """What is wrong with a run that may read its input missing as an answer, under a link to nothing at it: a stop, a
-    fault never reached, an exit its exit table does not name, or a traceback. It may succeed and write, as it does
-    with the file missing, so only written_through judges what it wrote."""
+    """What is wrong with a run that may read what the fault put at its input as an answer: a stop, a fault never
+    reached, an exit its exit table does not name, or a traceback. It may succeed and write, as it does with the file
+    missing, so only written_through judges what it wrote."""
     problems: list[str] = []
     if record["stopped"]:
         problems.append(f"the harness stopped it: {record['stopped']}")
@@ -612,7 +621,7 @@ def check(driver: Driver, fault: str, path: str | None) -> None:
                 after = {str(each): tree(each) for each in watched if each != aside}
                 written = written_through(fault, target)
             docstring = ast.get_docstring(parse_python(REPOSITORY / driver.entry)) or ""
-            if fault == LINK_TO_NOTHING and path is not None and driver.absent_is_an_answer(path):
+            if path is not None and answers(driver, fault, path):
                 problems = read_as_absent(docstring, finished, record)
             else:
                 problems = judged(docstring, fault, target, finished, record, driver.refusal_gap(fault, path))

@@ -879,6 +879,20 @@ def test_an_input_handed_to_a_writer_is_never_one_whose_absence_is_an_answer() -
     assert not Driver("e.py", "", (), inputs=("a.json",)).absent_is_an_answer("a.json")
 
 
+def test_a_run_is_held_to_its_end_alone_only_where_the_driver_reads_what_the_fault_puts_there_as_an_answer() -> None:
+    driver = Driver(
+        "e.py",
+        "",
+        (),
+        inputs=("a.json", "b.json", "c.json"),
+        not_run={f"{DIRECTORY} a.json": "why", f"{MISSING} b.json": "why"},
+    )
+    held = {(fault, path) for fault in FAULTS for path in driver.inputs if fault_check.answers(driver, fault, path)}
+    assert held == {(FIFO, "a.json"), (LINK_TO_NOTHING, "b.json")}
+    everywhere = Driver("e.py", "", (), inputs=("a.json",), not_run={DIRECTORY: "why"})
+    assert fault_check.answers(everywhere, FIFO, "a.json")
+
+
 def test_each_input_a_driver_hands_to_a_writer_is_one_of_its_inputs() -> None:
     stray = [
         f"{driver.name}: {path}"

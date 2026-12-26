@@ -80,7 +80,7 @@ def _entry(index: int, raw: object) -> KnownFailure:
 def read_known_failures(path: Path) -> list[KnownFailure]:
     """The list's entries, in its order, or KnownFailuresUnreadable naming why it cannot be read."""
     try:
-        raw = json_reader.loads(path.read_text(encoding="utf-8"))
+        raw = json_reader.loads(file_presence.read_regular_text(path))
     except (OSError, UnicodeDecodeError) as error:
         raise KnownFailuresUnreadable(f"cannot be read: {error}") from error
     except ValueError as error:

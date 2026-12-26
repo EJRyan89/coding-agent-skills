@@ -1,6 +1,8 @@
 """The fault corpus's runs of a FIFO with no writer in the place of a file a command reads: every driver's, judged by
 fault_check.check. Opening one waits for a writer that never comes, so a command that opens the file before it checks
-what the file is hangs, and the run fails at its time limit. Windows has no FIFO, so the runs are skipped there.
+what the file is hangs, and the run fails at its time limit. A command that reads something other than a file there as
+an answer, as its driver's `not_run` says of a directory, is held to ending alone. Windows has no FIFO, so the runs are
+skipped there.
 
 fault_check.py describes a run and how it is judged; test_faults.py holds the coverage and the harness's own tests.
 """
