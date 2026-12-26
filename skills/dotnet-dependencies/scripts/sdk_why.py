@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 from executable_locator import find_program
 from flat_text import flat_text, reason_line
 from ordinal_case import ordinal_fold
+from process_exit import stated_exit
 from text_lines import program_lines
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -199,14 +200,18 @@ def run_why(projects: Sequence[Path], package: str, services: Services, timeout:
             # The CLI states an error after the part of an answer it printed, so the lines after that part are the
             # reason it gave; with none, the exit code says all there is.
             after = reason_line("\n".join(part.after))
-            stated = f"dotnet nuget why exited with code {result.returncode} after printing part of an answer"
+            stated = (
+                f"dotnet nuget why exited with code {stated_exit(result.returncode)} after printing part of an answer"
+            )
             answer.failures[project] = f"{stated}, then: {after}" if after else stated
         elif NO_ASSETS in result.text and not part.answered:
             answer.failures[project] = "dotnet nuget why answered nothing (no restored assets file)"
         elif not part.answered:
             first = reason_line(first_line(result.text))
             unread = f"; the first line it printed, which the script cannot read: {first}" if first else ""
-            answer.failures[project] = f"dotnet nuget why answered nothing (exit code {result.returncode}){unread}"
+            answer.failures[project] = (
+                f"dotnet nuget why answered nothing (exit code {stated_exit(result.returncode)}){unread}"
+            )
         else:
             answer.answered.add(project)
             answer.paths[project] = [chain for chains in part.paths.values() for chain in chains]

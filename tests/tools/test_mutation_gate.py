@@ -1033,13 +1033,10 @@ MUTATION_REQUIREMENTS = Path(__file__).resolve().parents[2] / "requirements" / "
 # Exits neither program documents, which a process's end gives instead: a signal's on POSIX, as a kill or a Ctrl-C
 # sends it, which subprocess reads as its negative number; a Windows status, such as an access violation's or a
 # Ctrl-C's; and a number neither names.
-UNDOCUMENTED_EXITS = (-9, -2, 0xC0000005, 0xC000013A, 9)
-# The termination status each of UNDOCUMENTED_EXITS names on the platform the test runs on, written out rather than read
-# from platform_support: a signal's name off Windows and the status in hexadecimal on Windows. Each other exit is one a
-# program can give itself there, which names none.
-TERMINATED_EXITS = (
-    {0xC0000005: "0xC0000005", 0xC000013A: "0xC000013A"} if sys.platform == "win32" else {-9: "SIGKILL", -2: "SIGINT"}
-)
+UNDOCUMENTED_EXITS = (-15, -2, 0xC0000005, 0xC000013A, 9)
+# The status each of UNDOCUMENTED_EXITS names, written out rather than read from process_exit: a signal's name, or a
+# Windows status in hexadecimal. The exit left out is one a program can give itself, which names none.
+TERMINATED_EXITS = {-15: "SIGTERM", -2: "SIGINT", 0xC0000005: "0xC0000005", 0xC000013A: "0xC000013A"}
 
 
 def exit_read(code: int) -> str:
@@ -1302,16 +1299,6 @@ def test_a_run_out_of_memory_names_the_status_that_ended_pytest_beside_its_exit(
     assert capsys.readouterr().out == (
         f"killed      tests/x.py: pytest exited {exit_read(code)}: {mutation_gate.MEMORY_REASON}\n"
     )
-
-
-def test_the_statuses_named_are_the_ones_this_platform_gives() -> None:
-    # Pinned against literals of each platform, so the expectations above cannot follow a status the gate misnames.
-    expected = (
-        ["-9", "-2", "3221225477 (status 0xC0000005)", "3221225786 (status 0xC000013A)", "9"]
-        if sys.platform == "win32"
-        else ["-9 (status SIGKILL)", "-2 (status SIGINT)", "3221225477", "3221225786", "9"]
-    )
-    assert [exit_read(code) for code in UNDOCUMENTED_EXITS] == expected
 
 
 # Every exit a step can end with but 0: each documented one and each a process's end gives instead.

@@ -361,11 +361,21 @@ class DefaultBranchTests(CleanupTestCase):
         self.assertEqual((None, rc.one_line("error: not a ref: refs/remotes/origin/a\u2028b")), reason)
 
     def test_a_refresh_refused_with_no_line_gives_the_exit_status_as_its_reason(self) -> None:
-        def silent(command: Sequence[str], timeout: float) -> GitResult:
-            return GitResult(3, "", "\n \n")
+        root = self.repository("topic")
+        for code, stated in (
+            (3, "3"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            with self.subTest(code=code):
+                ended = GitResult(code, "", "\n \n")
 
-        reason = rc.refresh_origin_head(rc.Services(git=GitClient(silent)), self.repository("topic"))
-        self.assertEqual((None, "exit status 3"), reason)
+                def silent(command: Sequence[str], timeout: float, ended: GitResult = ended) -> GitResult:
+                    return ended
+
+                services = rc.Services(git=GitClient(silent))
+                self.assertEqual((None, f"exit status {stated}"), rc.refresh_origin_head(services, root))
+                self.assertEqual(f"exit status {stated}", rc.reason(ended))
 
     def test_a_dangling_origin_head_with_nothing_to_fall_back_on_leaves_the_repository_on_its_branch(self) -> None:
         root = self.repository("topic")

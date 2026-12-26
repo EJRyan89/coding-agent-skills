@@ -263,6 +263,11 @@ class Services(targets.Services):
         )
 
 
+def silent_git(code: int) -> git_client.Runner:
+    """A git that ends with `code` and prints nothing."""
+    return lambda command, timeout: GitResult(code, "", "")
+
+
 class ResolveTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -882,6 +887,23 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
         # Without stderr the exit code is the reason; the fixture's fetch exits 128 and says nothing.
         self.assertEqual([["git fetch origin exited with code 128"]], self.values(self.resolve(), "FETCH_FAILED"))
+        for code, stated in ((-15, "-15 (status SIGTERM)"), (3_221_225_477, "3221225477 (status 0xC0000005)")):
+            with self.subTest(code=code):
+                services.git = GitClient(silent_git(code))
+                failure = targets.fetch_failure(services, self.repository.root)
+                self.assertEqual(f"git fetch origin exited with code {stated}", failure)
+
+    def test_a_listing_git_ends_without_a_word_is_named_by_its_exit_code(self) -> None:
+        for code, stated in (
+            (129, "129"),
+            (-15, "-15 (status SIGTERM)"),
+            (3_221_225_477, "3221225477 (status 0xC0000005)"),
+        ):
+            services = Services()
+            services.git = GitClient(silent_git(code))
+            with self.subTest(code=code), self.assertRaises(targets.Failed) as raised:
+                targets.git_paths(services, self.repository.root, "diff", "--name-only")
+            self.assertEqual(f"git diff --name-only failed: exit code {stated}", str(raised.exception))
 
     def test_fetch_errors_use_the_shared_flattener_and_keep_output_field_order(self) -> None:
         message = " \tCannot\r\n fetch  café\u00a0設計\u2003branch.\v "

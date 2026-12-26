@@ -52,6 +52,7 @@ LOADED = [
         "ordinal_case",
         "path_containment",
         "path_keys",
+        "process_exit",
         "python_floor",
         "text_lines",
         "typed_fields",

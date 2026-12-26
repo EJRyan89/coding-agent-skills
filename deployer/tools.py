@@ -23,6 +23,7 @@ from pdf_tool import (
     probe_pdftotext,
     select_pdftotext,
 )
+from process_exit import stated_exit
 
 from . import platform_support
 from .discovery import CODEX_CATALOG
@@ -266,7 +267,8 @@ def codex_sandbox_mode(codex: str) -> CodexSandbox:
     if result.returncode != 0:
         printed = reason_line(result.output)
         return CodexSandbox(
-            None, f"{probe} failed with exit code {result.returncode}" + (f": {printed}" if printed else "")
+            None,
+            f"{probe} failed with exit code {stated_exit(result.returncode)}" + (f": {printed}" if printed else ""),
         )
     found = CODEX_SANDBOX_MODE.search(result.output)
     return CodexSandbox(found.group(1)) if found else CodexSandbox(None, f"{probe} named no sandbox mode")
@@ -405,7 +407,7 @@ def probe(tool: Tool) -> Probe:
         # naming what the tool printed, on one line, or, when it printed nothing, its exit status alone.
         printed = reason_line(result.output)
         if result.returncode != 0:
-            found = f"failed with exit status {result.returncode}" + (f": {printed}" if printed else "")
+            found = f"failed with exit status {stated_exit(result.returncode)}" + (f": {printed}" if printed else "")
         else:
             found = f"printed no version, only: {printed}" if printed else "printed no version"
         refusal = f"version probe {found}; needs {format_version(tool.minimum)} or newer"

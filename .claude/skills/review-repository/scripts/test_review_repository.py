@@ -332,6 +332,7 @@ OUTSIDE_THE_BOUNDARY = {
     ),
     f"{SKILL_CORE}/suite_names.py": "tells a suite's file name from another, opening and starting nothing",
     f"{SKILL_CORE}/exit_calls.py": "reads the exit calls of a syntax tree it is given, opening and starting nothing",
+    f"{SKILL_CORE}/process_exit.py": "states an exit code it is given as text, opening and starting nothing",
     f"{SKILL_CORE}/exit_constants.py": (
         "reads the int constants of syntax trees it is given, opening and starting nothing; the importer reads each "
         "module the constants come from"

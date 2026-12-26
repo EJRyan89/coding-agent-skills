@@ -21,6 +21,7 @@ from flat_text import reason_line
 from git_client import GitClient, GitError, Runner
 from github_client import GitHubError, replace_undecodable
 from path_keys import path_key
+from process_exit import stated_exit
 from review_analyzers import reads_settings
 from review_documents import EXTRACTED_WHEN_TEXT, ExtractionRefused, document_diff, document_format, extract, locations
 from review_github import DiffOverLimit
@@ -220,7 +221,7 @@ def _checkout_diff(
                 raise PipelineError(f"{over}, and its diff in {checkout} is over {MAX_DIFF_BYTES:,} bytes")
             status = stream.wait()
             if status != 0:
-                reason = reason_line(stream.stderr()) or f"exit code {status}"
+                reason = reason_line(stream.stderr()) or f"exit code {stated_exit(status)}"
                 raise PipelineError(f"{over}, and git diff failed in {checkout}: {reason}")
     except GitError as exc:
         raise PipelineError(f"{over}, and git diff failed in {checkout}: {exc}") from exc
