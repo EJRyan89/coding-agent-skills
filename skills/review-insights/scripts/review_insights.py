@@ -993,15 +993,26 @@ def _missing_line(missing: list[dict[str, Any]]) -> list[str]:
     return [f"Records no longer in the archive: {len(missing)}, so these counts are not complete"] if missing else []
 
 
+def _replaced(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The decided recommendations of each synthesis another replaced, oldest synthesis first."""
+    synthesis = report["synthesis"]
+    superseded = synthesis["superseded"] if synthesis else []
+    return [item for run in superseded for item in run["recommendations"] if decided(item)]
+
+
+def _not_decidable(report: dict[str, Any], identifier: str) -> str:
+    """Why a report with no recommendation `identifier` takes no decision on it."""
+    if identifier in {item["id"] for item in (*report["not_raised"], *_replaced(report))}:
+        return (
+            f"{identifier} is an earlier decision this report keeps, not a recommendation it makes now, so it cannot "
+            "be decided again here"
+        )
+    return f"Unknown recommendation: {identifier}"
+
+
 def _render_earlier_decisions(report: dict[str, Any]) -> list[str]:
     """The decisions recorded on recommendations the report no longer makes, or nothing when there are none."""
-    synthesis = report["synthesis"]
-    replaced = [
-        item
-        for run in (synthesis["superseded"] if synthesis else [])
-        for item in run["recommendations"]
-        if decided(item)
-    ]
+    replaced = _replaced(report)
     if not report["not_raised"] and not replaced:
         return []
     lines = [
@@ -1708,7 +1719,7 @@ def decide(
         report = load_report(report_path)
         matching = [item for item in report["recommendations"] if item["id"] == recommendation_id]
         if len(matching) != 1:
-            raise InsightError(f"Unknown recommendation: {recommendation_id}")
+            raise InsightError(_not_decidable(report, recommendation_id))
         item = matching[0]
         shown_kind, shown, wanted = _shown_subject(category, analyzer, synthesized)
         if _as_printed(printed_subject(item)) != _as_printed(wanted):

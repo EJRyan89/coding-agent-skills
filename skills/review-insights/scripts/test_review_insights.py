@@ -2870,6 +2870,19 @@ class KeptDecisionTests(InsightFixture):
         kept = json.loads(json_path.read_text(encoding="utf-8"))["not_raised"]
         self.assertEqual([("REC-002", "deferred")], [(item["id"], item["decision"]) for item in kept])
 
+    def test_deciding_a_kept_decision_again_says_why_it_is_refused(self) -> None:
+        json_path = self.reviewed()
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        self.report()
+        before = json_path.read_bytes()
+        arguments = ("decide", "--report", str(json_path), "REC-001", "--category", "Correctness", "--flags", "none")
+        self.assertFailed(
+            self.run_main(*arguments, "rejected"),
+            "FAILED REC-001 is an earlier decision this report keeps, not a recommendation it makes now, so it cannot "
+            "be decided again here",
+        )
+        self.assertEqual(before, json_path.read_bytes())
+
     def test_kept_decisions_are_listed_by_their_number(self) -> None:
         json_path = self.reviewed()
         self.decide(json_path, "REC-002", "--category", "Style", "--flags", "none", "rejected")
