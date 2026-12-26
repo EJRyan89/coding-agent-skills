@@ -34,8 +34,8 @@ class Paths:
     # deployment's report reads this field, verify reads COPILOT_HOME again from the environment it starts Copilot CLI
     # with, and a canary home clears it. None is the .copilot folder of the home.
     copilot_home: Path | None = None
-    # CLAUDE_CONFIG_DIR as deploy.py's environment gives it, relative or empty included, or None when it is unset. Only
-    # the warning that Claude Code would not find a deployment reads it: nothing is written where it points.
+    # What claude_config gives. Only the warning that Claude Code would not find a deployment reads it: nothing is
+    # written where it points.
     claude_config: str | None = None
 
     @property
@@ -155,6 +155,12 @@ def copilot_home(environment: Mapping[str, str] | None = None) -> Path | None:
 # The variable that moves Claude Code's configuration directory from ~/.claude, and with it the personal skills and
 # agents Claude Code reads.
 CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
+
+
+def claude_config() -> str | None:
+    """CLAUDE_CONFIG_DIR as the environment gives it, relative or empty included, or None when it is unset."""
+    return os.environ.get(CLAUDE_CONFIG_DIR)
+
 
 CANARY_MARKER = ".deploy-canary-home"
 CANARY_MARKER_TEXT = (

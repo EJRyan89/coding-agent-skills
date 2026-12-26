@@ -21,6 +21,7 @@ from .paths import CLAUDE_CONFIG_DIR, COPILOT_HOME, Paths
 KINDS_ALLOWED = {
     "_fold_adapters.repeats_skill": "a runtime adapter is a thin pointer to its skill, so only its lines fold into "
     "its skill's",
+    "warn_claude_config": "skills and agents are the kinds Claude Code reads from its configuration directory",
 }
 
 

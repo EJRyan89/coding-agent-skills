@@ -170,7 +170,7 @@ Any program that reads the Agent Skills folder `~/.agents/skills/` loads these a
 
 ### Claude Code's configuration directory
 
-Claude Code reads personal skills and agents from `~/.claude` unless `CLAUDE_CONFIG_DIR` names another folder, a setting its documentation suggests for keeping several accounts side by side ([environment variables](https://code.claude.com/docs/en/env-vars)). It then reads the `skills` and `agents` folders of that folder and none of those under `~/.claude`. The deployer still installs under `~/.claude`, for the reason [Design](design.md#decisions) records, so a deployment, its dry run, and `python deploy.py check` warn when Claude Code would not find what is deployed. A value that is not an absolute path, or is empty, gets a warning of its own: Claude Code completes it from the directory each session starts in.
+Claude Code keeps its configuration in `~/.claude`, personal skills and agents among it, unless `CLAUDE_CONFIG_DIR` names another folder ([settings](https://code.claude.com/docs/en/settings)). It then reads the `skills` and `agents` folders of that folder and none of those under `~/.claude`. The deployer still installs under `~/.claude`, for the reason [Design](design.md#decisions) records, so a deployment, its dry run, and `python deploy.py check` warn when Claude Code would not find what is deployed. A value that is not an absolute path, or is empty, gets a warning of its own: Claude Code completes it from the directory each session starts in.
 
 To use the deployed skills with the variable set, make the two folders links to the ones under `~/.claude`. On macOS or Linux:
 

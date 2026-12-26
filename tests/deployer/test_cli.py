@@ -555,6 +555,22 @@ class ClaudeConfigTests(DeployerTestCase):
                 with self.subTest(claude_config=value, run=name):
                     self.assertNotIn("WARNING", result.output)
 
+    def test_an_item_not_deployed_yet_is_found_through_a_link_to_its_folder(self) -> None:
+        self.named.mkdir()
+        make_directory_link(self.named / "skills", self.skills_dir)
+        make_directory_link(self.named / "agents", self.claude_agents_dir)
+        self.assertFalse(self.skills_dir.exists() or self.claude_agents_dir.exists())
+        for name, result in self.runs(str(self.named)):
+            with self.subTest(run=name):
+                self.assertNotIn("WARNING", result.output)
+        self.make_skill("gamma", "Gamma")
+        for arguments in (["--dry-run"], []):
+            with self.subTest(new="gamma", arguments=arguments):
+                self.assertFalse((self.skills_dir / "gamma").exists())
+                output = self.deploy_ok("--all", *arguments, claude_config=str(self.named)).output
+                self.assertIn("gamma", output)
+                self.assertNotIn("WARNING", output)
+
     def test_only_the_folder_that_is_not_linked_is_named(self) -> None:
         self.named.mkdir()
         make_directory_link(self.named / "skills", self.skills_dir)
@@ -586,6 +602,12 @@ class ClaudeConfigTests(DeployerTestCase):
             with self.subTest(run=name):
                 self.assertIn(partly, unwrapped(result.stderr))
         make_directory_link(self.named / "skills" / "beta", self.skills_dir / "beta")
+        self.make_skill("gamma", "Gamma")
+        self.assertIn(
+            "Not linked: gamma. ",
+            unwrapped(self.deploy_ok("--all", "--dry-run", claude_config=str(self.named)).stderr),
+        )
+        make_directory_link(self.named / "skills" / "gamma", self.skills_dir / "gamma")
         for name, result in self.runs(str(self.named))[1:]:
             with self.subTest(run=name, linked="both"):
                 self.assertNotIn("WARNING", result.output)
