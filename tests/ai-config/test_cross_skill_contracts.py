@@ -58,9 +58,11 @@ HOME_VARIABLE, IGNORED_HOME_VARIABLE = ("USERPROFILE", "HOME") if sys.platform =
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 
-# The runtime canary calls a model, so the runner and the policies may name it only as a key of a catalogue named here
-# by its module and its name: a module-level dictionary literal names a file and runs nothing.
+# The runtime canary calls a model, so the runner and the policies may name it only within the path of its regression
+# suite, which CI runs and which starts none, or as a key of a catalogue named here by its module and its name: a
+# module-level dictionary literal names a file and runs nothing.
 CANARY = "runtime_canary"
+CANARY_SUITE = "tests/tools/test_runtime_canary.py"
 CANARY_CATALOGUES = {"tests/validation/tree_readers.py": "TREE_READERS"}
 
 
@@ -85,8 +87,7 @@ def _catalogue_keys(tree: ast.Module, name: str) -> list[ast.Constant]:
 
 def canary_mentions(source: str, module: str) -> list[int]:
     """Each line of `source`, the module at the repository path `module`, that names the runtime canary anywhere but
-    in a key of the catalogue CANARY_CATALOGUES names for that module: in a comment, a docstring, an import, a value,
-    or a key of any other dictionary."""
+    in CANARY_SUITE, written whole, or a key of the catalogue CANARY_CATALOGUES names for that module."""
     allowed: dict[int, int] = {}
     if (catalogue := CANARY_CATALOGUES.get(module)) is not None:
         for key in _catalogue_keys(ast.parse(source), catalogue):
@@ -95,7 +96,7 @@ def canary_mentions(source: str, module: str) -> list[int]:
     return [
         number
         for number, line in enumerate(source.splitlines(), start=1)
-        if line.count(CANARY) > allowed.get(number, 0)
+        if line.replace(CANARY_SUITE, "").count(CANARY) > allowed.get(number, 0)
     ]
 
 
@@ -456,9 +457,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("run the `runtime-canary` repository skill", change_skill)
         template = (REPOSITORY_ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8-sig")
         self.assertIn("the `runtime-canary` lines are below", template)
-        # Each run calls a model, so neither the runner nor a policy check may start it. The one mention allowed is a
-        # key of a catalogue CANARY_CATALOGUES names, such as the tree readers' entry for the canary's own git diff,
-        # which a policy reads as data and never imports or runs.
+        # Each run calls a model, so neither the runner nor a policy check may start it.
         runner = validation_programs()
         self.assertGreater(len(runner), 1)
         modules = {path.relative_to(REPOSITORY_ROOT).as_posix(): path for path in runner}
@@ -1595,8 +1594,9 @@ print(sorted(refused.items()))
 
 
 class CanaryMentionTests(unittest.TestCase):
-    """The one form the runner and the policies may name the runtime canary in: a key of a catalogue the gate names by
-    its module and its name, a module-level dictionary literal, which names a file and runs nothing."""
+    """The two forms the runner and the policies may name the runtime canary in: its regression suite's path, and a key
+    of a catalogue the gate names by its module and its name, a module-level dictionary literal, which names a file and
+    runs nothing."""
 
     CATALOGUE = 'TREE_READERS: dict[str, dict[str, str]] = {"tools/runtime_canary.py": {"changed_paths": "entries"}}\n'
 
@@ -1610,6 +1610,8 @@ class CanaryMentionTests(unittest.TestCase):
             "a key of another dictionary": 'OTHER = {"tools/runtime_canary.py": 1}\n',
             "a value of the catalogue": 'TREE_READERS = {"tools/a.py": "runtime_canary"}\n',
             "the catalogue inside a function": 'def build():\n    TREE_READERS = {"tools/runtime_canary.py": {}}\n',
+            "an import of its suite": "import test_runtime_canary\n",
+            "a run on its suite's own line": 'run("tools/runtime_canary.py", "tests/tools/test_runtime_canary.py")\n',
             "a comment beside the catalogue key": self.CATALOGUE + "# runtime_canary runs here\n",
         }
         for form, source in refused.items():
@@ -1621,6 +1623,12 @@ class CanaryMentionTests(unittest.TestCase):
         self.assertEqual(
             [], canary_mentions('TREE_READERS = {"tools/runtime_canary.py": {}}\n', "tests/validation/tree_readers.py")
         )
+
+    def test_a_selection_row_naming_the_suite_is_no_run_in_any_module(self) -> None:
+        row = '(("tests/fixtures/runtime-canary/*",), ("tests/tools/test_runtime_canary.py",)),\n'
+        for module in ("tests/validation/job_selection.py", "tests/validation/tree_readers.py"):
+            with self.subTest(module=module):
+                self.assertEqual([], canary_mentions(row, module))
 
     def test_the_catalogue_key_in_another_module_is_refused(self) -> None:
         self.assertEqual([1], canary_mentions(self.CATALOGUE, "tests/validation/workarounds.py"))

@@ -65,9 +65,10 @@ LINT_JOB = "static lint check (ruff check)"
 # folder, and every suite and reader table under tests/ for the samples each names; the audit-skill corpus suite lists
 # its fixture folder and runs audit-skill's scan on the skills its corpus.json names, as the source-tree audit suite
 # does on every skill; the skill-evaluation suite, which starts no model, lists its fixture folder and loads and judges
-# each scenario there; and the reader-output suite runs every recorded reader on its forms through
-# tools/reader_outputs.py and reads its records and reproductions, so a change to an ejryan89-skill-core module a reader
-# imports, which the suite's own imports reach only through the tool, runs it.
+# each scenario there; the runtime-canary suite, which starts none either, deploys its fixture folder; and the
+# reader-output suite runs every recorded reader on its forms through tools/reader_outputs.py and reads its records
+# and reproductions, so a change to an ejryan89-skill-core module a reader imports, which the suite's own imports
+# reach only through the tool, runs it.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
@@ -85,6 +86,7 @@ SANCTION_TABLE_SUITE = "tests/tools/test_mutation_gate_sanctions.py"
 VALIDATION_MODULE_SUITE = "tests/tools/test_mutation_gate_validation_modules.py"
 CAPTURED_SAMPLE_SUITE = "tests/tools/test_captured_samples.py"
 CORPUS_SUITE = "tests/audit-skill/test_audit_skill_corpus.py"
+RUNTIME_CANARY_SUITE = "tests/tools/test_runtime_canary.py"
 SKILL_EVALUATION_SUITE = "tests/tools/test_skill_evals.py"
 READER_OUTPUT_SUITE = "tests/malformed_input/test_reader_output_records.py"
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
@@ -100,9 +102,9 @@ SCANNED_CODE = (
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
-# Limit: a fixture the captured-sample, corpus, or skill-evaluation suite reads, or a skill's file the runtime-needs
-# or source-tree audit suite runs audit-skill on, is data a suite runs its module on, so a change to it can change
-# which of that module's mutants die, yet keeps the verdict, as it did before these rows.
+# Limit: a fixture the captured-sample, corpus, runtime-canary, or skill-evaluation suite reads, or a skill's file the
+# runtime-needs or source-tree audit suite runs audit-skill on, is data a suite runs its module on, so a change to it
+# can change which of that module's mutants die, yet keeps the verdict, as it did before these rows.
 WHOLE_TREE_SUITES = (
     ROUTING_SUITE,
     CROSS_SKILL_SUITE,
@@ -117,6 +119,7 @@ WHOLE_TREE_SUITES = (
     VALIDATION_MODULE_SUITE,
     CAPTURED_SAMPLE_SUITE,
     CORPUS_SUITE,
+    RUNTIME_CANARY_SUITE,
     SKILL_EVALUATION_SUITE,
 )
 # The folders skills sit in: a change anywhere in a skill reaches the suites in its scripts/.
@@ -146,8 +149,8 @@ REVIEW_PIPELINE_MODULES = tuple(
 # and a suite that reads the whole tree by a walk or a glob, such as the review routing
 # suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, the runner's suite
 # for the policy modules, the runtime-needs, source-tree audit, sanction-table, and validation-module suites, and the
-# captured-sample, corpus, and skill-evaluation suites, reads a changed file it never names. --changed adds them, so
-# no contributor has to remember them.
+# captured-sample, corpus, runtime-canary, and skill-evaluation suites, reads a changed file it never names. --changed
+# adds them, so no contributor has to remember them.
 CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("skills/*",), ("tests/deployer/test_rendering_locking.py",)),
     (
@@ -209,6 +212,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     # The captured-sample suite reads every suite and reader table under tests/, whose globs tests/*.py holds.
     (("tests/fixtures/captured-output/*", "tests/*.py"), (CAPTURED_SAMPLE_SUITE,)),
     (("tests/fixtures/audit-skill/*",), (CORPUS_SUITE,)),
+    (("tests/fixtures/runtime-canary/*",), (RUNTIME_CANARY_SUITE,)),
     (("tests/fixtures/skill-evals/*",), (SKILL_EVALUATION_SUITE,)),
     (
         ("tests/fixtures/reader-outputs/*", "skills/ejryan89-skill-core/scripts/*.py", "tools/reader_outputs.py"),
