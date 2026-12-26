@@ -925,7 +925,7 @@ class ToolchainPolicies(unittest.TestCase):
                 "## Runtime tool floors",
                 document,
                 rf"{RUNTIME_TITLES[runtime]} (?:(?:before|older than) )?(\d+(?:\.\d+)+)",
-                floors[RUNTIME_NAMES[runtime]],
+                floors.get(RUNTIME_NAMES[runtime], "missing from deployer/tools.py"),
             )
             for runtime, page in verify.SUPPORT.items()
             for document in ("docs/installation.md", page)
