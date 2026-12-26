@@ -2584,7 +2584,9 @@ class RecordingTests(InsightFixture):
         self.assertIn("RECOMMENDATION REC-002 Style findings=1 decision=deferred flags=none", lines)
         shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "8")
         _, lines = self.report()
-        self.assertEqual(["RECOMMENDATION REC-001 Correctness findings=1 decision=deferred flags=none"], lines)
+        self.assertEqual(
+            ["RECORDS_MISSING 1", "RECOMMENDATION REC-001 Correctness findings=1 decision=deferred flags=none"], lines
+        )
         self.commit("owner/repo", 9, ["Security"])
         _, lines = self.report()
         self.assertIn("RECOMMENDATION REC-003 Security findings=1 decision=deferred flags=none", lines)
@@ -2816,7 +2818,9 @@ class KeptDecisionTests(InsightFixture):
         for run in ("first", "second"):
             with self.subTest(run=run):
                 _, lines = self.report()
-                self.assertEqual(["RECOMMENDATION REC-002 Style findings=1 decision=deferred flags=none"], lines)
+                self.assertEqual(
+                    ["RECORDS_MISSING 1", "RECOMMENDATION REC-002 Style findings=1 decision=deferred flags=none"], lines
+                )
                 markdown = self.assertKept(json_path)
                 self.assertIn(
                     "Findings analyzed: 1\nRecords no longer in the archive: 1, so these counts are not complete\n",
@@ -2839,7 +2843,8 @@ class KeptDecisionTests(InsightFixture):
             with self.subTest(started=run):
                 shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
                 self.commit("owner/repo", 7, [category])
-                self.report()
+                _, lines = self.report()
+                self.assertEqual(f"RECORDS_MISSING {len(lost)}", lines[0])
                 markdown = self.assertKept(json_path)
                 self.assertIn(
                     f"\nRecords no longer in the archive: {len(lost)}, so these counts are not complete\n", markdown
@@ -2853,6 +2858,16 @@ class KeptDecisionTests(InsightFixture):
                     ],
                 )
                 lost.append(self.payload(json_path, "owner/repo"))
+
+    def test_the_line_on_missing_reviews_the_skill_names_follows_the_gap(self) -> None:
+        skill = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        [named] = re.findall(r"`(RECORDS_MISSING) <count>`", skill)
+        self.assertEqual(0, self.run_main("report", "--start", "2025-12-01", "--end", "2025-12-10")[0])
+        self.reviewed()
+        shutil.rmtree(self.archive / "owner" / "repo" / "pulls" / "7")
+        shutil.rmtree(self.archive / "owner" / "other" / "pulls" / "3")
+        _, lines = self.report()
+        self.assertEqual(["GAP 2025-12-11 2025-12-31", f"{named} 2"], lines)
 
     def test_an_archive_that_goes_away_after_every_record_was_moved_out_is_still_refused(self) -> None:
         json_path = self.reviewed()
@@ -2868,8 +2883,9 @@ class KeptDecisionTests(InsightFixture):
         json_path = self.reviewed()
         self.scope(["owner/other"])
         shutil.move(self.archive / "owner" / "repo", self.root / "aside")
-        self.report()
+        _, lines = self.report()
         # A repository out of the scope is not asked for, so its records are neither refused nor counted missing.
+        self.assertEqual(["RECOMMENDATION REC-002 Style findings=1 decision=deferred flags=none"], lines)
         self.assertNotIn("no longer in the archive", self.assertKept(json_path))
         shutil.move(self.root / "aside", self.archive / "owner" / "repo")
         self.scope(["Owner/Repo", "owner/other"])
