@@ -582,7 +582,8 @@ def _methods(module: types.ModuleType) -> dict[str, set[str]]:
 def held_shapes(*modules: types.ModuleType) -> dict[str, list[str]]:
     """Every shape the modules' patterns hold as each module uses them, by module and pattern: LEAD only where one is
     searched, and to its text's end where it is given to `fullmatch`; UNKNOWN for a pattern not read. A pattern its own
-    module never uses counts as searched."""
+    module never uses counts as searched. The shapes of each call a function makes are listed by themselves, so a reason
+    given for one call holds no other."""
     found: dict[str, list[str]] = {}
     for module in modules:
         methods = _methods(module)
@@ -596,7 +597,7 @@ def held_shapes(*modules: types.ModuleType) -> dict[str, list[str]]:
                 held.update(whole_line_shapes(re.compile(text, flags)))
             if held:
                 key = f"{module.__name__}.{label}"
-                found[key] = sorted(held.union(found.get(key, [])))
+                found[key] = sorted([*found.get(key, []), *held])
     return found
 
 
@@ -845,6 +846,21 @@ def test_a_pattern_passed_to_re_in_any_form_but_a_literal_or_module_string_is_un
         ("re.sub in spread", None, 0),
         ("re.match in joined", "[ \t]+xy", 0),
     ]
+
+
+def test_each_call_a_function_makes_is_held_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = (
+        "import re\n"
+        "def once(text, word):\n    return re.search(word, text), re.search('a', text)\n"
+        "def twice(text, word):\n    return re.search(word, text), re.search(f'{word}+', text)\n"
+    )
+    module = types.ModuleType("calling")
+    exec(compile(source, "calling", "exec"), vars(module))  # noqa: S102 - the fixture's own source, written above
+    monkeypatch.setattr(inspect, "getsource", lambda _module: source)  # the fixture has no file to read
+    assert held_shapes(module) == {
+        "calling.re.search in once": ["UNKNOWN"],
+        "calling.re.search in twice": ["UNKNOWN", "UNKNOWN"],
+    }
 
 
 def test_a_pattern_is_judged_by_how_its_module_uses_it(monkeypatch: pytest.MonkeyPatch) -> None:

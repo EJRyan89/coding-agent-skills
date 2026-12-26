@@ -926,6 +926,9 @@ or removed fails validation until its pattern follows it.
   `skills/curate-agent-memory/scripts/test_memory_audit.py::test_no_pattern_reads_a_run_of_a_memory_s_text_again`,
   `skills/ejryan89-code-review-core/scripts/test_review_reviewers.py::test_no_pattern_reads_a_run_of_a_reviewed_repository_s_text_again`,
   `tests/tools/test_release_notes.py::test_no_pattern_reads_a_run_of_a_commit_s_notes_again`,
+  `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::test_no_pattern_reads_a_run_of_a_pull_request_s_body_again`,
+  `skills/dotnet-dependencies/scripts/test_sdk_why.py::test_no_pattern_reads_a_run_of_the_sdk_s_output_again`,
+  `skills/dotnet-format/scripts/test_run_dotnet_format.py::test_no_pattern_reads_a_run_of_the_formatter_s_output_again`,
   `skills/ejryan89-skill-core/scripts/test_analyzer_config.py::test_a_property_line_s_blanks_are_read_once`,
   `skills/ejryan89-skill-core/scripts/test_markdown_sections.py::test_a_delimiter_row_s_blanks_are_read_once`,
   `tests/tools/test_release_notes.py::test_a_field_line_s_blanks_are_read_once`, and

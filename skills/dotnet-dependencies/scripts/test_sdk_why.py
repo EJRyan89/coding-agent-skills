@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from collections.abc import Sequence
@@ -12,8 +13,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import sdk_why
 from flat_text import REASON_CHARACTERS
 from sdk_why import Completed, SdkPath, Services, first_line, parse_why, run_why, why_command
+from test_pattern_shapes import assert_known_shapes, short_texts
 
 CYAN = "\x1b[38;5;14m"
 RESET = "\x1b[0m"
@@ -338,3 +341,20 @@ def test_a_long_error_after_part_of_an_answer_is_cut_to_one_bounded_line() -> No
     assert failure.startswith(f"{STATED}, then: error: xxx")
     assert failure.endswith("...")
     assert len(failure) == len(f"{STATED}, then: ") + REASON_CHARACTERS + 3
+
+
+def test_no_pattern_reads_a_run_of_the_sdk_s_output_again() -> None:
+    assert_known_shapes({}, sdk_why)
+
+
+def test_a_tree_line_is_read_as_the_earlier_pattern_read_it() -> None:
+    # parse_why reads each line without the blanks it ends with.
+    earlier = re.compile(r"^(?P<indent>[\s│]*)[├└]──\s+(?P<name>.+?)(?:\s+\(v(?P<version>[^)]+)\))?\s*$")
+    lines = [
+        *short_texts(["a", " ", "(v", "(", ")", "1"], 7, ["└── ", "├──"]),
+        *short_texts(["│", " ", "├── a", "└──", "─", "\t"], 5),
+    ]
+    for line in map(str.rstrip, lines):
+        found = earlier.match(line)
+        expected = found and (len(found["indent"]), found["name"], found["version"] or "")
+        assert sdk_why.tree_line(line) == expected, line

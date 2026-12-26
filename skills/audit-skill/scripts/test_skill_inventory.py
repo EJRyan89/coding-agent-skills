@@ -10572,7 +10572,7 @@ def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
         "skill_inventory.re.compile in powershell_views": (["UNKNOWN"], "a line break, one quote of a class, and an @"),
         "skill_inventory.re.finditer in subagent_mentions": (["UNKNOWN"], a_name),
         "skill_inventory.re.match in line_references": (["UNKNOWN"], a_name),
-        "skill_inventory.re.search in line_references": (["UNKNOWN"], a_name),
+        "skill_inventory.re.search in line_references": (["UNKNOWN", "UNKNOWN"], a_name),
         "skill_inventory.re.search in status_lines": (["UNKNOWN"], a_name),
     }
     assert_known_shapes(known, skill_inventory)
