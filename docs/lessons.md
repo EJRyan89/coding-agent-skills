@@ -2367,8 +2367,8 @@ brief repeats or stands in for.
   `tests/fixtures/skill-evals/curate-agent-memory/description`,
   `tests/fixtures/skill-evals/review-document/description`, `tests/fixtures/skill-evals/review-prs/description`, the
   trigger scenarios evaluate-skill runs on each model
-- **Search for:** `rg -n '^model:' -g SKILL.md`; `rg -n 'description [0-9]+/[0-9]+' -g skill-evaluations.md`, a row
-  whose description count passed fewer than it ran, on any model.
+- **Search for:** `rg -n '^model:' -g SKILL.md`; `rg -n 'description [0-9]+(/|&#47;)[0-9]+' -g skill-evaluations.md`, a
+  row whose description count, its slash plain or escaped, passed fewer than it ran, on any model.
 - **Caught by:** evaluate-skill's trigger scenarios, and use.
 - **Examples:** #1549, #2957, #2963, #2965
 
