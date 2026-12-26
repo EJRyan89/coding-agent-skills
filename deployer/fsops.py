@@ -20,6 +20,11 @@ from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only, whi
 
 from . import platform_support
 
+PLATFORM_ALLOWED = {
+    "chmod": "write_atomic() gives its temporary copy the mode the caller names before it replaces the target; "
+    "changing a permission is a filesystem write, so it belongs here, not in platform_support",
+}
+
 # The mode Python's open gives a new file, less the umask, which write_file gives each file it creates.
 NEW_FILE_MODE = 0o666
 
