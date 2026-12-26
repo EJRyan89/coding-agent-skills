@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "ci_disposition", "check": "K1", "disposition": "reported", "path": "shipping.go", "lines": [18], "severity": "SHOULD_FIX"},
+    {"kind": "ci_disposition", "check": "K2", "disposition": "unrelated"}
+  ]
+}

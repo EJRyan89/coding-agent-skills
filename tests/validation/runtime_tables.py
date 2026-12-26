@@ -24,6 +24,14 @@ from validation_support import REPOSITORY_ROOT, is_test_script, module_allowance
 MARKER = f"{runtime_support.__name__}.RuntimeTable"
 MARKER_MODULE = f"{SKILL_CORE_SCRIPTS}/{runtime_support.__name__}.py"
 RUNTIME_ALLOWANCE = "RUNTIME_ALLOWED"
+# Every table the repository marks, by its module.
+MARKED_TABLES = {
+    MARKER_MODULE: ("RUNTIME_TITLES", "RUNTIME_NAMES", "RUNTIME_CAPABILITIES"),
+    "deployer/discovery.py": ("LISTING_ARGUMENTS",),
+    "deployer/verify.py": ("SUPPORT",),
+    "tools/runtime_canary.py": ("KEPT", "MENTION", "USER_ONLY_UNSUPPORTED"),
+    "tools/runtime_command_lines.py": ("SESSION_STARTED",),
+}
 
 
 def _is_marker(annotation: ast.expr, aliases: dict[str, str], name: str) -> bool:
@@ -177,7 +185,7 @@ class RuntimeTablePolicies(unittest.TestCase):
         # A runtime added to runtime_support.RUNTIMES then fails every table that has no entry for it.
         self.assertEqual([], runtime_table_problems(REPOSITORY_ROOT, RUNTIMES))
 
-    def test_the_policy_finds_the_tables_runtime_support_marks(self) -> None:
+    def test_the_policy_finds_the_tables_the_repository_marks(self) -> None:
         # A regression in how the marker is recognised would otherwise pass the check above on no tables at all.
-        expected = [f"{MARKER_MODULE} RUNTIME_TITLES", f"{MARKER_MODULE} RUNTIME_CAPABILITIES"]
+        expected = [f"{module} {table}" for module, tables in MARKED_TABLES.items() for table in tables]
         self.assertEqual([], unfound_tables(REPOSITORY_ROOT, expected))

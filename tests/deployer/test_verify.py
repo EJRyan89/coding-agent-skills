@@ -748,6 +748,13 @@ class ParsingTests(unittest.TestCase):
             ([EXECUTABLES["copilot"], "skill", "list", "--json"], cwd, {"HOME": "C:/h"}, [], False), copilot
         )
 
+    def test_a_runtime_whose_listing_has_no_reader_is_refused_rather_than_read_as_copilots(self) -> None:
+        runtimes = Runtimes()
+        runtimes.answers = {"codex": [codex_answer()], "copilot": [copilot_answer()]}
+        listed = mock.patch.object(discovery, "listing_command", return_value=[EXECUTABLES["copilot"]])
+        with listed, self.assertRaisesRegex(ValueError, "no reader for the skill listing of pi"):
+            discovery.discover("pi", EXECUTABLES["copilot"], Path("C:/work"), {}, talk=runtimes)
+
 
 # git's repository-selecting variables, written out here rather than read from ejryan89-skill-core.
 REPOSITORY_SELECTING = (
