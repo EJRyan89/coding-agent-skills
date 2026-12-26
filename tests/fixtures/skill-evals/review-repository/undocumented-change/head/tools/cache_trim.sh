@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Trim the report cache to its newest entries.
+# Trim the report cache to its newest entries, the ones modified last.
 set -euo pipefail
 
 keep=50
@@ -10,5 +10,5 @@ caches=("$folder"/*.cache)
 [ "${#caches[@]}" -gt "$keep" ] || exit 0
 ls -1t -- "${caches[@]}" | tail -n "+$((keep + 1))" |
   while IFS= read -r path; do
-    rm -f -- "$path"
+    rm -- "$path"
   done
