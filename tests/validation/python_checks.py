@@ -58,7 +58,7 @@ from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within, relative_within
-from python_names import TYPE_PARAMETERS, chosen_callee
+from python_names import TYPE_PARAMETERS, chosen_callee, parent_nodes, string_literal
 from runtime_support import names_git
 from text_lines import text_lines
 from toolchain import find_mypy, find_ruff, mypy_job, ruff_job
@@ -886,8 +886,7 @@ def _empty_option_values(tree: ast.Module) -> list[tuple[int, str | None, str]]:
             continue
         if node.func.attr != "add_argument":
             continue
-        first = node.args[0] if node.args else None
-        option = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+        option = string_literal(node.args[0]) if node.args else None
         found += [
             (node.lineno, option, keyword.arg)
             for keyword in node.keywords
@@ -2648,7 +2647,7 @@ def _presence_module_values(
 def _presence_answers(tree: ast.Module, aliases: dict[str, str]) -> Iterator[tuple[ast.AST, str, str]]:
     """Each node where a failed stat, listing, read, or removal is read as nothing there, or a refusal names something
     of another kind as missing, with its scope and its refusal."""
-    parents = _parents(tree)
+    parents = parent_nodes(tree)
     bindings = _scope_bindings(tree, parents)
     raising = _raising_ifs(tree, parents)
     subjects = _match_subjects(tree, bindings)
@@ -4147,7 +4146,7 @@ def _referenced_undeclared(
 ) -> list[tuple[int, str, str]]:
     """Each foreign function a module binds, passes, returns, or stores, which a caller anywhere may call with
     arguments, with no argtypes or no restype assigned; one a refused call names is reported at that call alone."""
-    parents = _parents(tree)
+    parents = parent_nodes(tree)
     aliases = import_aliases(tree)
     found: list[tuple[int, str, str]] = []
     for node, scope in scoped_nodes(tree.body):
@@ -7982,11 +7981,6 @@ DIRECT_KEYWORDS = {
 }
 
 
-def _parents(tree: ast.AST) -> dict[int, ast.AST]:
-    """Each node's parent, by the child's id."""
-    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-
-
 def _annotation_ids(tree: ast.AST) -> set[int]:
     """The id of every node inside an annotation: a parameter's, a return's, or an annotated assignment's."""
     roots: list[ast.expr] = []
@@ -8010,8 +8004,7 @@ def _literal_lookup(call: ast.Call) -> str | None:
     """The attribute a NAME_LOOKUPS call names by a string literal second argument, unpacking nothing, or None."""
     if len(call.args) < 2 or call.keywords or any(isinstance(argument, ast.Starred) for argument in call.args):
         return None
-    name = call.args[1]
-    return name.value if isinstance(name, ast.Constant) and isinstance(name.value, str) else None
+    return string_literal(call.args[1])
 
 
 def _reference(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
@@ -8150,7 +8143,7 @@ def indirection_problems(root: Path, files: list[Path]) -> list[str]:
     problems: list[str] = []
     for name, tree in _policy_trees(root, files, problems, "indirection"):
         resolver = CallableResolver(tree)
-        parents = _parents(tree)
+        parents = parent_nodes(tree)
         modules = _imported_modules(tree)
         aliases = import_aliases(tree)
         reads = _reads_by_pattern(tree, resolver, aliases)
@@ -8204,11 +8197,6 @@ CTYPES_TYPE_SOURCES = ("ctypes.", "_ctypes.", "ctypes_bindings.")
 CTYPES_TYPE_MAKERS = frozenset({"ctypes.POINTER", "_ctypes.POINTER"})
 
 
-def _literal_text(node: ast.AST | None) -> str | None:
-    """The text of a string literal, or None."""
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
-
-
 def _set_names(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> Iterator[tuple[str, bool]]:
     """Each name a node sets or deletes by its name, with whether it is an object's attribute: an attribute stored to
     or deleted, or a name a call given as a literal when the call's function is an ATTRIBUTE_SETTERS function or
@@ -8225,9 +8213,9 @@ def _set_names(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str
         callees = {spelled} | _callees(node.func, resolver, aliases)
         callees |= {_reference(operand, resolver, aliases) for operand in given}
         if {callee.rpartition(".")[2] for callee in callees} & ATTRIBUTE_SETTERS:
-            yield from ((text, True) for argument in given if (text := _literal_text(argument)) is not None)
+            yield from ((text, True) for argument in given if (text := string_literal(argument)) is not None)
     elif isinstance(node, ast.Dict):
-        yield from ((text, False) for key in node.keys if (text := _literal_text(key)) is not None)
+        yield from ((text, False) for key in node.keys if (text := string_literal(key)) is not None)
     elif isinstance(node, ast.keyword) and node.arg is not None:
         yield node.arg, False
 
@@ -8638,7 +8626,7 @@ def policed_call_problems(root: Path, files: list[Path]) -> list[str]:
     problems: list[str] = []
     for name, tree in _policy_trees(root, files, problems, "policed-call"):
         resolver = CallableResolver(tree)
-        parents = _parents(tree)
+        parents = parent_nodes(tree)
         aliases = import_aliases(tree)
         names = _ModuleNames(resolver, aliases, _spelled_names(tree))
         found: list[tuple[int, str, str]] = []

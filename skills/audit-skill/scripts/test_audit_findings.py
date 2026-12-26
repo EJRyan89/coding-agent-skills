@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -29,6 +30,7 @@ import review_config
 import skill_inventory
 from git_client import GitClient, GitError
 from review_records import validate_adapter_result
+from test_pattern_shapes import THEMATIC_BREAK, assert_known_shapes, assert_matched_alike, short_texts
 
 SKILLS = Path(__file__).resolve().parents[2]
 
@@ -679,3 +681,13 @@ def test_a_result_the_core_refuses_fails_and_writes_nothing(tmp_path: Path) -> N
     assert code == 1
     assert lines == ["FAILED the findings are not a valid reviewer result: refused"]
     assert not (tmp_path / "out" / "report.findings.json").exists()
+
+
+def test_no_pattern_reads_a_run_of_a_report_s_text_again() -> None:
+    assert_known_shapes({"audit_findings.THEMATIC_BREAK": THEMATIC_BREAK}, audit_findings)
+
+
+def test_a_finding_s_anchor_is_read_as_the_earlier_pattern_read_it() -> None:
+    earlier = re.compile(r"\[(?P<file>[^\]\n]+):(?P<line>[^\]\n:]+)\][ \t]+(?P<text>.*\S)[ \t]*")
+    texts = short_texts("a:] \t\n", 5, ("[", "[a:1]", "[a:1] "))
+    assert_matched_alike(earlier, audit_findings.ANCHORED, "fullmatch", texts)

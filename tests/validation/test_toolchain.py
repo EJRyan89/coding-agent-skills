@@ -5,6 +5,7 @@ Each policy fails on a violating input and passes on a conforming one.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import os
 import re
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import toolchain
 from job_pool import Terminated
 from toolchain import (
+    DEVELOPMENT_LOCK,
     NO_TESTED_PLATFORMS,
     PREREQUISITES,
     fence_install_problems,
@@ -34,6 +36,7 @@ from toolchain import (
     locked_requirements,
     missing_prerequisites,
     outdated_prerequisites,
+    package_name,
     platform_table_problems,
     powershell_json,
     read_tool_version,
@@ -42,6 +45,7 @@ from toolchain import (
     requirements_problems,
     tool_versions,
 )
+from validation_support import REPOSITORY_ROOT
 
 from deployer import platform_support, tools
 
@@ -165,7 +169,7 @@ class ToolchainFixtures(unittest.TestCase):
                 "winget install --id koalaman.shellcheck",
                 "  - PowerShell 7 (pwsh): its version could not be read; the floor is 7.0 in "
                 "docs/dependency-updates.md: winget install --id Microsoft.PowerShell --installer-type wix",
-                "  - ruff 0.17.0 is older than the floor 0.17.7 in docs/dependency-updates.md: "
+                "  - ruff 0.17.0 is older than the floor 0.17.8 in docs/dependency-updates.md: "
                 "python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
             ],
             outdated_prerequisites(
@@ -176,7 +180,7 @@ class ToolchainFixtures(unittest.TestCase):
         self.assertEqual(
             [],
             outdated_prerequisites(
-                {BASH: (5, 2), "ShellCheck": (0, 9, 0), "PowerShell 7 (pwsh)": (7, 5, 3), "ruff": (0, 17, 7)},
+                {BASH: (5, 2), "ShellCheck": (0, 9, 0), "PowerShell 7 (pwsh)": (7, 5, 3), "ruff": (0, 17, 8)},
                 (3, 14, 0),
             ),
         )
@@ -317,6 +321,28 @@ def test_a_lock_that_departs_from_its_input_or_the_development_lock_fails() -> N
     ]
     shared = {"pytest": toolchain.Locked("9.1.1", frozenset({FIRST_HASH}))}
     assert len(lock_problems(LOCK, "", shared)) == 1
+
+
+def test_a_lock_without_what_a_package_needs_on_windows_alone_fails() -> None:
+    pytest_alone = LOCK + f"pytest==9.1.1 \\\n    {FIRST_HASH}\n"
+    assert lock_problems(pytest_alone, "") == [
+        "the lock holds pytest, which needs colorama on Windows, and not colorama, as a lock compiled elsewhere "
+        "leaves it out: copy its entry back, as docs/dependency-updates.md says"
+    ]
+    assert lock_problems(pytest_alone + f"colorama==0.4.6 \\\n    {FIRST_HASH}\n", "") == []
+
+
+def test_each_requirement_the_development_packages_have_on_one_platform_is_in_the_table() -> None:
+    # The installed packages' own metadata: a requirement marked for a platform, and for no extra, which no lock asks.
+    locked, _ = locked_requirements((REPOSITORY_ROOT / DEVELOPMENT_LOCK).read_text(encoding="utf-8"))
+    found = {
+        name: package_name(re.split(r"[^\w.-]", requirement)[0])
+        for name in locked
+        for requirement in importlib.metadata.requires(name) or []
+        if re.search(r"\b(?:sys_platform|platform_system|os_name)\b", requirement) and "extra ==" not in requirement
+    }
+    assert found == {"pytest": "colorama"}
+    assert found == toolchain.WINDOWS_REQUIREMENTS
 
 
 def test_a_workflow_installs_only_its_locks_with_hash_checking() -> None:

@@ -35,6 +35,7 @@ from git_client import GitClient, GitError, GitResult, subcommand, subprocess_ru
 from git_worktrees import list_worktrees
 from github_client import Backoff, CommandResult, GitHubClient, GitHubError
 from review_records import RecordError
+from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 
 # Imported by name, since mypy checks this folder from inside it, where the deployer the pool imports does not resolve;
 # the runner, whose report the script reads, likewise.
@@ -3567,3 +3568,12 @@ def test_a_folder_and_a_link_to_it_are_one_path_in_either_order(tmp_path: Path) 
     assert shepherd.same_path(link, target)
     assert shepherd.same_path(target, link)
     assert not shepherd.same_path(link, other)
+
+
+def test_no_pattern_reads_a_run_of_a_pull_request_s_body_again() -> None:
+    assert_known_shapes({}, shepherd)
+
+
+def test_a_hold_line_s_reason_is_read_as_the_earlier_pattern_read_it() -> None:
+    earlier = re.compile(r"Shepherd-hold:[ \t]*(.*?)[ \t]*")
+    assert_matched_alike(earlier, shepherd.HOLD_LINE, "fullmatch", short_texts("a: \t", 6, ("Shepherd-hold:",)))

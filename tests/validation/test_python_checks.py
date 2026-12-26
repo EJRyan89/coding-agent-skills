@@ -9630,9 +9630,7 @@ def _validation_readers() -> dict[str, tuple[Callable[[Path], bool], Callable[[]
     checkout."""
     import duplication
     import fsops_platform
-    import kinds_table
     import markdown_links
-    import refusal_steps
     import shell_targets
     import skill_grants
     import skill_layout
@@ -9751,15 +9749,9 @@ def _validation_readers() -> dict[str, tuple[Callable[[Path], bool], Callable[[]
             at(*suite_discovery.policy_module_files(root)[:1]),
             lambda: suite_discovery.pool_shared_state_problems(root),
         ),
-        "kinds_table._scanned_files": (at(root / "deploy.py"), lambda: kinds_table._scanned_files(root)),
-        "refusal_steps._scanned_files": (at(root / "deploy.py"), lambda: refusal_steps._scanned_files(root)),
         "fsops_platform._platform_scanned_files": (
             at(root / "tools" / "worktrees.py"),
             lambda: fsops_platform._platform_scanned_files(root),
-        ),
-        "fsops_platform._writes_scanned_files": (
-            at(root / "deploy.py"),
-            lambda: fsops_platform._writes_scanned_files(root),
         ),
         "python_checks.imports_a_sibling": (
             # python_checks imports call_tables, beside it, before any other sibling.
@@ -9807,6 +9799,10 @@ def _validation_readers() -> dict[str, tuple[Callable[[Path], bool], Callable[[]
             lambda: suite_discovery.pytest_configuration_problems(root),
         ),
         "suite_discovery.RepositoryModules.resolve": (at(sibling), resolve_alone),
+        "validation_support.deployer_files": (
+            at(root / "deploy.py"),
+            lambda: validation_support.deployer_files(root),
+        ),
         "validation_support.repository_files": (
             at(root / "deploy.py"),
             lambda: validation_support.repository_files(root),

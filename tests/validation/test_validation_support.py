@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
@@ -41,8 +42,10 @@ from validation_support import (
     bound_values,
     call_argument,
     call_arguments,
+    code_files,
     constant_attribute,
     continued_lines,
+    deployer_files,
     docstring_ids,
     fence_body_line,
     fence_holders,
@@ -1057,6 +1060,25 @@ class RepositoryFilesFixtures(unittest.TestCase):
             # Outside any repository git cannot list them.
             with self.assertRaisesRegex(ReleaseNotesError, "git ls-files -z --others --exclude-standard failed"):
                 untracked_paths(Path(temporary))
+
+
+def test_the_deployer_s_files_are_its_entry_point_and_every_module_of_its_package_in_path_order(tmp_path: Path) -> None:
+    assert deployer_files(tmp_path) == []
+    names = ("deploy.py", "deployer/__init__.py", "deployer/plan.py", "deployer/sub/kinds.py")
+    write_fixture_tree(tmp_path, dict.fromkeys((*names, "deployer/notes.md", "tools/worktrees.py", "conftest.py"), ""))
+    assert [path.relative_to(tmp_path).as_posix() for path in deployer_files(tmp_path)] == list(names)
+
+
+def test_code_files_leaves_out_the_suites_the_fixtures_and_the_root_conftest(tmp_path: Path) -> None:
+    read = ["deploy.py", "tools/lint.sh", "tools/nested/conftest.py", "tools/worktrees.py"]
+    left_out = ["conftest.py", "tests/fixtures/tool.py", "tests/fixtures/tool.sh", "tools/notes.md", "tools/test_x.py"]
+    files = [tmp_path / name for name in sorted([*read, *left_out], reverse=True)]
+
+    def names(suffixes: Collection[str]) -> list[str]:
+        return [path.relative_to(tmp_path).as_posix() for path in code_files(tmp_path, files, suffixes)]
+
+    assert names({".py", ".sh"}) == read
+    assert names({".py"}) == [name for name in read if name.endswith(".py")]
 
 
 def test_each_shell_continues_a_command_by_its_one_mark() -> None:

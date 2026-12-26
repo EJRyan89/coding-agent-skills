@@ -36,7 +36,7 @@ LIST_MARKER = rf"(?:{BULLET_MARKER}|{ORDERED_MARKER})"
 # bullet or an ordered marker numbered 1, and only with text after it; any other ordered line continues the paragraph.
 INTERRUPTING_LIST_MARKER = rf"(?:{BULLET_MARKER}|0{{0,8}}1[.)])"
 # A line that opens a list item: any indentation, the marker, then a space or a tab before its text.
-LIST_ITEM = re.compile(rf"[ \t]*(?P<marker>{LIST_MARKER})[ \t]+(?P<text>.*)")
+LIST_ITEM = re.compile(rf"[ \t]*(?P<marker>{LIST_MARKER})[ \t]++(?P<text>.*+)")
 # A list marker where it stands in a line, with the spaces and tabs after it, at least one: matched at an index, so a
 # reader of a line's nested markers reads each once.
 LIST_MARKER_AT = re.compile(rf"(?P<marker>{LIST_MARKER})[ \t]+")
@@ -62,7 +62,7 @@ BACKTICK_RUN = re.compile(r"`+")
 # backticks or tildes, and its info string. Whitespace is read once, after each marker, so no run of it can be split
 # between two markers and the match stays linear.
 FENCE_OPENER = re.compile(
-    rf"(?P<container>[ \t]*(?:(?:>|{LIST_MARKER}[ \t])[ \t]*)*)(?P<marker>`{{3,}}|~{{3,}})(?P<info>.*)"
+    rf"(?P<container>[ \t]*(?:(?:>|{LIST_MARKER}[ \t])[ \t]*)*)(?P<marker>`{{3,}}+|~{{3,}}+)(?P<info>.*+)"
 )
 QUOTE_MARKER = re.compile(r"[ \t]*>[ \t]?")
 # Every label a fence of commands or a program may carry, by the language it names: the POSIX shells, fish, and cmd,
@@ -475,7 +475,7 @@ def _walk(lines: list[str]) -> _Walker:
 
 
 # A fence's run and info string, once the containers that hold its line and its indentation are read.
-FENCE_RUN = re.compile(r"(?P<marker>`{3,}|~{3,})(?P<info>.*)")
+FENCE_RUN = re.compile(r"(?P<marker>`{3,}+|~{3,}+)(?P<info>.*+)")
 # How the container stack names a blockquote, beside the width of each list item's content past the content that holds
 # the item, which is never negative.
 QUOTE_CONTAINER = -1

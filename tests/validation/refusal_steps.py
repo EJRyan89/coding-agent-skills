@@ -97,9 +97,11 @@ from pathlib import Path
 
 import file_presence
 from memoized_walk import MemoizedWalk
+from python_names import parent_nodes
 from validation_support import (
     BUILTIN_NAMES,
     REPOSITORY_ROOT,
+    deployer_files,
     import_aliases,
     module_allowance,
     module_statements,
@@ -122,12 +124,6 @@ STEPLESS = {"deployer.errors.Cancelled": "a cancellation is the user's own act, 
 # refusal its every caller adds the step to, or one caught beside it that never reaches the user, and a printed ERROR
 # line whose step its callers print.
 STEP_ALLOWANCE = "STEP_ALLOWED"
-
-
-def _scanned_files(root: Path) -> list[Path]:
-    """The deployer's code: deploy.py and every module of the deployer package."""
-    files = [root / "deploy.py", *file_presence.matching(root / "deployer", "**/*.py")]
-    return [path for path in files if file_presence.is_present(path, other_is_absent=True)]
 
 
 def _aliases(tree: ast.Module, name: str) -> dict[str, str]:
@@ -240,7 +236,7 @@ class _Refusals:
         self.refusals = refusals
         self.excused = excused
         self.program = program or _Program()
-        self.parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        self.parents = parent_nodes(tree)
 
     def called(self, node: ast.expr) -> str | None:
         """The dotted class or function a call's target names, a bare name standing for its own module's."""
@@ -302,7 +298,7 @@ class _Refusals:
             # A name the function neither binds nor changes is the module's, such as a remedy held in a constant.
             bindings = self._bindings(self._enclosing(holder, (ast.Module,)), name.id)
         binding = bindings[0] if bindings and len(bindings) == 1 else None
-        statement = self.parents.get(binding) if binding is not None else None
+        statement = self.parents.get(id(binding)) if binding is not None else None
         return statement if isinstance(statement, (ast.Assign, ast.AnnAssign)) else None
 
     def _handed_on(self, holder: ast.AST, name: str) -> bool:
@@ -319,7 +315,7 @@ class _Refusals:
     def _read_in_place(self, node: ast.Name) -> bool:
         """Whether a read of a name only reads the list it holds, as LIST_READS reads it: a loop or a comprehension
         reads it only as what it iterates over."""
-        parent = self.parents.get(node)
+        parent = self.parents.get(id(node))
         if isinstance(parent, (ast.For, ast.AsyncFor, ast.comprehension)):
             return parent.iter is node
         if isinstance(parent, (ast.Subscript, ast.Attribute)):
@@ -345,7 +341,7 @@ class _Refusals:
         if not (isinstance(value, ast.Attribute) and value.attr == "lines" and isinstance(value.value, ast.Name)):
             return False
         bound = value.value.id
-        node = self.parents.get(call)
+        node = self.parents.get(id(call))
         while node is not None and not isinstance(node, DEFINITIONS):
             # A bare `except:` binds no name, so only a clause with a type can bind the one the lines are read from.
             if isinstance(node, ast.ExceptHandler) and node.name == bound and node.type is not None:
@@ -363,14 +359,14 @@ class _Refusals:
                     )
                     and not self._guards_stepless(node)
                 )
-            node = self.parents.get(node)
+            node = self.parents.get(id(node))
         return False
 
     def _guards_stepless(self, handler: ast.ExceptHandler) -> bool:
         """Whether the `try` body an `except` clause guards may raise a refusal that ends without its step: it reaches
         a function a STEP_ALLOWED excuses, whose callers add the step, or a cancellation, which needs none, directly or
         through the deployer's own functions, or calls what the policy cannot follow (`_call_reaches_stepless`)."""
-        guarded = self.parents.get(handler)
+        guarded = self.parents.get(id(handler))
         body = guarded.body if isinstance(guarded, (ast.Try, ast.TryStar)) else []
         return self._reaches_stepless(body, set())
 
@@ -413,7 +409,7 @@ class _Refusals:
     def _enclosing(self, node: ast.AST, kinds: tuple[type[ast.AST], ...]) -> ast.AST:
         """The innermost ancestor of one of the kinds; the module holds every node."""
         while not isinstance(node, kinds):
-            node = self.parents[node]
+            node = self.parents[id(node)]
         return node
 
 
@@ -686,11 +682,11 @@ class _Printed:
         passing over further ERROR lines and every statement PASSED_OVER names."""
         statement: ast.AST = call
         while not isinstance(statement, ast.stmt):
-            statement = self.reader.parents[statement]
+            statement = self.reader.parents[id(statement)]
         block = next(
             (
                 body
-                for _, body in ast.iter_fields(self.reader.parents.get(statement, statement))
+                for _, body in ast.iter_fields(self.reader.parents.get(id(statement), statement))
                 if isinstance(body, list) and statement in body
             ),
             [],
@@ -755,8 +751,7 @@ def refusal_step_problems(root: Path) -> list[str]:
     it and never reaches the user.
     """
     problems: list[str] = []
-    ordered = sorted(_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
-    trees = [(name, tree) for _, name, tree in python_trees(ordered, root, problems)]
+    trees = [(name, tree) for _, name, tree in python_trees(deployer_files(root), root, problems)]
     if not _defines_refusal(trees):
         # Without the class no call is read as a refusal, so an empty pass would only mean nothing was looked at.
         problems.append(

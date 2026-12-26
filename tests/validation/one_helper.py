@@ -271,6 +271,7 @@ import working_tree_changes
 from fsops_platform import PATH_KEEPING_CALLS
 from kinds_table import LOOKUP_METHODS
 from python_checks import GLOB_METHODS, formatted_modules, sanctioned_problems
+from python_names import parent_nodes, string_literal
 from suite_discovery import suite_python_modules
 from validation_support import (
     REPOSITORY_ROOT,
@@ -370,8 +371,7 @@ def _module(path: str, tree: ast.Module) -> Module:
             functions.add(scope)
         elif isinstance(node, ast.ClassDef):
             classes.add(scope)
-    enclosing = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    return Module(path, tree, CallableResolver(tree), functions, classes, enclosing)
+    return Module(path, tree, CallableResolver(tree), functions, classes, parent_nodes(tree))
 
 
 def _enclosing(scope: str, name: str, defined: set[str]) -> str | None:
@@ -670,10 +670,6 @@ def _module_strings(tree: ast.Module) -> dict[str, ast.Constant]:
     }
 
 
-def _string(node: ast.AST) -> str | None:
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
-
-
 def _compared(node: ast.AST) -> list[ast.expr]:
     """The literals a comparison or a call of a str method reads text against."""
     if isinstance(node, ast.Compare) and any(isinstance(op, COMPARISONS) for op in node.ops):
@@ -711,7 +707,7 @@ def module_closing_problems(name: str, tree: ast.Module) -> list[str]:
             if called in PATTERN_FUNCTIONS and node.args:
                 argument = node.args[0]
                 literal = strings.get(argument.id) if isinstance(argument, ast.Name) else argument
-                text = None if literal is None else _string(literal)
+                text = None if literal is None else string_literal(literal)
                 if text is not None and finds_closing_reference(text):
                     found.append(
                         (
@@ -732,7 +728,7 @@ def module_closing_problems(name: str, tree: ast.Module) -> list[str]:
             ):
                 found.append((node.lineno, f"{scope} matches CLOSING_REFERENCE over one text; {READ_ONE_TEXT}"))
         for compared in _compared(node):
-            text = _string(compared)
+            text = string_literal(compared)
             if text is not None and closing_references.CLOSING_START.search(text):
                 found.append(
                     (
@@ -780,7 +776,7 @@ READ_STATUS = (
 def _spelled(element: ast.expr, strings: Mapping[str, ast.Constant]) -> str | None:
     """The string an element spells, a literal or a name the module binds once to one, or None."""
     literal = strings.get(element.id) if isinstance(element, ast.Name) else element
-    return None if literal is None else _string(literal)
+    return None if literal is None else string_literal(literal)
 
 
 def git_arguments(node: ast.expr, strings: Mapping[str, ast.Constant]) -> list[str] | None:
@@ -1043,12 +1039,8 @@ def spelled_text(node: ast.AST) -> str | None:
     """The text a string literal or an f-string spells, each formatted value read as FORMATTED; None for anything
     else."""
     if isinstance(node, ast.JoinedStr):
-        return "".join(_string(part) or FORMATTED for part in node.values)
-    return _string(node)
-
-
-def _parents(tree: ast.Module) -> dict[int, ast.AST]:
-    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        return "".join(string_literal(part) or FORMATTED for part in node.values)
+    return string_literal(node)
 
 
 def _bound_name(call: ast.Call, parents: Mapping[int, ast.AST]) -> str | None:
@@ -1084,7 +1076,7 @@ def module_pull_files_problems(tree: ast.Module) -> list[tuple[int, str, str]]:
     """Each place a module spells GitHub's files endpoint of a pull request, and each call of the helper's reader whose
     listing its scope does not bind to a name and check with every one of LISTING_CHECKS, as its line, its scope, and
     its refusal."""
-    parents = _parents(tree)
+    parents = parent_nodes(tree)
     checked: dict[str, dict[str, set[str]]] = {}
     calls: list[tuple[ast.Call, str]] = []
     found: list[tuple[int, str, str]] = []
@@ -1328,9 +1320,9 @@ READ_REVIEW_IDENTITY = (
 
 def reads_record_head(node: ast.AST) -> bool:
     """Whether a node is a record's head as RECORD_HEAD spells it: `<expression>["pull_request"]["head_sha"]`."""
-    if not isinstance(node, ast.Subscript) or _string(node.slice) != RECORD_HEAD[1]:
+    if not isinstance(node, ast.Subscript) or string_literal(node.slice) != RECORD_HEAD[1]:
         return False
-    return isinstance(node.value, ast.Subscript) and _string(node.value.slice) == RECORD_HEAD[0]
+    return isinstance(node.value, ast.Subscript) and string_literal(node.value.slice) == RECORD_HEAD[0]
 
 
 def _holds_head(node: ast.AST, heads: set[str]) -> bool:
@@ -1430,10 +1422,10 @@ def _replacement_text(node: ast.AST, strings: Mapping[str, ast.Constant]) -> str
     if isinstance(node, ast.Lambda):
         return _replacement_text(node.body, strings)
     if isinstance(node, ast.Name) and node.id in strings:
-        return _string(strings[node.id])
+        return string_literal(strings[node.id])
     if isinstance(node, ast.JoinedStr):
-        return "".join(_string(part) or FILLED_IN for part in node.values)
-    return _string(node)
+        return "".join(string_literal(part) or FILLED_IN for part in node.values)
+    return string_literal(node)
 
 
 def _mapped_values(argument: ast.expr) -> list[ast.expr]:
