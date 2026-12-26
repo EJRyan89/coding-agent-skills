@@ -8980,6 +8980,56 @@ def test_the_synthesis_fixture_plants_its_signals_in_the_input_and_leaves_the_ou
     assert tree_bytes(SYNTHESIS) == committed
 
 
+def test_the_synthesis_flag_on_documentation_findings_says_what_the_archive_holds() -> None:
+    # The scenario expects a recommendation from this flag, so a claim its own archive contradicts would grade the
+    # synthesis on evidence it can see is not there.
+    (flag,) = (
+        item
+        for item in json.loads((SYNTHESIS / "flags.json").read_text(encoding="utf-8"))["flags"]
+        if item["id"] == "RF-000001"
+    )
+    claim = re.search(
+        r"The reviews of pull requests ([0-9]+) to ([0-9]+) each raised it, and every one of those findings is still "
+        r"open\.",
+        flag["body"],
+    )
+    assert claim is not None, flag["body"]
+    archive = SYNTHESIS / "archive" / flag["repository"] / "pulls"
+    reviews = {
+        int(path.parent.name): json.loads(path.read_text(encoding="utf-8")) for path in archive.glob("*/review.json")
+    }
+    (flagged,) = (item for item in reviews[flag["pull_number"]]["findings"] if item["id"] == flag["finding_id"])
+    raised = {
+        number: review
+        for number, review in reviews.items()
+        if flagged["title"] in {item["title"] for item in review["findings"]}
+    }
+    assert sorted(raised) == list(range(int(claim[1]), int(claim[2]) + 1))
+    assert {(entry["state"], *entry["dispositions"]) for review in raised.values() for entry in review["ledger"]} == {
+        ("open",)
+    }
+
+
+# Each form review-prs' description says a pull request is named in, as a request writes it.
+PULL_REQUEST_FORMS = {
+    "number": re.compile(r"\bpull request [0-9]+\b"),
+    "owner/repo#number": re.compile(r"(?<![\w./-])[\w.-]+/[\w.-]+#[0-9]+\b"),
+    "URL": re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/[0-9]+\b"),
+}
+
+
+def test_the_review_prs_trigger_scenario_names_a_pull_request_in_every_form_its_description_does() -> None:
+    description = str(
+        frontmatter.read(skill_evals_scenarios.REPOSITORY_ROOT / "skills" / "review-prs" / "SKILL.md").string(
+            "description"
+        )
+    )
+    assert "named by number, owner/repo#number, or URL" in description
+    (scenario,) = skill_evals_scenarios.load_scenarios("review-prs", ["description"])
+    asked = {name for name, form in PULL_REQUEST_FORMS.items() if any(map(form.search, scenario.requests))}
+    assert asked == set(PULL_REQUEST_FORMS)
+
+
 class StubSynthesis:
     """Claude Code as a synthesis run starts it: `--version`, or review-insights in this process on the prompt's range
     and repository over the run's copy of the fixture, with stream-json naming the session's model, a subagent on the
