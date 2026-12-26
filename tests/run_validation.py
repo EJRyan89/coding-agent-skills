@@ -48,8 +48,9 @@ edit, since without a body the checks would read the branch's commits in its pla
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
 by the seconds tests/validation/job_seconds.json records for each on the leg's platform, so the legs together run
-exactly what one run would, each once. A leg dealt no policy check and no suite job, as one of two legs is when -k
-selects a single suite job, is a usage error rather than a pass that ran nothing.
+exactly what one run would, each once. At its end a leg notes each passing suite job that took far longer than those
+seconds, which are then out of date, and never fails for it. A leg dealt no policy check and no suite job, as one of two
+legs is when -k selects a single suite job, is a usage error rather than a pass that ran nothing.
 
 -v prints a line for each suite job as it finishes and, at the head of the policy checks' report, one for each policy
 check, each `ok <seconds>s <name>` or `FAIL <seconds>s <name>`, a policy check named by its unittest ID; CI passes -v,
@@ -148,6 +149,7 @@ from job_selection import (
     leg_jobs,
     leg_policies,
     name_patterns,
+    outgrown_notes,
     pre_push_jobs,
 )
 from suite_discovery import regression_suites
@@ -547,9 +549,13 @@ def report_run(
     out: TextIO | io.TextIOBase,
     environment: Mapping[str, str],
 ) -> bool:
-    """Print each passing job's notes, each retried and failed job, and the closing line to out, append the step
-    summary to the file environment names, and return whether the run passed."""
-    failures, retries, notes = pool
+    """Print each passing job's notes, with one more on a leg for each job far over its recorded seconds, each retried
+    and failed job, and the closing line to out, append the step summary to the file environment names, and return
+    whether the run passed."""
+    failures, retries, notes, seconds = pool
+    if run.leg:
+        outgrown = outgrown_notes(seconds)
+        notes = {label: [*notes.get(label, []), *outgrown.get(label, [])] for label in sorted({*notes, *outgrown})}
     # Each note is indented, so no line a suite wrote starts a line a reader of the log takes for the runner's own.
     for label, kept in notes.items():
         print(

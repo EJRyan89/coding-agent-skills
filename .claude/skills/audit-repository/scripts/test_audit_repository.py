@@ -758,7 +758,9 @@ class RotationTests(Fixture):
         audit.write_json(self.root, "record.json", {"page": "café", "read": ["v0.1.0"]})
         self.assertEqual('{\n  "page": "café",\n  "read": [\n    "v0.1.0"\n  ]\n}\n'.encode(), path.read_bytes())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_the_record_s_folder_fails_the_record_and_nothing_is_written_through_it(self) -> None:
         linked = self.linked_worktree()
         folder, moved = (linked / RECORD).parent, self.temporary / "elsewhere"

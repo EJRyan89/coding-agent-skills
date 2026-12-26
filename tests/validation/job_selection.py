@@ -28,6 +28,7 @@ from shell_targets import static_markdown_shell_check, static_powershell_check, 
 from suite_discovery import (
     FIXTURE_ROOT,
     RECORDED_TEST_SECONDS,
+    labelled_shard,
     policy_module_files,
     regression_suites,
     shorter_process_advice,
@@ -242,6 +243,12 @@ PRE_PUSH_WORKERS = 4
 # dealt by that platform's seconds. tools/record_job_seconds.py writes it, and the release procedure refreshes it, so
 # the legs are dealt by measured seconds that change only when the file does, never by a run's live timings.
 JOB_SECONDS = Path(__file__).with_name("job_seconds.json")
+# A leg notes a passing job that ran past both of these against its record, which is then out of date: the legs, and the
+# mutation gate's reach pass, are dealt by it. The two leave a slow hosted runner alone: in the runs of main they
+# were chosen from, a job recorded at under fifteen seconds took up to five times that, no other job over its record by
+# a minute took three times it, and a suite whose tests had begun to run on a platform took seventy times it.
+OUTGROWN_FACTOR = 4
+OUTGROWN_SECONDS = 60
 # A job the table does not name yet, such as a new suite, is dealt by its count instead: its typical tests, or for an
 # unsplit job UNSPLIT_JOB_COST of them, at TYPICAL_TEST_SECONDS each; a policy check the table does not name, such as
 # a new one or one the recorder dropped for rounding to no seconds, counts as one typical test. An unsplit job's weight
@@ -679,6 +686,33 @@ def leg_policies(
     names = [check.id() for check in checks]
     legs = deal(names, count, {name: measured.get(name, TYPICAL_TEST_SECONDS) for name in names})
     return unittest.TestSuite(check for check in checks if legs[check.id()] == index)
+
+
+def outgrown_notes(
+    took: Mapping[str, float], platform: str = platform_support.PLATFORM_NAME, table: JobTable | None = None
+) -> dict[str, list[str]]:
+    """A note, by its label, on each job of `took` that ran past both OUTGROWN_FACTOR times its record in `table` (when
+    None, JOB_SECONDS) and OUTGROWN_SECONDS over it. One shard is held to its suite's slowest shard or, when none is
+    recorded, to its share of the suite's seconds. A job with no record gets no note."""
+    table = job_table() if table is None else table
+    found: dict[str, list[str]] = {}
+    for label, seconds in took.items():
+        suite, shard = labelled_shard(label)
+        whole = table.seconds.get(platform, {}).get(suite)
+        if whole is None:
+            continue
+        expected, kind = whole, ""
+        if shard:
+            slowest = table.slowest_shards.get(platform, {}).get(suite)
+            expected = whole / shard[1] if slowest is None else slowest
+            kind = " for its suite, shared among its shards" if slowest is None else " for its suite's slowest shard"
+        if seconds > OUTGROWN_FACTOR * expected and seconds > OUTGROWN_SECONDS + expected:
+            found[label] = [
+                f"took {seconds:.0f} seconds on {platform}, over {OUTGROWN_FACTOR} times the {expected:.1f} "
+                f"{relative(JOB_SECONDS)} records{kind}: once the change that slowed it is on main, run "
+                "`python -B tools/record_job_seconds.py` with the IDs of main's runs that hold it"
+            ]
+    return found
 
 
 def policy_modules(root: Path = REPOSITORY_ROOT) -> frozenset[str]:

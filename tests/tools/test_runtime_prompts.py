@@ -279,7 +279,9 @@ class RuntimePromptsTestCase(unittest.TestCase):
             (2, "", "FAILED cannot write docs/runtime-prompts/alpha/reviewer.txt: denied\n"), (code, stdout, stderr)
         )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_in_a_samples_place_is_replaced_and_never_followed(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."}), "beta": renderer({"synthesis": "Sum it up."})}
         nowhere = self.root.parent / "nowhere.txt"
@@ -298,7 +300,9 @@ class RuntimePromptsTestCase(unittest.TestCase):
         self.assertFalse(os.path.lexists(nowhere), "the link to nothing's target is never created")
         self.assertEqual("Kept.\n", kept.read_text(encoding="utf-8"), "the file a link leads to is never changed")
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_at_a_folder_on_the_way_to_a_sample_exits_2_and_nothing_is_written_or_removed_through_it(
         self,
     ) -> None:

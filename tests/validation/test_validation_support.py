@@ -980,7 +980,9 @@ class RepositoryFilesFixtures(unittest.TestCase):
                 sorted(repository_files(checkout)),
             )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_every_listed_path_is_a_repository_path_and_the_files_among_them_the_repository_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary)

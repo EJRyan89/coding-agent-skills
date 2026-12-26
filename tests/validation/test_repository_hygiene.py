@@ -260,7 +260,9 @@ class PrivateReferenceLinkTests(unittest.TestCase):
         else:
             link.symlink_to(target, target_is_directory=True)
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_link_is_reported_by_its_target_and_never_read_through(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

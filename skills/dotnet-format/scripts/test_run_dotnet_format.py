@@ -30,6 +30,15 @@ from test_dotnet_format_targets import link_folder, recording_reaches, remove_li
 from test_folder_walk import reached
 from test_job_tree import SignalledTree
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 INSTALL_HINT = "dotnet-format is not installed; install it with: dotnet tool install -g dotnet-format"
 SDK_INSTALL_HINT = (
@@ -490,7 +499,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(["SUMMARY", "0", "0", "-"], lines[0])
         self.assertEqual(["LOG"], [fields[0] for fields in lines[1:]])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_owning_a_listed_file_that_is_a_link_out_fails_unread_before_the_formatter_runs(self) -> None:
         # The global tool formats a solution it cannot read, so the ASP.NET skip looks for the project owning each
         # file: src/App/App.csproj leads outside the repository, so it is never opened, and the run fails naming it
