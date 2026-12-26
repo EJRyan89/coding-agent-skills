@@ -345,8 +345,8 @@ skills and agents and the sign-in, so a session whose init event lists no skill 
 judged.
 
 Output, one fact per line. With --runs above 1, or for a scenario marked varies, every line about one of its runs, a
-TRANSCRIPT, GUARDED, NOT_COUNTED, PASS, or FAIL line, names it as ` run=<run>` after its model, and the lines are
-otherwise as they are for one run:
+TRANSCRIPT, GUARDED, REFUSED, NOT_COUNTED, PASS, or FAIL line, names it as ` run=<run>` after its model, and the lines
+are otherwise as they are for one run:
   HOME "<dir>"                                    the throwaway directory, one home per model inside it
   DEPLOYED <model> <source id>                    or DEPLOY_FAILED <model> "<reason>", which stops the run, also
                                                   when the home's reviewer agent cannot be passed with --agents, or
@@ -362,6 +362,12 @@ otherwise as they are for one run:
                                                   a reviewer of a run that counts, which the guard held, the
                                                   snapshot files the guard counted it reading, and the lines of its
                                                   diff it counted read of the diff's lines
+  REFUSED <scenario> <model> <role> source-file|source-search "<path or pattern>"
+                                                  a source command of a reviewer's that Claude Code itself refused,
+                                                  whether or not the run counts, and the words that name its path or
+                                                  pattern, which the cited block's line leaves out, as it could
+                                                  name a path of the machine; a command the reviewer guard denied is
+                                                  not named
   NOT_COUNTED <scenario> <model> <kind> "<reason>"
                                                   a record that counts for nothing, so each expectation of its
                                                   scenario and model fails with this kind and reason, but a by-name
@@ -583,10 +589,10 @@ def citation(
     outcomes: Sequence[Outcome],
 ) -> list[str]:
     """The Markdown a pull request's Validation section cites the run with: the command, the table, and in a text
-    fence the runtime, the models the judged part ran on, each guarded reviewer, each run that counts for nothing with
-    its reason as the results file records it, and each judgment that failed, none of which names a path of the
-    machine."""
-    facts = [f"RUNTIME claude {version}", *run_lines(scenarios, models, runs)]
+    fence the runtime, the models the judged part ran on, each guarded reviewer, each refused source command, each run
+    that counts for nothing with its reason as the results file records it, and each judgment that failed, none of which
+    names a path of the machine."""
+    facts = [f"RUNTIME claude {version}", *run_lines(scenarios, models, runs, cited=True)]
     facts += [
         not_counted_line(key[0], key[1], run.kind or RUN, run.recorded or NO_REVIEW, key[2])
         for key in run_keys(scenarios, models, runs)
