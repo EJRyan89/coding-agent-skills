@@ -5662,30 +5662,6 @@ class GeneratedLayoutReferenceTests(unittest.TestCase):
         self.assertIn(".github/workflows/ai-config-parity-pr.yml", documented)
         self.assertEqual(set(), documented - set(audit.MANIFEST_ALLOWED_PATHS))
 
-    def test_the_surface_tables_instruction_columns_agree_with_the_layering_resolvers(self) -> None:
-        resolvers: dict[str, Callable[[Path, audit.InstructionSources], audit.Finding]] = {
-            "JetBrains": lambda _, sources: audit._layering_jetbrains(sources)[0],
-            "Copilot app": lambda _, sources: audit._layering_copilot_cli(sources, "ERROR")[0],
-            "CLI": lambda _, sources: audit._layering_copilot_cli(sources, "ERROR")[0],
-            "Cloud agent": lambda _, sources: audit._cloud_agent_selection(sources, "ERROR", scheme=True),
-            "Code review": lambda root, sources: audit._layering_code_review(root, sources)[0],
-        }
-        columns: dict[str, dict[str, str | bytes]] = {
-            "CLAUDE.md": {"CLAUDE.md": "# Rules\n"},
-            "AGENTS.md": {"AGENTS.md": PLAIN_AGENTS},
-            ".github/copilot-instructions.md": {".github/copilot-instructions.md": "# Copilot\n"},
-            "Path-specific": {".github/instructions/a.instructions.md": "---\napplyTo: '**'\n---\nRules\n"},
-        }
-        for row in self._table("### Copilot surface capabilities"):
-            if row[0] not in resolvers:
-                continue
-            for column, cell in zip(columns, row[1:], strict=False):
-                with self.subTest(surface=row[0], column=column), tempfile.TemporaryDirectory() as temp:
-                    root = Path(temp)
-                    _write_fixture(root, columns[column])
-                    finding = resolvers[row[0]](root, audit._instruction_sources(root))
-                    self.assertEqual(cell != "No", finding.severity == "INFO", (cell, finding.message))
-
     def test_the_copilot_local_tools_row_names_what_the_mcp_check_accepts(self) -> None:
         row = next(row for row in self._table("## MCP server objects") if row[0] == "`copilot_local.tools`")
         self.assertEqual(["null", '["*"]'], re.findall(r"`([^`]+)`", row[1])[:2])
@@ -5697,6 +5673,45 @@ class GeneratedLayoutReferenceTests(unittest.TestCase):
             for tools in (None, ["*"], ["search"])
         }
         self.assertEqual({"null": True, '["*"]': True, '["search"]': False}, accepted)
+
+
+# Each surface of check 7's table in audit-policy.md, by its row, with its name in a scope.
+TABLE_SURFACES = {
+    "Copilot CLI/app": "copilot_cli",
+    "Cloud agent": "cloud_agent",
+    "Code review": "code_review",
+    "JetBrains": "jetbrains",
+    "VS Code": "vscode",
+}
+# Each instruction file a surface may read, by the words the table names it with.
+TABLE_SOURCES: dict[str, dict[str, str | bytes]] = {
+    "`CLAUDE.md`": {"CLAUDE.md": "# Rules\n"},
+    "`AGENTS.md`": {"AGENTS.md": PLAIN_AGENTS},
+    "`GEMINI.md`": {"GEMINI.md": "# Rules\n"},
+    "`REVIEW.md`": {"REVIEW.md": "# Rules\n"},
+    "`.github/copilot-instructions.md`": {".github/copilot-instructions.md": "# Copilot\n"},
+    "path-specific instructions": {".github/instructions/a.instructions.md": "---\napplyTo: '**'\n---\nRules\n"},
+    "`.claude/rules`": {".claude/rules/style.md": "# Rules\n"},
+}
+
+
+@pytest.mark.parametrize("words", list(TABLE_SOURCES))
+@pytest.mark.parametrize("row", list(TABLE_SURFACES))
+def test_the_policy_s_surface_table_names_exactly_the_sources_the_audit_reads(
+    tmp_path: Path, row: str, words: str
+) -> None:
+    policy = (Path(__file__).resolve().parent.parent / "references/audit-policy.md").read_text(encoding="utf-8")
+    section = policy[policy.index("### 7. Instruction Layering") : policy.index("### 8. ")]
+    cells = {line.split("|")[1].strip(): line.split("|")[2] for line in section.splitlines() if line.startswith("| ")}
+    # JetBrains' row ends by naming what it does not read.
+    named = words in cells[row].split("; no ")[0]
+    _write_fixture(tmp_path, TABLE_SOURCES[words])
+    scope = {"surfaces": [TABLE_SURFACES[row]]}
+    assert named == bool(audit.review_files(tmp_path, scope)), cells[row]
+    if row != "VS Code":  # its settings alone decide what it reads, so it has no finding of its sources
+        findings = audit.check_instruction_layering(tmp_path, scope, scheme=True)
+        sourceless = [f.message for f in findings if f.check == "layering" and f.severity == "ERROR"]
+        assert named == (not sourceless), sourceless
 
 
 class ReportSchemaReferenceTests(unittest.TestCase):
@@ -6113,7 +6128,7 @@ class ReviewLinesTests(unittest.TestCase):
             ".github/instructions/a.instructions.md": AGENTS_TEXT,
         }
         files[".claude/rules/style.md"] = AGENTS_TEXT
-        # generated-layout.md's surface table: VS Code reads CLAUDE.md, AGENTS.md, Copilot's file, and path-specific
+        # Check 7's table in audit-policy.md: VS Code reads CLAUDE.md, AGENTS.md, Copilot's file, and path-specific
         # instructions, each behind a setting, and neither GEMINI.md nor Claude Code's rules.
         every = [
             ".github/copilot-instructions.md",

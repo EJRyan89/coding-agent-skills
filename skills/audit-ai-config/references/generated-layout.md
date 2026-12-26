@@ -54,16 +54,16 @@ The manifest's `mcp_servers` entries:
 
 ### Copilot surface capabilities
 
-Check 7 of `audit-policy.md` resolves which instructions each surface reads; this table summarizes it beside the skills and MCP each surface reads.
+Check 7 of `audit-policy.md` gives the instructions each surface reads; this table gives the skills and MCP it reads.
 
-| Surface | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | Path-specific | Skills | File MCP | Repository MCP |
-|---|---|---|---|---|---|---|---|
-| VS Code | Conditional | Conditional | Conditional | Conditional | Yes | `.vscode/mcp.json` | No |
-| JetBrains | No | No | Yes | Yes | Yes | Manual | No |
-| Copilot app | Yes | Yes | Yes | Yes | Yes | `.mcp.json`, `.github/mcp.json` | No |
-| CLI | Yes | Yes | Yes | Yes | Yes | `.mcp.json`, `.github/mcp.json` | No |
-| Cloud agent | Without `AGENTS.md` | Nearest wins | Yes | Yes | Yes | No | Yes |
-| Code review | When enabled | Unless it only redirects, when enabled | When enabled | When enabled | Yes | No | Yes |
+| Surface | Skills | File MCP | Repository MCP |
+|---|---|---|---|
+| VS Code | Yes | `.vscode/mcp.json` | No |
+| JetBrains | Yes | Manual | No |
+| Copilot app | Yes | `.mcp.json`, `.github/mcp.json` | No |
+| CLI | Yes | `.mcp.json`, `.github/mcp.json` | No |
+| Cloud agent | Yes | No | Yes |
+| Code review | Yes | No | Yes |
 
 Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, then the `.github/skills` a parent directory holds, which a monorepo's folders inherit, and personal `~/.copilot/skills` before `~/.agents/skills` ([Skill locations](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations)), with the project's `.copilot/skills` at a place in that order no page gives, so a higher-priority skill, one in a parent directory's `.github/skills` among them, can shadow a generated shim.
 

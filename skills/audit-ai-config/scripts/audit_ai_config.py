@@ -3648,7 +3648,7 @@ def _copilot_files(sources: InstructionSources) -> list[str]:
 
 def _vscode_sources(sources: InstructionSources) -> list[str]:
     """The repository files VS Code reads, each behind a setting: CLAUDE.md, AGENTS.md, and Copilot's own files, as
-    generated-layout.md's surface table gives them."""
+    check 7's table in audit-policy.md gives them."""
     return [
         name for name, present in (("CLAUDE.md", sources.claude_md), ("AGENTS.md", sources.agents_md)) if present
     ] + _copilot_files(sources)
