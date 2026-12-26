@@ -1407,7 +1407,14 @@ DRIVERS: list[Driver] = [
     run_driver("validate-result", ("--run", RUN, "--role", ROLE), SUBAGENT_RUN, (RUN_STATE, RUN_PLAN)),
     run_driver("check", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE, RUN_PLAN)),
     run_driver("finalize", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
-    Driver(PIPELINE, "finalize", ("finalize", "--run", RUN), prepare=reviewed_run, folders=(ARCHIVE, ARCHIVE_LOCK)),
+    Driver(
+        PIPELINE,
+        "finalize",
+        ("finalize", "--run", RUN),
+        prepare=reviewed_run,
+        outputs=(ARCHIVE,),
+        folders=(ARCHIVE, ARCHIVE_LOCK),
+    ),
     run_driver("unfinalized", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
     Driver(
         PIPELINE,

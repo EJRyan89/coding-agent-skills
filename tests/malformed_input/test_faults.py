@@ -36,6 +36,7 @@ import exit_tables
 import fault_check
 import fault_runner
 import faults
+import file_lock
 import known_failures
 from fault_check import (
     REPOSITORY,
@@ -44,6 +45,7 @@ from fault_check import (
     environment,
     evidence,
     judged,
+    less_lock_files,
     named_another_kind,
     nowhere,
     placed,
@@ -813,6 +815,34 @@ def test_changes_names_a_write_and_leaves_the_faults_own_path_aside() -> None:
     after = {"w": {"root/w": None, "root/w/a": b"2", "root/w/b": b"new", "root/w/input": None}}
     assert changes(before, after, Path("root/w/input"), root) == ["it changed ['w/a', 'w/b'] before it refused"]
     assert changes(before, before, None, root) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "left_out"),
+    [
+        pytest.param(".claude/deployer/.deploy.lock", None, b"", True, id="the deployment lock's file"),
+        pytest.param("store/.locks/state.lock.held", None, b"", True, id="a review lock's file"),
+        pytest.param("store/.locks/state.lock.held", None, b"text", False, id="a lock's file that holds something"),
+        pytest.param("store/.locks/state.lock.held", b"text", b"", False, id="a lock's file the run emptied"),
+        pytest.param("store/.locks/state.lock.held", b"", None, False, id="a lock's file the run removed"),
+        pytest.param("store/.locks/state.lock", None, b"", False, id="a file in the lock's folder's place"),
+        pytest.param("store/.deploy.lock", None, b"", False, id="the deployment lock's name in another folder"),
+        pytest.param("store/state.json", None, b"", False, id="a file no lock names"),
+    ],
+)
+def test_the_empty_file_a_lock_leaves_where_a_release_deletes_nothing_is_no_change_and_nothing_else_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, old: bytes | None, new: bytes | None, left_out: bool
+) -> None:
+    home = tmp_path / "home"
+    path = (home / name).as_posix()
+    before = {"home": {path: old} if old is not None else {}}
+    after = {"home": {path: new} if new is not None else {}}
+    monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", False)
+    found = changes(before, less_lock_files(before, after, home), None, tmp_path)
+    assert found == ([] if left_out else [f"it changed ['home/{name}'] before it refused"])
+    # Where a release deletes the file, as on Linux and macOS, one left behind is a change like any other.
+    monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", True)
+    assert less_lock_files(before, after, home) == after
 
 
 @pytest.mark.parametrize("fault", [UNREADABLE, DIRECTORY, MISSING, STAT_RAISES, READ_ONLY])

@@ -8,7 +8,8 @@ writes outside the temporary folder and the runtime folder private_folder keeps 
 must reach its fault and end with a nonzero exit its docstring's exit table names, a line that names what failed and
 is its refusal, FAILED, led by a word its docstring names, or argparse's usage error at exit 2, which a remedy line may
 follow, no traceback, and the home, the work folder, and the outputs and changed files the driver names as it found
-them, a read-only file it could not change among them. A change fault the driver's refused_alone names is held to the
+them, a read-only file it could not change among them, but for the empty file a lock it took leaves on Windows
+(less_lock_files). A change fault the driver's refused_alone names is held to the
 faulted file alone as it found it, a refusal naming it, and no FAILED line. changed runs a command with no fault and
 names each file the driver lists as changed that the run left as it found it. The suites
 test_faults_<group>.py run every driver's runs of their group of faults, so the runner deals each group to a leg of
@@ -41,6 +42,7 @@ import corpus
 import exit_status_table
 import exit_tables
 import faults
+import file_lock
 import file_presence
 import private_folder
 from fault_table import (
@@ -61,7 +63,14 @@ from fault_table import (
     Fixture,
     git_environment,
 )
+from skill_roots import sibling_scripts
 from validation_support import parse_python, repository_files
+
+from deployer.paths import Paths
+
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+
+import review_io
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 RUNNER = Path(__file__).with_name("fault_runner.py")
@@ -564,6 +573,31 @@ def changes(
     return [f"it changed {shown_names}{more} before it refused"] if changed else []
 
 
+# What a review lock adds to the name of its folder to name the file it locks.
+HELD_SUFFIX = review_io.ResourceLock(Path("lock"), place="").file_lock_path.name.removeprefix("lock")
+
+
+def less_lock_files(
+    before: dict[str, dict[str, bytes | None]], after: dict[str, dict[str, bytes | None]], home: Path
+) -> dict[str, dict[str, bytes | None]]:
+    """`after` less each empty file a lock the run took left, where a release deletes none, as on Windows
+    (`file_lock.DELETES_AT_RELEASE`): one that was not there before, where the deployment lock under `home` or a review
+    lock names the file it locks."""
+    if file_lock.DELETES_AT_RELEASE:
+        return after
+    deployment = Paths(REPOSITORY, home).lock_file
+
+    def left(folder: str, name: str, content: bytes | None) -> bool:
+        path = Path(name)
+        named = path == deployment or path.name.endswith(HELD_SUFFIX)
+        return named and content == b"" and name not in before[folder]
+
+    return {
+        folder: {name: content for name, content in entries.items() if not left(folder, name, content)}
+        for folder, entries in after.items()
+    }
+
+
 def reached_at(fault: str, target: Path | None) -> Path | None:
     """Where the runner notes a run reaching the fault: the folder for the read-only folder fault, which a run meets at
     whichever of the folder's entries it reaches first, and otherwise the fault's own path."""
@@ -668,7 +702,7 @@ def check(driver: Driver, fault: str, path: str | None) -> None:
                 problems = read_as_absent(docstring, finished, record)
             else:
                 problems = judged(docstring, fault, target, finished, record, driver.refusal_gap(fault, path))
-                problems += changes(before, after, aside, root)
+                problems += changes(before, less_lock_files(before, after, fixture.home), aside, root)
                 problems += stopped_part_way(finished) if alone else []
             problems += written + named_another_kind(fault, finished)
     assert problems == [], (
