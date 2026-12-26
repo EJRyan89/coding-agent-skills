@@ -5,12 +5,12 @@ definition, `[label]: destination "title"`, at the start of a line with at most 
 opens like a definition but holds none, such as `[Note]: see [a](b.md)`, is read for its inline links, and a footnote,
 `[^1]: text`, which GitHub renders as a footnote, is never a definition. CommonMark writes a destination in either of
 two forms: between `<` and `>`, where it may hold spaces but no line ending, `<`, or `>` unescaped; or bare, a run with
-no space or control character whose parentheses balance unless escaped. In both a backslash before an ASCII
-punctuation character escapes it, and a backslash before anything else is itself, so `references\\win.md` keeps its
-backslash, which a path reads as the platform does: a separator on Windows, part of the name elsewhere; an entity or
-numeric character reference, such as `&amp;` or `&#32;`, stands for its character. A link's text is not read, and
-neither is anything inside a code span or a code block, fenced or indented, which CommonMark reads as code rather than
-as a link.
+no space or control character whose parentheses balance unless escaped, nested no deeper than GitHub reads them. In
+both a backslash before an ASCII punctuation character escapes it, and a backslash before anything else is itself, so
+`references\\win.md` keeps its backslash, which a path reads as the platform does: a separator on Windows, part of the
+name elsewhere; an entity or numeric character reference, such as `&amp;` or `&#32;`, stands for its character. A
+link's text is not read, and neither is anything inside a code span or a code block, fenced or indented, which
+CommonMark reads as code rather than as a link.
 
 The `url` this gives is the destination after its escapes and references, which CommonMark percent-encodes into the
 rendered `href`; `path` and `fragment` are what a reader opening the destination as a URL reaches, each percent-decoded,
@@ -57,6 +57,11 @@ CHARACTER_REFERENCE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z
 # A URL scheme, as a CommonMark autolink reads one: two to 32 characters, so a Windows drive letter such as `C:` is
 # none; or `//`, a network path, which names a host rather than a file.
 URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{1,31}:|//")
+# How deep a bare destination's parentheses may nest. CommonMark lets an implementation set a limit, and this is the one
+# GitHub's sets: it reads a destination nested one deeper as text.
+NESTED_PARENTHESES = 32
+# The blanks after a destination.
+BLANKS = re.compile(r"[ \t]*")
 # What may open the title after a destination and the spaces or tabs before it; an inline link may instead close with
 # its `)`, and a definition end its line.
 TITLE_OPENERS = frozenset("\"'(")
@@ -154,10 +159,10 @@ def _destination(text: str, start: int, *, inline: bool) -> tuple[int, str] | No
     if read is None:
         return None
     end, url = read
-    rest = text[end:]
-    after = rest.lstrip(" \t")
-    titled = after != rest and after[:1] in TITLE_OPENERS
-    closes = after.startswith(")") if inline else not after
+    blanks = BLANKS.match(text, end)
+    after = blanks.end() if blanks else end
+    titled = after > end and text[after : after + 1] in TITLE_OPENERS
+    closes = text.startswith(")", after) if inline else after == len(text)
     return (end, url) if (closes or titled) and url else None
 
 
@@ -175,7 +180,8 @@ def _pointed(text: str, position: int) -> tuple[int, str] | None:
 
 
 def _bare(text: str, position: int) -> tuple[int, str] | None:
-    """A destination with no `<`: a run with no space or control character whose parentheses balance."""
+    """A destination with no `<`: a run with no space or control character whose parentheses balance, nested no
+    deeper than NESTED_PARENTHESES."""
     url: list[str] = []
     depth = 0
     while position < len(text):
@@ -184,6 +190,8 @@ def _bare(text: str, position: int) -> tuple[int, str] | None:
             break
         if character == "(":
             depth += 1
+            if depth > NESTED_PARENTHESES:
+                return None
         elif character == ")":
             if depth == 0:
                 break

@@ -348,12 +348,14 @@ import os
 import re
 import string
 import tempfile
+from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise, takewhile
+from operator import itemgetter
 from types import MappingProxyType
 from typing import Any, NamedTuple, TypeVar, override
 
@@ -520,8 +522,8 @@ SUBORDINATOR = re.compile(
     r"(?i)\b(?:if|when|whenever|unless|once|because|since|while|although|though|until|after|before|where|whether)\b"
 )
 SUBORDINATE_END = re.compile(r"(?i),(?!\s*(?:or|and|nor)\b)")
-GOVERNED_DIRECTLY = re.compile(r"(?i)\s*(?:to\s+)?")
-GOVERNED_LIST_ITEM = re.compile(r"(?i)(?:,\s*(?:(?:or|and|nor)\s+)?|\s(?:or|and|nor)\s+)$")
+GOVERNED_DIRECTLY = re.compile(r"(?i)(\s*)(?:to\s+)?")
+GOVERNED_LIST_ITEM = re.compile(r"(?i),(\s*)(?:(?:or|and|nor)\s+)?|(?<=\s)(?:or|and|nor)\s+")
 # What comes before the prompt a skill hands a subagent, on a line that names a subagent: "prompt ...:" and its blanks.
 # The prompt is the code span, as markdown_sections' code_spans pairs whole backtick runs, or the double-quoted string,
 # that starts right after it. Its verbs are the subagent's actions, not the skill's, so they neither use nor imply a
@@ -1013,7 +1015,7 @@ SUBAGENT_SUBJECT_OF_BE = re.compile(
 # A stretch of a sentence a comma bounds, and one that opens a list item with "or" or "nor", for a negation's reach;
 # "and" opens a new instruction.
 COMMA = re.compile(r",")
-LIST_ITEM_OPENING = re.compile(r"(?i)\s*(?:or|nor)\s")
+LIST_ITEM_OPENING = re.compile(r"(?i),(?=\s*(?:or|nor)\s)")
 # The word quoted as itself, as in prose that names the word "subagent".
 QUOTED_WORD = re.compile(r"[\"'\u201c\u2018]\Z")
 # The predicate of a form of "be": "an agent is a Claude Code subagent" says what something is.
@@ -3117,56 +3119,85 @@ def line_references(line: str, language: str | None, names: list[str], allowed: 
     return found
 
 
-def blanked(text: str, start: int, end: int) -> str:
-    return text[:start] + " " * (end - start) + text[end:]
+def blanked(text: str, stretches: Iterable[tuple[int, int]]) -> str:
+    """The text with each stretch, given in the order they start, blanked, keeping every other column in place."""
+    pieces: list[str] = []
+    kept = 0
+    for start, end in stretches:
+        if end > kept:
+            pieces += [text[kept:start], " " * (end - max(start, kept))]
+            kept = end
+    return "".join([*pieces, text[kept:]])
 
 
 def without_subagent_prompts(line: str) -> str:
     """The line with any prompt it hands a subagent blanked, keeping every other column in place."""
     if DELEGATION.search(line):
         spans = {span.start: span.end for span in code_spans(line)}
+        prompts: list[tuple[int, int]] = []
+        reached = 0
         for lead in SUBAGENT_PROMPT_LEAD.finditer(line):
             start = lead.end("blanks")
-            if (end := spans.get(start)) is None and (quoted := QUOTED_PROMPT.match(line, start)) is not None:
+            end = spans.get(start)
+            # A quote inside the prompt before it opens none of its own.
+            if end is None and start >= reached and (quoted := QUOTED_PROMPT.match(line, start)) is not None:
                 end = quoted.end()
             if end is not None:
-                line = blanked(line, start, end)
+                prompts.append((start, end))
+                reached = max(reached, end)
+        line = blanked(line, prompts)
     return line
 
 
 def negated_ranges(line: str) -> list[tuple[int, int]]:
     """The column ranges each negator in the line reaches, by the rule above NEGATOR."""
-    masked = line
-    for span in code_spans(line):  # a dot in a code span ends no clause
-        masked = blanked(masked, span.text_start, span.end - span.run)
+    # A dot in a code span ends no clause.
+    masked = blanked(line, [(span.text_start, span.end - span.run) for span in code_spans(line)])
     bounds = [0, *(match.end() for match in CLAUSE_END.finditer(masked)), len(masked)]
     ranges: list[tuple[int, int]] = []
     for start, end in pairwise(bounds):
+        subordinators = [match.end() for match in SUBORDINATOR.finditer(masked, start, end)]
+        closings = [*(match.start() for match in SUBORDINATE_END.finditer(masked, start, end)), end]
+        closing = 0
         for negator in NEGATOR.finditer(masked, start, end):
-            reach = end
-            for subordinator in SUBORDINATOR.finditer(masked, start, negator.start()):
-                closing = SUBORDINATE_END.search(masked, subordinator.end(), end)
-                if (closing.start() if closing else end) > negator.start():
-                    reach = closing.start() if closing else end
-                    break
-            ranges.append((negator.end(), reach))
+            # The first subordinate clause that no comma closes before the negator is the one that holds it.
+            while closings[closing] <= negator.start():
+                closing += 1
+            opened = bisect_right(subordinators, closings[closing - 1]) if closing else 0
+            held = opened < len(subordinators) and subordinators[opened] <= negator.start()
+            ranges.append((negator.end(), closings[closing] if held else end))
     return ranges
+
+
+def nearest_negations(ranges: list[tuple[int, int]], places: Iterable[int]) -> Iterator[int | None]:
+    """For each place, in ascending order, where the last range negated_ranges gives that holds it starts, or None. A
+    range that starts earlier governs nothing at the place that this one does not, since what governs lies between
+    the negator and the place."""
+    waiting = deque(ranges)
+    open_ranges: list[tuple[int, int]] = []
+    for place in places:
+        while waiting and waiting[0][0] <= place:
+            open_ranges.append(waiting.popleft())
+        while open_ranges and open_ranges[-1][1] <= place:
+            open_ranges.pop()
+        yield open_ranges[-1][0] if open_ranges else None
 
 
 def affirmed(pattern: re.Pattern[str], line: str) -> bool:
     """Whether the line names an action of the pattern that no negation governs."""
     ranges = negated_ranges(line)
+    headed = {start: opening_ends(GOVERNED_DIRECTLY.match(line, start)) for start, _ in ranges}
+    listed = {end for opening in GOVERNED_LIST_ITEM.finditer(line) for end in opening_ends(opening)}
+    actions = [match.start() for match in pattern.finditer(line)]
     return any(
-        not any(
-            start <= match.start() < end
-            and (
-                GOVERNED_DIRECTLY.fullmatch(line[start : match.start()])
-                or GOVERNED_LIST_ITEM.search(line[start : match.start()])
-            )
-            for start, end in ranges
-        )
-        for match in pattern.finditer(line)
+        start is None or not (action in headed[start] or action in listed)
+        for action, start in zip(actions, nearest_negations(ranges, actions), strict=True)
     )
+
+
+def opening_ends(opening: re.Match[str] | None) -> set[int]:
+    """Where a word an opening governs may start: at its end, or where the blanks it opens with end."""
+    return set() if opening is None else {opening.end(1), opening.end()}
 
 
 def tools(path: Path) -> list[str]:
@@ -6159,52 +6190,89 @@ def starts_subagent(text: str) -> bool:
     agent definition is or what a check reports for another skill, starts none."""
     if STATUS_DESCRIPTION.match(text):
         return False
-    negated = negated_ranges(text)
-    starts = [0, *(match.end() for match in SENTENCE_START.finditer(text))]
-    for mention in subagent_mentions(text):
+    mentions = subagent_mentions(text)
+    places = ProsePlaces(text)
+    negations = nearest_negations(negated_ranges(text), [mention.start() for mention in mentions])
+    for mention, negation in zip(mentions, negations, strict=True):
+        at = mention.start()
         if (
             SUBAGENT_MODIFIER.match(text, mention.end())
             or SUBAGENT_STRANDED.match(text, mention.end())
             or SUBAGENT_SUBJECT_OF_BE.match(text, mention.end())
-            or any(governs(text, start, end, mention.start()) for start, end in negated)
+            or (negation is not None and places.governs(negation, at))
         ):
             continue
-        before = text[max(start for start in starts if start <= mention.start()) : mention.start()]
+        before = places.words_before(at)
         if SUBAGENT_PASSIVE_AGENT.search(before):
             return True
-        clause = CLAUSE_START.split(before)[-1]
         if (
             QUOTED_WORD.search(before)
             or (LISTED_NOUN_BEFORE.search(before) and LISTED_NOUN_AFTER.match(text, mention.end()))
             or SUBAGENT_PREDICATE.search(before)
-            or SUBAGENT_RELATIVE.search(clause)
-            or in_subordinate_clause(before)
+            or places.in_relative_clause(at)
+            or places.in_subordinate_clause(at)
         ):
             continue
         return True
     return False
 
 
-def governs(text: str, start: int, end: int, at: int) -> bool:
-    """Whether the negation whose reach negated_ranges gives as start to end governs the mention at the column: the
-    mention lies in its reach and in the stretch a comma bounds that holds the negator, as "never start a subagent", or
-    in a list item the negator heads that opens with "or" or "nor", as "do not read it, or start a subagent". "Without
-    it, start a subagent" negates only "it"."""
-    if not start <= at < end:
-        return False
-    commas = [match.end() for match in COMMA.finditer(text, start, at)]
-    return not commas or bool(LIST_ITEM_OPENING.match(text, commas[-1]))
+# More words than the patterns that judge the words right before a mention, such as SUBAGENT_PREDICATE, read.
+WORDS_BEFORE = 8
 
 
-def in_subordinate_clause(before: str) -> bool:
-    """Whether the text after a subordinator ("if", "while", "when", ...) in `before` runs on to its end, so that what
-    follows sits in the subordinate clause, which sets a condition or a time rather than gives a task."""
-    for subordinator in SUBORDINATOR.finditer(before):
-        if AT_ONCE.match(before, max(0, subordinator.start() - 3), subordinator.end()):
-            continue
-        if SUBORDINATE_END.search(before, subordinator.end()) is None:
-            return True
-    return False
+class ProsePlaces:
+    """Where a prose line's sentences, clauses, and words start, found once, so each mention on the line is judged by
+    the places nearest it rather than by its whole sentence again."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.sentences = [0, *(match.end() for match in SENTENCE_START.finditer(text))]
+        self.clauses = [match.end() for match in CLAUSE_START.finditer(text)]
+        self.words = [match.start() for match in re.finditer(r"\S+", text)]
+        self.commas = [match.start() for match in COMMA.finditer(text)]
+        self.list_items = {match.start() for match in LIST_ITEM_OPENING.finditer(text)}
+        self.relatives = [match.span() for match in SUBAGENT_RELATIVE.finditer(text)]
+        self.subordinators = [
+            match.start()
+            for match in SUBORDINATOR.finditer(text)
+            if not AT_ONCE.match(text, max(0, match.start() - 3), match.end())
+        ]
+        self.closings = [match.start() for match in SUBORDINATE_END.finditer(text)]
+
+    def governs(self, negation: int, at: int) -> bool:
+        """Whether the negation that starts its reach at `negation`, which holds the mention at `at`, governs it: the
+        mention lies in the stretch a comma bounds that holds the negator, as "never start a subagent", or in a list
+        item the negator heads that opens with "or" or "nor", as "do not read it, or start a subagent". "Without it,
+        start a subagent" negates only "it"."""
+        comma = last_before(self.commas, at)
+        return comma < negation or comma in self.list_items
+
+    def words_before(self, at: int) -> str:
+        """The sentence's last words before `at`, at least as many as a pattern that ends there reads, or, where no
+        blank stands before `at`, the one character there, all such a pattern reads then."""
+        if not self.text[at - 1 : at].isspace():
+            return self.text[max(at - 1, 0) : at]
+        first = self.words[max(bisect_left(self.words, at) - WORDS_BEFORE, 0)]
+        return self.text[max(first, last_before(self.sentences, at + 1)) : at]
+
+    def in_relative_clause(self, at: int) -> bool:
+        """Whether a relative clause's own verb stands before `at` in its clause."""
+        index = bisect_right(self.relatives, at, key=itemgetter(1))
+        clause = max(last_before(self.sentences, at + 1), last_before(self.clauses, at + 1))
+        return index > 0 and self.relatives[index - 1][0] >= clause
+
+    def in_subordinate_clause(self, at: int) -> bool:
+        """Whether the text after a subordinator ("if", "while", "when", ...) in the sentence runs on to `at`, so that
+        what stands there sits in the subordinate clause, which sets a condition or a time rather than gives a task."""
+        opened = last_before(self.subordinators, at)
+        return opened >= last_before(self.sentences, at + 1) and opened > last_before(self.closings, at)
+
+
+def last_before(places: list[int], at: int) -> int:
+    """The last of the places, given in ascending order, before `at`, or -1."""
+    index = bisect_left(places, at)
+    return places[index - 1] if index else -1
 
 
 def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
