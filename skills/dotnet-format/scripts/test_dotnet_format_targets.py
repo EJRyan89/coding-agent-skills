@@ -1112,7 +1112,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["Legacy.sln", "1"]], self.values(self.resolve(), "SOLUTION"))
 
     def test_an_slnx_it_cannot_read_fails_with_the_reason_and_a_readable_one_owning_nothing_stops(self) -> None:
-        # A solution that is not well-formed XML, or declares a DOCTYPE or an entity, is reported as unreadable:
+        # A solution that is not well-formed XML, or declares what the XML reader refuses, is reported as unreadable:
         # taking it for one that lists no project would tell the user their file belongs to no solution.
         repo = self.repository
         repo.write("Lib/Lib.csproj", SDK_PROJECT)
@@ -1122,9 +1122,14 @@ class ResolveTests(unittest.TestCase):
             "Entity.slnx",
             '<!DOCTYPE Solution [<!ENTITY lib "Lib/Lib.csproj">]>\n<Solution><Project Path="&lib;" /></Solution>\n',
         )
+        repo.write("Namespace.slnx", f'<Solution xmlns="{"u" * 201}"><Project Path="Lib/Lib.csproj" /></Solution>\n')
         repo.write("Other.slnx", '<Solution><Project Path="Other/Other.csproj" /><Project /></Solution>\n')
         repo.commit("solutions")
-        for unreadable, reason in (("Broken.slnx", "not well-formed"), ("Entity.slnx", "DOCTYPE")):
+        for unreadable, reason in (
+            ("Broken.slnx", "not well-formed"),
+            ("Entity.slnx", "DOCTYPE"),
+            ("Namespace.slnx", "declares an XML namespace longer than 200 characters"),
+        ):
             with self.subTest(solution=unreadable):
                 failure = self.failed()
                 self.assertTrue(failure.startswith(f"{repo.root / unreadable} cannot be read: "), failure)

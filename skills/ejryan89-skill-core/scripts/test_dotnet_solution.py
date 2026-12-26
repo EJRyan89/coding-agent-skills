@@ -179,6 +179,7 @@ class SolutionReaderTests(unittest.TestCase):
         solution = self.root / "Harbor.slnx"
         for text, reason in (
             ("<!DOCTYPE x>" + SLNX, "DOCTYPE"),
+            (f'<Solution xmlns="{"u" * 201}" />', "declares an XML namespace longer than 200 characters"),
             ('<Solution><Project Path="a.csproj"></Solution>', ""),
         ):
             with self.subTest(reason=reason or "malformed"):

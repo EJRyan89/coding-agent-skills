@@ -4,7 +4,7 @@ A `.sln` lists its projects on `Project("{type}") = "name", "path", "{id}"` line
 each `Project` element; both write the path with Windows separators, relative to the solution. The readers here take
 either, read the file whatever its encoding (Visual Studio writes a `.sln` as UTF-8 with a byte order mark or as
 UTF-16), and give the project paths as written, or normalized and absolute, so each skill lists a solution the same
-way. A `.slnx` goes through ejryan89-skill-core's `xml_reader`, which refuses a DOCTYPE or an entity before parsing.
+way. A `.slnx` goes through ejryan89-skill-core's `xml_reader`, which says what it refuses.
 
 The files are a repository's the user did not write, so every read here, and each skill's own read of such a file,
 opens only a regular file and refuses one holding more than `READ_LIMIT_BYTES` (`read_bounded`), raising `FileRefused`,
@@ -141,9 +141,9 @@ def is_solution(path: Path) -> bool:
 
 def read_listed_projects(solution: Path) -> list[str]:
     """The project paths a solution lists, as written: `Project(...) = "name", "path"` lines in a .sln, and the Path
-    of each Project element in a .slnx. A .slnx that is not well-formed XML, or declares a DOCTYPE or an entity,
-    raises `XmlRefused`, so a caller can tell an unreadable solution from one that lists no project, and a file
-    `read_bounded` refuses raises `FileRefused`."""
+    of each Project element in a .slnx. A .slnx that `read_xml` refuses raises `XmlRefused`,
+    so a caller can tell an unreadable solution from one that lists no project, and a file `read_bounded` refuses
+    raises `FileRefused`."""
     return listed_projects(read_text(solution), solution)
 
 
