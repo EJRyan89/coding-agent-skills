@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/report-index",
+  "number": 18,
+  "title": "Refuse a folder whose reports are still being written",
+  "base_ref": "main",
+  "head_ref": "unfinished-exports",
+  "threads": [],
+  "body": "report-index's script counted a report's rows twice while the exporter wrote it again. It now refuses such a folder with `FAILED`, which the skill already tells the user, and the script and the guide state the limit.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

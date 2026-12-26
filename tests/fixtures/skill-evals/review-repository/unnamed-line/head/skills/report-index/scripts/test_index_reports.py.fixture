@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+import index_reports
+
+
+class IndexTests(unittest.TestCase):
+    def index(self, exports: dict[str, str]) -> tuple[int, list[str]]:
+        """The exit status and the lines printed for a folder holding `exports`, each file's text by its name."""
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, text in exports.items():
+                (Path(temporary) / name).write_text(text, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                status = index_reports.main([temporary])
+        return status, output.getvalue().splitlines()
+
+    def test_each_export_is_listed_with_its_rows_and_the_total(self) -> None:
+        exports = {"b.csv": "id\n1\n", "a.csv": "id\n1\n2\n"}
+        self.assertEqual((0, ["REPORT a.csv 2", "REPORT b.csv 1", "TOTAL 3"]), self.index(exports))
+
+    def test_an_export_that_holds_its_header_alone_is_listed_as_empty(self) -> None:
+        exports = {"a.csv": "id\n1\n", "b.csv": "id\n"}
+        self.assertEqual((0, ["REPORT a.csv 1", "EMPTY b.csv", "TOTAL 1"]), self.index(exports))
+
+
+if __name__ == "__main__":
+    unittest.main()

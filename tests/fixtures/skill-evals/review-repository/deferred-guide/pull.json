@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/report-exports",
+  "number": 19,
+  "title": "Rename the export sweep to the export prune",
+  "base_ref": "main",
+  "head_ref": "export-prune",
+  "threads": [],
+  "body": "Renames `tools/export_sweep.sh` to `tools/export_prune.sh`, the word the exporter's own settings use.\n\nThe guide's dry-run command still names the old script. That is filed as a follow-up, #20, so this change stays small.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

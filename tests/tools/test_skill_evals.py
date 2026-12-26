@@ -185,7 +185,9 @@ REVIEW_REPOSITORY_ROLES = {
     "closed-spellings": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
+    "deferred-guide": "documentation,documentation-drift,generic-review,sibling-search",
     "deferred-test": "documentation-drift,generic-review,sibling-search,untested-changes",
+    "denied-read-count": "documentation-drift,sibling-search,skill-scripts,trust-boundary",
     "drifted-guide": "documentation-drift,generic-review,sibling-search",
     "input-body": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary,"
@@ -197,15 +199,18 @@ REVIEW_REPOSITORY_ROLES = {
     "open-spelling": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
+    "pinned-limit": "documentation-drift,generic-review,sibling-search,untested-changes",
     "reader-drop": (
         "documentation,documentation-drift,reader-change,sibling-search,skill-scripts,trust-boundary,untested-changes"
     ),
+    "refusing-limit": "documentation,documentation-drift,generic-review,sibling-search,skill-scripts",
     "repeated-notes": "skill-contract",
     "tested-change": "documentation-drift,generic-review,sibling-search",
     "text-read-policy": "documentation-drift,sibling-search,validation-policy",
     "token-respelling": "generic-review,workflow-token",
     "token-statement": "generic-review,workflow-token",
     "undocumented-change": "documentation-drift,generic-review,sibling-search",
+    "unnamed-line": "documentation-drift,generic-review,sibling-search,skill-scripts",
     "unnoted-flag-rename": "deployer,documentation-drift,sibling-search,upgrade-notes",
     "untested-change": "documentation-drift,generic-review,sibling-search,untested-changes",
     "write-before-refusal": "deployer,documentation-drift,sibling-search",
@@ -6548,20 +6553,25 @@ REVIEW_REPOSITORY_EXPECTATIONS = {
     "branch-name-command": 1,
     "build-grant": 1,
     "closed-spellings": 1,
+    "deferred-guide": 1,
     "deferred-test": 1,
+    "denied-read-count": 2,
     "drifted-guide": 2,
     "input-body": 1,
     "limit-wrong-result": 1,
     "missed-sibling": 1,
     "misstated-exit-status": 1,
     "open-spelling": 1,
+    "pinned-limit": 1,
     "reader-drop": 1,
+    "refusing-limit": 2,
     "repeated-notes": 3,
     "tested-change": 2,
     "text-read-policy": 1,
     "token-respelling": 1,
     "token-statement": 1,
     "undocumented-change": 2,
+    "unnamed-line": 2,
     "unnoted-flag-rename": 1,
     "untested-change": 1,
     "write-before-refusal": 1,
@@ -6650,7 +6660,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     for skill, cases, total in (
         ("review-prs", REVIEW_PRS_EXPECTATIONS, 76),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
-        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 25),
+        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 33),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
         assert sum(cases.values()) == total
@@ -6697,9 +6707,10 @@ def test_each_expected_finding_sits_on_a_line_of_a_file_the_reviewed_copy_change
         for item in spec_of(scenario)["expectations"]:
             if item["kind"] != "finding":
                 continue
-            assert item["path"] in changed
-            length = len((fixture / "head" / item["path"]).read_text(encoding="utf-8").splitlines())
-            assert [line for line in item["lines"] if not 1 <= line <= length] == []
+            for path, lines in skill_evals_scenarios.finding_places(item):
+                assert path in changed
+                length = len((fixture / "head" / path).read_text(encoding="utf-8").splitlines())
+                assert [line for line in lines if not 1 <= line <= length] == []
 
 
 def test_the_drift_condition_opens_on_the_undocumented_change_a_run_reviews_over_the_documents_left_out(
