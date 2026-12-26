@@ -115,7 +115,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import atomic_file
 import calendar_date
@@ -140,8 +140,11 @@ from module_assignments import sole_assignment
 from path_containment import resolved_path
 from path_keys import path_key
 from release_tags import is_release_tag, last_release, release_order
-from runtime_support import RuntimeTable
 from suite_names import is_suite_name
+
+if TYPE_CHECKING:
+    # For the annotation alone: this script reads runtime_support.py as text, so one it cannot read is a FAILED line.
+    from runtime_support import RuntimeTable
 
 # Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
 # file, with why.
