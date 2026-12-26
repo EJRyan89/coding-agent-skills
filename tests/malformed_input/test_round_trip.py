@@ -224,6 +224,7 @@ def test_a_run_file_reads_back_as_prepare_writes_it(tmp_path: Path, dispatch: st
         rehanded={},
         notes=list(NOT_BLANK),
         uncovered_files=[path],
+        documents_without_reviewer=[path],
         patches={path: {"sha256": "c" * 64, "lines": []}},
         documents={path: list(TEXT)},
     )
@@ -237,7 +238,12 @@ def test_a_run_file_reads_back_as_prepare_writes_it(tmp_path: Path, dispatch: st
 def test_a_review_record_pair_reads_back_as_written(tmp_path: Path, text: str, path: str, findings: int) -> None:
     # The pull request's title and the reviewer's free text as GitHub and the reviewer give them, and a repository path
     # git can hold as the file a finding names and the file no reviewer covered.
-    request = {**review_records_suite.valid_request(), "title": text, "uncovered_files": [path]}
+    request = {
+        **review_records_suite.valid_request(),
+        "title": text,
+        "uncovered_files": [path],
+        "documents_without_reviewer": [path],
+    }
     result = review_records_suite.valid_adapter_result()
     result["summary"] = text
     # A finding's path is a repository path, a blank one included, as the result's validator reads it.

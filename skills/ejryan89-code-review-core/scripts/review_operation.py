@@ -226,6 +226,7 @@ def request_to_record_input(
     patches: dict[str, Any] | None = None,
     scope: Scope | None = None,
     uncovered_files: list[str] | None = None,
+    documents_without_reviewer: list[str] | None = None,
     dispatch: DispatchMode | None = None,
     runtime: str | None = None,
     snapshot: dict[str, Any] | None = None,
@@ -263,6 +264,7 @@ def request_to_record_input(
         # Absent from runs prepared before unreviewed files were recorded.
         "unreviewed_files": dict((request.get("coverage") or {}).get("unreviewed_files", {})),
         "uncovered_files": list(uncovered_files or []),
+        "documents_without_reviewer": list(documents_without_reviewer or []),
     }
 
 
@@ -337,6 +339,16 @@ class ReportInputs:
     unread_source_lines: int | None = None
 
 
+@dataclasses.dataclass(frozen=True)
+class PlannedCoverage:
+    """What prepare recorded of the changed files its reviewers leave out: those no specialist covers, which the
+    manifest ignores, and the documents an entrypoint review gives no document reviewer. None from a run prepared
+    before either was recorded."""
+
+    uncovered_files: list[str] | None = None
+    documents_without_reviewer: list[str] | None = None
+
+
 def commit_adapter_result(
     *,
     request_path: Path,
@@ -350,7 +362,7 @@ def commit_adapter_result(
     require_comment_dispositions: bool = True,
     patches: dict[str, Any] | None = None,
     scope: Scope | None = None,
-    uncovered_files: list[str] | None = None,
+    coverage: PlannedCoverage | None = None,
     report: ReportInputs | None = None,
     dispatch: DispatchMode | None = None,
     runtime: str | None = None,
@@ -361,6 +373,7 @@ def commit_adapter_result(
     changed document whose extracted text the reviewers read, each line's place in the document, which a finding on
     that line records as its `location`."""
     report = report or ReportInputs()
+    coverage = coverage or PlannedCoverage()
     request = read_json(request_path, reviewer_written=True)
     result_value = read_json(result_path, reviewer_written=True)
     prior_ids = _ids(request.get("prior_findings", []), "request.prior_findings")
@@ -391,7 +404,8 @@ def commit_adapter_result(
         reviewers,
         patches=patches,
         scope=scope,
-        uncovered_files=uncovered_files,
+        uncovered_files=coverage.uncovered_files,
+        documents_without_reviewer=coverage.documents_without_reviewer,
         dispatch=dispatch,
         runtime=runtime,
         snapshot=snapshot,

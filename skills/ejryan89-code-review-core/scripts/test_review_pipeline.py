@@ -67,7 +67,7 @@ from review_runtime import RuntimeContractError, RuntimeContractFieldError, vali
 from review_state import load_state
 from test_atomic_file import without_waits
 from test_job_tree import SHORT_LIMIT_SECONDS, SignalledTree, ended
-from test_permission_denial import can_deny_access
+from test_permission_denial import can_deny_access, makes_file_links
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_archive import unstatable
 from test_review_documents import (
@@ -84,11 +84,14 @@ from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
     "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
     "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
-    "user",
+    "user; and LINKABLE a test that makes a symbolic link where test_permission_denial.makes_file_links finds that "
+    "Windows withholds the privilege it needs",
 }
 
 # The command name the skills' scripts write for Python into the commands they hand an agent.
@@ -1451,7 +1454,7 @@ class SymbolicLinkTests(PipelineFixture):
         self.github.pulls[12] = rest_pull(12, head, self.base)
         return head
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_finalize_of_a_run_that_is_a_symbolic_link_loop_fails_naming_it(self) -> None:
         loop = self.root / "loop"
         loop.symlink_to(loop)
@@ -6419,7 +6422,7 @@ class InlineReviewTests(PipelineFixture):
         self.assertEqual((1, f"FAILED [Errno 13] Permission denied: {str(result)!r}\n"), (code, out))
         self.assertEqual(before, (run / review_run.RUN_FILE).read_bytes(), "no role is handed out")
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_next_role_refuses_a_result_that_is_a_link_to_nothing_rather_than_hand_its_role_out(self) -> None:
         # The link reads as no result, but the reviewer's write would follow it and create the file it leads to.
         run = self.prepare_inline()

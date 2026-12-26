@@ -264,8 +264,10 @@ each mutant killed and each that survived. A line that says no suite executed th
 one that says no measured suite did counts the suites on each leg whose reach went unmeasured or that failed unmutated,
 any of which may execute it; a pull request that changes no such module gets one line saying so. Each
 leg's reach is measured once, before any mutant runs: the select job deals the suites that reach the leg's modules into
-reach jobs by their recorded time, each measuring its suites unmutated for at most `REACH_MINUTES`, and a suite recorded
-past that is never measured, which the select job's log names. The deal job then deals each leg's mutants into shards,
+reach jobs by what each is expected to cost under coverage, from its recorded time, each job measuring its suites
+unmutated for at most `REACH_MINUTES`. A suite expected to cost more than `REACH_PART_SECONDS` is dealt in the shards
+Validation runs it in, and counts as measured only when each of them is; one with a shard expected past
+`REACH_MINUTES` is never measured, which the select job's log names. The deal job then deals each leg's mutants into shards,
 each a job of its own, by what each mutant costs when it survives every suite planned for it, as the reach shows, into
 as many shards as the cap needs, at most `MAX_SHARDS`, so a small change runs in one job and a large one gets its
 verdict in a shard's share of the time, and each shard gives its mutants its whole cap on the reach its leg measured.
@@ -285,7 +287,10 @@ A run the cap cuts
 short, leaving a mutant not run, or a suite's reach unmeasured on a leg where a mutant it ran survived or went
 unreached, is unfinished: its summary's first line says so, naming each module's mutants not run and how many lie on
 lines that run at import, and the job fails. So is a run with a suite that failed unmutated on such a leg, which ran
-against no mutant there; fix what the log shows it failed on, then rerun the gate. A suite named for coverage data
+against no mutant there; fix what the log shows it failed on, then rerun the gate. A suite whose reach was not measured
+asks for no smaller change: run the `unrun` step, which measures it on your machine, as below. Where a run on your
+machine left it, run that step again, or the whole gate where that was the run, with a longer `--minutes`, first
+removing the local file of an `unrun` step that ended. A suite named for coverage data
 written after `coverage combine`, or a reach folder left behind, started a process that outlived it: end that process
 within its test. A suite left unmeasured or failed
 beside only mutants killed on either leg opens no
@@ -598,6 +603,7 @@ Each fact has one owner; update the owner in the same change.
 | `docs/skills.md` | Each skill's reference. Generated blocks come from `python tools/skill_reference.py --write`. |
 | `README.md` | The "Included skills" table and the front-door summary. |
 | `docs/adding-a-skill.md` | The skill contract. |
+| `docs/adding-a-runtime.md` | The steps to add an agent runtime, the evidence each needs, and the places no check asks for. |
 | `docs/parallel-sessions.md` | Worktrees and the hub-state check. |
 | `docs/releasing.md` | Versioning, contracts, and the release procedure. |
 | `docs/code-review-operations.md` | Code-review configuration and records. |

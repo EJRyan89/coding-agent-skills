@@ -44,8 +44,17 @@ from review_records import (
     validate_record_pair,
 )
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
+from test_permission_denial import makes_file_links
 from test_review_archive import unstatable
 from update_pr_dashboard import TrackerError, normalize_pull_keys, update_dashboard_rows
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
@@ -2258,6 +2267,7 @@ class UpdateTests(TrackerPipelineFixture):
                 content = self.user_rebased(state, self.user_evidence(recorded_base=False))
                 self.assertIn("### To Review (1)", content)
 
+    @LINKABLE
     def test_update_writes_the_file_a_linked_dashboard_leads_to_and_keeps_its_mode(self) -> None:
         self.collect()
         notes = self.root / "synced notes"
@@ -2265,18 +2275,14 @@ class UpdateTests(TrackerPipelineFixture):
         target = notes / "PullRequests.md"
         target.write_bytes(self.dashboard.read_bytes())
         target.chmod(0o644)
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege Windows rarely grants
-            self.dashboard.unlink()
-            self.dashboard.symlink_to(target)
-        else:
-            self.dashboard = target
-            self.configure()
+        self.dashboard.unlink()
+        self.dashboard.symlink_to(target)
         code, out, err = self.run_main("update", "--input", str(self.input))
         self.assertEqual(0, code, err)
         self.assertEqual(f"UPDATED {self.dashboard} rows=4", out.splitlines()[0])
         self.assertIn("### My PRs (1)", target.read_text(encoding="utf-8"))
-        if sys.platform != "win32":
-            self.assertTrue(self.dashboard.is_symlink(), "the link stays a link")
+        self.assertTrue(self.dashboard.is_symlink(), "the link stays a link")
+        if sys.platform != "win32":  # Windows keeps no permission bits but read-only
             self.assertEqual(0o644, target.stat().st_mode & 0o777)
         self.assertEqual([target.name], [path.name for path in notes.iterdir()], "no copy is left beside it")
 
@@ -2936,7 +2942,7 @@ class OverrideTests(TrackerPipelineFixture):
             )
         self.assertEqual({}, load_config(self.config_path)["dashboard"]["status_overrides"])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_record_that_is_a_link_to_nothing_is_no_update_and_is_written_in_the_links_place(self) -> None:
         # Nothing can be read through the link, so no update has written the record; update then writes it where the
         # link stands, never creating the file the link leads to.
@@ -2953,6 +2959,7 @@ class OverrideTests(TrackerPipelineFixture):
         self.assertFalse(target.exists())
         self.assertFalse(target.parent.exists())
 
+    @LINKABLE
     def test_a_configuration_reached_through_a_link_has_the_record_update_wrote_and_stays_linked(self) -> None:
         self.serve_default_pages()
         code, _, err = self.run_main("collect", "--output", str(self.input))
@@ -2961,9 +2968,8 @@ class OverrideTests(TrackerPipelineFixture):
         target.chmod(0o644)
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege Windows rarely grants
-            self.config_path = elsewhere / "config.json"
-            self.config_path.symlink_to(target)
+        self.config_path = elsewhere / "config.json"
+        self.config_path.symlink_to(target)
         code, _, err = self.run_main("update", "--input", str(self.input))
         self.assertEqual(0, code, err)
         self.assertEqual([], list(elsewhere.iterdir())[1:], "no record is written beside the link")
@@ -2974,8 +2980,8 @@ class OverrideTests(TrackerPipelineFixture):
         code, out, err = self.run_main("override")
         self.assertEqual((0, ""), (code, err))
         self.assertEqual(["OVERRIDE example/two#5 on hold", "OVERRIDES 1"], out.splitlines())
-        if sys.platform != "win32":
-            self.assertTrue(self.config_path.is_symlink(), "the link stays a link")
+        self.assertTrue(self.config_path.is_symlink(), "the link stays a link")
+        if sys.platform != "win32":  # Windows keeps no permission bits but read-only
             self.assertEqual(0o644, target.stat().st_mode & 0o777)
 
     def test_an_unreadable_record_fails_the_listing_and_a_set(self) -> None:

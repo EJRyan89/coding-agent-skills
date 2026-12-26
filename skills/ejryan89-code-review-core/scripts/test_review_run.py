@@ -84,6 +84,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
             "lines_total": 40,
         },
         "uncovered_files": ["assets/logo.png"],
+        "documents_without_reviewer": ["docs/plan.md"],
         "archive_base": {"version": 1, "ledger_sha256": "d" * 64},
         "documents": {"docs/spec.pdf": ["page 1, line 1", ""]},
         "restricted": {"/runs/one/closing-issues.json": ["completeness"]},
@@ -195,6 +196,7 @@ OPTIONAL_FIELDS = (
     "snapshot_stamp",
     "archive_base",
     "documents",
+    "documents_without_reviewer",
     "restricted",
     "seal",
     "language_guidance",
@@ -361,6 +363,11 @@ DAMAGED = [
         _set("dispatch", value="remote"),
         'run.dispatch must be one of "subagents", "copilot-host", "inline", found string "remote"',
         id="dispatch",
+    ),
+    pytest.param(
+        _set("runtime", value="example-cli"),
+        'run.runtime must be one of "claude-code", "codex", "copilot-cli", found string "example-cli"',
+        id="runtime",
     ),
     pytest.param(
         _set("kind", value="plugin"),

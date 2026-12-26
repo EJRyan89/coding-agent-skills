@@ -434,7 +434,9 @@ class CheckoutFailureTests(unittest.TestCase):
                 rows,
             )
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_list_shows_a_link_to_nothing_in_a_worktree_s_place_as_missing(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             hub, tree = Path(folder) / "hub", Path(folder) / "tree"
@@ -522,7 +524,9 @@ class GitMarkNameTests(unittest.TestCase):
                 with self.subTest(folds=folds), mock.patch.dict(path_keys._FOLDS_CASE, {str(repository): folds}):
                     self.assertEqual(not folds, worktrees.below_a_checkout(inside))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
     def test_a_git_that_is_a_link_to_nothing_marks_no_checkout(self) -> None:
         # Git reads nothing through a link to nothing, so the folder holding it is part of no checkout.
         with tempfile.TemporaryDirectory() as temporary:
