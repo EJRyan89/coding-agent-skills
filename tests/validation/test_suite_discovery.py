@@ -1687,8 +1687,7 @@ class PytestConfigurationPolicy(unittest.TestCase):
         self.assertEqual([], self.problems({**suites, "docs/pytest.ini": ""}))
 
     def test_the_files_below_the_root_are_named_in_one_order_on_every_platform(self) -> None:
-        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
-        files = {"pyproject.toml": pinned}
+        files = {"pyproject.toml": PINNED_TABLE}
         for folder in ("alpha", "Zeta"):
             files |= {f"tests/{folder}/test_a.py": "def test_a():\n    pass\n", f"tests/{folder}/pytest.ini": ""}
         with comparing_paths_as_windows():
