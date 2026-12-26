@@ -921,16 +921,26 @@ def _maps_each_parent(
 
 
 def _reads_string_literal(
-    node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, _resolver: CallableResolver
+    node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
 ) -> bool:
     """Whether an if-expression gives a node's value when it is a string literal and None otherwise, as string_literal
     does, in the one form the copies had."""
-    if not isinstance(node, ast.IfExp) or not isinstance(node.body, ast.Attribute):
+    if not isinstance(node, ast.IfExp) or not isinstance(node.body, ast.Attribute) or node.body.attr != "value":
         return False
+    if ast.unparse(node.orelse) != "None" or not isinstance(node.test, ast.BoolOp):
+        return False
+    if not isinstance(node.test.op, ast.And):
+        return False
+    tested = [
+        (resolver.name(call.func), ast.unparse(call.args[0]), resolver.name(call.args[1]))
+        for call in node.test.values
+        if isinstance(call, ast.Call) and len(call.args) == 2
+    ]
     read = ast.unparse(node.body.value)
-    return ast.unparse(node) == (
-        f"{read}.value if isinstance({read}, ast.Constant) and isinstance({read}.value, str) else None"
-    )
+    return len(node.test.values) == 2 and tested == [
+        ("isinstance", read, "ast.Constant"),
+        ("isinstance", f"{read}.value", "str"),
+    ]
 
 
 @dataclass(frozen=True)

@@ -1167,6 +1167,17 @@ class SharedFactPolicy(unittest.TestCase):
                 "and isinstance(call.args[0].value, str) else None\n",
                 3,
             ),
+            # The class under each name an import may give it.
+            (
+                "from ast import Constant\n\n"
+                "text = node.value if isinstance(node, Constant) and isinstance(node.value, str) else None\n",
+                3,
+            ),
+            (
+                "import ast as syntax\n\n"
+                "text = node.value if isinstance(node, syntax.Constant) and isinstance(node.value, str) else None\n",
+                3,
+            ),
         ):
             with self.subTest(source=source):
                 self.assertEqual(
@@ -1180,6 +1191,18 @@ class SharedFactPolicy(unittest.TestCase):
             "other = node.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None\n"
         )
         self.assertEqual([], self.problems({policy: passing}))
+        # Another module's class of the same name, and tests of another shape.
+        others = (
+            "from tokens import Constant\n\n"
+            "text = node.value if isinstance(node, Constant) and isinstance(node.value, str) else None\n"
+            "import ast\n\n"
+            "either = node.value if isinstance(node, ast.Constant) or isinstance(node.value, str) else None\n"
+            "more = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) and keep else None\n"
+            "kind = node.kind if isinstance(node, ast.Constant) and isinstance(node.value, str) else None\n"
+            "within = node.value if isinstance(node, ast.Constant) and issubclass(node.value, str) else None\n"
+            "named = node.value if isinstance(node, ast.Constant) and isinstance(node.kind, str) else None\n"
+        )
+        self.assertEqual([], self.problems({policy: others}))
 
     def test_the_owner_and_the_suites_may_hold_the_fact(self) -> None:
         literal = 'PATTERNS = ("test_*", "*_test")\nOPTIONS = ("-c", "-C", "--git-dir", "--work-tree")\n'
