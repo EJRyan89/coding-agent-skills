@@ -97,7 +97,8 @@ QUESTIONS = (
         "malformed-input",
         "for each reader of a file or record it did not just write: a wrong type at the top level and at field level, "
         "a key indexed but never validated, nesting past the recursion limit, an integer past the digit limit, "
-        "invalid UTF-8, and a directory in the file's place",
+        "invalid UTF-8, a directory, FIFO, socket, or device in the file's place, and a regular file in the place of a "
+        "folder it reads, locks, or removes",
     ),
     ("sibling", "for each fix that touched these files since their last audit, the fixed construct's twin elsewhere"),
     (

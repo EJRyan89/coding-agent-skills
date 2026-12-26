@@ -180,6 +180,7 @@ DRIVERS: list[Driver] = [
         inputs=(MANIFEST, RESULTS),
         not_run={MISSING: f"{MANIFEST_MISSING}; {RESULTS_MISSING}"},
         environment=NO_PROGRAMS,
+        folders=("{home}/.claude/skills",),
     ),
     Driver(
         "tools/deployable_report.py",
@@ -203,6 +204,7 @@ DRIVERS: list[Driver] = [
         inputs=(MANIFEST, RESULTS),
         not_run={MISSING: f"{MANIFEST_MISSING}; {RESULTS_MISSING}"},
         environment=NO_PROGRAMS,
+        folders=("{home}/.claude/skills",),
     ),
     Driver(
         "tools/deployable_report.py",
@@ -212,6 +214,7 @@ DRIVERS: list[Driver] = [
         inputs=(MANIFEST, RESULTS),
         not_run={MISSING: f"{MANIFEST_MISSING}; {RESULTS_MISSING}"},
         environment=NO_PROGRAMS,
+        folders=("{home}/.claude/skills",),
     ),
     Driver(
         "tools/deployable_report.py",
@@ -228,6 +231,7 @@ DRIVERS: list[Driver] = [
         ("join", "{work}/gate"),
         prepare=gate_folder,
         inputs=("{work}/gate/mutants.json",),
+        folders=("{work}/gate",),
     ),
     # A leg reads the select step's record first; one that holds no module of this platform's leg asks git nothing,
     # and tests/tools/test_mutation_gate.py holds its check of HEAD.
@@ -256,6 +260,7 @@ DRIVERS: list[Driver] = [
         ("deal", "{work}/gate"),
         prepare=gate_folder,
         inputs=("{work}/gate/mutants.json",),
+        folders=("{work}/gate",),
     ),
     # The select step reads the changed lines through git before it makes any mutant.
     Driver(

@@ -137,7 +137,8 @@ CSHARP_LAYOUT = "skills/dotnet-format/scripts/csharp_layout.py"
 FORMAT_TARGETS = "skills/dotnet-format/scripts/dotnet_format_targets.py"
 MSBUILD_PACKAGES = "skills/dotnet-format/scripts/msbuild_packages.py"
 RUN_FORMAT = "skills/dotnet-format/scripts/run_dotnet_format.py"
-MEMORY_STORE = "{home}/.claude/projects/fixture-project/memory"
+PROJECTS = "{home}/.claude/projects"
+MEMORY_STORE = f"{PROJECTS}/fixture-project/memory"
 INDEX = f"{MEMORY_STORE}/MEMORY.md"
 MEMORY = f"{MEMORY_STORE}/rule.md"
 # A second memory, which no index entry names yet, so reindex adds it and delete takes it before rule.md.
@@ -173,6 +174,7 @@ APP_CONFIG_TEXT = (
 )
 SOURCE_TEXT = "namespace App\n{\n    #region Main\n    class Program { }\n    #endregion\n}\n"
 SOLUTION = "{work}/App.sln"
+PROJECT_FOLDER = "{work}/src/App"
 PROJECT = "{work}/src/App/App.csproj"
 APP_CONFIG = "{work}/src/App/App.config"
 SOURCE_FILE = "{work}/src/App/Program.cs"
@@ -559,6 +561,7 @@ def run_driver(
         prepare=prepare,
         inputs=inputs,
         outputs=(RUN,),
+        folders=(RUN,),
     )
 
 
@@ -567,9 +570,14 @@ ACTIVITY = "skills/github-activity-report/scripts/github_activity_report.py"
 CLEANUP = "skills/repo-cleanup/scripts/repo_cleanup.py"
 CODE_REVIEW = "{home}/.coding-agent-skills/code-review"
 FLAG_STORE = f"{CODE_REVIEW}/flags.json"
+# The folders review_io.ResourceLock takes for the flag store's changes and the review state's, which a run makes.
+FLAGS_LOCK = f"{CODE_REVIEW}/.locks/flags.lock"
+STATE_LOCK = f"{CODE_REVIEW}/.locks/state.lock"
+ARCHIVE = "{root}/archive"
 ARCHIVED_PULL = "{root}/archive/example/one/pulls/12"
 CLEANUP_POLICY = "{checkout}/skills/repo-cleanup/references/cleanup-policy.json"
-CLEANUP_PLAN = "{root}/plans/repo.json"
+PLANS = "{root}/plans"
+CLEANUP_PLAN = f"{PLANS}/repo.json"
 SWEEP_RECORD_FILE = f"{{root}}/plans/{repo_cleanup.SWEEP_RECORD}"
 # The flag store's absent case, which review_flags.load_store documents: no store is an empty one.
 EMPTY_STORE = "no flag store is an empty store, as review_flags.load_store documents"
@@ -765,6 +773,7 @@ def confirmation(command: str) -> Driver:
         prepare=offered_branch,
         inputs=(CLEANUP_PLAN,),
         git=True,
+        folders=(PLANS,),
     )
 
 
@@ -781,7 +790,10 @@ SYNTHESIS_RESULT = "{root}/synthesis-result.json"
 DASHBOARD_FILE = "{root}/dashboard.md"
 TRACKER_INPUT = "{root}/tracker-input.json"
 REPORT_ARGUMENTS = ("report", "--start", "2026-01-01", "--end", "2026-01-31")
-REPORT_OUTPUTS = ("{root}/summary",)
+SUMMARY = "{root}/summary"
+REPORT_OUTPUTS = (SUMMARY,)
+# The folder review_io.ResourceLock takes for a period's report, which a run makes.
+REPORT_LOCK = "{root}/summary/both/2026-01-01--2026-01-31/.locks/insights.lock"
 # Builds the review-insights fixture with the suite's own helpers: a record of owner/repo#7 with a Correctness finding
 # and one a custom-candidate analyzer rule could catch, an open flag on the second, naming its review by the record's
 # hash as flag-review-finding writes it, and the report of January 2026.
@@ -946,6 +958,7 @@ DRIVERS: list[Driver] = [
             "{work}/.claude/settings.json",
         ),
         not_run={MISSING: ABSENT_CONFIGURATION},
+        folders=("{work}/.claude/skills",),
     ),
     Driver(
         AUDIT_AI_CONFIG,
@@ -970,6 +983,7 @@ DRIVERS: list[Driver] = [
         prepare=configured_repository,
         inputs=(f"{SKILL}/SKILL.md",),
         not_run={MISSING: NOT_LOCATED, DIRECTORY: NOT_LOCATED, UNREADABLE: NOT_READ},
+        folders=("{work}/.claude/skills",),
     ),
     Driver(
         SKILL_INVENTORY,
@@ -985,6 +999,7 @@ DRIVERS: list[Driver] = [
         prepare=configured_repository,
         inputs=(f"{SKILL}/SKILL.md", f"{SKILL}/references/guide.md"),
         not_run={MISSING: LISTED, DIRECTORY: LISTED},
+        folders=(SKILL,),
     ),
     Driver(
         SKILL_INVENTORY,
@@ -992,6 +1007,7 @@ DRIVERS: list[Driver] = [
         ("tools", f"{SKILL}/SKILL.md"),
         prepare=configured_repository,
         inputs=(f"{SKILL}/SKILL.md",),
+        folders=(SKILL,),
     ),
     Driver(
         SKILL_INVENTORY,
@@ -999,6 +1015,7 @@ DRIVERS: list[Driver] = [
         ("scan", f"{SKILL}/SKILL.md"),
         prepare=configured_repository,
         inputs=(f"{SKILL}/SKILL.md",),
+        folders=(SKILL,),
     ),
     Driver(
         SKILL_INVENTORY,
@@ -1047,6 +1064,10 @@ DRIVERS: list[Driver] = [
         prepare=memory_store,
         inputs=(INDEX,),
         outputs=("{root}/report.json",),
+        folders=(
+            PROJECTS,
+            MEMORY_STORE,
+        ),
     ),
     Driver(
         MEMORY_AUDIT,
@@ -1100,6 +1121,10 @@ DRIVERS: list[Driver] = [
         ("delete", "--memory-dir", MEMORY_STORE, "note.md", "rule.md"),
         prepare=two_memories,
         changes=(NOTE, MEMORY),
+        folders=(
+            PROJECTS,
+            MEMORY_STORE,
+        ),
     ),
     Driver(
         MEMORY_AUDIT,
@@ -1107,6 +1132,10 @@ DRIVERS: list[Driver] = [
         ("reindex", "--memory-dir", MEMORY_STORE, "--write"),
         prepare=two_memories,
         changes=(INDEX,),
+        folders=(
+            PROJECTS,
+            MEMORY_STORE,
+        ),
     ),
     Driver(
         MEMORY_AUDIT,
@@ -1132,6 +1161,7 @@ DRIVERS: list[Driver] = [
         prepare=deployed_skill,
         inputs=(SOURCE_SKILL,),
         not_run={UNREADABLE: "skill-source names the source file and never reads it"},
+        folders=("{root}/source/skills/demo",),
     ),
     Driver(
         MEMORY_AUDIT,
@@ -1147,6 +1177,7 @@ DRIVERS: list[Driver] = [
             (command, *arguments, "--root", SOLUTION),
             prepare=solution,
             inputs=(SOLUTION, PROJECT),
+            folders=(PROJECT_FOLDER,),
         )
         for command, arguments in (
             ("why", ("Newtonsoft.Json",)),
@@ -1165,6 +1196,7 @@ DRIVERS: list[Driver] = [
         ("Newtonsoft.Json", "--root", SOLUTION),
         prepare=solution,
         inputs=(SOLUTION, PROJECT),
+        folders=(PROJECT_FOLDER,),
     ),
     Driver(
         DEPENDENCY_GRAPH,
@@ -1172,6 +1204,7 @@ DRIVERS: list[Driver] = [
         ("graph", "--output", GRAPH_OUTPUT, "--root", SOLUTION),
         prepare=graph_output,
         changes=(GRAPH_OUTPUT,),
+        folders=("{root}/graph",),
     ),
     Driver(
         DEPENDENCY_GRAPH,
@@ -1197,6 +1230,7 @@ DRIVERS: list[Driver] = [
         ("check", "--repo-root", "{work}", "--file-list", FILE_LIST, "--fix"),
         prepare=solution,
         inputs=(SOURCE_FILE,),
+        folders=(PROJECT_FOLDER,),
     ),
     # A file with a fix pending that it may not write is REFUSED and checked unfixed, and the rest are fixed, as the
     # docstring says; a directory in its place is a listed entry naming no regular file, a FAILED line before any fix.
@@ -1255,7 +1289,7 @@ DRIVERS: list[Driver] = [
         environment={"PATH": TOOLS},
     ),
     # ejryan89-code-review-core and review-document
-    Driver(CONFIG_SCRIPT, "validate", ("validate",), prepare=configured, inputs=(CONFIG,)),
+    Driver(CONFIG_SCRIPT, "validate", ("validate",), prepare=configured, inputs=(CONFIG,), folders=(CODE_REVIEW,)),
     Driver(
         CONFIG_SCRIPT,
         "write",
@@ -1270,6 +1304,7 @@ DRIVERS: list[Driver] = [
         ("write", CONFIG_INPUT, "--output", CONFIG),
         prepare=configured,
         changes=(CONFIG,),
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         PIPELINE,
@@ -1278,6 +1313,7 @@ DRIVERS: list[Driver] = [
         prepare=configured,
         inputs=(CONFIG,),
         gh=True,
+        folders=(CODE_REVIEW,),
         # No outputs: a repository that fails to list is that batch item's failure, which the batch file records for
         # advance, as the docstring says, so the file is written under the gh fault too.
     ),
@@ -1288,6 +1324,10 @@ DRIVERS: list[Driver] = [
         prepare=canary_pull,
         inputs=(CONFIG, f"{CANARY_PULL}/pull.json"),
         git=True,
+        folders=(
+            CODE_REVIEW,
+            CANARY_PULL,
+        ),
     ),
     run_driver("dispatch", ("--run", RUN), SUBAGENT_RUN, (RUN_STATE,)),
     run_driver("next-role", ("--run", RUN), INLINE_RUN, (RUN_STATE, REQUEST)),
@@ -1319,6 +1359,10 @@ DRIVERS: list[Driver] = [
         not_run={MISSING: "no review state is one with no repository, as review_state.load_state documents"},
         handed_to_writer=(REVIEW_STATE,),
         changes=(REVIEW_STATE,),
+        folders=(
+            CODE_REVIEW,
+            STATE_LOCK,
+        ),
     ),
     Driver(
         PIPELINE,
@@ -1327,6 +1371,7 @@ DRIVERS: list[Driver] = [
         prepare=repository_reviewer,
         inputs=(CONFIG,),
         git=True,
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         PIPELINE,
@@ -1335,6 +1380,7 @@ DRIVERS: list[Driver] = [
         prepare=repository_reviewer,
         inputs=(CONFIG,),
         git=True,
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         SOURCE,
@@ -1344,6 +1390,10 @@ DRIVERS: list[Driver] = [
         inputs=(RUN_STATE, REQUEST),
         git=True,
         outputs=(RUN,),
+        folders=(
+            RUN,
+            f"{RUN}/source",
+        ),
     ),
     Driver(
         SOURCE,
@@ -1353,6 +1403,10 @@ DRIVERS: list[Driver] = [
         inputs=(RUN_STATE, REQUEST),
         git=True,
         outputs=(RUN,),
+        folders=(
+            RUN,
+            f"{RUN}/source",
+        ),
     ),
     Driver(
         DOCUMENT,
@@ -1362,6 +1416,7 @@ DRIVERS: list[Driver] = [
         inputs=(DESIGN,),
         git=True,
         outputs=(OUTPUT,),
+        folders=("{work}/docs",),
     ),
     Driver(
         DOCUMENT,
@@ -1383,6 +1438,10 @@ DRIVERS: list[Driver] = [
         prepare=recorded_report,
         inputs=(f"{OUTPUT}/fixture/pull.json", RECORDED, RECORDED.replace(".md", ".json")),
         outputs=(OUTPUT,),
+        folders=(
+            ARCHIVE,
+            f"{OUTPUT}/fixture",
+        ),
     ),
     Driver(
         DOCUMENT,
@@ -1391,6 +1450,7 @@ DRIVERS: list[Driver] = [
         prepare=recorded_run_list,
         inputs=(REPORT_RUNS, f"{OUTPUT}/fixture/pull.json", RECORDED, RECORDED.replace(".md", ".json")),
         outputs=(OUTPUT, REPORT_RUNS),
+        folders=("{root}/runs",),
     ),
     # update-coding-agent-skills' calls to origin
     Driver(
@@ -1434,6 +1494,11 @@ DRIVERS: list[Driver] = [
         handed_to_writer=(FLAG_STORE,),
         outputs=(FLAG_STORE,),
         changes=(FLAG_STORE,),
+        folders=(
+            CODE_REVIEW,
+            ARCHIVE,
+            FLAGS_LOCK,
+        ),
     ),
     Driver(
         FLAG_SCRIPT,
@@ -1444,6 +1509,10 @@ DRIVERS: list[Driver] = [
         not_run={"missing": EMPTY_STORE + ", which holds no flag to edit"},
         handed_to_writer=(FLAG_STORE,),
         changes=(FLAG_STORE,),
+        folders=(
+            CODE_REVIEW,
+            FLAGS_LOCK,
+        ),
     ),
     Driver(
         FLAG_SCRIPT,
@@ -1454,6 +1523,10 @@ DRIVERS: list[Driver] = [
         not_run={"missing": EMPTY_STORE + ", which holds no flag to resolve"},
         handed_to_writer=(FLAG_STORE,),
         changes=(FLAG_STORE,),
+        folders=(
+            CODE_REVIEW,
+            FLAGS_LOCK,
+        ),
     ),
     Driver(
         FLAG_SCRIPT,
@@ -1462,6 +1535,7 @@ DRIVERS: list[Driver] = [
         prepare=flag_store,
         inputs=(FLAG_STORE,),
         not_run={"missing": EMPTY_STORE + ", which list prints as COUNT 0"},
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         FLAG_SCRIPT,
@@ -1469,6 +1543,11 @@ DRIVERS: list[Driver] = [
         ("findings", "--repository", "example/one", "--pull", "12"),
         prepare=flag_store,
         inputs=(CONFIG, f"{ARCHIVED_PULL}/review.json", f"{ARCHIVED_PULL}/review.md"),
+        folders=(
+            CODE_REVIEW,
+            ARCHIVE,
+            "{root}/archive/example/one/pulls",
+        ),
     ),
     Driver(
         POST_SCRIPT,
@@ -1477,6 +1556,10 @@ DRIVERS: list[Driver] = [
         prepare=posting,
         inputs=(CONFIG, f"{ARCHIVED_PULL}/review-v3.json", f"{ARCHIVED_PULL}/review-v3.md"),
         gh=True,
+        folders=(
+            CODE_REVIEW,
+            ARCHIVE,
+        ),
     ),
     Driver(
         POST_SCRIPT,
@@ -1493,6 +1576,7 @@ DRIVERS: list[Driver] = [
         prepare=posting,
         inputs=(CONFIG, POST_BODY),
         gh=True,
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         ACTIVITY,
@@ -1521,6 +1605,7 @@ DRIVERS: list[Driver] = [
         ("report", "--record", "{root}/plans"),
         prepare=swept,
         inputs=(SWEEP_RECORD_FILE, CLEANUP_PLAN),
+        folders=(PLANS,),
     ),
     confirmation("delete-local"),
     confirmation("force-delete"),
@@ -1531,9 +1616,24 @@ DRIVERS: list[Driver] = [
         prepare=offered_orphan,
         inputs=(CLEANUP_PLAN,),
         git=True,
+        folders=(
+            PLANS,
+            "{work}/repo/.claude/worktrees/stale",
+        ),
     ),
     # review-insights and update-pr-dashboard
-    Driver(INSIGHTS, "scope", ("scope",), prepare=insights_fixture, inputs=(CONFIG,), git=True),
+    Driver(
+        INSIGHTS,
+        "scope",
+        ("scope",),
+        prepare=insights_fixture,
+        inputs=(CONFIG,),
+        git=True,
+        folders=(
+            CODE_REVIEW,
+            SUMMARY,
+        ),
+    ),
     Driver(
         INSIGHTS,
         "report",
@@ -1555,6 +1655,13 @@ DRIVERS: list[Driver] = [
             "create_report writes without an earlier one"
         },
         outputs=REPORT_OUTPUTS,
+        folders=(
+            CODE_REVIEW,
+            ARCHIVE,
+            "{root}/archive/owner",
+            SUMMARY,
+            REPORT_LOCK,
+        ),
     ),
     Driver(
         INSIGHTS,
@@ -1582,6 +1689,12 @@ DRIVERS: list[Driver] = [
         inputs=(INSIGHTS_REPORT, FLAG_STORE),
         outputs=("{root}/summary",),
         changes=(INSIGHTS_REPORT, INSIGHTS_MARKDOWN, FLAG_STORE),
+        folders=(
+            CODE_REVIEW,
+            SUMMARY,
+            REPORT_LOCK,
+            FLAGS_LOCK,
+        ),
     ),
     Driver(
         INSIGHTS,
@@ -1591,6 +1704,12 @@ DRIVERS: list[Driver] = [
         inputs=(INSIGHTS_REPORT, FLAG_STORE),
         outputs=("{root}/summary",),
         changes=(INSIGHTS_REPORT, INSIGHTS_MARKDOWN, FLAG_STORE),
+        folders=(
+            CODE_REVIEW,
+            SUMMARY,
+            REPORT_LOCK,
+            FLAGS_LOCK,
+        ),
     ),
     Driver(
         INSIGHTS,
@@ -1607,6 +1726,10 @@ DRIVERS: list[Driver] = [
         prepare=synthesized,
         outputs=("{root}/summary",),
         changes=(INSIGHTS_REPORT, INSIGHTS_MARKDOWN),
+        folders=(
+            SUMMARY,
+            REPORT_LOCK,
+        ),
     ),
     Driver(
         INSIGHTS,
@@ -1624,6 +1747,7 @@ DRIVERS: list[Driver] = [
         inputs=(CONFIG,),
         gh=True,
         outputs=("{root}/collected",),
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         DASHBOARD,
@@ -1658,6 +1782,7 @@ DRIVERS: list[Driver] = [
         },
         outputs=(DASHBOARD_FILE,),
         changes=(DASHBOARD_FILE, TRACKER),
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         DASHBOARD,
@@ -1666,6 +1791,7 @@ DRIVERS: list[Driver] = [
         prepare=dashboard_fixture,
         inputs=(CONFIG, TRACKER),
         changes=(CONFIG,),
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         DASHBOARD,
@@ -1674,6 +1800,7 @@ DRIVERS: list[Driver] = [
         prepare=dashboard_fixture,
         inputs=(CONFIG,),
         changes=(CONFIG,),
+        folders=(CODE_REVIEW,),
     ),
     Driver(
         DASHBOARD,
@@ -1681,6 +1808,7 @@ DRIVERS: list[Driver] = [
         ("review-arguments", "--confirm", "owner/repo#1"),
         prepare=dashboard_fixture,
         inputs=(TRACKER, CONFIG),
+        folders=(CODE_REVIEW,),
     ),
 ]
 NOT_RUN: dict[str, str] = {

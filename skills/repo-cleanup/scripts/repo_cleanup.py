@@ -2016,6 +2016,10 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
     areas = plan["orphan_areas"]
     try:
         present = file_presence.is_occupied(Path(path))
+        file_presence.is_directory(Path(path))
+    except file_presence.NotADirectory:
+        record(plan, "PRESERVED", path, "it is not a directory any more")
+        return False
     except OSError as exc:
         record(plan, "PRESERVED", path, f"could not tell whether it is still there: {one_line(exc)}")
         return False

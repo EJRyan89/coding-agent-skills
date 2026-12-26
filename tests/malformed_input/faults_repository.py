@@ -27,7 +27,11 @@ MENTIONS_CONDITION = ".claude/skills/review-repository/scripts/token_mentions.py
 SHEPHERD = ".claude/skills/shepherd-pull-requests/scripts/shepherd_pull_requests.py"
 # The configuration deploy.py reads for this repository's source ID, under the fixture's home.
 SOURCE_ID = "ejryan89/coding-agent-skills"
-CONFIG = f"{{home}}/.claude/deployer/config/{hashlib.sha256(SOURCE_ID.encode()).hexdigest()[:12]}.config"
+DEPLOYER_FOLDER = "{home}/.claude/deployer"
+CONFIG = f"{DEPLOYER_FOLDER}/config/{hashlib.sha256(SOURCE_ID.encode()).hexdigest()[:12]}.config"
+# The folder of the skills a run deploys and the manifest it reads, and the deployment lock's record.
+SKILLS_FOLDER = "{home}/.claude/skills"
+LOCK_RECORD = f"{DEPLOYER_FOLDER}/.deploy.lock.d"
 # check reads the manifest before it starts a program; a link to nothing there reads as the manifest missing, so
 # neither fault is one check refuses.
 CHECK_ABSENT_MANIFEST = (
@@ -189,7 +193,7 @@ SNAPSHOT_MANIFEST = f"{SNAPSHOT}/source-snapshot.json"
 NO_MANIFEST = "conditions.snapshot_exclusions reads a snapshot with no manifest as one that leaves nothing out"
 
 
-def condition(entry: str, inputs: tuple[str, ...], **not_run: str) -> Driver:
+def condition(entry: str, inputs: tuple[str, ...], folders: tuple[str, ...] = (), **not_run: str) -> Driver:
     """A review condition run on the fixture's snapshot and diff, with the faults it is not run under by name."""
     return Driver(
         entry,
@@ -197,6 +201,7 @@ def condition(entry: str, inputs: tuple[str, ...], **not_run: str) -> Driver:
         ("--source-root", SNAPSHOT),
         snapshot,
         inputs,
+        folders=folders,
         not_run=not_run,
         environment=CONDITION_ENVIRONMENT,
         outputs=(CONDITION_OUTPUT,),
@@ -217,6 +222,10 @@ DRIVERS: list[Driver] = [
             "end of input"
         },
         handed_to_writer=(CONFIG,),
+        folders=(
+            "{home}/.claude",
+            DEPLOYER_FOLDER,
+        ),
     ),
     # check reads the manifest before it starts each prerequisite program to report its version, which the harness
     # stops, so only the faults it refuses there are run.
@@ -238,6 +247,10 @@ DRIVERS: list[Driver] = [
         (MANIFEST,),
         from_checkout=True,
         not_run={MISSING: MANIFEST_MISSING},
+        folders=(
+            "{home}/.claude",
+            SKILLS_FOLDER,
+        ),
     ),
     # A dry run at a commit reads the configuration, then asks git for the commit before it renders anything.
     Driver(
@@ -248,6 +261,26 @@ DRIVERS: list[Driver] = [
         (CONFIG,),
         git=True,
         from_checkout=True,
+        folders=(
+            "{home}/.claude",
+            DEPLOYER_FOLDER,
+            LOCK_RECORD,
+        ),
+    ),
+    # A deployment takes its lock before it renders anything, which starts programs the harness stops.
+    Driver(
+        "deploy.py",
+        "",
+        ("--all",),
+        configured_home,
+        from_checkout=True,
+        folders=(
+            "{home}/.claude",
+            SKILLS_FOLDER,
+            f"{SKILLS_FOLDER}/.backups",
+            f"{DEPLOYER_FOLDER}/staging",
+            LOCK_RECORD,
+        ),
     ),
     Driver(
         AUDIT, "release", ("release", "--repository", "{work}", "--since", "HEAD~1"), two_commits, git=True, gh=True
@@ -280,6 +313,7 @@ DRIVERS: list[Driver] = [
         (MARKER,),
         environment={"TMP": "{root}", "TEMP": "{root}", "TMPDIR": "{root}"},
         outputs=(BRIEFS,),
+        folders=(BRIEFS,),
     ),
     Driver(
         CHANGE_SKILL,
@@ -365,7 +399,7 @@ DRIVERS: list[Driver] = [
         gh=True,
         from_checkout=True,
     ),
-    condition(DOC_PASSAGES, (DIFF,)),
+    condition(DOC_PASSAGES, (DIFF,), (SNAPSHOT,)),
     condition(
         DOC_PASSAGES,
         (f"{SNAPSHOT}/docs/guide.md",),
@@ -374,7 +408,7 @@ DRIVERS: list[Driver] = [
         directory="a folder is no document, so it is one the route does not search, as a document that is not there",
     ),
     condition(DOC_PASSAGES, (SNAPSHOT_MANIFEST,), missing=NO_MANIFEST),
-    condition(UNTESTED, (DIFF,)),
+    condition(UNTESTED, (DIFF,), (SNAPSHOT,)),
     condition(UNTESTED, (f"{SNAPSHOT}/tools/widget_tool.py",)),
     condition(UNTESTED, (SNAPSHOT_MANIFEST,), missing=NO_MANIFEST),
     condition(MENTIONS_CONDITION, (DIFF,)),

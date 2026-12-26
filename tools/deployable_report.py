@@ -90,7 +90,7 @@ from deployer import discovery, journal, manifest, platform_support, tools, veri
 from deployer.arguments import PROG, VERIFY_COMMAND_LINE
 from deployer.errors import DeployError
 from deployer.kinds import KINDS
-from deployer.paths import Paths
+from deployer.paths import Paths, validate_managed_roots
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 # The commands that read the deployed home, and so take --home and --source.
@@ -177,6 +177,7 @@ def check_runtimes(
     find = find or platform_support.find_executable
     names = verify.adapter_names(manifest.load(paths.manifest_file))
     if not names:
+        validate_managed_roots(paths)
         where = platform_support.normalize(paths.adapter_dest_dir)
         raise DeployError(f"ERROR: No runtime adapters are deployed in {where}.", f"Deploy first with '{PROG}'.")
     results: list[RuntimeResult] = []
@@ -221,6 +222,7 @@ def check_layout(paths: Paths, find: Find | None = None) -> RuntimeResult:
     skills = sorted({name for entry in entries for name in (entry.get("skills") or {})})
     agents = sorted({name for entry in entries for name in (entry.get("agents") or {})})
     if not skills:
+        validate_managed_roots(paths)
         where = platform_support.normalize(paths.dest_dir)
         raise DeployError(f"ERROR: No skills are deployed in {where}.", f"Deploy first with '{PROG}'.")
     problems = [] if find(CLAUDE) else ["not installed"]

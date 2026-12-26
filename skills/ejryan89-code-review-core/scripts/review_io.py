@@ -458,6 +458,10 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     def __enter__(self) -> ResourceLock:
         """Take the lock; when anything raises before it is taken, remove each folder above the lock directory that
         this call made, deepest first, on Linux and macOS (`_remove_made`), and raise that error unchanged."""
+        try:
+            require_folder_above(self.directory)
+        except OSError as exc:
+            raise PersistenceError(f"Cannot prepare lock parent {self.directory.parent}: {exc}") from exc
         made: list[Path] = []
         _make_folder(self.directory.parent, made)
         try:
@@ -525,6 +529,13 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         try:
             self.directory.mkdir()
         except FileExistsError:
+            try:
+                file_presence.is_directory(self.directory)
+            except file_presence.NotADirectory as exc:
+                # No holder made it, so it is never waited on, and never reclaimed as a lock with no owner.
+                raise PersistenceError(f"Cannot acquire lock {self.directory}: {exc}") from exc
+            except OSError:
+                pass  # what cannot be told may be a holder's, which the reclaim judges
             if not self._reclaim_stale():
                 return False
             try:

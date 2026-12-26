@@ -23,7 +23,7 @@ from .arguments import PROG, VERIFY_COMMAND, parse_command
 from .discovery import Listed, Listing, ListingError, Refused
 from .errors import DeployError, debug_requested, fail
 from .kinds import ADAPTER_KIND
-from .paths import Paths, copilot_home
+from .paths import Paths, copilot_home, validate_managed_roots
 from .render import CODEX_METADATA
 from .report import ReportLine, copilot_home_note, paragraph, print_report
 
@@ -214,6 +214,8 @@ def execute(namespace: argparse.Namespace, paths: Paths, environment: Mapping[st
         # verify takes no lock, so another deployment may be replacing the manifest as it reads it.
         names = adapter_names(manifest.load(paths.manifest_file, replaced=True))
         if not names:
+            # A file or a link in a managed folder's place, which a deployment refuses, is named before "Deploy first".
+            validate_managed_roots(paths)
             where = platform_support.normalize(paths.adapter_dest_dir)
             raise DeployError(f"ERROR: No runtime adapters are deployed in {where}.", f"Deploy first with '{PROG}'.")
         return _verify(names, paths, dict(os.environ if environment is None else environment))
