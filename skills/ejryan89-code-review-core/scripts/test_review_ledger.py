@@ -247,6 +247,7 @@ class CarriedFindingTests(unittest.TestCase):
                         "line": 10,
                         "title": "Problem leak",
                         "body": "Problem leak breaks the rule.",
+                        "sources": ["generic"],
                     }
                 ],
                 carried,
@@ -325,6 +326,22 @@ class CarriedFindingTests(unittest.TestCase):
             self.assertIn("<summary>v2 F001. Repeats v1 F001: [Correctness] Problem again</summary>", markdown)
             self.assertIn("<summary><strong>SHOULD FIX (1 issue, 1 repeat)</strong></summary>", markdown)
             self.assertIn("<summary>v2 F002. [Correctness] Problem other</summary>\n\n> **New in v2.**\n", markdown)
+
+    def test_a_carried_finding_names_each_reviewer_that_raised_it_at_first_or_in_a_repeat_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            reviews = ArchiveFixture(Path(temporary))
+
+            def raise_again(source: str) -> list[str]:
+                still = [disposition("v1:F001", "still_present")]
+                reviews.commit([finding("again", source=source, repeats="v1:F001")], still)
+                (carried,) = reviews.prior()
+                return carried["sources"]
+
+            reviews.commit([finding("boundary", source="first")], mode="initial")
+            # One reviewer raising its own finding again is still one reviewer.
+            self.assertEqual(["first"], raise_again("first"))
+            self.assertEqual(["first", "second", "third"], raise_again("second + first + third"))
+            self.assertEqual(["first", "second", "third"], raise_again("third"))
 
     def test_a_repeat_of_a_prior_finding_of_another_category_opens_its_own_entry(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

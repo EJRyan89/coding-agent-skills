@@ -4347,9 +4347,7 @@ class Pipeline:
             if role["id"] in files:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]
             if role["id"] in owns:
-                # It judges only the prior findings its role owns, as check holds it to: a role that shares its files,
-                # as the skill-audit specialist does, owns only a prior finding in its own category, and the file's
-                # owner judges and repeats the rest.
+                # It judges only the prior findings its role is handed, as check holds it to, and repeats no other.
                 owned = owns[role["id"]]
                 result["prior_dispositions"] = [
                     item for item in result["prior_dispositions"] if item["finding_id"] in owned
