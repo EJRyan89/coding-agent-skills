@@ -595,7 +595,7 @@ def write_brief(
     without a call to GitHub. Each given path is read as the lister reads it, refused as written and then by
     `posix_name`, so its separators and `.` parts never make it a second file or its own twin."""
     tracked = git.names(["ls-files"], directory=root)
-    rules = RULES.read_text(encoding="utf-8")
+    rules = file_presence.read_regular_text(RULES)
     given = list(dict.fromkeys(lessons_patterns.target_name(root, name, lambda: tracked) for name in given))
     issue = read_issue(github, number)
     tracked_set = frozenset(tracked)

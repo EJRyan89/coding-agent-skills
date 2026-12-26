@@ -2626,6 +2626,8 @@ def entrypoint_state(
         attempts={identity: 0},
         dispatched_at={identity: NOW},
         offered={identity: {"attempt": 0, "at": NOW}},
+        # Only an entrypoint run names the changed documents.
+        documents_without_reviewer=["CLAUDE.md"],
         **changes,
     )
 

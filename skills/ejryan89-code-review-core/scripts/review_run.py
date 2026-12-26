@@ -223,6 +223,8 @@ class RunState(TypedDict):
     patches: dict[str, dict[str, Any]]
     scope: Scope | None
     uncovered_files: list[str]
+    # An entrypoint run's changed documents, which no document reviewer is given.
+    documents_without_reviewer: NotRequired[list[str]]
     archive_base: NotRequired[dict[str, Any]]
     documents: NotRequired[dict[str, list[str]]]
     # Each file only some roles are given, such as the closing issues, with the roles given it.
@@ -459,6 +461,10 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["archive_base"] = READ.json_object(state["archive_base"], "run.archive_base")
     if "documents" in state:
         read["documents"] = _object_of(state["documents"], "run.documents", _document_places)
+    if "documents_without_reviewer" in state:
+        read["documents_without_reviewer"] = READ.array(
+            state["documents_without_reviewer"], "run.documents_without_reviewer", READ.repository_path
+        )
     if "restricted" in state:
         read["restricted"] = _object_of(
             state["restricted"], "run.restricted", lambda value, path: READ.array(value, path, READ.string)

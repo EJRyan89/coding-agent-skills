@@ -871,7 +871,7 @@ def _counts(version: str, client: GitHubClient) -> int:
 
 def _read_releasing(root: Path) -> str:
     try:
-        return (root / RELEASING_DOC).read_text(encoding="utf-8")
+        return file_presence.read_regular_text(root / RELEASING_DOC)
     except (OSError, UnicodeError) as error:
         raise ReleaseNotesError(f"cannot read {RELEASING_DOC}: {error}") from error
 
@@ -947,7 +947,7 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         return 0
     path = root / UPGRADE_NOTES
     try:
-        notes = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        notes = file_presence.read_regular_text(path).replace("\r\n", "\n")
     except (OSError, UnicodeError) as error:
         print(f"ERROR: cannot read {UPGRADE_NOTES}: {error}", file=sys.stderr)
         return 2
