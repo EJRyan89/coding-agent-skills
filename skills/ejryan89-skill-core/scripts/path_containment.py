@@ -22,6 +22,9 @@ folding maps it, by composition, or by those trailing characters on Windows, lie
 tree's directories, keeps apart a spelling it cannot show to be the tree's, which a check that admits by `within`
 needs.
 
+`may_begin_as` is `may_lie_in` for a check that refuses a file and whatever is kept beside it under its name and more:
+the path, or a folder on its way, is named as the file is, whatever follows the name.
+
 `refused_in` and `overlaps` are the form a check where inside means refuse takes: `refused_in` refuses a path that
 `may_lie_in` the tree as given or as `resolved_path` resolves both, so neither a link nor a spelling a file system
 merges takes it out, and `overlaps` refuses two trees that must stay apart when either is `refused_in` the other.
@@ -125,6 +128,14 @@ def may_lie_in(path: StrPath, tree: StrPath, *, strict: bool = False) -> bool:
     if len(candidate) < len(root) + strict:
         return False
     return candidate[: len(root)] == root
+
+
+def may_begin_as(path: StrPath, file: StrPath) -> bool:
+    """Whether `path` may be, or lie in, `file` or an entry of its folder whose name begins with its name, on some file
+    system: the names compared as `may_lie_in` compares them, for a check where a match means refuse."""
+    candidate, root = _loose_parts(path), _loose_parts(file)
+    last = len(root) - 1
+    return len(candidate) > last and candidate[:last] == root[:last] and candidate[last].startswith(root[last])
 
 
 def refused_in(path: StrPath, tree: StrPath) -> bool:

@@ -435,13 +435,22 @@ class WithheldInputTests(GuardFixture):
 
     def test_a_role_opens_its_own_results_and_no_other_role_s(self) -> None:
         # Both roles, so the rule holds for one with a list of reads and for one without. The other role's result may
-        # quote a text this one is withheld, and check keeps a copy of each beside it while a retry still runs.
+        # quote a text this one is withheld. check keeps a copy of each beside it while a retry still runs, writes that
+        # copy through one whose name starts with a dot, and renames the result of a role it sets aside. A name nobody
+        # writes yet is refused with them, so the next file kept beside a result is too.
         work = self.run_directory / "work"
         names = [
-            f"{role}{retry}.result.json{copy}"
+            f"{start}{role}{retry}.result.json{ending}"
             for role in ("csharp-review", "sql-review")
             for retry in ("", ".retry-1")
-            for copy in ("", ".accepted")
+            for start, ending in (
+                ("", ""),
+                ("", ".accepted"),
+                ("", ".rejected-1"),
+                ("", ".rejected-2"),
+                ("", ".kept-some-other-way"),
+                (".", ".accepted.x1y2.tmp"),
+            )
         ]
         for name in names:
             (work / name).write_text("{}", encoding="utf-8")
@@ -461,7 +470,7 @@ class WithheldInputTests(GuardFixture):
             for name in names:
                 with self.subTest(role=role, name=name):
                     decision = self.decide("Read", agent=agent, file_path=str(work / name))
-                    if name.startswith(f"{role}."):
+                    if name.removeprefix(".").startswith(f"{role}."):
                         self.assertIsNone(decision)
                     else:
                         self.assert_denied(decision, f"{work / name} is or holds another reviewer's result")
@@ -470,7 +479,10 @@ class WithheldInputTests(GuardFixture):
             for name in (
                 f"{other}.RESULT.json",
                 f"{other}.re\N{LATIN SMALL LETTER LONG S}ult.json",
+                f"{other}.RESULT.json.rejected-1",
+                f"{other}.re\N{LATIN SMALL LETTER LONG S}ult.json.rejected-1",
                 f"{other}.result.json/..namedfork/data",
+                f"{other}.result.json.rejected-1/..namedfork/data",
             ):
                 with self.subTest(role=role, name=name):
                     self.assert_denied(self.decide("Read", agent=agent, file_path=str(work / name)))
@@ -4170,41 +4182,53 @@ class FieldKindTests(GuardFixture):
 
     def test_run_fields_of_the_wrong_kind_deny_with_the_unreadable_run(self) -> None:
         # The denial names the field the run holds of the wrong kind.
-        reason = f"Code-review reviewer boundary: the review run {self.run_directory} could not be read: run"
+        reason = f"Code-review reviewer boundary: the review run {self.run_directory} could not be read: "
         role = {
             "id": "csharp-review",
             "prompt_file": self.prompt(),
             "result_file": self.result(),
         }
-        runs: list[Any] = [
-            [],
-            {},
-            {"roles": {}},
-            {"roles": "csharp-review"},
-            {"roles": ["csharp-review"]},
-            {"roles": [{**role, "id": 5}]},
-            {"roles": [{**role, "prompt_file": None}]},
-            {"roles": [{**role, "prompt_file": ""}]},
-            {"roles": [{key: value for key, value in role.items() if key != "result_file"}]},
-            {"roles": [{**role, "self_check": None}]},
-            {"roles": [{**role, "self_check": ""}]},
+        runs: list[tuple[Any, str]] = [
+            ([], "run"),
+            ({}, "run.schema_version"),
+            ({"roles": {}}, "run.roles"),
+            ({"roles": "csharp-review"}, "run.roles"),
+            ({"roles": ["csharp-review"]}, "run.roles[0]"),
+            ({"roles": [{**role, "id": 5}]}, "run.roles[0].id"),
+            ({"roles": [{**role, "prompt_file": None}]}, "run.roles[0].prompt_file"),
+            ({"roles": [{**role, "prompt_file": ""}]}, "run.roles[0].prompt_file"),
+            (
+                {"roles": [{key: value for key, value in role.items() if key != "result_file"}]},
+                "run.roles[0].result_file",
+            ),
+            ({"roles": [{**role, "self_check": None}]}, "run.roles[0].self_check"),
+            ({"roles": [{**role, "self_check": ""}]}, "run.roles[0].self_check"),
             # The paths a role withheld a pull-request text may read: a list that holds none, or that is no list of
             # paths, would otherwise read as no limit at all.
-            {"roles": [{**role, "reads": None}]},
-            {"roles": [{**role, "reads": []}]},
-            {"roles": [{**role, "reads": str(self.run_directory / "source")}]},
-            {"roles": [{**role, "reads": [5]}]},
-            {"roles": [{**role, "reads": [""]}]},
+            ({"roles": [{**role, "reads": None}]}, "run.roles[0].reads"),
+            ({"roles": [{**role, "reads": []}]}, "run.roles[0].reads"),
+            ({"roles": [{**role, "reads": str(self.run_directory / "source")}]}, "run.roles[0].reads"),
+            ({"roles": [{**role, "reads": [5]}]}, "run.roles[0].reads[0]"),
+            ({"roles": [{**role, "reads": [""]}]}, "run.roles[0].reads[0]"),
+            # The files of each retry, whose count says which results of a role the guard keeps from the others.
+            ({"roles": [{**role, "retries": None}]}, "run.roles[0].retries"),
+            ({"roles": [{**role, "retries": "x"}]}, "run.roles[0].retries"),
+            ({"roles": [{**role, "retries": [5]}]}, "run.roles[0].retries[0]"),
+            ({"roles": [role]}, "run.attempts"),
         ]
         # Each object holds this release's schema version, so the field it names is the one judged; the version
         # itself is one more field of a kind.
-        versioned = [{"schema_version": 3, **run} if isinstance(run, dict) and run else run for run in runs]
-        versioned += [{"roles": [role]}, {"schema_version": None, "roles": [role]}, {"schema_version": "2"}]
-        for run in versioned:
+        versioned = [({"schema_version": 3, **run} if isinstance(run, dict) and run else run, at) for run, at in runs]
+        versioned += [
+            ({"roles": [role]}, "run.schema_version"),
+            ({"schema_version": None, "roles": [role]}, "run.schema_version"),
+            ({"schema_version": "2"}, "run.schema_version"),
+        ]
+        for run, field in versioned:
             with self.subTest(run=run):
                 (self.run_directory / "run.json").write_text(json.dumps(run), encoding="utf-8")
                 denial = self.decide("Read", file_path=self.prompt()) or ""
-                self.assertTrue(denial.startswith(reason), denial)
+                self.assertTrue(denial.startswith(f"{reason}{field} must be "), denial)
         self.assert_no_claim("a denied first read claims nothing")
 
     def test_claim_fields_of_the_wrong_kind_deny_with_the_unreadable_claim(self) -> None:

@@ -180,7 +180,7 @@ import private_folder
 from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
-from path_containment import may_lie_in, relative_within, resolved_path, within
+from path_containment import may_begin_as, may_lie_in, relative_within, resolved_path, within
 from path_keys import path_key, same_parts
 from skill_roots import plugin_name
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_paths
@@ -461,9 +461,17 @@ def attempt_files(folder: Path, name: str, attempt: int) -> dict[str, str]:
     return {"prompt_file": str(folder / f"{stem}.prompt.md"), "result_file": str(folder / f"{stem}.result.json")}
 
 
-def accepted_copy(result: Path) -> Path:
-    """Where check keeps the copy of a role's `result` it judged, beside the result."""
-    return result.with_name(f"{result.name}.accepted")
+def beside_result(result: Path, ending: str) -> Path:
+    """The file a run keeps beside a role's `result` for `ending`, such as the copy check judged or a result it set
+    aside. Its name begins with the result's, which is what keeps it from the run's other roles (`holds_result`), so
+    every file that may hold a result's text is named here."""
+    return result.with_name(f"{result.name}.{ending}")
+
+
+def holds_result(path: Path, result: Path) -> bool:
+    """Whether `path` may be, or lie in, `result` or a file kept beside it: one `beside_result` names, whatever its
+    ending, or the copy, named with a dot before it, that `atomic_file` writes either through."""
+    return any(may_begin_as(path, result.with_name(f"{start}{result.name}")) for start in ("", "."))
 
 
 def claimed(run: Path, role: str, attempt: int) -> bool:
@@ -1183,8 +1191,8 @@ def _check_in_run(tool: str, path: Path, run: Path, reads: list[str] | None = No
 
 def _check_results(tool: str, path: Path, claim: Claim) -> None:
     """Refuse `path` where it may be, or be a folder holding, the result of another role of the run, which may quote a
-    text the claimed role is withheld: each attempt's, and the copy check keeps beside it. Every one lies in the run's
-    work folder, so a path apart from that folder is judged by it alone."""
+    text the claimed role is withheld: each attempt's, and every file kept beside it. Every one lies in the run's work
+    folder, so a path apart from that folder is judged by it alone."""
     run, role = claim
     work = resolved_path(run / "work")
     if not role["others"] or not (may_lie_in(path, work) or may_lie_in(work, path)):
@@ -1192,13 +1200,12 @@ def _check_results(tool: str, path: Path, claim: Claim) -> None:
     for other in role["others"]:
         for attempt in range(max(other["attempt"], len(other.get("retries", []))) + 1):
             result = Path(attempt_files(work, other["id"], attempt)["result_file"])
-            for held in (result, accepted_copy(result)):
-                if may_lie_in(path, held) or may_lie_in(held, path):
-                    raise Denied(
-                        f"{tool} may only look at the inputs your prompt names; {path} is or holds another reviewer's "
-                        "result. Search the source with the source-search command your prompt gives, and read each "
-                        "input at the path your prompt gives"
-                    )
+            if holds_result(path, result) or may_lie_in(result, path):
+                raise Denied(
+                    f"{tool} may only look at the inputs your prompt names; {path} is or holds another reviewer's "
+                    "result. Search the source with the source-search command your prompt gives, and read each "
+                    "input at the path your prompt gives"
+                )
 
 
 def _restricted(run: Path) -> dict[str, list[str]]:
