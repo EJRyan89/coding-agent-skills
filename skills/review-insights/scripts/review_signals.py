@@ -3,20 +3,21 @@ thing disagreed with themselves or with each other, which is the main symptom of
 
 - Severity drift: a group of findings with the same repository, category, and headline, or one ledger entry's finding
   and its repeats in the range, that carries more than one severity.
-- A verdict flip: two consecutive reviews of one pull request at the same head commit with different verdicts, with
-  the findings each held whose severity or presence differs: the ledger entries its verdict counted, the open ones,
-  and from record version 5 the unverified ones too. A verdict is compared as its reviewers reached it:
+- A verdict flip: two consecutive reviews of one pull request at the same head commit and base branch with different
+  verdicts, with the findings each held whose severity or presence differs: the ledger entries its verdict counted,
+  the open ones, and from record version 5 the unverified ones too. A verdict is compared as its reviewers reached it:
   APPROVED_WITH_FLAGGED as the CHANGES_REQUESTED its findings would give, since a flag added between two reviews
   changes the verdict and not what the reviewers found (REVIEWERS_VERDICT). A pair whose earlier review was written
   before version 5 and held an unverified entry, and whose later one was written from version 5, is not compared: the
   rule that began counting unverified entries may have changed its verdict, not the reviewers (`_rule_changed`).
   Findings are matched by their ledger entry, then by file and a line within ANCHOR_WINDOW of each other, so two
   initial reviews of the same code compare too.
-- Reviewer disagreement: findings at the same head commit of one pull request, in the same file within ANCHOR_WINDOW
-  lines, raised by reviewers that share none of their sources, at different severities.
+- Reviewer disagreement: findings at the same head commit and base branch of one pull request, in the same file within
+  ANCHOR_WINDOW lines, raised by reviewers that share none of their sources, at different severities.
 
-Both compare reviews by their head commit alone, so a head GitHub retargeted to another base, with no new commit, is
-still compared with the review before it (REVIEW_IDENTITY_ALLOWED says why).
+Both compare reviews by their head commit and the name of the base branch, so a head GitHub retargeted to another
+branch, whose diff is another, is not compared with the review before it (REVIEW_IDENTITY_ALLOWED says why the branch
+is named and not its commit).
 
 The report also carries the guidance candidates `review_guidance.py` finds. Each kind keeps its SIGNALS_KEPT strongest
 items, numbered, and counts them all. Drift is strongest with the most severities, then the most findings; a flip
@@ -50,12 +51,14 @@ from review_synthesis import FindingKey, Pair, finding_ref, group_key, headline,
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
 from typed_fields import FieldReader
 
-# Each signal that keys reviews by their head commit rather than by review_records.review_identity, with why.
+# Each signal that keys reviews by their head commit and base branch rather than by review_records.review_identity, with
+# why.
 REVIEW_IDENTITY_ALLOWED = {
-    "verdict_flips": "a record names the base branch's tip, not the merge base its review diffed against, so a key "
-    "by base would split every rerun of an unmoved head after main moved; a retargeted head is compared as one",
-    "reviewer_disagreements": "a record names the base branch's tip, not the merge base its review diffed against, "
-    "so a key by base would split the reviews of an unmoved head after main moved; a retargeted head is one place",
+    "verdict_flips": "it compares versions of one review, and a record names the base branch's tip, not the merge base "
+    "its review diffed against, so a key by that tip would split every rerun of an unmoved head after main moved",
+    "reviewer_disagreements": "it compares versions of one review, and a record names the base branch's tip, not the "
+    "merge base its review diffed against, so a key by that tip would split the reviews of an unmoved head after main "
+    "moved",
 }
 ANCHOR_WINDOW = 3
 SIGNALS_KEPT = 20
@@ -484,18 +487,19 @@ def flip_rank(flip: VerdictFlip, differences: int) -> tuple[bool, int, str, int,
 
 
 def verdict_flips(records: Iterable[ReviewRecord]) -> list[VerdictFlip]:
-    """Each pair of consecutive reviews of a pull request at the same head commit whose verdicts differ, strongest
-    first (see flip_rank)."""
+    """Each pair of consecutive reviews of a pull request at the same head commit and base branch whose verdicts
+    differ, strongest first (see flip_rank)."""
     pulls: dict[tuple[str, int], list[ReviewRecord]] = {}
     for record in records:
         pulls.setdefault(review_key(record)[:2], []).append(record)
     found: list[tuple[VerdictFlip, int]] = []
     for _, history in sorted(pulls.items()):
         history.sort(key=lambda record: record["review"]["version"])
-        by_head: dict[str, list[ReviewRecord]] = {}
+        by_diff: dict[tuple[str, str], list[ReviewRecord]] = {}
         for record in history:
-            by_head.setdefault(record["pull_request"]["head_sha"], []).append(record)
-        for runs in by_head.values():
+            key = (record["pull_request"]["head_sha"], record["pull_request"]["base_ref"])
+            by_diff.setdefault(key, []).append(record)
+        for runs in by_diff.values():
             found += [
                 _flip(history, before, after)
                 for before, after in pairwise(runs)
@@ -559,16 +563,16 @@ def _spread(members: list[Member], cluster: list[int]) -> int:
 
 
 def reviewer_disagreements(records: Iterable[ReviewRecord]) -> list[ReviewerDisagreement]:
-    """Each place at one head commit of a pull request where reviewers that share no source gave findings within
-    ANCHOR_WINDOW lines of each other different severities: the findings joined by such pairs, from the first. The
-    widest spread of severities comes first, then the place with the most findings, then by place."""
-    heads: dict[tuple[str, int, str], list[Member]] = {}
+    """Each place at one head commit and base branch of a pull request where reviewers that share no source gave
+    findings within ANCHOR_WINDOW lines of each other different severities: the findings joined by such pairs, from the
+    first. The widest spread of severities comes first, then the place with the most findings, then by place."""
+    diffs: dict[tuple[str, int, str, str], list[Member]] = {}
     for record in records:
         repository, number, _ = review_key(record)
-        key = (repository, number, record["pull_request"]["head_sha"])
-        heads.setdefault(key, []).extend((record, finding) for finding in record["findings"])
+        key = (repository, number, record["pull_request"]["head_sha"], record["pull_request"]["base_ref"])
+        diffs.setdefault(key, []).extend((record, finding) for finding in record["findings"])
     found: list[tuple[tuple[int, int, str, int, str, str, int], ReviewerDisagreement]] = []
-    for (repository, number, head), members in sorted(heads.items()):
+    for (repository, number, head, _), members in sorted(diffs.items()):
         members.sort(key=lambda member: (member[1]["path"], member[1]["line"], *_order(member)))
         for cluster in _clusters(members):
             anchor = members[cluster[0]][1]
