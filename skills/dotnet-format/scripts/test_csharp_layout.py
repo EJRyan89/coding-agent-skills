@@ -30,7 +30,16 @@ import whole_number
 from flat_text import flat_text
 from test_dotnet_format_targets import link_folder, recording_reaches, remove_link
 from test_folder_walk import reached
+from test_permission_denial import makes_file_links
 from tree_reader import TreeReader
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 LINKED_FILE = "the file is a symbolic link or junction, which the script does not write through"
 READ_ONLY_FILE = "the file is read-only; make it writable to fix it"
@@ -494,7 +503,7 @@ class FileTests(unittest.TestCase):
                 self.assertEqual((1, [[f"FAILED {self.root / 'Gone' / 'Missing.cs'} does not exist"]]), (status, lines))
                 self.assertEqual(original, fixable.read_bytes())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a link loop, which test_path_containment reads there for every caller")
     def test_a_repository_root_that_is_a_symbolic_link_loop_refuses_each_entry_with_the_reason(self) -> None:
         # Each entry's first name cannot be examined below the loop, so the entry is refused with the system's reason,
         # never read.
@@ -678,19 +687,26 @@ class FileTests(unittest.TestCase):
         original = b"#region A\n\n#endregion A\n"
         (real / "Target.cs").write_bytes(original)
         link_directory(real, self.root / "Linked")
-        names = ["Linked/Target.cs"]
-        expected = [["REFUSED", "Linked/Target.cs", linked_folder("Linked")]]
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege Windows rarely grants
-            (self.root / "File.cs").symlink_to(real / "Target.cs")
-            names.append("File.cs")
-            expected.append(["REFUSED", "File.cs", LINKED_FILE])
+        self.refuses_to_fix("Linked/Target.cs", linked_folder("Linked"))
+        self.assertEqual(original, (real / "Target.cs").read_bytes())
+
+    @LINKABLE
+    def test_fix_never_writes_through_a_link_to_a_file(self) -> None:
+        original = b"#region A\n\n#endregion A\n"
+        target = self.root / "Target.cs"
+        target.write_bytes(original)
+        (self.root / "File.cs").symlink_to(target)
+        self.refuses_to_fix("File.cs", LINKED_FILE)
+        self.assertEqual(original, target.read_bytes())
+
+    def refuses_to_fix(self, name: str, reason: str) -> None:
+        """`check --fix` of `name` alone refuses it for `reason` and fixes nothing."""
         status, lines = self.main(
-            "check", "--repo-root", str(self.root), "--file-list", str(self.file_list(*names)), "--fix"
+            "check", "--repo-root", str(self.root), "--file-list", str(self.file_list(name)), "--fix"
         )
         self.assertEqual(1, status)
-        self.assertEqual(expected, [line for line in lines if line[0] == "REFUSED"])
+        self.assertEqual([["REFUSED", name, reason]], [line for line in lines if line[0] == "REFUSED"])
         self.assertNotIn("FIXED", [line[0] for line in lines])
-        self.assertEqual(original, (real / "Target.cs").read_bytes())
 
     def check_never_leaving_the_root(self, entry: str, outside: Path, reason: str) -> None:
         """Check, then fix, a list holding `entry`, which names a fixable file in `outside`, and an in-root fixable
@@ -1225,7 +1241,7 @@ class ConfigTests(unittest.TestCase):
                         self.assertEqual("# shared\n", editorconfig.read_text(encoding="utf-8"))
                         editorconfig.unlink()
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_an_analyzer_configuration_that_is_a_link_leading_outside_fails_unread(self) -> None:
         # src/.editorconfig and src/App/.globalconfig are each a link to a file outside the repository. Read
         # through the link, either would set the file's settings from outside it; neither is stat or read, and the run
@@ -1248,7 +1264,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual([], reached(touched, [link], outside))
             link.unlink()
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_project_file_that_is_a_link_leading_outside_fails_unread_before_anything_is_written(self) -> None:
         # Shared/Owner.csproj owns the changed Shared/Code.cs, so the configuration search would look for a
         # .globalconfig beside it; it is a link out of the repository, so the run fails naming it, unread.
@@ -1718,13 +1734,18 @@ class CheckFilesPresenceTests(unittest.TestCase):
     def test_a_file_that_is_not_there_is_refused_as_missing_and_a_folder_as_not_a_file(self) -> None:
         (self.root / "Folder.cs").mkdir()
         cases = [("Gone.cs", "does not exist"), ("Folder.cs", "is not a file")]
-        if sys.platform != "win32":  # a symbolic link to a file needs a privilege on Windows
-            (self.root / "Linked.cs").symlink_to(self.root / "Nowhere.cs")
-            cases.append(("Linked.cs", "does not exist"))
         for name, wording in cases:
             with self.subTest(name=name), self.assertRaises(layout.Failed) as raised:
                 self.check("A.cs", name)
             self.assertEqual(f"{self.root / name} {wording}", str(raised.exception))
+        self.assertEqual([], self.lines)
+
+    @LINKABLE
+    def test_a_file_that_is_a_link_to_nothing_is_refused_as_missing(self) -> None:
+        (self.root / "Linked.cs").symlink_to(self.root / "Nowhere.cs")
+        with self.assertRaises(layout.Failed) as raised:
+            self.check("A.cs", "Linked.cs")
+        self.assertEqual(f"{self.root / 'Linked.cs'} does not exist", str(raised.exception))
         self.assertEqual([], self.lines)
 
     def test_a_file_whose_stat_fails_is_refused_as_one_that_cannot_be_examined_never_as_missing(self) -> None:

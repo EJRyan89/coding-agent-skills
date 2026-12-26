@@ -21,6 +21,15 @@ from dotnet_process import Completed, Services
 from test_csharp_layout import SDK_PROJECT, link_directory, outside_directory
 from test_dotnet_format_targets import recording_reaches
 from test_folder_walk import reached
+from test_permission_denial import makes_file_links
+
+# Leaves out a test that makes a symbolic link where Windows lets the account make none.
+LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
+
+SKIP_ALLOWED = {
+    "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+}
 
 SOLUTION = 'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\\App\\App.csproj", "{1}"\r\nEndProject\r\n'
 
@@ -399,7 +408,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(0, status)
         self.assertEqual([["Linked\\E\\E.csproj", self.linked_out(link, outside)]], grouped["REFUSED"])
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    @LINKABLE
     def test_a_solution_entry_that_is_a_file_link_leading_outside_is_refused_and_never_reached(self) -> None:
         # Two project files that are links out of the repository, by an absolute target and by a relative one
         # climbing out. Other.csproj owns no changed file and is refused; Owner.csproj owns Shared/Code.cs, so the
