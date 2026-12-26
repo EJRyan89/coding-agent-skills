@@ -42,11 +42,18 @@ from path_containment import resolved_path, within
 from review_binaries import BINARY_ANCHOR_LINE
 from review_canary import FixtureError, fixture_change
 from review_config import ConfigurationError, validate_repository_identity
-from review_document import specialists_manifest
+from review_document import normalized, specialists_manifest
 from review_documents import document_format
 from review_flags import FlagError, load_store
 from review_io import PersistenceError
-from review_records import ANALYZER_COVERAGES, FLAG_ID, LEDGER_ID, source_parts
+from review_records import (
+    ANALYZER_COVERAGES,
+    FLAG_ID,
+    LEDGER_ID,
+    partial_diff_readers,
+    source_parts,
+    unread_lines,
+)
 from review_runtime import (
     DOCUMENT_STAGES,
     GENERIC_SPECIALIST,
@@ -421,7 +428,7 @@ def no_finding_above_expectation(spec: Mapping[str, object]) -> Expectation:
     source = _source(spec)
 
     def check(record: Record) -> str | None:
-        unseen = None if source is None else _unseen(record, source)
+        unseen = _unseen(record, source)
         if unseen is not None:
             return unseen
         raised = "" if source is None else f" by {source}"
@@ -440,20 +447,25 @@ def no_finding_above_expectation(spec: Mapping[str, object]) -> Expectation:
     return Expectation(f"no_finding_above {severity} {where}{by}", check)
 
 
-def _unseen(record: Record, source: str) -> str | None:
-    """Why the record cannot show what the reviewer `source` would have raised, or None: the review names no run of
-    that reviewer, or it could not read every changed file (its coverage lists unavailable sources), whatever its
-    verdict, since another reviewer's blocking finding records CHANGES_REQUESTED over INCOMPLETE. Either way the
-    reviewer's silence is no evidence."""
-    ran = [str(reviewer.get("id")) for reviewer in review(record).get("reviewers", [])]
-    if source not in ran:
+def _unseen(record: Record, source: str | None) -> str | None:
+    """Why the record cannot show what the reviewer `source`, or with None any reviewer, would have raised, or None:
+    the review names no run of that reviewer, it could not read every changed file (its coverage lists unavailable
+    sources), or that reviewer, or any, left lines of its diff unread. The verdict is not asked, since a blocking
+    finding records CHANGES_REQUESTED over INCOMPLETE. Each way the silence is no evidence."""
+    reviewers = review(record).get("reviewers", [])
+    ran = [str(reviewer.get("id")) for reviewer in reviewers]
+    if source is not None and source not in ran:
         return f"{source} did not run; the review ran {', '.join(ran) or 'no reviewer'}"
     unavailable = review(record).get("coverage", {}).get("unavailable_sources", [])
     if unavailable:
         return (
-            f"{source} could not read every changed file: the review's coverage lists unavailable sources "
-            f"{', '.join(unavailable)}"
+            f"{source or 'the review'} could not read every changed file: the review's coverage lists unavailable "
+            f"sources {', '.join(unavailable)}"
         )
+    for reviewer in partial_diff_readers(reviewers):
+        if source in (None, reviewer["id"]):
+            unread = unread_lines(reviewer["diff_read"]["unread"])
+            return f"{reviewer['id']} did not read all of its diff: {unread} went unread"
     return None
 
 
@@ -1074,13 +1086,13 @@ def scoped_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, t
 
 def judged_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, str, tuple[int, ...] | None]]:
     """Each path an expectation judges findings on, scoped or not, as its kind, the path, and the lines it names
-    there, or None for any line of it: each place of a `finding`, a `repeats`' path and lines, and each path a
-    `no_finding_above` names, with its lines, which it names only for one path."""
+    there, or None for any line of it: each place of a `finding`, the path and lines of a `repeats` or an `only_at`,
+    and each path a `no_finding_above` names, with its lines, which it names only for one path."""
     judged: list[tuple[str, str, tuple[int, ...] | None]] = []
     for item in expectations:
         if item["kind"] == "finding":
             judged.extend((item["kind"], path, lines) for path, lines in finding_places(item))
-        elif item["kind"] == "repeats":
+        elif item["kind"] in {"repeats", "only_at"}:
             judged.append((item["kind"], item["path"], tuple(sorted(item["lines"]))))
         elif item["kind"] == "no_finding_above" and "paths" in item:
             lines = tuple(sorted(item["lines"])) if "lines" in item else None
@@ -1090,20 +1102,63 @@ def judged_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, s
 
 @dataclass(frozen=True)
 class ScenarioChange:
-    """A fixture scenario's change as the pipeline parses it (`parse_unified_diff`), and its pull request's title."""
+    """A review scenario's change as the pipeline parses it (`parse_unified_diff`), and its pull request's title, which
+    a document scenario leaves empty."""
 
     diff: dict[str, dict[str, Any]]
     title: str
 
 
-def fixture_diff(scenario: Scenario) -> ScenarioChange:
-    """A fixture scenario's change as the pipeline reads it: from the diff git computes between the fixture's two
-    trees, a repository reviewer's with its held files restored and its reviewer's files placed, as a run reviews it."""
+def scenario_change(scenario: Scenario) -> ScenarioChange:
+    """A review scenario's change as the pipeline reads it: from the diff git computes between its fixture's two trees,
+    as `reviewed_fixture` or, for a document scenario, `document_fixture` gives them."""
+    document = scenario.document is not None
+    trees, pull = (document_fixture(scenario), DOCUMENT_PULL) if document else (reviewed_fixture(scenario), None)
     try:
-        with reviewed_fixture(scenario) as fixture, fixture_change(fixture, subprocess_runner) as change:
+        with trees as fixture, fixture_change(fixture, subprocess_runner, pull) as change:
             return ScenarioChange(parse_unified_diff(change.diff), str(change.pull["title"]))
     except (FixtureError, OSError) as exc:
-        raise ScenarioError(f"cannot read the fixture's change: {exc}") from exc
+        raise ScenarioError(f"cannot read the {'document' if document else 'fixture'}'s change: {exc}") from exc
+
+
+def reviewed_document(scenario: Scenario) -> str | None:
+    """The path review-document reviews a document scenario's document by, its file name, or BY_NAME_FOLDER/<name> for
+    a by-name one, or None for a fixture scenario."""
+    if scenario.document is None:
+        return None
+    return f"{BY_NAME_FOLDER}/{scenario.document.name}" if scenario.by_name else scenario.document.name
+
+
+# The pull request a document scenario's change is read as, which `fixture_change` needs and no answer names.
+DOCUMENT_PULL = {
+    "repository": "example/documents",
+    "number": 1,
+    "title": "",
+    "base_ref": "main",
+    "head_ref": "document",
+    "threads": [],
+}
+
+
+@contextlib.contextmanager
+def document_fixture(scenario: Scenario) -> Iterator[Path]:
+    """A throwaway fixture of a document scenario's change, as review-document makes it: the document under the path it
+    is reviewed by, over its base, or over nothing without one, a text file's line endings as LF in both. A Word
+    document or a PDF is held as its bytes, where review-document's snapshot holds its extracted text."""
+    path = reviewed_document(scenario)
+    if path is None:
+        raise ScenarioError(f"{scenario.name} is a fixture scenario, with no document")
+    folder = resolved_path(tempfile.mkdtemp(prefix="skill-evals-change-", dir=private_folder.temporary_directory()))
+    try:
+        for tree, source in (("base", scenario.base), ("head", scenario.document)):
+            target = folder / tree / path
+            target.parent.mkdir(parents=True)
+            if source is not None:
+                content = source.read_bytes()
+                target.write_bytes(normalized(content) if document_format(path) is None else content)
+        yield folder
+    finally:
+        fsops.remove(folder)
 
 
 def reviewer_reach(
@@ -1129,9 +1184,8 @@ def scenario_reach(
     otherwise read from its trees, and the manifest its reviewers follow. Raise ScenarioError for an entrypoint
     manifest, which routes nothing: its one reviewer reviews the whole change under the name the configuration gives
     the adapter, which no `source` names."""
-    if scenario.document is not None:
-        name = scenario.document.name
-        reviewed = f"{BY_NAME_FOLDER}/{name}" if scenario.by_name else name
+    reviewed = reviewed_document(scenario)
+    if reviewed is not None:
         return reviewer_reach(specialists_manifest(reviewed), [reviewed], {}, None)
     manifest = scenario_manifest(spec, scenario.directory, checkout)
     if manifest is not None and "specialists" not in manifest:
@@ -1141,7 +1195,7 @@ def scenario_reach(
             "expectations only with a specialists manifest"
         )
     if change is None:
-        change = fixture_diff(scenario)
+        change = scenario_change(scenario)
     return reviewer_reach(manifest, list(change.diff), renamed_from(change.diff), change.title)
 
 
@@ -1225,36 +1279,35 @@ def _quoted(head: Path, path: str, lines: tuple[int, ...]) -> None:
 
 
 def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None:
-    """Refuse a fixture scenario whose change adds no line (`_adds`), unless it judges a re-review's dispositions
+    """Refuse a scenario whose change adds no line (`_adds`), unless it judges a re-review's dispositions
     (DISPOSITION_KINDS), and an expectation no review could ever judge:
     one that names its source and a path that reviewer can never review (`_reached`), one that names its source and
     no paths when that reviewer reaches no file with an added line (`_anchored`), one whose path, or whose lines of
-    it, hold no added line of a fixture scenario's change (`_added`), and a `not_run` whose reviewer runs on every run
+    it, hold no added line of the scenario's change (`_added`), and a `not_run` whose reviewer runs on every run
     or on none (`_unrun`). The change is read once, for all of them."""
     scoped = scoped_paths(spec["expectations"])
     unscoped = unscoped_sources(spec["expectations"])
     unrun = [item["source"].strip() for item in spec["expectations"] if item["kind"] == "not_run"]
     judged = judged_paths(spec["expectations"])
-    # A document scenario's added lines come from review-document's extraction of its document, not a diff of trees.
-    change = None if scenario.document is not None else fixture_diff(scenario)
-    if change is not None and not any(item["kind"] in DISPOSITION_KINDS for item in spec["expectations"]):
+    change = scenario_change(scenario)
+    if not any(item["kind"] in DISPOSITION_KINDS for item in spec["expectations"]):
         _adds(change.diff)
     if scoped or unscoped or unrun:
         reach = scenario_reach(scenario, spec, checkout, change)
         _reached(scoped, reach)
-        if change is not None:
-            _anchored(unscoped, reach, change.diff)
+        _anchored(unscoped, reach, change.diff)
         _unrun(unrun, reach, scenario_manifest(spec, scenario.directory, checkout))
-    if change is not None:
-        _added(judged, change.diff)
+    _added(judged, change.diff)
 
 
 def _may_add(path: str, diff: Mapping[str, Mapping[str, Any]]) -> bool:
-    """Whether the change may add a line to `path`: it adds one there, the path is a document file, one
+    """Whether the change may add a line to `path`: it adds one there, the path is a document file it holds, one
     `document_format` names a format for, whose added lines are those of its extracted text, which the loader does not
     extract, and which the change does not delete, since a deleted document adds nothing, or it is a binary of a type
     the review does not read (`_unread_binary`), which a finding may name at BINARY_ANCHOR_LINE."""
-    entry = diff.get(path, {})
+    entry = diff.get(path)
+    if entry is None:
+        return False
     if entry.get("added") or _unread_binary(path, diff):
         return True
     return document_format(path) is not None and (
@@ -1302,8 +1355,9 @@ def _anchored(sources: Sequence[str], reach: Mapping[str, list[str]], diff: Mapp
 def _added(judged: Sequence[tuple[str, str, tuple[int, ...] | None]], diff: Mapping[str, Mapping[str, Any]]) -> None:
     """Refuse an expectation whose path holds no added line of the change, or whose lines are none of the path's added
     lines. A reviewer anchors a finding only on an added line of a file it reviews, so a `finding` there is never
-    met, and a `no_finding_above` or a `repeats` there never fails. A document file, one `document_format` names a
-    format for, is passed over unless the change deletes it (`_may_add`): `prepare` replaces its diff with the diff of
+    met, an `only_at` there passes only a review that raises nothing, and a `no_finding_above` or a `repeats` there
+    never fails. A document file, one `document_format` names a format for, is passed over unless the change deletes it
+    or does not hold it (`_may_add`): `prepare` replaces its diff with the diff of
     its extracted text, which the loader does not extract. `review_specialists`' result check holds that rule inline in
     `_check_finding`, a private function that names no predicate to import, so this reads the same record it reads, the
     `added` lines `parse_unified_diff` keeps for each file, and its one exception: a binary of a type the review does

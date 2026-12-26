@@ -201,7 +201,11 @@ def corpus_texts() -> list[tuple[Path, str]]:
             texts += [(folder / "after.md", f"{entry['commit']}:{entry['path']}")]
             if "script" in entry:
                 script = Path(entry["script"])
-                texts += [(folder / f"{script.name}.txt", f"{entry['commit']}:{script.as_posix()}")]
+                # The one script stands for both sides, so the fix left it as its parent had it.
+                texts += [
+                    (folder / f"{script.name}.txt", f"{commit}:{script.as_posix()}")
+                    for commit in (entry["commit"], f"{entry['commit']}^")
+                ]
     for name, entry in CORPUS["runtime-prompt-shape"].items():
         texts += [(FIXTURES / "runtime-prompt-shape" / name / "before.txt", f"{entry['commit']}^:{entry['sample']}")]
     for name, entry in CORPUS["unguarded-subagent"].items():

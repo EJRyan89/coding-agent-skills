@@ -84,6 +84,8 @@ SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
 BINARY_FIXTURE = SCENARIOS / "binary-from-package"
 # The pull request whose change to a function other files call reaches its reviewer as a shared-path lead.
 SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
+# The archive review-insights samples the synthesis of, over its repository and date range.
+INSIGHTS_FIXTURE = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "review-insights" / "synthesis"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 # The audit-repository repository skill's script, whose briefs its readers follow. A repository skill is no sibling
@@ -322,12 +324,16 @@ def audit_repository(directory: Path) -> dict[str, str]:
 
 def review_insights(directory: Path) -> dict[str, str]:
     # The prompt Staged.stage_run writes into a synthesis run, with the throwaway folder as the run.
+    scenario = skill_evals_scenarios.load_scenario("review-insights", INSIGHTS_FIXTURE)
+    if scenario.repository is None or scenario.period is None:
+        raise RenderError(f"{INSIGHTS_FIXTURE.name} is no synthesis scenario: it names no repository or date range")
+    start, end = scenario.period
     prompt = review_synthesis.prompt_text(
         directory,
         script=REPOSITORY_ROOT / "skills" / "review-insights" / "scripts" / "review_insights.py",
         report_path=directory / "insights.json",
-        repositories=["example/inventory"],
-        span="2026-01-01 to 2026-03-31",
+        repositories=[scenario.repository],
+        span=f"{start} to {end}",
     )
     return {"synthesis": prompt}
 
