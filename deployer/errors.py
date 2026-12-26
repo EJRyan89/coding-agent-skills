@@ -8,6 +8,8 @@ import traceback
 DEBUG_VARIABLE = "DEPLOYER_DEBUG"
 DEBUG_HINT = "Rerun with --debug to see the traceback."
 CHECK_THE_PATH = "Check that the path exists and that you can read it, then retry."
+# What a write that fails once the deployment holds its lock names, in the deployment and in its dry run alike.
+FINISH_THE_DEPLOYMENT = "finish the deployment"
 CANCELLED = "Cancelled; nothing was changed."
 # Ctrl+C after a deployment began, which reconciles its journal before it exits.
 DEPLOYMENT_CANCELLED = "Cancelled after the deployment began; its changes are reconciled before exit."

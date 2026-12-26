@@ -23,6 +23,7 @@ import path_keys
 from harness import backup_entry, install_entry, make_directory_link, tree_state
 from test_path_keys import comparing_paths_as_windows
 from test_recovery_migration import RecoveryTestCase
+from test_write_access import DENIABLE, FOLDERS_DENIABLE, read_only
 
 from deployer import fsops, hashing, journal, lock, platform_support
 from deployer.errors import DeployError, see_recovery
@@ -472,13 +473,88 @@ class PreviewIOTests(unittest.TestCase):
                 )
                 # The reason is the errno's own text; the disk's may be the platform's wording of it instead.
                 self.assertEqual(os.strerror(errno.ENOENT), previewed.exception.strerror)
-        self.preview.remove(self.root / "unmade")
-        self.preview.remove(beta)
+        self.preview.remove_empty_folder(beta)
         with self.assertRaises(FileNotFoundError):
             self.preview.relocate(self.alpha, beta / "alpha")
         self.preview.relocate(self.alpha, beta)
         with self.assertRaises(FileNotFoundError):
             self.preview.relocate(self.alpha, self.root / "again")
+
+    @FOLDERS_DENIABLE
+    def test_a_write_the_disk_refuses_this_account_is_refused_as_the_disk_refuses_it(self) -> None:
+        beta = self.root / "beta"
+        inside, moved, run = self.alpha / "SKILL.md", beta / "alpha", beta / "made" / "run"
+        sub = self.alpha / "sub"
+        beta.mkdir()
+        sub.mkdir()
+        self.laid_out()
+        writes: tuple[tuple[str, Path, Callable[[RecoveryIO], None]], ...] = (
+            ("moved out of", self.root, lambda disk: disk.relocate(self.alpha, moved)),
+            ("moved into", beta, lambda disk: disk.relocate(self.alpha, moved)),
+            ("moved to another folder", self.alpha, lambda disk: disk.relocate(self.alpha, moved)),
+            ("a file deleted", self.alpha, lambda disk: disk.remove_file(inside)),
+            ("a folder deleted", self.alpha, lambda disk: disk.remove_empty_folder(sub)),
+            ("folders made", beta, lambda disk: disk.make_directories(run)),
+        )
+        for name, place, write in writes:
+            with self.subTest(name):
+                with read_only(place):
+                    with self.assertRaises(PermissionError) as previewed:
+                        write(PreviewIO())
+                    with self.assertRaises(PermissionError) as refused:
+                        write(DISK)
+                self.assertEqual(
+                    (refused.exception.errno, refused.exception.strerror),
+                    (previewed.exception.errno, previewed.exception.strerror),
+                )
+                self.assertEqual(
+                    (refused.exception.filename, refused.exception.filename2),
+                    (previewed.exception.filename, previewed.exception.filename2),
+                )
+        with read_only(self.alpha):
+            # A folder keeps its place in the folder that holds it, so the same folder renamed is not written in.
+            PreviewIO().relocate(self.alpha, self.root / "alpha.deploying-bak")
+            # What the preview moved is written in where it stands on disk, and what it made is this account's own.
+            preview = PreviewIO()
+            preview.make_directories(run)
+            preview.relocate(self.alpha, self.root / "aside")
+            with self.assertRaises(PermissionError):
+                preview.remove_file(self.root / "aside" / "SKILL.md")
+        with read_only(beta):
+            made = PreviewIO()
+            made.make_directories(self.root / "run")
+            made.relocate(self.alpha, self.root / "run" / "alpha")
+
+    @DENIABLE
+    def test_a_read_only_file_and_a_link_to_a_read_only_folder_move_to_another_folder(self) -> None:
+        # Only a folder is written in as it changes the folder that holds it: neither a file nor a link is.
+        beta = self.root / "beta"
+        beta.mkdir()
+        link, item = self.root / "link", self.root / "item.md"
+        make_directory_link(link, self.alpha)
+        item.write_text("item\n", encoding="utf-8")
+        self.laid_out()
+        with read_only(self.alpha), read_only(item):
+            for source in (link, item):
+                moved = beta / source.name
+                with self.subTest(source=source.name):
+                    preview = PreviewIO()
+                    preview.relocate(source, moved)
+                    self.assertTrue(preview.is_occupied(moved))
+                    DISK.relocate(source, moved)
+                    self.assertFalse(file_presence.is_occupied(source))
+                    DISK.relocate(moved, source)
+
+    @DENIABLE
+    def test_a_journal_this_account_cannot_write_takes_no_line(self) -> None:
+        journal_file = self.root / "journal.jsonl"
+        journal_file.write_text("", encoding="utf-8")
+        self.laid_out()
+        with read_only(journal_file):
+            for disk in (PreviewIO(), DISK):
+                with self.assertRaises(PermissionError) as refused:
+                    disk.record_line(journal_file, "{}")
+                self.assertEqual(str(journal_file), os.fspath(refused.exception.filename))
 
     def test_a_copy_moved_into_a_folder_and_a_made_folder_move_with_what_holds_them(self) -> None:
         beta = self.root / "beta"
@@ -499,7 +575,9 @@ class PreviewIOTests(unittest.TestCase):
 
     def test_a_removed_path_and_everything_below_it_read_as_nothing(self) -> None:
         self.preview.make_directories(self.alpha / "made")
-        self.preview.remove(self.alpha)
+        self.preview.remove_empty_folder(self.alpha / "made")
+        self.preview.remove_file(self.alpha / "SKILL.md")
+        self.preview.remove_empty_folder(self.alpha)
         for path in (self.alpha, self.alpha / "SKILL.md", self.alpha / "made"):
             self.assertFalse(self.preview.is_occupied(path))
             self.assertFalse(self.preview.is_directory(path, other_is_absent=True))
@@ -542,7 +620,7 @@ class PreviewIOTests(unittest.TestCase):
         spare = self.root / ".alpha.deploying-del.0002"
         self.preview.relocate(self.alpha, spare)
         self.assertEqual([left, spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
-        self.preview.remove(left)
+        self.preview.remove_empty_folder(left)
         self.assertEqual([spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
         # The preview refuses it itself, so a folder it made, which the disk never lists, refuses it too.
         made = self.root / "made"
@@ -641,7 +719,7 @@ class PreviewIOTests(unittest.TestCase):
             # By name, a string, so the order is one platform-wide: a Windows path sorts ignoring case.
             listed = sorted(recovery_io.listing(deletion), key=lambda path: path.name)
             journal._finish_deletion(recovery_io, deleting)
-            recovery_io.remove(self.alpha)
+            recovery_io.remove_empty_folder(self.alpha)
             refused = []
             for absent in (self.alpha, self.root / "absent"):
                 with self.assertRaises(FileNotFoundError) as raised:
@@ -662,9 +740,10 @@ class PreviewIOTests(unittest.TestCase):
         self.assertEqual(on_disk, previewed)
 
     def test_a_path_is_keyed_as_its_folder_compares_names(self) -> None:
-        self.preview.remove(self.root / "ALPHA")
+        self.preview.relocate(self.alpha, self.root / "aside")
+        self.preview.make_directories(self.root / "ALPHA")
         folds = platform_support.name_key("ALPHA", self.root) == platform_support.name_key("alpha", self.root)
-        self.assertEqual(not folds, self.preview.is_occupied(self.alpha))
+        self.assertEqual(folds, self.preview.is_occupied(self.alpha))
 
     def test_a_link_moved_into_another_folder_is_never_followed_from_where_it_stood(self) -> None:
         link = self.root / "link"

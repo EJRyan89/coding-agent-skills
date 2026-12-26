@@ -289,6 +289,7 @@ def _deploy(
     # Planned last, after the slow validation, so the destinations it read are the ones the deployment changes.
     entries = plan.build(context, wanted, staged)
     if run_id is None:
+        journal.refuse_unwritable(paths, plan.changed_roots(entries))
         # The dry run's success line follows its re-check, so a refusal is never printed after it.
         if baseline is not None:
             journal.refuse_a_deployment_meanwhile(paths, baseline)
@@ -430,7 +431,7 @@ def _execute(
         except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - any failure while recovering ends in the one stopped-recovery report
             return _stopped_recovery(exc, debug, paths)
         if not recovered:
-            _report_failed_recovery()
+            report.report_failed_recovery()
             return 1
         try:
             run_id = journal.new_run_id(paths)
@@ -521,17 +522,6 @@ def _claim(
     return values, lock.acquire(paths, probe)
 
 
-def _report_failed_recovery() -> None:
-    # Whether each run was committed is printed above, with the run, since an earlier run's changes may be installed.
-    print("", file=sys.stderr)
-    print("ERROR: Recovery failed, so this deployment stopped before deploying anything.", file=sys.stderr)
-    print(
-        f"Reconcile the run named above by hand, then rerun with --dry-run. {see_recovery(RECOVERY_FAILED)}",
-        file=sys.stderr,
-    )
-    print("", file=sys.stderr)
-
-
 def _run_states(paths: Paths) -> list[str]:
     """Say, for each run whose journal remains, whether the manifest holds its changes or the retry rolls them back.
 
@@ -571,12 +561,12 @@ def _recover_from_failure(exc: BaseException, debug: bool, paths: Paths, held: l
     outcome = "cancelled" if isinstance(exc, KeyboardInterrupt) else "failed"
     # An OSError, such as of a file another program holds open, ends as every command's does; Ctrl+C as a cancellation.
     if isinstance(exc, (OSError, KeyboardInterrupt)):
-        exc = errors.converted(exc, "finish the deployment", errors.DEPLOYMENT_CANCELLED)
+        exc = errors.converted(exc, errors.FINISH_THE_DEPLOYMENT, errors.DEPLOYMENT_CANCELLED)
     if isinstance(exc, DeployError):
         error = exc
     else:
         # An exception the deployer has no message for is a defect, whose step is to read its traceback.
-        error = DeployError(errors.named(exc, "finish the deployment"), errors.DEBUG_HINT)
+        error = DeployError(errors.named(exc, errors.FINISH_THE_DEPLOYMENT), errors.DEBUG_HINT)
         error.__cause__ = exc
     print_error(error, debug)
     code = error.exit_code
