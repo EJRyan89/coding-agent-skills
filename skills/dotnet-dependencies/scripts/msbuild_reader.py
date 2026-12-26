@@ -43,16 +43,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import json_reader
 from dotnet_solution import FileRefused, decode_text, lexical_absolute, listed_projects, project_path
 from file_presence import is_directory, is_occupied
-from folder_walk import LINKED_OUT_REASON, outside_link_refusal
+from folder_walk import CHECKOUT_MARKER, LINKED_OUT_REASON, outside_link_refusal
 from link_probe import is_link_or_junction
 from msbuild_xml import local_name
 from ordinal_case import ordinal_fold
 from path_containment import within
 from tree_reader import TreeReader, TreeRefused
 from xml_reader import XmlRefused, read_xml
-
-# What marks the folder a checkout starts in: a folder, or a file in a linked worktree or a submodule.
-CHECKOUT_MARKER = ".git"
 
 ASSEMBLY_VERSION = re.compile(r"\bVersion\s*=\s*([^,\s]+)", re.IGNORECASE | re.ASCII)
 # A target framework's long name, as older restores key their targets: `.NETCoreApp,Version=v8.0`.

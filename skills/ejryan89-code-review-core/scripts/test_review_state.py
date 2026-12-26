@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import ctypes_bindings
 import file_lock
+import file_presence
 import process_identity
 import refusing_rename
 import review_io
@@ -126,6 +127,14 @@ class StateReplacedForAMomentTests(unittest.TestCase):
         self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(self.path.is_symlink())
         self.assertEqual([kept], list(kept.parent.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_update_of_a_state_linked_to_nothing_is_refused_naming_the_link_and_makes_nothing(self) -> None:
+        self.path.symlink_to(self.path.parent / "away" / "state.json")
+        with self.assertRaisesRegex(file_presence.LinkToNothing, "not there; bring the file back, or remove the link"):
+            update_state(self.path, lambda state: {**state, "repositories": self.REPOSITORIES})
+        self.assertEqual([self.path], list(self.path.parent.iterdir()))
+        self.assertTrue(self.path.is_symlink())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_state_linked_to_a_file_that_is_no_state_is_refused_and_the_file_kept(self) -> None:

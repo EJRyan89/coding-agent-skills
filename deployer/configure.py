@@ -66,6 +66,7 @@ def execute(namespace: argparse.Namespace, paths: Paths, stdin: TextIO | None = 
         # Checked with --reset too, which would otherwise ask every question and then fail to write over it.
         if config.is_saved(config_file) and not reset:
             existing = config.read(config_file, source_id, dropped)
+        config.refuse_link_to_nothing(config_file, "write the configuration")
         print("")
         print(f"Source: {source.label(source_id, source.load_source_name(paths))}")
         print(f"Config: {platform_support.normalize(config_file)}")

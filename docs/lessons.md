@@ -70,7 +70,8 @@ or removed fails validation until its pattern follows it.
   examined tree and `msbuild_reader:exists_above_tree` for the folders above the tree, and
   `msbuild_evaluation:Evaluation.import_file` for an Import, each one of MSBuild's File.Exists lookups;
   `file_presence:matching`, which lists what a glob pattern matches but raises for a folder it cannot list;
-  `link_probe:is_link_or_junction`, which lets the error of an unreadable path through; and
+  `review_io:require_folder_above`, which a reader that answers nothing there with an empty store asks first, since a
+  path below a file or a link to nothing is reported as nothing there; `link_probe:is_link_or_junction`, which lets the error of an unreadable path through; and
   `deployer.source_ref:TagsUnreadable`, which keeps git's reason when the tags cannot be read; and git's found,
   absent, and could-not-tell lookups, `git_client:GitClient.rev_parse_paths` for a path query,
   `git_client:GitClient.commit_of` for a ref, `git_client:GitClient.ref_commit` for a ref by its full name alone,
@@ -99,6 +100,7 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_presence_reads.py::PresenceReadTests`,
   `tests/deployer/test_state_files.py::ReaderTests::test_a_state_file_whose_stat_fails_is_refused_with_the_reason_not_read_as_absent`,
   `skills/ejryan89-code-review-core/scripts/test_review_source.py::SearchErrorTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_io.py::RequireFolderAboveTests`,
   `tests/malformed_input/test_faults_unreadable.py::test_each_command_refuses_a_file_it_reads_that_it_cannot_read`,
   `tests/validation/shell_targets.py::ShellTargetsPolicies::test_no_shell_presence_test_reads_another_kind_as_missing`,
   which refuses a test of a file's presence or kind in a skill's Bash script whose False reaches a FAILED line, where
@@ -149,9 +151,12 @@ or removed fails validation until its pattern follows it.
   `rg -n '(\[\[?|test) +! +-[a-zA-Z] ' skills --glob '*.sh'` before a FAILED line, a folder, a link to nothing, or a
   path a stat cannot examine named as missing; `read_text(`, `read_bytes(`, or `open(` of a path the user, the
   repository, or an earlier step gives, where nothing first says the path is a regular file, which waits for as long as
-  nothing writes to a FIFO in the file's place, and where `read_regular` should read.
+  nothing writes to a FIFO in the file's place, and where `read_regular` should read;
+  `rg -nU "except FieldError:\n\s+return None" -g '*.py' .`, or another
+  error of a field or a shape, where the caller maps the None to a verdict, as a malformed answer once made a reviewed
+  pull request stale, but not where None is the safe answer, such as a lock that may still be held.
 - **Examples:** #1320, #1365, #1599, #1601, #1887, #1888, #2090, #2091, #2131, #2133, #2182, #2185, #2205, #2218, #2236,
-  #2245, #2727, #2301, #3185
+  #2245, #2727, #2301, #3185, #3380
 
 ### Evidence that was never produced is never a pass
 
@@ -285,9 +290,10 @@ or removed fails validation until its pattern follows it.
   not be measured, or a file a reader skips where its docstring says the command fails on one;
   an `except FileNotFoundError` around a program's start, `run_bounded`, `streaming`, or `Popen`, read as the program
   missing, where a temporary file the runner cannot make or a working folder that does not exist raises it too, and
-  only `executable_locator:located_command` decides that a program is missing.
+  only `executable_locator:located_command` decides that a program is missing; a test's comment that concedes the output
+  it pins names the wrong thing, such as `even when only the base moved` above a message that names the head.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
-  #2766, #2794, #2805, #2824, #2754, #3186, #3373, #4205
+  #2766, #2794, #2805, #2824, #2754, #3186, #3373, #3379, #4205
 
 ### A refusal ends with the step to take
 
@@ -513,7 +519,7 @@ or removed fails validation until its pattern follows it.
   in its own code what becomes of the same state on disk; a repository walk through `file_presence.matching` or
   `os.walk` with a skip set of its own, rather than `folder_walk.walk_files`.
 - **Examples:** #1349, #1477, #1495, #1596, #1679, #2219, #2295, #2296, #2701, #2718, #2734, #2738, #2748, #2775, #2832,
-  #3242
+  #3242, #3244
 
 ### A promise in prose is held where its reader reads it
 
@@ -1080,6 +1086,22 @@ or removed fails validation until its pattern follows it.
   baseline taken after a check that already decided from the same state.
 - **Examples:** #4424
 
+### A decision another process acts on is made again where it acts
+
+- **Rule:** When one process reads a state and another acts on what it read, the one that acts reads the state again
+  under its own lock and refuses when the decision no longer holds, and the first passes it the decision to check, never
+  an instruction to skip the check.
+- **Why:** Another session can change the state between the read and the act, as a user's pin made after the update read
+  its own was replaced without being named.
+- **Use:** `deployer.pipeline:_refuse_unpinning`, which decides whose the pin is from the manifest read under the lock,
+  through `deployer.source_ref:replaceable_release_pin`, when update-coding-agent-skills passes the option that lets it
+  move only its own pin, rather than the one that replaces any.
+- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`
+- **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
+  passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
+  program started later refuses a state that the option passed to it lets through.
+- **Examples:** #3375
+
 ### A bound on a file's size holds on the bytes read
 
 - **Rule:** A reader that refuses a file past a size reads at most that size and one byte more, and refuses on what it
@@ -1327,7 +1349,9 @@ or removed fails validation until its pattern follows it.
   `validate_repository_identity(` but are kept as written, while lookups use the lowercase form it returns; two
   names whose `(st_dev, st_ino)`, `os.path.samestat`, or `samefile` agree taken for one name, which two hard links
   also give; `name_key` compared with a fixed name a program opens, such as `SKILL.md` or `AGENTS.md`, which merges
-  names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a URL's user or
+  names a file system keeps apart and keeps apart ones it folds, rather than `path_keys.opens_as`; a walked entry's
+  name compared with such a name by `==`, `!=`, or `in`, which misses the `skill.md` a runtime opens where the folder
+  folds case; a URL's user or
   host matched by a character class such as `[^@/]` that lets a `?` or `#` through, which ends the authority where git
   and `urllib.parse.urlsplit` read it; `sorted(` of a list of paths bound earlier, with no `key=`.
 - **Examples:** #1556, #1855, #1867, #1909, #2299, #2590, #2614, #2615, #2620, #2662, #2712, #2729, #2747, #2753, #4710
@@ -1439,6 +1463,7 @@ or removed fails validation until its pattern follows it.
   `skills/review-insights/scripts/test_review_insights.py::AnalyzerTests::test_custom_candidates_a_regenerated_report_added_are_refused_and_nothing_is_decided`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_reviews_are_keyed_only_by_their_one_helper_s_identity`,
   `tests/validation/test_one_helper.py::ReviewIdentityTests::test_each_refused_form_fails`,
+  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::PriorJudgeTests::test_a_category_other_reviewers_share_changes_nothing`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_a_remote_s_url_is_read_only_through_its_one_helper`,
   `skills/repo-cleanup/scripts/test_repo_cleanup.py::SweepTests::test_a_pull_request_merged_only_in_the_repository_origin_was_rewritten_from_deletes_nothing`
 - **Search for:** a branch, a ref, or a path compared by name, `== branch` or `in branches`, in a decision that a
@@ -1449,8 +1474,10 @@ or removed fails validation until its pattern follows it.
   added since passes as confirmed; a review keyed, relayed, or retried by its head alone, `["pull_request"]["head_sha"]`
   as a key, "once per head", or a fake change detector's `since_sha == head_sha`, where the same head on another base
   is another review; `"--get-all"`, `"--get"`, or `"get-url"` of a remote's URL outside `github_remote.py`, where the
-  configured URL and the one `insteadOf` makes of it can name two repositories.
-- **Examples:** #1901, #2238, #2722, #3182, #3244
+  configured URL and the one `insteadOf` makes of it can name two repositories; the reviewer that raised a finding read
+  from the finding's `category`, which several reviewers may hold and a merge may take from another, where its `source`
+  names each.
+- **Examples:** #1901, #2238, #2722, #3182, #3244, #4744
 
 ### A time option is a positive finite number of seconds
 
@@ -1813,33 +1840,42 @@ or removed fails validation until its pattern follows it.
   `review_insights:refuse_absent_archive`, which a report made from an archive runs before it is written again.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   whose "manifest missing beside a pending run" row holds the deployment and the dry run to one refusal,
-  `tests/deployer/test_recovery_migration.py::ManifestStateTests`, and
-  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`
+  `tests/deployer/test_recovery_migration.py::ManifestStateTests`,
+  `skills/review-insights/scripts/test_review_insights.py::KeptDecisionTests`, and, for a code-review run list,
+  `skills/ejryan89-code-review-core/scripts/test_review_pipeline_main.py::PrepareTests::test_a_call_stopped_while_preparing_leaves_its_group_pending_and_each_recorded_run_listed`
 - **Search for:** `manifest.load(` or another loader that returns a default for a missing file, read to decide
   something a journal, a lock, or a staging folder written after that file still depends on; `.get("last_run_id", "")`
   read where the file may be missing; a file that holds what a user recorded, written again from sources whose reader
-  answers an empty list for a missing folder.
-- **Examples:** #2312, #4769
+  answers an empty list for a missing folder; a list of work saved with items taken out of it, such as
+  `runs["pending"] = rest` before `atomic_write_json(path, runs)`, ahead of the write that records what became of them,
+  so a run stopped between the two leaves items no record holds and a reader of the list answers that all is done.
+- **Examples:** #2312, #3381, #4769
 
 ### A link to nothing is missing to a reader and taken to a writer
 
 - **Rule:** A reader answers a symbolic link whose target does not exist as the path missing, never as something of
-  another kind, and a writer that read a path as missing either asks whether anything occupies it or writes through a
-  call that replaces the link itself, never one that follows it to create the file it leads to.
+  another kind, and a writer that read a path as missing never follows the link to create the file it leads to: it asks
+  whether anything occupies the path, writes through a call that replaces the link itself, or, for a file the user
+  keeps, refuses, naming the link.
 - **Why:** Nothing can be read through such a link, so "not a file" sends a user looking for something that was never
-  there; and a write that follows it creates a file wherever the link points, outside the folder the writer owns.
+  there; a write that follows it creates a file wherever the link points, outside the folder the writer owns; and a
+  write in the place of a link the user made, to a disk that is not mounted, say, leaves the file it led to with nothing
+  leading to it, as a second flag store that starts again at the first ID did.
 - **Use:** `file_presence:is_present`, `file_presence:is_directory`, `file_presence:is_there`, and
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
-  which a writer asks of a path as given before it resolves it; `atomic_file:replace_bytes`, which replaces the
-  link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
-  scripts, which also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would
-  put the file wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
+  which a writer asks of a path as given before it resolves it; `atomic_file:replaced_file`, which refuses one where a
+  file the user keeps is written; `atomic_file:replace_bytes`, which replaces the link itself;
+  `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and scripts, which
+  also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would put the file
+  wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
   first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
   nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
   which places a link to nothing at each file every driven command reads and fails a run that names it as another
-  kind, refuses it otherwise than a missing file, or creates the file it leads to,
+  kind, refuses it otherwise than a missing file, creates the file it leads to, or, at an input its
+  driver hands to a writer, does anything but refuse it,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_to_nothing_is_refused_naming_the_link_with_the_link_kept_and_nothing_made`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::FilePresenceTests::test_a_link_to_nothing_reads_as_missing_and_occupies_its_place`,
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
   which drives each deployer write,
@@ -1929,8 +1965,8 @@ or removed fails validation until its pattern follows it.
   graph or a profile, has no such file to keep, and its path may lie in a checkout somebody else wrote, whose link may
   lead to any file of the user's: writing through it would overwrite that file. A file a checkout tracks is on that
   side too, since a branch may commit the link.
-- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and takes the link's own place
-  only where the link leads to nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
+- **Use:** `atomic_file:replaced_file`, which gives the file to replace and its mode, and refuses a link that leads to
+  nothing; `tree_reader:TreeReader.replaced_file`, the same for a script bound to a tree,
   which refuses a link leading out of it first; and `update_pr_dashboard:replacement`, which also refuses a file with
   another hard link or one that is read-only before GitHub is asked.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplacedFileTests::test_a_link_gives_the_file_its_last_link_leads_to_and_the_mode_it_has`,

@@ -361,7 +361,7 @@ class SelectionOptions(unittest.TestCase):
         assert isinstance(tree, dict)
         jobs = tree["jobs"]
         assert isinstance(jobs, dict)
-        shards: set[str] = set()
+        shards: dict[str, list[str]] = {}
         for name, job in jobs.items():
             assert isinstance(job, dict)
             steps = job.get("steps")
@@ -374,13 +374,11 @@ class SelectionOptions(unittest.TestCase):
             matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
             legs = matrix.get("shard") if isinstance(matrix, dict) else None
             assert isinstance(legs, list), f"the {name} job runs the validation without a shard matrix"
-            shards.update(str(leg) for leg in legs)
-        # The Windows, Linux, and macOS legs, the widest of them six.
-        self.assertIn("6/6", shards)
-        self.assertIn("3/3", shards)
+            shards[name] = [str(leg) for leg in legs]
+        self.assertEqual({"suite", "linux", "macos"}, set(shards))
         loader = run_validation.PolicyLoader(PullRequest())
         policies = unittest.TestSuite(loader.loadTestsFromModule(module) for module in run_validation.POLICY_MODULES)
-        for shard in sorted(shards):
+        for shard in sorted({leg for legs in shards.values() for leg in legs}):
             with self.subTest(shard=shard):
                 checks, _, _ = run_validation.deal_to_leg(policies, [], shard_option(shard))
                 self.assertGreater(checks.countTestCases(), 0)

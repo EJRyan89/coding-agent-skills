@@ -295,6 +295,7 @@ def add_flag(
     # the one the flag is added to.
     refuse_in_skills_directory(path)
     load_store(path)
+    replaced_file(path)
     refuse_read_only(path)
     with store_lock(path):
         store = load_store(path)
@@ -334,6 +335,7 @@ def _refuse_without_store(path: Path, flag_id: str) -> None:
     under the lock is the one a change is made to."""
     refuse_in_skills_directory(path)
     if not record_present(path, replaced=True):
+        replaced_file(path)  # A link to nothing is refused as one: the flag may be in the store it led to.
         raise FlagError(f"Unknown flag ID: {flag_id}")
     load_store(path)
     refuse_read_only(path)

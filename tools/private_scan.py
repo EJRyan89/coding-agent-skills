@@ -123,12 +123,14 @@ READ_SECONDS = 300
 # One record of `git ls-tree -r -z`: its mode, its type, its object's name, a tab, and its path, which may hold any byte
 # but NUL, a newline among them. A blob is a file or a symbolic link, and a commit a submodule.
 ENTRY = re.compile(
-    r"(?P<mode>[0-7]{6}) (?P<kind>blob|commit) (?P<name>[0-9a-f]{40}|[0-9a-f]{64})\t(?P<path>.+)",
+    r"(?P<mode>[0-7]{6}) (?P<kind>blob|commit) " + f"(?P<name>{OBJECT_NAME.pattern})" + r"\t(?P<path>.+)",
     re.DOTALL,
 )
 # One entry of `git diff-tree -c --raw`: a colon and a mode for each parent, the commit's mode, an object for each
 # parent, the commit's object, and the status against each parent.
-CHANGE = re.compile(r":+(?:[0-7]{6} )+(?P<mode>[0-7]{6}) (?:[0-9a-f]+ )+(?P<name>[0-9a-f]{40}|[0-9a-f]{64}) [A-Z]+")
+CHANGE = re.compile(
+    r":+(?:[0-7]{6} )+(?P<mode>[0-7]{6}) (?:[0-9a-f]+ )+" + f"(?P<name>{OBJECT_NAME.pattern})" + r" [A-Z]+"
+)
 ABSENT_MODE = "000000"
 SUBMODULE_MODE = "160000"
 LINK_MODE = "120000"

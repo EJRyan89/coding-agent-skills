@@ -1921,6 +1921,20 @@ def test_a_history_linked_to_a_file_that_is_no_history_is_refused_before_queryin
     assert (github.endpoints, kept.read_text(encoding="utf-8"), history.is_symlink()) == ([], content, True)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_a_history_linked_to_nothing_is_refused_before_querying_and_the_link_kept(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    history.symlink_to(tmp_path / "away" / "activity.csv")
+    github = group_github()
+    code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert code == 1
+    assert stdout == (
+        f"FAILED History file {history} cannot be written: a link to a file that is not there; bring the file back, or "
+        "remove the link [history]\n"
+    )
+    assert (github.endpoints, list(tmp_path.iterdir()), history.is_symlink()) == ([], [history], True)
+
+
 def test_a_history_in_a_folder_that_does_not_exist_is_refused(tmp_path: Path) -> None:
     github = group_github()
     missing = tmp_path / "missing" / "activity.csv"

@@ -1147,13 +1147,13 @@ TWO_PATH_METHODS = frozenset({"rename", "replace", "symlink_to", "hardlink_to"})
 
 
 # The writes that name where they land in one argument, by its position, or None when only a keyword gives it, and
-# the keywords that may give it: open() and os.open() write to their file, and os.open() also relative to its dir_fd;
-# an archive, compressed file, or database opener to its file; unpack_archive to its extract_dir; make_archive to its
-# base_name; a logging handler and basicConfig to their filename; fileinput to its files; and urlretrieve to its
-# filename.
+# the keywords that may give it: open() and os.open() write to their file, which codecs.open names filename, and
+# os.open() also relative to its dir_fd; an archive, compressed file, or database opener to its file; unpack_archive to
+# its extract_dir; make_archive to its base_name; a logging handler and basicConfig to their filename; fileinput to its
+# files; and urlretrieve to its filename.
 NAMED_DESTINATIONS: dict[str, tuple[int | None, frozenset[str]]] = {
     "os.open": (0, frozenset({"path", "dir_fd"})),
-    **{name: (0, frozenset({"file"})) for name in PLAIN_FILE_OPENERS},
+    **{name: (0, frozenset({"file", "filename"})) for name in PLAIN_FILE_OPENERS},
     **{name: (0, opener.files) for name, opener in MODE_OPENERS.items()},
     "shutil.unpack_archive": (1, frozenset({"extract_dir"})),
     "shutil.make_archive": (0, frozenset({"base_name"})),

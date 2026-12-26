@@ -73,7 +73,7 @@ from review_guard import (
     synthesis_run_refusal,
 )
 from review_guidance import Guidance, is_prose
-from review_io import PersistenceError, atomic_write_text, read_json
+from review_io import PersistenceError, atomic_write_text, read_json, require_folder_above
 from review_records import (
     ANALYZER_COVERAGES,
     Finding,
@@ -426,12 +426,15 @@ class Period(NamedTuple):
 def recorded_periods(set_root: Path) -> list[Period]:
     """Every period the set has a report for, earliest first: each folder under the set's root named for a period that
     holds an `insights.json`. A folder whose name is no period is passed over, as one that holds no report is, and a
-    set root that does not exist has none. A folder or report it cannot stat is the OSError file_presence raises, never
-    a period with no report. The check for each report is `atomic_file.present_when_replaced`'s, since a command
-    replaces a report under its lock while this check runs without it, so on Windows a report whose name is hidden for
-    a moment is never taken for no period."""
+    set root that does not exist has none. A folder or report it cannot stat, or a file or a link to nothing in the
+    place of a folder above the set's root, is the OSError raised for it, never a period with no report. The check for
+    each report is `atomic_file.present_when_replaced`'s, since a command replaces a report under its lock while this
+    check runs without it, so on Windows a report whose name is hidden for a moment is never taken for no period."""
+    if not file_presence.is_directory(set_root):
+        require_folder_above(set_root)
+        return []
     periods = []
-    for directory in set_root.iterdir() if file_presence.is_directory(set_root) else []:
+    for directory in set_root.iterdir():
         period = period_dates(directory.name)
         if period is not None and present_when_replaced(directory / "insights.json"):
             periods.append(Period(*period, directory / "insights.json"))

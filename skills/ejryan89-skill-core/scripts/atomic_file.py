@@ -31,7 +31,7 @@ replaces the first, so a refusal leaves them all as they were.
 
 A file the user names or keeps, such as a history or a configuration, may be a link the user made, into a synced or a
 dotfiles folder, so its writer replaces `replaced_file` of it: the file the link leads to is written, with the mode it
-has, and the link stays.
+has, and the link stays. While that file is not there, `replaced_file` refuses the link rather than give up its place.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePath
 
-from file_presence import MISSING, NotAFile, is_occupied, is_present, refusal_reason
+from file_presence import MISSING, LinkToNothing, NotAFile, is_occupied, is_present, refusal_reason
 from link_probe import is_link_kept_as_folder, is_link_or_junction
 from path_containment import resolved_path
 
@@ -226,15 +226,18 @@ def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> Non
 def replaced_file(path: Path, *, mode: int = 0o600) -> tuple[Path, int]:
     """The file a replacement of `path`, a file the user names or keeps, writes, and the mode it takes, so that a link
     there stays a link and the file it leads to takes the content: that file, through every link on the way to it, and
-    the mode it has, which is the user's to set; or `path` itself and `mode` where no link is or a link leads to
-    nothing, whose place the replacement then takes, creating nothing where it leads. A link to anything but a regular
-    file raises NotAFile, and one that cannot be followed, such as a loop, its OSError."""
+    the mode it has, which is the user's to set; or `path` itself and `mode` where no link is. A link to nothing raises
+    LinkToNothing: a replacement in its place would leave the file it led to, on a disk that is not mounted, say, with
+    nothing leading to it. A link to anything but a regular file raises NotAFile, and one that cannot be followed, such
+    as a loop, its OSError. A caller with work to do before it writes calls this first too, for its refusals."""
     try:
         linked = is_link_or_junction(path)
     except (FileNotFoundError, NotADirectoryError):
         return path, mode
-    if not (linked and present_when_replaced(path)):
+    if not linked:
         return path, mode
+    if not present_when_replaced(path):
+        raise LinkToNothing(path)
     target = resolved_path(path)
     return target, stat.S_IMODE(while_refused(target.stat, read_refusals(replaced=True)).st_mode)
 

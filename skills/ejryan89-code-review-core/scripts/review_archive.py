@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 from path_keys import path_order
 from review_config import repository_folders
-from review_io import PersistenceError, ResourceLock
+from review_io import PersistenceError, ResourceLock, require_folder_above
 from review_records import (
     LedgerEntry,
     ReviewRecord,
@@ -53,12 +53,13 @@ def pull_directory(root: Path, repository: str, pull_number: int) -> Path:
 def record_files(root: Path, repository: str) -> list[Path]:
     """The JSON file of every review record pair of a repository's pull requests, sorted: each pull request's version
     chain and any pair beside it, such as one converted from another tool, which list_versions leaves out. Empty when
-    the repository has no pulls folder; anything else in its place, or a folder it cannot stat or list, is the
-    OSError file_presence or the listing raises. Each folder is listed with iterdir, which raises where glob would
-    match nothing in a folder it cannot list. A record's name is matched as the pipeline writes it, in its case on
-    every platform."""
+    the repository has no pulls folder; anything else in its place, what require_folder_above refuses, or a folder it
+    cannot stat or list, is the OSError file_presence or the listing raises. Each folder is listed with iterdir, which
+    raises where glob would match nothing in a folder it cannot list. A record's name is matched as the pipeline
+    writes it, in its case on every platform."""
     pulls = pulls_directory(root, repository)
     if not file_presence.is_directory(pulls):
+        require_folder_above(pulls)
         return []
     pull_folders = [entry for entry in pulls.iterdir() if file_presence.is_directory(entry, other_is_absent=True)]
     records = (
@@ -84,10 +85,12 @@ def _version_from_name(path: Path) -> int | None:
 
 def list_versions(directory: Path) -> list[int]:
     """A pull request folder's review versions, oldest first: none when the folder is not there, and the OSError
-    file_presence or iterdir raises when something else is in its place or it cannot be stat'ed or listed, where glob
+    file_presence or iterdir raises when something else is in its place, require_folder_above refuses what is above
+    it, or it cannot be stat'ed or listed, where glob
     would match nothing. A record's file is read as file_presence reads it, so one that is a link to nothing is no
     version, as a missing one is, and something else in a record's place is the NotAFile it raises."""
     if not file_presence.is_directory(directory):
+        require_folder_above(directory)
         return []
     versions = [
         version

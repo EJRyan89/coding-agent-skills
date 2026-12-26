@@ -1361,7 +1361,12 @@ class SpecialistTests(PlanFixture):
         for category in (rs.GENERIC_CATEGORY, "GENERAL"):
             with self.subTest(category=category):
                 self.work_reset()
-                found = {**PRIOR_DB, "path": "src/Generated/G.cs", "category": category}
+                found = {
+                    **PRIOR_DB,
+                    "path": "src/Generated/G.cs",
+                    "category": category,
+                    "sources": ["generic-review"],
+                }
                 self.request("re-review", prior=[found], comments=[{**COMMENT_CS, "path": "src/Generated/G.cs"}])
                 roles = self.design_plan(design_pass=design)
                 self.assertEqual([found["id"]], roles["generic-review"]["prior_ids"])
@@ -1602,6 +1607,30 @@ class DispositionTests(PlanFixture):
             ),
             self.text("generic-review.prompt.md"),
         )
+
+    def test_a_dispositions_only_generic_role_is_given_the_file_a_renamed_one_became(self) -> None:
+        renamed = (
+            "diff --git a/docs/old.md b/docs/guide.md\nsimilarity index 90%\nrename from docs/old.md\n"
+            "rename to docs/guide.md\n--- a/docs/old.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n-a\n+b\n"
+        )
+        diff = BLOCKS["db/Procs.sql"] + BLOCKS["README.md"] + BLOCKS["src/A.cs"] + renamed
+        (self.root / "diff.patch").write_bytes(diff.encode("utf-8"))
+        old = {**PRIOR_README, "id": "v1:F003", "path": "docs/old.md"}
+        lost = {**PRIOR_README, "id": "v1:F004", "path": "docs/gone.md"}
+        comment = {**COMMENT_CS, "path": "docs/old.md"}
+        named, every = ["README.md", "docs/guide.md"], ["db/Procs.sql", "README.md", "src/A.cs", "docs/guide.md"]
+        for name, prior, comments, files in (
+            ("a finding on its old path", [PRIOR_README, old], [], named),
+            ("a comment on its old path", [PRIOR_README], [comment], named),
+            # What the diff does not name may be on any changed file.
+            ("a finding on a path the diff does not name", [PRIOR_README, lost], [], every),
+        ):
+            with self.subTest(name):
+                self.request("re-review", prior=prior, comments=comments)
+                shutil.rmtree(self.work, ignore_errors=True)
+                roles = self.build(self.reviewer(manifest(uncovered="ignore")))["roles"]
+                expected = role("generic-review", files, dispositions_only=True, prior=prior, comments=comments)
+                self.assertEqual(expected, roles[-1])
 
     def test_unowned_items_whose_paths_are_not_changed_give_the_generic_role_every_changed_file(self) -> None:
         self.request("re-review", prior=[PRIOR_PATHLESS], comments=[COMMENT_GONE, COMMENT_CS])

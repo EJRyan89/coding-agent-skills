@@ -11,6 +11,7 @@ from unittest import mock
 from harness import DeployerTestCase, forward
 
 from deployer import config, configure, platform_support
+from deployer.arguments import CONFIGURE_COMMAND_LINE
 
 
 class ConfigureTests(DeployerTestCase):
@@ -155,6 +156,29 @@ class ConfigureTests(DeployerTestCase):
         self.assertIn("UPDATE_CHANNEL=main\n", kept.read_text(encoding="utf-8"))
         self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(target.is_symlink())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_config_linked_to_nothing_is_refused_before_any_question_and_by_a_deployment_alike(self) -> None:
+        self.make_source_json()
+        target = self.config_file()
+        target.parent.mkdir(parents=True)
+        target.symlink_to(self.root / "away" / target.name)
+        reason = (
+            f"{forward(target)}: a link to a file that is not there; bring the file back, or remove the link\n"
+            f"Once the file is back, retry; once the link is removed, run '{CONFIGURE_COMMAND_LINE}'.\n"
+        )
+        for arguments in ((), ("--reset",)):
+            with self.subTest(arguments=arguments):
+                result = self.configure(*arguments, stdin=f"{forward(self.repos)}\n\n\n\n\n")
+                self.assertEqual(1, result.code, result.output)
+                self.assertIn(f"ERROR: Could not write the configuration: {reason}", result.output)
+                self.assertNotIn("REPOS_ROOT:", result.output, "it asked a question whose answer it cannot save")
+        for extra in ((), ("--dry-run",)):
+            with self.subTest(deployment=extra):
+                output = self.deploy_fails("--all", *extra, pattern="Could not read the configuration").output
+                self.assertIn(f"ERROR: Could not read the configuration: {reason}", output)
+        self.assertEqual([target], list(target.parent.iterdir()))
+        self.assertEqual((True, False), (target.is_symlink(), (self.root / "away").exists()))
 
     def test_a_read_only_config_is_refused_before_a_copy_and_kept_on_every_platform(self) -> None:
         # Linux would replace a read-only file and Windows refuse it after the copy, so both refuse it first.

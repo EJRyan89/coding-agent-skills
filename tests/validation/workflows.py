@@ -2565,6 +2565,10 @@ def uninstall_check_problems(workflow: str) -> list[str]:
 # parser finds a function by its name with StringComparer.OrdinalIgnoreCase, which takes the name in any case and
 # folds no letter outside ASCII onto it, as a long s or a dotless i, so the pattern ignores case in ASCII alone.
 AFTER_FAILURE = re.compile(r"\b(?:always|cancelled|failure)\(\s*\)", re.IGNORECASE | re.ASCII)
+DUPLICATION_ALLOWED = {
+    "OBJECT_NAME": "an action is pinned to a commit on GitHub, whose names are SHA-1, where "
+    "skills/ejryan89-skill-core/scripts/git_client.py takes a SHA-256 one too",
+}
 LANGUAGE_READER_ALLOWED = {
     "AFTER_FAILURE": "reads a status function's call in a GitHub Actions expression, such as always(), not a Bash "
     "function header",
@@ -3240,10 +3244,10 @@ class WorkflowsPolicies(unittest.TestCase):
         workflow = (REPOSITORY_ROOT / WORKFLOWS_DIRECTORY / TEXT_WORKFLOW).read_text(encoding="utf-8")
         self.assertEqual([], text_workflow_problems(workflow))
 
-    def test_validate_workflow_runs_six_legs_and_restores_the_pinned_tools_from_caches(self) -> None:
+    def test_validate_workflow_runs_every_windows_leg_and_restores_the_pinned_tools_from_caches(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
         # Keep the leg count here and in the workflow synchronized.
-        self.assertEqual([], leg_problems(workflow, 6))
+        self.assertEqual([], leg_problems(workflow, 8))
         self.assertEqual(
             [],
             tool_cache_problems(
@@ -3266,7 +3270,7 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_validate_workflow_runs_the_whole_run_on_linux_inside_the_required_check(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
         # Keep the Linux leg count here and in the workflow synchronized.
-        self.assertEqual([], posix_job_problems(workflow, 3))
+        self.assertEqual([], posix_job_problems(workflow, 4))
         # The Linux legs restore the same pinned tools as the Windows legs, and install them from the network only on
         # a miss: ShellCheck from its release archive, so the Linux pin is exact.
         self.assertEqual(
@@ -3297,7 +3301,7 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_validate_workflow_runs_the_whole_run_on_macos(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
         # Keep the macOS leg count here and in the workflow synchronized.
-        self.assertEqual([], posix_job_problems(workflow, 3, "macos"))
+        self.assertEqual([], posix_job_problems(workflow, 4, "macos"))
         # The macOS legs restore the same pinned tools as the Linux legs: ShellCheck from its release archive.
         self.assertEqual(
             [],

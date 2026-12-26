@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import atomic_file
 import file_lock
+import file_presence
 import skill_roots
 from review_flags import (
     FlagAlreadyResolved,
@@ -77,6 +78,34 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
         self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(self.path.is_symlink())
         self.assertEqual([kept], list(kept.parent.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_each_change_of_a_store_linked_to_nothing_is_refused_naming_the_link_and_the_old_flags_kept(self) -> None:
+        kept = self.path.parent / "disk" / "flags.json"
+        kept.parent.mkdir()
+        self.path.symlink_to(kept)
+        kept.write_text(json.dumps(empty_store()), encoding="utf-8")
+        flag = add_flag(self.path, category="Guideline", body="Consider a repository rule.")["id"]
+        away = kept.parent.rename(self.path.parent / "away")
+        entries = sorted(self.path.parent.iterdir())
+        changes: dict[str, Callable[[], object]] = {
+            "add": lambda: add_flag(self.path, category="Guideline", body="New."),
+            "edit": lambda: edit_flag(self.path, flag, body="Edited."),
+            "resolve": lambda: resolve_flag(self.path, flag, "Done."),
+        }
+        for name, change in changes.items():
+            with (
+                self.subTest(change=name),
+                self.assertRaisesRegex(
+                    file_presence.LinkToNothing,
+                    "not there; bring the file back, or remove the link",
+                ),
+            ):
+                change()
+            self.assertEqual(entries, sorted(self.path.parent.iterdir()))
+        self.assertEqual([], load_store(self.path)["flags"], "a reader still reads the link as the file missing")
+        away.rename(kept.parent)
+        self.assertEqual([flag], [item["id"] for item in load_store(self.path)["flags"]])
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_store_linked_to_a_file_that_is_no_store_is_refused_and_the_file_kept(self) -> None:

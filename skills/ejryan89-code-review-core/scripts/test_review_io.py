@@ -27,6 +27,7 @@ import file_presence
 import review_io
 import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
+from file_presence import NotADirectory
 from json_reader import JsonRefused
 from review_io import (
     PersistenceError,
@@ -38,6 +39,7 @@ from review_io import (
 from review_json import CONTENT_ERRORS, content_reason, parse_json
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import writers_opened
+from test_file_presence import link_directory_to_nothing
 
 # JSON a reviewer, adapter, or earlier step might leave in a file the pipeline reads, each refused by json itself for
 # its own reason. The other suites import it for their readers.
@@ -354,6 +356,59 @@ class ReadJsonRefusedForAMomentTests(unittest.TestCase):
                 except review_io.FileUnreadable as error:
                     value = type(error.__cause__)
         return value, waits
+
+
+class RequireFolderAboveTests(unittest.TestCase):
+    """A file in the place of a folder above a path, which the system reports as nothing at the path."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / "store" / "code-review" / "flags.json"
+
+    def test_the_nearest_thing_above_a_missing_path_is_a_folder_or_is_refused_by_name(self) -> None:
+        for place in (self.path.parent.parent, self.path.parent):
+            with self.subTest(place=place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_text("kept", encoding="utf-8")
+                with self.assertRaises(NotADirectory) as refused:
+                    review_io.require_folder_above(self.path)
+                self.assertEqual(str(place), refused.exception.filename)
+                with self.assertRaisesRegex(
+                    review_io.FileUnreadable, rf"\ACannot read valid JSON from {re.escape(str(self.path))}: "
+                ) as unreadable:
+                    record_present(self.path)
+                self.assertIn(f"not a directory: {str(place)!r}", str(unreadable.exception))
+                self.assertEqual("kept", place.read_text(encoding="utf-8"))
+                place.unlink()
+
+    def test_a_link_to_nothing_above_a_missing_path_is_refused_as_one_never_as_no_record(self) -> None:
+        # No folder can be made through it, so it is never a store not made yet: a disk that is not mounted, say.
+        for place in (self.path.parent.parent, self.path.parent):
+            with self.subTest(place=place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                link_directory_to_nothing(self.root / "away", place)
+                with self.assertRaises(review_io.FileUnreadable) as unreadable:
+                    record_present(self.path)
+                self.assertEqual(
+                    f"Cannot read valid JSON from {self.path}: [Errno {errno.ENOENT}] a link to a folder that is not "
+                    f"there; bring the folder back, or remove the link: {str(place)!r}",
+                    str(unreadable.exception),
+                )
+                self.assertNotIsInstance(unreadable.exception.__cause__, file_presence.ABSENT)
+                self.assertFalse((self.root / "away").exists())
+                (self.root / "away").mkdir()
+                self.assertFalse(record_present(self.path), "the folder is back and holds no record")
+                (self.root / "away").rmdir()
+                place.unlink()
+
+    def test_folders_not_made_yet_hold_no_record(self) -> None:
+        self.assertFalse(record_present(self.path))
+        review_io.require_folder_above(self.path)
+        self.path.parent.mkdir(parents=True)
+        self.assertFalse(record_present(self.path))
 
 
 class RecordPresentForAReplacedFileTests(unittest.TestCase):

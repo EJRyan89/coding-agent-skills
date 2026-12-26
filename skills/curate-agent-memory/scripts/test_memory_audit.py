@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
+import file_presence
 import folder_walk
 import memory_audit
 import path_keys
@@ -2374,6 +2375,23 @@ class ReindexTests(unittest.TestCase):
         self.assertEqual(["INDEX_LINE a.md", "ADDED a.md", f"WROTE {self.index.as_posix()}"], self.reindex("--write"))
         self.assertEqual("# Memory Index\n- [a](a.md) — a description\n", kept.read_text(encoding="utf-8"))
         self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
+        self.assertTrue(self.index.is_symlink())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_the_writer_refuses_an_index_linked_to_nothing_in_the_store_and_keeps_the_link(self) -> None:
+        self.index.unlink()
+        self.index.symlink_to(Path("shared") / "index.md")
+        with self.assertRaises(file_presence.LinkToNothing):
+            memory_audit.write_index(self.index, "# Memory Index\n")
+        self.assertEqual((True, False), (self.index.is_symlink(), (self.memory_dir / "shared").exists()))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_index_linked_to_nothing_out_of_the_store_is_refused_as_a_link_out_first(self) -> None:
+        # TreeReader judges the link before anything asks what it leads to.
+        self.index.unlink()
+        self.index.symlink_to(self.memory_dir.parent / "outside.md")
+        with self.assertRaises(tree_reader.TreeRefused):
+            memory_audit.write_index(self.index, "# Memory Index\n")
         self.assertTrue(self.index.is_symlink())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")

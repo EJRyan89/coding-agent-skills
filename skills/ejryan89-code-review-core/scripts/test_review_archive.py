@@ -394,6 +394,24 @@ class ArchiveTests(unittest.TestCase):
                     read()
                 self.assertEqual(str(pulls), refused.exception.filename)
 
+    def test_a_file_in_the_place_of_a_folder_above_the_reviews_is_refused_not_read_as_no_reviews(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "archive"
+            folder = pull_directory(root, "example/one", 7)
+            readers: tuple[tuple[str, Callable[[], object]], ...] = (
+                ("record_files", lambda: record_files(root, "example/one")),
+                ("list_versions", lambda: list_versions(folder)),
+                ("latest_record", lambda: latest_record(root, "example/one", 7)),
+            )
+            for place in (root, root / "example", root / "example" / "one"):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_text("", encoding="utf-8")
+                for name, read in readers:
+                    with self.subTest(name, place=place.name), self.assertRaises(NotADirectory) as refused:
+                        read()
+                    self.assertEqual(str(place), refused.exception.filename)
+                place.unlink()
+
     def test_a_folder_it_cannot_list_is_refused_not_read_as_no_reviews(self) -> None:
         # A glob matches nothing in a folder it cannot list, so the archive lists each folder with iterdir.
         with tempfile.TemporaryDirectory() as temporary:
