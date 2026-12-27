@@ -330,9 +330,9 @@ session model and the judged one. A skill with no row has not been run since its
 | github-activity-report | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.302 | 2026-10-22 |
-| review-document | haiku | claude-haiku-5-5 | high | none | 35/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 1/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-23 |
-| review-document | sonnet | claude-sonnet-5-5 | high | none | 36/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 2/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
-| review-document | opus | claude-opus-5-5 | high | none | 36/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 2/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
+| review&#45;document | haiku | claude&#45;haiku&#45;5&#45;5 | high | none | 35&#47;36 | 1 | by&#45;name 3&#47;3&#44; committed&#45;edit 3&#47;3&#44; description 8&#47;8&#44; design&#45;clean 1&#47;2&#44; design&#45;draft 3&#47;3&#44; design&#45;final 2&#47;2&#44; design&#45;gaps 5&#47;5&#44; pdf&#45;gaps 5&#47;5&#44; word&#45;gaps 5&#47;5 | claude&#45;haiku&#45;5&#45;5&#44; claude&#45;opus&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
+| review&#45;document | sonnet | claude&#45;sonnet&#45;5&#45;5 | high | none | 36&#47;36 | 1 | by&#45;name 3&#47;3&#44; committed&#45;edit 3&#47;3&#44; description 8&#47;8&#44; design&#45;clean 2&#47;2&#44; design&#45;draft 3&#47;3&#44; design&#45;final 2&#47;2&#44; design&#45;gaps 5&#47;5&#44; pdf&#45;gaps 5&#47;5&#44; word&#45;gaps 5&#47;5 | claude&#45;opus&#45;5&#45;5&#44; claude&#45;sonnet&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
+| review&#45;document | opus | claude&#45;opus&#45;5&#45;5 | high | none | 36&#47;36 | 1 | by&#45;name 3&#47;3&#44; committed&#45;edit 3&#47;3&#44; description 8&#47;8&#44; design&#45;clean 2&#47;2&#44; design&#45;draft 3&#47;3&#44; design&#45;final 2&#47;2&#44; design&#45;gaps 5&#47;5&#44; pdf&#45;gaps 5&#47;5&#44; word&#45;gaps 5&#47;5 | claude&#45;opus&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
 | review&#45;insights | haiku | claude&#45;haiku&#45;5&#45;5 | high | none | 12&#47;12 | 1 | description 6&#47;6&#44; synthesis 6&#47;6 | claude&#45;haiku&#45;5&#45;5&#44; claude&#45;opus&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
 | review&#45;insights | sonnet | claude&#45;sonnet&#45;5&#45;5 | high | none | 11&#47;12 | 1 | description 6&#47;6&#44; synthesis 5&#47;6 | claude&#45;opus&#45;5&#45;5&#44; claude&#45;sonnet&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
 | review&#45;insights | opus | claude&#45;opus&#45;5&#45;5 | high | none | 12&#47;12 | 1 | description 6&#47;6&#44; synthesis 6&#47;6 | claude&#45;opus&#45;5&#45;5 | 2&#46;1&#46;332 | 2026&#45;12&#45;26 |
@@ -387,7 +387,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |
 | dotnet-format | description | sonnet | 1 | 2026-12-23 | agrees |
 | flag-review-finding | description | haiku | 1 | 2026-12-22 | agrees |
-| review-document | word-gaps | haiku | 1 | 2026-12-23 | agrees |
+| review&#45;document | word&#45;gaps | sonnet | 1 | 2026&#45;12&#45;26 | agrees |
 | review&#45;insights | description | opus | 1 | 2026&#45;12&#45;26 | agrees |
 | review&#45;prs | design&#45;clean | opus | 1 | 2026&#45;12&#45;25 | agrees |
 | review-repository | untested-change | haiku | 1 | 2026-12-23 | agrees |
