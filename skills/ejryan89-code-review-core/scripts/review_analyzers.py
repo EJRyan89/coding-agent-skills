@@ -253,6 +253,13 @@ class _Inventory:
         }
 
 
+def _suffix(path: str) -> str:
+    """The suffix of a file's name, a name that is only one, such as `.ruleset`, included: pathlib gives that name none,
+    where the .NET build, which finds the file by the name a project gives, takes it as any other."""
+    name = PurePosixPath(path).name
+    return name[name.rfind(".") :] if "." in name else ""
+
+
 def _text(root: Path, path: str) -> str | None:
     """A file's text, or None when it cannot be read. An MSBuild file is read as the .NET skills read one, through
     ejryan89-skill-core's `read_text`, which decodes a UTF-16 file by its byte-order mark, as older Visual Studio
@@ -260,7 +267,7 @@ def _text(root: Path, path: str) -> str | None:
     byte-order marks, so one whose text is not valid is listed unread rather than read with its settings garbled."""
     file = root.joinpath(*PurePosixPath(path).parts)
     try:
-        if PurePosixPath(path).suffix.lower() in MSBUILD_SUFFIXES:
+        if _suffix(path).lower() in MSBUILD_SUFFIXES:
             return read_text(file)
         data = read_bounded(file)
         if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
@@ -276,7 +283,7 @@ class _Unparsed(ValueError):
 
 def _msbuild(found: _Inventory, path: str, text: str) -> None:
     project = read_xml(text)
-    suffix = PurePosixPath(path).suffix.lower()
+    suffix = _suffix(path).lower()
     if is_sdk_style(project) and suffix in {".csproj", ".vbproj", ".fsproj"}:
         found.tool(SDK_ANALYZERS, path)
         if suffix in CODE_STYLE_ANALYZERS:
@@ -325,7 +332,7 @@ def _rule_files(found: _Inventory, element: Element) -> None:
         _names_rule_files(found, element.text)
     elif name == "import":
         for imported in map(_file_name, _listed(element.get("Project"))):
-            if PurePosixPath(imported).suffix in MSBUILD_SUFFIXES:
+            if _suffix(imported) in MSBUILD_SUFFIXES:
                 continue
             found.imported.add(imported)
             found.rules_truncated |= WILDCARD.search(imported) is not None
@@ -519,15 +526,15 @@ def inventory_with_rules(
     found = _Inventory()
     paths, left_out = sorted(paths, key=str.casefold), list(left_out)
     found.rules_truncated = any(_settings_handler(path) in RULE_HANDLERS for path in left_out) or any(
-        PurePosixPath(path).suffix.lower() == RESPONSE_FILE_SUFFIX for path in (*paths, *left_out)
+        _suffix(path).lower() == RESPONSE_FILE_SUFFIX for path in (*paths, *left_out)
     )
     for path in paths:
         posix = PurePosixPath(path)
-        name, suffix = posix.name, posix.suffix.lower()
+        name = posix.name
         if name in CONFIG_FILES:
             found.tool(CONFIG_FILES[name], path)
             continue
-        if posix.parts[0] == ".semgrep" and suffix in {".yml", ".yaml"}:
+        if _is_semgrep_rules(posix):
             found.tool("Semgrep", path)
             continue
         handler = _settings_handler(path)
@@ -577,11 +584,17 @@ PARSED_BY_NAME: dict[str, Callable[[_Inventory, str, str], None]] = {
 RULE_HANDLERS = frozenset({_msbuild, _ruleset, _editorconfig})
 
 
+def _is_semgrep_rules(path: PurePosixPath) -> bool:
+    """Whether a file is one of the repository's Semgrep rules. Semgrep takes a rule file by its pathlib suffixes, so
+    one named only `.yml` is none."""
+    return path.parts[:1] == (".semgrep",) and path.suffix.lower() in {".yml", ".yaml"}
+
+
 def _settings_handler(path: str) -> Callable[[_Inventory, str, str], None] | None:
     """The reader of a file whose text the inventory parses for settings, by its name, or None."""
     posix = PurePosixPath(path)
-    name, suffix = posix.name, posix.suffix.lower()
-    if name in CONFIG_FILES or (posix.parts[:1] == (".semgrep",) and suffix in {".yml", ".yaml"}):
+    name, suffix = posix.name, _suffix(path).lower()
+    if name in CONFIG_FILES or _is_semgrep_rules(posix):
         return None  # named by the file alone
     if suffix in MSBUILD_SUFFIXES:
         return _msbuild
@@ -641,6 +654,7 @@ def in_dotnet_build(path: str) -> bool:
     global AnalyzerConfig files), by name in any case. Stated limit: a name is casefolded, so a crafted one whose
     suffix spells `.cs` with a long s counts as C# source too; that only lets the coverage check refuse a `known` rule
     on it that the settings configure, which fails closed."""
-    posix = PurePosixPath(path)
-    name = posix.name.casefold()
-    return posix.suffix.casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")
+    name = PurePosixPath(path).name.casefold()
+    return (
+        _suffix(path).casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")
+    )

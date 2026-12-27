@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -993,6 +993,64 @@ class InventoryTests(unittest.TestCase):
                 files: dict[str, str | bytes] = {"team.ruleset": text, "build/base.ruleset": "<RuleSet />"}
                 self.assertEqual(ConfiguredRules([], truncated=truncated), self.configured(files))
 
+    # A settings file named only by its suffix, which pathlib reads as a name with none, and a text of it that
+    # configures SA1600.
+    PROPERTIES = "<Project><PropertyGroup><NoWarn>SA1600</NoWarn></PropertyGroup></Project>"
+    NAMED_ONLY_BY_SUFFIX: ClassVar[dict[str, str]] = {
+        ".ruleset": '<RuleSet><Rules><Rule Id="SA1600" Action="None" /></Rules></RuleSet>',
+        "build/.RuleSet": '<RuleSet><Rules><Rule Id="SA1600" Action="None" /></Rules></RuleSet>',
+        ".csproj": PROPERTIES,
+        "src/.vbproj": PROPERTIES,
+        ".fsproj": PROPERTIES,
+        ".props": PROPERTIES,
+        "build/.TARGETS": PROPERTIES,
+        ".globalconfig": "is_global = true\ndotnet_diagnostic.SA1600.severity = none\n",
+        "src/.editorconfig": "[*.cs]\ndotnet_diagnostic.SA1600.severity = none\n",
+    }
+
+    def test_a_settings_file_named_only_by_its_suffix_is_read_as_any_other(self) -> None:
+        for path, text in self.NAMED_ONLY_BY_SUFFIX.items():
+            with self.subTest(path=path):
+                self.assertTrue(reads_settings(path), "a lazy snapshot writes it")
+                self.assertEqual(ConfiguredRules(["SA1600"], truncated=False), self.configured({path: text}))
+
+    def test_a_settings_file_named_only_by_its_suffix_that_is_not_read_marks_the_rules(self) -> None:
+        for path in (*self.NAMED_ONLY_BY_SUFFIX, ".rsp", "build/.RSP"):
+            with self.subTest(path=path):
+                self.assertEqual(ConfiguredRules([], truncated=True), self.configured({path: "broken"}))
+                self.root = Path(self.temporary.name)
+                self.assertTrue(inventory_with_rules(self.root, [], left_out=[path])[1].truncated, "left out")
+        self.assertFalse(reads_settings(".rsp"))
+
+    def test_a_project_named_only_by_its_suffix_is_read_and_listed_as_any_other(self) -> None:
+        self.root = Path(self.temporary.name)
+        sdk_style = '<Project Sdk="Microsoft.NET.Sdk" />'
+        paths = self.write({".csproj": sdk_style, "b/.vbproj": sdk_style.encode("utf-16"), "c/.fsproj": sdk_style})
+        tools = {entry["tool"]: entry["files"] for entry in inventory(self.root, paths)["tools"]}
+        self.assertEqual(
+            {
+                "Microsoft.CodeAnalysis.CSharp.CodeStyle": [".csproj"],
+                "Microsoft.CodeAnalysis.NetAnalyzers": [".csproj", "b/.vbproj", "c/.fsproj"],
+                "Microsoft.CodeAnalysis.VisualBasic.CodeStyle": ["b/.vbproj"],
+            },
+            tools,
+        )
+
+    def test_an_import_of_a_file_named_only_by_its_suffix_is_one_a_reader_takes(self) -> None:
+        for imported, truncated in ((".props", False), ("build/.targets", False), ("build/.projitems", True)):
+            with self.subTest(imported=imported):
+                files: dict[str, str | bytes] = {
+                    "A.csproj": f'<Project><Import Project="{imported}" /></Project>',
+                    imported: "<Project />",
+                }
+                self.assertEqual(ConfiguredRules([], truncated=truncated), self.configured(files))
+
+    def test_a_semgrep_rule_file_named_only_by_its_suffix_names_no_tool(self) -> None:
+        # Semgrep takes a rule file by its pathlib suffixes, and a name that is only a suffix has none.
+        for path, tools in ((".semgrep/.yml", []), (".semgrep/rules.yml", ["Semgrep"])):
+            with self.subTest(path=path):
+                self.assertEqual(tools, [entry["tool"] for entry in inventory(self.root, [path])["tools"]])
+
     def test_each_analyzer_an_item_names_in_one_list_is_listed(self) -> None:
         self.root = Path(self.temporary.name)
         items = (
@@ -1151,6 +1209,14 @@ class DotnetBuildTests(unittest.TestCase):
         self.assertTrue(in_dotnet_build("src/A.c\u017f"))
         self.assertFalse(in_dotnet_build("src/.ed\u0131torconfig"))
         self.assertFalse(in_dotnet_build("build/team.globalconf\u0131g"))
+
+    def test_a_file_named_only_by_a_build_suffix_is_one_of_the_build(self) -> None:
+        for path in (".cs", "src/.CSX", ".vb", ".razor", ".cshtml", ".csproj", ".props", ".rsp", "build/.ruleset"):
+            with self.subTest(path=path):
+                self.assertTrue(in_dotnet_build(path))
+        for path in (".md", "cs", "src.cs/readme", "a.", ".", ".fsproj"):
+            with self.subTest(path=path):
+                self.assertFalse(in_dotnet_build(path))
 
 
 class RuleOwnerTests(unittest.TestCase):
