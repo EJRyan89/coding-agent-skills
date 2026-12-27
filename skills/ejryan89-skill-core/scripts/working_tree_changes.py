@@ -104,7 +104,13 @@ class _Record:
 def changed_since(client: GitClient, directory: str | Path, commit: str, *pathspecs: str) -> list[Change]:
     """Each path in the checkout at `directory` that differs from `commit`, or is untracked, named from the checkout's
     top and limited to `pathspecs`, each read from the top, sorted by path. A GitError when either listing is cut short,
-    its last field with no NUL after it, or a record does not read as git's raw form."""
+    its last field with no NUL after it, or a record does not read as git's raw form; a TypeError for an
+    isolated client."""
+    if client.isolated:
+        raise TypeError(
+            "changed_since takes no isolated GitClient: it reads a copy of the index through a runner of its own, "
+            "which an isolated client does not take"
+        )
     scope = [f"{git_worktrees.TOP}{pathspec}" for pathspec in pathspecs]
     listing = client.output(
         [*NO_REFRESH, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", commit, "--", *scope],

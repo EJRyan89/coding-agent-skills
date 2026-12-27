@@ -379,6 +379,15 @@ class CopiedIndexTests(RepositoryTestCase):
         os.utime(other / "other.txt", (1_700_000_000, 1_700_000_000))
         self.assertEqual([Change("M", "other.txt")], changed_since(GitClient(), other, "HEAD"))
 
+    def test_an_isolated_client_is_refused_before_git_starts(self) -> None:
+        # Its first diff would run isolated and the commands on the copy not.
+        client = GitClient(isolated=True)
+        with (
+            mock.patch.object(client, "run", side_effect=AssertionError("git started")),
+            self.assertRaisesRegex(TypeError, "^changed_since takes no isolated GitClient: "),
+        ):
+            changed_since(client, self.repository, "HEAD")
+
     def test_an_index_that_cannot_be_copied_fails_the_listing_with_why(self) -> None:
         self.touch("text.txt")
         refused = OSError(5, "a stated fault")
