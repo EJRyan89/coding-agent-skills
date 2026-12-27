@@ -63,7 +63,11 @@ class HeldStateTests(CleanupTestCase):
             objects = [f"{number + 1:040x}" for number in range(count)]
             indexed = [*objects[:-1], "f" * 40]
             listed = "".join(f"S 100644 {held} 0\t{path}\0" for held, path in zip(indexed, paths, strict=True))
-            answers = {"ls-files": listed, "hash-object": "".join(f"{name}\n" for name in objects)}
+            answers = {
+                "ls-files": listed,
+                "--no-filters": f"{objects[-1]}\n",
+                "hash-object": "".join(f"{name}\n" for name in objects),
+            }
             hashed: list[str] = []
 
             def run(
@@ -77,7 +81,7 @@ class HeldStateTests(CleanupTestCase):
                 self.assertLess(len(subprocess.list2cmdline(command)), 32_767)
                 if input_bytes is not None:
                     hashed += [line.strip('"') for line in input_bytes.decode("utf-8").splitlines()]
-                return GitResult(0, next(answers[word] for word in command if word in answers), "")
+                return GitResult(0, next(answer for word, answer in answers.items() if word in command), "")
 
             with (
                 self.subTest(count),
@@ -86,7 +90,8 @@ class HeldStateTests(CleanupTestCase):
             ):
                 services = rc.Services(git=GitClient(run, input_runner=run))
                 self.assertEqual([paths[-1]], rc.hidden_edits(services, str(self.worktree)))
-                self.assertEqual(paths, hashed)
+                # The one the first hash leaves in doubt is hashed again, by its own bytes.
+                self.assertEqual([*paths, paths[-1]], hashed)
 
     def test_a_worktree_git_answers_for_in_full_holds_nothing(self) -> None:
         self.assertEqual("", self.held(self.answers()))

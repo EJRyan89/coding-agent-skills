@@ -36,6 +36,15 @@ from test_private_folder import judged_folder_calls, recording_temporary_folders
 from tree_reader import TreeReader, TreeRefused
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
+# Each character Bash or PowerShell does not keep inside double quotes, with the name a refusal gives it.
+QUOTE_ENDS = {
+    "$": "a dollar sign",
+    "`": "a backtick",
+    '"': "a double quote",
+    "\u201c": "a curly double quote",
+    "\u201d": "a curly double quote",
+    "\u201e": "a curly double quote",
+} | ({} if os.name == "nt" else {"\\": "a backslash"})
 LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
 
 SKIP_ALLOWED = {
@@ -335,6 +344,27 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([], targets.changed_files(Services(), repo.root, "origin/main", printed.append))
         self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
         self.assertEqual([], printed)
+
+    def test_an_edit_undone_in_a_file_git_stores_with_crlf_is_no_change_under_a_line_ending_conversion(self) -> None:
+        # changed: the file was listed, and so formatted, since the comparison converted its line ends where git's own
+        # diff leaves them.
+        repo = self.repository
+        content = "class C\r\n{\r\n}\r\n"
+        for name in ("App/Undone.cs", "App/Edited.cs"):
+            repo.write(name, content)
+        repo.commit("crlf")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        for conversion in ("true", "input"):
+            with self.subTest(conversion):
+                repo.git("config", "core.autocrlf", conversion)
+                repo.write("App/Edited.cs", content.replace("C", "D"))
+                repo.write("App/Undone.cs", "class E { }\r\n")
+                undone = repo.write("App/Undone.cs", content)
+                moved = undone.stat().st_mtime + 7
+                os.utime(undone, (moved, moved))
+                printed: list[str] = []
+                found = targets.changed_files(Services(), repo.root, "origin/main", printed.append)
+                self.assertEqual((["App/Edited.cs"], []), (found, printed))
 
     def test_collects_committed_uncommitted_and_untracked_files_and_skips_aspnet_projects(self) -> None:
         repo = self.repository
@@ -803,7 +833,22 @@ class ResolveTests(unittest.TestCase):
                 self.assertEqual(
                     f"the repository root {flat_text(repr(str(repo.root)))} holds a character a line shows only as a "
                     "space or an escape, or ends in whitespace a line drops, so the REPO_ROOT printed would name "
-                    "another folder",
+                    "another folder; run the skill in a clone at another path",
+                    self.failed(cwd=repo.root),
+                )
+
+    def test_a_repository_root_double_quotes_do_not_keep_fails_by_the_character(self) -> None:
+        # The skill passes the printed REPO_ROOT back as --repo-root "<REPO_ROOT>".
+        names = {character: name for character, name in QUOTE_ENDS.items() if character != '"' or os.name != "nt"}
+        for character, name in names.items():
+            with self.subTest(character=character), tempfile.TemporaryDirectory() as directory:
+                repo = Repository(Path(directory).resolve() / f"re{character}po")
+                repo.root.mkdir()
+                repo.git("init", "--quiet", "--initial-branch=main")
+                self.assertEqual(
+                    f"the repository root {str(repo.root)!r} holds {name}, which a command cannot pass back in double "
+                    "quotes, so the REPO_ROOT printed would name another folder; run the skill in a clone at another "
+                    "path",
                     self.failed(cwd=repo.root),
                 )
 
@@ -1460,11 +1505,54 @@ class ResolveTests(unittest.TestCase):
                 [
                     flat_text(hidden),
                     "the name holds a character a line shows only as a space or an escape, or ends in whitespace a "
-                    "line drops, so the SOLUTION printed would name another file",
+                    "line drops, so the SOLUTION printed would name another file; rename the solution or its folder",
                 ]
             ],
             self.values(lines, "REFUSED"),
         )
+        self.assertEqual([[f"every .sln or .slnx found under {repo.root} is REFUSED"]], self.values(lines, "STOP"))
+
+    def test_a_solution_name_double_quotes_do_not_keep_is_refused_by_the_character(self) -> None:
+        # The skill writes the printed SOLUTION as --solution "<SOLUTION>", where Bash or PowerShell ends the quotes at
+        # each of these or expands what follows, and Bash reads a backslash as an escape.
+        for character, name in QUOTE_ENDS.items():
+            for shown in (f"A{character}pp.sln", f"s{character}rc/App.sln"):
+                with self.subTest(shown=shown):
+                    self.assertEqual(
+                        f"the name holds {name}, which a command cannot pass back in double quotes, so the SOLUTION "
+                        "printed would name another file; rename the solution or its folder",
+                        targets.solution_name_refusal(self.repository.root, self.repository.root / shown),
+                    )
+
+    def test_a_solution_in_a_subfolder_is_not_refused_for_its_separators(self) -> None:
+        root = self.repository.root
+        self.assertIsNone(targets.solution_name_refusal(root, root / "src" / "My App (dev)" / "All.sln"))
+
+    def test_a_solution_a_shell_would_run_part_of_is_refused_and_the_next_chosen(self) -> None:
+        # Windows holds this name too, so the refusal is seen end to end on every platform.
+        repo = self.repository
+        hostile = "App/App$(mkdir pwned).sln"
+        repo.write("App/App.csproj", SDK_PROJECT)
+        repo.write("App/Code.cs")
+        repo.write(hostile, solution("App.csproj"))
+        repo.write("All.sln", solution("App\\App.csproj"))
+        repo.commit("code")
+        lines = self.resolve(cwd=repo.root / "App")
+        self.assertEqual([["All.sln", "1"]], self.values(lines, "SOLUTION"))
+        (repo.root / "All.sln").unlink()
+        repo.commit("only the hostile one")
+        lines = self.resolve(cwd=repo.root / "App")
+        self.assertEqual(
+            [
+                [
+                    hostile,
+                    "the name holds a dollar sign, which a command cannot pass back in double quotes, so the SOLUTION "
+                    "printed would name another file; rename the solution or its folder",
+                ]
+            ],
+            self.values(lines, "REFUSED"),
+        )
+        self.assertEqual([], self.values(lines, "SOLUTION"))
         self.assertEqual([[f"every .sln or .slnx found under {repo.root} is REFUSED"]], self.values(lines, "STOP"))
 
     def test_a_folder_the_search_upward_climbs_that_links_outside_is_refused_unlisted(self) -> None:
@@ -1753,6 +1841,20 @@ class FileListTests(unittest.TestCase):
         self.addCleanup(written.unlink)
         self.assertEqual([True], judged_folder_calls(calls, "dotnet-format-files-"))
 
+    def test_a_temporary_directory_double_quotes_do_not_keep_is_refused_before_a_list_is_written(self) -> None:
+        # The skill passes the printed FILE_LIST back as --file-list "<FILE_LIST>" and --include-file "<FILE_LIST>".
+        folder = self.path.parent.resolve() / "te$mp"
+        folder.mkdir()
+        with mock.patch.object(tempfile, "tempdir", str(folder)), self.assertRaises(targets.Failed) as context:
+            targets.write_file_list(["A.cs"])
+        self.assertEqual(
+            f"the temporary directory {str(folder)!r} holds a dollar sign, which a command cannot pass back in double "
+            "quotes, so the FILE_LIST printed would name another file; set TMPDIR, or TEMP on Windows, to another "
+            "folder",
+            str(context.exception),
+        )
+        self.assertEqual([], list(folder.iterdir()))
+
     def test_no_names_are_refused_before_a_list_is_written(self) -> None:
         with mock.patch.object(tempfile, "mkstemp") as mkstemp, self.assertRaises(targets.Failed) as context:
             targets.write_file_list([])
@@ -1999,7 +2101,7 @@ class OneLineFactTests(unittest.TestCase):
         self.assertEqual(
             f"FAILED the repository root {flat_text(repr(str(repository.root)))} holds a character a line shows only "
             "as a space or an escape, or ends in whitespace a line drops, so the REPO_ROOT printed would name another "
-            "folder",
+            "folder; run the skill in a clone at another path",
             "\t".join(lines[0]),
         )
 

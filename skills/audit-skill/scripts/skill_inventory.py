@@ -381,9 +381,10 @@ import whole_number
 from agent_skills import is_skill_file
 from bash_syntax import BashSyntaxError, Simple
 from dotnet_solution import FileRefused, lexical_absolute
+from double_quotes import pass_back_refusal
 from executable_locator import RelativeEnvironmentPath, absolute_home, program_name
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
-from flat_text import flat_text, prints_as_is, single_line
+from flat_text import flat_text, single_line
 from folder_walk import SKIPPED_FOLDERS, Walk
 from frontmatter import allowed_entries, entry_text
 from git_client import GitClient, GitError
@@ -2424,14 +2425,13 @@ def shown_name(scope: str, directory: Path) -> str:
 
 def found_lines(scope: str, path: Path) -> list[str]:
     """The lines naming the skill found, whose SKILL_FILE and SKILL_DIR the later commands take as printed, so a path
-    a line cannot print as it is (`prints_as_is`) is refused with InputError, since its printed form names another
+    none can take back so (`pass_back_refusal`) is refused with InputError, since its printed form names another
     folder."""
     for shown in (posix(path), posix(path.parent)):
-        if not prints_as_is(shown):
+        if (why := pass_back_refusal(shown)) is not None:
             raise InputError(
-                f"the skill's path {shown!r} holds a character a line shows only as a space or an escape, or ends in "
-                "whitespace a line drops, so the path printed would name another folder; audit a copy at a path "
-                "that prints as it is"
+                f"the skill's path {shown!r} {why}, so the path printed would name another folder; audit a copy at "
+                "another path"
             )
     lines = [f"SKILL_FILE {posix(path)}", f"SKILL_DIR {posix(path.parent)}", f"SCOPE {scope}"]
     plugin = plugin_of(path.parent) if scope == PLUGIN_SCOPE else None

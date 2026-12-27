@@ -66,8 +66,8 @@ import pr_status
 import private_folder
 from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
-from double_quotes import QUOTE_BREAKS
-from flat_text import flat_text, prints_as_is, single_line
+from double_quotes import pass_back_refusal
+from flat_text import flat_text, single_line
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
@@ -199,9 +199,6 @@ REPOSITORY_AREA = (".claude", "worktrees")
 # What a clean linked worktree becomes, by its branch's planned action: removed, offered, or else kept.
 WORKTREE_ACTIONS = {"remove-worktree": "remove", "remove-worktree-ask": "remove", "ask-remove-worktree": "ask"}
 SUMMARY_WIDTH = 25
-# What a value the agent passes back inside double quotes may not hold, each with the name a refusal gives it:
-# skill-core's QUOTE_BREAKS, and a backslash, which Bash reads as an escape before another or before the closing quote.
-PASSED_BACK_BREAKS = {**QUOTE_BREAKS, "\\": "a backslash"}
 # The file in a sweep's plans directory naming each repository a sweep there reported, its state, and its plan file,
 # so the report covers every repository, those no plan was made for included. No plan file is named like it: plan
 # files end in .json.
@@ -1223,7 +1220,7 @@ def record(plan: dict[str, Any], kind: str, *fields: Any) -> None:
 def offer_line(plan: dict[str, Any], kind: str, *fields: Any) -> bool:
     """Record an offer the user answers by naming its first fields back, unless a name in it does not survive being
     printed on one line, since a confirmation could then only name it by its flattened form, which names nothing, or
-    the first field, the name passed back, holds what a double-quoted argument does not keep, as quote_break says.
+    the first field, the name passed back, is one a command cannot take back in double quotes (`pass_back_refusal`).
 
     Such an offer is a PRESERVED fact instead, naming the first field with the reason. False then.
     """
@@ -1237,27 +1234,16 @@ def offer_line(plan: dict[str, Any], kind: str, *fields: Any) -> bool:
             "confirmation could name it",
         )
         return False
-    if (held := quote_break(str(fields[0]))) is not None:
+    if (why := pass_back_refusal(str(fields[0]), one_line)) is not None:
         record(
             plan,
             "PRESERVED",
             fields[0],
-            f"not offered: the name {shown(str(fields[0]))} holds {held}, which a command cannot pass back in double "
-            "quotes, so no confirmation could name it",
+            f"not offered: the name {shown(str(fields[0]))} {why}, so no confirmation could name it",
         )
         return False
     record(plan, kind, *fields)
     return True
-
-
-def quote_break(value: str) -> str | None:
-    """What `value` holds that a double-quoted argument does not keep, named as a refusal names it, or None.
-
-    The agent passes an offered name, a REPO, and a plan file back inside double quotes, as SKILL.md's commands show,
-    where Bash and PowerShell end the quotes or expand what follows at each of skill-core's QUOTE_BREAKS, and Bash reads
-    a backslash before another or before the closing quote as an escape.
-    """
-    return next((name for character, name in PASSED_BACK_BREAKS.items() if character in value), None)
 
 
 def events(plan: dict[str, Any], kind: str) -> list[list[str]]:
@@ -1566,6 +1552,9 @@ def hidden_edits(services: Services, path: str) -> list[str]:
     """The tracked files status leaves out because their skip-worktree or assume-unchanged bit is set and whose file
     in the worktree differs from the index: edits removing the worktree would lose.
 
+    A file differs when neither its own bytes nor what git hash-object would store for them is the index's object. That
+    errs only towards an edit: Git may read as unchanged a file this names.
+
     A marked file that is absent, as a sparse checkout leaves each path outside it, holds nothing to lose. One that is
     not a regular file, such as a link, counts as edited, since its content is not compared. One whose presence cannot
     be told raises CleanupError, so the worktree is kept.
@@ -1590,13 +1579,24 @@ def hidden_edits(services: Services, path: str) -> list[str]:
             compared.append((name, sha))
         else:
             edited.append(name)
-    if compared:
-        given = git_client.path_lines(name for name, _ in compared)
-        hashes = git_client.output_lines(git_output(services, path, "hash-object", "--stdin-paths", input_bytes=given))
-        if len(hashes) != len(compared):
-            raise CleanupError(f"git hash-object did not hash each marked file of worktree {path}")
-        edited += [name for (name, indexed), hashed in zip(compared, hashes, strict=True) if hashed != indexed]
-    return sorted(edited)
+    # hash-object converts the line endings of a file whose object holds CRLF, which Git leaves alone where it decides
+    # the conversion by itself, so an untouched one is told by its own bytes.
+    for form in ((), ("--no-filters",)):
+        compared = differing(services, path, compared, *form)
+    return sorted(edited + [name for name, _ in compared])
+
+
+def differing(services: Services, path: str, compared: list[tuple[str, str]], *form: str) -> list[tuple[str, str]]:
+    """Each file of `compared`, given with its object in the index, that git hash-object, given `form`, hashes to
+    another object."""
+    if not compared:
+        return []
+    given = git_client.path_lines(name for name, _ in compared)
+    listed = git_output(services, path, "hash-object", *form, "--stdin-paths", input_bytes=given)
+    hashes = git_client.output_lines(listed)
+    if len(hashes) != len(compared):
+        raise CleanupError(f"git hash-object did not hash each marked file of worktree {path}")
+    return [file for file, hashed in zip(compared, hashes, strict=True) if hashed != file[1]]
 
 
 def held_state(services: Services, path: str) -> str:
@@ -2347,18 +2347,12 @@ def sweep_repository(
 
 
 def refuse_unprintable(root: str) -> None:
-    """Raise CleanupError for a repository whose path a line cannot print as it is, before anything runs in it: the
-    agent passes the printed REPO back as --skip-checkout and --aborted, and its plan file is named for it, so the path
-    printed would name another folder."""
-    if not prints_as_is(root, one_line):
+    """Raise CleanupError for a repository whose path a command cannot take back as printed (`pass_back_refusal`),
+    before anything runs in it: the agent passes the printed REPO back as --skip-checkout and --aborted, and its plan
+    file is named for it, so the path printed would name another folder."""
+    if (why := pass_back_refusal(root, one_line)) is not None:
         raise CleanupError(
-            f"the repository path {root!r} holds a character a line shows only as a space or an escape, or ends in "
-            "whitespace a line drops, so the REPO printed would name another folder; nothing ran in it"
-        )
-    if (held := quote_break(root)) is not None:
-        raise CleanupError(
-            f"the repository path {root} holds {held}, which a command cannot pass back in double quotes as its REPO "
-            "or its plan file; nothing ran in it"
+            f"the repository path {root!r} {why}, so the REPO printed would name another folder; nothing ran in it"
         )
 
 

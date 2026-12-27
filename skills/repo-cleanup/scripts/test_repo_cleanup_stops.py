@@ -357,8 +357,8 @@ class StopAndRefusalTests(SweepFixture):
                 self.assertEqual(
                     [
                         [
-                            f"the repository path {path} holds {what}, which a command cannot pass back in double "
-                            "quotes as its REPO or its plan file; nothing ran in it"
+                            f"the repository path {path!r} holds {what}, which a command cannot pass back in double "
+                            "quotes, so the REPO printed would name another folder; nothing ran in it"
                         ]
                     ],
                     facts(self.blocks(lines)[name], "ERROR"),

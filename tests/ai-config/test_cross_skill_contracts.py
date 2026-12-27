@@ -1607,19 +1607,24 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
 
 # A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
 # two modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
-# screens with skill-core's own UNSAFE_ARGUMENT, which skill-core's suite holds to every quote break, so for it the
-# probe prints whether it takes that one screen rather than a copy. argv: the skill-core, code-review-core,
-# review-document, and review-insights scripts folders.
+# screens with skill-core's own UNSAFE_ARGUMENT, and each module the loop names with its pass_back_refusal, both of
+# which skill-core's suite holds to every quote break, so for them the probe prints whether each takes that one check
+# rather than a copy. argv: the scripts folders of skill-core, code-review-core, and each of those skills.
 QUOTE_BREAK_PROBE = """
 import sys
 from pathlib import Path
-for folder in reversed(sys.argv[1:5]):
+for folder in reversed(sys.argv[1:]):
     sys.path.insert(0, folder)
 import double_quotes
 double_quotes.QUOTE_BREAKS["\\u00a7"] = "a section sign"
 import review_guard
 import review_document
 import review_synthesis
+import dependency_graph
+import dotnet_format_targets
+import memory_audit
+import repo_cleanup
+import skill_inventory
 value = "a\\u00a7b"
 refused = {"review_guard": review_guard.quoted_value_refusal(value) is not None}
 try:
@@ -1628,6 +1633,9 @@ try:
 except review_document.DocumentError:
     refused["review_document"] = True
 refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT is double_quotes.UNSAFE_ARGUMENT
+callers = (dependency_graph, dotnet_format_targets, memory_audit, repo_cleanup, review_document, skill_inventory)
+for module in callers:
+    refused[module.__name__ + '.pass_back_refusal'] = module.pass_back_refusal is double_quotes.pass_back_refusal
 print(sorted(refused.items()))
 """
 
@@ -1705,11 +1713,21 @@ class EvaluationMentionTests(unittest.TestCase):
 class QuoteBreakTests(unittest.TestCase):
     def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
         # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
-        # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights
-        # takes skill-core's one screen built from it.
+        # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights,
+        # with each script that prints a name or path passed back, takes skill-core's one check built from it.
         folders = [
             REPOSITORY_ROOT / "skills" / name / "scripts"
-            for name in ("ejryan89-skill-core", "ejryan89-code-review-core", "review-document", "review-insights")
+            for name in (
+                "ejryan89-skill-core",
+                "ejryan89-code-review-core",
+                "review-document",
+                "review-insights",
+                "audit-skill",
+                "curate-agent-memory",
+                "dotnet-dependencies",
+                "dotnet-format",
+                "repo-cleanup",
+            )
         ]
         done = subprocess.run(
             [sys.executable, "-I", "-B", "-c", QUOTE_BREAK_PROBE, *map(str, folders)],
@@ -1718,8 +1736,22 @@ class QuoteBreakTests(unittest.TestCase):
             encoding="utf-8",
             check=False,
         )
+        callers = (
+            "dependency_graph",
+            "dotnet_format_targets",
+            "memory_audit",
+            "repo_cleanup",
+            "review_document",
+            "skill_inventory",
+        )
+        checks = (
+            "review_document",
+            "review_guard",
+            "review_synthesis",
+            *(f"{name}.pass_back_refusal" for name in callers),
+        )
         self.assertEqual(
-            (0, "[('review_document', True), ('review_guard', True), ('review_synthesis', True)]", ""),
+            (0, str([(check, True) for check in sorted(checks)]), ""),
             (done.returncode, done.stdout.strip(), done.stderr),
         )
 

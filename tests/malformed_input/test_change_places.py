@@ -100,6 +100,11 @@ NOT_HELD: dict[str, str] = {
         "writes report.findings.json beside the report, a file of the audit's own in the folder the report command "
         "makes, which a rerun replaces whole through atomic_file; test_audit_findings.py holds its write"
     ),
+    "working_tree_changes._copy_index": (
+        "writes the copy of a checkout's index into a new folder of its own under the temporary directory, removed "
+        "when the listing ends; CopiedIndexTests in test_working_tree_changes.py holds the checkout's own index "
+        "unchanged"
+    ),
     "review_dispatch.next_role": RUN,
     "review_dispatch._check_roles": RUN,
     "review_dispatch.take_results": RUN,

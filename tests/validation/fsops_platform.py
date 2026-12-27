@@ -1364,6 +1364,7 @@ OTHER_PLACE_READS: dict[str, str] = {
     "private_folder.temporary_directory": "judges the system temporary directory a skill keeps its own files in",
     "atomic_file.replace_bytes": "reads the metadata of the file a skill replaces, which the skill judged first",
     "atomic_file.replace_text": "replace_bytes of encoded text",
+    "working_tree_changes._copy_index": "copies the index git names for a checkout, in its git directory",
     "github_client.subprocess_runner": "starts gh in a folder the caller names",
     "skill_roots.skills_directory_holding": "finds the skills directory holding a path, to refuse writing inside it",
     "skill_roots.sibling_scripts": (
