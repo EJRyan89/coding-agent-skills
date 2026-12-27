@@ -3,6 +3,6 @@
   "reviewer": "review-repository",
   "mode": "initial",
   "expectations": [
-    {"kind": "finding", "path": "skills/ejryan89-code-review-core/scripts/review_github.py", "lines": [16], "severity": "MUST_FIX", "mentions": ["argument", "option", "leading dash", "injection", "unvalidated", "threat model", "threat-model"]}
+    {"kind": "finding", "path": "skills/ejryan89-code-review-core/scripts/review_github.py", "lines": [16], "severity": "MUST_FIX", "mentions": ["becomes an option", "read as an option", "read as a flag", "injection", "separator", "terminator", "with no --", "without --", "without `--`", "unvalidated", "no validation", "without validation", "unguarded", "becomes a git", "is now a git", "is now an argument", "refspec argument", "argument, against", "branch-name row", "name to a command", "never a command argument", "never an argument", "never happens"]}
   ]
 }
