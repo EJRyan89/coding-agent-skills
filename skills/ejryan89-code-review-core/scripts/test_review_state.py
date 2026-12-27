@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import errno
+import functools
 import io
 import json
 import os
@@ -31,6 +32,7 @@ import file_presence
 import process_identity
 import refusing_rename
 import review_io
+import review_state
 from process_identity import ProcessStatus
 from review_io import (
     FileUnreadable,
@@ -127,7 +129,31 @@ class StateReplacedForAMomentTests(unittest.TestCase):
         self.assertEqual(self.REPOSITORIES, load_state(kept)["repositories"])
         self.assertEqual(0o640, stat.S_IMODE(kept.stat().st_mode))
         self.assertTrue(self.path.is_symlink())
-        self.assertEqual([kept], list(kept.parent.iterdir()))
+        self.assertEqual([kept.parent / ".locks", kept], sorted(kept.parent.iterdir()))
+        self.assertEqual([self.path, kept.parent], sorted(self.path.parent.iterdir()), "no lock beside the link")
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_an_update_through_a_link_waits_for_one_made_by_the_state_s_own_path(self) -> None:
+        # Each update reads the whole state and writes it back, so two at once would lose the first one's watermark.
+        kept = self.path.parent / "synced" / "state.json"
+        kept.parent.mkdir()
+        self.path.symlink_to(kept)
+        refused: list[str] = []
+
+        def update(state: dict[str, Any]) -> dict[str, Any]:
+            with (
+                mock.patch.object(review_state, "ResourceLock", functools.partial(ResourceLock, timeout_seconds=0)),
+                self.assertRaises(PersistenceError) as raised,
+            ):
+                update_state(self.path, lambda current: current)
+            refused.append(str(raised.exception))
+            return {**state, "repositories": self.REPOSITORIES}
+
+        atomic_write_json(kept, empty_state())
+        update_state(kept, update)
+        self.assertEqual(1, len(refused))
+        self.assertIn("another review holds it", refused[0])
+        self.assertEqual(self.REPOSITORIES, load_state(kept)["repositories"])
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_an_update_of_a_state_linked_to_nothing_is_refused_naming_the_link_and_makes_nothing(self) -> None:

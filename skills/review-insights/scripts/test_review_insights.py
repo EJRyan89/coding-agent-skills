@@ -2312,6 +2312,36 @@ class RecordingTests(InsightFixture):
             self.flags.parent.chmod(stat.S_IRWXU)
         self.assertEqual(before, self.written(*paths))
 
+    @DENIABLE
+    @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    def test_a_linked_flag_store_is_judged_by_the_folder_it_is_written_in(self) -> None:
+        # Linux and macOS: the store's replace writes its copy beside the file the link leads to, so that folder's
+        # permission decides, before the decision is recorded, and the link's own folder's never does.
+        self.commit("owner/repo", 7, ["Correctness"])
+        flag = self.flag("guideline")
+        json_path, _ = self.report()
+        kept = self.flags.parent / "synced" / self.flags.name
+        kept.parent.mkdir()
+        (kept.parent / ".locks").mkdir()  # so the lock's own folder refuses nothing
+        self.flags.rename(kept)
+        self.flags.symlink_to(kept)
+        paths = (json_path, json_path.with_suffix(".md"), kept)
+        before = self.written(*paths)
+        kept.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            self.assertFailed(
+                self.decide(json_path, "REC-001", "Correctness", flag), "its folder takes no new file, so it cannot"
+            )
+        finally:
+            kept.parent.chmod(stat.S_IRWXU)
+        self.assertEqual(before, self.written(*paths))
+        self.flags.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            code, out, err = self.decide(json_path, "REC-001", "Correctness", flag)
+        finally:
+            self.flags.parent.chmod(stat.S_IRWXU)
+        self.assertEqual((0, [f"FLAG_RESOLVED {flag}", "DECIDED REC-001 accepted"]), (code, out.splitlines()), err)
+
     def assertLockRefusedBeforeRecording(self, deny: Callable[[Path], None]) -> None:
         """Deny the flag store's lock with `deny`, given the lock folder, and show an accepted decision is refused with
         nothing written, then recorded once the lock is allowed again."""

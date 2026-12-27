@@ -170,7 +170,7 @@ class UnchangedFileTests(RepositoryTestCase):
 
 
 class BatchTests(RepositoryTestCase):
-    def test_touched_files_are_hashed_in_batches_and_no_unchanged_one_is_listed(self) -> None:
+    def test_touched_files_are_hashed_by_one_command_and_no_unchanged_one_is_listed(self) -> None:
         self.write("changed.txt", b"before\n")
         self.git(self.repository, "add", ".")
         self.commit("changed")
@@ -182,10 +182,48 @@ class BatchTests(RepositoryTestCase):
             calls.append(list(command))
             return subprocess_runner(command, timeout, input_bytes=input_bytes)
 
-        with mock.patch.object(working_tree_changes, "HASH_BATCH", 2):
-            found = changed_since(GitClient(run, input_runner=run), self.repository, "HEAD")
+        found = changed_since(GitClient(run, input_runner=run), self.repository, "HEAD")
         self.assertEqual([Change("M", "changed.txt")], found)
-        self.assertGreater(sum("hash-object" in call for call in calls), 1, calls)
+        self.assertEqual(1, sum("hash-object" in call for call in calls), calls)
+
+    def test_however_many_and_long_the_paths_no_command_outgrows_a_command_line_and_each_is_hashed_once_in_order(
+        self,
+    ) -> None:
+        for count in (1, 300):
+            paths = [f"{'folder/' * 24}{number:04}.cs" for number in range(count)]
+            # Each file's object is its number, and the last one's is not the commit's.
+            objects = [f"{number + 1:040x}" for number in range(count)]
+            before = [*objects[:-1], "f" * 40]
+            answers = {
+                "diff": "".join(
+                    f":100644 100644 {held} {'0' * 40} M\0{path}\0" for held, path in zip(before, paths, strict=True)
+                ),
+                "ls-files": "",
+                "rev-parse": "/checkout\n",
+                "hash-object": "".join(f"{name}\n" for name in objects),
+            }
+            hashed: list[str] = []
+
+            def run(
+                command: Sequence[str],
+                timeout: float,
+                *,
+                input_bytes: bytes | None = None,
+                answers: dict[str, str] = answers,
+                hashed: list[str] = hashed,
+            ) -> GitResult:
+                self.assertLess(len(subprocess.list2cmdline(command)), 32_767)
+                if input_bytes is not None:
+                    hashed += [line.strip('"') for line in input_bytes.decode("utf-8").splitlines()]
+                return GitResult(0, next(answers[word] for word in command if word in answers), "")
+
+            with (
+                self.subTest(count),
+                mock.patch.object(working_tree_changes, "_kind", return_value="file"),
+            ):
+                found = changed_since(GitClient(run, input_runner=run), "/checkout", "HEAD")
+                self.assertEqual([Change("M", paths[-1])], found)
+                self.assertEqual(paths, hashed)
 
 
 class ChangedFileTests(RepositoryTestCase):
@@ -263,18 +301,29 @@ class ChangedFileTests(RepositoryTestCase):
             [Change("?", "new.txt"), Change("M", "other.txt"), Change("M", "text.txt")], self.listed("HEAD", "*.txt")
         )
 
-    @unittest.skipIf(sys.platform == "win32", "Windows refuses a file name that holds a line break")
-    def test_a_name_holding_a_line_break_or_starting_with_a_dash_is_read_and_hashed_whole(self) -> None:
-        self.write("line\nbreak.txt", b"one\n")
-        self.write("-dash.txt", b"two\n")
+    @unittest.skipIf(sys.platform == "win32", "Windows refuses a file name that holds a line break or a quote")
+    def test_a_name_holding_any_character_a_line_or_its_quoting_gives_a_meaning_is_read_and_hashed_whole(self) -> None:
+        # No line of git's --stdin-paths holds a line break, and git reads one that starts with a quote as quoted and
+        # takes a carriage return off its end.
+        names = [
+            "line\nbreak.txt",
+            "-dash.txt",
+            '"quoted".txt',
+            "back\\slash\\n.txt",
+            "return\r",
+            " spaced ",
+            "caf\u00e9",
+        ]
+        for name in names:
+            self.write(name, name.encode("utf-8"))
         self.git(self.repository, "add", ".")
         self.commit("odd names")
-        self.touch("line\nbreak.txt", "-dash.txt")
+        self.touch(*names)
         self.assertEqual([], self.listed())
-        self.write("line\nbreak.txt", b"changed\n")
-        self.write("-dash.txt", b"changed\n")
-        self.touch("line\nbreak.txt", "-dash.txt")
-        self.assertEqual([Change("M", "-dash.txt"), Change("M", "line\nbreak.txt")], self.listed())
+        for name in names:
+            self.write(name, b"changed\n")
+        self.touch(*names)
+        self.assertEqual([Change("M", name) for name in sorted(names)], self.listed())
 
     def test_a_tracked_file_replaced_by_a_folder_is_listed_without_being_hashed(self) -> None:
         (self.repository / "text.txt").unlink()

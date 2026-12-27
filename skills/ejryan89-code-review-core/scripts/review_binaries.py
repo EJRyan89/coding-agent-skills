@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import string
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -68,6 +69,16 @@ MAX_REFERENCES_NAMED = 10
 MAX_COMMIT_READS = 30
 # The characters an extended regular expression gives a meaning, each escaped in a file's name.
 ERE_SPECIAL = re.compile(r"([.\[\]()*+?{}|^$\\])")
+# One ASCII character no longer file name continues through, as a bracket expression `git grep -E` and `re` read alike:
+# every one but a letter, a digit, a dot, an underscore, and a hyphen. Whether a space, a parenthesis, or another mark
+# a file's name may hold is part of a longer one cannot be told from the line, so it is an edge, and the file is named.
+# The bracket opens with ] and ends with [, where neither is read as syntax, and doubles the backslash for `re`.
+EDGE = "[]" + re.sub(r"[-._\[\]\n]", "", string.punctuation + string.whitespace).replace("\\", r"\\") + "[]"
+# What else stands right before a name: a file's byte order mark, a comment's opening, a character escaped in a URL, in
+# MSBuild, or in JSON, and a batch parameter's folder, such as %~dp0, which ends in its own separator.
+BEFORE_NAME = f"(^|{EDGE}|\ufeff|<!--|%[0-9A-Fa-f]{{2}}|\\\\u[0-9A-Fa-f]{{4}}|%~[A-Za-z]*[0-9])"
+# What stands right after one: the dots that end a sentence, which Windows drops from a file's name, or a comment's end.
+AFTER_NAME = rf"(-->|\.*({EDGE}|$))"
 
 
 class SearchError(Exception):
@@ -145,9 +156,11 @@ def case_forms(char: str) -> list[str]:
 
 def search_pattern(path: str) -> str:
     """The extended regular expression that finds the file's name, its own characters only, in any line and in any
-    case, as a build file written on Windows may name it: each character as one of its `case_forms`. Two ASCII forms
-    are a bracket; any other form is matched whole in an alternation, since in the C locale `git grep` reads a bracket
-    as a set of bytes."""
+    case, as a build file written on Windows may name it: each character as one of its `case_forms`. A longer name that
+    holds it, as MyApp.Core.dll and Core.dll.config hold Core.dll, is another file's, and so is one a character outside
+    ASCII continues; a wildcard names a file only where it holds the whole name. Two ASCII forms are a bracket; any
+    other form is matched whole in an alternation, since in the C locale `git grep` reads a bracket as a set of
+    bytes."""
     parts = []
     for char in PurePosixPath(path).name:
         forms = case_forms(char)
@@ -157,7 +170,7 @@ def search_pattern(path: str) -> str:
             parts.append(f"[{''.join(forms)}]")
         else:
             parts.append(f"({'|'.join(forms)})")
-    return "".join(parts)
+    return BEFORE_NAME + "".join(parts) + AFTER_NAME
 
 
 def references(
