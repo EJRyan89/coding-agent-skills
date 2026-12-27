@@ -711,6 +711,35 @@ class GraphTests(Fixture):
         self.assertEqual(1, code)
         self.assertIn("more than one solution (Zoo.sln, app.sln)", rows[-1][0])
 
+    def test_a_solution_double_quotes_do_not_keep_is_not_offered_as_a_root(self) -> None:
+        # The skill passes a name of the list back as --root "<solution or directory>", where a shell would run it.
+        for name in ("App$(mkdir pwned).sln", "Harbor.sln", "Old`id`.sln", "Zoo.sln"):
+            self.write(name, solution())
+        code, rows = self.run_main("conflicts", "--root", str(self.root))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            [
+                f"FAILED {self.root} holds more than one solution (Harbor.sln, Zoo.sln); name one with --root; left "
+                "out App$(mkdir pwned).sln, whose name holds a dollar sign, which a command cannot pass back in "
+                "double quotes; left out Old`id`.sln, whose name holds a backtick, which a command cannot pass back "
+                "in double quotes"
+            ],
+            rows[-1],
+        )
+        for name in ("Harbor.sln", "Zoo.sln", "Old`id`.sln"):
+            (self.root / name).unlink()
+        self.write("$HOME.sln", solution())
+        _, rows = self.run_main("conflicts", "--root", str(self.root))
+        self.assertEqual(
+            [
+                f"FAILED {self.root} holds more than one solution and --root can name none; rename the one to read; "
+                "left out $HOME.sln, whose name holds a dollar sign, which a command cannot pass back in double "
+                "quotes; left out App$(mkdir pwned).sln, whose name holds a dollar sign, which a command cannot "
+                "pass back in double quotes"
+            ],
+            rows[-1],
+        )
+
     def test_root_takes_a_slnx_a_directory_with_one_solution_or_a_directory_to_search(self) -> None:
         root = self.mixed_solution()
         root.unlink()
@@ -2008,7 +2037,13 @@ class AssetsWalkTests(Fixture):
     def test_a_project_whose_path_a_line_cannot_print_as_it_is_is_offered_no_rerun(self) -> None:
         # The rerun NOT_ASKED_HERE offers copies the printed project into --project, which would name another file;
         # two spaces collapse on the line too. ask_sdk.py's rerun names no project, so its advice stands.
-        for folder in ("Mo" + chr(0x200D) + "ved", "Mo  ved"):
+        unprinted = "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops"
+        reasons = {
+            "Mo" + chr(0x200D) + "ved": unprinted,
+            "Mo  ved": unprinted,
+            "Mo$(mkdir pwned)ved": "holds a dollar sign, which a command cannot pass back in double quotes",
+        }
+        for folder, why in reasons.items():
             with self.subTest(folder=ascii(folder)):
                 root, _ = self.moved_solution()
                 self.write("repo/src/Moved/obj/project.assets.json", json.dumps(CORE_ASSETS))
@@ -2017,9 +2052,8 @@ class AssetsWalkTests(Fixture):
                 root.write_text(solution("src\\" + folder + "\\Moved.csproj", "src\\Out\\Out.csproj"), encoding="utf-8")
                 printed = flat_text(f"src/{folder}/Moved.csproj")
                 _, rows = self.run_main("conflicts", "--root", str(root))
-                self.assertIn(
-                    [printed, UNSETTLED_ASSETS + dependency_graph.UNNAMED_HERE], self.lines(rows, "SDK_NOT_ASKED")
-                )
+                ending = dependency_graph.UNNAMED_HERE.format(why=why)
+                self.assertIn([printed, UNSETTLED_ASSETS + ending], self.lines(rows, "SDK_NOT_ASKED"))
                 _, rows = self.run_main("why", "Lantern.Json", "--root", str(root), services=self.with_dotnet)
                 self.assertIn([printed, UNSETTLED_ASSETS + ASK_SDK_ADVICE], self.lines(rows, "SDK_NOT_ASKED"))
                 shutil.rmtree(self.root / "repo")
@@ -3727,8 +3761,8 @@ class SkillContractTests(unittest.TestCase):
         self.assertIn("A reason holding `the SDK is asked only by why <name>`", skill)
         self.assertEqual(
             "; the SDK is asked only by why <name> run through ask_sdk.py, about the projects that query starts from, "
-            "so this answer stands on what the walk read for the project, whose path holds a character a line shows "
-            "only as a space or an escape, or ends in whitespace a line drops, so no --project can name it as printed",
+            "so this answer stands on what the walk read for the project, whose path {why}, so no --project can name "
+            "it as printed",
             dependency_graph.UNNAMED_HERE,
         )
         self.assertIn("unless the reason ends `no --project can name it as printed`", skill)
