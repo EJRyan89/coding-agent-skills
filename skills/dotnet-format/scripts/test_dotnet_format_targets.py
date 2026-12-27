@@ -336,6 +336,27 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
         self.assertEqual([], printed)
 
+    def test_an_edit_undone_in_a_file_git_stores_with_crlf_is_no_change_under_a_line_ending_conversion(self) -> None:
+        # changed: the file was listed, and so formatted, since the comparison converted its line ends where git's own
+        # diff leaves them.
+        repo = self.repository
+        content = "class C\r\n{\r\n}\r\n"
+        for name in ("App/Undone.cs", "App/Edited.cs"):
+            repo.write(name, content)
+        repo.commit("crlf")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        for conversion in ("true", "input"):
+            with self.subTest(conversion):
+                repo.git("config", "core.autocrlf", conversion)
+                repo.write("App/Edited.cs", content.replace("C", "D"))
+                repo.write("App/Undone.cs", "class E { }\r\n")
+                undone = repo.write("App/Undone.cs", content)
+                moved = undone.stat().st_mtime + 7
+                os.utime(undone, (moved, moved))
+                printed: list[str] = []
+                found = targets.changed_files(Services(), repo.root, "origin/main", printed.append)
+                self.assertEqual((["App/Edited.cs"], []), (found, printed))
+
     def test_collects_committed_uncommitted_and_untracked_files_and_skips_aspnet_projects(self) -> None:
         repo = self.repository
         repo.write("App/App.csproj", SDK_PROJECT)

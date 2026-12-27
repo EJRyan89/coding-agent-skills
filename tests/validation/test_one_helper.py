@@ -58,6 +58,7 @@ from one_helper import (
     closing_reference_problems,
     diff_problems,
     error_attributes,
+    index_file_problems,
     markdown_escape_problems,
     module_closing_problems,
     pattern_functions,
@@ -2136,6 +2137,75 @@ SANCTIONED_TIME = (
 )
 
 
+class IndexFileTests(unittest.TestCase):
+    KNOWN = "def run(runner, index):\n    return runner([], index_file=index)\n"
+
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = {"tools/known.py": self.KNOWN, **files}
+            write_fixture_tree(root, tree)
+            return index_file_problems(root, [root / name for name in tree], {"tools/known.py": frozenset({"run"})})
+
+    def test_a_caller_the_table_names_passes_and_each_spelling_of_another_fails(self) -> None:
+        self.assertEqual([], self.problems({}))
+        for name, text in {
+            "a keyword": "def third(runner, index):\n    return runner([], index_file=index)\n",
+            "a keyword given None": "def third(runner):\n    return runner([], index_file=None)\n",
+            "a partial": (
+                "def third(runner, index):\n    return __import__('functools').partial(runner, index_file=index)\n"
+            ),
+            "a dictionary of keywords": "def third(runner, index):\n    return runner([], **{'index_file': index})\n",
+            "a key set": "def third(options, index):\n    options['index_file'] = index\n",
+        }.items():
+            with self.subTest(name):
+                problems = self.problems({"skills/x/scripts/third.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertTrue(
+                    problems[0].startswith("skills/x/scripts/third.py:2 third gives git an index file; "), problems
+                )
+
+    def test_a_new_scope_of_a_module_the_table_names_fails(self) -> None:
+        problems = self.problems({"tools/known.py": self.KNOWN + "\n\n" + self.KNOWN.replace("run(", "another(", 1)})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tools/known.py:6 another gives git an index file; "), problems)
+
+    def test_an_entry_that_gives_no_index_file_fails(self) -> None:
+        self.assertEqual(
+            [
+                "tests/validation/one_helper.py: INDEX_FILE_CALLERS names run in tools/known.py, which gives git no "
+                "index file; remove the entry"
+            ],
+            self.problems({"tools/known.py": "def run(runner):\n    return runner([])\n"}),
+        )
+
+    def test_a_suite_a_shell_script_and_an_index_or_a_keyword_under_another_name_are_not_read(self) -> None:
+        self.assertEqual(
+            [],
+            self.problems(
+                {
+                    "tools/test_known.py": self.KNOWN,
+                    "tools/other.sh": "GIT_INDEX_FILE=index_file git status\n",
+                    "tools/other.py": "def third(client, index):\n    return client(index)\n",
+                    "tools/bound.py": "NAME = 'index_file'\n\n\ndef third(run, index):\n    run(**{NAME: index})\n",
+                }
+            ),
+        )
+
+    def test_the_callers_are_the_ones_decided_on(self) -> None:
+        # Pinned against the row on index_file in docs/design.md: run_tool and subprocess_runner pass it on, deploy.py
+        # --at and changed_since choose an index.
+        self.assertEqual(
+            {
+                "deployer/platform_support.py": {"run_tool"},
+                "deployer/source_ref.py": {"_run_git", "_git_runner"},
+                "skills/ejryan89-skill-core/scripts/git_client.py": {"subprocess_runner"},
+                "skills/ejryan89-skill-core/scripts/working_tree_changes.py": {"_client_on.run"},
+            },
+            one_helper.INDEX_FILE_CALLERS,
+        )
+
+
 class TimeTests(unittest.TestCase):
     def problems(self, files: Mapping[str, str]) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
@@ -2529,6 +2599,12 @@ class ListingOrderTests(unittest.TestCase):
             "README.md",
             "no module this policy reads was read, so the remote URL policy could not judge anything",
             id="remote URL",
+        ),
+        pytest.param(
+            one_helper.index_file_problems,
+            "README.md",
+            "no module this policy reads was read, so the index file policy could not judge anything",
+            id="index file",
         ),
         pytest.param(
             one_helper.repository_problems,

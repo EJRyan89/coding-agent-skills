@@ -16,8 +16,8 @@ targets set to `0`, which outranks a target the system or global configuration n
 git's quiet no, an exit 1 with nothing on stderr, into a failure, and a stream moved away would empty an answer or join
 stderr to it. `command_environment` holds both rules for every command this module starts.
 The one way to set one of them is `run_bounded`'s `index_file`, which names the index a git command reads and writes,
-as `deploy.py --at` does to read a commit's attributes through a throwaway index; no environment, inherited or given,
-sets it.
+as `deploy.py --at` does to read a commit's attributes through a throwaway index, and `working_tree_changes` to compare
+a checkout's files on a copy of its own; no environment, inherited or given, sets it.
 `isolated_git_environment` builds a stricter one, for a git that reads content it did not write, that leaves out every
 git variable and switches off the system and global configuration.
 

@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import private_folder
 import working_tree_changes
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from test_folder_walk import reached, recording
@@ -169,8 +170,229 @@ class UnchangedFileTests(RepositoryTestCase):
                 self.assertEqual(stored, working_tree_changes.stored_link_text(text))
 
 
+# What each file of a conversion test holds as its commit's object, and as the file is given to rewrite its line ends.
+CRLF, LF, MIXED = b"a\r\nb\r\n", b"a\nb\n", b"a\r\nb\n"
+OBJECTS = {"crlf": CRLF, "lf": LF, "mixed": MIXED}
+
+
+class ConversionTests(RepositoryTestCase):
+    """A file's line-ending conversion, which git's own diff leaves off where the index's object already holds CRLF."""
+
+    def store(self, files: dict[str, bytes], attributes: bytes, settings: dict[str, str]) -> None:
+        """Commit each of `files` as its bytes, then the attributes, and check each file out again under `settings`,
+        so its bytes are the ones git writes under them."""
+        for name, content in files.items():
+            self.write(name, content)
+        self.git(self.repository, "-c", "core.autocrlf=false", "add", ".")
+        self.commit("objects")
+        self.write(".gitattributes", attributes)
+        self.git(self.repository, "add", ".gitattributes")
+        self.commit("attributes")
+        for name, value in settings.items():
+            self.git(self.repository, "config", name, value)
+        for name in files:
+            (self.repository / name).unlink()
+        self.git(self.repository, "checkout", "-q", "--", *files)
+
+    def as_git_lists(self) -> list[str]:
+        """The paths the listing names, checked against git's refreshing read, which writes the index, so it is asked
+        last."""
+        found = [change.path for change in self.listed()]
+        self.assertEqual(self.refreshing(), found)
+        return found
+
+    def status(self) -> set[str]:
+        listed = self.git(self.repository, "status", "--porcelain", "-z", "--untracked-files=no")
+        return {entry[2:].strip() for entry in listed.split("\0") if entry}
+
+    def test_each_conversion_lists_a_file_as_git_s_refreshing_read_does_whatever_line_ends_its_object_holds(
+        self,
+    ) -> None:
+        # Under a conversion git decides by itself, an object holding CRLF is left as it is, so only a real edit is
+        # listed; under one an attribute orders, git lists such a file however little it changed.
+        rewritten = {"crlf to lf", "mixed to crlf", "mixed to lf"}
+        edited = {"crlf edited", "lf edited", "mixed edited"}
+        ordered = {f"{held} {done}" for held in ("crlf", "mixed") for done in ("touched", "undone", "to crlf", "to lf")}
+        cases: dict[str, tuple[bytes, dict[str, str], set[str]]] = {
+            "none": (b"", {"core.autocrlf": "false"}, rewritten | edited | {"lf to crlf"}),
+            "autocrlf": (b"", {"core.autocrlf": "true"}, rewritten | edited),
+            "input": (b"", {"core.autocrlf": "input"}, rewritten | edited),
+            "text=auto": (b"* text=auto\n", {"core.autocrlf": "false"}, rewritten | edited),
+            "text=auto eol=crlf": (b"* text=auto eol=crlf\n", {"core.autocrlf": "false"}, rewritten | edited),
+            "text": (b"* text\n", {"core.autocrlf": "false"}, ordered | edited),
+            "text eol=crlf": (b"* text eol=crlf\n", {"core.autocrlf": "false"}, ordered | edited),
+        }
+        for number, (name, (attributes, settings, expected)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.repository = self.root / f"conversion {number}"
+                self.git(self.root, "init", "-q", "-b", "main", str(self.repository))
+                actions = ("touched", "edited", "undone", "to crlf", "to lf")
+                files = {f"{held} {done}": content for held, content in OBJECTS.items() for done in actions}
+                self.store(files, attributes, settings)
+                for held in OBJECTS:
+                    kept = (self.repository / f"{held} undone").read_bytes()
+                    self.write(f"{held} undone", b"an edit\n")
+                    self.write(f"{held} undone", kept)
+                    self.write(f"{held} edited", kept.replace(b"b", b"c"))
+                    self.write(f"{held} to crlf", CRLF)
+                    self.write(f"{held} to lf", LF)
+                self.touch(*files)
+                found = set(self.as_git_lists())
+                self.assertEqual(expected, found)
+                # git status also names a file whose new line ends give another size but the same object.
+                self.assertLessEqual(found, self.status())
+                self.assertLessEqual(self.status() - found, {"lf to crlf", "lf to lf"})
+
+    def test_a_path_another_conversion_applies_to_as_well_is_listed_only_when_edited(self) -> None:
+        cases = {
+            "ident": (b"*.x ident\n", b"$Id$\r\nb\r\n"),
+            "encoding": (b"*.x working-tree-encoding=UTF-16LE\n", CRLF),
+            "filter": (b"*.x filter=swap\n", CRLF),
+            "no diff": (b"*.x -diff\n", CRLF),
+        }
+        for number, (name, (attributes, content)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.repository = self.root / f"attribute {number}"
+                self.git(self.root, "init", "-q", "-b", "main", str(self.repository))
+                settings = {"core.autocrlf": "true", "filter.swap.clean": "tr xy ab", "filter.swap.smudge": "tr ab xy"}
+                self.store({"kept.x": content, "edited.x": content}, attributes, settings)
+                path = self.repository / "edited.x"
+                path.write_bytes(path.read_bytes() * 2)
+                self.touch("kept.x", "edited.x")
+                self.assertEqual(["edited.x"], self.as_git_lists())
+
+    def test_a_staged_line_ending_change_is_read_by_the_index_s_object_as_git_reads_it(self) -> None:
+        # The commit holds LF and the index CRLF, as a merge or an add with the conversion off leaves it, so git reads
+        # the file as CRLF and the change is real.
+        self.write("text.txt", b"text\r\n")
+        self.git(self.repository, "-c", "core.autocrlf=false", "add", "text.txt")
+        self.git(self.repository, "config", "core.autocrlf", "true")
+        self.touch("text.txt")
+        self.assertEqual(["text.txt"], self.as_git_lists())
+
+    def test_a_conversion_git_is_told_to_refuse_as_lossy_does_not_fail_the_listing(self) -> None:
+        self.store({"mixed.txt": MIXED, "lf.txt": LF}, b"* text\n", {"core.safecrlf": "true"})
+        self.write("lf.txt", MIXED)
+        self.touch("mixed.txt", "lf.txt")
+        self.assertEqual([Change("M", "mixed.txt")], self.listed())
+
+    def test_a_link_checked_out_as_a_file_is_listed_only_when_edited(self) -> None:
+        # Where core.symlinks is off, as on a Windows account that may make none, git writes a link's text to a file.
+        self.git(self.repository, "config", "core.symlinks", "false")
+        self.write("kept", b"text.txt")
+        self.write("edited", b"text.txt")
+        for name in ("kept", "edited"):
+            stored = self.git(self.repository, "hash-object", "-w", "--no-filters", "--", name)
+            self.git(self.repository, "update-index", "--add", "--cacheinfo", f"120000,{stored},{name}")
+        self.commit("links")
+        self.write("edited", b"other.txt")
+        self.touch("kept", "edited")
+        self.assertEqual(["edited"], self.as_git_lists())
+
+
+class CopiedIndexTests(RepositoryTestCase):
+    """The throwaway copy of the index the listing settles a moved file by."""
+
+    def held(self) -> dict[str, bytes]:
+        """Each file of the repository's git directory, by its path."""
+        folder = self.repository / ".git"
+        return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+    def test_the_listing_leaves_every_file_of_the_git_directory_as_it_was_and_runs_no_hook(self) -> None:
+        for name, setting in (("whole", "false"), ("split", "true")):
+            with self.subTest(name):
+                self.git(self.repository, "config", "core.splitIndex", setting)
+                self.git(self.repository, "update-index", "--force-write-index")
+                hook = self.write(".git/hooks/post-index-change", b"#!/bin/sh\ntouch .git/ran\n")
+                hook.chmod(0o755)
+                self.write("text.txt", b"an edit no object holds, " + name.encode())
+                self.touch("text.txt", "binary.bin", "other.txt")
+                before = self.held()
+                self.assertEqual(name == "split", any("sharedindex" in path for path in before))
+                self.assertEqual([Change("M", "text.txt")], self.listed())
+                self.assertEqual(before, self.held())
+
+    def test_a_file_system_monitor_is_never_asked_about_the_copy(self) -> None:
+        # The checkout's own diff asks it, as any git command there does.
+        self.write(
+            ".git/monitor",
+            b"#!/bin/sh\necho \"${GIT_INDEX_FILE:-the checkout}\" >> .git/asked\nprintf 'token\\0/\\0'\n",
+        ).chmod(0o755)
+        self.git(self.repository, "config", "core.fsmonitor", ".git/monitor")
+        self.write("other.txt", b"edited\n")
+        self.touch("text.txt", "other.txt")
+        self.assertEqual([Change("M", "other.txt")], self.listed())
+        asked = (self.repository / ".git" / "asked").read_text(encoding="utf-8").splitlines()
+        self.assertEqual({"the checkout"}, set(asked))
+
+    def test_a_sparse_index_stores_no_object_and_a_file_outside_its_folders_is_settled(self) -> None:
+        for name in ("in/a.txt", "out/kept.txt", "out/edited.txt"):
+            self.write(name, b"text\r\n")
+        self.git(self.repository, "-c", "core.autocrlf=false", "add", ".")
+        self.commit("folders")
+        self.git(self.repository, "config", "core.autocrlf", "true")
+        self.git(self.repository, "sparse-checkout", "set", "--cone", "--sparse-index", "in")
+        self.assertIn("out/", self.git(self.repository, "ls-files", "--sparse").splitlines())
+        self.write("in/a.txt", b"edited\r\n")
+        self.write("out/kept.txt", b"text\r\n")
+        self.write("out/edited.txt", b"another\r\n")
+        before = self.held()
+        self.assertEqual([Change("M", "in/a.txt"), Change("M", "out/edited.txt")], self.listed())
+        self.assertEqual(before, self.held())
+
+    def test_a_checkout_whose_index_another_git_holds_is_listed(self) -> None:
+        self.write("other.txt", b"edited\n")
+        self.touch("text.txt", "other.txt")
+        lock = self.write(".git/index.lock", b"another git's")
+        self.assertEqual([Change("M", "other.txt")], self.listed())
+        self.assertEqual(b"another git's", lock.read_bytes())
+
+    def test_a_checkout_with_no_index_yet_lists_each_file_as_deleted_and_untracked(self) -> None:
+        self.git(self.repository, "rm", "-rq", "--cached", ".")
+        (self.repository / ".git" / "index").unlink()
+        listed = changed_since(GitClient(), self.repository, "HEAD")
+        self.assertFalse((self.repository / ".git" / "index").exists())
+        self.assertEqual({"D", "?"}, {change.status for change in listed if change.path == "text.txt"})
+        self.assertEqual(set(self.refreshing()), {change.path for change in listed if change.status == "D"})
+
+    def test_an_edit_of_the_same_size_made_as_the_index_was_written_is_listed(self) -> None:
+        # The file keeps the time and size its entry records, and only the index's own time, no later than the file's,
+        # tells git to compare its content: a copy with a later time would read the entry as unchanged.
+        for name, value in (("core.checkStat", "minimal"), ("core.trustctime", "false")):
+            self.git(self.repository, "config", name, value)
+        path = self.repository / "text.txt"
+        moment = 1_700_000_000
+        os.utime(path, (moment, moment))
+        self.git(self.repository, "add", "text.txt")
+        path.write_bytes(b"TEXT\n")
+        os.utime(path, (moment, moment))
+        os.utime(self.repository / ".git" / "index", (moment, moment))
+        self.assertEqual([Change("M", "text.txt")], self.listed())
+
+    def test_a_worktree_s_own_index_is_the_one_read(self) -> None:
+        other = self.root / "another worktree"
+        self.git(self.repository, "worktree", "add", "-q", "--detach", str(other))
+        path = other / "text.txt"
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        (other / "other.txt").write_bytes(b"staged\n")
+        self.git(other, "add", "other.txt")
+        os.utime(other / "other.txt", (1_700_000_000, 1_700_000_000))
+        self.assertEqual([Change("M", "other.txt")], changed_since(GitClient(), other, "HEAD"))
+
+    def test_an_index_that_cannot_be_copied_fails_the_listing_with_why(self) -> None:
+        self.touch("text.txt")
+        refused = OSError(5, "a stated fault")
+        with (
+            mock.patch.object(private_folder, "temporary_directory", side_effect=refused),
+            self.assertRaises(GitError) as raised,
+        ):
+            changed_since(GitClient(), self.repository, "HEAD")
+        self.assertEqual(f"the checkout's index cannot be copied: {refused}", str(raised.exception))
+        self.assertEqual("execution", raised.exception.kind)
+
+
 class BatchTests(RepositoryTestCase):
-    def test_touched_files_are_hashed_by_one_command_and_no_unchanged_one_is_listed(self) -> None:
+    def test_touched_files_are_settled_by_one_command_and_no_unchanged_one_is_listed(self) -> None:
         self.write("changed.txt", b"before\n")
         self.git(self.repository, "add", ".")
         self.commit("changed")
@@ -178,29 +400,32 @@ class BatchTests(RepositoryTestCase):
         self.touch("text.txt", "binary.bin", "other.txt")
         calls: list[list[str]] = []
 
-        def run(command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None) -> GitResult:
+        def run(
+            command: Sequence[str],
+            timeout: float,
+            *,
+            input_bytes: bytes | None = None,
+            index_file: Path | None = None,
+        ) -> GitResult:
             calls.append(list(command))
-            return subprocess_runner(command, timeout, input_bytes=input_bytes)
+            return subprocess_runner(command, timeout, input_bytes=input_bytes, index_file=index_file)
 
-        found = changed_since(GitClient(run, input_runner=run), self.repository, "HEAD")
-        self.assertEqual([Change("M", "changed.txt")], found)
-        self.assertEqual(1, sum("hash-object" in call for call in calls), calls)
+        with mock.patch.object(working_tree_changes, "subprocess_runner", side_effect=run):
+            self.assertEqual([Change("M", "changed.txt")], self.listed())
+        self.assertEqual(1, sum("update-index" in call for call in calls), calls)
 
     def test_however_many_and_long_the_paths_no_command_outgrows_a_command_line_and_each_is_hashed_once_in_order(
         self,
     ) -> None:
         for count in (1, 300):
             paths = [f"{'folder/' * 24}{number:04}.cs" for number in range(count)]
-            # Each file's object is its number, and the last one's is not the commit's.
-            objects = [f"{number + 1:040x}" for number in range(count)]
-            before = [*objects[:-1], "f" * 40]
             answers = {
-                "diff": "".join(
-                    f":100644 100644 {held} {'0' * 40} M\0{path}\0" for held, path in zip(before, paths, strict=True)
-                ),
+                # The copied index, whose listing names the last file alone as one git would store otherwise.
+                "--cached": f":100644 100644 {'1' * 40} {'2' * 40} M\0{paths[-1]}\0",
+                "diff": "".join(f":100644 100644 {'1' * 40} {'0' * 40} M\0{path}\0" for path in paths),
                 "ls-files": "",
                 "rev-parse": "/checkout\n",
-                "hash-object": "".join(f"{name}\n" for name in objects),
+                "update-index": "",
             }
             hashed: list[str] = []
 
@@ -209,17 +434,20 @@ class BatchTests(RepositoryTestCase):
                 timeout: float,
                 *,
                 input_bytes: bytes | None = None,
+                index_file: Path | None = None,
                 answers: dict[str, str] = answers,
                 hashed: list[str] = hashed,
             ) -> GitResult:
                 self.assertLess(len(subprocess.list2cmdline(command)), 32_767)
                 if input_bytes is not None:
-                    hashed += [line.strip('"') for line in input_bytes.decode("utf-8").splitlines()]
-                return GitResult(0, next(answers[word] for word in command if word in answers), "")
+                    hashed += input_bytes.decode("utf-8").split("\0")[:-1]
+                return GitResult(0, next(answer for word, answer in answers.items() if word in command), "")
 
             with (
                 self.subTest(count),
                 mock.patch.object(working_tree_changes, "_kind", return_value="file"),
+                mock.patch.object(working_tree_changes, "_copy_index"),
+                mock.patch.object(working_tree_changes, "subprocess_runner", side_effect=run),
             ):
                 found = changed_since(GitClient(run, input_runner=run), "/checkout", "HEAD")
                 self.assertEqual([Change("M", paths[-1])], found)
@@ -474,23 +702,6 @@ class FailureTests(unittest.TestCase):
             self.assertEqual([], reached(touched, [top / "out"], outside))
             self.assertNotIn("hash-object", [word for call in calls for word in call])
 
-    def test_a_hash_object_answer_with_a_count_other_than_the_files_given_fails_the_listing(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            for name in ("a.txt", "b.txt"):
-                (Path(folder) / name).write_text(f"{name}\n", encoding="utf-8")
-            records = "".join(f":100644 100644 {'1' * 40} {self.ZERO} M\0{name}\0" for name in ("a.txt", "b.txt"))
-            client, _ = answering(
-                {
-                    "diff": GitResult(0, records, ""),
-                    "ls-files": GitResult(0, "", ""),
-                    "rev-parse": GitResult(0, f"{folder}\n", ""),
-                    "hash-object": GitResult(0, f"{'1' * 40}\n", ""),
-                }
-            )
-            with self.assertRaises(GitError) as raised:
-                changed_since(client, folder, "base")
-            self.assertEqual("git hash-object printed 1 objects for 2 files", str(raised.exception))
-
     @LINKABLE
     def test_a_stat_dirty_link_whose_text_cannot_be_read_is_kept_and_nothing_is_hashed(self) -> None:
         # Windows' os.readlink raises ValueError for a reparse point that is neither a symbolic link nor a junction,
@@ -512,8 +723,13 @@ class FailureTests(unittest.TestCase):
                     self.assertEqual([Change("M", "link")], changed_since(client, top, "base"))
                 self.assertNotIn("hash-object", [word for call in calls for word in call])
 
-    def test_a_hash_git_cannot_take_fails_the_listing(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
+    def test_a_file_git_cannot_read_fails_the_listing(self) -> None:
+        refused = GitResult(128, "", 'error: open("a.txt"): Permission denied')
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(working_tree_changes, "_copy_index"),
+            mock.patch.object(working_tree_changes, "subprocess_runner", return_value=refused),
+        ):
             (Path(folder) / "a.txt").write_text("a\n", encoding="utf-8")
             record = f":100644 100644 {'1' * 40} {self.ZERO} M\0a.txt\0"
             client, _ = answering(
@@ -521,7 +737,6 @@ class FailureTests(unittest.TestCase):
                     "diff": GitResult(0, record, ""),
                     "ls-files": GitResult(0, "", ""),
                     "rev-parse": GitResult(0, f"{folder}\n", ""),
-                    "hash-object": GitResult(128, "", "fatal: could not open 'a.txt' for reading: Permission denied"),
                 }
             )
             with self.assertRaises(GitError) as raised:

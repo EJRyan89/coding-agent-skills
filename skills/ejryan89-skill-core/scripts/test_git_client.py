@@ -214,7 +214,7 @@ class ClientTests(unittest.TestCase):
             ):
                 self.assertEqual("id\n", client.output(["hash-object", "--stdin"], input_bytes=b"blob"))
             self.assertEqual(
-                (([git(), "hash-object", "--stdin"], 300.0), {"input_bytes": b"blob", "env": None}),
+                (([git(), "hash-object", "--stdin"], 300.0), {"input_bytes": b"blob", "env": None, "index_file": None}),
                 call_shape(run.call_args),
             )
 
@@ -858,7 +858,7 @@ class SubprocessRunnerTests(unittest.TestCase):
         finished = bounded_process.Finished(2, b"out \xff", b"bad \xff")
         with mock.patch.object(git_client, "run_bounded", return_value=finished) as run:
             result = git_client.subprocess_runner(["git", "status"], 12)
-        self.assertEqual((([git(), "status"], 12), {"env": None}), call_shape(run.call_args))
+        self.assertEqual((([git(), "status"], 12), {"env": None, "index_file": None}), call_shape(run.call_args))
         self.assertEqual(GitResult(2, "out \udcff", "bad �"), result)
 
     def test_given_input_goes_through_the_bounded_layer(self) -> None:
@@ -866,7 +866,8 @@ class SubprocessRunnerTests(unittest.TestCase):
         with mock.patch.object(git_client, "run_bounded", return_value=finished) as run:
             result = git_client.subprocess_runner(["git", "hash-object", "--stdin"], 12, input_bytes=b"blob")
         self.assertEqual(
-            (([git(), "hash-object", "--stdin"], 12), {"input_bytes": b"blob", "env": None}), call_shape(run.call_args)
+            (([git(), "hash-object", "--stdin"], 12), {"input_bytes": b"blob", "env": None, "index_file": None}),
+            call_shape(run.call_args),
         )
         self.assertEqual(GitResult(0, "id\n", ""), result)
 
@@ -1527,6 +1528,19 @@ class RepositoryVariableTests(unittest.TestCase):
             GitClient(runner).run(["status"], index_file=self.other / "index")  # type: ignore[call-arg]  # the keyword it refuses
         self.assertEqual([], calls)
 
+    def test_the_runner_given_an_index_file_reads_and_writes_that_index_alone(self) -> None:
+        # What a client built on the runner, as working_tree_changes builds one, stands on.
+        (self.named / "f.txt").write_text("staged\n", encoding="utf-8")
+        index = self.other / "a throwaway index"
+        command = ["git", "-C", str(self.named)]
+        added = git_client.subprocess_runner(
+            [*command, "update-index", "--add", "-z", "--stdin"], 60, input_bytes=b"f.txt\0", index_file=index
+        )
+        self.assertEqual(0, added.returncode, added.stderr)
+        listing = [*command, "diff", "--cached", "--name-only", "--diff-filter=A"]
+        self.assertEqual("f.txt\n", git_client.subprocess_runner(listing, 60, index_file=index).stdout)
+        self.assertEqual("", git_client.subprocess_runner(listing, 60).stdout)
+
     def test_each_repository_selecting_variable_given_in_an_environment_reaches_no_git(self) -> None:
         # The real runner, given an environment holding one variable that points at the other repository, reads the
         # named one: an environment may come from another process, such as a hook's, so none of them, GIT_INDEX_FILE
@@ -2107,6 +2121,12 @@ class IsolatedClientTests(unittest.TestCase):
             "the setting core.pager": ["-c", "Core.Pager=x", "log"],
             "the setting core.sshcommand": ["-c", "core.sshCommand=x", "fetch"],
             "the setting core.fsmonitor": ["--config-env=core.fsmonitor=V", "status"],
+            "the setting core.fsmonitor ": ["-c", "core.fsmonitor=x", "status"],
+            "the setting core.fsmonitor  ": ["-c", "core.fsmonitor=true", "status"],
+            # A git before 2.36 reads a word here, `false` too, as the name of a program.
+            "the setting core.fsmonitor   ": ["-c", "core.fsmonitor=false", "status"],
+            "the setting core.fsmonitor    ": ["-c", "core.fsmonitor", "status"],
+            "the setting core.fsmonitor     ": ["--config-env", "core.fsmonitor=", "status"],
             "the setting core.hookspath": ["-c", "core.hooksPath=/hooks", "commit", "-m", "x"],
             "the setting core.hookspath ": ["-c", "core.hooksPath", "commit"],
             "the setting core.hookspath  ": ["--config-env", f"core.hooksPath={os.devnull}", "commit"],
@@ -2161,6 +2181,7 @@ class IsolatedClientTests(unittest.TestCase):
             ["archive", "--format=tar", "HEAD"],
             ["log", "--exec=x"],
             ["-c", f"core.hooksPath={os.devnull}", "commit", "-m", "x"],
+            ["-c", "core.fsmonitor=", "status"],
             ["-c", f"Core.HooksPath={os.devnull}", "init", "--quiet", "dir"],
             ["-c", "protocol.file.allow=always", "submodule", "add", "url"],
             ["-c", "core.quotePath=off", "-c", "diff.a=x", "-c", "remote.textconv=x", "status"],

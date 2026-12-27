@@ -2487,6 +2487,39 @@ class RemoveWorktreeTests(WorktreeTestCase):
                 self.assertEqual('{"local": true}\n', (path / "settings.json").read_text(encoding="utf-8"))
                 self.assertIsNotNone(self.tip(name))
 
+    def test_a_marked_file_keeps_a_worktree_only_where_its_bytes_or_what_git_would_store_differ_from_the_index(
+        self,
+    ) -> None:
+        # Hashed with the conversion alone, an untouched file whose object holds CRLF counted as edited.
+        crlf, lf, mixed = b"a\r\nb\r\n", b"a\nb\n", b"a\r\nb\n"
+        for name, content in (("crlf", crlf), ("lf", lf), ("mixed", mixed)):
+            (self.repo / name).write_bytes(content)
+        git(self.repo, "-c", "core.autocrlf=false", "add", "crlf", "lf", "mixed")
+        git(self.repo, "commit", "--quiet", "-m", "line ends")
+        cases: list[tuple[str, str, bytes | None, bool]] = [
+            ("crlf", "true", None, False),
+            ("crlf", "input", None, False),
+            ("mixed", "true", None, False),
+            ("lf", "true", None, False),
+            ("lf", "input", None, False),
+            ("crlf", "true", lf, True),
+            ("mixed", "input", crlf, True),
+            ("crlf", "true", b"a\r\nc\r\n", True),
+            ("lf", "true", b"a\r\nc\r\n", True),
+        ]
+        for number, (file, conversion, edit, kept) in enumerate(cases):
+            for bit in ("--skip-worktree", "--assume-unchanged"):
+                with self.subTest(file=file, conversion=conversion, edit=edit, bit=bit):
+                    git(self.repo, "config", "core.autocrlf", conversion)
+                    name = f"marked{number}{bit}"
+                    path = self.add(name)
+                    git(path, "update-index", bit, file)
+                    if edit is not None:
+                        (path / file).write_bytes(edit)
+                    self.plan["events"].clear()
+                    removed, events, _ = self.remove(name, "MERGED")
+                    self.assertEqual((not kept, kept), (removed.removed, path.exists()), events)
+
     def test_an_unmerged_branch_outlives_its_removed_worktree(self) -> None:
         path = self.add("unmerged")
         git(path, "commit", "--quiet", "--allow-empty", "-m", "work")

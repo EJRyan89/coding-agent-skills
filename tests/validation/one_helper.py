@@ -1,7 +1,7 @@
 """Each concept read in one helper is read only through it: the place lookups, closing references, a
 checkout's status, a checkout's changes against a commit, a pull request's files, a repository path read from a
 snapshot, an owner/name pattern, a remote's URL, a review's identity, a Markdown escape, a written date or time, a
-suite's listing of the checkout, and the order a listing is sorted in.
+suite's listing of the checkout, the order a listing is sorted in, and an index file given to git.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -92,7 +92,7 @@ stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
 Working-tree diff reads. ejryan89-skill-core's working_tree_changes.py is the one reader of what a checkout changed
 against a commit: its `changed_since` reads `git diff` with `diff.autoRefreshIndex` off, its `NO_REFRESH`, since a
 `diff` that compares the working tree otherwise refreshes the checkout's index and writes it back under its lock, which
-`--no-optional-locks` does not stop, and hashes what that read cannot settle. In every non-test module ruff formats but
+`--no-optional-locks` does not stop, and settles the rest on a copied index. In every non-test module ruff formats but
 the helper, it fails a call given git arguments, read as the status rule reads them, and a list or a tuple display no
 call is given, as one bound to a name or looped over before a call takes it, that holds an option after its subcommand
 and names a revision, whose subcommand is `diff` and that compare the working tree: no `--cached`, `--staged`, or
@@ -279,6 +279,17 @@ tests/validation/test_one_helper.py shows:
 - A list's own sort method, and min and max, are not read.
 - An element that only holds the path, as a tuple of it and a number, is not read.
 - os.walk, os.scandir, and os.listdir, and the glob module, whose results are no Path, are not read.
+
+Index files. bounded_process's run_bounded takes the one keyword that sets a repository-selecting variable, index_file,
+and the scopes that pass it on or choose an index are the ones INDEX_FILE_CALLERS names, each a decision the row on the
+keyword in docs/design.md records. In every non-test module ruff formats, it fails a call given a keyword `index_file`
+and a dictionary's key or a subscript that spells it, as a dictionary of keywords does, in a scope the table does not
+name, so a caller cannot sanction itself, and an entry of the table that holds neither. Its stated limits, each one a
+fixture in tests/validation/test_one_helper.py shows:
+- A caller of a function that takes the index under another name, as deployer/source_ref.py's `_client(index)`, is not
+  read; the scope that hands it on as `index_file` is.
+- A keyword whose name is bound to a name first is not read.
+- A Bash or PowerShell script is not read.
 """
 
 from __future__ import annotations
@@ -1838,7 +1849,62 @@ def listing_order_problems(root: Path, files: Iterable[Path] | None = None) -> l
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Index files
+
+INDEX_FILE_KEYWORD = "index_file"
+# Each scope that passes run_bounded's index_file on or chooses an index, by its module's path from the repository root.
+INDEX_FILE_CALLERS: dict[str, frozenset[str]] = {
+    "deployer/platform_support.py": frozenset({"run_tool"}),
+    # deploy.py --at: the throwaway index a commit's attributes are read through.
+    "deployer/source_ref.py": frozenset({"_run_git", "_git_runner"}),
+    "skills/ejryan89-skill-core/scripts/git_client.py": frozenset({"subprocess_runner"}),
+    # changed_since: a throwaway copy of the checkout's index.
+    "skills/ejryan89-skill-core/scripts/working_tree_changes.py": frozenset({"_client_on.run"}),
+}
+
+
+def _gives_index_file(node: ast.AST) -> bool:
+    """Whether a node is a call's `index_file` keyword, or a dictionary's key or a subscript that spells it."""
+    if isinstance(node, ast.keyword):
+        return node.arg == INDEX_FILE_KEYWORD
+    spelled = node.keys if isinstance(node, ast.Dict) else [node.slice] if isinstance(node, ast.Subscript) else []
+    return any(isinstance(key, ast.Constant) and key.value == INDEX_FILE_KEYWORD for key in spelled)
+
+
+def index_file_problems(
+    root: Path, files: Iterable[Path] | None = None, callers: Mapping[str, frozenset[str]] = INDEX_FILE_CALLERS
+) -> list[str]:
+    """Report each scope that gives a command an index file and that `callers` does not name, and each scope `callers`
+    names that gives none."""
+    listed = repository_files(root) if files is None else list(files)
+    modules = [root / name for name in formatted_modules(root, listed)]
+    if not modules:
+        return [nothing_read("module this policy reads", "index file")]
+    problems: list[str] = []
+    held: set[tuple[str, str]] = set()
+    for _, name, tree in python_trees(modules, root, problems):
+        for node, scope in scoped_nodes(tree.body):
+            if not _gives_index_file(node):
+                continue
+            held.add((name, scope))
+            if scope not in callers.get(name, frozenset()):
+                problems.append(
+                    f"{name}:{getattr(node, 'lineno', 0)} {scope} gives git an index file; an index other than the "
+                    f"checkout's is a decision docs/design.md records, and INDEX_FILE_CALLERS in {POLICY} then names it"
+                )
+    return problems + [
+        f"{POLICY}: INDEX_FILE_CALLERS names {scope} in {name}, which gives git no index file; remove the entry"
+        for name, scopes in sorted(callers.items())
+        for scope in sorted(scopes)
+        if (name, scope) not in held
+    ]
+
+
 class OneHelperPolicies(unittest.TestCase):
+    def test_git_is_given_an_index_file_only_by_the_callers_decided_on(self) -> None:
+        self.assertEqual([], index_file_problems(REPOSITORY_ROOT))
+
     def test_every_path_to_a_place_lookup_treats_any_git_error_as_an_unknown_place(self) -> None:
         self.assertEqual([], place_lookup_problems(REPOSITORY_ROOT))
 

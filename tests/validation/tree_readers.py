@@ -616,9 +616,12 @@ TREE_READERS: dict[str, dict[str, str]] = {
         "github_tarball_fetcher": COMMITTED,
     },
     "skills/ejryan89-skill-core/scripts/git_client.py": {"GitClient.file_at": COMMITTED},
-    # The paths of a checkout that differ from a commit, a raw listing of their modes and object names, and the
-    # working tree's files hashed only to settle which of them still match the commit.
-    "skills/ejryan89-skill-core/scripts/working_tree_changes.py": {"changed_since": ENTRIES},
+    # The paths of a checkout that differ from a commit, a raw listing of their modes and object names, and the same
+    # listing of a copy of the index, which settles which of the files whose times moved still match the commit.
+    "skills/ejryan89-skill-core/scripts/working_tree_changes.py": {
+        "changed_since": ENTRIES,
+        "_stored_otherwise": ENTRIES,
+    },
     "skills/review-document/scripts/review_document.py": {"committed_blob": ENTRIES, "committed_base": COMMITTED},
     "skills/repo-cleanup/scripts/pr_status.py": {"change_match.change": ENTRIES},
     "skills/review-insights/scripts/review_guidance.py": {"read_committed": COMMITTED},

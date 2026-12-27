@@ -1566,6 +1566,9 @@ def hidden_edits(services: Services, path: str) -> list[str]:
     """The tracked files status leaves out because their skip-worktree or assume-unchanged bit is set and whose file
     in the worktree differs from the index: edits removing the worktree would lose.
 
+    A file differs when neither its own bytes nor what git hash-object would store for them is the index's object. That
+    errs only towards an edit: Git may read as unchanged a file this names.
+
     A marked file that is absent, as a sparse checkout leaves each path outside it, holds nothing to lose. One that is
     not a regular file, such as a link, counts as edited, since its content is not compared. One whose presence cannot
     be told raises CleanupError, so the worktree is kept.
@@ -1590,13 +1593,24 @@ def hidden_edits(services: Services, path: str) -> list[str]:
             compared.append((name, sha))
         else:
             edited.append(name)
-    if compared:
-        given = git_client.path_lines(name for name, _ in compared)
-        hashes = git_client.output_lines(git_output(services, path, "hash-object", "--stdin-paths", input_bytes=given))
-        if len(hashes) != len(compared):
-            raise CleanupError(f"git hash-object did not hash each marked file of worktree {path}")
-        edited += [name for (name, indexed), hashed in zip(compared, hashes, strict=True) if hashed != indexed]
-    return sorted(edited)
+    # hash-object converts the line endings of a file whose object holds CRLF, which Git leaves alone where it decides
+    # the conversion by itself, so an untouched one is told by its own bytes.
+    for form in ((), ("--no-filters",)):
+        compared = differing(services, path, compared, *form)
+    return sorted(edited + [name for name, _ in compared])
+
+
+def differing(services: Services, path: str, compared: list[tuple[str, str]], *form: str) -> list[tuple[str, str]]:
+    """Each file of `compared`, given with its object in the index, that git hash-object, given `form`, hashes to
+    another object."""
+    if not compared:
+        return []
+    given = git_client.path_lines(name for name, _ in compared)
+    listed = git_output(services, path, "hash-object", *form, "--stdin-paths", input_bytes=given)
+    hashes = git_client.output_lines(listed)
+    if len(hashes) != len(compared):
+        raise CleanupError(f"git hash-object did not hash each marked file of worktree {path}")
+    return [file for file, hashed in zip(compared, hashes, strict=True) if hashed != file[1]]
 
 
 def held_state(services: Services, path: str) -> str:
