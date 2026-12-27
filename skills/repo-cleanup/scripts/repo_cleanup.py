@@ -66,7 +66,7 @@ import pr_status
 import private_folder
 from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
-from double_quotes import QUOTE_BREAKS
+from double_quotes import quote_break
 from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
@@ -199,9 +199,6 @@ REPOSITORY_AREA = (".claude", "worktrees")
 # What a clean linked worktree becomes, by its branch's planned action: removed, offered, or else kept.
 WORKTREE_ACTIONS = {"remove-worktree": "remove", "remove-worktree-ask": "remove", "ask-remove-worktree": "ask"}
 SUMMARY_WIDTH = 25
-# What a value the agent passes back inside double quotes may not hold, each with the name a refusal gives it:
-# skill-core's QUOTE_BREAKS, and a backslash, which Bash reads as an escape before another or before the closing quote.
-PASSED_BACK_BREAKS = {**QUOTE_BREAKS, "\\": "a backslash"}
 # The file in a sweep's plans directory naming each repository a sweep there reported, its state, and its plan file,
 # so the report covers every repository, those no plan was made for included. No plan file is named like it: plan
 # files end in .json.
@@ -1248,16 +1245,6 @@ def offer_line(plan: dict[str, Any], kind: str, *fields: Any) -> bool:
         return False
     record(plan, kind, *fields)
     return True
-
-
-def quote_break(value: str) -> str | None:
-    """What `value` holds that a double-quoted argument does not keep, named as a refusal names it, or None.
-
-    The agent passes an offered name, a REPO, and a plan file back inside double quotes, as SKILL.md's commands show,
-    where Bash and PowerShell end the quotes or expand what follows at each of skill-core's QUOTE_BREAKS, and Bash reads
-    a backslash before another or before the closing quote as an escape.
-    """
-    return next((name for character, name in PASSED_BACK_BREAKS.items() if character in value), None)
 
 
 def events(plan: dict[str, Any], kind: str) -> list[list[str]]:

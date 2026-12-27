@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -26,6 +26,28 @@ class QuoteBreakTests(unittest.TestCase):
             },
             double_quotes.QUOTE_BREAKS,
         )
+
+
+class PassedBackTests(unittest.TestCase):
+    """What a script asks of a value before it prints one a later command takes back in double quotes."""
+
+    def test_each_quote_break_and_a_backslash_is_named(self) -> None:
+        for character, name in {**double_quotes.QUOTE_BREAKS, "\\": "a backslash"}.items():
+            with self.subTest(character=character):
+                self.assertEqual(name, double_quotes.quote_break(f"src/My {character}App.sln"))
+                self.assertEqual(name, double_quotes.quote_break(PurePosixPath(f"/src/My {character}App.sln")))
+
+    def test_a_value_double_quotes_keep_holds_none(self) -> None:
+        for value in ("src/My App (dev)/All.sln", "it's 100% ~ #1 & {more}; !", ""):
+            with self.subTest(value=value):
+                self.assertIsNone(double_quotes.quote_break(value))
+
+    def test_a_windows_path_s_separators_are_no_backslash_its_name_holds(self) -> None:
+        self.assertIsNone(double_quotes.quote_break(PureWindowsPath("C:\\My Repos\\App")))
+        self.assertEqual("a dollar sign", double_quotes.quote_break(PureWindowsPath("C:\\My Repos\\$App")))
+        # Only a POSIX name can hold one, and a path's text no longer says which it is.
+        self.assertEqual("a backslash", double_quotes.quote_break(PurePosixPath("/repos/a\\b")))
+        self.assertEqual("a backslash", double_quotes.quote_break("C:\\My Repos"))
 
 
 class UnsafeArgumentTests(unittest.TestCase):

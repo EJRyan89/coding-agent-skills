@@ -39,9 +39,11 @@ global tool. A FILE that SKIPPED_ASPNET or OUTSIDE_SOLUTION names still goes int
 FILE_LIST ends each name with a NUL, the one character no path holds, so every name git lists reads back as written, a
 leading space or a line separator inside it included. A printed line holds each value as ejryan89-skill-core's
 `fact_line` flattens it, so a tab, a control character, or a line break in a name or a reason prints as a space and one
-fact stays one line; the exact names are FILE_LIST's. REPO_ROOT and SOLUTION, which the skill passes back as printed,
-are refused rather than printed when the flattening would change them: a repository root is FAILED, and a solution is
-REFUSED, so the nearest one that prints as it is is chosen.
+fact stays one line; the exact names are FILE_LIST's. REPO_ROOT, SOLUTION, and FILE_LIST, which the skill passes back
+as printed inside double quotes, are refused rather than printed when the flattening would change them, or when they
+hold what the quotes do not keep (ejryan89-skill-core's `quote_break`), which a shell would run or read as another name:
+a repository root or a temporary directory is FAILED, and a solution is REFUSED, so the nearest one that is not is
+chosen.
 
 A changed file git lists, or a solution the search finds, is judged by its name as `listed_refusal` judges a FILE_LIST
 entry or a --solution, before anything stats it, so resolve never lists a file or chooses a solution that
@@ -95,6 +97,7 @@ from dotnet_solution import (
     project_path,
     refusal,
 )
+from double_quotes import quote_break
 from executable_locator import find_program
 from file_presence import ABSENT, NotAFile, is_present
 from flat_text import fact_line, flat_text, prints_as_is
@@ -190,9 +193,9 @@ def write_file_list(names: list[str]) -> str:
     """Write `names` to a new temporary FILE_LIST, each in UTF-8 and ended by a NUL, and return its path.
 
     Raises Failed, before anything is written, for no names, which resolve stops on before it writes a list, for an
-    empty name or one holding a NUL, which git never lists and `read_file_list` would refuse or split, and for a name
-    that is not UTF-8, which git lists only on a file system that holds such names; every other name `read_file_list`
-    returns as written."""
+    empty name or one holding a NUL, which git never lists and `read_file_list` would refuse or split, for a name that
+    is not UTF-8, which git lists only on a file system that holds such names, and for a temporary directory whose path
+    double quotes do not keep; every other name `read_file_list` returns as written."""
     if not names:
         raise Failed("there is no changed file to list")
     encoded: list[bytes] = []
@@ -208,9 +211,13 @@ def write_file_list(names: list[str]) -> str:
                 f"the changed file {name!r} has a name that is not UTF-8, which FILE_LIST cannot hold"
             ) from None
     data = b"".join(encoded)
-    descriptor, list_path = tempfile.mkstemp(
-        prefix="dotnet-format-files-", suffix=".txt", dir=private_folder.temporary_directory()
-    )
+    folder = private_folder.temporary_directory()
+    if (held := quote_break(folder)) is not None:
+        raise Failed(
+            f"the temporary directory {folder} holds {held}, which a command cannot pass back in double quotes as its "
+            "--file-list; set TMPDIR, or TEMP on Windows, to a folder whose path holds no such character"
+        )
+    descriptor, list_path = tempfile.mkstemp(prefix="dotnet-format-files-", suffix=".txt", dir=folder)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
     return list_path
@@ -380,6 +387,11 @@ def repository_root(services: Services, cwd: Path) -> Path:
         raise Failed(
             f"the repository root {str(root)!r} holds a character a line shows only as a space or an escape, or ends "
             "in whitespace a line drops, so the REPO_ROOT printed would name another folder"
+        )
+    if (held := quote_break(root)) is not None:
+        raise Failed(
+            f"the repository root {root} holds {held}, which a command cannot pass back in double quotes as its "
+            "--repo-root; run the skill in a clone whose path holds no such character"
         )
     return root
 
@@ -620,12 +632,18 @@ def formatter_skips(root: Path, formatter: str, names: list[str]) -> dict[str, P
 
 def solution_name_refusal(root: Path, solution: Path) -> str | None:
     """`named_refusal` of the --solution resolve would print for `solution`, a solution inside `root`, or that its
-    name, which the skill passes back as printed, would not print as it is."""
+    name, which the skill passes back as printed inside double quotes, would not print as it is or holds what the
+    quotes do not keep."""
     name = relative(solution, root)
     if not prints_as_is(name, flat_text):
         return (
             "the name holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, "
             "so the SOLUTION printed would name another file"
+        )
+    if (held := quote_break(name)) is not None:
+        return (
+            f"the name holds {held}, which a command cannot pass back in double quotes as its --solution; rename the "
+            "solution or its folder"
         )
     return named_refusal(root, name)
 
