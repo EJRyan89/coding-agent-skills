@@ -1531,6 +1531,23 @@ or removed fails validation until its pattern follows it.
   no `timeout=` while the failed call had one, or run for a failure whose class it cannot change, such as a timeout.
 - **Examples:** #2031, #2087, #2092, #2132, #2184, #2462, #2853
 
+### A list of any length reaches a program on its standard input
+
+- **Rule:** A program is given a list whose length its caller does not set, such as the files a checkout changed, on
+  its standard input where it reads one, and otherwise in calls measured by their characters, never by how many
+  entries each holds.
+- **Why:** Windows starts no command line over 32,767 characters, so a fixed number of entries passes every test on
+  short paths and starts nothing in a checkout whose folders are deep.
+- **Use:** `git_client:path_lines`, the standard input of a git command that reads its paths there;
+  `run_dotnet_format:batches`, for a program that reads its files from its arguments alone.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_working_tree_changes.py::BatchTests::test_however_many_and_long_the_paths_no_command_outgrows_a_command_line_and_each_is_hashed_once_in_order`,
+  `skills/repo-cleanup/scripts/test_repo_cleanup_held_state.py::HeldStateTests::test_however_many_and_long_the_marked_paths_no_command_outgrows_a_command_line_and_each_edit_is_named`,
+  `skills/dotnet-format/scripts/test_run_dotnet_format.py::BatchTests`
+- **Search for:** a slice by a fixed count, such as `[start : start + `, whose entries follow `"--"` in a command; a
+  starred list of paths in a command's arguments, `*(record.path for`, `*paths`, or `*files`, checked for what bounds
+  its characters (a list the repository writes out itself, such as a constant of options, is innocent).
+- **Examples:** #4811
+
 ### Work that grows toward a fixed limit is measured against it
 
 - **Rule:** Work that grows with the repository and runs under a fixed limit has its largest unit recorded and refused

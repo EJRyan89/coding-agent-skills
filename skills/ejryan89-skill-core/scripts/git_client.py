@@ -92,7 +92,7 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -749,6 +749,15 @@ def nul_records(listing: str, width: int, command: str) -> list[tuple[str, ...]]
     if len(fields) % width:
         raise GitError(f"{command} printed a listing this cannot read: {reason_line(listing, end=True)}")
     return [tuple(fields[start : start + width]) for start in range(0, len(fields), width)]
+
+
+def path_lines(paths: Iterable[str]) -> bytes:
+    """The stdin of a git command that reads its paths there, one to a line, as `hash-object --stdin-paths` does, so no
+    command line limits how many it is given. Each path, as git printed it, is quoted as git quotes one, since a line
+    holds no line break, and git reads a line that starts with a quote as quoted and drops a carriage return that ends
+    one."""
+    lines = (path.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") for path in paths)
+    return "".join(f'"{line}"\n' for line in lines).encode("utf-8", "surrogateescape")
 
 
 def command_name(arguments: Sequence[str]) -> str:

@@ -901,10 +901,10 @@ def test_a_hidden_file_is_compared_only_when_its_index_mode_and_its_worktree_ent
     ]
     hashed: list[list[str]] = []
 
-    def git_output(services: Any, path: str, *arguments: str) -> str:
+    def git_output(services: Any, path: str, *arguments: str, input_bytes: bytes = b"") -> str:
         if arguments[0] == "ls-files":
             return "\0".join(listing)
-        names = list(arguments[arguments.index("--") + 1 :])
+        names = [line.strip('"') for line in input_bytes.decode("utf-8").splitlines()]
         hashed.append(names)
         return "\n".join(
             {"plain": "1111", "folder": "2222", "linked": "3333", "linked-folder": "4444"}[n] for n in names
@@ -921,7 +921,7 @@ def test_a_hidden_file_after_an_absent_one_is_still_compared(tmp_path: Path) -> 
     (tmp_path / "edited").write_text("x", encoding="utf-8")
     listing = ["S 100644 1111 0\tabsent", "S 100644 2222 0\tedited"]
 
-    def git_output(services: Any, path: str, *arguments: str) -> str:
+    def git_output(services: Any, path: str, *arguments: str, input_bytes: bytes = b"") -> str:
         return "\0".join(listing) if arguments[0] == "ls-files" else "3333"
 
     with mock.patch.object(rc, "git_output", side_effect=git_output):
@@ -933,7 +933,7 @@ def test_a_hidden_file_whose_stat_fails_is_refused_rather_than_read_as_absent(tm
     locked = tmp_path / "locked"
     locked.write_text("x", encoding="utf-8")
 
-    def git_output(services: Any, path: str, *arguments: str) -> str:
+    def git_output(services: Any, path: str, *arguments: str, input_bytes: bytes = b"") -> str:
         return "S 100644 1111 0\tlocked" if arguments[0] == "ls-files" else "1111"
 
     with (
