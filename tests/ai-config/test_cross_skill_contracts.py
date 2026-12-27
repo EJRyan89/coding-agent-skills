@@ -1736,8 +1736,14 @@ class QuoteBreakTests(unittest.TestCase):
             encoding="utf-8",
             check=False,
         )
-        callers = ("dependency_graph", "dotnet_format_targets", "memory_audit", "repo_cleanup", "review_document")
-        callers += ("skill_inventory",)
+        callers = (
+            "dependency_graph",
+            "dotnet_format_targets",
+            "memory_audit",
+            "repo_cleanup",
+            "review_document",
+            "skill_inventory",
+        )
         checks = (
             "review_document",
             "review_guard",
