@@ -16,7 +16,7 @@ import calendar_date
 from atomic_file import is_read_only, replaced_file
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
-from review_io import ResourceLock, atomic_write_json, read_json, record_present
+from review_io import ResourceLock, atomic_write_json, locks_folder, read_json, record_present
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
@@ -130,10 +130,9 @@ def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]])
     """Replace the state with `update`'s change of it, under the state lock. A state `changeable_state` refuses
     is refused before the lock makes the lock's folder, so a refusal leaves the folder as it was; the read under the
     lock is the one the change is made to. A link to a state stays, and the file it leads to is the one written, with
-    the mode it has."""
+    the mode it has, under the lock beside that file."""
     changeable_state(path)
-    lock_path = path.parent / ".locks" / "state.lock"
-    with ResourceLock(lock_path, place=STATE_LOCK_PLACE):
+    with ResourceLock(locks_folder(path) / "state.lock", place=STATE_LOCK_PLACE):
         current = load_state(path)
         replacement = validate_state(update(current))
         target, mode = replaced_file(path)

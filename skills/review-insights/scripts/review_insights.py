@@ -85,7 +85,7 @@ import review_guidance
 import review_signals
 import review_synthesis as synthesis_stage
 import whole_number
-from atomic_file import is_read_only, refusal_reason_when_replaced, refuse_uncreatable
+from atomic_file import is_read_only, refusal_reason_when_replaced, refuse_uncreatable, replaced_file
 from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 from markdown_literal import markdown_line
@@ -1774,12 +1774,13 @@ def _refuse_store_with_open(flags: list[str], services: Services) -> None:
 
 
 def _refuse_unchangeable_store(services: Services) -> None:
-    """Refuse a flag store inside a skills directory, read-only, in a folder that takes no new file, or whose lock
-    cannot be taken now: the lock is taken and let go at once, so a lock folder that takes no new file, or a held file
-    that does not open for writing, is refused before the decision is written, not only once its flags are resolved."""
+    """Refuse a flag store inside a skills directory, read-only, written in a folder that takes no new file, or whose
+    lock cannot be taken now: the lock is taken and let go at once, so a lock folder that takes no new file, or a held
+    file that does not open for writing, is refused before the decision is written, not only once its flags are
+    resolved."""
     refuse_in_skills_directory(services.flags_path())
     refuse_read_only(services.flags_path())
-    refuse_uncreatable_target(services.flags_path())
+    refuse_uncreatable_target(replaced_file(services.flags_path())[0])
     with store_lock(services.flags_path()):
         pass
 

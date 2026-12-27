@@ -31,6 +31,7 @@ from atomic_file import (
     present_when_replaced,
     read_refusals,
     replace_bytes,
+    replaced_file,
     while_refused,
 )
 from flat_text import prints_as_is
@@ -385,6 +386,13 @@ def _remove_made(made: list[Path]) -> None:
             folder.rmdir()
         except OSError:
             return
+
+
+def locks_folder(path: Path) -> Path:
+    """The folder for the lock of a file the user keeps, such as a flag store: beside the file a change of `path` writes
+    (`atomic_file.replaced_file`), so a link to the file and the file's own path take one lock. A link that function
+    refuses, such as one to nothing, raises its error, before a lock makes this folder."""
+    return replaced_file(path)[0].parent / ".locks"
 
 
 class ResourceLock(AbstractContextManager["ResourceLock"]):
