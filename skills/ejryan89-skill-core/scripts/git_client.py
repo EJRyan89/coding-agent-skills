@@ -58,11 +58,11 @@ to run, or edits one, which starts an editor (`config_refusal`); and no setting 
 program git starts, or a folder of hooks
 (`starts_configured_program`), such as `core.editor`, `sequence.editor`, `core.sshCommand`, `core.hooksPath`, a
 `hook.<name>.command`, a diff, merge, or filter driver's, or a remote's `url`, but a `core.hooksPath` of the null
-device, which runs none. The subcommands, actions, strategies, and transports are allow-lists, so a name it has not
-read is refused rather than run; the options and the settings are catalogues read from git's documentation. It still
-cannot see a hook in the repository's own hooks folder, nor a hook, an editor, a driver, a helper, a strategy, or an
-address that git's configuration files or the environment name, as a remote named in place of an address does; a
-caller over content it did not write asks for an isolated client. An alias
+device or an empty `core.fsmonitor`, which run none. The subcommands, actions, strategies, and transports are
+allow-lists, so a name it has not read is refused rather than run; the options and the settings are catalogues read from
+git's documentation. It still cannot see a hook in the repository's own hooks folder, nor a hook, an editor, a driver, a
+helper, a strategy, or an address that git's configuration files or the environment name, as a remote named in place of
+an address does; a caller over content it did not write asks for an isolated client. An alias
 or an autocorrection that git's configuration files or the environment's `GIT_CONFIG_PARAMETERS` and
 `GIT_CONFIG_COUNT` define never runs on it either, on git 2.31 or later, since git lets neither take the name of one
 of its own commands. It cannot tell a folder of content it did not write from a repository, so a command that reads
@@ -391,10 +391,13 @@ CONFIG_INCLUDE_SECTIONS = frozenset({"include", "includeif"})
 # `pushInsteadOf` that rewrites an address, may name a `git-remote-<transport>` program (TRANSPORT_PREFIX), so each is
 # refused whatever its value. A `core.hooksPath` of exactly the null
 # device (`NO_HOOKS`) names no folder, so it runs no hook, and a caller that must keep the user's hooks from running
-# sets it so. Left out, with the reason: `receive.procReceiveRefs`, which runs only the hooks folder's `proc-receive`
-# and only in `receive-pack`, which a plain client refuses.
+# sets it so. An empty `core.fsmonitor` (`NO_MONITOR`) likewise runs no monitor on any git; a git before 2.36 reads
+# `false` as a program's name. Left out, with the reason: `receive.procReceiveRefs`, which runs only the hooks folder's
+# `proc-receive` and only in `receive-pack`, which a plain client refuses.
 HOOKS_PATH = "core.hookspath"
 NO_HOOKS = os.devnull
+MONITOR = "core.fsmonitor"
+NO_MONITOR = ""
 PROGRAM_SECTIONS = frozenset(
     {
         "browser",
@@ -419,7 +422,7 @@ PROGRAM_KEYS = frozenset(
         "core.alternaterefscommand",
         "core.askpass",
         "core.editor",
-        "core.fsmonitor",
+        MONITOR,
         "core.gitproxy",
         HOOKS_PATH,
         "core.pager",
@@ -648,23 +651,29 @@ def _located_git(command: Sequence[str]) -> list[str]:
 
 
 def subprocess_runner(
-    command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None, env: Mapping[str, str] | None = None
+    command: Sequence[str],
+    timeout: float,
+    *,
+    input_bytes: bytes | None = None,
+    env: Mapping[str, str] | None = None,
+    index_file: Path | None = None,
 ) -> GitResult:
     """Run a command through the bounded, non-interactive layer, its program at the path the locator finds,
     classifying why it could not run or finish.
 
     With `input_bytes`, the command's stdin is exactly those bytes and then closed. With `env`, that is its whole
-    environment, as `bounded_process.run_bounded` takes it. Every program the command started is ended with it, once
-    it has finished or been killed. Only the locator finding no git is a missing Git: a FileNotFoundError from the run,
-    such as a temporary file the runner cannot make, is a start that failed.
+    environment, and with `index_file`, that file is git's index, as `bounded_process.run_bounded` takes them. Every
+    program the command started is ended with it, once it has finished or been killed. Only the locator finding no git
+    is a missing Git: a FileNotFoundError from the run, such as a temporary file the runner cannot make, is a start that
+    failed.
     """
     located = _located_git(command)
     tree = process_tree(hidden_window=True)
     try:
         if input_bytes is None:
-            finished = run_bounded(located, timeout, env=env, tree=tree)
+            finished = run_bounded(located, timeout, env=env, tree=tree, index_file=index_file)
         else:
-            finished = run_bounded(located, timeout, input_bytes=input_bytes, env=env, tree=tree)
+            finished = run_bounded(located, timeout, input_bytes=input_bytes, env=env, tree=tree, index_file=index_file)
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"{' '.join(command)} did not finish within {timeout:g} seconds", kind="timeout") from exc
     except TreeNotEnded as exc:
@@ -883,11 +892,12 @@ def configured_keys(arguments: Sequence[str]) -> list[str]:
 def starts_configured_program(key: str, value: str | None) -> bool:
     """Whether the setting `key`, case-folded, set to `value` (None when the command line does not hold it), names a
     program git starts: `names_program`, but a `core.hooksPath` of exactly the null device (`NO_HOOKS`), which names
-    no folder of hooks and so runs none, and a setting `names_remote` reads whose value `foreign_address` reads as an
-    address, or that the command line does not hold, since git takes a remote name no remote has as an address."""
+    no folder of hooks and so runs none, and an empty `core.fsmonitor` (`NO_MONITOR`), and a setting `names_remote`
+    reads whose value `foreign_address` reads as an address, or that the command line does not hold, since git takes a
+    remote name no remote has as an address."""
     if names_remote(key) and (value is None or foreign_address([value]) is not None):
         return True
-    return names_program(key) and not (key == HOOKS_PATH and value == NO_HOOKS)
+    return names_program(key) and (key, value) not in {(HOOKS_PATH, NO_HOOKS), (MONITOR, NO_MONITOR)}
 
 
 def names_remote(key: str) -> bool:

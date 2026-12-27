@@ -2293,15 +2293,17 @@ or removed fails validation until its pattern follows it.
 - **Why:** git refreshes each index entry whose stat data no longer matches its file and writes the index back under
   `index.lock`, and `--no-optional-locks` stops that for `status` but not for `diff`, so a commit made in the same
   checkout during the read fails on the lock. Turning the refresh off alone lists a file touched but unchanged as
-  modified, so a listing hashes what that read cannot settle.
+  modified, so the listing settles what that read cannot on a throwaway copy of the index. `git hash-object` cannot
+  settle it: it reads no index, so it converts the line endings of an unchanged file whose stored copy holds CRLF.
 - **Use:** `git_worktrees:changes`, `working_tree_changes:changed_since`, `working_tree_changes:NO_REFRESH`
 - **Guard:**
   `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_status_is_read_only_through_its_one_helper`,
   `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_changes_against_a_commit_are_read_only_through_their_one_helper`
 - **Search for:** `"status"` or `"diff"` given to git outside those helpers, a `diff` naming at most one revision and
   no `--cached`, `--staged`, or `--no-index`; `git describe --dirty`, which writes the index whatever the options;
-  a `git diff` or `git status` in a Bash or PowerShell script outside the suites.
-- **Examples:** #3256, #3260
+  a `git diff` or `git status` in a Bash or PowerShell script outside the suites; `hash-object` given a file of a
+  checkout, its answer compared with the object git holds.
+- **Examples:** #3256, #3260, #4819
 
 ## Prompt patterns
 
