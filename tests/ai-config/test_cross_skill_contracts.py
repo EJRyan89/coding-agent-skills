@@ -1607,9 +1607,9 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
 
 # A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
 # two modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
-# screens with skill-core's own UNSAFE_ARGUMENT, and dotnet-format and repo-cleanup with its quote_break, each of which
-# skill-core's suite holds to every quote break, so for them the probe prints whether each takes that one check rather
-# than a copy. argv: the scripts folders of skill-core, code-review-core, and each of those skills.
+# screens with skill-core's own UNSAFE_ARGUMENT, and each module the loop names with its quote_break, both of which
+# skill-core's suite holds to every quote break, so for them the probe prints whether each takes that one check
+# rather than a copy. argv: the scripts folders of skill-core, code-review-core, and each of those skills.
 QUOTE_BREAK_PROBE = """
 import sys
 from pathlib import Path
@@ -1620,7 +1620,9 @@ double_quotes.QUOTE_BREAKS["\\u00a7"] = "a section sign"
 import review_guard
 import review_document
 import review_synthesis
+import dependency_graph
 import dotnet_format_targets
+import memory_audit
 import repo_cleanup
 value = "a\\u00a7b"
 refused = {"review_guard": review_guard.quoted_value_refusal(value) is not None}
@@ -1630,8 +1632,8 @@ try:
 except review_document.DocumentError:
     refused["review_document"] = True
 refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT is double_quotes.UNSAFE_ARGUMENT
-for module in (dotnet_format_targets, repo_cleanup):
-    refused[module.__name__] = module.quote_break is double_quotes.quote_break
+for module in (dependency_graph, dotnet_format_targets, memory_audit, repo_cleanup, review_document):
+    refused[module.__name__ + '.quote_break'] = module.quote_break is double_quotes.quote_break
 print(sorted(refused.items()))
 """
 
@@ -1710,7 +1712,7 @@ class QuoteBreakTests(unittest.TestCase):
     def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
         # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
         # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights,
-        # dotnet-format, and repo-cleanup take skill-core's one check built from it.
+        # with each script that prints a name or path passed back, takes skill-core's one check built from it.
         folders = [
             REPOSITORY_ROOT / "skills" / name / "scripts"
             for name in (
@@ -1718,6 +1720,8 @@ class QuoteBreakTests(unittest.TestCase):
                 "ejryan89-code-review-core",
                 "review-document",
                 "review-insights",
+                "curate-agent-memory",
+                "dotnet-dependencies",
                 "dotnet-format",
                 "repo-cleanup",
             )
@@ -1729,9 +1733,11 @@ class QuoteBreakTests(unittest.TestCase):
             encoding="utf-8",
             check=False,
         )
-        modules = ("dotnet_format_targets", "repo_cleanup", "review_document", "review_guard", "review_synthesis")
+        callers = ("dependency_graph", "dotnet_format_targets", "memory_audit", "repo_cleanup", "review_document")
+        checks = ("review_document", "review_guard", "review_synthesis", *(f"{name}.quote_break" for name in callers))
         self.assertEqual(
-            (0, str([(module, True) for module in modules]), ""), (done.returncode, done.stdout.strip(), done.stderr)
+            (0, str([(check, True) for check in sorted(checks)]), ""),
+            (done.returncode, done.stdout.strip(), done.stderr),
         )
 
 

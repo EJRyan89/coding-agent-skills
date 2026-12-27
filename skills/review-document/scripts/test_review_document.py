@@ -4280,6 +4280,29 @@ class ResolveTests(unittest.TestCase):
             self.resolve(),
         )
 
+    def test_a_match_in_a_folder_double_quotes_do_not_keep_is_named_unsearched_never_a_path(self) -> None:
+        # The skill passes a FOUND path back as build "<path>", where a shell would run `$(...)`.
+        held = {
+            "docs$(mkdir pwned)": "a dollar sign",
+            "docs`mkdir pwned`": "a backtick",
+            "docs\u201cold": "a curly double quote",
+        }
+        if sys.platform != "win32":
+            held |= {'docs"old': "a double quote", "docs\\old": "a backslash"}
+        for folder, name in held.items():
+            with self.subTest(folder=folder):
+                self.write(f"{folder}/design.md")
+                self.assertEqual(
+                    [
+                        f"UNSEARCHED {folder} the folder's name holds {name}, which a command cannot pass back in "
+                        "double quotes",
+                        "NOT_FOUND design.md",
+                    ],
+                    self.resolve(),
+                )
+                (self.top / folder / "design.md").unlink()
+                (self.top / folder).rmdir()
+
     def test_a_match_below_a_nested_folder_whose_name_holds_an_invisible_character_names_that_folder_unsearched(
         self,
     ) -> None:

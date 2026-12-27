@@ -4015,6 +4015,30 @@ class ResolveTests(unittest.TestCase):
                     self.resolve_lines(),
                 )
 
+    def test_a_memory_directory_double_quotes_do_not_keep_is_refused_naming_the_character(self) -> None:
+        # A repository's own settings can choose the directory, which the skill passes back as --memory-dir
+        # "<memory dir>", where a shell would run `$(...)`.
+        project = self.repo / ".claude" / "settings.json"
+        held = {"$(mkdir pwned)": "a dollar sign", "`mkdir pwned`": "a backtick", "\u201c": "a curly double quote"}
+        if sys.platform != "win32":
+            held |= {'"': "a double quote", "\\": "a backslash"}
+        for text, name in held.items():
+            value = f"~/notes{text}"
+            with self.subTest(value=value):
+                write(self.home / f"notes{text}" / "MEMORY.md", "")
+                write(project, json.dumps({"autoMemoryDirectory": value}))
+                shown = project.resolve()
+                self.assertEqual(
+                    [
+                        f"REPO {self.repo.resolve()}",
+                        "NO_MEMORY_DIR",
+                        self.SETTINGS_NOTE,
+                        f"NOTE autoMemoryDirectory in {shown} holds {name}, which a command cannot pass back in double "
+                        f"quotes: {flat_text(repr(value))}",
+                    ],
+                    self.resolve_lines(),
+                )
+
     def test_a_project_directory_name_holding_a_line_break_is_ignored_on_one_line(self) -> None:
         # Before, such a name was honored, and the directory it named was refused as one a line cannot print. Claude
         # Code ignores it as no name it accepts, so the note naming it holds to one line.

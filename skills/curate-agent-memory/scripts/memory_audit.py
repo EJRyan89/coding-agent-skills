@@ -193,6 +193,7 @@ from atomic_file import (
 )
 from device_names import is_reserved_device_name
 from dotnet_solution import FileRefused, lexical_absolute
+from double_quotes import quote_break
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
 from file_presence import is_directory, is_present, refusal_reason
 from flat_text import flat_text, prints_as_is, single_line
@@ -569,6 +570,16 @@ def unprintable(path: str) -> str | None:
     if not prints_as_is(path):
         return "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops"
     return None
+
+
+def unpassable(path: str) -> str | None:
+    """Why a path a later command takes inside double quotes cannot be printed for it, or None: `unprintable`'s reason,
+    or what it holds that the quotes do not keep (`quote_break`), which a shell would run or read as another name. A
+    repository's settings can choose the memory directory."""
+    if (why := unprintable(path)) is not None:
+        return why
+    held = quote_break(Path(path))
+    return None if held is None else f"holds {held}, which a command cannot pass back in double quotes"
 
 
 def indentation(line: str) -> int:
@@ -1548,7 +1559,7 @@ def resolve(repo: Path, home: Path, environment: dict[str, str], managed: Path |
     """Locate the auto-memory directory for repo, with the memory directories found when none exists there."""
     config_dir = config_directory(home, environment)
     result = locate(repo, home, environment, managed, config_dir)
-    refusal = None if result["memory_dir"] is None else unprintable(result["memory_dir"])
+    refusal = None if result["memory_dir"] is None else unpassable(result["memory_dir"])
     if refusal is not None:
         result = unresolved(
             [*result["notes"], f"The memory directory from {result['source']} {refusal}: {result['memory_dir']!r}"]
@@ -1560,11 +1571,11 @@ def resolve(repo: Path, home: Path, environment: dict[str, str], managed: Path |
     if not result["exists"] or result.get("refused"):
         found, unreadable = candidate_directories(config_dir / "projects")
         refused_dir = result["memory_dir"] if result.get("refused") else None
-        result["candidates"] = [path for path in found if unprintable(path) is None and path != refused_dir]
+        result["candidates"] = [path for path in found if unpassable(path) is None and path != refused_dir]
         result["notes"] += [
             f"Left out a memory directory whose path {why}: {path!r}"
             for path in found
-            if (why := unprintable(path)) is not None
+            if (why := unpassable(path)) is not None
         ]
         result["notes"] += unreadable
     return result
@@ -1983,7 +1994,7 @@ def chosen_directory(
     scope, path, value = chosen
     if not isinstance(value, str) or not (Path(value).is_absolute() or value.startswith("~/")):
         return unresolved([*notes, f"autoMemoryDirectory in {path} is not an absolute or ~/ path: {value!r}"])
-    refusal = unprintable(value)
+    refusal = unpassable(value)
     if refusal is not None:
         return unresolved([*notes, f"autoMemoryDirectory in {path} {refusal}: {value!r}"])
     directory = home / value[2:] if value.startswith("~/") else Path(value)
@@ -2085,7 +2096,8 @@ def resolve_lines(repo: Path, result: dict[str, Any]) -> list[str]:
     """One fact per line: the repository, the directory and where it came from, candidates, then notes.
 
     The repository, the directory, and each candidate are paths a later command takes, so `resolve` refuses one a line
-    cannot print as it is (`unprintable`), and they print as they are; the source and the notes are flattened.
+    cannot print as it is (`unprintable`), and a directory or candidate double quotes do not keep (`unpassable`), and
+    they print as they are; the source and the notes are flattened.
     """
     lines = [f"REPO {repo}"]
     if result["memory_dir"]:

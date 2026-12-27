@@ -57,9 +57,25 @@ class PassedBackValueTests(DeployerTestCase):
             if lines[index].strip()
         ]
 
-    def test_a_hostile_solution_name_reaches_no_dotnet_format_command_and_one_with_spaces_arrives_whole(self) -> None:
+    def deploy_repository(self) -> None:
         self.make_config(json.loads((REPOSITORY_ROOT / "source.json").read_text(encoding="utf-8"))["id"])
         self.deploy_from(self.repository_source(), "--all", "--include", "dotnet")
+
+    def stand_in(self, commands: list[str]) -> str:
+        """A skill folder whose scripts, each one the commands name, print their arguments."""
+        folder = self.root / "stand in"
+        for script in re.findall(r"scripts/([a-z_]+\.py)", "\n".join(commands)):
+            self.write(folder / "scripts" / script, STAND_IN)
+        return forward(folder)
+
+    def run_in(self, shell: list[str], command: str, folder: Path) -> str:
+        ran = platform_support.run_tool([*shell, command], cwd=folder)
+        self.assertFalse((folder / RAN).exists(), f"the shell ran part of a name: {command}")
+        self.assertEqual(0, ran.returncode, ran.output)
+        return ran.output
+
+    def test_a_hostile_solution_name_reaches_no_dotnet_format_command_and_one_with_spaces_arrives_whole(self) -> None:
+        self.deploy_repository()
         checkout = self.root / "My Checkout (dev)"
         self.write(checkout / "README.md", "fixture\n")
         git(checkout, "init", "--quiet", "--initial-branch=main")
@@ -74,27 +90,46 @@ class PassedBackValueTests(DeployerTestCase):
         self.assertIn(" resolve", resolve)
         taking = [command for command in later if "<SOLUTION>" in command]
         self.assertEqual(3, len(taking), "each command that takes the solution, or this fixture covers too little")
-        stand_in = self.root / "stand in"
-        for script in re.findall(r"scripts/([a-z_]+\.py)", "\n".join(later)):
-            self.write(stand_in / "scripts" / script, STAND_IN)
+        stand_in = self.stand_in(later)
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
                 shutil.rmtree(
                     checkout / RAN, ignore_errors=True
                 )  # what the shell before it ran, so each is judged alone
                 command = resolve.replace("${CLAUDE_SKILL_DIR}", forward(self.skills_dir / "dotnet-format"))
-                ran = platform_support.run_tool([*shell, command], cwd=checkout / "App")
-                self.assertEqual(0, ran.returncode, ran.output)
-                printed = dict(line.split("\t")[:2] for line in ran.output.splitlines())
+                lines = self.run_in(shell, command, checkout / "App").splitlines()
+                printed = dict(line.split("\t")[:2] for line in lines)
                 self.addCleanup(Path(printed["FILE_LIST"]).unlink, missing_ok=True)
                 for command in later:
-                    filled = command.replace("${CLAUDE_SKILL_DIR}", forward(stand_in))
+                    filled = command.replace("${CLAUDE_SKILL_DIR}", stand_in)
                     for value in ("REPO_ROOT", "SOLUTION", "FILE_LIST"):
                         filled = filled.replace(f"<{value}>", printed[value])
-                    ran = platform_support.run_tool([*shell, filled], cwd=checkout)
-                    self.assertFalse((checkout / RAN).exists(), f"the shell ran part of a name: {filled}")
-                    self.assertEqual(0, ran.returncode, ran.output)
-                    arguments = json.loads(ran.output)
+                    arguments = json.loads(self.run_in(shell, filled, checkout))
                     self.assertEqual(checkout.resolve(), Path(arguments[arguments.index("--repo-root") + 1]))
                     if command in taking:
                         self.assertEqual("My Solutions/All.sln", arguments[arguments.index("--solution") + 1])
+
+    def test_a_hostile_folder_name_reaches_no_review_document_command_and_one_with_spaces_arrives_whole(self) -> None:
+        self.deploy_repository()
+        checkout = self.root / "My Checkout (dev)"
+        self.write(checkout / f"docs{HOSTILE}" / "design.md", "# Theirs\n")
+        self.write(checkout / "My Drafts (new)" / "design.md", "# Mine\n")
+        commands = self.commands("review-document")
+        resolve = next(command for command in commands if command.endswith(' resolve "<name>"'))
+        build = next(command for command in commands if command.endswith(' build "<path>"'))
+        stand_in = self.stand_in([build])
+        for shell in self.shells():
+            with self.subTest(shell=Path(shell[0]).stem):
+                shutil.rmtree(
+                    checkout / RAN, ignore_errors=True
+                )  # what the shell before it ran, so each is judged alone
+                filled = resolve.replace("${CLAUDE_SKILL_DIR}", forward(self.skills_dir / "review-document"))
+                ran = platform_support.run_tool([*shell, filled.replace("<name>", "design.md")], cwd=checkout)
+                paths = [
+                    line.partition(" ")[2]
+                    for line in ran.output.splitlines()
+                    if line.startswith(("FOUND ", "CANDIDATE "))
+                ]
+                filled = build.replace("${CLAUDE_SKILL_DIR}", stand_in)
+                built = [json.loads(self.run_in(shell, filled.replace("<path>", path), checkout))[1] for path in paths]
+                self.assertEqual([str(Path("My Drafts (new)") / "design.md")], built, ran.output)

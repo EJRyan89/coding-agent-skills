@@ -95,9 +95,11 @@ Names are compared as the folder holding each file compares them, so `Design.md`
 that folder folds case. A `.gitignore` is not read: a folder it ignores is searched unless the rule above skips it, so a
 draft kept in an ignored folder is still found. A folder or entry the walk could not list or examine is printed as
 UNSEARCHED, and so is a folder that holds a match and whose name holds a line break, a control character, or an
-invisible character, which a line shows only as a space or an escape and so names another folder. A single match found
-beside an UNSEARCHED line is printed as a CANDIDATE, since what the line names may hold another. So every FOUND and
-CANDIDATE path prints as it is.
+invisible character, which a line shows only as a space or an escape and so names another folder, or what the double
+quotes `build` takes the path in do not keep (ejryan89-skill-core's `quote_break`), which a shell would run or read as
+another name. A single match found beside an UNSEARCHED line is printed as a CANDIDATE, since what the line names may
+hold another. So the folders of every FOUND and CANDIDATE path print and pass back as they are; the file's own name is
+the one the user gave.
 
 The walk is bounded: it lists at most 10000 folders (RESOLVE_FOLDER_LIMIT), the working directory included, so a search
 started in a large folder, such as a home folder, ends. Past the bound it stops and prints UNSEARCHED for the next
@@ -152,7 +154,7 @@ import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
 from dotnet_solution import FileTooLarge
-from double_quotes import QUOTE_BREAKS
+from double_quotes import QUOTE_BREAKS, quote_break
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
 from git_client import GitClient, GitError, output_line
@@ -1276,16 +1278,19 @@ def refuse_name(name: str) -> None:
         )
 
 
-def unprintable_folder(relative: Path) -> Path | None:
-    """The shortest leading folder path of `relative` that a FOUND or CANDIDATE line, which prints the path after a
-    space, would not print as it is, or None. Each folder is judged where the line prints it, after the space or a
-    separator and before a separator, since a character such as a presentation selector shows or not by what is
-    before it."""
+def unnamed_folder(relative: Path) -> tuple[Path, str] | None:
+    """The shortest leading folder path of `relative` that no FOUND or CANDIDATE line can name for the `build "<path>"`
+    the skill then runs, with why, or None: the line, which prints the path after a space, would not print it as it
+    is, or it holds what a double-quoted argument does not keep (`quote_break`). Each folder is judged where the line
+    prints it, after the space or a separator and before a separator, since a character such as a presentation
+    selector shows or not by what is before it."""
     folders = relative.parts[:-1]
     for depth in range(1, len(folders) + 1):
         leading = Path(*folders[:depth])
         if not prints_as_is(f" {leading}{os.sep}"):
-            return leading
+            return leading, "holds a character a line shows only as a space or an escape"
+        if (held := quote_break(leading)) is not None:
+            return leading, f"holds {held}, which a command cannot pass back in double quotes"
     return None
 
 
@@ -1350,14 +1355,12 @@ def resolve(name: str, top: Path) -> list[str]:
             reason = flat_text(examined_reason(error))
             unsearched.append(f"UNSEARCHED {flat_text(str(relative))} the file cannot be examined: {reason}")
             continue
-        folder = unprintable_folder(relative)
-        if folder is None:
+        unnamed = unnamed_folder(relative)
+        if unnamed is None:
             found.append(relative)
             continue
-        line = (
-            f"UNSEARCHED {flat_text(str(folder))} the folder's name holds a character a line shows only as a space or "
-            "an escape"
-        )
+        folder, why = unnamed
+        line = f"UNSEARCHED {flat_text(str(folder))} the folder's name {why}"
         if line not in unsearched:
             unsearched.append(line)
     if not found:
