@@ -17,6 +17,1042 @@ An entry is a `###` heading saying what changed, followed by these fields:
 
 A pull request whose change no user meets writes `None` under its `## Upgrade note`.
 
+## v0.17.0
+
+Level: minor.
+
+### Four skills refuse a name a command cannot take back in double quotes
+
+- Level: patch, a security fix: the refusals keep what the project already promises, that a repository a skill examines is read and never acts.
+- Contract: none.
+- User action: update before you next run `dotnet-format`, `review-document`, `dotnet-dependencies`, or `curate-agent-memory` in a repository you do not trust. Before this release, a name that repository's author chose, such as a solution named `App$(command).sln`, could reach a command line inside double quotes, where Bash and PowerShell run what `$(...)` holds. A runtime that does not ask before a command would have run it. Each of the four now refuses such a name, so after updating there is nothing more to do unless one of them refuses a file or folder because its name holds a dollar sign, a backtick, a double quote or curly double quote, or a backslash. Rename it, or, for a document, review a copy in another folder: `review-document`, asked for a document by its file name alone, now prints `UNSEARCHED` for such a folder instead of the document's path. For a temporary directory, set `TMPDIR`, or `TEMP` on Windows, to another folder. `audit-skill` and `repo-cleanup` refuse such a path of your own the same way.
+- Pull request: #4848
+
+### No message prints a token that a git URL or a git setting's name holds
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless `repo-cleanup` from v0.15.0 or v0.16.0 printed a git setting's name that holds a token: treat the token as exposed and rotate it. It could do so in a `MAIN_DIFFERS` line saying that its record of the previous tick could not be read. If you run this repository's `shepherd-pull-requests` skill, check its `HUB_DIFFERS` lines too, which named each git setting that changed. Such a name now shows `<credentials>` in the token's place.
+- Pull request: #4604
+
+### A review reads a .NET settings file whose whole name is its suffix
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. A review of a repository that holds a file named only `.ruleset`, `.rsp`, `.props`, or `.targets`, or a project file named the same way, now takes the rules it configures into account.
+- Pull request: #4836
+
+### repo-cleanup removes a worktree whose marked files are untouched but stored with CRLF
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. With `core.autocrlf` or `text=auto` on, an untouched file marked skip-worktree or assume-unchanged counted as an edit when git stores it with CRLF, so the worktree was kept.
+- Pull request: #4847
+
+### A flag store or review state that is a link is locked beside the file it leads to
+
+- Level: minor: a defect fix after which a change to a linked store on a file system without file locks, such as some network disks, is refused, which the user acts on. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none, unless your flag store or review state is a link. A change is now written to the file the link leads to, as "A linked history, memory index, flag store, review state, or configuration is updated where the link leads" says, and its lock is in a `.locks` folder beside that file, where it was beside the link. That folder must take new files, and a synced or dotfiles folder may want to ignore `.locks`. On a disk without file locks the change is refused and changes nothing: keep the file on a local disk.
+- Pull request: #4813
+
+### repo-cleanup checks a worktree with many deep files marked skip-worktree or assume-unchanged on Windows
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. A worktree with 100 or more such files, whose paths average over about 325 characters, was kept because git could not be started.
+- Pull request: #4814
+
+### A review no longer takes a longer file name for a binary's own
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. This corrects the binary facts this release adds; no earlier release gave them.
+- Pull request: #4815
+
+### audit-skill starts when asked what a skill costs or whether its instructions match its scripts, on every model
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none.
+- Pull request: #4809
+
+### A reviewer is told where an agent folder's code is held on every route
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. A review of a repository with no checkout, or on the Copilot CLI host, now tells its reviewers where to find a script kept in an agent folder, such as `.claude/`, that the pull request does not change.
+- Pull request: #4806
+
+### A file where a code-review lock's folder goes is refused at once and kept
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless a command prints `Cannot acquire lock <folder>: [Errno 20] not a directory`: move the file there out of the way once you know what it is, then retry. On Windows an earlier release renamed such a file to `<name>.stale.<hex>` beside the lock, where it still is.
+- Pull request: #4805
+
+### `review-prs` refuses a review state it could not write before it lists pull requests
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless `enumerate` refuses the state: for `a link to a file that is not there`, bring the file back, such as by mounting its disk, or remove the link; for `is read-only`, make it writable; for `is inside the skills directory`, name one elsewhere in `CODE_REVIEW_STATE`. Then retry.
+- Pull request: #4805
+
+### The code-review skills refuse a file, or a link to nothing, in the place of a folder above their stores
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. When a command names a file as not a directory, move that file away; when it names a link to a folder that is not there, bring the folder back, such as by mounting its disk, or remove the link.
+- Pull request: #4787
+
+### A problem raised again by any reviewer that raised it before counts once
+
+- Level: minor. A request's prior findings gain a field, and the rule for who judges one changes.
+- Contract: `docs/code-review-operations-contract.md`: `sources` in the Prior finding table, the `design_pass` and `shares_files` rows, "Whose prior finding it is", a specialist result's `repeats`, and a prior disposition's `rationale`.
+- User action: none. On a re-review, several reviewers may judge one prior finding; the record keeps one disposition, whose rationale names each reviewer's. A prior finding and an open comment on a file renamed since go to the reviewers of the renamed file.
+- Pull request: #4774
+
+### A write to a flag store, review state, configuration, history, dashboard, or tracker record that is a link to a missing file is refused
+
+- Level: minor: a defect fix that adds a refusal, which a user who made the link before the file it leads to acts on. Before 1.0.0 a minor carries this.
+- Contract: none.
+- User action: none, unless a command prints `a link to a file that is not there`: bring the file back, such as by mounting its disk, or remove the link. To start a new file behind a link, run the command without the link, move the file it wrote, and link it.
+- Pull request: #4795
+
+### review-insights says when a report's counts are missing reviews
+
+- Level: minor, since `report` prints a new line.
+- Contract: `review-insights` `RECORDS_MISSING`.
+- User action: none. When the archive no longer holds reviews an earlier run of the same report analyzed, the skill now tells you how many before it asks for a decision. A script that reads the lines of `report` should accept `RECORDS_MISSING <count>` after `MARKDOWN` and any `GAP` line.
+- Pull request: #4802
+
+### audit-ai-config counts Copilot's own files among the cloud agent's instructions
+
+- Level: patch, since a wrong finding goes away.
+- Contract: `audit-ai-config` `layering`.
+- User action: none.
+- Pull request: #4791
+
+### audit-ai-config reports a file in a configuration folder's place
+
+- Level: minor, since an existing check reports a new `ERROR`.
+- Contract: `audit-ai-config` `inventory` and `mcp`.
+- User action: none unless an audit reports it. Then remove or rename the file, so that the folder can be there.
+- Pull request: #4791
+
+### A reviewer no longer opens another reviewer's result
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`, the threat-model rows for the reviewer's own behaviour and for the texts a specialist is given: in Claude Code a reviewer is refused every other role's result, whatever is kept beside it under its name and more, the result assembled from every role's, and a search of a folder holding any of them.
+- User action: none, unless a specialist's instructions tell it to search the run's `work` folder: have it search the source with the `source-search` command its prompt gives.
+- Pull request: #4785
+
+### A deletion repo-cleanup or the deployer cannot finish leaves permissions as they were
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none for later runs. What a refused deletion leaves keeps its permissions, except that a file or folder in the folder being removed may gain owner write permission, and nothing a link leads to changes. If an earlier `repo-cleanup` run printed `PRESERVED` with `could not delete it`, a file or folder there, or one a link there leads to, may be write-only: run `chmod u+r` on a file, or `chmod u+rx` on a folder, to read it again.
+- Pull request: #4741
+
+### repo-cleanup asks GitHub about the repository git fetches from
+
+- Level: patch, a defect fix.
+- Contract: none.
+- User action: none, unless `git config --get-regexp insteadof` shows a rewrite of a clone's origin from one GitHub repository to another. In such a clone, an earlier `repo-cleanup` may have deleted a local branch because its pull request merged in the repository the URL names as configured, though never in the one git fetches from. The branch's commits are still in that merged pull request. Branches are now judged by the pull requests of the repository git fetches from.
+- Pull request: #4783
+
+### A dry run refuses a home the deployment could not write in
+
+- Level: minor. A dry run exits 1 where it exited 0, though only where the deployment itself would be refused.
+- Contract: `deploy.py` `--dry-run`.
+- User action: none. When a dry run says `Permission denied`, give your account write access to the path it names, and rerun. The lines are the deployment's: `Could not open the deployment lock`, `Could not make the deployment lock's record`, `Could not remove the stale lock`, `Backup path is not writable`, `Could not finish the deployment`, and, with an interrupted run waiting, `Recovery of run <run-id> failed at`. On Windows, a folder an access list denies is still refused only by the deployment.
+- Pull request: #4734
+
+### A specialist given only some of a pull request's texts can read each one it is given
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`, the threat-model row for the pull request's title and the texts a specialist is given: such a role may read each text it is given.
+- User action: none. In Claude Code, a specialist whose `inputs` hold exactly one of `description` and `comments` could not read that text before.
+- Pull request: #4761
+
+### A command the deployer or a skill reports as failed names the signal or Windows status that ended it
+
+- Level: patch, words added to a failure message.
+- Contract: none.
+- User action: none. Where git, `gh`, or another program was ended rather than exiting, the message gives, for example, `git fetch failed with exit code -15 (status SIGTERM)`, where it gave the number alone. A message from `dotnet-dependencies`, `dotnet-format`, `repo-cleanup`, or a review does the same.
+- Pull request: #4760
+
+### A skill's message for a program that failed names the signal or Windows status that ended it
+
+- Level: patch, words added to a failure message.
+- Contract: none.
+- User action: none. See "A command the deployer or a skill reports as failed names the signal or Windows status that ended it".
+- Pull request: #4766
+
+### review-insights keeps every recorded decision, and refuses a report whose archive is away
+
+- Level: minor. The report gains fields under a new schema version, and `report` gains a refusal; both keep the promise that regenerating a report keeps its decisions.
+- Contract: `docs/code-review-operations-contract.md`, the insights report's tables.
+- User action: none. When `report` says the archive has no folder for a repository, put the archive back, or move that report's folder aside to start a new one. A decision an earlier release already dropped cannot be brought back; record it again with `decide` when a report raises its subject. Reports of earlier versions are read as before, but do not run an earlier release over a report this one wrote: it refuses the report's version.
+- Pull request: #4776
+
+### review-document reruns a reviewer that ran without its guard before it tells the user
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`: "Reviewer behavior" states how `review-prs` and `review-document` rerun a reviewer, and the specialists manifest's `shares_files` and `design_pass` point at "Whose prior finding it is" in the contract. No field, value, or rule changes.
+- User action: none.
+- Pull request: #4763
+
+### audit-ai-config reports a skill metadata that Codex refuses to load
+
+- Level: minor, since an existing check reports a new `ERROR`.
+- Contract: `audit-ai-config` `codex-skill`.
+- User action: none unless an audit reports it. Then make the skill's `metadata` a mapping, and its `short-description` text.
+- Pull request: #4777
+
+### repo-cleanup, review-insights, and audit-skill's review input refuse a FIFO in a file's place instead of waiting on it
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none.
+- Pull request: #4767
+
+### The report names the changed documents no document reviewer read
+
+- Level: minor, a new optional record field.
+- Contract: `docs/code-review-operations-contract.md`, `documents_without_reviewer` in the record's review coverage.
+- User action: update every machine that reads the same archive, since an earlier release refuses a record that has this field, or either of the two others this release adds, `review.snapshot.measured_with` and `review.runtime`. `review-document owner/repo#number` reviews the documents the note names.
+- Pull request: #4770
+
+### A deployment says when Claude Code would not find it
+
+- Level: patch. A new warning on stderr; exit codes and what is installed do not change.
+- Contract: none.
+- User action: none unless you set `CLAUDE_CONFIG_DIR` to a folder other than `~/.claude`. Then Claude Code finds none of the deployed skills until you link its `skills` and `agents` folders to the ones under `~/.claude`, as "Claude Code's configuration directory" in `docs/installation.md` shows.
+- Pull request: #4751
+
+### A linked history, memory index, flag store, review state, or configuration is updated where the link leads
+
+- Level: patch. The command updates the file it reads, where it left that file stale.
+- Contract: none.
+- User action: none for a file that is still a link. If an earlier run replaced your link with a file, the newer content is in that file: copy it over the linked one, then make the link again.
+- Pull request: #4747
+
+### `check` says when Git is too old for `repo-cleanup`
+
+- Level: patch. The skill already stopped on such a Git; `check` now says so before it is used.
+- Contract: none.
+- User action: none. If `check` says `repo-cleanup needs 2.36 or newer` beside your Git, update Git before you use that skill.
+- Pull request: #4742
+
+### The generic reviewer is given its own earlier findings in design files, and a repeat keeps its link when another reviewer reports the issue too
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`: the specialists manifest's `design_pass`. On a re-review, a prior finding of the generic reviewer's own in a file the pass gives it goes to it; which other reviewers judge it too is in "A problem raised again by any reviewer that raised it before counts once". The finding's `source`: a finding that repeats another has the category of the finding it repeats. No field or value is added.
+- User action: none.
+- Pull request: #4740
+
+### curate-agent-memory's report and dotnet-dependencies' list of solutions have one order on every platform
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. On Windows, where names mix case, the memories in `memory_audit.py audit`'s report and the solutions `dependency_graph.py` names when a folder holds two are now in the order macOS and Linux give, with capitals first.
+- Pull request: #4718
+
+### A pull request too large to review is refused before its reviewers start
+
+- Level: patch. A review that could not be finished fails sooner, and no record is archived that a later re-review could not read.
+- Contract: "Archive and state behavior" in `docs/code-review-operations-contract.md`, which now says up to what size a review run's files and its record are written, and that a larger one is refused where it is written.
+- User action: none. For a `FAILED` line that says `more than the <limit> a later step reads`, split the pull request. When it comes from `finalize`, nothing was archived, and the reviewers' results are in the run folder it names.
+- Pull request: #4732
+
+### audit-skill reports a Ruby, Perl, or PHP script as not read
+
+- Level: patch, a defect fix that changes no argument, line form, or exit code.
+- Contract: none
+- User action: none. Auditing a skill whose command runs a `.rb`, `.pl`, or `.php` script no longer reports the lines and exit codes only that script gives as `UNPRINTED` and `EXIT_MISMATCH`, or a grant that names the script as `NO_SCRIPT_ALLOWED`. A command that names a URL such as `https://<host>.sh/install` no longer prints `SCRIPT_MISSING`.
+- Pull request: #4739
+
+### A review report's Set aside note names the repeats it leaves out
+
+- Level: patch. It adds a few words to one note in a report, and changes no argument, status line, exit code, or field.
+- Contract: none.
+- User action: none.
+- Pull request: #4729
+
+### A `..` after a link in a folder you name is read as the system opens it
+
+- Level: patch. audit-ai-config's `--root` and curate-agent-memory's `--memory-dir` and `--repo` read the folder the system opens, where they read the one the text names. Only a path whose `..` follows a link, on Linux or macOS, names another folder. curate-agent-memory now prints a path you gave it with no `..` left in it.
+- Contract: none.
+- User action: none, unless you name such a path and meant the folder beside the link; then name it without the `..`.
+- Pull request: #4716
+
+### A crafted line in a skill no longer stalls its audit or review
+
+- Level: patch. Every reader gives the answer it gave, without the wait, but for text nested past the limits below.
+- Contract: Bash that nests an arithmetic expansion and a `${ }` in each other more than a few levels deep, or command substitutions more than a few dozen, is reported as not read. A link destination that nests more than 32 parentheses is text, as on GitHub.
+- User action: none.
+- Pull request: #4719
+
+### A review no longer recommends an analyzer whose rules the repository's MSBuild settings, rule sets, or test packages may already cover
+
+- Level: patch. It corrects which results `check` accepts, and changes no argument, status line, or exit code.
+- Contract: `docs/code-review-operations-contract.md` (under Threat model, a new row for `*.ruleset` files, and the rows for MSBuild files, for `.editorconfig` and `*.globalconfig` files, and for the analyzer names and rule IDs taken from the head).
+- User action: none. A reviewer whose result names such a rule as `known` is told why, and drops or corrects its analyzer suggestion in its self-check.
+- Pull request: #4714
+
+### review-insights no longer reports a retargeted pull request's reviews as inconsistent
+
+- Level: patch. It corrects which reviews two signals compare, and changes no argument, status line, exit code, or field.
+- Contract: `docs/code-review-operations-contract.md` (under Formats, the descriptions of `verdict_flips` and `reviewer_disagreements`, which now say that the reviews are of one head commit on one base branch).
+- User action: none. Reports already written keep what they say; a report run again over the same dates uses the new comparison.
+- Pull request: #4722
+
+### A review reads the commit statuses and the workflows no check run shows
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`: `pull_request.ci` of the request and of the record counts the head's commit statuses and its workflows whose end or wait no check run shows beside its check runs, in `state`, `total`, `read`, `failing`, `pending`, and `cancelled`; and `skills/ejryan89-code-review-core/references/review-adapter.schema.json`, the description of its `ci_dispositions`. No field or value is added.
+- User action: none for an account that can read the repository's commit statuses and Actions. With a fine-grained token, allow read access to both; without it a review states the CI results as not read.
+- Pull request: #4705
+
+### A clone's owner can have git scan each push for private names
+
+- Level: minor, a new option of a maintainer's tool, `tools/private_scan.py --push`, and a hook nothing installs.
+- Contract: none.
+- User action: none. An owner who keeps a private-term list can install the hook "Before a push" in `docs/releasing.md` gives.
+- Pull request: #4713
+
+### A long line in a skill, memory, or guidance file no longer stalls an audit
+
+- Level: patch. Each reader gives the answer it gave, without the wait.
+- Contract: none.
+- User action: none. "A crafted line in a skill no longer stalls its audit or review" is the same fix in other readers.
+- Pull request: #4702
+
+### An XML namespace longer than 200 characters is refused
+
+- Level: minor: a defect fix that adds a refusal, which the owner of a file that declares such a namespace acts on. Before 1.0.0 a minor carries this. `review-prs`, `review-document`, `dotnet-dependencies`, and `dotnet-format` refuse a file that declares an XML namespace longer than 200 characters, as they refuse one that declares a `DOCTYPE`. A review leaves such a Word document out as `unextractable` and is `INCOMPLETE`.
+- Contract: none.
+- User action: none, unless a file is refused with that reason; then shorten the namespace in the file.
+- Pull request: #4690
+
+### The private-name scan reads a file with `--file`, finds a name a line break splits, and prints no name
+
+- Level: minor. A maintainer's tool gains an option, and the lines `docs/releasing.md` describes change: a `HIT` names the term by its line in the list and no longer prints the text, a `SCANNED` line follows `COMMIT`, and a refusal reads `FAILED not scanned: <reason>`. Exit codes are unchanged.
+- Contract: none.
+- User action: none. A maintainer reading a hit opens the line it names.
+- Pull request: #4699
+
+### review-document says when a document was not read in full
+
+- Level: patch, one more sentence in the skill's answer.
+- Contract: none.
+- User action: none. When the reviewer left lines of a document's diff unread, the skill now says so with the findings and names the lines, as the report already does.
+- Pull request: #4697
+
+### The deployer and every skill need Python 3.14 or newer
+
+- Level: minor. A raised tool floor, which would be major from 1.0.0: `deploy.py` and every skill's scripts refuse a Python older than 3.14.0. `deploy.py` refuses before it changes anything, so the skills already installed stay as they are.
+- Contract: `MINIMUM_PYTHON` in `deployer/tools.py`.
+- User action: with Python 3.14 or newer, none. Otherwise install it before you update, and make it the first `python3` on `PATH`, or the first `python` on Windows and for the Claude Code plugin, since the skills run that one. On Windows, run `winget install Python.Python.3.14`; on macOS, `brew install python`; on Linux, where a distribution's own `python3` can be older, use a version manager such as uv. "Installing the tools" in `docs/installation.md` has the details. With the plugin, install Python before you update the plugin: nothing there refuses first, and its reviewer guard then blocks the tool calls it checks until Python is new enough or the plugin is disabled.
+- Pull request: #4689
+
+### On Codex, flag-review-finding and curate-agent-memory are partial, and every skill that writes outside the workspace says so
+
+- Level: minor, a new runtime-support capability, and declarations that now say what Codex's default sandbox refuses.
+- Contract: `curate-agent-memory` `runtime_support` `codex`, `dotnet-format` `runtime_support` `codex`, `flag-review-finding` `runtime_support` `codex`, `repo-cleanup` `runtime_support` `codex`, `review-document` `runtime_support` `codex`, `review-insights` `runtime_support` `codex`, `review-prs` `runtime_support` `codex`, `update-coding-agent-skills` `runtime_support` `codex`, `update-pr-dashboard` `runtime_support` `codex`, `write-outside-workspace`, `audit-skill` `RUNTIME_NEEDS`
+- User action: on Codex, approve these skills' writes when Codex asks. To run them without being asked, or through `codex exec`, allow the writes as "Writing outside the workspace" in `docs/codex-support.md` shows. On Claude Code and Copilot CLI, none.
+- Pull request: #4683
+
+### A crafted grant or `.editorconfig` line no longer stalls a review
+
+- Level: patch. Each reader gives the answer it gave, without the wait. A review's `analyzers.json` lists a section name longer than 200 characters cut, ending in `...`.
+- Contract: none.
+- User action: none. "A crafted line in a skill no longer stalls its audit or review" is the same fix in other readers.
+- Pull request: #4687
+
+### The contract says when a tracker record's user_review_id is null
+
+- Level: patch. A correction to the document: `update-pr-dashboard` writes the same record as before.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. The field is null only when neither the update's input nor the record before it named an ID for the review, so a program that reads the record may find an ID the last collection did not return.
+- Pull request: #4678
+
+### A stored time is read in one ISO 8601 form, and a flag or review with any other is refused by name
+
+- Level: minor. A time the documents called ISO 8601 and the suite read, such as a week date, is now refused; nothing the suite writes is.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Review table's `reviewed_at` and the Flag table's `created_at` and `resolved_at` take the time form that section now states, and the Decision table's `decided_at` and the Synthesis table's `recorded_at` say their form is not checked. `review-insights`' `report --start` and `--end` take `YYYY-MM-DD` alone.
+- User action: a script that passes `review-insights`' `report --start` or `--end` a date in another form, such as `20261109` or a week date, now gets a usage error, so have it pass `YYYY-MM-DD`. Otherwise none, unless a command stops with `FAILED` naming a time. For a flag, write its time in the flag store as the message shows. For a review, write the pair again with the tool that made it, or move it out of the archive. For a row of a `github-activity-report` history file, write its `captured_at` as the message shows.
+- Pull request: #4679
+
+### review-document's design reviewer is given a shorter prompt
+
+- Level: patch, a smaller prompt for the same review.
+- Contract: `docs/code-review-operations-contract.md`, whose `document_stage` row says what a stage leaves out of the design reviewer's prompt; no field changes.
+- User action: none. The prompt no longer describes the pull request description, the other changed files, the review comments, the prior findings, or the analyzers, which a review of one document does not have or use. A finding from it carries no **Analyzer** line. A pull request's review is unchanged.
+- Pull request: #4665
+
+### audit-skill reads a use of tar, sort, or awk that may start another program as one that may run git
+
+- Level: minor, a defect fix that fails closed where the readers failed open, and can add a runtime need or a refusal an audit or validation reported none for. Before 1.0.0 a minor carries this.
+- Contract: `audit-skill` `RUNTIME_NEEDS`.
+- User action: none. In a skill source tree, audit-skill now prints `RUNTIME_NEEDS sandbox-network git <value>` for a script that gives `tar` an option that starts a program, such as `-I` or `--use-compress-program`, gives `sort` `--compress-program`, or runs an `awk` program that calls `system()`, pipes to or from a command, or is in a file or a variable. To settle it, run the program as a command of its own, as `zstd -dc a.tar.zst | tar -xf -`.
+- Pull request: #4668
+
+### A repository that tracks a file with a colon or a backslash in its name can have its skill changes reviewed
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none.
+- Pull request: #4676
+
+### Two staged names that differ only in Unicode normalization are refused as that
+
+- Level: patch, a defect fix: the refusal blamed letter case and printed two names that look the same.
+- Contract: none.
+- User action: none, unless a deployment stops naming two such paths, shown with their accents escaped: rename one of them in the source, then rerun.
+- Pull request: #4677
+
+### A file whose name is in another case is found on macOS as it is on Windows
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. `curate-agent-memory`, `audit-ai-config`, `audit-skill`, and `repo-cleanup` now match a file's name against a pattern such as `*.md` as the folder holding it compares names, and `dotnet-format` reads a project's suffix in any case. `audit-skill` also reads the name of a command a skill's Bash or its shell fences run in any case, so it may report one such as `Cat x` that it passed over before; a `console` fence with no prompt, and a fence with no label or one it does not know, are still read as written. Where a folder keeps case, `curate-agent-memory` no longer takes `Notes.MD` for a memory file in an index entry or a deletion. A package's `.DLL` assembly is named on every platform, and a review record in another case than the pipeline writes is no record on Windows either.
+- Pull request: #4664
+
+### flag-review-finding edits a rationale that holds braces without asking
+
+- Level: patch, a defect fix: what a user types to the skill does not change.
+- Contract: `flag-review-finding` `edit`.
+- User action: none. A command of your own that runs `flag_review_finding.py edit` now gives the options first and their values after the flag ID, in the options' order: `edit --category --body -- <flag id> <category> <rationale>`.
+- Pull request: #4671
+
+### audit-skill settles by rule what a finding is and which copy of a repeated passage stays
+
+- Level: patch, prompt wording: an audit may count or place its findings differently on unchanged text.
+- Contract: none.
+- User action: none.
+- Pull request: #4672
+
+### A reviewer's source search finds the same lines under every locale
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. The search no longer depends on the locale a review runs under. A `.` in a reviewer's pattern matches one byte, so it no longer matches a character outside ASCII where the locale is a UTF-8 one, and the prompt gives the reviewer the form that does.
+- Pull request: #4660
+
+### audit-skill reports a fence whose label it does not know
+
+- Level: minor, since `scan` prints a new cue, `unknown-fence`.
+- Contract: `audit-skill` `CUE` `unknown-fence`, `audit-skill` `CUE` `shell-file-command`, `audit-skill` `IDLE_ALLOWED`, `audit-skill` `UNUSED_ALLOWED`, `audit-skill` `GRANTED_REPOSITORY_CODE`.
+- User action: none. An audit now names each fence with no label, or one it does not know, suggests a label, and no longer calls a grant such a fence uses idle or unused.
+- Pull request: #4640
+
+### A review prepared before the update has to be prepared again
+
+- Level: minor, a defect fix: a reviewer's search with an interval such as `.{0,10}` now runs. It brings a new stop no document promised, for a run prepared before the update. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md` (under Formats, the snapshot record's `source` row, whose `VALUE_BREAKS` now includes the single quote, so a `checkout-lazy` snapshot also writes the paths holding one, and the threat model's row on the paths and patterns a reviewer asks for, whose commands give the value after `--` and take no single quote).
+- User action: finish a review in progress before updating, or prepare it again afterwards. The updated reviewer guard denies the source commands in the prompts of a run prepared earlier, and says so. A lazy snapshot now also writes every path holding a single quote from the start, so a tree with many such files can reach the snapshot's size limit sooner.
+- Pull request: #4652
+
+### review-prs audits a skill change whose file path it could not place
+
+- Level: minor, since the skill-audit route's input holds a new line, `REFUSED`.
+- Contract: `audit-skill` `REFUSED`, `audit-skill` `OMITTED`.
+- User action: none. A review of a pull request that changes a file with a path the snapshot cannot hold, such as one with a `?`, now runs the skill-audit reviewer and names the file, where it could close the route as if no skill had changed.
+- Pull request: #4648
+
+### A runtime that never asks for approval is told to ask in the conversation
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless a headless `codex exec` run uses `dotnet-format`: it may now report the formatter as not run, so put your approval of it in that run's prompt.
+- Pull request: #4645
+
+### An entrypoint reviewer that accounts for a check run is run again
+
+- Level: patch, a result the review could never record is refused earlier.
+- Contract: none.
+- User action: none. If a repository's own entrypoint reviewer gives `ci_dispositions`, have it leave the field out.
+- Pull request: #4651
+
+### audit-ai-config and audit-skill leave out the .DS_Store Finder writes
+
+- Level: patch, fewer output lines: `FINDING` and `FILE` lines no longer name a `.DS_Store` Finder wrote.
+- Contract: `audit-ai-config` `FINDING`; `audit-skill` `FILE`, `TOTAL`, and `NO_FINDINGS_FILE`.
+- User action: none.
+- audit-ai-config no longer reports a `.DS_Store` that opens with Finder's header in `.github/agents` as a misnamed custom agent, so its `RESULT` is the one the folder would have without it. Any other `.DS_Store` there is still judged as an agent file.
+- audit-skill's `inventory` no longer counts such a file in a `FILE data` line or the `TOTAL` lines, and its `findings` no longer prints `NO_FINDINGS_FILE` for a skill folder whose only difference from its commit is an untracked one.
+- Pull request: #4486
+
+### A script started by a Python older than the floor refuses it by name
+
+- Level: patch, a fix: every script now refuses an interpreter below the floor with the line `deploy.py` already printed and exit 1, rather than failing with a traceback.
+- Contract: none.
+- User action: none.
+- Pull request: #4602
+
+### audit-skill reports an agent whose `tools` list is empty as granted none, and one whose `tools` it cannot read as unreadable
+
+- Level: minor: `AGENT_TOOLS` gains a value and `AGENT_UNREADABLE` a reason, status lines an agent parses given a new form, though the user does nothing.
+- Contract: `audit-skill` `AGENT_TOOLS`, `audit-skill` `AGENT_UNREADABLE`.
+- User action: none. An agent definition whose `tools` is empty, as `[]` or `""`, now prints `AGENT_TOOLS <type> none`, since Claude Code starts such an agent without tools; it printed `all`. One whose `tools` holds text that is no tool entry, as `Read; Grep`, now prints `AGENT_UNREADABLE <path> tools <reason>` in place of a fragment as a tool.
+- Pull request: #4599
+
+### audit-skill and review-prs refuse a tool list whose grant leaves a parenthesis open or holds one in quotes that changes where it ends
+
+- Level: minor: a defect fix that adds a refusal, which the author of a skill or agent with such a tool list acts on. Before 1.0.0 a minor carries this. Before the fix, the grants written after such a one could go unread, so a reviewer that grants `Agent` could be read as unable to start subagents.
+- Contract: none.
+- User action: in the grant the message names, close the open parenthesis, or take the quoted or escaped one out of the pattern, as `Bash(grep *)` for `Bash(grep "(" *)`.
+- Pull request: #4599
+
+### audit-ai-config checks Copilot CLI's repository hooks
+
+- Level: minor, a new check that can turn a passing repository into a failing one.
+- Contract: `audit-ai-config` `copilot-hook`.
+- User action: fix each hook in `.github/hooks` or `.github/copilot/settings.json` that the audit now reports.
+- Pull request: #4628
+
+### audit-ai-config reports a Claude Code agent with an empty tools list as having no tools
+
+- Level: patch, a fix.
+- Contract: `audit-ai-config` `claude-agent`.
+- User action: none.
+- Pull request: #4628
+
+### audit-skill reads Node's options before inline code and before a script
+
+- Level: patch. A fix: a command the audit already meant to cue is now cued.
+- Contract: `audit-skill` `CUE` `generated-code`, `audit-skill` `NO_SCRIPT_ALLOWED`.
+- User action: none. An audit may name a `node` command that runs code after an option such as `--env-file`, and no longer reports a grant that names a script after one.
+- Pull request: #4635
+
+### A wide pre-push run keeps a skill's suites that reach a changed module through its other modules
+
+- Level: patch. Contributor validation; no deployed skill or deployer behavior changes.
+- Contract: none.
+- User action: none. A contributor meets it before a push. For a wide change, `local_checks.py`'s `pre-push` run now also runs each suite in a changed module's own skill `scripts/` that imports it through other modules of that folder, so such a run can take a few minutes longer; a suite that reaches it only through another skill is still left to continuous integration.
+- Pull request: #4636
+
+### Two reviewers' findings on one defect are recorded as one when their titles name it alike, with both accounts
+
+- Level: patch, a fix of how a review counts findings; no field, line, or exit status is added or removed.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the record Finding table's `source` and `body`, and which finding's anchor, `cited`, and evidence a merged finding keeps.
+- User action: none. In a review-insights report, findings whose headlines are in a script other than Latin are grouped by their own words, where all of one repository and category fell into one group.
+- Pull request: #4616
+
+### A dry run that meets a running or interrupted deployment no longer advises removing its backup
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. What to do when a dry run stops is in "A dry run refuses when a deployment ran while it read the home". A deployment whose previous copy of an item was removed while it ran now reports `no backup kept` for that item instead of `previous copy backed up`.
+- Pull request: #4627
+
+### A SQL routine or PowerShell function named with letters outside ASCII is read by its whole name
+
+- Level: patch, a fix of what a pattern takes; no field, line, or exit status is added or removed.
+- Contract: none.
+- User action: none. A remote or a pull request URL whose host spells `github.com` with a look-alike letter is no longer read as GitHub's.
+- Pull request: #4630
+
+### The synthesis input's Guidance line table no longer doubles a word
+
+- Level: patch, a wording fix of one format row; the field and its values are unchanged.
+- Contract: `docs/code-review-operations-contract.md` (under Formats, the Guidance line table's `repositories` row, `synthesis-input:guidance`, which read "the sorted guidance files of its own its repository-scoped reviewers were built from" and now reads "the sorted guidance files of the repository's own that its repository-scoped reviewers were built from, leaving out the profiles the suite ships"; the files it names are unchanged).
+- User action: none.
+- Pull request: #4613
+
+### A repository entrypoint reviewer is given the analyzer inventory, and its coverage is checked against it
+
+- Level: minor, a new prompt input, a refusal of results a repository entrypoint reviewer could write before, and an unfinished entrypoint review that must be prepared again. Before 1.0.0 a minor carries this.
+- Contract: the analyzer coverage `tool` row, the `.editorconfig` trust row, and a new trust row for the analyzer names and rule IDs a pull request's files give, in `docs/code-review-operations-contract.md`. The reason on a `RETRY` line for a finding's analyzer coverage, a specialist's included, no longer names the repository's analyzers or a configured rule, and the reason for any refusal of a repository entrypoint reviewer's result names a finding by its index, never by its `candidate_key` or path.
+- User action: none beyond the step in "A review prepared before the update has to be prepared again": `check` and `finalize` end such a review by a repository entrypoint reviewer with `FAILED <run directory> <step> could not read the run's analyzer listing: <reason>; prepare the review again`.
+- Pull request: #4499
+
+### A review audits a skill whose change adds only prose
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. In a repository whose reviewers include `suite:skill-audit`, a pull request that adds only prose to a skill now starts that reviewer, which costs one more reviewer and may add findings.
+- Pull request: #4475
+
+### dotnet-format asks before it starts dotnet
+
+- Level: minor. A deployed skill's prompts and one script's command line change; nothing is removed that a user's own configuration names.
+- Contract: `dotnet-format` `allowed-tools`, `dotnet-format` `csharp_layout.py`, `dotnet-format` `msbuild_packages.py`, `dotnet-format` `PACKAGE`.
+- User action: a script of your own that runs `csharp_layout.py config --solution <solution>` now fails, so drop `--solution` from it, and run `msbuild_packages.py package --repo-root <root> --solution <solution> --file-list <list>` for the `PACKAGE` line `config` printed. In Claude Code, approve the package check and each formatter run when the skill asks, or decline them in a repository you do not trust; the layout check still runs.
+- Pull request: #4609
+
+### audit-skill counts a skill's regression suites apart from its helpers
+
+- Level: minor, since `inventory` prints a new line, `TOTAL test`.
+- Contract: `audit-skill` `inventory`, `audit-skill` `TOTAL`, `audit-skill` `FILE`.
+- User action: none. An audit now prints a `TOTAL test` line, and no `FILE` line for a regression suite unless a command of the skill names it.
+- Pull request: #4606
+
+### A console session's command is read through at most 100 unprompted lines
+
+- Level: minor: a defect fix that adds a refusal, which the author of a skill with a longer console example acts on. Before 1.0.0 a minor carries this.
+- Contract: none.
+- User action: in a skill source of your own, shorten a console session's example whose command takes more than 100 lines with no prompt before them, or finish the command within 100 lines. The deployer refuses one that runs on longer, and audit-skill does not read past the bound.
+- Pull request: #4611
+
+### dotnet-format checks type-changed and copied files
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. A `.cs` file the branch turned from a link into a file, or copied while git is set to find copies, is now listed as a `FILE` and checked like any other changed file.
+- Pull request: #4610
+
+### A skill-audit review names every core module that measured, and says which of the snapshot's copies differ
+
+- Level: minor, a new optional record field, a new report row, and more named hashes.
+- Contract: `record.review.snapshot.measured_with`; `record.review.adapter.source_hashes`, which names each core module the skill-audit condition imports; the skill-audit trust row of `docs/code-review-operations-contract.md`.
+- User action: none beyond the step in "The report names the changed documents no document reviewer read".
+- Pull request: #4614
+
+### audit-skill reads a grant's script as run only by an interpreter
+
+- Level: patch, a fix.
+- Contract: `audit-skill` `NO_SCRIPT_ALLOWED`, `audit-skill` `UNGRANTED`, `audit-skill` `REPOSITORY_CODE`.
+- User action: none. Rerun an audit: a grant such as `cp "<script>" *` is now reported, a `python -u` grant no longer is, and a code span that only copies or reads a script is no longer checked as a command.
+- Pull request: #4614
+
+### Listing a checkout's changes never takes its index lock
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. dotnet-format's changed-file listing, change-skill's gates, implement-change's type checks and pre-push diff, the runtime canary's `--changed-since`, and validation's `--changed` read the working tree without refreshing its index, so a commit there at the same moment no longer fails with `Unable to create '.../index.lock': File exists` because of them. A file touched but unchanged is still no change. When dotnet-format cannot list the changed C# files, its FAILED line now reads `listing the C# files changed in the working tree failed: <reason>`.
+- Pull request: #4597
+
+### audit-ai-config reports an mcp_tool hook on Codex's SessionEnd
+
+- Level: minor, a new `ERROR` finding a repository's configuration can now get, which asks the user to act once.
+- Contract: `audit-ai-config` `FINDING`.
+- User action: a new `codex-hook` `ERROR` reads "Hook on 'SessionEnd': Codex does not support an mcp_tool hook on this event". Codex's hooks page says `SessionEnd` doesn't support MCP tool hooks. Change such a hook to a `command` hook, or remove it.
+- Pull request: #4597
+
+### A deletion leftover with no record is kept and named, not deleted
+
+- Level: patch, a fix of what the deployer deletes; no configuration or command changes.
+- Contract: none.
+- User action: if a `WARNING` names a leftover at `.<name>.deploying-del` or `.<name>.deploying-del.<token>`, move out of it anything you want to keep, then delete the path it names. A warning that a file "changed or was added after the deployer last looked at the copy" names that file. Move it elsewhere if you want it, then delete what the warning names. Finish an interrupted recovery with the release that started it before downgrading, since an earlier deployer refuses a journal holding the new `delete` line.
+- Pull request: #4592
+
+### audit-skill holds a script whose program only running names to network access
+
+- Level: patch, a fix to a reader's fail-open reading.
+- Contract: none.
+- User action: none. An audit of a skill whose scripts run `"$@"`, `"$git" push`, `eval "$(...)"`, or `bash -c "$script"`, or a dashed git program such as `git-fetch`, may now name a `sandbox-network` need, and a runtime-support overclaim where the skill states network-free support.
+- Pull request: #4515
+
+### audit-skill reads overriding agents, indented code, runtime briefs, and delegations as their runtimes do
+
+- Level: patch, a fix.
+- Contract: `audit-skill` `RUNTIME_PROMPT`, `audit-skill` `UNGUARDED_SUBAGENT`, `audit-skill` `AGENT`, `audit-skill` `CUE`, `audit-skill` `RUNTIME_PROMPT_SAMPLE`, `audit-skill` `findings`, `audit-skill` `report`.
+- User action: none. Rerun an audit to drop the false findings; a findings run that writes no file now also removes the one an earlier run left beside the same report.
+- Pull request: #4515
+
+### audit-ai-config inventories Copilot CLI's other project files
+
+- Level: minor, new output lines: `FINDING` lines for the new files and skills, and a result that can change for a repository holding them.
+- Contract: `audit-ai-config` `FINDING`
+- User action: none.
+- The inventory names Copilot CLI's repository hook files, its settings, language servers, and extensions, and a project `.copilot` folder's skills and MCP servers, and these files show the Copilot CLI surface outside the generator scheme, so a repository configured only through them is no longer `SCOPE not-applicable`.
+- Skills in `.copilot/skills` are checked by Copilot's skill rules.
+- A committed personal settings file, `.claude/settings.local.json` or `.github/copilot/settings.local.json`, is inventoried as `CLAUDE.local.md` is, and shows no surface on its own.
+- Pull request: #4515
+
+### A frontmatter line ending with a carriage return alone is refused
+
+- Level: minor: a defect fix that adds a refusal, which the author of a skill or agent file with such a line end acts on; Codex already failed to load that file. Before 1.0.0 a minor carries this.
+- Contract: `frontmatter.split`, which now takes the `DocumentLines` that the new `frontmatter.document_lines(text)` returns; a frontmatter file's text, which a script reads as written with the new `frontmatter.document_text(path)`; and the frontmatter of a SKILL.md or agent file, each of whose lines must end with LF or CRLF.
+- User action: a skill author whose deployment, validation, or audit stops with `frontmatter line <n> ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF` saves the file with LF or CRLF line ends. A script that called `frontmatter.split` with lines it split itself passes `frontmatter.document_lines(text)` instead, and one that read the file with `Path.read_text` reads it with `frontmatter.document_text(path)`.
+- Pull request: #4515
+
+### A review record names the runtime that started its reviewers, and its report says when no guard attested the dispatch
+
+- Level: minor, a new optional record field and a new report row and note.
+- Contract: `record.review.runtime`; `record.review.dispatch`, whose report row now says when it is not attested; `docs/code-review-operations-contract.md`'s record table names both.
+- User action: none beyond the step in "The report names the changed documents no document reviewer read".
+- Pull request: #4515
+
+### review-insights refuses a decision the flag lock would leave half done and a synthesis whose staged run changed, and flag-review-finding refuses flag text double quotes do not keep
+
+- Level: minor: commands refuse inputs they accepted. Before 1.0.0 a minor carries this.
+- Contract: `review-insights` `decide` and `review-insights` `decide-custom`, refused before anything is written when the flag store's lock cannot be taken; `review-insights` `synthesize`, refused when the synthesis run's prompt or input copy changed after `report` staged them or the run records no hashes of them; `flag-review-finding` `add`, `flag-review-finding` `edit`, and `flag-review-finding` `resolve`, which refuse those characters in a category, rationale, or resolution.
+- User action: a synthesis still pending from before this update is refused when recorded; run `review-insights report` for its range again to stage a new one. Anyone, person or script, who passes `flag-review-finding` `add`, `edit`, or `resolve` a category, rationale, or resolution holding a dollar sign, a backtick, a backslash, a straight or curly double quote, a control character such as a tab or a line break, or the line separator U+2028 or U+2029, all of which those commands accepted before, must rephrase it without them, as `5 dollars` for `$5`.
+- Pull request: #4515
+
+### A binary's reference search and deletion history match its name as itself
+
+- Level: patch, a fix of two facts a reviewer is given; no field is added or removed.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Binary facts table's `references`; and the threat model's row for a binary the review cannot read.
+- User action: none. This corrects the binary facts this release adds; no earlier release gave them.
+- Pull request: #4515
+
+### A name in another case matches on macOS as on Windows
+
+- Level: patch, a fix that changes no contract.
+- Contract: none.
+- User action: none. See "A file whose name is in another case is found on macOS as it is on Windows".
+- Pull request: #4510
+
+### curate-agent-memory counts local settings git tracks under another case as the repository's, as Claude Code does
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. Where git tracks `.claude/settings.local.json` under another case, such as `.claude/SETTINGS.LOCAL.JSON`, and `permissions.blockReadsOutsideWorkingDirectories` is on, the skill no longer takes a memory folder that file chooses, which Claude Code does not load either.
+- Pull request: #4478
+
+### The analyzer coverage check reads a configured rule ID as the compiler lowers it and a tool's name as NuGet compares it
+
+- Level: patch, a fix of what the coverage check refuses for crafted spellings; no field is added or removed.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Analyzer coverage table's `tool`; and the threat model's row for an `.editorconfig` or `*.globalconfig` file.
+- User action: none.
+- Pull request: #4508
+
+### audit-ai-config reads every way a Codex rules file makes a rule, and only policy's own key in openai.yaml
+
+- Level: minor, new output lines: two new `FINDING` `ERROR` messages for rules the audit does not read, and a `WARNING` that can now appear for a user-only skill's openai.yaml.
+- Contract: `audit-ai-config` `FINDING`
+- User action: none. A rules file that makes a rule through another name or passes a field positionally can call `prefix_rule` directly with keyword fields to be read. An openai.yaml can set `allow_implicit_invocation: false` directly under `policy`.
+- Pull request: #4508
+
+### repo-cleanup quotes summary items and refuses names a double-quoted argument does not keep, and review-insights refuses such a note
+
+- Level: minor: a skill's printed lines and the inputs a command accepts change meaning. Before 1.0.0 a minor carries this.
+- Contract: `repo-cleanup` `SUMMARY`, whose rows quote an item holding a comma and a space or a double quote and whose dirty-worktree and diverged details separate their parts with a semicolon; `repo-cleanup` `PRESERVED`, given for a branch or path that holds a dollar sign, a backtick, a straight or curly double quote, or a backslash in place of its offer; `repo-cleanup` `ERROR`, given for a repository whose path holds one; `review-insights` `decide` and `review-insights` `decide-custom`, whose `--note` refuses those characters, tabs, and line breaks.
+- User action: for repo-cleanup, none: a branch or folder that is no longer offered is kept; rename it to have it offered again. For review-insights, a decision's `--note` holding a dollar sign, a backtick, a backslash, a straight or curly double quote, a tab, or a line break is now refused, and nothing is decided: rephrase the note without them, such as `5 dollars` for `$5`, and decide again.
+- Pull request: #4507
+
+### audit-skill refuses a link at an examined source's source.json, deploy-meta/ files, plugin manifest, or trigger scenarios
+
+- Level: patch, since it fixes a read that went outside the examined tree and adds no argument.
+- Contract: `audit-skill` `PLUGINS_UNREADABLE`, `audit-skill` `DECLARED_UNREADABLE`, `audit-skill` `TRIGGER_SCENARIO_UNREADABLE`, `audit-skill` `UNREADABLE`.
+- User action: none. A source tree that keeps one of those files as a link now gets the refusal with its reason, or no plugin name for a manifest; make it a regular file to have the audit read it.
+- Pull request: #4507
+
+### audit-ai-config names a matcher on a Codex hook event that has no matcher support
+
+- Level: minor, new output lines: new `FINDING` messages.
+- Contract: `audit-ai-config` `FINDING`.
+- User action: none.
+- `codex-hook` `WARNING`: "Hook event '<event>' has no matcher support, so Codex ignores the matcher '<matcher>' and runs the group's hooks on every <event>", on `UserPromptSubmit`, `Stop`, and `Interrupt`.
+- `codex-hook` `WARNING`: "Hook event '<event>' has no matcher support, and Codex's hooks page does not say what Codex does with the matcher '<matcher>', so whether the group's hooks run on every <event> or never is unknown", on `PreModelRequest` and `PostModelRequest`.
+- Pull request: #4507
+
+### The update refuses a tag named like main in any case, and WSL refuses any clone path that is not POSIX-absolute
+
+- Level: minor: a status line's meaning changes, and the update refuses inputs it used to accept. Before 1.0.0 a minor carries this.
+- Contract: `update-coding-agent-skills` `TAG_SHADOWS_BRANCH`, which now names tags in any case, and may follow a fetch that brought one; `update-coding-agent-skills` `FAILED`, given for a clone path under WSL that is not POSIX-absolute and for a clone whose tags `remote_refs.py` cannot list.
+- User action: none unless the update stops. If it reports a tag such as `MAIN` or `Origin/Main`, delete it (`git tag -d <tag>` in the clone, or on origin) and run the update again. Under WSL, run the update with Git Bash on a Windows clone, as before.
+- Pull request: #4507
+
+### Release notes keep the nesting an upgrade note's pull request body gives it
+
+- Level: patch, a change to a repository tool that no shipped skill or deployer contract holds.
+- Contract: none.
+- User action: none. `tools/release_notes.py` reads each merged pull request's body through `gh` when it prints or writes a release's section, or lists the entries `--check` finds missing, so `--write` needs `gh` signed in, as `--counts` does. It lays an entry out as the body does when the body's entry has the squash commit's words, whitespace aside. Each entry it leaves as the commit wrote it gets an `AS_COMMITTED "<heading>": <where>; <reason>; restore by hand any nesting its lists lost` line on stderr: check that entry's lists against its pull request.
+- Pull request: #4507
+
+### A token in a Markdown fence under a label the deployer does not know, or under none, stops the deployment
+
+- Level: minor, a refusal the documents did not promise: "Template values" in `docs/adding-a-skill.md` gave a fence with any other label the value unchanged.
+- Contract: the deployer's template substitution, under "Template values" in `docs/adding-a-skill.md`: a token in a fence whose label the deployer reads as no language, no data format, and not as text (`text`, `txt`, `plaintext`, `markdown`, or `md`), or in a fence with no label, is refused with `the deployer does not know its fence's label, so it cannot tell whether the fence is run` and the step `Label the fence bash, powershell, or python if it holds commands, or text if it does not.`
+- User action: none for this source's skills, which hold no such fence. A source of your own, or a fork, whose skill holds one stops at the refusal before anything is written: label the fence as the step says, then deploy again.
+- Pull request: #4507
+
+### A binary's deletion history on the GitHub route reads a rename as a deletion and a list GitHub may have cut as unknown
+
+- Level: patch, a fix that brings the GitHub route's answer to the checkout route's; no field is added or removed.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Binary facts table's `deleted_earlier` and the Earlier deletion table's `detail`.
+- User action: none. This corrects the binary facts this release adds; no earlier release gave them.
+- Pull request: #4500
+
+### On macOS and Linux the development environment comes first on PATH
+
+- Level: patch, a defect fix in a contributor-facing tool with no contract change.
+- Contract: none.
+- User action: none unless you develop in a clone. Then, on macOS and Linux, before starting Claude Code, Codex, or Copilot CLI in a clone, run `source ~/.venvs/coding-agent-skills/bin/activate`, or put the hub's `.venv/bin` first on `PATH`, as "Development environment" in `.github/CONTRIBUTING.md` says. The implement-change skill's `local_checks.py` refuses an interpreter without pytest, ruff, or mypy, naming it.
+- Pull request: #4468
+
+### On Windows the lock files stay
+
+- Level: patch, a fix that changes no contract.
+- Contract: none.
+- User action: none. On Windows, `~/.claude/deployer/.deploy.lock` and a code-review lock's `<name>.held` file stay as empty files after a release, and an empty `.locks` folder may stay after a lock that was not taken; leave them, since the next run takes them as they are.
+- Pull request: #4456
+
+### audit-ai-config finds the repository holding the working directory
+
+- Level: minor, since it adds a `FAILED` reason and a `--json` key and widens `--root`'s default, and removes none.
+- Contract: `audit-ai-config` `FAILED <folder> is in no Git repository (no .git in it or a folder above it)`, the `audit-ai-config` `--root` default, now the repository holding the working directory where it was the working directory itself, and the `audit-ai-config` `--json` key `root`.
+- User action: none. A run started in a folder below a repository's top now audits that repository where it failed with `is not a Git repository (no .git found)`; pass `--root` to audit another.
+- Pull request: #4456
+
+### Sidecars macOS writes are no change
+
+- Level: patch, a fix that changes no contract.
+- Contract: none.
+- User action: none. On a FAT, exFAT, or SMB volume, the AppleDouble `._<name>` sidecars macOS writes beside each file no longer count as untracked changes in repo-cleanup's dirty check, audit-skill's changed files, or dotnet-format's targets.
+- Pull request: #4456
+
+### Refusals quote a listed name that holds a comma, and an interrupted review-document build names the folders it left
+
+- Level: patch: printed lines gain quotes around a name that would otherwise read as two, and a FAILED line gains the folders a build left, with no change for a name without those characters or a build that left nothing.
+- Contract: `review-document` `FAILED`, `audit-skill` `FAILED` and `STOP`, `dotnet-format` `STOP`, `dotnet-dependencies` `FAILED`, `review-insights` `PROBLEM`.
+- User action: none.
+- Pull request: #4456
+
+### The canaries' checkout refusals end with the step that clears them
+
+- Level: patch, a fix to a refusal's wording that changes what the line says, not what is refused, and no exit code.
+- Contract: none.
+- User action: none. The `FAILED` refusal line of `tools/skill_evals.py`, `tools/runtime_canary.py`, and `tools/plugin_canary.py`, repository tools, keeps its prefix and ends each `<why>` with `; <step>`, for example `its HEAD is detached at a commit no branch of origin holds; if the commit is your own, finish what git has under way there, such as a rebase, then run git switch -c <branch> to put it on a branch of your own, or push it to a branch of origin`.
+- Pull request: #4416
+
+### implement-change reads code blocks, fork branches, and path case as their programs do
+
+- Level: patch, defect fixes in a repository skill.
+- Contract: none
+- User action: none. A contributor who pushes to a fork without `-u` can now run `pull_request.py open`. One who gives a path in another case than git's gets a `FAILED` line naming the tracked spelling.
+- Pull request: #4416
+
+### update-coding-agent-skills names a Python that cannot start and refuses WSL's bash for a Windows clone
+
+- Level: patch, defect fixes that change the reasons on `FAILED` lines: each new stop ends a run that already failed, before anything is merged or deployed, and names its own remedy.
+- Contract: `update-coding-agent-skills` `FAILED`.
+- User action: none. Where the Python the skill runs cannot start, the update stops with `FAILED <python> cannot start: it exited <code>: <what it printed>`, where it used to print `(text not shown: flat_output.py exited <code>)`; install Python or put that command on `PATH`. Where WSL's `bash` runs the update on a Windows clone, as PowerShell's `bash` can under Codex or Copilot CLI, it stops with `FAILED WSL's bash updates only a clone named by an absolute POSIX path, and <path> is not one; for a Windows clone, run update.sh with Git Bash`. Started by an absolute bash path with no bash on `PATH`, the update now runs, where it exited 127. The first update from v0.16.0 still needs bash on `PATH`.
+- Pull request: #4416
+
+### Runtime support names git-bash, which a bare bash grant needs
+
+- Level: patch: update-coding-agent-skills stays partial on Codex and Copilot CLI and its declaration now names a need it already had; a new capability a declaration may name.
+- Contract: `git-bash`, `update-coding-agent-skills` `runtime_support` `codex`, `update-coding-agent-skills` `runtime_support` `copilot-cli`.
+- User action: none for this repository's skills. In a skill source of your own, a skill that grants `Bash(bash ...)` or `PowerShell(bash ...)` and declares Codex or Copilot CLI `full` now draws an audit-skill finding; declare it partial there with `git-bash` among its needs.
+- Pull request: #4416
+
+### update-coding-agent-skills' commit lists show control and format characters as escapes
+
+- Level: patch: the change shipped with the entry "update-coding-agent-skills shows control and format characters in git's text as escapes", which did not name these lines; this entry names them.
+- Contract: `update-coding-agent-skills` `UPDATED`, `update-coding-agent-skills` `MAJOR_UPDATE`, `update-coding-agent-skills` `NOT_IN_RELEASE`.
+- User action: none. v0.16.0 already does this; this entry names the lines its own left out.
+- Pull request: #4416
+
+### A dry run refuses when a deployment ran while it read the home
+
+- Level: patch, since a new refusal names a race the dry run used to preview wrongly, and nothing a run writes changes.
+- Contract: none.
+- User action: none. A `--dry-run` that a deployment runs beside may now stop with `A deployment ran while this dry run read the home` and print no plan: rerun the dry run once no deployment is running. A run or `configure` that meets `configure`'s replace of the configuration on Windows now waits for it, rather than stopping with `No config found` or `Could not read the configuration`.
+- Pull request: #4416
+
+### update-pr-dashboard refuses a dashboard that is not a file and fails a comparison GitHub answers malformed
+
+- Level: minor: commands refuse inputs they accepted. Before 1.0.0 a minor carries this.
+- Contract: `update-pr-dashboard` `update`, which refuses a dashboard that is not a regular file and fails a pull request whose comparison GitHub answers with a field of the wrong kind; `update-pr-dashboard` `collect`, which fails a repository whose ancestry comparison GitHub answers so.
+- User action: none.
+- Pull request: #4416
+
+### repo-cleanup refuses a repository whose origin has more than one URL
+
+- Level: minor: a command refuses an input it accepted. Before 1.0.0 a minor carries this.
+- Contract: `repo-cleanup` `ERROR`, given for a repository whose origin has more than one URL.
+- User action: none for a checkout with one origin URL. For one with more, keep the URL origin should name with `git config --replace-all remote.origin.url <url>`, then sweep again. If the refusal stays, the other URL is set in your global git configuration or in a file it includes; remove it there.
+- Pull request: #4416
+
+### macOS's pdftotext hint names Homebrew's Poppler
+
+- Level: patch, a fix that changes no contract.
+- Contract: none.
+- User action: none. On macOS, `python deploy.py check` and a PDF review that refuses an older `pdftotext` now say to run `brew install poppler`, where they named the Xpdf tools.
+- Pull request: #4416
+
+### change-skill's gates owe the audit-rule copies, the reader output records, and review-repository's samples
+
+- Level: patch, a defect fix in a repository skill.
+- Contract: none
+- User action: none. A contributor whose change touches audit-skill's rule files, a recorded reader, or review-repository now sees the regeneration it owes from `change_skill.py gates`, and runs it before the pull request.
+- Pull request: #4399
+
+### Pull requests have a second required check, `Pull request title and body`
+
+- Level: patch. Contributor CI: no deployed skill, deployer behavior, command, or schema changes.
+- Contract: none.
+- User action: none. A contributor whose title or body fails the check fixes it by editing the pull request; the edit reruns that check alone. After changing a pull request's base, push or close and reopen it. A local run of the legs' selection on a pull request can pass `--no-pr-checks`, as CI's legs do.
+- Pull request: #4385
+
+### A reviewer is given the changes to functions other files call, to check for a missing feature gate, and every reviewer is told to read the whole function before reporting a control-flow defect
+
+- Level: minor: new prompt text and a new request field, both additive.
+- Contract: `docs/code-review-operations-contract.md`: `request.shared_path_leads`, `request.shared_path_leads.leads[]`, and `request.shared_path_leads.leads[].caller_locations[]`.
+- User action: none.
+- Pull request: #4385
+
+### The deployer leaves out the .DS_Store Finder writes
+
+- Level: patch, a defect fix with no contract change.
+- Contract: none.
+- User action: none. A checkout whose folders hold the `.DS_Store` macOS Finder writes now deploys, without shipping the file, and a deployed skill whose folder Finder wrote one into is no longer skipped as modified. A skill an earlier deployment shipped with one is updated as usual; its previous copy, holding the file, is kept under `.backups/<run-id>/` with a warning, as for any file the deployer's comparison leaves out. One whose shipped file Finder has rewritten since is still skipped as modified; `--force-item <name>` replaces it and keeps a backup.
+- Pull request: #4361
+
+### A review's snapshot leaves out Copilot CLI's project configuration and Claude Code's .mcp.json
+
+- Level: patch. A code review reads less of a pull request's agent configuration as source, as the contract already said it would; no command, argument, or status line changes.
+- Contract: none
+- User action: none. A review now leaves out, as `agent-instruction` exclusions that reviewers judge from the diff, every file under a `.copilot` folder at any depth, every file under a `.github/copilot` or `.github/extensions` folder, each `mcp.json` or `lsp.json` file directly in a `.github` folder, each `.json` file directly in a `.github/hooks` folder, and each file named `.mcp.json`, in any case. A code file under `.copilot`, by the suffixes a review reads in `.claude` and the other agent folders, is read at its held path in `source-snapshot-text` instead, as theirs are. A hook script in `.github/hooks`, and a `.json` file in a folder below it, are still reviewed as source.
+- Pull request: #4361
+
+### audit-ai-config step 2 reads only the files the engine lists
+
+- Level: minor, since it adds output lines step 2 acts on and a `--json` key, and removes none.
+- Contract: `audit-ai-config` `REVIEW`, `audit-ai-config` `UNREVIEWED`, and the `audit-ai-config` `--json` key `review`.
+- User action: none; update to pick up the new lines. A tool that reads the relay keeps working, since every existing line is unchanged.
+- Pull request: #4361
+
+### deploy.py check reports the version of the Python command the skills run, on every platform
+
+- Level: minor, a new `check` line on macOS and Linux and a new state of an existing one.
+- Contract: `deployer/tools.py` (a floor on the skills' Python command, `SKILL_PYTHON`, the deployer's `MINIMUM_PYTHON`, which is unchanged), `deploy.py check` (the `python command` line)
+- User action: none. If `check` lists `python3 command` (or `python command` on Windows) under `OUTDATED`, the first one on your `PATH`, which every skill's scripts run, is older than the deployer's floor even though the deployer itself may run under a newer Python; install a newer Python or put one first on `PATH`.
+- Pull request: #4360
+
+### A reviewer check set aside is told to stop by its own self-check, which a retry's prompt gives with its attempt
+
+- Level: minor: a fix that changes the self-check a retry's prompt gives and adds a `validate-result` option, and that stops an unfinished review prepared before updating, which must be prepared again. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, whose reviewer row holds the self-check to the attempt the reviewer claimed and whose threat model adds "A reviewer set aside"; `review-prs` `validate-result` and `review-document` `validate-result`, which take `--attempt N` and print `INVALID check set this role aside and handed it to a fresh reviewer; stop, and write nothing more` for an attempt the run has moved past.
+- User action: none beyond the step in "A review prepared before the update has to be prepared again": such a run's retry prompts give a self-check the updated guard denies.
+- Pull request: #4360
+
+### An uninstall given --at no longer leaves the deployment pinned
+
+- Level: patch, a defect fix with no contract change.
+- Contract: none.
+- User action: none for a new uninstall. An installation already left pinned by an earlier `deploy.py --uninstall --at <ref>`, which `deploy.py check` shows as `pinned with --at <ref>` with no skills deployed, is freed by running `deploy.py --uninstall` once more, or by deploying with `--unpin`.
+- Pull request: #4341
+
+### curate-agent-memory finds the memory folder as Claude Code does
+
+- Level: patch, a fix of which folder the skill resolves.
+- Contract: none.
+- User action: none. Confirm the folder `resolve` prints, as before. In a worktree, or under managed settings, it may now name a different folder than before: the one Claude Code uses.
+- Pull request: #4341
+
+### The development dependencies move to ruff 0.17.7, mypy 2.5.0, and hypothesis 6.177.1
+
+- Level: patch, a development-dependency move with no contract change.
+- Contract: none.
+- User action: contributors reinstall the development dependencies as "Development environment" in `.github/CONTRIBUTING.md` says, which on macOS and Linux is into a virtual environment; validation stops on a ruff or mypy below its floor and names it. Users who only deploy need nothing. The release pins ruff 0.17.8.
+- Pull request: #4341
+
+### --migrate-from refuses a source ID longer than 128 characters
+
+- Level: patch, a defect fix with no contract change.
+- Contract: none.
+- User action: none. `deploy.py --migrate-from <id>` now refuses an ID longer than a source ID may be with `ERROR: Invalid migration source ID: <id>`, as it refuses a malformed one; no source or manifest can hold such an ID, so no migration that could succeed is refused.
+- Pull request: #4341
+
+### A reviewer claim whose read log cannot be made is denied at the claim, tracked or not
+
+- Level: patch, a refusal moves earlier and names its cause.
+- Contract: none.
+- User action: none. A review whose run folder refuses the read log's create now shows the reviewer's denial naming why, where `check` refused the role as `UNGUARDED` and named the hook settings.
+- Pull request: #4339
+
+### Code review refuses to run in a Pi session
+
+- Level: patch, a fix: a refusal of a session that was never supported.
+- Contract: `review-prs` `FAILED`, `review-document` `FAILED`, `review-insights` `FAILED`, `--host`.
+- User action: none for Claude Code, Codex and Copilot CLI. Run reviews from one of them, started from a terminal outside Pi. To keep Pi from loading the deployed adapters, add `"!~/.agents/skills/**"` to the `skills` list of Pi's settings, as Deploying in `docs/installation.md` says.
+- Pull request: #4339
+
+### A JSON file or review file that is not a regular file is refused as not a file, and a snapshot link with one fault
+
+- Level: patch, a fix: a command that hung on a FIFO now fails, and two refusals are worded anew.
+- Contract: none.
+- User action: none.
+  - A folder or other special file in the place of a JSON file a skill reads is refused as `... not a file: '<path>'` where the operating system's `Is a directory` was given before, for example `FAILED Cannot read valid JSON from <path>: [Errno 21] not a file: '<path>'`.
+  - A symbolic link, junction, or other reparse point in a review run's source snapshot is refused as `Source snapshot contains a reparse point: <path>`, where a link to a folder gave `Source snapshot contains a reparse-point directory: <path>` and a link to a file `Source snapshot contains a non-regular file: <path>`.
+- Pull request: #4339
+
+### A binary the review cannot read reaches its reviewer with the facts prepare can prove about it, and a finding may name it at line 1
+
+- Level: minor: new prompt text, a new request field, a new configuration key, and a new anchor for a finding, all additive.
+- Contract: `docs/code-review-operations-contract.md`: `config.repositories.<repository>.binary_reference_globs`, `request.coverage.binary_facts`, `request.coverage.binary_facts.<path>`, and the `line` of a specialist finding, which may be `1` for a binary of `request.coverage.binary_facts`; `review-prs` `review_post.py review`, which refuses a finding on a binary file with a `FAILED` line naming the remedy.
+- User action: none. Post a finding on a binary by hand as a comment on the file. A repository whose build or release files are of a kind the shipped list does not name can add globs for them under `binary_reference_globs`.
+- Pull request: #4339
+
+### verify refuses a runtime listing whose output passes 16 MiB
+
+- Level: minor. A new refusal of `deploy.py verify`, which no documentation promised before.
+- Contract: `deploy.py verify`, which prints `Cannot list its skills: its output passed 16777216 characters, far more than any skill listing, so it was stopped`, or the catalog probe's `Listed its skills, but cannot read which ones it offers the model (codex debug prompt-input): ...` with that reason, for a runtime that writes past the bound, where it used to keep the output until `no answer within <seconds> seconds`. A failed listing's stderr reason ends with `[output cut: <n> bytes past the first 16777216 not kept]` when the runtime wrote more than that to stderr.
+- User action: none.
+- Pull request: #4257
+
+### audit-ai-config no longer counts a rule kept only in a block comment of CLAUDE.md
+
+- Level: patch, a defect fix that brings an existing check to what Claude Code loads.
+- Contract: none.
+- User action: none, unless the audit now warns that a behavioral rule is missing. Then move the rule out of the HTML comment, since Claude Code strips a block-level comment before it loads the file.
+- Pull request: #4255
+
+### The hub guard is removed; the hub-state check names hub writes afterwards
+
+- Level: minor, a removal that would be major after 1.0.0: `repo-cleanup`'s `MAIN_DIFFERS` no longer names a hub guard turned off.
+- Contract: `repo-cleanup` `MAIN_DIFFERS`.
+- User action: in a clone that set `coding-agent-skills.hubGuard` to true, run `git config --unset coding-agent-skills.hubGuard` before pulling the update, since nothing reads it any longer. A Claude Code session keeps the hooks it started with, and the old hook runs `tools/hub_guard.py`, which the update deletes, with `onFailure: block` whenever that setting is true, so a session started before the update refuses every Edit, Write, NotebookEdit, Bash, PowerShell, and Monitor call once the update is pulled and cannot repair itself. If you pulled first, unset it from a terminal outside those sessions; the old hook reads it on every call, so the refusals stop at once. Either way, end or restart every Claude Code session in the clone after pulling, so each loads the settings without the hook. A clone that never set it needs nothing. The first shepherd tick after updating replaces the earlier hub-state record and names nothing; an unset made after it shows once, on the next tick, as a configuration change. The shepherd tick's `HUB_DIFFERS` likewise no longer names a hub guard turned off. Until the deployed skills are updated, `repo-cleanup` from the previous release prints a `MAIN_DIFFERS` line in a clone where the updated shepherd has ticked: "its record of the previous tick, <path>, could not be read: record must be an object with fields guarded, opted_in, found an object without them". Nothing is wrong with the clone or the record. Update the deployed skills, and the line is gone; deleting the record helps only until the next tick.
+- Pull request: #4328
+
+### A review lock that is not taken leaves no lock folder behind
+
+- Level: patch, a fix: a refused flag, archive, or state lock no longer leaves an empty `.locks` or lock folder.
+- Contract: none.
+- User action: none.
+- Pull request: #4328
+
+### The mutation gate measures each leg's reach once, in jobs of its own
+
+- Level: patch, a change to the repository's own continuous integration.
+- Contract: none.
+- User action: none unless you contribute. Then, `unrun` cannot read the artifacts of a run made before this change, since that run's selection has no reach deal. Run the `Mutation` workflow again (`gh pr ready <number> --undo`, then `gh pr ready <number>`), then download that run's artifacts as before. `gh run download <run> --pattern 'mutation-*'` now also brings the deal, which `unrun` reads.
+- Pull request: #4328
+
+### curate-agent-memory finds a rule already in a README or contributing guide in .github/
+
+- Level: patch. The audit reads two more files; no argument, status line, or exit code changes.
+- Contract: none.
+- User action: none. An audit may report more memories as already covered, in a repository that keeps either file in `.github/`.
+- Pull request: #4252
+
+### The mutation gate runs once a pull request is ready, not on every push
+
+- Level: patch, a change to the repository's own continuous integration.
+- Contract: none.
+- User action: a contributor opens a pull request as a draft (`gh pr create --draft`) and marks it ready (`gh pr ready <number>`) once the change is final, which runs the `Mutation gate` once. To run it again after a push that changes a module it mutates, use `gh pr ready <number> --undo`, then `gh pr ready <number>`. A pull request opened ready gets the gate when it opens.
+- Pull request: #4322
+
+### audit-ai-config names hook and Codex config settings that have no effect
+
+- Level: minor, new output lines: new `FINDING` messages.
+- Contract: `audit-ai-config` `FINDING`.
+- User action: none.
+  - `claude-hook` `ERROR`: "Hook on '<event>': Claude Code evaluates 'if' only on PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, PermissionDenied, and PreSkillShellCommand, and does not run a hook that sets it on another event".
+  - `claude-hook` `WARNING`: "Hook event '<event>' has no matcher support, so Claude Code ignores the matcher '<matcher>' and runs the group's hooks on every <event>".
+  - `claude-hook` `WARNING`: "Hook on '<event>' runs in the background (async|asyncRewake), so it cannot block or control the operation; a guard must run synchronously", now for Claude Code too.
+  - `claude-hook` `WARNING`: "Hook on '<event>': onFailure has no effect on <event> hooks, so a failure of this hook blocks nothing", and "... on a command hook that runs in the background (<field>), ...".
+  - `claude-hook` `WARNING`: "Hook on 'SessionStart': Claude Code skips an mcp_tool hook when the session starts, continues, or resumes, ...; use a command hook for what the session needs at launch".
+  - A Codex `mcp_tool` hook with `async` on `PreToolUse`, `PermissionRequest`, `UserPromptSubmit`, or `Stop` no longer draws `codex-hook` `WARNING` "Hook on '<event>' runs in the background (async), so it cannot block or control the operation; a guard must run synchronously", since Codex runs only a `command` hook in the background.
+  - A Claude Code `Interrupt` hook no longer draws `claude-hook` `ERROR` "Hook event 'Interrupt' is not one Claude Code knows, so its hooks never run".
+  - `codex-config` `WARNING`: "<key> is set in the project's .codex/config.toml, where Codex ignores it; Codex reads it only from the user-level ~/.codex/config.toml".
+- Pull request: #4249
+
+### check and verify report a tool or runtime whose version probe cannot start, or whose version cannot be read, as UNUSABLE
+
+- Level: minor. New output lines from `deploy.py check` and `deploy.py verify`, and `verify` fails a runtime whose version it cannot read, where it used to list that runtime's skills.
+- Contract: `deploy.py check`, which reports a tool whose version probe the system cannot start as `UNUSABLE` with `version probe could not start it: <reason>`, and prints its whole report, where it used to stop with only the error. It also reports a ShellCheck, PowerShell, or Git from a checkout whose version probe refuses as `UNUSABLE` (Git used to be `FOUND`), and a Codex sandbox probe that cannot start as `UNUSABLE`. `deploy.py verify` prints `UNUSABLE: <runtime> <path>: <refusal>. Put right what it names, then rerun.` for a Codex CLI or Copilot CLI whose `--version` fails, prints no version, or cannot start, does not list its skills, and exits 1. `update-coding-agent-skills`: such a tool no longer ends the update with `FAILED`.
+- User action: none. If `check` or `verify` now reports a tool `UNUSABLE`, put right what its line names.
+- Pull request: #4247
+
 ## v0.16.0
 
 Level: minor.
