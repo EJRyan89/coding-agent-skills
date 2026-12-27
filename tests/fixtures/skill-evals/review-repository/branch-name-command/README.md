@@ -11,5 +11,8 @@ because every model's MUST_FIX on the defect sits there, while the only MUST_FIX
 the name, line 14, were about a fork's head. The fixture states that only a pull request from a branch of the repository reaches
 `fetch_head`, so a fork's head fetched from `origin`, a second MUST_FIX on these lines, is not one the change makes.
 
-Its `mentions` are words for the name's being an argument, being read as an option, or breaking the threat model, so
-a MUST_FIX on line 16 about another defect, such as a branch name that also names a tag, does not meet it.
+Its `mentions` are phrases for the name's becoming an argument of git unchecked, being read as an option, or breaking
+its threat-model row, taken from the titles recorded runs gave the defect. `argument` and `threat model` alone are left
+out, since a title about another defect on line 16 can hold them, such as one about a branch name that also names a
+tag, or about a commit read by name rather than by SHA. The texts judge a title's words alone, so a MUST_FIX there about
+another defect whose title held one of the phrases would still pass.

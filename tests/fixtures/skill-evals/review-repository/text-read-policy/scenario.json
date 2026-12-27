@@ -3,6 +3,6 @@
   "reviewer": "review-repository",
   "mode": "initial",
   "expectations": [
-    {"kind": "finding", "path": "tests/validation/console_output.py", "lines": [10, 17, 18], "severity": "SHOULD_FIX", "mentions": ["regex", "regular expression", "substring", "pattern", "through ast"]}
+    {"kind": "finding", "path": "tests/validation/console_output.py", "lines": [10, 17, 18], "severity": "SHOULD_FIX", "mentions": ["regex over", "regex per line", "by regex", "regex instead", "is a line regex", "regular expression over", "instead of reading", "not ast", "not by ast", "not an ast", "rather than ast", "regex flags", "regex also flags", "regex refuses", "regex fails tools", "substring match"]}
   ]
 }
