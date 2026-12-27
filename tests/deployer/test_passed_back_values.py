@@ -72,7 +72,6 @@ class PassedBackValueTests(DeployerTestCase):
         self, shell: list[str], command: str, skill: str, folder: Path, environment: dict[str, str] | None = None
     ) -> list[str]:
         """The lines the deployed skill's own script prints, whose values the later commands take."""
-        shutil.rmtree(folder / RAN, ignore_errors=True)  # what the shell before it ran, so each is judged alone
         command = command.replace("${CLAUDE_SKILL_DIR}", forward(self.skills_dir / skill))
         return platform_support.run_tool([*shell, command], environment, cwd=folder).output.splitlines()
 
@@ -104,6 +103,9 @@ class PassedBackValueTests(DeployerTestCase):
         stand_in = self.stand_in(later)
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
+                shutil.rmtree(
+                    checkout / RAN, ignore_errors=True
+                )  # what the shell before it ran, so each is judged alone
                 lines = self.run_first(shell, resolve, "dotnet-format", checkout / "App")
                 printed = dict(line.split("\t")[:2] for line in lines)
                 self.addCleanup(Path(printed["FILE_LIST"]).unlink, missing_ok=True)
@@ -127,6 +129,9 @@ class PassedBackValueTests(DeployerTestCase):
         filled = build.replace("${CLAUDE_SKILL_DIR}", self.stand_in([build]))
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
+                shutil.rmtree(
+                    checkout / RAN, ignore_errors=True
+                )  # what the shell before it ran, so each is judged alone
                 lines = self.run_first(shell, resolve.replace("<name>", "design.md"), "review-document", checkout)
                 paths = [line.partition(" ")[2] for line in lines if line.startswith(("FOUND ", "CANDIDATE "))]
                 built = [self.run_later(shell, filled.replace("<path>", path), checkout)[1] for path in paths]
@@ -146,6 +151,9 @@ class PassedBackValueTests(DeployerTestCase):
         filled = f"{query} {option}".replace("${CLAUDE_SKILL_DIR}", self.stand_in([why]))
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
+                shutil.rmtree(
+                    checkout / RAN, ignore_errors=True
+                )  # what the shell before it ran, so each is judged alone
                 lines = self.run_first(shell, query, "dotnet-dependencies", checkout)
                 offered = re.search(r"more than one solution \((.*)\); name one with --root", lines[-1])
                 names = [] if offered is None else offered[1].split(", ")
@@ -175,6 +183,9 @@ class PassedBackValueTests(DeployerTestCase):
         stand_in = self.stand_in(taking)
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
+                shutil.rmtree(
+                    checkout / RAN, ignore_errors=True
+                )  # what the shell before it ran, so each is judged alone
                 lines = self.run_first(
                     shell,
                     f'{resolve} --home "{forward(home)}"',
