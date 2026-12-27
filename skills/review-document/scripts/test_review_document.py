@@ -182,6 +182,13 @@ def run_entry(*arguments: str) -> tuple[object, list[str]]:
     raise AssertionError("run_main returned instead of exiting")
 
 
+# What an UNSEARCHED line says of a folder that holds a match and whose name a line shows only as another.
+UNPRINTED_FOLDER = (
+    "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops; it holds a "
+    "match, so rename it, or review a copy of the document in another folder"
+)
+
+
 class FailingReader:
     """A reader of `stream` that gives the first bytes of a read asked for by size, then fails the next read, as a
     disk that fails part way through a file does; a read of the whole file fails at once, having read part of it."""
@@ -4257,7 +4264,7 @@ class ResolveTests(unittest.TestCase):
         self.write("odd\nname/design.md", "odd\nname/deeper/design.md", "docs/design.md")
         self.assertEqual(
             [
-                "UNSEARCHED odd name the folder's name holds a character a line shows only as a space or an escape",
+                f"UNSEARCHED odd name the folder's name {UNPRINTED_FOLDER}",
                 f"CANDIDATE {Path('docs/design.md')}",
             ],
             self.resolve(),
@@ -4273,8 +4280,7 @@ class ResolveTests(unittest.TestCase):
         self.write("zero" + chr(0x200D) + "width/design.md", "docs/design.md")
         self.assertEqual(
             [
-                "UNSEARCHED zero\\u200dwidth the folder's name holds a character a line shows only as a space or an "
-                "escape",
+                f"UNSEARCHED zero\\u200dwidth the folder's name {UNPRINTED_FOLDER}",
                 f"CANDIDATE {Path('docs/design.md')}",
             ],
             self.resolve(),
@@ -4295,7 +4301,8 @@ class ResolveTests(unittest.TestCase):
                 self.assertEqual(
                     [
                         f"UNSEARCHED {folder} the folder's name holds {name}, which a command cannot pass back in "
-                        "double quotes",
+                        "double quotes; it holds a match, so rename it, or review a copy of the document in another "
+                        "folder",
                         "NOT_FOUND design.md",
                     ],
                     self.resolve(),
@@ -4311,8 +4318,7 @@ class ResolveTests(unittest.TestCase):
         self.write("docs/zero" + chr(0x200D) + "width/deep/design.md", "docs/design.md")
         self.assertEqual(
             [
-                f"UNSEARCHED {Path('docs', 'zero' + chr(92) + 'u200dwidth')} the folder's name holds a character a "
-                "line shows only as a space or an escape",
+                f"UNSEARCHED {Path('docs', 'zero' + chr(92) + 'u200dwidth')} the folder's name {UNPRINTED_FOLDER}",
                 f"CANDIDATE {Path('docs/design.md')}",
             ],
             self.resolve(),
@@ -4324,8 +4330,7 @@ class ResolveTests(unittest.TestCase):
         self.write(chr(0xFE0F) + "notes/design.md", "docs/design.md")
         self.assertEqual(
             [
-                "UNSEARCHED " + chr(92) + "ufe0fnotes the folder's name holds a character a line shows only as a "
-                "space or an escape",
+                "UNSEARCHED " + chr(92) + f"ufe0fnotes the folder's name {UNPRINTED_FOLDER}",
                 f"CANDIDATE {Path('docs/design.md')}",
             ],
             self.resolve(),
@@ -4334,8 +4339,7 @@ class ResolveTests(unittest.TestCase):
         self.write("docs/" + chr(0xFE0F) + "deep/design.md")
         self.assertEqual(
             [
-                "UNSEARCHED " + chr(92) + "ufe0fnotes the folder's name holds a character a line shows only as a "
-                "space or an escape",
+                "UNSEARCHED " + chr(92) + f"ufe0fnotes the folder's name {UNPRINTED_FOLDER}",
                 f"CANDIDATE {Path('docs', chr(0xFE0F) + 'deep', 'design.md')}",
             ],
             self.resolve(),

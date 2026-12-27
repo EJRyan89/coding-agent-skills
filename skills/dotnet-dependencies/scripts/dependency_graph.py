@@ -203,7 +203,7 @@ import file_presence
 import private_folder
 from atomic_file import replace_text
 from dotnet_solution import SEARCH_SKIPPED_FOLDERS, is_solution, lexical_absolute, project_path, refusal, same_path
-from double_quotes import quote_break
+from double_quotes import pass_back_refusal
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path
 from flat_text import fact_line, flat_text, prints_as_is
 from folder_walk import BOUNDED, NotEntered, followed_inside, is_hidden, names_below, outside_link_refusal
@@ -471,16 +471,11 @@ NOT_ASKED_HERE = (
     " answer stands on what the walk read for the project; rerun why <name> --project <project> through ask_sdk.py to"
     f" have dotnet nuget why locate it, {SDK_REACH}"
 )
-# Why a name or path a line prints as it is still cannot be named from the line, after what it holds.
-NOT_PASSED_BACK = "a command cannot pass back in double quotes"
-# NOT_ASKED_HERE's ending for a project whose path a line cannot print as it is, which no --project the agent copies
-# from the line can name, so no rerun is offered. For a path that prints but holds what a double-quoted --project does
-# not keep, `unnamed_here` says that in place of UNPRINTED.
-UNPRINTED = "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops"
+# NOT_ASKED_HERE's ending for a project no --project the agent copies from the line can name, `why` as
+# `pass_back_refusal` gives it, so no rerun is offered.
 UNNAMED_HERE = (
     "; the SDK is asked only by why <name> run through ask_sdk.py, about the projects that query starts from, so this"
-    f" answer stands on what the walk read for the project, whose path {UNPRINTED}, so no --project can name it as"
-    " printed"
+    " answer stands on what the walk read for the project, whose path {why}, so no --project can name it as printed"
 )
 NO_DOTNET = "; ask_sdk.py ran, but dotnet is not installed"
 GUESSED_RESTORE = "; the walk answered from the restore's assets file in obj/, which may not be the one the build uses"
@@ -821,14 +816,12 @@ def resolve_root(
 
 
 def several_solutions(folder: Path, names: list[str]) -> str:
-    """Why a folder of several solutions is not read, offering for --root each name a double-quoted argument keeps
-    (`quote_break`) and naming each one left out with why."""
-    held = {name: named for name in names if (named := quote_break(name)) is not None}
+    """Why a folder of several solutions is not read, offering for --root each name a command can take back as printed
+    (`pass_back_refusal`) and naming each one left out with why."""
+    held = {name: why for name in names if (why := pass_back_refusal(name, flat_text)) is not None}
     offered = listed_names(name for name in names if name not in held)
     choice = f" ({offered}); name one with --root" if offered else " and --root can name none; rename the one to read"
-    left_out = "".join(
-        f"; left out {name}, whose name holds {why}, which {NOT_PASSED_BACK}" for name, why in held.items()
-    )
+    left_out = "".join(f"; left out {name}, whose name {why}" for name, why in held.items())
     return f"{folder} holds more than one solution{choice}{left_out}"
 
 
@@ -1618,23 +1611,15 @@ def unread_assets_lines(graph: Graph, projects: Iterable[Project], advice: str, 
     each project whose packages its answer reads (`unread_reached`), so an answer read from a guessed restore, or
     missing the transitive packages of a restore outside the tree, says so: `why <name>` for the projects it starts
     from through `sdk_candidates`, and every other project, and every project of another query, which asks the SDK
-    nothing, with `NOT_ASKED_HERE`, or `unnamed_here`'s ending for a project no --project can name as printed, since
-    the rerun NOT_ASKED_HERE offers names the project so."""
+    nothing, with `NOT_ASKED_HERE`, or `UNNAMED_HERE` for a project no --project can name as printed, since the rerun
+    NOT_ASKED_HERE offers names the project so."""
     for project in projects:
         if project.assets_unread is not None:
             unread_assets_file(graph, project, out)
             label = graph.label(project)
-            ending = (unnamed_here(label) or advice) if advice == NOT_ASKED_HERE else advice
+            why = pass_back_refusal(label, flat_text) if advice == NOT_ASKED_HERE else None
+            ending = advice if why is None else UNNAMED_HERE.format(why=why)
             out.line("SDK_NOT_ASKED", label, f"{project.assets_unread}{ending}")
-
-
-def unnamed_here(label: str) -> str | None:
-    """UNNAMED_HERE with why no --project can name the project a line shows as `label`, or None when one can: a line
-    would not print it as it is, or it holds what a double-quoted argument does not keep (`quote_break`)."""
-    if not prints_as_is(label, flat_text):
-        return UNNAMED_HERE
-    held = quote_break(label)
-    return None if held is None else UNNAMED_HERE.replace(UNPRINTED, f"holds {held}, which {NOT_PASSED_BACK}")
 
 
 def unread_assets_file(graph: Graph, project: Project, out: Emitter) -> None:

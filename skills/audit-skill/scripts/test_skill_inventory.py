@@ -159,11 +159,25 @@ class LocateTests(TemporaryTestCase):
                         single_line(
                             f"FAILED the skill's path {skill.as_posix()!r} holds a character a line shows only as a "
                             "space or an escape, or ends in whitespace a line drops, so the path printed would name "
-                            "another folder; audit a copy at a path that prints as it is"
+                            "another folder; audit a copy at another path"
                         )
                     ],
                     lines,
                 )
+
+    def test_a_skill_at_a_path_double_quotes_do_not_keep_fails_naming_the_character(self) -> None:
+        # Every later command takes SKILL_FILE and SKILL_DIR inside double quotes, where a shell would run `$(...)`.
+        self.home = self.root / "home$(mkdir pwned)"
+        skill = write(self.home / ".claude" / "skills" / "alpha" / "SKILL.md", "x")
+        code, lines, errors = self.locate("alpha", "--repo", str(self.repo))
+        self.assertEqual((1, ""), (code, errors))
+        self.assertEqual(
+            [
+                f"FAILED the skill's path {skill.as_posix()!r} holds a dollar sign, which a command cannot pass back "
+                "in double quotes, so the path printed would name another folder; audit a copy at another path"
+            ],
+            lines,
+        )
 
     def test_the_default_home_is_the_users_and_a_relative_one_fails_by_its_variable(self) -> None:
         # The default was Path.home(), which reads a relative profile folder as given, so a skill was looked for

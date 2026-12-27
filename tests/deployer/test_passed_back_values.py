@@ -68,11 +68,22 @@ class PassedBackValueTests(DeployerTestCase):
             self.write(folder / "scripts" / script, STAND_IN)
         return forward(folder)
 
-    def run_in(self, shell: list[str], command: str, folder: Path) -> str:
+    def run_first(
+        self, shell: list[str], command: str, skill: str, folder: Path, environment: dict[str, str] | None = None
+    ) -> list[str]:
+        """The lines the deployed skill's own script prints, whose values the later commands take."""
+        shutil.rmtree(folder / RAN, ignore_errors=True)  # what the shell before it ran, so each is judged alone
+        command = command.replace("${CLAUDE_SKILL_DIR}", forward(self.skills_dir / skill))
+        return platform_support.run_tool([*shell, command], environment, cwd=folder).output.splitlines()
+
+    def run_later(self, shell: list[str], command: str, folder: Path) -> list[str]:
+        """The arguments the shell gives the stand-in script of a command that holds a printed value, once it is seen
+        to have run no part of the value."""
         ran = platform_support.run_tool([*shell, command], cwd=folder)
         self.assertFalse((folder / RAN).exists(), f"the shell ran part of a name: {command}")
         self.assertEqual(0, ran.returncode, ran.output)
-        return ran.output
+        arguments: list[str] = json.loads(ran.output)
+        return arguments
 
     def test_a_hostile_solution_name_reaches_no_dotnet_format_command_and_one_with_spaces_arrives_whole(self) -> None:
         self.deploy_repository()
@@ -93,18 +104,14 @@ class PassedBackValueTests(DeployerTestCase):
         stand_in = self.stand_in(later)
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
-                shutil.rmtree(
-                    checkout / RAN, ignore_errors=True
-                )  # what the shell before it ran, so each is judged alone
-                command = resolve.replace("${CLAUDE_SKILL_DIR}", forward(self.skills_dir / "dotnet-format"))
-                lines = self.run_in(shell, command, checkout / "App").splitlines()
+                lines = self.run_first(shell, resolve, "dotnet-format", checkout / "App")
                 printed = dict(line.split("\t")[:2] for line in lines)
                 self.addCleanup(Path(printed["FILE_LIST"]).unlink, missing_ok=True)
                 for command in later:
                     filled = command.replace("${CLAUDE_SKILL_DIR}", stand_in)
                     for value in ("REPO_ROOT", "SOLUTION", "FILE_LIST"):
                         filled = filled.replace(f"<{value}>", printed[value])
-                    arguments = json.loads(self.run_in(shell, filled, checkout))
+                    arguments = self.run_later(shell, filled, checkout)
                     self.assertEqual(checkout.resolve(), Path(arguments[arguments.index("--repo-root") + 1]))
                     if command in taking:
                         self.assertEqual("My Solutions/All.sln", arguments[arguments.index("--solution") + 1])
@@ -117,19 +124,70 @@ class PassedBackValueTests(DeployerTestCase):
         commands = self.commands("review-document")
         resolve = next(command for command in commands if command.endswith(' resolve "<name>"'))
         build = next(command for command in commands if command.endswith(' build "<path>"'))
-        stand_in = self.stand_in([build])
+        filled = build.replace("${CLAUDE_SKILL_DIR}", self.stand_in([build]))
         for shell in self.shells():
             with self.subTest(shell=Path(shell[0]).stem):
-                shutil.rmtree(
-                    checkout / RAN, ignore_errors=True
-                )  # what the shell before it ran, so each is judged alone
-                filled = resolve.replace("${CLAUDE_SKILL_DIR}", forward(self.skills_dir / "review-document"))
-                ran = platform_support.run_tool([*shell, filled.replace("<name>", "design.md")], cwd=checkout)
-                paths = [
-                    line.partition(" ")[2]
-                    for line in ran.output.splitlines()
-                    if line.startswith(("FOUND ", "CANDIDATE "))
+                lines = self.run_first(shell, resolve.replace("<name>", "design.md"), "review-document", checkout)
+                paths = [line.partition(" ")[2] for line in lines if line.startswith(("FOUND ", "CANDIDATE "))]
+                built = [self.run_later(shell, filled.replace("<path>", path), checkout)[1] for path in paths]
+                self.assertEqual([str(Path("My Drafts (new)") / "design.md")], built, lines)
+
+    def test_a_hostile_solution_name_reaches_no_dotnet_dependencies_command_and_one_with_spaces_arrives_whole(
+        self,
+    ) -> None:
+        self.deploy_repository()
+        checkout = self.root / "My Checkout (dev)"
+        for name in (f"App{HOSTILE}.sln", "My App.sln", "Other.sln"):
+            self.write(checkout / name, solution("App.csproj"))
+        option = '--root "<solution or directory>"'
+        self.assertIn(f"`{option}`", self.skill_text("dotnet-dependencies"))
+        why = next(command for command in self.commands("dotnet-dependencies") if command.endswith(' why "<name>"'))
+        query = why.replace("<name>", "Json")
+        filled = f"{query} {option}".replace("${CLAUDE_SKILL_DIR}", self.stand_in([why]))
+        for shell in self.shells():
+            with self.subTest(shell=Path(shell[0]).stem):
+                lines = self.run_first(shell, query, "dotnet-dependencies", checkout)
+                offered = re.search(r"more than one solution \((.*)\); name one with --root", lines[-1])
+                names = [] if offered is None else offered[1].split(", ")
+                roots = [
+                    self.run_later(shell, filled.replace("<solution or directory>", name), checkout)[-1]
+                    for name in names
                 ]
-                filled = build.replace("${CLAUDE_SKILL_DIR}", stand_in)
-                built = [json.loads(self.run_in(shell, filled.replace("<path>", path), checkout))[1] for path in paths]
-                self.assertEqual([str(Path("My Drafts (new)") / "design.md")], built, ran.output)
+                self.assertEqual(["My App.sln", "Other.sln"], roots, lines)
+
+    def test_a_hostile_memory_directory_reaches_no_curate_agent_memory_command_and_one_with_spaces_arrives_whole(
+        self,
+    ) -> None:
+        self.deploy_repository()
+        checkout = self.root / "My Checkout (dev)"
+        git(self.root, "init", "--quiet", "--initial-branch=main", str(checkout))
+        # The repository's own settings choose the directory; the other one is the user's, under their projects.
+        home = self.root / "My Home (dev)"
+        settings = json.dumps({"autoMemoryDirectory": f"~/notes{HOSTILE}"})
+        self.write(checkout / ".claude" / "settings.json", settings)
+        self.write(home / f"notes{HOSTILE}" / "MEMORY.md", "")
+        config = home / ".claude"
+        self.write(config / "projects" / "other" / "memory" / "MEMORY.md", "")
+        commands = self.commands("curate-agent-memory")
+        resolve = next(command for command in commands if command.endswith(" resolve"))
+        taking = [command for command in commands if '--memory-dir "<memory dir>"' in command]
+        self.assertEqual(3, len(taking), "each command that takes the directory, or this fixture covers too little")
+        stand_in = self.stand_in(taking)
+        for shell in self.shells():
+            with self.subTest(shell=Path(shell[0]).stem):
+                lines = self.run_first(
+                    shell,
+                    f'{resolve} --home "{forward(home)}"',
+                    "curate-agent-memory",
+                    checkout,
+                    {"CLAUDE_CONFIG_DIR": str(config)},
+                )
+                kinds = ("MEMORY_DIR ", "CANDIDATE ")
+                directories = [line.partition(" ")[2] for line in lines if line.startswith(kinds)]
+                for command in taking:
+                    filled = command.replace("${CLAUDE_SKILL_DIR}", stand_in).replace("<repository>", forward(checkout))
+                    taken = []
+                    for directory in directories:
+                        arguments = self.run_later(shell, filled.replace("<memory dir>", directory), checkout)
+                        taken.append(Path(arguments[arguments.index("--memory-dir") + 1]))
+                    self.assertEqual([(config / "projects" / "other" / "memory").resolve()], taken, lines)

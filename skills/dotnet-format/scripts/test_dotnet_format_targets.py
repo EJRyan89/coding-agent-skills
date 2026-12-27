@@ -812,7 +812,7 @@ class ResolveTests(unittest.TestCase):
                 self.assertEqual(
                     f"the repository root {flat_text(repr(str(repo.root)))} holds a character a line shows only as a "
                     "space or an escape, or ends in whitespace a line drops, so the REPO_ROOT printed would name "
-                    "another folder",
+                    "another folder; run the skill in a clone at another path",
                     self.failed(cwd=repo.root),
                 )
 
@@ -825,8 +825,9 @@ class ResolveTests(unittest.TestCase):
                 repo.root.mkdir()
                 repo.git("init", "--quiet", "--initial-branch=main")
                 self.assertEqual(
-                    f"the repository root {repo.root} holds {name}, which a command cannot pass back in double quotes "
-                    "as its --repo-root; run the skill in a clone whose path holds no such character",
+                    f"the repository root {str(repo.root)!r} holds {name}, which a command cannot pass back in double "
+                    "quotes, so the REPO_ROOT printed would name another folder; run the skill in a clone at another "
+                    "path",
                     self.failed(cwd=repo.root),
                 )
 
@@ -1483,7 +1484,7 @@ class ResolveTests(unittest.TestCase):
                 [
                     flat_text(hidden),
                     "the name holds a character a line shows only as a space or an escape, or ends in whitespace a "
-                    "line drops, so the SOLUTION printed would name another file",
+                    "line drops, so the SOLUTION printed would name another file; rename the solution or its folder",
                 ]
             ],
             self.values(lines, "REFUSED"),
@@ -1497,8 +1498,8 @@ class ResolveTests(unittest.TestCase):
             for shown in (f"A{character}pp.sln", f"s{character}rc/App.sln"):
                 with self.subTest(shown=shown):
                     self.assertEqual(
-                        f"the name holds {name}, which a command cannot pass back in double quotes as its --solution; "
-                        "rename the solution or its folder",
+                        f"the name holds {name}, which a command cannot pass back in double quotes, so the SOLUTION "
+                        "printed would name another file; rename the solution or its folder",
                         targets.solution_name_refusal(self.repository.root, self.repository.root / shown),
                     )
 
@@ -1524,8 +1525,8 @@ class ResolveTests(unittest.TestCase):
             [
                 [
                     hostile,
-                    "the name holds a dollar sign, which a command cannot pass back in double quotes as its "
-                    "--solution; rename the solution or its folder",
+                    "the name holds a dollar sign, which a command cannot pass back in double quotes, so the SOLUTION "
+                    "printed would name another file; rename the solution or its folder",
                 ]
             ],
             self.values(lines, "REFUSED"),
@@ -1826,8 +1827,9 @@ class FileListTests(unittest.TestCase):
         with mock.patch.object(tempfile, "tempdir", str(folder)), self.assertRaises(targets.Failed) as context:
             targets.write_file_list(["A.cs"])
         self.assertEqual(
-            f"the temporary directory {folder} holds a dollar sign, which a command cannot pass back in double quotes "
-            "as its --file-list; set TMPDIR, or TEMP on Windows, to a folder whose path holds no such character",
+            f"the temporary directory {str(folder)!r} holds a dollar sign, which a command cannot pass back in double "
+            "quotes, so the FILE_LIST printed would name another file; set TMPDIR, or TEMP on Windows, to another "
+            "folder",
             str(context.exception),
         )
         self.assertEqual([], list(folder.iterdir()))
@@ -2078,7 +2080,7 @@ class OneLineFactTests(unittest.TestCase):
         self.assertEqual(
             f"FAILED the repository root {flat_text(repr(str(repository.root)))} holds a character a line shows only "
             "as a space or an escape, or ends in whitespace a line drops, so the REPO_ROOT printed would name another "
-            "folder",
+            "folder; run the skill in a clone at another path",
             "\t".join(lines[0]),
         )
 

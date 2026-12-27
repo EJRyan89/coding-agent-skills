@@ -193,7 +193,7 @@ from atomic_file import (
 )
 from device_names import is_reserved_device_name
 from dotnet_solution import FileRefused, lexical_absolute
-from double_quotes import quote_break
+from double_quotes import UNPRINTED, pass_back_refusal
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
 from file_presence import is_directory, is_present, refusal_reason
 from flat_text import flat_text, prints_as_is, single_line
@@ -568,18 +568,15 @@ def unprintable(path: str) -> str | None:
     if holds_line_break(path):
         return "holds a line break"
     if not prints_as_is(path):
-        return "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops"
+        return UNPRINTED
     return None
 
 
 def unpassable(path: str) -> str | None:
     """Why a path a later command takes inside double quotes cannot be printed for it, or None: `unprintable`'s reason,
-    or what it holds that the quotes do not keep (`quote_break`), which a shell would run or read as another name. A
-    repository's settings can choose the memory directory."""
-    if (why := unprintable(path)) is not None:
-        return why
-    held = quote_break(Path(path))
-    return None if held is None else f"holds {held}, which a command cannot pass back in double quotes"
+    or `pass_back_refusal`'s for one holding what the quotes do not keep, which a shell would run or read as another
+    name. A repository's settings can choose the memory directory."""
+    return unprintable(path) or pass_back_refusal(Path(path))
 
 
 def indentation(line: str) -> int:
@@ -2095,9 +2092,9 @@ def store_refusal(memory_dir: Path) -> str | None:
 def resolve_lines(repo: Path, result: dict[str, Any]) -> list[str]:
     """One fact per line: the repository, the directory and where it came from, candidates, then notes.
 
-    The repository, the directory, and each candidate are paths a later command takes, so `resolve` refuses one a line
-    cannot print as it is (`unprintable`), and a directory or candidate double quotes do not keep (`unpassable`), and
-    they print as they are; the source and the notes are flattened.
+    The repository, the directory, and each candidate are paths a later command takes, so `resolve` refuses one
+    that none can take back as printed (`unpassable`), and they print as they are; the source and the notes are
+    flattened.
     """
     lines = [f"REPO {repo}"]
     if result["memory_dir"]:
@@ -2305,7 +2302,7 @@ def resolve_command(args: argparse.Namespace) -> tuple[int, list[str]]:
             return 1, ["FAILED not inside a Git repository; pass --repo"]
         # A folder in no Git repository is a project of its own.
         repo = repo or project_folder(args.repo)
-        refusal = unprintable(str(repo))
+        refusal = unpassable(str(repo))
         if refusal is not None:
             return 1, [f"FAILED {flat_text(f'the repository path {refusal}: {str(repo)!r}')}"]
         return 0, resolve_lines(repo, resolve(repo, args.home, dict(os.environ), managed_settings_path()))
