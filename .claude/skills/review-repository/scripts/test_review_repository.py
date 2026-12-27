@@ -2554,7 +2554,13 @@ def test_the_write_before_refusal_scenario_copies_a_skill_before_it_refuses_it()
             "skill-scripts",
         ),
         ("trust-boundary", "and so is a test that asserts that result", "denied-read-count", "trust-boundary"),
-        ("documentation", "**The change's own follow-ups.**", "deferred-guide", "documentation"),
+        (
+            "documentation",
+            "Anchor it on that document's added line nearest the stale one, since your findings must sit on added "
+            "lines, name the document in the title, and name the stale line in `cited`.",
+            "deferred-guide",
+            "documentation",
+        ),
         ("documentation", "**A limit only refuses.**", "limit-wrong-result", "documentation"),
         (
             "untested-changes",
@@ -2634,7 +2640,8 @@ def test_the_deferred_guide_scenario_files_a_follow_up_for_the_command_its_renam
     path = "docs/exports.md"
     [expectation] = json.loads((SCENARIOS / "deferred-guide" / "scenario.json").read_text("utf-8"))["expectations"]
     base, head = (scenario_lines("deferred-guide", tree, path) for tree in ("base", "head"))
-    # The one line of the guide the change edits, and the stale command it is held to cite.
+    # The one line of the guide the change edits, where check accepts a finding, and the stale command it is held to
+    # cite, on a line the change leaves alone, where check would refuse the finding.
     assert [number for number, line in head.items() if line != base[number]] == expectation["lines"] == [3]
     assert expectation["cited"] == {"path": path, "lines": [5]}
     assert head[3].startswith("`tools/export_prune.sh` deletes")
