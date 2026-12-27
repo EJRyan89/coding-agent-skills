@@ -3344,6 +3344,17 @@ class BinaryFactTests(PrepareFixture):
         )
         self.assertNotIn("list_pull_commit_ids", [call[0] for call in self.github.calls])
 
+    def test_a_project_naming_only_a_longer_file_name_leaves_the_binary_named_by_none(self) -> None:
+        with mock.patch(f"{__name__}.PROJECT_TEXT", PROJECT_TEXT.replace("Foo.dll", "Contoso.Foo.dll")):
+            self.add_binary_again()
+        self.prepare()
+        facts = self.json_file("request.json")["coverage"]["binary_facts"]["native/Foo.dll"]
+        self.assertEqual(([], True), (facts["references"], facts["references_complete"]))
+        self.assertIn(
+            '- "native/Foo.dll" added; named by no build or installer file; ',
+            self.text_file("work/generic-review.prompt.md"),
+        )
+
     def test_a_search_that_cannot_finish_leaves_a_binary_s_references_unknown_with_why(self) -> None:
         self.add_binary_again()
 
@@ -3447,3 +3458,18 @@ class GitHubBinaryFactTests(PrepareFixture):
             self.text_file("work/generic-review.prompt.md"),
         )
         self.assertNotIn(("removed_paths", REPOSITORY, "e" * 40), self.github.calls)
+
+    def test_the_snapshot_s_own_files_name_a_binary_only_by_its_own_name(self) -> None:
+        self.configure(checkout=False)
+        longer = PROJECT_TEXT.replace("Foo.dll", "Contoso.Foo.dll")
+        self.tarball.members = [
+            ("app/service.py", HEAD_FILES["app/service.py"].encode("utf-8"), "file"),
+            ("native/Foo.dll", b"MZ\0\1", "file"),
+            ("build/App.csproj", PROJECT_TEXT.encode("utf-8"), "file"),
+            ("build/Contoso.csproj", longer.encode("utf-8"), "file"),
+        ]
+        self.github.diff = SERVICE_DIFF + BINARY_DIFF
+        self.github.pull_commits = (set(), True)
+        self.prepare()
+        facts = self.json_file("request.json")["coverage"]["binary_facts"]["native/Foo.dll"]
+        self.assertEqual((["build/App.csproj"], True), (facts["references"], facts["references_complete"]))
