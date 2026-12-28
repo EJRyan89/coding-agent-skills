@@ -80,6 +80,8 @@ from tools import (
     context_probe,
     deployable_report,
     new_skill,
+    outside_review,
+    outside_review_runs,
     plugin_build,
     plugin_canary,
     plugin_release,
@@ -420,6 +422,15 @@ def _write_json(folder: Path) -> object:
     return raised(OSError, lambda: audit_repository.write_json(folder, path.name, {})), path.exists()
 
 
+OUTSIDE_SCOPE = outside_review_runs.Scope(
+    {"deployer": "0" * 40},
+    "1" * 40,
+    None,
+    False,
+    [outside_review_runs.Listed("deployer/plan.py", "M", "0" * 40, 1)],
+    [outside_review_runs.Listed("deployer/plan.py", "M", "0" * 40, 1)],
+)
+
 REFUSALS: tuple[Row, ...] = (
     Row(
         "tools.deployable_report._write_results",
@@ -437,6 +448,32 @@ REFUSALS: tuple[Row, ...] = (
         "tools.new_skill.scaffold_repository",
         _new_skill("--repository"),
         (2, "", f"FAILED {REASON}\n"),
+    ),
+    Row(
+        "tools.outside_review.main",
+        "tools.outside_review_runs.due",
+        lambda _: ended(lambda: outside_review.main(["due"])),
+        (1, f"FAILED {REASON}\n", ""),
+    ),
+    Row(
+        "tools.outside_review_runs.write_prompt",
+        "json_writer.write",
+        lambda folder: forward(
+            raised(
+                outside_review_runs.ReviewError, lambda: outside_review_runs.write_prompt(folder, OUTSIDE_SCOPE, "")
+            ),
+            folder,
+        ),
+        f"ReviewError: cannot write the prompt in <tmp>/.outside-review; give the run a new clone: {REASON}",
+    ),
+    Row(
+        "tools.outside_review_runs.write_record",
+        DUMPS,
+        lambda folder: raised(
+            outside_review_runs.ReviewError,
+            lambda: outside_review_runs.write_record(folder, outside_review_runs.Record("0" * 40)),
+        ),
+        f"ReviewError: cannot write docs/outside-reviews.json, which is unchanged: {REASON}",
     ),
     Row(
         "tools.plugin_build._json_file",

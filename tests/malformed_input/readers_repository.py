@@ -284,6 +284,14 @@ def _closed_issues(path: Path) -> object:
     return pull_request.closed_issues(text_of(path))
 
 
+def _covered(path: Path) -> object:
+    found = outside_review_runs.covered(text_of(path))
+    if not found:
+        # record_run records a run whose report covers no file as short, never as a reading.
+        raise Refused("the report covers no file")
+    return found
+
+
 def _python_definitions(path: Path) -> object:
     return untested_functions.python_definitions(path.name, text_of(path))
 
@@ -628,14 +636,25 @@ READERS = [
         accepts={"top_level_list": "an empty list names no known failure, as the list holds once every reader passes"},
     ),
     Reader(
-        "outside_review_runs.read_record",
+        "tools.outside_review_runs.covered",
+        "text",
+        b'## Coverage\n\nCOVERAGE read "a.py"\n',
+        _covered,
+        (Refused,),
+        accepts={
+            "bom": "a byte-order mark before the report's first line leaves its COVERAGE lines as they are",
+            "nul_bytes": "NUL bytes after the report's last line leave its COVERAGE lines as they are",
+        },
+    ),
+    Reader(
+        "tools.outside_review_runs.read_record",
         "json",
         json.dumps({"start": "0" * 40, "runs": [OUTSIDE_RUN]}).encode(),
         outside_review_runs.read_record,
         (outside_review_runs.ReviewError,),
     ),
     Reader(
-        "outside_review_runs.read_run",
+        "tools.outside_review_runs.read_run",
         "json",
         json.dumps({key: OUTSIDE_RUN[key] for key in ("from", "to", "whole", "repeat")} | {"files": ["a.py"]}).encode(),
         outside_review_runs.read_run,

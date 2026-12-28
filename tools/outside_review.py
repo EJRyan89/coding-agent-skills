@@ -52,7 +52,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 from console import run_main
 
@@ -61,11 +60,13 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from functools import partial
 
+import json_writer
 import whole_number
 from flat_text import flat_text, single_line
 from git_client import GitClient
 from skill_roots import sibling_scripts
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 from review_hosts import copilot_local_session
 
@@ -156,12 +157,15 @@ def build_parser() -> argparse.ArgumentParser:
     record = commands.add_parser("record", parents=[common], help="append a run to the record")
     record.add_argument("--clone", type=Path, required=True, help="the clone the run read")
     record.add_argument("--agent", choices=runs.AGENTS, required=True)
-    count = whole_number.argument()
-    record.add_argument("--minutes", type=count, required=True, help="how long the run took, in whole minutes")
+    record.add_argument(
+        "--minutes", type=whole_number.argument(), required=True, help="how long the run took, in whole minutes"
+    )
     record.add_argument("--report", type=Path, help="the agent's report")
-    record.add_argument("--reported", type=count, help="the findings it reported")
-    record.add_argument("--confirmed", type=count, help="how many of them were confirmed")
-    record.add_argument("--missed", type=count, help="how many of those an earlier reading of the same lines missed")
+    record.add_argument("--reported", type=whole_number.argument(), help="the findings it reported")
+    record.add_argument("--confirmed", type=whole_number.argument(), help="how many of them were confirmed")
+    record.add_argument(
+        "--missed", type=whole_number.argument(), help="how many of those an earlier reading of the same lines missed"
+    )
     record.add_argument("--outcome", choices=(runs.REFUSED, runs.FAILED), help="for a run that ended with no report")
     return parser
 
@@ -196,7 +200,8 @@ def main(
             counts = (options.reported, options.confirmed, options.missed)
             result = runs.Result(options.agent, options.minutes, options.outcome, options.report, counts)
             lines = runs.record_run(client, options.root, options.clone, result, today)
-    except (runs.ReviewError, runs.audit.AuditError) as exc:
+    # JsonWriteRefused for a file name that is not text, which no line or prompt can hold.
+    except (runs.ReviewError, runs.audit.AuditError, json_writer.JsonWriteRefused) as exc:
         print(f"FAILED {flat_text(str(exc))}")
         return 1
     print("\n".join(single_line(line) for line in lines))

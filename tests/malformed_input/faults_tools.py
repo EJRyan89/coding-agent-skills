@@ -93,7 +93,7 @@ def outside_review(fixture: Fixture) -> None:
     folder = fixture.work / "prompted" / ".outside-review"
     folder.mkdir()
     run = {"from": {"deployer": start}, "to": head, "whole": None, "repeat": False, "files": ["deployer/plan.py"]}
-    (folder / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    (folder / "scope.json").write_text(json.dumps(run), encoding="utf-8")
     (folder / "report.md").write_text('COVERAGE read "deployer/plan.py"\n', encoding="utf-8")
 
 
@@ -371,7 +371,7 @@ DRIVERS: list[Driver] = [
             *("--report", f"{PROMPTED}/report.md", "--reported", "1", "--confirmed", "1", "--missed", "0"),
         ),
         prepare=outside_review,
-        inputs=(OUTSIDE_REVIEWS, f"{PROMPTED}/run.json", f"{PROMPTED}/report.md"),
+        inputs=(OUTSIDE_REVIEWS, f"{PROMPTED}/scope.json", f"{PROMPTED}/report.md"),
         git=True,
         changes=(OUTSIDE_REVIEWS,),
     ),

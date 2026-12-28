@@ -26,16 +26,23 @@ import file_presence
 import json_reader
 import json_writer
 import whole_number
-from git_client import GitClient, GitError, command_name
+from git_client import OBJECT_NAME, GitClient, GitError
 from path_containment import resolved_path
 from path_keys import path_key
 from release_tags import last_release
 from suite_names import is_suite_name
+from text_lines import text_lines
 
 from tools import audit_areas
 
 audit = audit_areas.load()
 
+# Every write here but the record's, which goes through atomic_file.replace_tracked.
+TRACKED_WRITES_ALLOWED = {
+    "mkdir": "makes the prompt's own folder in the throwaway clone, refused where the name is taken",
+    "write_text": "writes the prompt and its diff into the folder mkdir made in the throwaway clone",
+    "json_writer.write": "writes the prompt's scope into the folder mkdir made in the throwaway clone",
+}
 # The record of the runs, from the top of the repository. Under docs/, so a pull request that only adds a run is
 # documentation-only to validation.
 RECORD = "docs/outside-reviews.json"
@@ -60,52 +67,50 @@ CONFTEST = "conftest.py"
 FOLDER = ".outside-review"
 PROMPT_FILE = "prompt.md"
 DIFF_FILE = "changes.diff"
-RUN_FILE = "run.json"
+RUN_FILE = "scope.json"
 
-CORE = "skills/ejryan89-skill-core/scripts"
-REVIEW_CORE = "skills/ejryan89-code-review-core/scripts"
 # The risky files, in the parts one run each reads whole, in the order they are first read.
 WHOLE_PARTS = {
     "repo-cleanup": (
         "deployer/fsops.py",
-        f"{CORE}/tree_removal.py",
+        "skills/ejryan89-skill-core/scripts/tree_removal.py",
         "skills/repo-cleanup/scripts/repo_cleanup.py",
     ),
     "writes": (
         "deployer/lock.py",
         "deployer/pipeline.py",
-        f"{CORE}/atomic_file.py",
-        f"{CORE}/file_lock.py",
-        f"{CORE}/private_folder.py",
-        f"{CORE}/refusing_rename.py",
-        f"{REVIEW_CORE}/review_archive.py",
-        f"{REVIEW_CORE}/review_flags.py",
-        f"{REVIEW_CORE}/review_io.py",
-        f"{REVIEW_CORE}/review_state.py",
+        "skills/ejryan89-skill-core/scripts/atomic_file.py",
+        "skills/ejryan89-skill-core/scripts/file_lock.py",
+        "skills/ejryan89-skill-core/scripts/private_folder.py",
+        "skills/ejryan89-skill-core/scripts/refusing_rename.py",
+        "skills/ejryan89-code-review-core/scripts/review_archive.py",
+        "skills/ejryan89-code-review-core/scripts/review_flags.py",
+        "skills/ejryan89-code-review-core/scripts/review_io.py",
+        "skills/ejryan89-code-review-core/scripts/review_state.py",
     ),
     "review-guard": (
-        f"{REVIEW_CORE}/pr_change.py",
-        f"{REVIEW_CORE}/review_guard.py",
-        f"{REVIEW_CORE}/review_reviewers.py",
-        f"{REVIEW_CORE}/review_source.py",
+        "skills/ejryan89-code-review-core/scripts/pr_change.py",
+        "skills/ejryan89-code-review-core/scripts/review_guard.py",
+        "skills/ejryan89-code-review-core/scripts/review_reviewers.py",
+        "skills/ejryan89-code-review-core/scripts/review_source.py",
     ),
     "review-records": (
-        f"{REVIEW_CORE}/review_records.py",
-        f"{REVIEW_CORE}/review_snapshot.py",
+        "skills/ejryan89-code-review-core/scripts/review_records.py",
+        "skills/ejryan89-code-review-core/scripts/review_snapshot.py",
     ),
     "review-input": (
-        f"{REVIEW_CORE}/review_batches.py",
-        f"{REVIEW_CORE}/review_binaries.py",
-        f"{REVIEW_CORE}/review_documents.py",
-        f"{REVIEW_CORE}/review_shared_paths.py",
+        "skills/ejryan89-code-review-core/scripts/review_batches.py",
+        "skills/ejryan89-code-review-core/scripts/review_binaries.py",
+        "skills/ejryan89-code-review-core/scripts/review_documents.py",
+        "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
     ),
     "user-files": (
         "skills/dotnet-format/scripts/csharp_layout.py",
         "skills/github-activity-report/scripts/github_activity_report.py",
         "skills/update-pr-dashboard/scripts/update_pr_dashboard.py",
     ),
-    "review-runtime": (f"{REVIEW_CORE}/review_runtime.py",),
-    "review-specialists": (f"{REVIEW_CORE}/review_specialists.py",),
+    "review-runtime": ("skills/ejryan89-code-review-core/scripts/review_runtime.py",),
+    "review-specialists": ("skills/ejryan89-code-review-core/scripts/review_specialists.py",),
     "agent-memory": ("skills/curate-agent-memory/scripts/memory_audit.py",),
 }
 RISKY = frozenset(path for part in WHOLE_PARTS.values() for path in part)
@@ -127,7 +132,6 @@ RISKS = (
     ),
 )
 
-COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 COVERAGE = re.compile(r"[\W_]*COVERAGE (read|skimmed|not-read)\b:?\s*(.+)")
 # The JSON string a coverage line's path opens with, whatever the agent wrote after it.
 QUOTED_PATH = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -192,7 +196,7 @@ def load_json(path: Path, name: str) -> object:
 
 
 def is_commit(value: object) -> bool:
-    return isinstance(value, str) and COMMIT.fullmatch(value) is not None
+    return isinstance(value, str) and OBJECT_NAME.fullmatch(value) is not None
 
 
 def is_count(value: object) -> bool:
@@ -319,11 +323,12 @@ class Checkout:
         self.head: str = audit.commit_of(git, root, "HEAD")
         self._changes: dict[str, dict[str, Listed]] = {}
 
-    def output(self, arguments: Sequence[str]) -> list[str]:
+    def added(self, base: str) -> list[str]:
+        """Each file the range from `base` to HEAD changes, as its lines added, its lines removed, and its path."""
         try:
-            return self.git.names(arguments, directory=self.root)
+            return self.git.names(["diff", "--numstat", "--no-renames", base, self.head], directory=self.root)
         except GitError as exc:
-            raise audit.git_failure(self.root, command_name(arguments), exc) from exc
+            raise audit.git_failure(self.root, "git diff", exc) from exc
 
     def contains(self, commit: str, tip: str) -> bool:
         """Whether `tip` holds `commit`; a commit this repository lacks is none it holds."""
@@ -341,7 +346,7 @@ class Checkout:
             if not self.contains(base, self.head):
                 raise ReviewError(f"HEAD does not hold {base}, which {RECORD} counts from")
             added = {}
-            for entry in self.output(["diff", "--numstat", "--no-renames", "--no-ext-diff", base, self.head]):
+            for entry in self.added(base):
                 lines, _, path = entry.split("\t", 2)
                 # A binary file's count is a dash.
                 code = PurePosixPath(path).suffix.casefold() in CODE_SUFFIXES
@@ -720,7 +725,7 @@ def read_run(path: Path) -> Prompted:
 def covered(report: str) -> set[str]:
     """Each path a COVERAGE line of the report calls read or skimmed, whatever quoting or list mark surrounds it."""
     found = set()
-    for line in report.splitlines():
+    for line in text_lines(report):
         match = COVERAGE.fullmatch(line)
         if match is None or match[1] == "not-read":
             continue
