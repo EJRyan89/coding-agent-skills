@@ -228,9 +228,9 @@ the rules validation enforces.
 The `Mutation gate` job of the `Mutation` workflow is not a required check, and it runs once a pull request is ready,
 never on a push to it: when the pull request opens or reopens other than as a draft, and when a draft is marked ready,
 as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. Closing or merging a pull request
-cancels its run, and a merge train's run makes no mutants, since each of its members had its own gate. To run it
-again on a later head, mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so
-tests the commit that run tested. Its summary ends by naming the pull request's head it tested, merged into the base
+cancels its run, which then leaves no verdict, and a merge train's run makes no mutants, since each of its members had
+its own gate. To run it again on a later head, mark the pull request a draft and ready again; re-running a run's jobs
+replays its event, and so tests the commit that run tested. Its summary ends by naming the pull request's head it tested, merged into the base
 as the commit the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the
 summary is the record of the head it names, not of the new one. It mutates
 the lines the pull request adds or changes in each Python module under `deployer/`, `tools/`, a skill's `scripts/`, or a
@@ -331,8 +331,9 @@ a suite that reaches them, runs the mutants again, as it must to show the kill. 
 the run a carried verdict names, is the record for the head it names: read it, and for a
 surviving mutant on a line the pull request changed that alters behavior a caller relies on, such as a refusal or a line
 a document or test treats as a contract, add the test that kills it, or name it as equivalent, once the gate has run,
-which may be after the merge, since the gate is not a required check and runs while the last `Validation` run does,
-and copy no result into the pull request. A mutant that only changes text no reader depends on
+and copy no result into the pull request. The ruling may come after the merge, but the run cannot: the gate is not a
+required check and runs while the last `Validation` run does, so a merge that comes first cancels it, and a cancelled
+run leaves no mutant to rule on. A mutant that only changes text no reader depends on
 needs neither, and no kill ratio is copied anywhere.
 mutmut refuses Windows, so the mutants are made on Linux and run on a Linux leg for every module and on a Windows leg,
 which never runs mutmut, for each module whose behavior differs on Windows: `deployer/platform_support.py` and
@@ -589,8 +590,8 @@ session governing the work, marks it ready with `gh pr ready <number>` and arms 
 once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
 again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
 <number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
-names is ruled on once the gate has run, which may be after the merge, as [Validation](#validation) says: copy no
-result into the pull request.
+names is ruled on once the gate has run, before the merge or after it, and a run the merge cancels leaves none to rule
+on, as [Validation](#validation) says: copy no result into the pull request.
 
 ## Documentation
 

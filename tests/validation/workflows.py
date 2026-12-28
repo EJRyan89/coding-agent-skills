@@ -248,8 +248,10 @@ GITHUB_FIELDS = frozenset({"event_name", "ref", "workflow"})
 # is a boolean, so it carries no text into a step: its author can set it, and mutation.yml reads it only to skip a
 # draft's opening. An event's `action` is the activity GitHub names, such as `opened` or `closed`, from a set GitHub
 # fixes, so it holds no text a pull request's author writes, and mutation.yml reads it to keep a close's run to its
-# one job.
-GITHUB_EVENT_PATHS = frozenset({("event", "pull_request", "draft"), ("event", "action")})
+# one job. A pull request's `number` is an integer GitHub assigns, and mutation.yml names its concurrency group by it.
+GITHUB_EVENT_PATHS = frozenset(
+    {("event", "pull_request", "draft"), ("event", "pull_request", "number"), ("event", "action")}
+)
 # One token of an expression: a string literal, a name, a number, or an operator. Anything else is unreadable.
 EXPRESSION_TOKEN = re.compile(
     r"\s*(?:'(?:[^']|'')*'|(?P<name>[A-Za-z_][A-Za-z0-9_-]*)|\d+(?:\.\d+)?|==|!=|<=|>=|&&|\|\||[.()\[\],!<>*])\s*"
@@ -2742,16 +2744,21 @@ MUTATION_SHARD = "${{ matrix.shard }}"
 # The gate runs once a pull request is ready: when it opens or reopens ready, or a draft is marked ready, and never on
 # a push to it, which Validation alone runs on. A draft opens and reopens without it, so the select job skips one, and
 # the legs, which need that job, skip with it. Closing or merging a pull request starts a run too, whose concurrency
-# group, the pull request's, cancels the earlier run, which nobody reads once the pull request is closed: the select
-# job and the join skip a close, and its one job, the closed job, does nothing and is not named as the gate, so it
-# reports no verdict. A merge train's select job selects nothing, since its members each had their own gate and it
+# group, the pull request's, cancels the earlier run, which nobody reads once the pull request is closed. The group is
+# named by the pull request's number, since the run a merge starts has the base branch as its github.ref, as
+# https://docs.github.com/en/actions/reference/workflows-and-actions/variables says, and would join another group by it.
+# The select job and the join skip a close, and its one job, the closed job, does nothing and is not named as the gate,
+# so it reports no verdict. A merge train's select job selects nothing, since its members each had their own gate and it
 # adds no lines of its own, and names it in its merge_train output, on which the deal and the join skip; it reads the
 # train's branch, and the repository the branch is in, from the event payload, never through an expression, as
 # GITHUB_FIELDS says, and counts only a branch of this repository as a train's.
 MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review", "closed"]
 MUTATION_SELECT_IF = "${{ !github.event.pull_request.draft && github.event.action != 'closed' }}"
 MUTATION_NOT_TRAIN = "needs.select.outputs.merge_train != 'true'"
-MUTATION_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}
+MUTATION_CONCURRENCY = {
+    "group": "${{ github.workflow }}-${{ github.event.pull_request.number }}",
+    "cancel-in-progress": "true",
+}
 MUTATION_VERDICT_PATH = "mutation/verdict"
 # The order of a job's steps that runs suites, before its own downloads: each action by its name after actions/, and
 # each script as `run`.
