@@ -60,6 +60,8 @@ ALLOWED_AGENT = "codex"
 READ, SHORT, REFUSED, FAILED = OUTCOMES = ("read", "short", "refused", "failed")
 RISKY_AREA = "risky"
 AREA_NAMES = (*audit.AREA_NAMES, RISKY_AREA)
+# The options of a diff that a user's configuration cannot change, so it compares the two commits' bytes as committed.
+COMMITTED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
 CODE_SUFFIXES = frozenset({".py", ".sh", ".ps1", ".yml", ".yaml"})
 SUITES = "tests/"
 CONFTEST = "conftest.py"
@@ -326,7 +328,9 @@ class Checkout:
     def added(self, base: str) -> list[str]:
         """Each file the range from `base` to HEAD changes, as its lines added, its lines removed, and its path."""
         try:
-            return self.git.names(["diff", "--numstat", "--no-renames", base, self.head], directory=self.root)
+            return self.git.names(
+                ["diff", "--numstat", *COMMITTED_DIFF, "--end-of-options", base, self.head, "--"], directory=self.root
+            )
         except GitError as exc:
             raise audit.git_failure(self.root, "git diff", exc) from exc
 
@@ -614,9 +618,10 @@ def diff_text(checkout: Checkout, scope: Scope) -> str:
     groups: dict[str, list[str]] = {}
     for file in scope.listed:
         groups.setdefault(file.base, []).append(file.path)
-    options = ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"]
     return "".join(
-        audit.git_output(checkout.git, checkout.root, ["diff", *options, base, scope.to, "--", *batch])
+        audit.git_output(
+            checkout.git, checkout.root, ["diff", *COMMITTED_DIFF, "--end-of-options", base, scope.to, "--", *batch]
+        )
         for base, paths in groups.items()
         for batch in audit.pathspec_batches(paths)
     )

@@ -645,6 +645,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "tools/context_probe.py": {"checkout_commit": COMMITTED},
     # The modules a branch changes, and each one's changed lines, a diff of the branch's commits.
     "tools/mutation_gate.py": {"tree_files": ENTRIES, "changed_modules": ENTRIES, "Gate.select": COMMITTED},
+    # What an outside review is given: each changed file's count of added lines, and the diff its prompt names, both
+    # between the commit an area was last read at and the commit HEAD names.
+    "tools/outside_review_runs.py": {"Checkout.added": COMMITTED, "diff_text": COMMITTED},
     # The private-name scan: its listing of the tree of the commit HEAD names or, for --push, of each commit the pushed
     # ones leave the remote at; the paths each pushed commit changes, a raw listing given -c and --always, options the
     # policy does not read, so it stands for a checkout's bytes; and its read of each object they name, with no
