@@ -405,6 +405,21 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
             self.assertEqual(shard_count(suite, {"T::test_4": 13}), len(jobs))
             self.assertEqual({(17 + 12) / len(jobs)}, {job.weight for job in jobs})
 
+    def test_the_jobs_of_a_suite_take_one_read_of_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            suites = [root / "test_whole.py", root / "test_split.py"]
+            for suite, tests in zip(suites, (3, 16), strict=True):
+                suite.write_text("".join(f"def test_{number}(): ...\n" for number in range(tests)), encoding="utf-8")
+            read = mock.patch.object(suite_discovery, "parse_python", wraps=validation_support.parse_python)
+            with read as parsed:
+                jobs = suite_jobs(suites, {}, root=root)
+            self.assertEqual(
+                [("test_whole.py", 3), ("test_split.py", 8), ("test_split.py", 8)],
+                [(job.name, job.weight) for job in jobs],
+            )
+            self.assertEqual([mock.call(suite) for suite in suites], parsed.call_args_list)
+
     def test_a_suite_of_few_costly_tests_gets_no_more_shards_than_tests(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             suite = Path(temporary) / "test_costly.py"

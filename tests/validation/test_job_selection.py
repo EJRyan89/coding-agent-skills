@@ -220,9 +220,9 @@ class LegFixtures(unittest.TestCase):
                     )
 
     def test_the_heaviest_job_goes_onto_the_lightest_leg_and_an_unsplit_job_counts_as_a_few_tests(self) -> None:
-        # An unsplit job's weight of 1,000 only starts it first in the pool; dealt at that weight it would fill a leg
-        # alone. At its leg cost the 12-test job goes first, the unsplit job onto the other leg, then the 6-test jobs
-        # each onto the lighter leg, the lower index on a tie.
+        # An unsplit job's weight of 1,000 only marks it as unsplit; dealt at that weight it would fill a leg alone. At
+        # its leg cost the 12-test job goes first, the unsplit job onto the other leg, then the 6-test jobs each onto
+        # the lighter leg, the lower index on a tie.
         jobs = [
             fixture_job("static lint check", UNSPLIT_SUITE_WEIGHT),
             fixture_job("tests/test_twelve.py", 12),
@@ -572,6 +572,8 @@ class JobSecondsFixtures(unittest.TestCase):
                     self.assertIn("records tests/test_a.py at 1500.0 seconds on Windows", problems[0])
 
     def test_the_policy_prints_each_suite_it_skipped_and_none_when_it_judged_them_all(self) -> None:
+        # What the policy judges is given here, so it lists this suite alone rather than counting every suite's tests.
+        suite = Path(__file__).resolve()
         for skipped, expected in (
             ([], ""),
             (
@@ -584,11 +586,13 @@ class JobSecondsFixtures(unittest.TestCase):
             policy = job_selection.JobSelectionPolicies("test_no_suite_s_slowest_shard_nears_the_time_limit")
             with (
                 self.subTest(skipped=skipped),
-                mock.patch.object(job_selection, "shard_time_problems", return_value=([], skipped)),
+                mock.patch.object(job_selection, "regression_suites", return_value=[suite]),
+                mock.patch.object(job_selection, "shard_time_problems", return_value=([], skipped)) as judged,
                 contextlib.redirect_stdout(output),
             ):
                 policy.test_no_suite_s_slowest_shard_nears_the_time_limit()
                 self.assertEqual(expected, output.getvalue())
+                self.assertEqual({relative(suite)}, set(judged.call_args.args[0]))
 
     def test_an_entry_for_a_job_that_no_longer_runs_is_stale_on_either_platform(self) -> None:
         names = {"tests/test_kept.py", "static lint check", "tests/test_new.py"}

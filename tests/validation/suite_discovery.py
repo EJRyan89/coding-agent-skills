@@ -279,14 +279,13 @@ def regression_suites(root: Path = REPOSITORY_ROOT) -> list[Path]:
     return sorted(found, key=lambda path: path.relative_to(root).as_posix().casefold())
 
 
-def suite_cost(suite: Path, recorded: Mapping[str, float]) -> float:
-    """A Python suite's cost in typical tests: one for each test, or its recorded seconds. A suite no policy can read
-    costs one test; the policies that read it report it."""
-    return defined_test_count(suite) + sum(seconds - 1 for seconds in recorded.values())
+def suite_cost(tests: int, recorded: Mapping[str, float]) -> float:
+    """The cost in typical tests of a Python suite that defines `tests`: one for each, or its recorded seconds."""
+    return tests + sum(seconds - 1 for seconds in recorded.values())
 
 
 def defined_test_count(suite: Path) -> int:
-    """The tests a Python suite defines, or one for a suite no policy can read."""
+    """The tests a Python suite defines, or one for a suite no policy can read; the policies that read it report it."""
     try:
         return len(defined_tests(parse_python(suite)))
     except UnreadablePython:
@@ -303,7 +302,12 @@ def uncapped_shard_count(suite: Path, recorded: Mapping[str, float]) -> int:
     """The shards shard_count would give a suite were there no MAXIMUM_SHARDS."""
     if suite.suffix.casefold() != ".py":
         return 1
-    return max(1, min(defined_test_count(suite), int(suite_cost(suite, recorded)) // TESTS_PER_SHARD))
+    return uncapped_shards(defined_test_count(suite), recorded)
+
+
+def uncapped_shards(tests: int, recorded: Mapping[str, float]) -> int:
+    """The shards uncapped_shard_count gives a Python suite that defines `tests`."""
+    return max(1, min(tests, int(suite_cost(tests, recorded)) // TESTS_PER_SHARD))
 
 
 def shorter_process_advice(suite: Path, recorded: Mapping[str, float], *, shared: bool = False) -> str:
@@ -371,8 +375,10 @@ def suite_jobs(
             jobs.append(Job(label, label, UNSPLIT_SUITE_WEIGHT, functools.partial(run_test_script, suite)))
             continue
         seconds = recorded.get(label, {})
-        count = shard_count(suite, seconds)
-        cost = suite_cost(suite, seconds)
+        # Read once: parsing every suite is most of what listing the jobs takes.
+        tests = defined_test_count(suite)
+        count = min(MAXIMUM_SHARDS, uncapped_shards(tests, seconds))
+        cost = suite_cost(tests, seconds)
         if count == 1:
             jobs.append(Job(label, label, cost, functools.partial(run_test_script, suite)))
             continue
