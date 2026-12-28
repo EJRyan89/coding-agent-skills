@@ -8,7 +8,8 @@ as the parser reaches it; see `ExtractionRefused`.
 Each extracted line starts with its place in the document, `[P<n>]` for the body's n-th block (a paragraph or a
 whole table, every paragraph counted, empty ones included) and `[P<n> R<r>]` for a table's r-th row, so a finding on
 a line points back into the document. Tracked changes stay in the line of the paragraph or row that holds them, as
-`{+inserted+}` and `[-deleted-]`.
+`{+inserted+}` and `[-deleted-]`. A symbol is shown as its character code and font, and an equation as its text and its
+structure, each in the line that holds it; text the reader has no line for refuses the document.
 
 The standard library cannot read a PDF's text, so a `.pdf` is read by `pdftotext`, an optional tool: absent, the
 document is refused with a reason that names it, so the review is incomplete rather than silently partial. It is given
@@ -79,6 +80,36 @@ MATCH_STEPS = 2_000_000
 MAIN_PART = "word/document.xml"
 STYLES_PART = "word/styles.xml"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main "
+MATH = "http://schemas.openxmlformats.org/officeDocument/2006/math "
+# The namespaces Strict Open XML, one of the formats Word saves, gives the same names, each read as its usual one.
+STRICT_NAMESPACES = {
+    "http://purl.oclc.org/ooxml/wordprocessingml/main ": WORD,
+    "http://purl.oclc.org/ooxml/officeDocument/math ": MATH,
+}
+# The root element of each part the reader takes.
+ROOTS = {MAIN_PART: WORD + "document", STYLES_PART: WORD + "styles"}
+RUNS = frozenset({WORD + "r", MATH + "r"})
+TEXTS = frozenset({WORD + "t", WORD + "delText", MATH + "t"})
+SYMBOL_EXTENDED = "http://schemas.microsoft.com/office/word/2015/wordml/symex "
+# Each element that shows a character of a named font, and the namespace of its attributes: the later one is for a
+# character code past four digits, such as an emoji's.
+SYMBOLS = {WORD + "sym": WORD, SYMBOL_EXTENDED + "symEx": SYMBOL_EXTENDED}
+EQUATION = MATH + "oMath"
+# The elements a tracked formatting change keeps the former properties in, which are not the document's now.
+FORMER_PROPERTIES = frozenset(
+    WORD + name
+    for name in (
+        "numberingChange",
+        "pPrChange",
+        "rPrChange",
+        "sectPrChange",
+        "tblGridChange",
+        "tblPrChange",
+        "tblPrExChange",
+        "tcPrChange",
+        "trPrChange",
+    )
+)
 # Markup compatibility: a fallback repeats its choice's content for older readers, so its text would be read twice.
 FALLBACK = "http://schemas.openxmlformats.org/markup-compatibility/2006 Fallback"
 LABEL = re.compile(r"\[(?:P(\d+)(?: R(\d+))?|p(\d+) l(\d+))\] ")
@@ -100,7 +131,10 @@ EXTRACTED_NOTES = {
     "docx": (
         "extracted: the text of this Word document, one line per paragraph or table row, each starting with its "
         "place in the document: [P<paragraph>] or [P<paragraph> R<table row>]; tracked changes show as {{+inserted+}} "
-        "and [-deleted-]"
+        "and [-deleted-], a symbol as [symbol <code> of font <name>], its character code in that font, and an equation "
+        "as [equation ...], its text and its structure by Office Math's element names; not extracted: headers, "
+        "footers, footnotes, endnotes, comments, link targets, images, charts, diagrams, drawn text outside a text "
+        "box, and embedded objects and files"
     ),
     "pdf": (
         "extracted: the text of this PDF as pdftotext reads it, one line per line of text in the order the PDF draws "
@@ -326,12 +360,28 @@ def _checked(data: bytes, part: str) -> bytes:
     return data
 
 
+def _usual(name: str) -> str:
+    """An element's or attribute's name, a Strict Open XML one as the usual name for the same thing."""
+    namespace, space, local = name.rpartition(" ")
+    return STRICT_NAMESPACES.get(namespace + space, namespace + space) + local
+
+
 def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> None:
     """Parse a part `_checked` passed with expat, whose own handlers refuse a document type and an entity too, and
-    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused first."""
+    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused first, and a root that
+    is not the part's own before any handler is called. The handlers are given Strict names as the usual ones."""
+    opened = False
 
     def refuse(*_: object) -> int:
         raise ExtractionRefused(f"{part} declares a document type or an entity")
+
+    def started(name: str, attributes: dict[str, str]) -> None:
+        nonlocal opened
+        name = _usual(name)
+        if not opened and name != ROOTS[part]:
+            raise ExtractionRefused(f"{part} has a root element this reader does not know")
+        opened = True
+        start(name, {_usual(attribute): value for attribute, value in attributes.items()})
 
     try:
         long_namespace = declares_long_namespace(data)
@@ -346,8 +396,8 @@ def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> Non
     parser.StartDoctypeDeclHandler = refuse
     parser.EntityDeclHandler = refuse
     parser.ExternalEntityRefHandler = refuse
-    parser.StartElementHandler = start
-    parser.EndElementHandler = end
+    parser.StartElementHandler = started
+    parser.EndElementHandler = lambda name: end(_usual(name))
     parser.CharacterDataHandler = text
     parser.buffer_text = True
     try:
@@ -363,8 +413,13 @@ def _heading_styles(data: bytes) -> dict[str, int]:
     outline: dict[str, int] = {}
     based: dict[str, str] = {}
     current: list[str | None] = [None]
+    former = 0  # former properties open around the current element
 
     def start(name: str, attributes: dict[str, str]) -> None:
+        nonlocal former
+        former += name in FORMER_PROPERTIES
+        if former:
+            return
         if name == WORD + "style":
             current[0] = attributes.get(WORD + "styleId") if attributes.get(WORD + "type") == "paragraph" else None
             return
@@ -380,6 +435,8 @@ def _heading_styles(data: bytes) -> dict[str, int]:
             outline[style] = level
 
     def end(name: str) -> None:
+        nonlocal former
+        former -= name in FORMER_PROPERTIES
         if name == WORD + "style":
             current[0] = None
 
@@ -461,6 +518,32 @@ class _Block:
         return text
 
 
+def _outside() -> ExtractionRefused:
+    return ExtractionRefused(f"{MAIN_PART} holds text outside a paragraph or a table cell")
+
+
+def _is_structure(local: str, parent: str) -> bool:
+    """Whether an element of an equation is a part of its structure, such as a fraction or its denominator, and not a
+    run, its text, or a property."""
+    return local not in {"r", "t"} and not local.endswith("Pr") and not parent.endswith("Pr")
+
+
+def _set_property(block: _Block, local: str, parent: str, value: str) -> None:
+    """Sets what a property of the line's own paragraph says of its style, its outline level, or its list level."""
+    if parent == WORD + "pPr":
+        if local == "pStyle":
+            block.style = value
+        elif local == "outlineLvl" and (level := _number(value)) is not None:
+            block.outline = level
+        elif local == "numPr":
+            block.list_level = block.list_level or 0
+    elif parent == WORD + "numPr":
+        if local == "ilvl":
+            block.list_level = _number(value) or 0
+        elif local == "numId" and value == "0":
+            block.list_level = None  # numbering zero takes a paragraph out of a list
+
+
 class _Body:
     """The expat handlers that read `word/document.xml` into labelled lines."""
 
@@ -473,19 +556,41 @@ class _Body:
         self.tables = 0  # tables open around the current element
         self.paragraphs = 0  # paragraphs open around the current element
         self.fallback = 0  # markup-compatibility fallbacks open around it
+        self.former = 0  # former properties open around it
+        self.equations = 0  # equations open around it
         self.block: _Block | None = None
 
     def _parent(self) -> str:
         return self.stack[-1] if self.stack else ""
 
+    def _placed(self) -> _Block:
+        """The line that holds what the current element shows, or the document's refusal when no line does, since what
+        it shows would be lost."""
+        if self.block is None or not self.paragraphs or self.former:
+            raise _outside()
+        return self.block
+
     def start(self, name: str, attributes: dict[str, str]) -> None:
         parent = self._parent()
         self.stack.append(name)
-        if name == FALLBACK:
-            self.fallback += 1
-        if self.fallback or not name.startswith(WORD):
+        self.fallback += name == FALLBACK
+        self.former += name in FORMER_PROPERTIES
+        if self.fallback:
             return
-        local = name[len(WORD) :]
+        if name in SYMBOLS:
+            code, font = (attributes.get(SYMBOLS[name] + attribute, "") for attribute in ("char", "font"))
+            self._placed().add(f"[symbol {code} of font {font}]")
+        elif name == EQUATION:
+            self._placed().add("[equation ")
+            self.equations += 1
+        elif self.former:
+            return
+        elif name.startswith(MATH):
+            self._start_math(name[len(MATH) :], parent, attributes)
+        elif name.startswith(WORD):
+            self._start_word(name[len(WORD) :], parent, attributes)
+
+    def _start_word(self, local: str, parent: str, attributes: dict[str, str]) -> None:
         if local == "tbl":
             if not self.tables and not self.paragraphs:
                 self.number += 1
@@ -502,46 +607,53 @@ class _Body:
                 self.block.pending = True
             self.paragraphs += 1
         elif self.block is not None:
-            self._mark(local, parent, attributes)
+            self._mark(self.block, local, parent, attributes.get(WORD + "val", ""))
 
-    def _mark(self, local: str, parent: str, attributes: dict[str, str]) -> None:
+    def _start_math(self, local: str, parent: str, attributes: dict[str, str]) -> None:
+        """What an element of an equation adds to its line: a part of the structure opens as its name and a bracket,
+        and a property is its name and its value, such as the sign a sum is drawn with, which no text holds."""
+        if not self.equations or self.block is None or parent == MATH + "rPr":
+            return
+        gap = "" if self.block.parts and self.block.parts[-1].endswith("(") else " "
+        if _is_structure(local, parent):
+            self.block.add(f"{gap}{local}(")
+        elif parent.endswith("Pr") and not local.endswith("Pr"):
+            value = attributes.get(MATH + "val")
+            self.block.add(f"{gap}{local} " if value is None else f"{gap}{local}={value} ")
+
+    def _mark(self, block: _Block, local: str, parent: str, value: str) -> None:
         """What an element inside the line adds to it: a paragraph property of a top-level paragraph, a tracked
         change's opening marker, or the text a tab, break, or hyphen stands for."""
-        block = self.block
-        if block is None:
-            return
-        value = attributes.get(WORD + "val", "")
-        properties = parent == WORD + "pPr" and self.paragraphs == 1 and not self.tables
-        if properties and local == "pStyle":
-            block.style = value
-        elif properties and local == "outlineLvl" and (level := _number(value)) is not None:
-            block.outline = level
-        elif local == "ilvl" and parent == WORD + "numPr" and self.paragraphs == 1 and not self.tables:
-            block.list_level = _number(value) or 0
-        elif local == "numPr" and parent == WORD + "pPr" and self.paragraphs == 1 and not self.tables:
-            block.list_level = block.list_level or 0
-        elif local == "numId" and parent == WORD + "numPr" and value == "0":
-            block.list_level = None  # numbering zero takes a paragraph out of a list
-        elif parent.endswith("Pr"):
-            return  # a property, such as a change to a run's formatting, adds no text
+        if parent.endswith("Pr"):
+            # A property, such as a change to a run's formatting, adds no text.
+            if self.paragraphs == 1 and not self.tables:
+                _set_property(block, local, parent, value)
         elif local in {"ins", "moveTo"}:
             block.add("{+")
         elif local in {"del", "moveFrom"}:
             block.add("[-")
-        elif local in {"tab", "br", "cr"} and parent == WORD + "r":
+        elif local in {"tab", "ptab", "br", "cr"} and parent in RUNS:
             block.add(" ")
-        elif local == "noBreakHyphen" and parent == WORD + "r":
+        elif local == "noBreakHyphen" and parent in RUNS:
             block.add("-")
 
     def end(self, name: str) -> None:
         self.stack.pop()
-        if name == FALLBACK:
-            self.fallback -= 1
+        inside = self.fallback or self.former
+        self.fallback -= name == FALLBACK
+        self.former -= name in FORMER_PROPERTIES
+        if inside:
             return
-        if self.fallback or not name.startswith(WORD):
-            return
-        local = name[len(WORD) :]
-        block = self.block
+        if name == EQUATION:
+            self.equations -= 1
+            self._placed().add("]")
+        elif name.startswith(MATH):
+            if self.equations and self.block is not None and _is_structure(name[len(MATH) :], self._parent()):
+                self.block.add(")")
+        elif name.startswith(WORD):
+            self._end_word(name[len(WORD) :], self.block)
+
+    def _end_word(self, local: str, block: _Block | None) -> None:
         if local == "tbl":
             self.tables -= 1
         elif local == "p":
@@ -551,6 +663,8 @@ class _Body:
         elif local == "tc" and block is not None and block.cells is not None and self.tables == 1:
             block.cells.append(block.take_cell())
         elif local == "tr" and block is not None and block.cells is not None and self.tables == 1:
+            if block.take_cell():  # what follows the last cell
+                raise _outside()
             if any(block.cells):
                 self.lines.append((block.label, "| " + " | ".join(block.cells) + " |"))
             self.block = None
@@ -576,9 +690,11 @@ class _Body:
         self.lines.append((block.label, text))
 
     def text(self, data: str) -> None:
-        if self.fallback or self.block is None or not self.stack:
+        if self.fallback or self._parent() not in TEXTS:
             return
-        if self.stack[-1] in {WORD + "t", WORD + "delText"}:
+        if data.strip():
+            self._placed().add(data)
+        elif self.block is not None and self.paragraphs and not self.former:
             self.block.add(data)
 
 

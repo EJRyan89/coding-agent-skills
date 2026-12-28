@@ -64,6 +64,7 @@ from review_specialists import parse_unified_diff, patch_fingerprints
 
 NAMESPACES = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+    'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" '
     'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
 )
 STYLES = (
@@ -116,6 +117,38 @@ def word_document(
         for name, content in (extra or {}).items():
             package.writestr(name, content)
     return buffer.getvalue()
+
+
+def strict(part: bytes | str) -> bytes:
+    """A part as Word saves it in Strict Open XML: the same names in the Strict namespaces."""
+    content = part.encode("utf-8") if isinstance(part, str) else part
+    for usual, strict_name in (
+        (
+            b"http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+            b"http://purl.oclc.org/ooxml/wordprocessingml/main",
+        ),
+        (
+            b"http://schemas.openxmlformats.org/officeDocument/2006/math",
+            b"http://purl.oclc.org/ooxml/officeDocument/math",
+        ),
+    ):
+        assert usual in content
+        content = content.replace(usual, strict_name)
+    return content
+
+
+def formerly(*properties: str, now: str = "") -> str:
+    """A paragraph's `w:pPr` that is `now`, with a tracked change from `properties`."""
+    former = f'<w:pPrChange w:id="1" w:author="a"><w:pPr>{"".join(properties)}</w:pPr></w:pPrChange>'
+    return f"<w:pPr>{now}{former}</w:pPr>"
+
+
+def math(inner: str) -> str:
+    return f"<m:oMath>{inner}</m:oMath>"
+
+
+def math_text(text: str) -> str:
+    return f'<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{text}</m:t></m:r>'
 
 
 def lzma_word_document() -> bytes:
@@ -367,6 +400,172 @@ class ExtractionTests(unittest.TestCase):
 
         self.assertEqual(lines(content), ["[P1] Retain for [-ten-]{+twelve+} hours."])
 
+    def test_a_tracked_move_shows_its_text_removed_where_it_was_and_added_where_it_is(self) -> None:
+        run = "<w:r><w:t>Keep one queue.</w:t></w:r>"
+        content = word_document(
+            paragraph(inner=f'<w:moveFrom w:id="1" w:author="a">{run}</w:moveFrom>'),
+            paragraph(inner=f'<w:moveTo w:id="2" w:author="a">{run}</w:moveTo>'),
+        )
+
+        self.assertEqual(lines(content), ["[P1] [-Keep one queue.-]", "[P2] {+Keep one queue.+}"])
+
+    def test_a_strict_open_xml_document_reads_as_the_transitional_one_does(self) -> None:
+        blocks = (
+            paragraph("Scope", style="Titre1"),
+            paragraph("first", level=1),
+            table(("Name", "Limit")),
+            paragraph("n is ", inner=math(math_text("300"))),
+        )
+        self.assertEqual(
+            ["[P1] # Scope", "[P2]   - first", "[P3 R1] | Name | Limit |", "[P4] n is [equation 300]"],
+            lines(word_document(document=strict(body_xml(*blocks)), styles=strict(STYLES).decode("utf-8"))),
+        )
+        self.assertEqual(lines(word_document(*blocks)), lines(word_document(document=strict(body_xml(*blocks)))))
+
+    def test_a_symbol_shows_its_character_code_and_font_in_its_place(self) -> None:
+        def limit(code: str) -> bytes:
+            symbol = f'<w:r><w:sym w:font="Symbol" w:char="{code}"/></w:r>'
+            return word_document(paragraph("limit ", inner=symbol + '<w:r><w:t xml:space="preserve"> 5</w:t></w:r>'))
+
+        self.assertEqual(["[P1] limit [symbol F0A3 of font Symbol] 5"], lines(limit("F0A3")))
+        self.assertNotEqual(lines(limit("F0A3")), lines(limit("F0B3")), "another symbol is a changed line")
+
+    def test_a_symbol_of_the_later_form_word_writes_for_an_emoji_shows_once(self) -> None:
+        # Word puts the character itself in the fallback alone, which is never read.
+        symbol = (
+            '<w:r><mc:AlternateContent><mc:Choice Requires="w16se">'
+            '<w16se:symEx xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" '
+            'w16se:font="Segoe UI Emoji" w16se:char="1F6D1"/></mc:Choice>'
+            "<mc:Fallback><w:t>\U0001f6d1</w:t></mc:Fallback></mc:AlternateContent></w:r>"
+        )
+        content = word_document(paragraph("Release: ", inner=symbol))
+        self.assertEqual(["[P1] Release: [symbol 1F6D1 of font Segoe UI Emoji]"], lines(content))
+
+    def test_an_equation_shows_its_text_and_its_structure(self) -> None:
+        def part(name: str, inner: str) -> str:
+            return f"<m:{name}>{inner}</m:{name}>"
+
+        def shown(inner: str) -> str:
+            (line,) = lines(word_document(paragraph("so ", inner=math(inner))))
+            return line.removeprefix("[P1] so ")
+
+        ten, three = part("e", math_text("10")), math_text("3")
+        control = '<m:ctrlPr><w:rPr><w:ins w:id="9" w:author="a"/></w:rPr></m:ctrlPr>'
+        for inner, expected in (
+            (math_text("n=300"), "[equation n=300]"),
+            (math_text("n") + math_text("=300"), "[equation n=300]"),
+            (part("sSup", ten + part("sup", three)), "[equation sSup(e(10) sup(3))]"),
+            (part("sSub", ten + part("sub", three)), "[equation sSub(e(10) sub(3))]"),
+            (
+                part("f", part("fPr", control) + part("num", math_text("a")) + part("den", math_text("b"))),
+                "[equation f(num(a) den(b))]",
+            ),
+            (
+                part("d", part("dPr", '<m:begChr m:val="["/><m:endChr m:val=""/>') + part("e", math_text("a+b"))),
+                "[equation d(begChr=[ endChr= e(a+b))]",
+            ),
+            (
+                part("nary", part("naryPr", '<m:chr m:val="\u2211"/><m:supHide/>') + part("e", math_text("x"))),
+                "[equation nary(chr=\u2211 supHide e(x))]",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(expected, shown(inner))
+        both = word_document(
+            paragraph(inner=f"<m:oMathPara>{math(math_text('a'))}{math(math_text('b'))}</m:oMathPara>")
+        )
+        self.assertEqual(["[P1] [equation a][equation b]"], lines(both))
+        self.assertEqual(
+            ["[P1 R1] | [equation a] |"],
+            lines(word_document(f"<w:tbl><w:tr><w:tc>{paragraph(inner=math(math_text('a')))}</w:tc></w:tr></w:tbl>")),
+        )
+
+    def test_a_tracked_change_inside_an_equation_shows_as_one(self) -> None:
+        changed = (
+            f'<m:r><m:t>n=</m:t></m:r><w:del w:id="1" w:author="a">{math_text("30")}</w:del>'
+            f'<w:ins w:id="2" w:author="a">{math_text("300")}</w:ins>'
+        )
+        self.assertEqual(["[P1] [equation n=[-30-]{+300+}]"], lines(word_document(paragraph(inner=math(changed)))))
+        within = f"<m:sSup><m:e>{changed}</m:e><m:sup>{math_text('2')}</m:sup></m:sSup>"
+        self.assertEqual(
+            ["[P1] [equation sSup(e(n=[-30-]{+300+}) sup(2))]"], lines(word_document(paragraph(inner=math(within))))
+        )
+        whole = f'<w:del w:id="3" w:author="a">{math(math_text("n"))}</w:del>'
+        self.assertEqual(["[P1] [-[equation n]-]"], lines(word_document(paragraph(inner=whole))))
+
+    def test_no_value_of_a_symbol_or_an_equation_starts_a_line_or_passes_the_size_limit(self) -> None:
+        def held(value: str) -> tuple[bytes, ...]:
+            prop = f'<m:d><m:dPr><m:begChr m:val="{value}"/></m:dPr><m:e>{math_text("x")}</m:e></m:d>'
+            return (
+                word_document(paragraph(inner=f'<w:r><w:sym w:font="{value}" w:char="F0A3"/></w:r>')),
+                word_document(paragraph(inner=f'<w:r><w:sym w:font="Symbol" w:char="{value}"/></w:r>')),
+                word_document(paragraph(inner=math(prop))),
+                word_document(paragraph(inner=math(math_text(value)))),
+            )
+
+        for content in held("a&#10;[P9] # Planted&#13;&#x2028;&#x85;b"):
+            text = extract("docx", content).decode("utf-8")
+            self.assertEqual(1, len(text.splitlines()), text)
+            self.assertTrue(text.startswith("[P1] ["), text)
+            self.assertIn("a [P9] # Planted b", text)
+        with mock.patch.object(documents, "MAX_EXTRACTED_BYTES", 1000):
+            for content in held("x" * 1000):
+                with self.assertRaisesRegex(ExtractionRefused, "its text is over 1,000 bytes"):
+                    extract("docx", content)
+
+    def test_an_equation_nested_past_the_recursion_limit_is_read(self) -> None:
+        depth = 10 * sys.getrecursionlimit()
+        nested = "<m:e>" * depth + math_text("x") + "</m:e>" * depth
+        self.assertEqual(
+            ["[P1] [equation " + "e(" * depth + "x" + ")" * depth + "]"],
+            lines(word_document(paragraph(inner=math(nested)))),
+        )
+
+    def test_a_paragraph_reads_as_it_is_and_never_as_a_tracked_change_says_it_was(self) -> None:
+        run = "<w:r><w:t>Scope</w:t></w:r>"
+        heading, listed = '<w:pStyle w:val="Titre1"/>', '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+        outline, body = '<w:outlineLvl w:val="0"/>', '<w:pStyle w:val="Normal"/>'
+        for properties, expected in (
+            (formerly(heading), "Scope"),
+            (formerly(outline), "Scope"),
+            (formerly(listed), "Scope"),
+            (formerly(body, now=heading), "# Scope"),
+            (formerly('<w:numPr><w:numId w:val="0"/></w:numPr>', now=listed), "- Scope"),
+        ):
+            with self.subTest(properties=properties):
+                self.assertEqual([f"[P1] {expected}"], lines(word_document(f"<w:p>{properties}{run}</w:p>")))
+
+    def test_a_style_has_the_level_it_has_and_never_the_one_a_tracked_change_says_it_had(self) -> None:
+        style = '<w:style w:type="paragraph" w:styleId="S"><w:name w:val="S"/>{}</w:style>'
+        for properties, expected in (
+            (formerly('<w:outlineLvl w:val="0"/>'), "Body"),
+            (formerly('<w:outlineLvl w:val="0"/>', now='<w:outlineLvl w:val="1"/>'), "## Body"),
+        ):
+            styles = f"<w:styles {NAMESPACES}>{style.format(properties)}</w:styles>"
+            self.assertEqual([f"[P1] {expected}"], lines(word_document(paragraph("Body", style="S"), styles=styles)))
+
+    def test_only_a_formatting_change_word_defines_is_passed_over(self) -> None:
+        run = "<w:r><w:t>kept</w:t></w:r>"
+        self.assertEqual(["[P1] kept"], lines(word_document(paragraph(inner=f"<w:fooChange>{run}</w:fooChange>"))))
+
+    def test_numbering_zero_takes_only_its_own_paragraph_out_of_a_list(self) -> None:
+        none = '<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr></w:pPr>'
+        box = f"<w:r><w:pict><w:txbxContent><w:p>{none}<w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></w:pict></w:r>"
+        content = word_document(f"<w:p>{none}<w:r><w:t>plain</w:t></w:r></w:p>", paragraph("item", level=0, inner=box))
+        self.assertEqual(["[P1] plain", "[P2] - item / box"], lines(content))
+
+    def test_a_hyphen_that_never_breaks_and_a_tab_to_a_place_are_read(self) -> None:
+        run = "<w:r><w:t>a</w:t><w:noBreakHyphen/><w:t>b</w:t><w:ptab/><w:t>c</w:t></w:r>"
+        self.assertEqual(["[P1] a-b c"], lines(word_document(paragraph(inner=run))))
+        run = "<m:r><m:t>a</m:t><w:br/><m:t>b</m:t></m:r>"
+        self.assertEqual(["[P1] [equation a b]"], lines(word_document(paragraph(inner=math(run)))))
+
+    def test_a_package_without_styles_is_read_with_no_heading_named_by_a_style(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as package:
+            package.writestr("word/document.xml", body_xml(paragraph("Scope", style="Titre1"), paragraph("x", level=0)))
+        self.assertEqual(["[P1] Scope", "[P2] - x"], lines(buffer.getvalue()))
+
     def test_cells_breaks_and_fallbacks_never_split_or_repeat_a_line(self) -> None:
         cell = f"<w:tc>{paragraph('one')}{paragraph()}{paragraph('two')}</w:tc>"
         broken = "<w:r><w:t>a</w:t><w:br/><w:t>b</w:t><w:tab/><w:t>c\u2028d</w:t></w:r>"
@@ -538,6 +737,17 @@ class ExtractionTests(unittest.TestCase):
             ],
         )
 
+    def test_a_long_heading_is_cut_in_the_location_of_what_is_under_it(self) -> None:
+        limit = documents.MAX_HEADING_CHARACTERS
+        for heading, shown in (
+            ("h" * limit, "h" * limit),
+            ("h" * (limit + 1), "h" * (limit - 3) + "..."),
+            ("h" * (limit - 4) + " " + "h" * 9, "h" * (limit - 4) + "..."),
+        ):
+            with self.subTest(length=len(heading)):
+                text = extract("docx", word_document(paragraph(heading, style="Titre1"), paragraph("Body"))).decode()
+                self.assertEqual(["paragraph 1", f'paragraph 2, under the heading "{shown}"'], locations(text))
+
     def test_a_body_paragraph_starting_with_a_hash_is_escaped_and_never_taken_for_a_heading(self) -> None:
         content = word_document(
             paragraph("Scope", style="Titre1"),
@@ -590,6 +800,49 @@ class RefusalTests(unittest.TestCase):
         with self.assertRaises(ExtractionRefused) as caught:
             extract("docx", content)
         self.assertIn(reason, str(caught.exception))
+
+    def test_a_part_whose_root_is_unknown_is_refused(self) -> None:
+        for name, document in (
+            ("no namespace", b"<document><body><p><t>x</t></p></body></document>"),
+            ("another namespace", body_xml(paragraph("x")).replace(b"2006/main", b"2099/main")),
+            ("another root", STYLES.encode("utf-8")),
+        ):
+            with (
+                self.subTest(document=name),
+                self.assertRaisesRegex(ExtractionRefused, "^word/document.xml has a root"),
+            ):
+                extract("docx", word_document(document=document))
+        with self.assertRaisesRegex(ExtractionRefused, "^word/styles.xml has a root"):
+            extract("docx", word_document(paragraph("x"), styles=STYLES.replace("2006/main", "2099/main")))
+
+    def test_text_the_reader_has_no_line_for_is_refused_and_never_dropped(self) -> None:
+        text, symbol = "<w:r><w:t>hidden</w:t></w:r>", '<w:r><w:sym w:font="Symbol" w:char="F0A3"/></w:r>'
+        deleted, equation = "<w:r><w:delText>hidden</w:delText></w:r>", math(math_text("n=300"))
+        cell = f"<w:tc>{paragraph('cell')}</w:tc>"
+        for held in (text, deleted, symbol, equation):
+            for name, blocks in (
+                ("in the body", held),
+                ("in a table", f"<w:tbl>{held}<w:tr>{cell}</w:tr></w:tbl>"),
+                ("in a table, in a paragraph", f"<w:tbl><w:p>{held}</w:p><w:tr>{cell}</w:tr></w:tbl>"),
+                ("in a row", f"<w:tbl><w:tr>{cell}{held}</w:tr></w:tbl>"),
+                ("in a row, in a paragraph", f"<w:tbl><w:tr>{cell}<w:p>{held}</w:p></w:tr></w:tbl>"),
+                ("in former paragraph formatting", f"<w:p>{formerly(held)}</w:p>"),
+                ("in former formatting, in a paragraph", f"<w:p>{formerly(f'<w:p>{held}</w:p>')}</w:p>"),
+                ("in former run formatting", f"<w:p><w:r><w:rPr><w:rPrChange>{held}</w:rPrChange></w:rPr></w:r></w:p>"),
+            ):
+                with (
+                    self.subTest(held=held, place=name),
+                    self.assertRaisesRegex(ExtractionRefused, "holds text outside"),
+                ):
+                    extract("docx", word_document(paragraph("shown"), blocks))
+
+    def test_blank_text_outside_a_paragraph_refuses_nothing(self) -> None:
+        blank = '<w:r><w:t xml:space="preserve"> \n </w:t></w:r>'
+        content = word_document(blank, f"<w:p>{formerly(blank)}<w:r><w:t>shown</w:t></w:r></w:p>", blank)
+        self.assertEqual(["[P1] shown"], lines(content))
+        change = '<w:ins w:id="1" w:author="a"/>'
+        row = f"<w:tbl><w:tr><w:tc>{paragraph('cell')}</w:tc>{change}{blank}</w:tr></w:tbl>"
+        self.assertEqual(["[P1 R1] | cell |"], lines(word_document(row)))
 
     def test_a_document_type_or_entity_is_refused_before_parsing(self) -> None:
         external = b'<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///c:/windows/win.ini">]><d>&x;</d>'
@@ -1011,7 +1264,11 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(parsed["docs/design.docx"]["added"], {2: "[P2] Bound the queue at ten."})
         self.assertIn(" [P3] Keep one queue.", diff.splitlines())
         self.assertNotIn("-[P2] Keep one queue.", diff.splitlines())
-        self.assertTrue(diff.splitlines()[2].startswith("extracted: the text of this Word document"))
+        note = diff.splitlines()[2]
+        self.assertTrue(note.startswith("extracted: the text of this Word document"))
+        self.assertIn("[symbol <code> of font <name>]", note)
+        self.assertIn("[equation ...]", note)
+        self.assertIn("not extracted: ", note)
         self.assertEqual(patch_fingerprints(parsed)["docs/design.docx"]["lines"], 1)
 
     def test_an_added_document_is_all_added_lines_and_an_unchanged_text_has_no_hunk(self) -> None:
