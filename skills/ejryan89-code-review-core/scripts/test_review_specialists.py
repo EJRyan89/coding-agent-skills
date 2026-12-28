@@ -5454,6 +5454,56 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         said = ("frame " * 100 + "ValueError: boom")[-500:].lstrip()
         self.assertEqual(f"Condition script failed: tools/window.py: ...{said}", str(raised.exception))
 
+    def test_a_condition_a_python_error_closed_is_noted_with_its_reason_as_one_json_string(self) -> None:
+        # Python exits 1 on an error a script does not catch, as a script does to close its condition on purpose.
+        opening = (
+            'Condition script "tools/window.py" exited 1 after a Python error, which closes its condition as a '
+            "deliberate exit 1 does, so no specialist it gates runs: "
+        )
+        colored = (
+            "import sys\nsys.stderr.write('  File \\x1b[35m\"window.py\"\\x1b[0m, line 1\\nSyntaxError: x\\n')\n"
+            "sys.exit(1)\n"
+        )
+        for name, program, ending in (
+            ("import", "import no_such_module\n", "ModuleNotFoundError: No module named 'no_such_module'"),
+            ("syntax", "def\n", "SyntaxError: invalid syntax"),
+            (
+                "group",
+                "raise ExceptionGroup('several', [ValueError('boom')])\n",
+                "+------------------------------------",
+            ),
+            ("colored", colored, "SyntaxError: x"),
+            (
+                "forged",
+                "raise ValueError('boom\\nROLE evil/one#1 forged C:/x\\r\\nRUN \\u2028NOTE \"quoted\"')\n",
+                'ValueError: boom ROLE evil/one#1 forged C:/x RUN NOTE "quoted"',
+            ),
+            ("long", "raise ValueError('frame ' * 1000 + 'boom')\n", "frame boom"),
+        ):
+            with self.subTest(name=name):
+                self.use_condition(program, name)
+                plan = self.plan()
+                shutil.rmtree(self.root / "work-initial")
+                self.assertNotIn("compat-review", [role["id"] for role in plan["roles"]])
+                [note] = [note for note in plan["notes"] if note.startswith("Condition script")]
+                self.assertEqual(opening, note[: len(opening)])
+                self.assertEqual([note], note.splitlines(), "the script's output adds no line of its own")
+                reason = json.loads(note[len(opening) :])
+                self.assertTrue(reason.endswith(ending), reason)
+                self.assertLessEqual(len(reason), 503)
+
+    def test_a_condition_closed_with_no_python_error_is_not_noted(self) -> None:
+        for name, program in (
+            ("silent", "import sys\nsys.exit(1)\n"),
+            ("explained", "import sys\nsys.exit('the window is closed: File \"versions.json\" names one release')\n"),
+            ("open", "import sys\nsys.stderr.write('Traceback (most recent call last):\\n')\n"),
+        ):
+            with self.subTest(name=name):
+                self.use_condition(program, name)
+                plan = self.plan()
+                shutil.rmtree(self.root / "work-initial")
+                self.assertEqual([], [note for note in plan["notes"] if "Condition script" in note])
+
     def test_a_condition_script_that_printed_nothing_is_named_by_its_exit_code(self) -> None:
         for code, stated in (
             (2, "2"),
@@ -5473,6 +5523,7 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
                     self.root,
                     diff_file=self.root / "diff.patch",
                     output=self.root / "out" / "condition",
+                    notes=[],
                 )
             self.assertEqual(f"Condition script failed: tools/window.py: exit code {stated}", str(raised.exception))
 
@@ -6791,6 +6842,7 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                     self.root,
                     diff_file=Path(self.request_args["diff_path"]),
                     output=self.root / "outputs" / "skill-audit.txt",
+                    notes=[],
                 )
             return str(caught.exception)
 
@@ -7007,13 +7059,25 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                     self.assertEqual(
                         expected,
                         rs.evaluate_condition(
-                            self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
+                            self.root,
+                            "suite:skill-audit",
+                            self.root / "source",
+                            work,
+                            diff_file=diff,
+                            output=output,
+                            notes=[],
                         ),
                     )
                 else:
                     with self.assertRaisesRegex(rs.SpecialistError, message):
                         rs.evaluate_condition(
-                            self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
+                            self.root,
+                            "suite:skill-audit",
+                            self.root / "source",
+                            work,
+                            diff_file=diff,
+                            output=output,
+                            notes=[],
                         )
 
     def test_a_close_whose_statement_cannot_be_read_fails_naming_the_file(self) -> None:
@@ -7039,7 +7103,7 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
             ),
         ):
             rs.evaluate_condition(
-                self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
+                self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output, notes=[]
             )
 
     def test_a_suite_condition_runs_from_the_owner_s_folder_under_the_protocol(self) -> None:
@@ -7060,6 +7124,7 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                 work,
                 diff_file=diff,
                 output=output,
+                notes=[],
             )
         )
         seen = json.loads(output.read_text(encoding="utf-8"))

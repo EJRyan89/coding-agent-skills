@@ -479,13 +479,15 @@ def _route_condition(
     work: Path,
     diff_file: Path,
     results: dict[str, bool],
+    notes: list[str],
     services: Services,
     exclude: Sequence[str] = (),
 ) -> bool:
     """Evaluate one routing condition on the pull request's source snapshot, taken on first use as a review takes it,
     and record it: lazy, holding the paths the conditions routing runs declare they read, when each declares them.
-    The script is given the pull request's diff, `diff_file`, and a file to write, as a review gives them. A snapshot
-    folder it cannot stat, or something other than a folder in its place, raises, never read as not yet taken."""
+    The script is given the pull request's diff, `diff_file`, and a file to write, as a review gives them, and `notes`
+    gains what `evaluate_condition` notes of it. A snapshot folder it cannot stat, or something other than a folder in
+    its place, raises, never read as not yet taken."""
     if not file_presence.is_directory(source):
         reads = condition_reads(manifest, changed, renamed)
         materialize_source_snapshot(
@@ -501,7 +503,9 @@ def _route_condition(
     work.mkdir(exist_ok=True)
     output = work / f"{name}.txt"
     script = manifest["conditions"][name]["script"]
-    results[name] = evaluate_condition(reviewer_root, script, source, work, diff_file=diff_file, output=output)
+    results[name] = evaluate_condition(
+        reviewer_root, script, source, work, diff_file=diff_file, output=output, notes=notes
+    )
     return results[name]
 
 
@@ -686,6 +690,7 @@ def _routing_lines(
     each title route's result, each condition's, each route with its settings, and the changed files no specialist
     matches."""
     results: dict[str, bool] = {}
+    notes: list[str] = []
     condition = functools.partial(
         _route_condition,
         checkout=routing.checkout,
@@ -699,6 +704,7 @@ def _routing_lines(
         work=routing.scratch / f"conditions-{routing.target}",
         diff_file=routing.diff_file,
         results=results,
+        notes=notes,
         services=routing.services,
         exclude=routing.exclude,
     )
@@ -709,6 +715,7 @@ def _routing_lines(
         if "title_types" in specialist
     ]
     lines.extend(f"CONDITION {name} {'open' if value else 'closed'}" for name, value in results.items())
+    lines.extend(f"NOTE {note}" for note in notes)
     specialists = {specialist["id"]: specialist for specialist in manifest["specialists"]}
     for identity, files in routes.items():
         model, note = specialist_model(specialists[identity], routing.reviewer_root)

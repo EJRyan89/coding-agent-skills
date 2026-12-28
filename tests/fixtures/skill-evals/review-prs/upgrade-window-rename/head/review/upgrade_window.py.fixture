@@ -27,7 +27,7 @@ def main() -> int:
     try:
         versions = json.loads((arguments.source_root / "deploy" / "versions.json").read_text(encoding="utf-8"))
         oldest, current = release(versions["oldest_supported"]), release(versions["current"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         print(f"cannot read deploy/versions.json: {exc}", file=sys.stderr)
         return 2
     return 0 if oldest < current else 1
