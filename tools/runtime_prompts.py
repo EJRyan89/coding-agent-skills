@@ -36,13 +36,11 @@ from console import run_main
 import argparse
 import contextlib
 import dataclasses
-import importlib.util
 import os
 import re
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from types import ModuleType
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -69,7 +67,7 @@ import review_synthesis
 from executable_locator import PYTHON
 from git_client import GitClient
 
-from tools import skill_evals_runs, skill_evals_scenarios
+from tools import audit_areas, skill_evals_runs, skill_evals_scenarios
 from tools.checkout import checkout_root
 from tools.stale_lines import report
 
@@ -89,12 +87,6 @@ SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
 INSIGHTS_FIXTURE = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "review-insights" / "synthesis"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
-# The audit-repository repository skill's script, whose briefs its readers follow. A repository skill is no sibling
-# sibling_scripts reaches, so its module is loaded from its file and never put on sys.path.
-AUDIT_REPOSITORY_SCRIPT = REPOSITORY_ROOT / ".claude" / "skills" / "audit-repository" / "scripts"
-AUDIT_REPOSITORY_SCRIPT /= "audit_repository.py"
-# The name its module is registered under, which no import of the script or anything else uses.
-AUDIT_REPOSITORY_MODULE = "_runtime_prompts_audit_repository"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
 # A placeholder for the throwaway folder or the checkout and the rest of the path that follows it.
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
@@ -113,15 +105,6 @@ TRACKED_WRITES_ALLOWED = {
     "unlink": "removes a sample no role renders any more, after refuse_linked_folders refuses a link on the way to it",
     "rmdir": "removes a role's folder no sample is left in, after refuse_linked_folders refuses a link on the "
     "way to it",
-}
-
-
-INDIRECTION_ALLOWED = {
-    "_audit_repository_module": (
-        "loads audit-repository's script from its file, since a repository skill is no sibling sibling_scripts "
-        "reaches and validation's mypy_path names only a skills/<name>/scripts directory on sys.path; the file is "
-        "named by AUDIT_REPOSITORY_SCRIPT, a literal path"
-    ),
 }
 
 
@@ -275,18 +258,6 @@ def review_repository(directory: Path) -> dict[str, str]:
     return prompts
 
 
-def _audit_repository_module() -> ModuleType:
-    """audit-repository's script, registered in sys.modules under a name no import uses before it runs: a
-    dataclass looks its class's module up there when an annotation is a string, as the script's are."""
-    spec = importlib.util.spec_from_file_location(AUDIT_REPOSITORY_MODULE, AUDIT_REPOSITORY_SCRIPT)
-    if spec is None or spec.loader is None:
-        raise RenderError(f"cannot load {AUDIT_REPOSITORY_SCRIPT.as_posix()}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def audit_repository(directory: Path) -> dict[str, str]:
     """The brief of each audit a reader follows, built by the script's own brief writers from fixed inputs in place of
     what git, gh, and the guidance record give a run: the release audit's and the rotation audit's for the deployer
@@ -294,7 +265,10 @@ def audit_repository(directory: Path) -> dict[str, str]:
     merged on its own and one a merge train landed. What an area or a runtime adds is the script's own, so a change to
     it changes the sample; the fixed changes, pages, and fixes stand for a run's, and the commits read as <base-commit>
     and <head-commit>."""
-    module = _audit_repository_module()
+    try:
+        module = audit_areas.load()
+    except ImportError as exc:
+        raise RenderError(str(exc)) from exc
     area, base, head = module.DEPLOYER, "<base-commit>", "<head-commit>"
     changes = [module.Change("M", "deployer/pipeline.py"), module.Change("A", "deployer/plan.py")]
     pages = [

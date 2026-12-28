@@ -32,7 +32,7 @@ from presence_denial import denied as stat_denied
 from review_run import Services
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 
-from tools import runtime_prompts
+from tools import audit_areas, runtime_prompts
 
 # The AppleDouble header macOS opens each `._<name>` sidecar with on a FAT, exFAT, or SMB volume, written out
 # independently of apple_double.HEADER, and a sidecar's first bytes, planted so a test holds on every platform.
@@ -213,36 +213,12 @@ class RuntimePromptsTestCase(unittest.TestCase):
             with self.subTest(spec=spec), mock.patch("importlib.util.spec_from_file_location", return_value=spec):
                 with self.assertRaises(runtime_prompts.RenderError) as raised:
                     runtime_prompts.audit_repository(self.root)
-                self.assertEqual(
-                    f"cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}", str(raised.exception)
-                )
+                self.assertEqual(f"cannot load {audit_areas.SCRIPT.as_posix()}", str(raised.exception))
                 code, stdout, stderr = self.run_main({"audit-repository": runtime_prompts.audit_repository})
                 self.assertEqual(
-                    (2, "", f"FAILED cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}\n"),
+                    (2, "", f"FAILED cannot load {audit_areas.SCRIPT.as_posix()}\n"),
                     (code, stdout, stderr),
                 )
-
-    def test_the_audit_repository_script_is_registered_under_its_own_name_while_it_runs(self) -> None:
-        # A dataclass looks its class's module up in sys.modules when an annotation is a string, so a script run before
-        # it is registered fails at its first such dataclass.
-        script = self.root / "audit_repository.py"
-        script.write_text(
-            "from __future__ import annotations\n"
-            "import sys\n"
-            "from dataclasses import dataclass\n"
-            "REGISTERED = sys.modules.get(__name__)\n"
-            "@dataclass(frozen=True)\n"
-            "class Change:\n"
-            "    status: str\n",
-            encoding="utf-8",
-        )
-        name = "_runtime_prompts_audit_repository"
-        self.addCleanup(sys.modules.pop, name, None)
-        with mock.patch.object(runtime_prompts, "AUDIT_REPOSITORY_SCRIPT", script):
-            module = runtime_prompts._audit_repository_module()
-        self.assertEqual(name, module.__name__)
-        self.assertIs(module, module.REGISTERED)
-        self.assertEqual("M", module.Change("M").status)
 
     def test_each_missing_stale_or_extra_sample_prints_a_stale_line_and_exits_1(self) -> None:
         # The bare problem printed alone, where its sibling tools print STALE lines change-skill reads.

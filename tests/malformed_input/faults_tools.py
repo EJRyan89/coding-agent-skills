@@ -41,6 +41,9 @@ STALE_RULES = (
     "skills/ejryan89-code-review-core/references/skill-audit/delegation-and-model.md",
 )
 STALE_SHIMS = (".agents/skills/audit-repository/SKILL.md", ".agents/skills/review-repository/agents/openai.yaml")
+# The outside-review record in the fixture's linked worktree, and the prompt folder of the clone a run was made in.
+OUTSIDE_REVIEWS = "{work}/linked/docs/outside-reviews.json"
+PROMPTED = "{work}/prompted/.outside-review"
 EVALUATED = "tests/fixtures/skill-evals/review-prs/clean-change"
 # What a fixture's search path starts with so that skill_evals finds a Claude Code, which nothing starts: the search
 # path the suite runs with follows it, so git is still found, braces escaped for the arguments' formatting.
@@ -68,6 +71,30 @@ def tagged_checkout(fixture: Fixture) -> None:
     marketplace = (fixture.checkout / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
     for tag in {TAG, *re.findall(r"/releases/download/(v\d+\.\d+\.\d+)/", marketplace)}:
         fixture.git("tag", "-f", tag, folder=fixture.checkout)
+
+
+def outside_review(fixture: Fixture) -> None:
+    """A hub, a linked worktree of it holding an outside-review record, and a clone of it one commit ahead. The clone
+    `prompted` was given a prompt for a run whose report covers its one file."""
+    hub, linked = fixture.work / "hub", fixture.work / "linked"
+    files = {"source.json": "{}\n", ".claude/skills/alpha/SKILL.md": "alpha\n", "deployer/plan.py": "plan = 1\n"}
+    fixture.repository(files, folder=hub)
+    start = (hub / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
+    record = hub / "docs" / "outside-reviews.json"
+    record.parent.mkdir()
+    record.write_text(json.dumps({"start": start, "runs": []}) + "\n", encoding="utf-8")
+    (hub / "deployer" / "plan.py").write_text("plan = 2\n", encoding="utf-8")
+    fixture.git("add", "-A", folder=hub)
+    fixture.git("commit", "-q", "-m", "start the record", folder=hub)
+    fixture.git("worktree", "add", "-q", "--detach", str(linked), folder=hub)
+    for name in ("clone", "prompted"):
+        fixture.git("clone", "-q", str(hub), str(fixture.work / name))
+    head = (hub / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
+    folder = fixture.work / "prompted" / ".outside-review"
+    folder.mkdir()
+    run = {"from": {"deployer": start}, "to": head, "whole": None, "repeat": False, "files": ["deployer/plan.py"]}
+    (folder / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    (folder / "report.md").write_text('COVERAGE read "deployer/plan.py"\n', encoding="utf-8")
 
 
 def gate_folder(fixture: Fixture) -> None:
@@ -319,6 +346,34 @@ DRIVERS: list[Driver] = [
         inputs=("{checkout}/.claude-plugin/marketplace.json",),
         git=True,
         from_checkout=True,
+    ),
+    Driver(
+        "tools/outside_review.py",
+        "due",
+        ("due", "--root", "{work}/linked"),
+        prepare=outside_review,
+        inputs=(OUTSIDE_REVIEWS,),
+        git=True,
+    ),
+    Driver(
+        "tools/outside_review.py",
+        "prompt",
+        ("prompt", "deployer", "--root", "{work}/linked", "--clone", "{work}/clone"),
+        prepare=outside_review,
+        inputs=(OUTSIDE_REVIEWS,),
+        git=True,
+    ),
+    Driver(
+        "tools/outside_review.py",
+        "record",
+        (
+            *("record", "--root", "{work}/linked", "--clone", "{work}/prompted", "--agent", "codex", "--minutes", "9"),
+            *("--report", f"{PROMPTED}/report.md", "--reported", "1", "--confirmed", "1", "--missed", "0"),
+        ),
+        prepare=outside_review,
+        inputs=(OUTSIDE_REVIEWS, f"{PROMPTED}/run.json", f"{PROMPTED}/report.md"),
+        git=True,
+        changes=(OUTSIDE_REVIEWS,),
     ),
     # The scan reads the list, then the commit HEAD names in the checkout copy it lies in.
     Driver(

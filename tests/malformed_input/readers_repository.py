@@ -35,6 +35,7 @@ from tools import (
     context_probe,
     deployable_report,
     mutation_gate,
+    outside_review_runs,
     plugin_build,
     plugin_canary,
     plugin_release,
@@ -287,6 +288,21 @@ def _python_definitions(path: Path) -> object:
     return untested_functions.python_definitions(path.name, text_of(path))
 
 
+# One run as the outside-review record holds it.
+OUTSIDE_RUN = {
+    "date": "2026-01-31",
+    "agent": "codex",
+    "minutes": 9,
+    "outcome": "read",
+    "reported": 2,
+    "confirmed": 1,
+    "missed": 1,
+    "from": {"deployer": "0" * 40},
+    "to": "1" * 40,
+    "whole": None,
+    "repeat": False,
+    "unread": ["deployer/plan.py"],
+}
 # What the shepherd reads from gh, as gh answered it for this repository, captured with its provenance in
 # tests/fixtures/captured-output/provenance.json: a merged pull request with the fields PULL_FIELDS requests, the
 # failed Validation run on a head of it with the fields RUN_FIELDS requests, and the listing of the runs on that head.
@@ -610,6 +626,20 @@ READERS = [
         read_known_failures,
         (KnownFailuresUnreadable,),
         accepts={"top_level_list": "an empty list names no known failure, as the list holds once every reader passes"},
+    ),
+    Reader(
+        "outside_review_runs.read_record",
+        "json",
+        json.dumps({"start": "0" * 40, "runs": [OUTSIDE_RUN]}).encode(),
+        outside_review_runs.read_record,
+        (outside_review_runs.ReviewError,),
+    ),
+    Reader(
+        "outside_review_runs.read_run",
+        "json",
+        json.dumps({key: OUTSIDE_RUN[key] for key in ("from", "to", "whole", "repeat")} | {"files": ["a.py"]}).encode(),
+        outside_review_runs.read_run,
+        (outside_review_runs.ReviewError,),
     ),
     Reader(
         "pull_request.closed_issues",
