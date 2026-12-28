@@ -518,14 +518,14 @@ What `prepare` could prove about a changed binary the review cannot read, which 
 | `references_unnamed` | integer | with `references` | How many more such files the search found. |
 | `references_complete` | boolean | with `references` | False when the search stopped at its limit of matches, so other files may name it. |
 | `references_unknown` | string | no | Given when the search could not finish: why. It then has no `references`. |
-| `deleted_earlier` | object | no | Given when `change` is `added`: whether a commit of the pull request deleted the path before adding it again, a rename that moved the file at the path aside among such deletions, as git reads a commit without rename detection, on the checkout route and the GitHub route alike. The checkout route also counts a merge commit that leaves out a file one of its parents holds. |
+| `deleted_earlier` | object | no | Given when `change` is `added`: whether a commit of the pull request deleted the path before adding it again, a rename that moved the file at the path aside among such deletions, as git reads a commit without rename detection, on the checkout route and the GitHub route alike. The checkout route also counts a merge commit that leaves out a file one of its parents holds. GitHub's answers cannot show what a merge dropped or hid, so on the GitHub route a pull request that holds a merge commit, its base merged in included, is `unknown` unless GitHub lists a deletion. |
 
 #### Earlier deletion (`request.coverage.binary_facts.<path>.deleted_earlier`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `state` | string | yes | One of `yes`, `no`, or `unknown`. |
-| `detail` | string | yes | For `yes`, the latest commit of the pull request that deleted the path; for `no`, empty; for `unknown`, why: a read failed, a commit's file list among them when GitHub's answer holds no list or one as long as the most it lists, 3,000 files, so it may be cut; GitHub listed only part of the pull request's commits, or only its first page of the commits that touched the path when that page is full; or a commit that touched the path was left unread once the run had made its 30 commit reads. |
+| `detail` | string | yes | For `yes`, the latest commit of the pull request that deleted the path; for `no`, empty; for `unknown`, why: a read failed, a commit's file list among them when GitHub's answer holds no list or one as long as the most it lists, 3,000 files, so it may be cut; GitHub listed only part of the pull request's commits, or only its first page of the commits that touched the path when that page is full; the pull request holds a merge commit, on the GitHub route; or a commit that touched the path was left unread once the run had made its 30 commit reads. |
 
 #### Prior finding (`request.prior_findings[]`)
 

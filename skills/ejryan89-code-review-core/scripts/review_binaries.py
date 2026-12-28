@@ -246,6 +246,7 @@ def checkout_deletions(
                     "--format=%H",
                     "--diff-filter=D",
                     "--no-renames",
+                    "--no-follow",
                     f"{base}..{head}",
                     "--",
                     f":(literal){path}",
@@ -262,15 +263,17 @@ def checkout_deletions(
 def github_deletions(
     paths: Sequence[str],
     *,
-    pull_commits: Callable[[], tuple[set[str], bool]],
+    pull_commits: Callable[[], tuple[Mapping[str, bool], bool]],
     path_commits: Callable[[str], tuple[list[str], bool]],
     removed_in: Callable[[str], set[str]],
 ) -> dict[str, Deletion]:
-    """For each path, the latest commit of the pull request that deleted it, from GitHub. `pull_commits` gives the
-    pull request's commits and whether that list is whole, `path_commits` the commits on the head that touched a
-    path, newest first, and whether that list is whole, and `removed_in` the paths a commit deleted, a renamed file's
-    old path among them. Only the pull request's own commits are read, at most MAX_COMMIT_READS in all; a read past
-    them, a failed read, or a list GitHub cut answers unknown."""
+    """For each path, the latest commit of the pull request that deleted it, from GitHub. `pull_commits` gives the pull
+    request's commits, each with whether it is a merge, and whether that list is whole, `path_commits` the commits on
+    the head that touched a path, newest first, and whether that list is whole, and `removed_in` the paths a commit
+    deleted, a renamed file's old path among them. Only the pull request's own commits are read, at most
+    MAX_COMMIT_READS in all; a read past them, a failed read, or a list GitHub cut answers unknown, and so does a pull
+    request that holds a merge and no deletion GitHub lists: GitHub follows only the parent a merge took the path from,
+    and lists a merge's files against its first parent alone."""
     answers: dict[str, Deletion] = {}
     try:
         own, whole = pull_commits()
@@ -302,6 +305,10 @@ def github_deletions(
             answers[path] = Deletion("unknown", "GitHub lists only part of the commits that touched the file")
         elif not whole:
             answers[path] = Deletion("unknown", "GitHub lists only part of the pull request's commits")
+        elif any(own.values()):
+            answers[path] = Deletion(
+                "unknown", "the pull request holds a merge commit, past which GitHub's list may leave a deletion out"
+            )
         else:
             answers[path] = Deletion("no", "")
     return answers

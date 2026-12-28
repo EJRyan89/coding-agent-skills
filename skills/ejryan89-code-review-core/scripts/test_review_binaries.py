@@ -287,6 +287,54 @@ def test_the_checkout_route_finds_a_deletion_the_merge_commit_itself_makes(tmp_p
     assert answers == {"tool.dll": Deletion("yes", merge)}
 
 
+def test_the_checkout_route_answers_no_when_the_branch_merges_its_base_and_keeps_the_file(tmp_path: Path) -> None:
+    branched(tmp_path)
+    add_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the base moves on")
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge the base in", "main")
+    answers = review_binaries.checkout_deletions(tmp_path, "main", "HEAD", ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("no", "")}
+
+
+def test_the_checkout_route_names_the_merge_that_took_the_base_s_deletion_in(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    add_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "-c", "topic")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the branch goes its own way")
+    git(tmp_path, "switch", "-q", "main")
+    remove_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge the base in", "main")
+    merge = git(tmp_path, "rev-parse", "HEAD")
+    add_tool(tmp_path)
+    answers = review_binaries.checkout_deletions(tmp_path, "main", "HEAD", ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", merge)}, "the branch's merge deleted the file it holds again"
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("log.follow", "true"), ("log.diffMerges", "off"), ("log.diffMerges", "remerge"), ("diff.renames", "copies")],
+)
+def test_the_checkout_route_answers_the_same_whatever_the_user_s_log_settings(
+    tmp_path: Path, setting: str, value: str
+) -> None:
+    base = branched(tmp_path)
+    git(tmp_path, "config", setting, value)
+    git(tmp_path, "switch", "-q", "-c", "other")
+    add_tool(tmp_path)
+    git(tmp_path, "mv", "tool.dll", "moved.dll")
+    git(tmp_path, "commit", "-q", "-m", "move the tool aside")
+    moved = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the branch goes its own way")
+    add_tool(tmp_path)
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+    answers = review_binaries.checkout_deletions(tmp_path, base, "HEAD", ["tool.dll", "moved.dll"])
+    assert answers == {"tool.dll": Deletion("yes", moved), "moved.dll": Deletion("no", "")}
+
+
 def test_the_checkout_route_answers_no_when_merges_only_carry_the_file(tmp_path: Path) -> None:
     base = branched(tmp_path)
     git(tmp_path, "switch", "-q", "-c", "other")
@@ -370,7 +418,7 @@ def test_the_github_route_finds_a_deletion_among_the_pull_request_s_own_commits(
 
     answers = review_binaries.github_deletions(
         ["native/Bar.dll", "native/Foo.dll"],
-        pull_commits=lambda: (set(pull_commits), True),
+        pull_commits=lambda: (dict.fromkeys(pull_commits, False), True),
         path_commits=lambda path: (path_commits[path], True),
         removed_in=removed_in,
     )
@@ -390,7 +438,7 @@ def test_the_github_route_reads_a_rename_as_a_deletion_and_an_incomplete_file_li
         client = GitHubClient(lambda arguments: CommandResult(0, json.dumps([page]), ""))
         return review_binaries.github_deletions(
             ["a.dll"],
-            pull_commits=lambda: ({sha}, True),
+            pull_commits=lambda: ({sha: False}, True),
             path_commits=lambda path: ([sha], True),
             removed_in=lambda commit: client.removed_paths("o/r", commit),
         )["a.dll"]
@@ -423,7 +471,7 @@ def test_the_github_route_answers_unknown_when_github_lists_none_of_the_pull_req
 def test_the_github_route_answers_unknown_when_github_lists_only_part_of_a_path_s_commits() -> None:
     answers = review_binaries.github_deletions(
         ["native/Foo.dll", "native/Bar.dll"],
-        pull_commits=lambda: ({"c1", "c2"}, True),
+        pull_commits=lambda: ({"c1": False, "c2": False}, True),
         path_commits=lambda path: (["c2", "c1"], False),
         removed_in=lambda commit: {"native/Bar.dll"} if commit == "c1" else set(),
     )
@@ -437,7 +485,7 @@ def test_the_github_route_answers_unknown_past_its_read_cap_or_on_an_incomplete_
     many = [f"c{index}" for index in range(review_binaries.MAX_COMMIT_READS + 5)]
     answers = review_binaries.github_deletions(
         ["native/Foo.dll"],
-        pull_commits=lambda: (set(many), True),
+        pull_commits=lambda: (dict.fromkeys(many, False), True),
         path_commits=lambda path: (many, True),
         removed_in=lambda commit: set(),
     )
@@ -445,7 +493,7 @@ def test_the_github_route_answers_unknown_past_its_read_cap_or_on_an_incomplete_
     assert "cap" in answers["native/Foo.dll"].detail
     answers = review_binaries.github_deletions(
         ["native/Foo.dll"],
-        pull_commits=lambda: ({"c1"}, False),
+        pull_commits=lambda: ({"c1": False}, False),
         path_commits=lambda path: (["c1"], True),
         removed_in=lambda commit: set(),
     )
@@ -465,7 +513,7 @@ def test_the_github_route_answers_unknown_only_when_a_commit_was_left_unread_at_
 
     answers = review_binaries.github_deletions(
         ["a.dll", "b.dll", "c.dll"],
-        pull_commits=lambda: ({*touching, "late"}, True),
+        pull_commits=lambda: (dict.fromkeys([*touching, "late"], False), True),
         path_commits=lambda path: ({"a.dll": touching, "b.dll": [], "c.dll": ["late"]}[path], True),
         removed_in=removed_in,
     )
@@ -475,6 +523,22 @@ def test_the_github_route_answers_unknown_only_when_a_commit_was_left_unread_at_
     assert len(read) == review_binaries.MAX_COMMIT_READS
 
 
+def test_the_github_route_answers_no_only_where_no_merge_can_hide_a_deletion() -> None:
+    def answers(merge: bool, deleting: str | None) -> dict[str, Deletion]:
+        return review_binaries.github_deletions(
+            ["a.dll", "untouched.dll"],
+            pull_commits=lambda: ({"c1": False, "c2": merge}, True),
+            path_commits=lambda path: (["c1"] if path == "a.dll" else [], True),
+            removed_in=lambda commit: {"a.dll"} if commit == deleting else set(),
+        )
+
+    assert answers(False, None) == {"a.dll": Deletion("no", ""), "untouched.dll": Deletion("no", "")}
+    hidden = answers(True, None)
+    assert {answer.state for answer in hidden.values()} == {"unknown"}
+    assert all("holds a merge" in answer.detail for answer in hidden.values())
+    assert answers(True, "c1")["a.dll"] == Deletion("yes", "c1"), "a deletion GitHub lists is still found"
+
+
 def test_the_github_route_answers_unknown_when_a_read_fails() -> None:
     from github_client import GitHubError
 
@@ -482,7 +546,10 @@ def test_the_github_route_answers_unknown_when_a_read_fails() -> None:
         raise GitHubError("rate limited")
 
     answers = review_binaries.github_deletions(
-        ["native/Foo.dll"], pull_commits=lambda: ({"c1"}, True), path_commits=fails, removed_in=lambda commit: set()
+        ["native/Foo.dll"],
+        pull_commits=lambda: ({"c1": False}, True),
+        path_commits=fails,
+        removed_in=lambda commit: set(),
     )
     assert answers["native/Foo.dll"].state == "unknown"
     assert "rate limited" in answers["native/Foo.dll"].detail
