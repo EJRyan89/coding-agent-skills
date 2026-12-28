@@ -657,7 +657,9 @@ READERS = [
     Reader(
         "tools.outside_review_runs.read_run",
         "json",
-        json.dumps({key: OUTSIDE_RUN[key] for key in ("from", "to", "whole", "repeat")} | {"files": ["a.py"]}).encode(),
+        json.dumps(
+            {key: OUTSIDE_RUN[key] for key in ("from", "carried", "to", "whole", "repeat")} | {"files": ["a.py"]}
+        ).encode(),
         outside_review_runs.read_run,
         (outside_review_runs.ReviewError,),
     ),

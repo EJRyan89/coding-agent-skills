@@ -606,7 +606,9 @@ def prompt_text(scope: Scope) -> str:
 
 
 def area_scope(checkout: Checkout, record: Record, areas: Sequence[str], part: str | None) -> Scope:
-    started, carried, files = {}, {}, []
+    started: dict[str, str] = {}
+    carried: dict[str, str] = {}
+    files: list[Listed] = []
     for area in areas:
         base, left = bases(record, area)
         found = checkout.unread(area, base, left)
