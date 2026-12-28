@@ -299,6 +299,7 @@ class PromptTests(RunsTestCase):
             (("deployer", "--whole"), "only one of them"),
             (("--whole", "--part", "risky"), "--part goes with areas"),
             (("risky", "code-review"), "risky is read alone"),
+            (("risky", "--part", "rest"), "risky is read alone"),
         ):
             with self.subTest(arguments=arguments):
                 errors = io.StringIO()
@@ -537,6 +538,39 @@ class RecordTests(RunsTestCase):
         self.keep()
         self.assertEqual("NOTHING_DUE", self.due()[-1])
 
+    def split_runs(self) -> tuple[str, Path, Path]:
+        """The commit an area split in two is read at, and the clones of its risky part and of the rest, both prompted
+        before either is recorded."""
+        head = self.commit({GUARD: "guard = 1\n", REVIEW: "review, changed\n"})
+        return head, self.prompt("code-review", "--part", "risky")[0], self.prompt("code-review", "--part", "rest")[0]
+
+    def test_one_repeat_of_a_split_area_reads_the_risky_part_and_the_rest(self) -> None:
+        head, risky, rest = self.split_runs()
+        self.read(risky, {GUARD: "read"}, found=(1, 1, 1))
+        self.read(rest, {REVIEW: "read"}, found=(1, 1, 1))
+        self.keep()
+        clone, lines = self.prompt("--repeat", commit=head)
+        self.assertIn("FILES 2", lines)
+        self.read(clone, {GUARD: "read"})
+        lines, diff = self.repeat(head)
+        self.assertIn("FILES 1", lines)
+        self.assertIn("+review, changed", diff)
+
+    def test_a_repeat_settles_only_the_runs_recorded_before_it(self) -> None:
+        head, risky, rest = self.split_runs()
+        self.read(risky, {GUARD: "read"}, found=(1, 1, 1))
+        self.keep()
+        clone, _ = self.prompt("--repeat", commit=head)
+        self.read(clone, {GUARD: "read"})
+        self.read(rest, {REVIEW: "read"}, found=(1, 1, 1))
+        self.keep()
+        self.assertEqual(f"REPEAT code-review {head}", self.due()[-1])
+        clone, lines = self.prompt("--repeat", commit=head)
+        self.assertIn("FILES 1", lines)
+        self.read(clone, {REVIEW: "read"})
+        self.keep()
+        self.assertEqual("NOTHING_DUE", self.due()[-1])
+
     def test_what_a_repeat_left_unread_stays_due_as_a_repeat_of_its_own(self) -> None:
         head = self.commit({GUARD: "guard = 1\n", STATE: "state = 1\n"})
         clone, _ = self.prompt("risky")
@@ -762,7 +796,7 @@ class ReadRecordTests(RecordedRuns):
         self.assertTrue(lines[-1].startswith(f"FAILED cannot read {RECORD}"), lines)
 
 
-def test_this_repository_s_record_can_be_read_and_starts_at_a_release() -> None:
+def test_this_repository_s_record_can_be_read_and_starts_at_a_commit_it_holds() -> None:
     record = outside_review_runs.read_record(REPOSITORY / RECORD)
     client = GitClient()
     assert client.commit_of(record.start, directory=REPOSITORY) == record.start

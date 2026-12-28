@@ -399,10 +399,12 @@ def used(runs: Iterable[Run]) -> int:
 
 
 def repeat_left(record: Record, run: Run) -> list[str] | None:
-    """The files the latest repeat of `run`'s range left unread, or None before its first."""
+    """The files the latest repeat of `run`'s range recorded after `run` left unread, or None when there is none."""
     left = None
     for other in record.runs:
-        if other.repeat and other.outcome == READ and (other.started, other.to) == (run.started, run.to):
+        if other is run:
+            left = None
+        elif other.repeat and other.outcome == READ and (other.started, other.to) == (run.started, run.to):
             left = other.unread
     return left
 
@@ -623,29 +625,33 @@ def area_scope(checkout: Checkout, record: Record, areas: Sequence[str], part: s
     return Scope(started, carried, checkout.head, None, False, files, listed)
 
 
+def repeat_files(checkout: Checkout, record: Record, run: Run) -> list[Listed]:
+    """What a repeat of `run` reads: the risky files the run read, or every file it read when none of them is risky;
+    after a repeat that left some of those unread, them alone."""
+    read = [
+        file
+        for area, base in run.started.items()
+        for file in checkout.unread(area, base, {path: ref for path, ref in run.carried.items() if holds(area, path)})
+        if file.path not in run.unread
+    ]
+    left = repeat_left(record, run)
+    chosen = [file for file in read if file.path in RISKY] or read
+    return [file for file in chosen if left is None or file.path in left]
+
+
 def repeat_scope(checkout: Checkout, record: Record) -> Scope:
-    """The oldest repeat due: the risky files the run read, or every file it read when none of them is risky; after a
-    repeat that left some of those unread, them alone."""
+    """The oldest repeat due, over every waiting run of its range, since one repeat settles them all."""
     waiting = repeats(record)
     if not waiting:
         raise ReviewError("no run is due a repeat reading")
     run = waiting[0]
     if checkout.head != run.to:
         raise ReviewError(f"a repeat reads what the first run read, so check the clone out at {run.to}")
-    # Every waiting run of the range, since one repeat settles them all, each as it was given its own files.
     same = [other for other in waiting if (other.started, other.to) == (run.started, run.to)]
-    read = {
-        file.path: file
-        for other in same
-        for area, base in other.started.items()
-        for file in checkout.unread(area, base, {p: ref for p, ref in other.carried.items() if holds(area, p)})
-        if file.path not in other.unread
-    }
-    left = repeat_left(record, run)
-    files = [read[path] for path in sorted(read) if left is None or path in left]
-    listed = [file for file in files if file.path in RISKY] or files
-    carried = {path: ref for other in same for path, ref in other.carried.items() if path in read}
-    return Scope(run.started, carried, run.to, None, True, listed, listed)
+    chosen = {file.path: file for other in same for file in repeat_files(checkout, record, other)}
+    files = [chosen[path] for path in sorted(chosen)]
+    carried = {path: ref for other in same for path, ref in other.carried.items() if path in chosen}
+    return Scope(run.started, carried, run.to, None, True, files, files)
 
 
 def whole_scope(checkout: Checkout, record: Record) -> Scope:
