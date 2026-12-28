@@ -91,6 +91,20 @@ def timed_out(command: list[str], timeout: float) -> GitResult:
     raise GitError(f"{' '.join(command)} did not finish within {timeout:g} seconds", kind="timeout")
 
 
+# Prints the note on a job far over its record, from the modules under the checkout given as the first argument.
+NOTE_FROM = """
+import sys
+from pathlib import Path
+checkout = Path(sys.argv[1])
+folders = (checkout, checkout / "tests" / "validation", checkout / "skills" / "ejryan89-skill-core" / "scripts")
+sys.path[:0] = map(str, folders)
+import job_selection
+assert Path(job_selection.__file__).is_relative_to(checkout), job_selection.__file__
+table = job_selection.JobTable({"Linux": {"tests/test_a.py": 1.0}}, {})
+print(*job_selection.outgrown_notes({"tests/test_a.py": 90.0}, "Linux", table)["tests/test_a.py"])
+"""
+
+
 def fixture_job(label: str, weight: float) -> Job:
     return Job(label, label.split(" [")[0], weight, lambda: None)
 
@@ -420,6 +434,27 @@ class JobSecondsFixtures(unittest.TestCase):
         # The same seconds are what the suite takes on Linux, and a platform is judged by its own record alone.
         self.assertEqual({}, outgrown_notes({link: 289.7}, "Linux", table))
         self.assertEqual({}, outgrown_notes({link: 289.7}, "macOS", table))
+
+    @staticmethod
+    def link_folder(target: Path, link: Path) -> None:
+        """A real link to a folder: a junction on Windows, which needs no privilege, else a symbolic link."""
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+    def test_the_note_names_the_table_from_a_checkout_reached_through_a_link(self) -> None:
+        # A path that is not the resolved one, as Windows' short name for the temporary folder is.
+        with tempfile.TemporaryDirectory() as temporary:
+            link = Path(temporary).resolve() / "linked checkout"
+            self.link_folder(REPOSITORY_ROOT, link)
+            noted = subprocess.run(
+                [sys.executable, "-B", "-c", NOTE_FROM, str(link)], capture_output=True, encoding="utf-8", check=False
+            )
+        self.assertEqual(0, noted.returncode, noted.stderr)
+        self.assertIn("over 4 times the 1.0 tests/validation/job_seconds.json records: once", noted.stdout)
 
     def test_a_slow_runner_s_job_is_named_only_past_both_the_factor_and_the_minute(self) -> None:
         suite = "tests/test_a.py"

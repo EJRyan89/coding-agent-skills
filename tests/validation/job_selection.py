@@ -243,7 +243,7 @@ PRE_PUSH_WORKERS = 4
 # dealt, and each run's pool starts its jobs, by that platform's seconds. tools/record_job_seconds.py writes it, and the
 # release procedure refreshes it, so the legs are dealt by measured seconds that change only when the file does, never
 # by a run's live timings.
-JOB_SECONDS = Path(__file__).with_name("job_seconds.json")
+JOB_SECONDS = Path(__file__).resolve().with_name("job_seconds.json")
 # A leg notes a passing job that ran past both of these against its record, which is then out of date: the legs, and the
 # mutation gate's reach pass, are dealt by it. The two leave a slow hosted runner alone: in the runs of main they
 # were chosen from, a job recorded at under fifteen seconds took up to five times that, no other job over its record by
