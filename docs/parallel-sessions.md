@@ -135,7 +135,7 @@ mechanical or shares one design; a design choice in it is planned first under th
 batch has one narrow adversarial recheck, and anything it finds beyond a regression or the pull request's own promises
 is filed rather than held. After each merge only the next pull request ready to merge is brought up to date with
 `main`, as the shepherd's tick does, since every other update starts a run the next merge cancels. When a round's pull
-requests have merged, the [outside review](releasing.md#outside-review) reads its merged diff.
+requests have merged, `tools/outside_review.py due` says whether an [outside review](releasing.md#outside-review) is due.
 [Decisions](design.md#decisions) gives the reasons.
 
 Each tick also checks the pre-merge review, which is report-only. For each admitted pull request in step, not in

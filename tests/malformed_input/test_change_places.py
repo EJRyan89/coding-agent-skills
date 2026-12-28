@@ -55,6 +55,7 @@ HELD: dict[str, tuple[str, ...]] = {
     "dashboard_pipeline.rewrite_config": (f"{DASHBOARD} override", f"{DASHBOARD} repository"),
     "update_pr_dashboard.update_dashboard_rows": (f"{DASHBOARD} update",),
     "audit_rules.write": ("tools/audit_rules.py",),
+    "outside_review_runs.write_record": ("tools/outside_review.py record",),
     "reader_outputs.write": ("tools/reader_outputs.py",),
     "skill_shims.write": ("tools/skill_shims.py",),
 }

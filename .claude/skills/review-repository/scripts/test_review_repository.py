@@ -178,8 +178,11 @@ TRUST_BOUNDARY_SCRIPTS = (
     "tools/runtime_canary.py",
     # The outside review's command lines, which it builds from the review host's Copilot CLI session flags.
     "tools/outside_review.py",
+    # What an outside review is given and what its report counts as read.
+    "tools/outside_review_runs.py",
     "tests/tools/test_checkout_trust.py",
     "tests/tools/test_outside_review.py",
+    "tests/tools/test_outside_review_runs.py",
     "tests/tools/test_plugin_canary.py",
     "tests/tools/test_runtime_canary.py",
     "tests/tools/test_skill_evals.py",

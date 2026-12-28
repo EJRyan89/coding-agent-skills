@@ -35,6 +35,7 @@ from tools import (
     context_probe,
     deployable_report,
     mutation_gate,
+    outside_review_runs,
     plugin_build,
     plugin_canary,
     plugin_release,
@@ -283,10 +284,34 @@ def _closed_issues(path: Path) -> object:
     return pull_request.closed_issues(text_of(path))
 
 
+def _covered(path: Path) -> object:
+    found = outside_review_runs.covered(text_of(path))
+    if not found:
+        # record_run records a run whose report covers no file as short, never as a reading.
+        raise Refused("the report covers no file")
+    return found
+
+
 def _python_definitions(path: Path) -> object:
     return untested_functions.python_definitions(path.name, text_of(path))
 
 
+# One run as the outside-review record holds it.
+OUTSIDE_RUN = {
+    "date": "2026-01-31",
+    "agent": "codex",
+    "minutes": 9,
+    "outcome": "read",
+    "reported": 2,
+    "confirmed": 1,
+    "missed": 1,
+    "from": {"deployer": "0" * 40},
+    "carried": {"deployer/plan.py": "2" * 40},
+    "to": "1" * 40,
+    "whole": None,
+    "repeat": False,
+    "unread": ["deployer/plan.py"],
+}
 # What the shepherd reads from gh, as gh answered it for this repository, captured with its provenance in
 # tests/fixtures/captured-output/provenance.json: a merged pull request with the fields PULL_FIELDS requests, the
 # failed Validation run on a head of it with the fields RUN_FIELDS requests, and the listing of the runs on that head.
@@ -610,6 +635,33 @@ READERS = [
         read_known_failures,
         (KnownFailuresUnreadable,),
         accepts={"top_level_list": "an empty list names no known failure, as the list holds once every reader passes"},
+    ),
+    Reader(
+        "tools.outside_review_runs.covered",
+        "text",
+        b'## Coverage\n\nCOVERAGE read "a.py"\n',
+        _covered,
+        (Refused,),
+        accepts={
+            "bom": "a byte-order mark before the report's first line leaves its COVERAGE lines as they are",
+            "nul_bytes": "NUL bytes after the report's last line leave its COVERAGE lines as they are",
+        },
+    ),
+    Reader(
+        "tools.outside_review_runs.read_record",
+        "json",
+        json.dumps({"start": "0" * 40, "runs": [OUTSIDE_RUN]}).encode(),
+        outside_review_runs.read_record,
+        (outside_review_runs.ReviewError,),
+    ),
+    Reader(
+        "tools.outside_review_runs.read_run",
+        "json",
+        json.dumps(
+            {key: OUTSIDE_RUN[key] for key in ("from", "carried", "to", "whole", "repeat")} | {"files": ["a.py"]}
+        ).encode(),
+        outside_review_runs.read_run,
+        (outside_review_runs.ReviewError,),
     ),
     Reader(
         "pull_request.closed_issues",
