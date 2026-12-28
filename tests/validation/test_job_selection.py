@@ -572,6 +572,8 @@ class JobSecondsFixtures(unittest.TestCase):
                     self.assertIn("records tests/test_a.py at 1500.0 seconds on Windows", problems[0])
 
     def test_the_policy_prints_each_suite_it_skipped_and_none_when_it_judged_them_all(self) -> None:
+        # What the policy judges is given here, so it lists this suite alone rather than counting every suite's tests.
+        suite = Path(__file__).resolve()
         for skipped, expected in (
             ([], ""),
             (
@@ -584,11 +586,13 @@ class JobSecondsFixtures(unittest.TestCase):
             policy = job_selection.JobSelectionPolicies("test_no_suite_s_slowest_shard_nears_the_time_limit")
             with (
                 self.subTest(skipped=skipped),
-                mock.patch.object(job_selection, "shard_time_problems", return_value=([], skipped)),
+                mock.patch.object(job_selection, "regression_suites", return_value=[suite]),
+                mock.patch.object(job_selection, "shard_time_problems", return_value=([], skipped)) as judged,
                 contextlib.redirect_stdout(output),
             ):
                 policy.test_no_suite_s_slowest_shard_nears_the_time_limit()
                 self.assertEqual(expected, output.getvalue())
+                self.assertEqual({relative(suite)}, set(judged.call_args.args[0]))
 
     def test_an_entry_for_a_job_that_no_longer_runs_is_stale_on_either_platform(self) -> None:
         names = {"tests/test_kept.py", "static lint check", "tests/test_new.py"}

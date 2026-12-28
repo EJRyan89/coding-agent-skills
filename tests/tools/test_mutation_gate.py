@@ -3776,7 +3776,9 @@ def test_a_selections_record_grows_with_its_mutants_not_with_its_modules_length(
         return json.dumps(selection_record(Selected("origin/main", "3.8.0", (chosen,), "ab" * 20)))
 
     short = "a = 1\nb = 2\n"
-    long = "# a line of a long module\n" * 20000 + short
+    # Each line differs: difflib finds the changed line, in time that grows with the square of a repeated line's count.
+    long = "".join(f"# line {number:05} of a module.\n" for number in range(20000)) + short
+    assert len(long) - len(short) == 520000
     # Each of the long module's offsets is a longer number, and nothing else is longer.
     assert len(record(long)) - len(record(short)) <= 4 * len("520000")
 
