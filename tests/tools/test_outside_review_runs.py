@@ -588,7 +588,7 @@ class EndTests(RecordedRuns):
 
     def test_the_part_read_whole_is_the_one_read_least_recently_and_one_is_read_a_release(self) -> None:
         first, second = list(outside_review_runs.WHOLE_PARTS)[:2]
-        whole = self.entry(whole=first, **{"from": {}})
+        whole = {**self.entry(), "whole": first, "from": {}}
         self.save(whole)
         self.assertFalse([line for line in self.due("--end") if line.startswith("WHOLE ")])
         git(self.root, "tag", "v0.2.0")
