@@ -283,13 +283,13 @@ class StartOrder(unittest.TestCase):
 
     def started(self, argv: list[str], *, table: mock.Mock) -> tuple[int, list[str]]:
         """main's exit code and the labels of the jobs in the order they started, with `table` as the recorded seconds:
-        a suite of many tests, given first, beside a suite of one test in two shards and a suite of one test."""
+        a suite of one test in two shards, a suite of one test, and, given last, a suite of many tests."""
         order: list[str] = []
         sharded = f"{self.FAULTS} [shard 1/2]", f"{self.FAULTS} [shard 2/2]"
         labels = [
-            (self.MANY, self.MANY, 200),
             *((label, self.FAULTS, 1) for label in sharded),
             (self.SINGLE, self.SINGLE, 1),
+            (self.MANY, self.MANY, 200),
         ]
         jobs = [Job(label, name, weight, functools.partial(order.append, label)) for label, name, weight in labels]
         with (
@@ -325,8 +325,8 @@ class StartOrder(unittest.TestCase):
 
     def test_a_table_that_cannot_be_read_leaves_the_order_to_the_test_counts_and_fails_no_run(self) -> None:
         table = mock.Mock(side_effect=ValueError("job_seconds.json cannot be read as JSON"))
-        code, order = self.started([], table=table)
-        self.assertEqual((0, self.MANY), (code, order[0]))
+        shards = [f"{self.FAULTS} [shard {index}/2]" for index in (1, 2)]
+        self.assertEqual((0, [self.MANY, *shards, self.SINGLE]), self.started([], table=table))
 
 
 class SelectionOptions(unittest.TestCase):
