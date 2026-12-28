@@ -533,7 +533,7 @@ or an audit, and why it did not.
 If you find nothing, say so there. Do not fill the section with weak findings.
 
 Then write a `## Coverage` section with one line for each file listed above. Be honest about what you did not reach: \
-a file you call `not-read` is given to another reader, and a file you call `read` is given to nobody. Use \
+a file you call `not-read` is given to another reader, and one you call `read` or `skimmed` is given to nobody. Use \
 exactly this form, with `read`, `skimmed`, or `not-read`:
 
 ```text

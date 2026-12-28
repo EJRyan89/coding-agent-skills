@@ -238,7 +238,8 @@ class PromptTests(RunsTestCase):
             "which of this repository's own checks should have caught it",
             "no file in this repository writes",
             'COVERAGE read "deployer/plan.py"',
-            "not-read",
+            "a file you call `not-read` is given to another reader, and one you call `read` or `skimmed` is given to "
+            "nobody",
         ):
             self.assertIn(asked, prompt)
 
