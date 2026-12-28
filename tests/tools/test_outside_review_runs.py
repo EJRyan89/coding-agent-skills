@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
+import json_reader
+import pytest
 from fixture_template import FixtureTemplate, remove_tree
 from git_client import GitClient, GitError
 from markdown_sections import markdown_section
@@ -117,6 +121,12 @@ class RunsTestCase(unittest.TestCase):
         self.assertEqual(0, code, lines)
         return clone, lines
 
+    def prompt_of(self, clone: Path) -> str:
+        return (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8")
+
+    def diff_of(self, clone: Path) -> str:
+        return (clone / ".outside-review" / "changes.diff").read_text(encoding="utf-8")
+
     def report(self, clone: Path, coverage: dict[str, str]) -> Path:
         report = clone / ".outside-review" / "report.md"
         body = [f'COVERAGE {how} "{path}"' for path, how in coverage.items()]
@@ -157,7 +167,7 @@ class CountTests(RunsTestCase):
 
     def test_lines_added_and_removed_again_since_the_last_reading_are_not_counted(self) -> None:
         self.commit({"deployer/other.py": lines_of(3000)})
-        self.commit({"deployer/other.py": "one = 1\n"})
+        self.commit({"deployer/other.py": "one = 1\n", "deployer/plan.py": ""})
         self.assertIn(f"AREA deployer 1 2500 {self.start}", self.due())
 
     def test_tests_documents_and_every_file_under_tests_are_left_out_of_the_count(self) -> None:
@@ -169,11 +179,13 @@ class CountTests(RunsTestCase):
                 "docs/guide.md": lines_of(3000),
                 "skills/beta/scripts/run.sh": "echo one\n",
                 ".github/workflows/check.yml": "on: push\n",
+                ".github/workflows/other.yaml": "on: push\n",
+                "tools/start.ps1": "Get-Date\n",
             }
         )
         lines = self.due()
         self.assertIn(f"AREA other-skills 1 2500 {self.start}", lines)
-        self.assertIn(f"AREA infrastructure 1 2500 {self.start}", lines)
+        self.assertIn(f"AREA infrastructure 3 2500 {self.start}", lines)
         self.assertEqual("NOTHING_DUE", lines[-1])
 
     def test_the_risky_files_are_counted_beside_their_area_and_due_sooner(self) -> None:
@@ -216,7 +228,7 @@ class PromptTests(RunsTestCase):
             ],
             lines,
         )
-        prompt = (folder / "prompt.md").read_text(encoding="utf-8")
+        prompt = self.prompt_of(clone)
         self.assertIn('- M `"deployer/plan.py"`', prompt)
         self.assertIn('- A `"deployer/new \\u0060file\\u0060.py"`', prompt)
         self.assertIn('- A `"agents/reviewer.md"`', prompt)
@@ -224,7 +236,7 @@ class PromptTests(RunsTestCase):
             self.assertNotIn(left_out, prompt)
         self.assertIn(self.start, prompt)
         self.assertIn(head, prompt)
-        diff = (folder / "changes.diff").read_text(encoding="utf-8")
+        diff = self.diff_of(clone)
         self.assertIn("+plan = 2", diff)
         self.assertIn("+new = 1", diff)
         self.assertNotIn("test = 1", diff)
@@ -232,7 +244,7 @@ class PromptTests(RunsTestCase):
     def test_the_prompt_asks_for_what_the_record_and_the_triage_need(self) -> None:
         self.commit({"deployer/plan.py": "plan = 2\n"})
         clone, _ = self.prompt("deployer")
-        prompt = (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8")
+        prompt = self.prompt_of(clone)
         for asked in (
             "Change nothing",
             "reproduction",
@@ -247,23 +259,63 @@ class PromptTests(RunsTestCase):
     def test_a_risky_prompt_says_what_each_group_can_lose(self) -> None:
         self.commit({GUARD: "guard = 1\n"})
         clone, _ = self.prompt("risky")
-        prompt = (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8")
-        for name, _what in outside_review_runs.RISKS:
-            self.assertIn(f"- **{name}**: ", prompt)
+        prompt = self.prompt_of(clone)
+        self.assertTrue(prompt.startswith("# Outside review: the risky files\n"), prompt)
+        risks = "\n".join(f"- **{name}**: {what}" for name, what in outside_review_runs.RISKS)
+        self.assertIn(f"Ask of each, where it applies:\n\n{risks}\n\n## What not to report\n", prompt)
 
     def test_two_small_areas_share_a_prompt_each_with_its_own_range(self) -> None:
-        self.commit({"deployer/plan.py": "plan = 2\n", "tools/worktrees.py": "tool = 1\n"})
-        clone, lines = self.prompt("deployer")
+        self.commit(
+            {"deployer/left.py": "left = 1\n", "deployer/plan.py": "plan = 2\n", "tools/worktrees.py": "tool = 1\n"}
+        )
+        clone, _ = self.prompt("deployer")
         self.read(clone, {"deployer/plan.py": "read"})
         self.keep()
         read_at = self.runs()[0]["to"]
-        self.commit({"deployer/plan.py": "plan = 3\n"})
+        head = self.commit({"deployer/plan.py": "plan = 3\n"})
         clone, lines = self.prompt("deployer", "infrastructure")
         self.assertIn(f"RANGE deployer {read_at}", lines)
         self.assertIn(f"RANGE infrastructure {self.start}", lines)
-        diff = (clone / ".outside-review" / "changes.diff").read_text(encoding="utf-8")
+        prompt = self.prompt_of(clone)
+        self.assertTrue(
+            prompt.startswith(
+                "# Outside review: the deployer and the repository's infrastructure and documents\n\nYou are reading "
+            ),
+            prompt,
+        )
+        self.assertIn(
+            f"## What to read\n\nRead what changed in `{self.start}..{head}`, `{read_at}..{head}`. This clone has the "
+            "last commit checked out, and `.outside-review/changes.diff` holds the whole diff of the files below, so "
+            "you need no git. Each path is a JSON string in code formatting. `A` is an added file, `M` a changed one, "
+            'and `D` a deleted one.\n\n- A `"deployer/left.py"`\n- M `"deployer/plan.py"`\n'
+            f'- A `"{RECORD}"`\n- A `"tools/worktrees.py"`\n\n'
+            "Read each file with its change, and whatever calls it",
+            prompt,
+        )
+        self.assertIn("names.\n\n## What not to report\n", prompt)
+        diff = self.diff_of(clone)
         self.assertIn("-plan = 2", diff)
         self.assertIn("+tool = 1", diff)
+        self.assertEqual(4, sum(line.startswith("diff --git ") for line in diff.splitlines()))
+        every = dict.fromkeys(("deployer/left.py", "deployer/plan.py", RECORD, "tools/worktrees.py"), "read")
+        self.assertEqual("RECORDED read deployer infrastructure codex", self.read(clone, every)[0])
+        self.assertEqual({"deployer/left.py": self.start}, self.runs()[-1]["carried"])
+
+    def test_text_and_names_outside_ascii_reach_the_prompt_the_diff_and_the_record(self) -> None:
+        # A letter no file system stores as two characters, and a byte that is no UTF-8.
+        (self.root / "deployer" / "latin.py").write_bytes(b"name = '\xe9'\n")
+        self.commit({"deployer/\u00f8.py": "name = '\u00f8'\n"})
+        clone, _ = self.prompt("deployer")
+        folder = clone / ".outside-review"
+        prompt, diff = (folder / "prompt.md").read_bytes(), (folder / "changes.diff").read_bytes()
+        self.assertIn('- A `"deployer/\u00f8.py"`\n'.encode(), prompt)
+        self.assertIn("+name = '\u00f8'\n".encode(), diff)
+        self.assertIn(b"+name = '?'\n", diff)
+        self.assertNotIn(b"\r", prompt + diff)
+        self.read(clone, {"deployer/latin.py": "read"})
+        self.assertEqual(["deployer/\u00f8.py"], self.runs()[0]["unread"])
+        text = (self.root / RECORD).read_bytes().decode("utf-8")
+        self.assertEqual(json.dumps(json.loads(text), indent=2, ensure_ascii=False) + "\n", text)
 
     def test_an_area_with_nothing_unread_has_no_prompt(self) -> None:
         clone = self.clone()
@@ -282,6 +334,50 @@ class PromptTests(RunsTestCase):
                 code, lines = self.run_main("prompt", "deployer", "--clone", str(folder))
                 self.assertEqual((1, [f"FAILED {folder.as_posix()} {reason}"]), (code, lines))
                 self.assertFalse((folder / ".outside-review").exists())
+
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
+    def test_a_link_to_a_checkout_hides_neither_that_it_is_this_one_nor_that_it_is_a_clone(self) -> None:
+        clone = self.clone()
+        link, clone_link = self.temporary / "hub link", self.temporary / "clone link"
+        link.symlink_to(self.hub, target_is_directory=True)
+        clone_link.symlink_to(clone, target_is_directory=True)
+
+        class Linked(GitClient):
+            """Git answering for the folder `asked` with each path as it runs through `link`, not `real`."""
+
+            def __init__(self, asked: Path, real: Path, link: Path) -> None:
+                super().__init__()
+                self.asked, self.real, self.link = asked, real, link
+
+            @override
+            def rev_parse_paths(
+                self, options: Sequence[str], *, directory: str | Path, timeout: float | None = None
+            ) -> list[Path] | None:
+                found = super().rev_parse_paths(options, directory=directory, timeout=timeout)
+                if directory != self.asked or found is None:
+                    return found
+                return [self.link / path.resolve().relative_to(self.real) for path in found]
+
+        for case, client, root, folder in (
+            ("the folder is a link", GitClient(), self.root, link),
+            ("git answers for the folder through a link", Linked(self.hub, self.hub, link), self.root, self.hub),
+            ("git answers for this checkout through a link", Linked(link, self.hub, link), link, self.hub),
+        ):
+            with self.subTest(case), self.assertRaises(outside_review_runs.ReviewError) as refused:
+                outside_review_runs.refuse_unless_throwaway(client, root, folder)
+            self.assertIn("is a checkout this one shares its Git directory with", str(refused.exception))
+        outside_review_runs.refuse_unless_throwaway(GitClient(), self.root, clone_link)
+        outside_review_runs.refuse_unless_throwaway(Linked(clone, clone, clone_link), self.root, clone)
+
+    def test_a_clone_git_cannot_answer_for_is_refused_with_its_reason(self) -> None:
+        with (
+            mock.patch.object(GitClient, "rev_parse_paths", side_effect=GitError("the clone broke")),
+            self.assertRaises(outside_review_runs.audit.AuditError) as refused,
+        ):
+            outside_review_runs.refuse_unless_throwaway(GitClient(), self.root, self.hub)
+        self.assertEqual("git rev-parse: the clone broke", str(refused.exception))
 
     def test_a_clone_that_already_holds_a_prompt_is_refused_so_its_report_stays(self) -> None:
         self.commit({"deployer/plan.py": "plan = 2\n"})
@@ -352,10 +448,15 @@ class RecordTests(RunsTestCase):
         self.assertTrue(any(line.startswith("AREA deployer 1800 2500 ") for line in lines), lines)
         self.commit({"deployer/one.py": lines_of(901, "one")})
         clone, _ = self.prompt("deployer")
-        diff = (clone / ".outside-review" / "changes.diff").read_text(encoding="utf-8")
+        diff = self.diff_of(clone)
         self.assertIn("+two_0 = 0", diff)
         self.assertNotIn("+one_0 = 0", diff)
         self.assertIn("+one_900 = 900", diff)
+        self.read(clone, {"deployer/one.py": "read"})
+        self.keep()
+        lines = self.due()
+        self.assertIn('UNREAD deployer "deployer/two.py"', lines)
+        self.assertTrue(any(line.startswith("AREA deployer 1800 2500 ") for line in lines), lines)
 
     def test_a_second_agent_s_run_of_the_same_range_never_makes_a_file_unread_again(self) -> None:
         self.commit({"deployer/one.py": "one = 1\n", "deployer/two.py": "two = 2\n", "deployer/three.py": "x = 3\n"})
@@ -384,11 +485,11 @@ class RecordTests(RunsTestCase):
         self.commit(dict.fromkeys(files, "x = 1\n"))
         clone, _ = self.prompt("deployer")
         report = clone / ".outside-review" / "report.md"
-        report.write_text(
+        coverage = (
             f'- COVERAGE read "{files[0]}"\n`COVERAGE read "{files[1]}"`\nCOVERAGE skimmed {files[2]}\n'
-            f"* COVERAGE read: `{files[3]}`\n",
-            encoding="utf-8",
+            f"* COVERAGE read: `{files[3]}`\n"
         )
+        report.write_bytes(b"A quote \x93 that is no UTF-8.\n" + coverage.encode())
         code, lines = self.record(
             clone, "--report", str(report), "--reported", "1", "--confirmed", "0", "--missed", "0"
         )
@@ -422,6 +523,7 @@ class RecordTests(RunsTestCase):
             clone, _ = self.prompt("deployer")
             code, lines = self.record(clone, "--outcome", outcome)
             self.assertEqual((0, f"RECORDED {outcome} deployer codex"), (code, lines[0]))
+            self.assertEqual([0, 0, 0], [self.runs()[-1][name] for name in ("reported", "confirmed", "missed")])
             self.keep()
         lines = self.due()
         self.assertIn("NOT_READ deployer refused codex 1", lines)
@@ -433,14 +535,14 @@ class RecordTests(RunsTestCase):
         self.commit({GUARD: "guard = 1\n", REVIEW: "review, changed\n"})
         clone, lines = self.prompt("code-review", "--part", "risky")
         self.assertIn("FILES 1", lines)
-        prompt = (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8")
+        prompt = self.prompt_of(clone)
         self.assertIn(GUARD, prompt)
         self.assertNotIn(f'"{REVIEW}"', prompt)
         self.assertIn(f'UNREAD code-review "{REVIEW}"', self.read(clone, {GUARD: "read"}))
         self.keep()
         clone, lines = self.prompt("code-review")
         self.assertIn("FILES 1", lines)
-        self.assertIn(f'"{REVIEW}"', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
+        self.assertIn(f'"{REVIEW}"', self.prompt_of(clone))
 
     def test_what_the_earlier_reading_missed_makes_one_more_reading_due_and_no_more(self) -> None:
         self.commit({GUARD: lines_of(1000), REVIEW: "review, changed\n"})
@@ -471,13 +573,13 @@ class RecordTests(RunsTestCase):
         self.assertEqual(f"REPEAT code-review {head}", self.due()[-1])
         clone, lines = self.prompt("--repeat", commit=head)
         self.assertIn("FILES 1", lines)
-        self.assertNotIn(f'"{REVIEW}"', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
+        self.assertNotIn(f'"{REVIEW}"', self.prompt_of(clone))
 
     def repeat(self, head: str) -> tuple[list[str], str]:
         """The lines and the diff of the repeat prompt due at `head`."""
         self.keep()
         clone, lines = self.prompt("--repeat", commit=head)
-        return lines, (clone / ".outside-review" / "changes.diff").read_text(encoding="utf-8")
+        return lines, self.diff_of(clone)
 
     def repeat_beside(self, left: str) -> None:
         """Check the repeat of a run whose range another run, recorded first, covered but for a file it calls `left`."""
@@ -510,11 +612,15 @@ class RecordTests(RunsTestCase):
         self.read(beside, {STATE: "read"})
         self.read(carrying, {GUARD: "read", STATE: "read"}, found=(1, 1, 1))
         self.assertEqual({STATE: self.start}, self.runs()[-1]["carried"])
-        lines, diff = self.repeat(head)
+        self.keep()
+        clone, lines = self.prompt("--repeat", commit=head)
+        diff = self.diff_of(clone)
         self.assertIn("FILES 2", lines)
         self.assertIn("+state = 1", diff)
         self.assertIn("-guard = 1", diff)
         self.assertIn("+guard = 2", diff)
+        self.read(clone, {GUARD: "read", STATE: "read"})
+        self.assertEqual({STATE: self.start}, self.runs()[-1]["carried"])
 
     def test_a_repeat_of_a_run_that_read_no_risky_file_reads_what_it_read(self) -> None:
         head = self.commit({GUARD: "guard = 1\n", REVIEW: "review, changed\n"})
@@ -582,7 +688,7 @@ class RecordTests(RunsTestCase):
         self.assertEqual(f"REPEAT risky {head}", self.due()[-1])
         clone, lines = self.prompt("--repeat", commit=head)
         self.assertIn("FILES 1", lines)
-        self.assertIn(f'"{STATE}"', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
+        self.assertIn(f'"{STATE}"', self.prompt_of(clone))
         self.read(clone, {STATE: "read"})
         self.keep()
         self.assertEqual("NOTHING_DUE", self.due()[-1])
@@ -601,6 +707,9 @@ class RecordTests(RunsTestCase):
             (("--reported", "2", "--confirmed", "1", "--missed", "2", "--report", report), "more findings missed"),
             (("--outcome", "refused", "--reported", "1"), "takes no report and no counts"),
             (("--reported", "1", "--confirmed", "1", "--missed", "0"), "needs --report"),
+            (("--confirmed", "0", "--missed", "0", "--report", report), "needs --report"),
+            (("--reported", "1", "--missed", "0", "--report", report), "needs --report"),
+            (("--reported", "1", "--confirmed", "1", "--report", report), "needs --report"),
         ):
             with self.subTest(arguments=arguments):
                 code, lines = self.record(clone, *arguments)
@@ -625,10 +734,46 @@ class RecordTests(RunsTestCase):
         self.assertEqual(1, code)
         self.assertRegex(lines[-1], r"^FAILED cannot read .*/\.outside-review/scope\.json: ")
         clone, _ = self.prompt("deployer")
-        (clone / ".outside-review" / "scope.json").write_text('{"to": 1}\n', encoding="utf-8")
-        code, lines = self.record(clone, "--outcome", "failed")
-        self.assertEqual(1, code)
-        self.assertTrue(lines[-1].startswith("FAILED "), lines)
+        scope = clone / ".outside-review" / "scope.json"
+        written = json.loads(scope.read_text(encoding="utf-8"))
+        for changed, reason in (
+            ({"to": 1}, "must have exactly carried, files, from, repeat, to, whole"),
+            ({**written, "to": "main"}, "has a to that is not a full commit"),
+        ):
+            with self.subTest(changed=changed):
+                scope.write_text(json.dumps(changed) + "\n", encoding="utf-8")
+                code, lines = self.record(clone, "--outcome", "failed")
+                self.assertEqual((1, [f"FAILED {scope.as_posix()} {reason}"]), (code, lines))
+
+    def test_a_report_that_cannot_be_read_is_refused_with_the_system_s_reason(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        report = clone / ".outside-review" / "report.md"
+        counts = ("--reported", "1", "--confirmed", "1", "--missed", "0")
+        read_regular = file_presence.read_regular
+
+        def broken(path: Path) -> bytes:
+            if path == report:
+                raise OSError(5, "the disk broke")
+            return read_regular(path)
+
+        with mock.patch.object(file_presence, "read_regular", broken):
+            code, lines = self.record(clone, "--report", str(report), *counts)
+        self.assertEqual((1, [f"FAILED cannot read the report {report.as_posix()}: the disk broke"]), (code, lines))
+
+    def test_the_program_names_a_folder_whose_name_is_no_text_in_its_reason(self) -> None:
+        clone = self.temporary / "missing \udcff"
+        run = ("--clone", str(clone), "--agent", "codex", "--minutes", "1", "--outcome", "failed")
+        arguments = ("record", "--root", str(self.root), *run)
+        finished = subprocess.run(
+            [sys.executable, "-B", str(REPOSITORY / "tools" / "outside_review.py"), *arguments],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual((1, b""), (finished.returncode, finished.stderr))
+        named = f"FAILED cannot read {self.temporary.as_posix()}/missing ?/.outside-review/scope.json: ".encode()
+        self.assertTrue(finished.stdout.startswith(named), finished.stdout)
+        self.assertTrue(finished.stdout.endswith(b"\n") and b"\r" not in finished.stdout, finished.stdout)
 
 
 class RecordedRuns(RunsTestCase):
@@ -657,6 +802,31 @@ class RecordedRuns(RunsTestCase):
         self.commit({RECORD: json.dumps({"start": self.start, "runs": list(entries)}, indent=2) + "\n"})
 
 
+class RepeatTests(RecordedRuns):
+    def test_a_repeat_reads_and_settles_its_own_range_alone_and_only_when_it_was_a_reading(self) -> None:
+        head = self.commit({"deployer/plan.py": "plan = 2\n", "tools/worktrees.py": "tool = 1\n"})
+        missed = self.entry(reported=1, confirmed=1, missed=1)
+        elsewhere = {**missed, "from": {"infrastructure": self.start}}
+        failed = self.entry(outcome="failed", repeat=True)
+        self.save(missed, elsewhere, failed)
+        both = [f"REPEAT deployer {head}", f"REPEAT infrastructure {head}"]
+        self.assertEqual(both, [line for line in self.due() if line.startswith("REPEAT ")])
+        clone, lines = self.prompt("--repeat", commit=head)
+        self.assertIn("FILES 1", lines)
+        self.assertIn('- M `"deployer/plan.py"`', self.prompt_of(clone))
+        self.save(missed, elsewhere, failed, {**elsewhere, "missed": 0, "repeat": True, "to": head})
+        self.assertEqual(both[:1], [line for line in self.due() if line.startswith("REPEAT ")])
+
+    def test_a_repeat_carries_no_file_it_was_not_given(self) -> None:
+        head = self.commit({GUARD: "guard = 1\n", REVIEW: "review, changed\n"})
+        read = self.entry(reported=1, confirmed=1, missed=1, carried={REVIEW: self.start})
+        self.save({**read, "from": {"code-review": self.start}})
+        clone, lines = self.prompt("--repeat", commit=head)
+        self.assertIn("FILES 1", lines)
+        self.read(clone, {GUARD: "read"})
+        self.assertEqual({}, self.runs()[-1]["carried"])
+
+
 class AllowanceTests(RecordedRuns):
     def test_the_allowance_counts_codex_runs_since_the_last_release(self) -> None:
         self.save(self.entry(), self.entry(), self.entry("copilot"))
@@ -683,9 +853,19 @@ class AllowanceTests(RecordedRuns):
 
     def test_a_spent_allowance_is_named_before_what_is_due(self) -> None:
         self.save(*[self.entry()] * 10)
+        self.assertEqual("NOTHING_DUE", self.due()[-1])
+        self.assertNotIn("ALLOWANCE_SPENT 10", self.due())
         self.commit({"tools/worktrees.py": lines_of(2500)})
         lines = self.due()
         self.assertLess(lines.index("ALLOWANCE_SPENT 10"), lines.index("DUE infrastructure 2500"))
+
+    def test_a_run_that_was_no_reading_is_counted_for_its_own_area_and_a_repeat_for_none(self) -> None:
+        elsewhere = {**self.entry(outcome="refused"), "from": {"infrastructure": self.start}}
+        self.save(elsewhere, self.entry(outcome="refused", repeat=True), self.entry(outcome="refused"))
+        self.assertEqual(
+            {"NOT_READ deployer refused codex 1", "NOT_READ infrastructure refused codex 1"},
+            {line for line in self.due() if line.startswith("NOT_READ ")},
+        )
 
 
 class EndTests(RecordedRuns):
@@ -693,7 +873,7 @@ class EndTests(RecordedRuns):
         self.commit(
             {
                 "deployer/plan.py": lines_of(1500),
-                "tools/worktrees.py": lines_of(700),
+                "tools/worktrees.py": lines_of(1000),
                 "skills/beta/scripts/run.py": lines_of(2200),
                 "skills/review-prs/scripts/run.py": lines_of(1900),
                 STATE: "state = 1\n",
@@ -702,10 +882,26 @@ class EndTests(RecordedRuns):
         lines = self.due("--end")
         first = next(iter(outside_review_runs.WHOLE_PARTS))
         self.assertEqual(
-            ["END 2200 other-skills", "END 1901 code-review", "END 2200 deployer infrastructure"],
+            ["END 2200 other-skills", "END 1901 code-review", "END 2500 deployer infrastructure"],
             [line for line in lines if line.startswith("END ")],
         )
         self.assertEqual(f"WHOLE {first}", lines[-1])
+
+    def test_the_end_names_a_repeat_first_and_an_area_run_leaves_the_whole_part_due(self) -> None:
+        both = {"deployer": self.start, "infrastructure": self.start}
+        read = {**self.entry(reported=1, confirmed=1, missed=1), "from": both}
+        self.save(read)
+        self.commit({"deployer/plan.py": lines_of(2500)})
+        lines = self.due("--end")
+        self.assertEqual(
+            [
+                f"REPEAT deployer infrastructure {read['to']}",
+                "END 2500 deployer infrastructure",
+                f"WHOLE {next(iter(outside_review_runs.WHOLE_PARTS))}",
+            ],
+            lines[-3:],
+        )
+        self.assertFalse([line for line in lines if line.startswith("DUE ")])
 
     def test_the_end_spends_no_run_on_documents_alone_and_joins_them_to_a_run_of_code(self) -> None:
         self.commit({"docs/guide.md": "guide\n"})
@@ -728,13 +924,19 @@ class EndTests(RecordedRuns):
         clone, lines = self.prompt("--whole")
         self.assertIn(f"WHOLE {name}", lines)
         self.assertFalse([line for line in lines if line.startswith("DIFF ")])
-        prompt = (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8")
-        self.assertNotIn("its change", prompt)
-        for path in paths:
-            self.assertIn(f'- `"{path}"`', prompt)
+        prompt = self.prompt_of(clone)
+        self.assertTrue(prompt.startswith(f"# Outside review: the risky files, part {name}\n"), prompt)
+        listed = "\n".join(f'- `"{path}"`' for path in paths)
+        self.assertIn(
+            f"## What to read\n\nRead each file below whole, as it is at commit {git(clone, 'rev-parse', 'HEAD')}, "
+            "which this clone has checked out. This is not a review of a recent change: the whole file is in "
+            f"question.\n\n{listed}\n\nRead each file, and whatever calls it",
+            prompt,
+        )
         lines = self.read(clone, dict.fromkeys(paths, "read"))
         self.assertEqual(f"RECORDED read {name} codex", lines[0])
-        self.assertEqual((name, {}), (self.runs()[0]["whole"], self.runs()[0]["from"]))
+        run = self.runs()[0]
+        self.assertEqual((name, {}, False), (run["whole"], run["from"], run["repeat"]))
 
     def test_what_a_whole_reading_left_unread_is_read_before_another_part(self) -> None:
         (first, paths), (second, _) = list(outside_review_runs.WHOLE_PARTS.items())[:2]
@@ -753,7 +955,7 @@ class EndTests(RecordedRuns):
         clone, lines = self.prompt("--whole")
         self.assertIn(f"WHOLE {first}", lines)
         self.assertIn("FILES 1", lines)
-        self.assertIn(f'- `"{paths[1]}"`', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
+        self.assertIn(f'- `"{paths[1]}"`', self.prompt_of(clone))
         self.read(clone, {paths[1]: "read"})
         self.keep()
         self.assertIn(f"WHOLE {second}", self.prompt("--whole")[1])
@@ -789,6 +991,20 @@ class ReadRecordTests(RecordedRuns):
                 self.assertTrue(lines[-1].startswith(f"FAILED {RECORD} run 2 "), lines)
                 self.assertIn(reason, lines[-1])
 
+    def test_a_record_that_is_no_record_is_refused_with_its_reason(self) -> None:
+        for document, reason in (
+            ([], "must be an object with exactly a start and its runs"),
+            ({"start": "main", "runs": []}, "must have a full commit as its start and a list as its runs"),
+        ):
+            with self.subTest(document=document):
+                write(self.root, {RECORD: json.dumps(document)})
+                self.assertEqual((1, [f"FAILED {RECORD} {reason}"]), self.run_main("due"))
+
+    def test_a_record_that_cannot_be_read_is_refused_with_the_system_s_reason(self) -> None:
+        broken = OSError(5, "the disk broke")
+        with mock.patch.object(json_reader, "read_file", side_effect=broken):
+            self.assertEqual((1, [f"FAILED cannot read {RECORD}: the disk broke"]), self.run_main("due"))
+
     def test_a_missing_record_is_refused(self) -> None:
         (self.root / RECORD).unlink()
         code, lines = self.run_main("due")
@@ -821,6 +1037,25 @@ def test_the_procedure_states_the_numbers_the_script_holds() -> None:
         RECORD,
     ):
         assert stated in section, stated
+
+
+def test_an_argument_left_out_or_of_no_kind_is_a_usage_error() -> None:
+    clone, agent, minutes = ("--clone", "nowhere"), ("--agent", "codex"), ("--minutes", "1")
+    for arguments, reason in (
+        ((), "the following arguments are required: command"),
+        (("prompt", "deployer"), "the following arguments are required: --clone"),
+        (("prompt", "nowhere", *clone), "argument area: invalid choice: 'nowhere'"),
+        (("prompt", "deployer", "--part", "most", *clone), "argument --part: invalid choice: 'most'"),
+        (("record", *agent, *minutes), "the following arguments are required: --clone"),
+        (("record", *clone, *minutes), "the following arguments are required: --agent"),
+        (("record", *clone, *agent), "the following arguments are required: --minutes"),
+        (("record", *clone, *minutes, "--agent", "claude"), "argument --agent: invalid choice: 'claude'"),
+        (("record", *clone, *agent, *minutes, "--outcome", "read"), "argument --outcome: invalid choice: 'read'"),
+    ):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), pytest.raises(SystemExit) as stopped:
+            outside_review.main(arguments)
+        assert (stopped.value.code, reason in errors.getvalue()) == (2, True), errors.getvalue()
 
 
 def test_a_git_failure_is_reported_with_no_traceback() -> None:

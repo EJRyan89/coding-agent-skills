@@ -692,7 +692,7 @@ def refuse_unless_throwaway(git: GitClient, root: Path, clone: Path) -> None:
         )
 
 
-def write_prompt(clone: Path, scope: Scope, diff: str) -> list[str]:
+def write_prompt(clone: Path, scope: Scope, diff: str | None) -> list[str]:
     folder = resolved_path(clone) / FOLDER
     run = {
         "from": scope.started,
@@ -711,7 +711,7 @@ def write_prompt(clone: Path, scope: Scope, diff: str) -> list[str]:
         raise ReviewError(f"cannot make {folder.as_posix()}: {exc.strerror or exc}") from exc
     lines = [f'PROMPT "{(folder / PROMPT_FILE).as_posix()}"']
     try:
-        if scope.whole is None:
+        if diff is not None:
             (folder / DIFF_FILE).write_text(diff, encoding="utf-8", errors="replace", newline="\n")
             lines.append(f'DIFF "{(folder / DIFF_FILE).as_posix()}"')
         (folder / PROMPT_FILE).write_text(text, encoding="utf-8", errors="replace", newline="\n")
@@ -734,7 +734,7 @@ def prompt(git: GitClient, root: Path, clone: Path, choose: Choose) -> list[str]
     lines = [f"HEAD {scope.to}"]
     lines += [f"WHOLE {scope.whole}"] if scope.whole else [f"RANGE {area} {ref}" for area, ref in scope.started.items()]
     lines.append(f"FILES {len(scope.listed)}")
-    return lines + write_prompt(clone, scope, "" if scope.whole else diff_text(checkout, scope))
+    return lines + write_prompt(clone, scope, None if scope.whole else diff_text(checkout, scope))
 
 
 # --- recording a run ------------------------------------------------------------------------------
