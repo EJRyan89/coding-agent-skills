@@ -865,10 +865,10 @@ def source_contract(run: str, role: str) -> str:
     """The input contract's rule for a lazy snapshot, naming the role's two source commands."""
     script = "<core>/scripts/review_source.py"
     return (
-        "- SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose\n"
-        "  path holds a $ or a single quote, so a file missing there may still be in the head commit. It\n"
-        "  holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's\n"
-        "  dot spelled dot-:\n"
+        "- SOURCE_ROOT starts with only the changed files, the analyzer settings, the files the review's\n"
+        "  condition scripts read, and every file whose path holds a $ or a single quote, so a file\n"
+        "  missing there may still be in the head commit. It holds a code file kept in an agent folder in\n"
+        "  source-snapshot-text, with each agent folder's dot spelled dot-:\n"
         "  .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,\n"
         "  run this command with its repository-relative path in place of <path>, then Read the file it\n"
         "  prints:\n"
@@ -1483,7 +1483,11 @@ class InitialReviewTests(PrepareFixture):
         # The author cannot hide a change behind the maintainer's exclusion: the diff names it, and its review is
         # INCOMPLETE.
         self.assertEqual(
-            {"unavailable_sources": ["app/service.py"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/service.py"],
+                "unavailable_reasons": {"app/service.py": "configured"},
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(
@@ -1725,7 +1729,11 @@ class SnapshotFromGitHubTests(PrepareFixture):
         )
         # Only a changed file too large or unsafely named is a coverage gap; the others are deliberate exclusions.
         self.assertEqual(
-            {"unavailable_sources": ["app/what?.py", "data/huge.txt"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/what?.py", "data/huge.txt"],
+                "unavailable_reasons": {"app/what?.py": "unsafe-path", "data/huge.txt": "file-size-limit"},
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(
@@ -1754,7 +1762,13 @@ class SnapshotFromGitHubTests(PrepareFixture):
         self.assertEqual(("configured", "configured"), (excluded["README.md"], excluded["app/service.py"]))
         self.assertEqual(["source/source-snapshot.json"], [path for path in self.files() if path.startswith("source/")])
         self.assertEqual(
-            {"unavailable_sources": ["app/service.py", "app/what?.py", "data/huge.txt"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/service.py", "app/what?.py", "data/huge.txt"],
+                "unavailable_reasons": {
+                    path: excluded[path] for path in ("app/service.py", "app/what?.py", "data/huge.txt")
+                },
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual((0, 2), (result["snapshot"]["files"], result["snapshot"]["excluded"]["configured"]))
@@ -1816,7 +1830,11 @@ class SnapshotFromGitHubTests(PrepareFixture):
             self.json_file("source/source-snapshot.json")["excluded_paths"],
         )
         self.assertEqual(
-            {"unavailable_sources": sorted([injected, tabbed]), "unreviewed_files": {}},
+            {
+                "unavailable_sources": sorted([injected, tabbed]),
+                "unavailable_reasons": dict.fromkeys((injected, tabbed), "unsafe-prompt-path"),
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(["app/service.py"], self.json_file("work/plan.json")["changed_files"])

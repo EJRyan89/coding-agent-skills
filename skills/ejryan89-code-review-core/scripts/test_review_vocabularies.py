@@ -79,6 +79,37 @@ def test_dispatch_modes() -> None:
     assert vocabularies.DISPATCH_MODES == ("subagents", "copilot-host", "inline")
 
 
+def test_every_coverage_gap_reason_has_an_instruction_and_a_phrase() -> None:
+    reasons = (
+        "file-size-limit",
+        "configured",
+        "binary",
+        "name-collision",
+        "unsafe-path",
+        "unextractable",
+        "patch-left-out",
+        "patch-and-source-left-out",
+        "unsafe-prompt-path",
+    )
+    assert get_args(vocabularies.CoverageGapReason) == reasons
+    assert tuple(vocabularies.COVERAGE_GAPS) == reasons
+    for instruction, phrase in vocabularies.COVERAGE_GAPS.values():
+        assert instruction.lead.endswith(" of"), "the prompt completes it with the files"
+        assert instruction.rule
+        assert phrase
+        assert not {instruction.rule[-1], phrase[-1]} & {".", ":"}, "the prompt and the report punctuate them"
+    phrases = [gap.phrase for gap in vocabularies.COVERAGE_GAPS.values()]
+    assert len(phrases) == len(set(phrases))
+
+
+def test_only_a_file_the_snapshot_holds_is_to_be_read_there() -> None:
+    told = {reason: gap.instruction.rule for reason, gap in vocabularies.COVERAGE_GAPS.items()}
+    assert [reason for reason, rule in told.items() if "read it there" in rule] == ["patch-left-out"]
+    held_or_unnamed = {"patch-left-out", "unsafe-prompt-path"}
+    for reason, rule in told.items():
+        assert ("never read them under SOURCE_ROOT" in rule) is (reason not in held_or_unnamed), reason
+
+
 def test_a_verdict_policy_fills_its_defaults_once_and_keeps_what_it_is_given() -> None:
     assert verdict_policy({}) == VerdictPolicy(frozenset({"MUST_FIX"}), 3)
     given = {"request_changes_for": ["MUST_FIX", "SHOULD_FIX"], "should_fix_threshold": 2}

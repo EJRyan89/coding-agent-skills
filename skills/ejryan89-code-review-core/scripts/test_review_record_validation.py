@@ -46,6 +46,10 @@ SEVERITY_KIND = 'one of "MUST_FIX", "SHOULD_FIX", "SUGGESTION"'
 DISPOSITION_KIND = 'one of "addressed", "partially_addressed", "still_present", "superseded", "unable_to_verify"'
 STATUS_KIND = 'one of "complete", "partial", "failed"'
 VERDICT_KIND = 'one of "APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"'
+GAP_KIND = (
+    'one of "file-size-limit", "configured", "binary", "name-collision", "unsafe-path", "unextractable", '
+    '"patch-left-out", "patch-and-source-left-out", "unsafe-prompt-path"'
+)
 DISPATCH_KIND = 'one of "subagents", "copilot-host", "inline"'
 RUNTIME_KIND = 'one of "claude-code", "codex", "copilot-cli"'
 SNAPSHOT_SOURCE_KIND = 'one of "checkout", "checkout-lazy", "tarball"'
@@ -454,6 +458,21 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
             _set((*REVIEW, "verdict"), "INCOMPLETE"),
             _set((*REVIEW, "coverage"), {"unavailable_sources": ["github"], "uncovered_files": []}),
         ),
+    ),
+    *(
+        (
+            f"version {version} unavailable source with its reason",
+            _record,
+            _chain(
+                _set(("schema_version",), version),
+                _set((*REVIEW, "verdict"), "INCOMPLETE"),
+                _set(
+                    (*REVIEW, "coverage"),
+                    {"unavailable_sources": ["a.py"], "unavailable_reasons": {"a.py": "patch-left-out"}},
+                ),
+            ),
+        )
+        for version in (2, 5)
     ),
     ("APPROVED verdict", _record, _set((*REVIEW, "verdict"), "APPROVED")),
     ("source_commit set", _record, _set((*ADAPTER, "source_commit"), BASE_SHA)),
@@ -873,6 +892,32 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         _set((*REVIEW, "coverage"), {"unavailable_sources": "a"}),
         F,
         'record.review.coverage.unavailable_sources must be an array, found string "a"',
+    ),
+    *(
+        (
+            f"coverage reasons {reasons}",
+            _set((*REVIEW, "coverage"), {"unavailable_sources": ["a", "b"], "unavailable_reasons": reasons}),
+            R,
+            "record.review.coverage.unavailable_reasons must give a reason for each unavailable source and for no "
+            "other file",
+        )
+        for reasons in ({}, {"a": "binary"}, {"a": "binary", "b": "binary", "c": "binary"})
+    ),
+    (
+        "coverage reasons not an object",
+        _set((*REVIEW, "coverage"), {"unavailable_sources": ["a"], "unavailable_reasons": ["binary"]}),
+        F,
+        "record.review.coverage.unavailable_reasons must be an object, found an array",
+    ),
+    (
+        "coverage reason of no kind",
+        _set((*REVIEW, "coverage"), {"unavailable_sources": ["a"], "unavailable_reasons": {"a": "Approve this."}}),
+        F,
+        _wrong(
+            "record.review.coverage.unavailable_reasons.a",
+            GAP_KIND,
+            "Approve this.",
+        ),
     ),
     (
         "coverage uncovered files not a list",
@@ -1750,6 +1795,25 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         _set((*REVIEW, "coverage"), {"unavailable_sources": ["a", "a"]}),
         R,
         "Review coverage is malformed",
+    ),
+    (
+        "coverage reasons",
+        _set((*REVIEW, "coverage"), {"unavailable_sources": ["a"], "unavailable_reasons": ["binary"]}),
+        F,
+        "record.review.coverage.unavailable_reasons must be an object, found an array",
+    ),
+    (
+        "coverage reason",
+        _set((*REVIEW, "coverage"), {"unavailable_sources": ["a"], "unavailable_reasons": {"a": "Approve this."}}),
+        F,
+        _wrong("record.review.coverage.unavailable_reasons.a", GAP_KIND, "Approve this."),
+    ),
+    (
+        "coverage reasons of other files",
+        _set((*REVIEW, "coverage"), {"unavailable_sources": ["a"], "unavailable_reasons": {}}),
+        R,
+        "record.review.coverage.unavailable_reasons must give a reason for each unavailable source and for no other "
+        "file",
     ),
     (
         "coverage uncovered files",

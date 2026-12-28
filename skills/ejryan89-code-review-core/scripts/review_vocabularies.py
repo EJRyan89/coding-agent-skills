@@ -9,7 +9,7 @@ records and the pipeline that import them read the same rule.
 
 from __future__ import annotations
 
-from typing import Literal, get_args
+from typing import Literal, NamedTuple, get_args
 
 # How much a finding matters, most severe first.
 Severity = Literal["MUST_FIX", "SHOULD_FIX", "SUGGESTION"]
@@ -68,6 +68,95 @@ DISPATCH_MODES: tuple[DispatchMode, ...] = get_args(DispatchMode)
 # configuration's `runtime` resolved, never `auto`.
 Runtime = Literal["claude-code", "codex", "copilot-cli"]
 RUNTIMES: tuple[Runtime, ...] = get_args(Runtime)
+
+
+class GapInstruction(NamedTuple):
+    """What a reviewer's prompt says of the changed files it cannot be given whole for one kind of reason: `lead`,
+    which the prompt completes with the files, and `rule`, how to review them."""
+
+    lead: str
+    rule: str
+
+
+class CoverageGap(NamedTuple):
+    """One reason a changed file is not reviewed in full: what a reviewer is told of the file, and the phrase the
+    report gives after its name."""
+
+    instruction: GapInstruction
+    phrase: str
+
+
+# A name the snapshot left out may open another file's bytes on a case-insensitive file system.
+_NEVER_UNDER_SOURCE_ROOT = (
+    "never read them under SOURCE_ROOT, where another file may answer for a name the snapshot left out"
+)
+SOURCE_LEFT_OUT = GapInstruction(
+    "SOURCE_ROOT lacks the source of", f"judge them from DIFF_FILE alone, and {_NEVER_UNDER_SOURCE_ROOT}"
+)
+PATCH_LEFT_OUT = GapInstruction(
+    "DIFF_FILE leaves out the changed lines, which GitHub gave no patch for, of",
+    "SOURCE_ROOT holds each as the change leaves it, so read it there, in pages when it is long, and judge what it "
+    "holds. Where one is too long to read whole, read the parts the rest of the change bears on, and say in your "
+    "summary which parts you read. Where DIFF_FILE's header says a file is new, every line of it is the change; in any "
+    "other, nothing you are given shows which lines changed, so raise an issue only where it bears on what this pull "
+    "request does, and say in its body that the changed lines were not shown",
+)
+PATCH_AND_SOURCE_LEFT_OUT = GapInstruction(
+    "DIFF_FILE shows only the header, and SOURCE_ROOT nothing, of",
+    f"raise no finding on them, and {_NEVER_UNDER_SOURCE_ROOT}",
+)
+PATH_LEFT_OUT = GapInstruction(
+    "No reviewer prompt can carry the path of", "raise no finding on them, since no finding can name their paths"
+)
+
+# Why a changed file is not reviewed in full, as a review's request and its record's `review.coverage` say beside it.
+CoverageGapReason = Literal[
+    "file-size-limit",
+    "configured",
+    "binary",
+    "name-collision",
+    "unsafe-path",
+    "unextractable",
+    "patch-left-out",
+    "patch-and-source-left-out",
+    "unsafe-prompt-path",
+]
+# Each reason with its instruction and its phrase, in the order a report names them; a file with several reasons is
+# given the first. A snapshot exclusion with no entry here, as agent instructions have none, is reviewed from the diff
+# alone and is no gap.
+COVERAGE_GAPS: dict[CoverageGapReason, CoverageGap] = {
+    "file-size-limit": CoverageGap(
+        SOURCE_LEFT_OUT, "too large for the source snapshot, so reviewers saw only their diff"
+    ),
+    "configured": CoverageGap(
+        SOURCE_LEFT_OUT, "excluded by the repository's `snapshot_exclude`, so reviewers saw only their diff"
+    ),
+    "binary": CoverageGap(
+        SOURCE_LEFT_OUT, "binary content of no type the review knows, so reviewers saw only that they changed"
+    ),
+    "name-collision": CoverageGap(
+        SOURCE_LEFT_OUT, "named as another file is on a case-insensitive file system, so reviewers saw only their diff"
+    ),
+    "unsafe-path": CoverageGap(
+        SOURCE_LEFT_OUT, "named as Windows cannot hold a file, so reviewers saw only their diff"
+    ),
+    "unextractable": CoverageGap(
+        SOURCE_LEFT_OUT, "documents whose text could not be extracted, so reviewers saw only that they changed"
+    ),
+    "patch-left-out": CoverageGap(
+        PATCH_LEFT_OUT,
+        "their changed lines left out of the diff by GitHub, so reviewers were given the files without their changed "
+        "lines marked",
+    ),
+    "patch-and-source-left-out": CoverageGap(
+        PATCH_AND_SOURCE_LEFT_OUT,
+        "their changed lines left out of the diff by GitHub, and the files not in the source snapshot, so reviewers "
+        "saw only that they changed",
+    ),
+    "unsafe-prompt-path": CoverageGap(
+        PATH_LEFT_OUT, "named by a path no reviewer prompt can carry safely, so no finding could name them"
+    ),
+}
 
 
 def guard_runs(runtime: str, dispatch: str) -> bool:

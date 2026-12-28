@@ -320,7 +320,11 @@ class FilesApiTests(LargeChangeFixture):
             "diff --git a/app/service.py b/app/service.py\n", (self.run_dir / "diff.patch").read_text(encoding="utf-8")
         )
         self.assertEqual(
-            {"unavailable_sources": ["app/service.py"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/service.py"],
+                "unavailable_reasons": {"app/service.py": "patch-left-out"},
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(
@@ -364,7 +368,11 @@ class FilesApiTests(LargeChangeFixture):
             list(parse_unified_diff(diff)),
         )
         self.assertEqual(
-            {"unavailable_sources": ["app/copied_and_large.py"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/copied_and_large.py"],
+                "unavailable_reasons": {"app/copied_and_large.py": "patch-left-out"},
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(900, result["patches"]["app/copied_and_large.py"]["lines"])
@@ -453,6 +461,20 @@ class FilesApiTests(LargeChangeFixture):
                     self.assertIsNotNone(review_snapshot._document_block(block(status, path), str(form)))
         self.assertNotIn("Binary files", block("renamed", "docs/new_name.md"))
         self.assertNotIn("Binary files", block("copied", "docs/new_name.md"))
+
+    def test_a_pdf_whose_patch_github_leaves_out_takes_the_binary_line_so_its_text_is_given(self) -> None:
+        # A PDF with no NUL byte is text to GitHub, which counts its changed lines, but no reviewer reads its bytes: the
+        # snapshot extracts it, and its extracted text is what a reviewer is given as its change.
+        entry = {"previous_filename": None, "patch": None, "changes": 900, "additions": 600, "sha": "1" * 40}
+        for status in ("added", "modified", "removed", "changed"):
+            with self.subTest(status=status):
+                text, omitted = review_snapshot.files_diff(
+                    [{**entry, "filename": name, "status": status} for name in ("docs/spec.pdf", "docs/spec.md")]
+                )
+                self.assertEqual({"docs/spec.md": 600}, omitted)
+                blocks = parse_unified_diff(text)
+                self.assertIsNotNone(review_snapshot._document_block(blocks["docs/spec.pdf"]["block"], "pdf"))
+                self.assertNotIn("Binary files", blocks["docs/spec.md"]["block"])
 
     def test_a_copied_file_the_files_api_lists_is_a_new_file_to_the_design_pass_as_an_added_one_is(self) -> None:
         # The checkout's diff detects no copy, so it gives the same file as added, which the design pass selects.
@@ -670,7 +692,8 @@ class FilesApiTests(LargeChangeFixture):
         self.assertEqual({"app/service.py": 2, "app\\evil.py": 900}, listed)
         self.assertEqual({"app/service.py": 2}, planned.call_args.kwargs["omitted"])
         self.assertEqual(
-            ["app/service.py", "app\\evil.py"], self.json_file("request.json")["coverage"]["unavailable_sources"]
+            {"app/service.py": "patch-left-out", "app\\evil.py": "unsafe-prompt-path"},
+            self.json_file("request.json")["coverage"]["unavailable_reasons"],
         )
 
     def test_a_change_the_files_api_does_not_list_whole_fails_naming_the_limit_and_the_pull_request(self) -> None:

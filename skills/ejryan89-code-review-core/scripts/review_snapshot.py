@@ -61,7 +61,7 @@ from review_specialists import (
     split_unified_diff,
     symbolic_links,
 )
-from review_vocabularies import DispatchMode
+from review_vocabularies import CoverageGapReason, DispatchMode
 
 GIT_STATUS_ALLOWED = {
     "ensure_local_commit": (
@@ -138,13 +138,14 @@ class PullDiff(NamedTuple):
 
 class ChangeRead(NamedTuple):
     """What prepare reads of a pull request's change: the parsed diff, its changed paths, the changed paths whose
-    change no reviewer can be given whole (each noted), their patch fingerprints, the open review comments, where
-    the diff came from when GitHub's diff endpoint refused it, and the changed files whose patch GitHub's files API
-    left out, each with the lines GitHub counts it adding, or None, which the plan sizes a role's effort with."""
+    change no reviewer can be given whole (each noted) with the reason, their patch fingerprints, the open review
+    comments, where the diff came from when GitHub's diff endpoint refused it, and the changed files whose patch
+    GitHub's files API left out, each with the lines GitHub counts it adding, or None, which the plan sizes a role's
+    effort with."""
 
     parsed: dict[str, dict[str, Any]]
     changed: list[str]
-    gaps: list[str]
+    gaps: dict[str, CoverageGapReason]
     patches: dict[str, dict[str, Any]]
     comments: list[Comment]
     fallback: DiffFallback | None
@@ -239,7 +240,8 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
     its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty,
     and for a renamed or a copied document the review extracts, so its text is given or it is named unavailable. The
     listing does not tell a rename or a copy whose bytes changed from one whose bytes did not, which git gives no
-    binary line, so a document's is written for both, and an unchanged one is extracted too.
+    binary line, so a document's is written for both, and an unchanged one is extracted too. A document extracted
+    whether or not it is binary takes the binary line when its patch is left out, so its text is given too.
     """
     blocks: list[str] = []
     omitted: dict[str, int | None] = {}
@@ -258,11 +260,14 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
             lines.extend(
                 [f"--- {header_text(before)}", f"+++ {header_text(after)}", *patch.removesuffix("\n").split("\n")]
             )
-        elif entry["changes"]:
+        elif entry["changes"] and document_format(new) not in EXTRACTED_WHEN_TEXT:
             omitted[new] = entry["additions"]
-        elif entry["sha"] not in EMPTY_BLOBS and (
-            status in ("added", "removed", "modified")
-            or (status in ("renamed", "copied") and document_format(new) is not None)
+        elif entry["changes"] or (
+            entry["sha"] not in EMPTY_BLOBS
+            and (
+                status in ("added", "removed", "modified")
+                or (status in ("renamed", "copied") and document_format(new) is not None)
+            )
         ):
             lines.append(f"Binary files {_binary_side(before)} and {_binary_side(after)} differ")
         blocks.append("\n".join(lines) + "\n")
@@ -309,10 +314,11 @@ def _fetch_diff(
 
 def _write_diff(
     selector: str, diff: PullDiff, diff_path: Path, notes: list[str]
-) -> tuple[dict[str, dict[str, Any]], list[str], list[str], dict[str, dict[str, Any]]]:
+) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, CoverageGapReason], dict[str, dict[str, Any]]]:
     """Write a pull request's diff to `diff_path`. Returns the parsed diff, its changed paths, the changed paths whose
-    change no reviewer can be given whole, each noted: those whose path a reviewer cannot be given, and those whose
-    patch GitHub's files API left out; and their patch fingerprints, a left-out file's from what GitHub lists of it."""
+    change no reviewer can be given whole, each noted and with its reason: those whose path a reviewer cannot be given,
+    and those whose patch GitHub's files API left out; and their patch fingerprints, a left-out file's from what GitHub
+    lists of it."""
     atomic_write_text(diff_path, diff.text)
     if diff.fallback is not None:
         notes.append(describe_fallback(diff.fallback))
@@ -341,7 +347,11 @@ def _write_diff(
             + ", ".join(json_writer.dumps(path) for path in omitted)
             + "."
         )
-    return parsed, changed, [*unsafe, *omitted], patches
+    gaps: dict[str, CoverageGapReason] = {
+        **dict.fromkeys(unsafe, "unsafe-prompt-path"),
+        **dict.fromkeys(omitted, "patch-left-out"),
+    }
+    return parsed, changed, gaps, patches
 
 
 def _snapshot(

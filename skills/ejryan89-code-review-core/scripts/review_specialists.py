@@ -134,7 +134,15 @@ from review_shared_paths import (
     SharedPathLead,
     role_leads,
 )
-from review_vocabularies import DISPOSITION_PRECEDENCE, SEVERITIES, SEVERITY_RANK, Severity
+from review_vocabularies import (
+    COVERAGE_GAPS,
+    DISPOSITION_PRECEDENCE,
+    SEVERITIES,
+    SEVERITY_RANK,
+    SOURCE_LEFT_OUT,
+    GapInstruction,
+    Severity,
+)
 from review_words import content_words, flat_words
 from snapshot_manifest import SNAPSHOT_HELD, held_sources
 from typed_fields import FieldError, FieldReader
@@ -1084,10 +1092,10 @@ def specialist_inputs_block(values: dict[str, Any], inputs: Sequence[str], unuse
 SourceCommands = tuple[str | None, str]
 
 SOURCE_RULE = """
-- SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose
-  path holds a $ or a single quote, so a file missing there may still be in the head commit. It
-  holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's
-  dot spelled dot-:
+- SOURCE_ROOT starts with only the changed files, the analyzer settings, the files the review's
+  condition scripts read, and every file whose path holds a $ or a single quote, so a file
+  missing there may still be in the head commit. It holds a code file kept in an agent folder in
+  source-snapshot-text, with each agent folder's dot spelled dot-:
   .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,
   run this command with its repository-relative path in place of <path>, then Read the file it
   prints:
@@ -1239,7 +1247,11 @@ CITED_SCOPE = """
   from, that is no re-anchoring: name that code in the finding's `cited`."""
 BINARY_SCOPE = """
 - A finding on a binary file the block above names, which adds no line, takes line 1 of
-  that file: the one exception to the added-line rule."""
+  that file: an exception to the added-line rule."""
+LEFT_OUT_SCOPE = """
+- A finding on a file whose changed lines DIFF_FILE leaves out, as the block above names it,
+  takes the line its issue is on, numbered as SOURCE_ROOT holds that file: an exception to the
+  added-line rule."""
 CITED_FIELD = """
       "cited": {{"path": "<repository path>", "line": <first line>, "end_line": <last line>}},"""
 CITED_RULE = """
@@ -1690,7 +1702,9 @@ def render_prompt(
                 diff_rule=diff_read_rule(role),
                 checkout_rule=CHECKOUT_RULE.format(checkout=local_checkout) if local_checkout else "",
                 condition_rule=condition_rule,
-                cited_scope=(CITED_SCOPE if role.get("cites") else "") + (BINARY_SCOPE if binaries else ""),
+                cited_scope=(CITED_SCOPE if role.get("cites") else "")
+                + (BINARY_SCOPE if binaries else "")
+                + (LEFT_OUT_SCOPE if role.get("left_out") else ""),
                 body_state=body_state,
                 closing_state=closing_state,
                 ci_state=ci_state,
@@ -1714,26 +1728,53 @@ def render_prompt(
     )
 
 
-# What every reviewer prompt says of a changed file whose source the snapshot lacks, the specialists' and an
-# entrypoint's alike: a name the snapshot left out may open another file's bytes on a case-insensitive file system.
-UNAVAILABLE_RULE = (
-    "judge them from DIFF_FILE alone, and never read them under SOURCE_ROOT, where another file may answer for a "
-    "name the snapshot left out"
-)
-UNAVAILABLE_INTRO = (
-    f"SOURCE_ROOT lacks the source of these changed files in your scope, each path a JSON string: {UNAVAILABLE_RULE}:"
-)
+def _gaps_by_instruction(request: Mapping[str, Any], files: Collection[str] | None) -> dict[GapInstruction, list[str]]:
+    """The request's unavailable sources, of `files` alone unless it is None, under what a reviewer is told of each:
+    its reason's instruction, or SOURCE_LEFT_OUT's in a request that gives no reasons, as an earlier release's does."""
+    coverage = request.get("coverage", {})
+    reasons = coverage.get("unavailable_reasons", {})
+    told: dict[GapInstruction, list[str]] = {gap.instruction: [] for gap in COVERAGE_GAPS.values()}
+    for path in coverage.get("unavailable_sources", ()):
+        if files is None or path in files:
+            told[COVERAGE_GAPS[reasons[path]].instruction if path in reasons else SOURCE_LEFT_OUT].append(path)
+    return {instruction: paths for instruction, paths in told.items() if paths}
 
 
 def unavailable_lines(files: Sequence[str], request: dict[str, Any]) -> list[str]:
-    """The prompt's lines naming each changed file in a role's scope whose source the snapshot could not provide, such
-    as another case of a path it holds, which a case-insensitive file system would open as that path; none when every
-    file's source is there."""
-    unavailable = set(request.get("coverage", {}).get("unavailable_sources", ()))
-    missing = [path for path in files if path in unavailable]
-    if not missing:
-        return []
-    return [UNAVAILABLE_INTRO, *(quoted_path(path) for path in missing), ""]
+    """The prompt's lines naming each changed file in a role's scope it cannot be given whole, such as another case of
+    a path the snapshot holds, which a case-insensitive file system would open as that path, with how to review those
+    of each kind; none when every file is given whole."""
+    lines: list[str] = []
+    for instruction, paths in _gaps_by_instruction(request, files).items():
+        intro = f"{instruction.lead} these changed files in your scope, each path a JSON string: {instruction.rule}:"
+        lines += [intro, *(quoted_path(path) for path in paths), ""]
+    return lines
+
+
+def _entrypoint_gaps(request: Mapping[str, Any]) -> list[str]:
+    """What an entrypoint's prompt says of the changed files it cannot be given whole: how many there are of each kind,
+    and the reasons REQUEST_FILE gives them, but no path, which the pull request's author writes."""
+    reasons = request["coverage"].get("unavailable_reasons", {})
+    lines = []
+    for instruction, paths in _gaps_by_instruction(request, None).items():
+        given = {reasons[path] for path in paths if path in reasons}
+        named = " or ".join(reason for reason in COVERAGE_GAPS if reason in given)
+        where = f"coverage.unavailable_reasons gives as {named}" if named else "coverage.unavailable_sources names"
+        files = "1 changed file" if len(paths) == 1 else f"{len(paths)} changed files"
+        lines.append(f"{instruction.lead} {files}, which REQUEST_FILE's {where}: {instruction.rule}.")
+    return lines
+
+
+def _name_anchors(role: dict[str, Any], request: Mapping[str, Any]) -> None:
+    """Name in a role the files of its scope a finding may be on with no added line, from the request prepare wrote
+    alone: each binary the review cannot read, at line 1, as its `binaries`, and, unless it only gives dispositions,
+    each file whose changed lines GitHub left out of the diff but the snapshot holds, at any line, as its `left_out`."""
+    if binaries := sorted(role_binaries(request, set(role["files"]))):
+        role["binaries"] = binaries
+    reasons = request.get("coverage", {}).get("unavailable_reasons", {})
+    left_out = sorted(path for path in role["files"] if reasons.get(path) == "patch-left-out")
+    if left_out and not role["dispositions_only"]:
+        role["left_out"] = left_out
 
 
 def ci_disposition_rule(ids: Sequence[str]) -> str:
@@ -2136,22 +2177,13 @@ def render_entrypoint_prompt(
     holds a code file kept in an agent folder."""
     pull = request["pull_request"]
     body_file, body_state = body_input(pull)
-    unavailable = len(request["coverage"]["unavailable_sources"])
     return "\n".join(
         [
             ENTRYPOINT_INTRO.format(reviewer=reviewer, repository=request["repository"], entrypoint=entrypoint),
             "",
             f"Pull request {request['pull_number']} of {request['repository']}, from base commit "
             f"{pull['base_sha']} to head commit {pull['head_sha']}.",
-            *(
-                [
-                    f"SOURCE_ROOT lacks the source of {unavailable} changed "
-                    f"{'file' if unavailable == 1 else 'files'}, which REQUEST_FILE's "
-                    f"coverage.unavailable_sources names; {UNAVAILABLE_RULE}."
-                ]
-                if unavailable
-                else []
-            ),
+            *_entrypoint_gaps(request),
             "",
             *(link_lines(links) if links else []),
             *(
@@ -2951,9 +2983,7 @@ def build_plan(
     for role in roles:
         if role.get("reads_source"):
             role["source_read_exempt"] = source_read_exempt(role, scope, unseen)
-        # The binaries in its scope the review cannot read, each of which a finding may name at line 1.
-        if binaries := sorted(role_binaries(request, set(role["files"]))):
-            role["binaries"] = binaries
+        _name_anchors(role, request)
     for role in roles:
         _write_role(
             role,
@@ -3260,10 +3290,11 @@ def _check_finding(
     listed: _Listed,
     cited_source: CitedSource | None,
 ) -> str | None:
-    """One finding of a role's result, on one of its own added lines and, when the manifest declares finding
-    categories, naming one of them; with its `cited`, which a role whose manifest sets `cites` gives on every finding
-    and no other role gives, judged by `_cited_evidence`. Returns the evidence of the code it cites elsewhere, or None
-    when its evidence is its anchor's added line."""
+    """One finding of a role's result, on one of its own added lines, or on any line the snapshot holds of a file its
+    plan lists as `left_out`, and, when the manifest declares finding categories, naming one of them; with its `cited`,
+    which a role whose manifest sets `cites` gives on every finding and no other role gives, judged by
+    `_cited_evidence`. Returns the evidence of the code it cites elsewhere, or else of its anchor in a left-out file,
+    or None when its evidence is its anchor's added line."""
     name = role["id"]
     path = f"{name}: specialist-result.findings[{index}]"
     RESULT.json_object(finding, path)
@@ -3283,7 +3314,8 @@ def _check_finding(
     if "analyzer" in finding and (error := _analyzer_error(finding["analyzer"], listed, f"{path}.analyzer", file)):
         raise SpecialistError(f"{name}: finding {index} analyzer {error}")
     on_binary = line == BINARY_ANCHOR_LINE and file in role.get("binaries", ())
-    if not on_binary and (file not in role["files"] or str(line) not in added.get(file, {})):
+    left_out = line >= 1 and file in role.get("left_out", ())
+    if not (on_binary or left_out) and (file not in role["files"] or str(line) not in added.get(file, {})):
         raise SpecialistError(
             f"{name}: finding {index} at line {line} of the path it names is not an added line in its files; "
             "take the path from DIFF_FILE and the line from the number shown on one of its added (+) lines"
@@ -3293,11 +3325,16 @@ def _check_finding(
             f"{name}: finding {index} gives no cited; your reviewer manifest sets cites, so each finding names the "
             "code it is about, which may be its own added line"
         )
+    anchor = (
+        _cited_evidence({"path": file, "line": line}, cited_source, f"{name}: finding {index}", DROP_THE_FINDING)
+        if left_out
+        else None
+    )
     if "cited" not in finding:
-        return None
+        return anchor
     cited = read_cited(RESULT, finding["cited"], f"{path}.cited")
     if not cites_elsewhere({"path": file, "line": line, "cited": cited}):
-        return None
+        return anchor
     return _cited_evidence(cited, cited_source, f"{name}: finding {index}", CITE_THE_ANCHOR)
 
 
@@ -3305,6 +3342,8 @@ def _check_finding(
 # which can be quoted asks of a role whose manifest sets it.
 UNASKED_CITED = "leave cited out; your manifest does not set cites"
 CITE_THE_ANCHOR = "cite the finding's own added line instead, and name the site in its body"
+# What a finding on a file whose changed lines the diff leaves out asks when no line of that file can be quoted.
+DROP_THE_FINDING = "leave the finding out, and name the file in your summary"
 # Why each kind of path `cited_file` will not quote is refused, by its reason; any other reason is an exclusion's.
 UNCITABLE = {
     SNAPSHOT_WRITTEN: "is where the snapshot holds a document's text or an agent folder's code; cite the repository "
@@ -3386,12 +3425,12 @@ def load_role_result(
     rules_truncated: bool = False,
     cited_source: CitedSource | None = None,
 ) -> dict[str, Any]:
-    """A specialist's validated result. A finding off its own added lines invalidates the whole result,
-    so check() reports it and the orchestrator retries instead of the finding being silently dropped. Its
-    `cited_evidence` holds, for each finding, the evidence of the code it cites elsewhere, built here so that a cited
-    line that cannot be quoted is refused while the role can still be retried, or None for one whose evidence is its
-    anchor's added line. `cited_source` is where a cited file is read; with none, a finding citing code elsewhere
-    raises CitedFileError."""
+    """A specialist's validated result. A finding `_check_finding` refuses, as one off its own added lines, invalidates
+    the whole result, so check() reports it and the orchestrator retries instead of the finding being silently dropped.
+    Its `cited_evidence` holds, for each finding, the evidence of the code it cites elsewhere, or of its anchor in a
+    file whose changed lines the diff leaves out, built here so that a line that cannot be quoted is refused while the
+    role can still be retried, or None for one whose evidence is its anchor's added line. `cited_source` is where such
+    a file is read; with none, a finding that needs one raises CitedFileError."""
     name = role["id"]
     listed = _analyzer_listing(analyzer_tools, analyzer_rules, analyzer_families, truncated=rules_truncated)
     path = Path(role["result_file"])
@@ -3632,7 +3671,8 @@ def _role_findings(
                 "line": line,
                 "title": finding["title"],
                 "body": finding["body"].strip(),
-                # The code it cites elsewhere, quoted when check validated it, or else its anchor's added line.
+                # The code it cites elsewhere, or its anchor in a file the diff leaves out, quoted when check validated
+                # it, or else its anchor's added line.
                 "evidence": cited_evidence
                 or (
                     binary_evidence(path, request)

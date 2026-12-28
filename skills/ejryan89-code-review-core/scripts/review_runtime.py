@@ -80,7 +80,7 @@ from review_records import (
     is_suite_profile,
 )
 from review_shared_paths import SharedPathLeads
-from review_vocabularies import DispatchMode
+from review_vocabularies import COVERAGE_GAPS, CoverageGapReason, DispatchMode
 from runtime_support import RUNTIME_NAMES, RuntimeTable
 from snapshot_manifest import (
     CONFIGURED_EXCLUSION,
@@ -3594,9 +3594,11 @@ class RequestSnapshot(TypedDict):
 
 
 class RequestCoverage(TypedDict):
-    """The changed files reviewers see only as diff, as `review_coverage` gives them."""
+    """The changed files reviewers are not given whole, as `review_coverage` gives them."""
 
     unavailable_sources: list[str]
+    # Each unavailable source's reason, a key of COVERAGE_GAPS, when there is any.
+    unavailable_reasons: NotRequired[dict[str, CoverageGapReason]]
     unreviewed_files: dict[str, str]
     # Each unreviewed file's facts, as `review_binaries.gather` gives them, which prepare adds when there is any.
     binary_facts: NotRequired[dict[str, BinaryFacts | None]]
@@ -3699,14 +3701,6 @@ def build_adapter_request(
     }
 
 
-COVERAGE_GAP_REASONS = {
-    "binary",
-    "configured",
-    "file-size-limit",
-    NAME_COLLISION,
-    UNSAFE_PATH_EXCLUSION,
-    "unextractable",
-}
 # The file-name suffixes of the binary file types the review knows it does not read: archives, installers and
 # packages, images, fonts, compiled binaries and symbol files, and media. A changed file the snapshot finds binary
 # whose name ends in one, ignoring case, is an unreviewed file rather than a coverage gap; a repository's
@@ -3745,8 +3739,8 @@ def probes(suffixes: Iterable[str] = ()) -> Exclusion:
 
 def review_coverage(diff_path: Path, snapshot: dict[str, Any], suffixes: Iterable[str] = ()) -> RequestCoverage:
     """The changed files reviewers see only as diff: `unavailable_sources`, whose source the snapshot could not
-    provide, and `unreviewed_files`, each binary file of a type the review does not read, by its path, with the
-    suffix it matched.
+    provide, with each one's reason in `unavailable_reasons` when there is any, and `unreviewed_files`, each binary
+    file of a type the review does not read, by its path, with the suffix it matched.
 
     A changed file is a coverage gap when the snapshot leaves it out as too large, for an unsafe name, as a document
     whose text could not be extracted, by the repository's snapshot_exclude, which the pull request's author cannot
@@ -3765,17 +3759,21 @@ def review_coverage(diff_path: Path, snapshot: dict[str, Any], suffixes: Iterabl
     for path, reason in snapshot["excluded_paths"].items():
         reasons.setdefault(_undecodable_form(path), set()).add(reason)
     known = UNREVIEWED_SUFFIXES | set(suffixes)
-    unavailable: list[str] = []
+    unavailable: dict[str, CoverageGapReason] = {}
     unreviewed: dict[str, str] = {}
     for path in sorted(changed):
         # Every reason any spelling of the name has, so a name merged with a gap's never hides it.
-        gaps = reasons.get(_undecodable_form(path), set()) & COVERAGE_GAP_REASONS
-        suffix = unreviewed_suffix(path, known) if gaps == {"binary"} else None
+        found = reasons.get(_undecodable_form(path), set())
+        gaps = [reason for reason in COVERAGE_GAPS if reason in found]
+        suffix = unreviewed_suffix(path, known) if gaps == ["binary"] else None
         if suffix is not None:
             unreviewed[path] = suffix
         elif gaps:
-            unavailable.append(path)
-    return {"unavailable_sources": unavailable, "unreviewed_files": unreviewed}
+            unavailable[path] = gaps[0]
+    coverage: RequestCoverage = {"unavailable_sources": list(unavailable), "unreviewed_files": unreviewed}
+    if unavailable:
+        coverage["unavailable_reasons"] = unavailable
+    return coverage
 
 
 REPLACEMENT_RUN = re.compile(f"{chr(0xFFFD)}+")

@@ -622,6 +622,7 @@ def record_fixtures() -> list[ReviewRecord]:
             closing_issues=CLOSING_ISSUES,
             ci=CI_FAILING,
             unavailable_sources=["assets/large.txt"],
+            unavailable_reasons={"assets/large.txt": "patch-left-out"},
             uncovered_files=["build/settings.props"],
             documents_without_reviewer=["docs/plan.md"],
             unreviewed_files={"assets/setup.msi": ".msi"},

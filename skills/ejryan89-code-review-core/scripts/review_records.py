@@ -35,6 +35,7 @@ from review_config import (
 )
 from review_io import atomic_write_json, atomic_write_text, read_json
 from review_vocabularies import (
+    COVERAGE_GAPS,
     DISPATCH_MODES,
     DISPOSITIONS,
     LEDGER_STATE_NAMES,
@@ -46,6 +47,7 @@ from review_vocabularies import (
     SEVERITY_RANK,
     SEVERITY_SECTIONS,
     VERDICTS,
+    CoverageGapReason,
     DispatchMode,
     Disposition,
     LedgerState,
@@ -385,6 +387,7 @@ class CiDisposition(TypedDict):
 
 class Coverage(TypedDict):
     unavailable_sources: list[str]
+    unavailable_reasons: NotRequired[dict[str, CoverageGapReason]]
     uncovered_files: NotRequired[list[str]]
     unreviewed_files: NotRequired[dict[str, str]]
     documents_without_reviewer: NotRequired[list[str]]
@@ -1480,6 +1483,8 @@ def _record_coverage(request: dict[str, Any]) -> Coverage | None:
     if not (unavailable or uncovered or unreviewed or documents):
         return None
     coverage: Coverage = {"unavailable_sources": unavailable}
+    if reasons := request.get("unavailable_reasons"):
+        coverage["unavailable_reasons"] = dict(sorted(reasons.items()))
     if uncovered:
         # Files no specialist covers, which the reviewer manifest left unreviewed. A deliberate opt-out, so they do
         # not make the review INCOMPLETE.
@@ -1493,6 +1498,19 @@ def _record_coverage(request: dict[str, Any]) -> Coverage | None:
         # review INCOMPLETE either.
         coverage["documents_without_reviewer"] = documents
     return coverage
+
+
+def _unavailable_text(coverage: Coverage) -> str:
+    """The unavailable sources as the report names them, those of one reason together before its phrase, or the names
+    alone in a record written before the reasons were."""
+    reasons = coverage.get("unavailable_reasons")
+    if reasons is None:
+        return ", ".join(code_span(path) for path in coverage["unavailable_sources"])
+    return "; ".join(
+        f"{', '.join(code_span(path) for path in named)} ({gap.phrase})"
+        for reason, gap in COVERAGE_GAPS.items()
+        if (named := [path for path in coverage["unavailable_sources"] if reasons[path] == reason])
+    )
 
 
 def _size(count: int) -> str:
@@ -2272,17 +2290,25 @@ def _validate_pull_request(pull: dict[str, Any]) -> None:
 
 
 def _validate_coverage(review: dict[str, Any], version: int) -> None:
-    """The sources a review could not reach, the files no reviewer covered, the documents no document reviewer read,
-    and, from version 2, the files of a type the review does not read; an INCOMPLETE review names a source."""
-    # Records written before uncovered files or documents without a reviewer were recorded omit them, and version 1
-    # records have no unreviewed files.
+    """The sources a review could not reach, with the reason for each, the files no reviewer covered, the documents no
+    document reviewer read, and, from version 2, the files of a type the review does not read; an INCOMPLETE review
+    names a source."""
+    # Records written before the reasons, uncovered files, or documents without a reviewer were recorded omit them, and
+    # version 1 records have no unreviewed files.
     coverage = READ.json_object(
         review.get("coverage", {"unavailable_sources": []}),
         "record.review.coverage",
         required={"unavailable_sources"},
-        optional={"uncovered_files", "documents_without_reviewer", *(["unreviewed_files"] if version >= 2 else [])},
+        optional={
+            "unavailable_reasons",
+            "uncovered_files",
+            "documents_without_reviewer",
+            *(["unreviewed_files"] if version >= 2 else []),
+        },
     )
     unavailable = _read_path_set(coverage["unavailable_sources"], "record.review.coverage.unavailable_sources")
+    if "unavailable_reasons" in coverage:
+        _validate_reasons(coverage["unavailable_reasons"], set(unavailable))
     _read_path_set(coverage.get("uncovered_files", []), "record.review.coverage.uncovered_files")
     _read_path_set(coverage.get("documents_without_reviewer", []), "record.review.coverage.documents_without_reviewer")
     _validate_unreviewed(coverage.get("unreviewed_files", {}), set(unavailable))
@@ -2292,6 +2318,17 @@ def _validate_coverage(review: dict[str, Any], version: int) -> None:
             "An INCOMPLETE review must list its unavailable sources"
             + (", or name a reviewer that did not read all of its diff" if version >= DIFF_READ_VERSION else "")
         )
+
+
+def _validate_reasons(value: object, unavailable: set[str]) -> None:
+    """Why each unavailable source is one, keyed by its path: a reason for each, and for no other file."""
+    field = "record.review.coverage.unavailable_reasons"
+    reasons = READ.json_object(value, field)
+    for path, reason in reasons.items():
+        READ.repository_path(path, f"a key of {field}")
+        READ.one_of(reason, f"{field}.{path}", tuple(COVERAGE_GAPS))
+    if reasons.keys() != unavailable:
+        raise RecordError(f"{field} must give a reason for each unavailable source and for no other file")
 
 
 def _validate_unreviewed(value: object, unavailable: set[str]) -> None:
@@ -2944,9 +2981,8 @@ def render_markdown(
     if unavailable:
         lines.extend(
             [
-                "> **Not reviewed in full:** these changed files were excluded by the repository's `snapshot_exclude`, "
-                "were too large, could not be represented safely, or were documents whose text could not be extracted, "
-                "so reviewers saw only their diff: " + ", ".join(code_span(path) for path in unavailable) + ".",
+                "> **Not reviewed in full:** reviewers were not given these changed files whole: "
+                f"{_unavailable_text(coverage)}.",
                 "",
             ]
         )
