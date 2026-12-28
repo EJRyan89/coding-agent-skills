@@ -232,6 +232,72 @@ def test_the_checkout_route_finds_a_binary_the_branch_deleted_and_later_added_ag
     assert answers == {"native/Bar.dll": Deletion("no", ""), "native/Foo.dll": Deletion("yes", removed)}
 
 
+def branched(directory: Path) -> str:
+    """A repository on a branch `topic` cut from its one commit, which holds no binary, and that commit."""
+    git(directory, "init", "-q", "-b", "main")
+    git(directory, "commit", "-q", "--allow-empty", "-m", "base")
+    git(directory, "switch", "-q", "-c", "topic")
+    return git(directory, "rev-parse", "HEAD")
+
+
+def add_tool(directory: Path) -> None:
+    (directory / "tool.dll").write_bytes(b"MZ\0\1")
+    git(directory, "add", "tool.dll")
+    git(directory, "commit", "-q", "-m", "add the tool")
+
+
+def remove_tool(directory: Path) -> str:
+    git(directory, "rm", "-q", "tool.dll")
+    git(directory, "commit", "-q", "-m", "remove the tool")
+    return git(directory, "rev-parse", "HEAD")
+
+
+def test_the_checkout_route_finds_a_deletion_a_later_merge_undid(tmp_path: Path) -> None:
+    base = branched(tmp_path)
+    git(tmp_path, "switch", "-q", "-c", "other")
+    add_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the branch goes its own way")
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+    assert (tmp_path / "tool.dll").is_file(), "the merge brought the file back"
+    answers = review_binaries.checkout_deletions(tmp_path, base, "HEAD", ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", removed)}
+
+
+@pytest.mark.parametrize("dropped_from", ["the branch", "the branch it merges"])
+def test_the_checkout_route_finds_a_deletion_the_merge_commit_itself_makes(tmp_path: Path, dropped_from: str) -> None:
+    base = branched(tmp_path)
+    git(tmp_path, "switch", "-q", "-c", "other")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the other branch goes its own way")
+    if dropped_from == "the branch it merges":
+        add_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the branch goes its own way")
+    if dropped_from == "the branch":
+        add_tool(tmp_path)
+    git(tmp_path, "merge", "-q", "--no-ff", "--no-commit", "other")
+    git(tmp_path, "rm", "-q", "-f", "tool.dll")
+    git(tmp_path, "commit", "-q", "-m", "merge other without the tool")
+    merge = git(tmp_path, "rev-parse", "HEAD")
+    assert len(git(tmp_path, "rev-list", "--parents", "-1", merge).split()) == 3, "a merge commit"
+    add_tool(tmp_path)
+    answers = review_binaries.checkout_deletions(tmp_path, base, "HEAD", ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", merge)}
+
+
+def test_the_checkout_route_answers_no_when_merges_only_carry_the_file(tmp_path: Path) -> None:
+    base = branched(tmp_path)
+    git(tmp_path, "switch", "-q", "-c", "other")
+    add_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the branch goes its own way")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+    answers = review_binaries.checkout_deletions(tmp_path, base, "HEAD", ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("no", "")}
+
+
 def deleted_then_added(directory: Path, deleted: str, added: str) -> tuple[str, str]:
     """A repository whose branch deletes `deleted` and then adds `added`, and the branch's base and head."""
     git(directory, "init", "-q", "-b", "main")
@@ -384,6 +450,29 @@ def test_the_github_route_answers_unknown_past_its_read_cap_or_on_an_incomplete_
         removed_in=lambda commit: set(),
     )
     assert answers["native/Foo.dll"] == Deletion("unknown", "GitHub lists only part of the pull request's commits")
+
+
+@pytest.mark.parametrize(("commits", "state"), [(-1, "no"), (0, "no"), (1, "unknown")])
+def test_the_github_route_answers_unknown_only_when_a_commit_was_left_unread_at_the_cap(
+    commits: int, state: str
+) -> None:
+    touching = [f"c{index}" for index in range(review_binaries.MAX_COMMIT_READS + commits)]
+    read: list[str] = []
+
+    def removed_in(commit: str) -> set[str]:
+        read.append(commit)
+        return set()
+
+    answers = review_binaries.github_deletions(
+        ["a.dll", "b.dll", "c.dll"],
+        pull_commits=lambda: ({*touching, "late"}, True),
+        path_commits=lambda path: ({"a.dll": touching, "b.dll": [], "c.dll": ["late"]}[path], True),
+        removed_in=removed_in,
+    )
+    assert answers["a.dll"].state == state
+    assert answers["b.dll"] == Deletion("no", ""), "no commit touched it, so none was left unread"
+    assert answers["c.dll"].state == ("no" if commits < 0 else "unknown"), "the cap holds over every path of a run"
+    assert len(read) == review_binaries.MAX_COMMIT_READS
 
 
 def test_the_github_route_answers_unknown_when_a_read_fails() -> None:
