@@ -13,7 +13,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import calendar_date
-from atomic_file import is_read_only, replaced_file
+from atomic_file import is_read_only, refuse_unwritable, replaced_file
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
 from review_io import ResourceLock, atomic_write_json, locks_folder, read_json, record_present
@@ -112,18 +112,30 @@ def load_state(path: Path) -> dict[str, Any]:
 
 def changeable_state(path: Path) -> dict[str, Any]:
     """The state as `load_state` reads it, refused for every reason `update_state` refuses one before it takes the lock:
-    a state inside a skills directory, one it cannot read, anything else in its place, a link to nothing, or a
-    read-only one. A command whose work ends in an update asks this before the work."""
+    a state inside a skills directory, one it cannot read, anything else in its place, a link to nothing, a read-only
+    one, or a folder that takes no new file, the state's or its lock's. A command whose work ends in an update asks
+    this before the work, and it makes no folder."""
     root = skills_directory_holding(path)
     if root is not None:
         raise StateError(
             f"{path} is inside the skills directory {root}; name a review state outside every skills directory"
         )
     state = load_state(path)
-    replaced_file(path)
-    if is_read_only(path):
+    target, _ = replaced_file(path)
+    if is_read_only(target):
         raise StateError(f"The review state {path} is read-only; make it writable to record the batch")
+    try:
+        for written in (target, _state_lock(path).file_lock_path):
+            refuse_unwritable(written)
+    except OSError as exc:
+        raise StateError(
+            f"The review state {path} cannot be written: {exc}; make its folder writable to record the batch"
+        ) from exc
     return state
+
+
+def _state_lock(path: Path) -> ResourceLock:
+    return ResourceLock(locks_folder(path) / "state.lock", place=STATE_LOCK_PLACE)
 
 
 def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
@@ -132,7 +144,7 @@ def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]])
     lock is the one the change is made to. A link to a state stays, and the file it leads to is the one written, with
     the mode it has, under the lock beside that file."""
     changeable_state(path)
-    with ResourceLock(locks_folder(path) / "state.lock", place=STATE_LOCK_PLACE):
+    with _state_lock(path):
         current = load_state(path)
         replacement = validate_state(update(current))
         target, mode = replaced_file(path)

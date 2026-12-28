@@ -12,6 +12,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+from atomic_file import refuse_unwritable
 from link_probe import is_link_or_junction
 from path_keys import path_order
 from review_config import repository_folders
@@ -174,6 +175,60 @@ def _refuse_taken(json_path: Path, markdown_path: Path) -> None:
         raise PersistenceError(f"Review destination already exists: {markdown_path}")
 
 
+def _archive_lock(root: Path, repository: str, pull_number: int) -> ResourceLock:
+    """The lock a write of a pull request's records holds, named from the folders the records live in, so every
+    spelling of one identity takes one lock."""
+    lock_key = "__".join(repository_folders(repository)) + f"#{pull_number}.lock"
+    return ResourceLock(root / ".locks" / lock_key, place=ARCHIVE_LOCK_PLACE)
+
+
+def version_name(version: Any) -> str:
+    return "no review" if version is None else f"version {version}"
+
+
+def refuse_unrecordable(
+    root: Path, repository: str, pull_number: int, latest: int | None, *, mirror: Path | None = None
+) -> None:
+    """Refuse, before a pull request is reviewed, what would keep the review after `latest`, the archive's version as
+    the caller read it, from being recorded: a taken or read-only place, a folder that takes no new file, or a lock
+    that cannot be made, in the archive or in its `mirror`, or a mirror at another version than the archive's.
+
+    An ArchiveError names the archive or mirror and the reason. It writes nothing but refuse_unwritable's probes, made
+    and removed. A report left with no record is no refusal, since commit_record replaces it, and neither is a review
+    another run recorded since `latest` was read, which the version check of the write judges. Its stated limit is
+    refuse_unwritable's: what no probe can foresee, such as a full disk, is still the write's to refuse."""
+    selector = f"{repository}#{pull_number}"
+    version = 1 if latest is None else latest + 1
+    recorded, _ = record_paths(pull_directory(root, repository, pull_number), version)
+    try:
+        if mirror is not None:
+            versions = every_version(pull_directory(mirror, repository, pull_number))
+            held = versions[-1] if versions else None
+            if held != latest:
+                # The mirror is written first, so an interruption leaves it one version ahead, for that run to finish.
+                finish = "finalize the run that wrote the mirror's, or " if held == version else ""
+                raise ArchiveError(
+                    f"The local mirror {mirror} holds {version_name(held)} of {selector} and the review archive "
+                    f"{root} holds {version_name(latest)}: {finish}reconcile the two, then prepare it again"
+                )
+        for name, place in (("review archive", root), ("local mirror", mirror)):
+            if place is None:
+                continue
+            json_path, markdown_path = record_paths(pull_directory(place, repository, pull_number), version)
+            try:
+                _refuse_taken(json_path, markdown_path)
+                for path in (markdown_path, _archive_lock(place, repository, pull_number).file_lock_path):
+                    refuse_unwritable(path)
+            except (OSError, PersistenceError) as exc:
+                raise ArchiveError(
+                    f"The {name} {place} cannot take the next review of {selector}: {exc}; make it writable, or name "
+                    "another in the configuration"
+                ) from exc
+    except ArchiveError:
+        if not file_presence.is_present(recorded):
+            raise
+
+
 def commit_record(
     root: Path,
     repository: str,
@@ -189,10 +244,7 @@ def commit_record(
     rendered from the records already archived here. A report an interrupted call left with no record is replaced, and
     a version that has its record never is."""
     directory = pull_directory(root, repository, pull_number)
-    # From the folders the records live in, so every spelling of one identity takes one lock.
-    lock_key = "__".join(repository_folders(repository)) + f"#{pull_number}.lock"
-    lock = root / ".locks" / lock_key
-    with ResourceLock(lock, place=ARCHIVE_LOCK_PLACE):
+    with _archive_lock(root, repository, pull_number):
         versions = every_version(directory)
         current = versions[-1] if versions else None
         if current != expected_latest_version:

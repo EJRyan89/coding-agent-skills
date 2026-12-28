@@ -38,7 +38,7 @@ from urllib.parse import quote
 import calendar_date
 import file_presence
 import whole_number
-from atomic_file import replace_text, replaced_file
+from atomic_file import refuse_unwritable, replace_text, replaced_file
 from flat_text import flat_text, single_line
 from github_client import (
     Clock,
@@ -1015,11 +1015,11 @@ def _quoted(field: str) -> str:
 
 
 def history_to_extend(path: Path) -> History:
-    """read_history's rows of a history the run then writes to, refused before GitHub is asked when a link at `path`
-    leads to nothing, which the write would refuse."""
+    """read_history's rows of a history the run then writes to, refused before GitHub is asked when the write would be:
+    a link at `path` that leads to nothing, a read-only file, or a folder that takes no new file."""
     history = read_history(path)
     try:
-        replaced_file(path)
+        refuse_unwritable(replaced_file(path)[0])
     except OSError as exc:
         raise ReportFailure(f"History file {path} cannot be written: {exc.strerror or exc}", "history") from exc
     return history

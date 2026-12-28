@@ -38,6 +38,7 @@ from atomic_file import (
     refuse_linked_folders,
     refuse_uncreatable,
     refuse_unreplaceable,
+    refuse_unwritable,
     replace_bytes,
     replace_text,
     replace_tracked,
@@ -165,6 +166,92 @@ class ProbeTests(unittest.TestCase):
             self.assertRegex(left.name, r"^\.state\.json\..+\.tmp$")
             self.assertEqual([left.name], names_in(temporary))
             unlink(left)
+
+
+class UnwritableTests(unittest.TestCase):
+    """refuse_unwritable: what a write of a file would meet, asked before the work that leads to it."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def test_a_file_that_can_be_written_or_made_passes_and_nothing_is_left(self) -> None:
+        kept = self.root / "kept.json"
+        kept.write_bytes(b"{}")
+        for path in (kept, self.root / "new.json", self.root / "new" / "deeper" / "new.json"):
+            with self.subTest(path=path.name):
+                refuse_unwritable(path)
+        self.assertEqual((["kept.json"], b"{}"), (names_in(str(self.root)), kept.read_bytes()))
+
+    def test_a_read_only_file_and_a_folder_in_its_place_are_refused_naming_it(self) -> None:
+        locked = self.root / "locked.json"
+        locked.write_bytes(b"{}")
+        locked.chmod(stat.S_IRUSR)
+        self.addCleanup(locked.chmod, stat.S_IRUSR | stat.S_IWUSR)
+        folder = self.root / "folder.json"
+        folder.mkdir()
+        for path, refusal in ((locked, ReadOnlyTargetError), (folder, IsADirectoryError)):
+            with self.subTest(path=path.name):
+                with self.assertRaises(refusal) as raised:
+                    refuse_unwritable(path)
+                self.assertEqual(str(path), raised.exception.filename)
+        self.assertEqual(["folder.json", "locked.json"], names_in(str(self.root)))
+
+    def test_a_path_with_no_folder_above_it_there_as_on_a_missing_drive_passes_and_makes_nothing(self) -> None:
+        for path in (self.root / "new" / "new.json", Path(self.root.anchor), Path("new.json")):
+            with (
+                self.subTest(path=str(path)),
+                mock.patch.object(atomic_file, "is_occupied", return_value=False),
+                mock.patch.object(tempfile, "mkstemp", side_effect=AssertionError("a file was made")),
+            ):
+                refuse_unwritable(path)
+        self.assertEqual([], names_in(str(self.root)))
+
+    def test_a_file_where_a_folder_above_belongs_is_refused_however_far_up_it_is(self) -> None:
+        blocker = self.root / "store"
+        blocker.write_bytes(b"not a folder")
+        for path in (blocker / "new.json", blocker / "inner" / "deeper" / "new.json"):
+            with self.subTest(path=path.name), self.assertRaises(OSError) as raised:
+                refuse_unwritable(path)
+            self.assertIn(str(blocker), str(raised.exception.filename))
+        self.assertEqual((["store"], b"not a folder"), (names_in(str(self.root)), blocker.read_bytes()))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    @DENIABLE
+    def test_a_folder_that_takes_no_new_file_refuses_a_file_in_it_and_one_whose_own_folder_is_still_to_be_made(
+        self,
+    ) -> None:
+        store = self.root / "store"
+        store.mkdir()
+        (store / "kept.json").write_bytes(b"{}")
+        store.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        self.addCleanup(store.chmod, stat.S_IRWXU)
+        for path in (store / "kept.json", store / "new" / "deeper" / "new.json"):
+            with (
+                self.subTest(path=path.name),
+                self.assertRaisesRegex(PermissionError, "its folder takes no new file"),
+            ):
+                refuse_unwritable(path)
+        self.assertEqual(["kept.json"], names_in(str(store)))
+
+    @LINKABLE
+    def test_a_link_to_a_read_only_file_is_refused_and_one_to_nothing_passes_as_a_replace_takes_its_place(self) -> None:
+        kept = self.root / "kept.json"
+        kept.write_bytes(b"{}")
+        kept.chmod(stat.S_IRUSR)
+        link = self.root / "state.json"
+        link.symlink_to(kept)
+        try:
+            for ask in (refuse_unwritable, lambda path: replace_bytes(path, b"[]")):
+                with self.assertRaises(ReadOnlyTargetError):
+                    ask(link)
+        finally:
+            kept.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        kept.unlink()
+        refuse_unwritable(link)
+        self.assertTrue(link.is_symlink())
 
 
 def link_folder(target: Path, link: Path) -> None:

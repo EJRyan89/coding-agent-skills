@@ -1010,9 +1010,12 @@ or removed fails validation until its pattern follows it.
 
 ### Every check comes before the first write
 
-- **Rule:** A step validates everything it can before it writes anything, and a refusal leaves nothing behind.
-- **Why:** A refusal after a write leaves a half-made output or a changed home the next run trips over.
-- **Use:** `atomic_file:replace_bytes`, `atomic_file:refuse_unreplaceable`, `review_io:atomic_write_json`.
+- **Rule:** A step validates everything it can before it writes anything, and before it starts long work whose result
+  it writes last, and a refusal leaves nothing behind.
+- **Why:** A refusal after a write leaves a half-made output or a changed home the next run trips over, and one after
+  long work, such as many GitHub searches or a set of reviewers, throws the work away.
+- **Use:** `atomic_file:replace_bytes`, `atomic_file:refuse_unwritable`, `atomic_file:refuse_unreplaceable`,
+  `review_archive:refuse_unrecordable`, `review_io:atomic_write_json`.
 - **Guard:** `tests/deployer/test_invariants.py::RefusalBeforeMutationGuardTests::test_a_refusal_raised_after_the_deployment_changed_the_home_fails_the_test`,
   `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
   `tests/deployer/test_invariants.py::RefusalBeforeTheFirstWriteTests::test_every_root_refuses_a_backups_folder_it_could_not_keep_a_copy_in`,
@@ -1030,7 +1033,8 @@ or removed fails validation until its pattern follows it.
   as a destination judged in the step that creates it; a refusal added to a write the commit makes, such as
   `fsops.write_atomic`'s, with no check of the same target in the plan; an `unlink(`, `rename(`, or `replace_text(` in
   a loop over several files whose refusals do not ask `atomic_file:is_read_only`, which Windows refuses to delete or
-  replace.
+  replace; a command that asks GitHub, starts a model, or prompts the user, and then writes a file it was named or keeps,
+  with no `atomic_file:refuse_unwritable` of that file before the work.
 - **Examples:** #1396, #1855, #1876, #1911, #2184, #2210, #2223
 
 ### A preview reads what the run refuses on before it answers

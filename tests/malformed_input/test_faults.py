@@ -350,6 +350,11 @@ def test_a_change_fault_is_placed_once_at_each_file_a_driver_changes_but_the_fir
     assert alone.runs() == [(fault, "{work}/a.json") for fault in CHANGE_FAULTS]
 
 
+def test_a_change_fault_is_placed_at_every_file_a_driver_asks_about_before_github() -> None:
+    asking = Driver("tools/one.py", "", (), asked=("{work}/a.json", "{work}/b.json"))
+    assert asking.runs() == [(fault, place) for place in asking.asked for fault in CHANGE_FAULTS]
+
+
 def test_the_folder_s_place_fault_is_placed_at_each_folder_a_driver_names_and_no_other() -> None:
     driver = Driver("tools/one.py", "", (), folders=("{home}/store", "{home}/store/.locks"))
     assert driver.runs() == [(FILE_FOR_FOLDER, "{home}/store"), (FILE_FOR_FOLDER, "{home}/store/.locks")]

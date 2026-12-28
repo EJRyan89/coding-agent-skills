@@ -32,6 +32,9 @@ replaces the first, so a refusal leaves them all as they were.
 A file the user names or keeps, such as a history or a configuration, may be a link the user made, into a synced or a
 dotfiles folder, so its writer replaces `replaced_file` of it: the file the link leads to is written, with the mode it
 has, and the link stays. While that file is not there, `replaced_file` refuses the link rather than give up its place.
+
+A command whose work ends in a write asks `refuse_unwritable` of the file before the work, such as before it asks
+GitHub, so a file that cannot be saved costs none of it.
 """
 
 from __future__ import annotations
@@ -166,6 +169,27 @@ def refuse_uncreatable(path: Path) -> None:
             raise UnfinishedCopyError(target=path, copy=probe, failure=removal, removal=removal) from removal
 
 
+def refuse_unwritable(path: Path) -> None:
+    """Raise what a replace of `path` would meet only when it writes, so a command whose work ends in that write asks
+    this before the work: a read-only file, a folder in the file's place, or a folder that takes no new file, the
+    nearest one there where the file's own is still to be made. Each is raised as an OSError naming the path. A link
+    at `path` is judged as a replace that takes its place meets it, so for a file the user names or keeps, which may be
+    one, the file replaced_file answers is what to ask about. It makes no folder, and changes nothing but
+    refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can
+    foresee, such as a full disk, is still the replace's to raise."""
+    if is_occupied(path):
+        if is_read_only(path):
+            raise ReadOnlyTargetError(path)
+        metadata = path.lstat()
+        if is_link_kept_as_folder(path, metadata):
+            raise IsADirectoryError(errno.EISDIR, "a link to a folder is in the file's place", str(path))
+        if stat.S_ISDIR(metadata.st_mode):
+            raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
+    # The nearest folder above the file that is there takes the first thing the write makes: the file, or a folder.
+    above = next((count for count, folder in enumerate(path.parents) if is_occupied(folder)), 0)
+    refuse_uncreatable(path.parents[above - 1] if above else path)
+
+
 class LinkedFolderError(OSError):
     """A write of a tracked file refused before anything is written, because a folder on the way to it is a link."""
 
@@ -200,18 +224,7 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
     removed. Its stated limit is refuse_uncreatable's: a refusal no probe can foresee, such as one another process makes
     after it, is still the replace's to raise."""
     refuse_linked_folders(root, relative)
-    path = root / relative
-    if is_read_only(path):
-        raise ReadOnlyTargetError(path)
-    if is_occupied(path):
-        metadata = path.lstat()
-        if is_link_kept_as_folder(path, metadata):
-            raise IsADirectoryError(errno.EISDIR, "a link to a folder is in the file's place", str(path))
-        if stat.S_ISDIR(metadata.st_mode):
-            raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
-    places = (relative, *relative.parents)
-    nearest = next((place for place in places if is_occupied((root / place).parent)), relative)
-    refuse_uncreatable(root / nearest)
+    refuse_unwritable(root / relative)
 
 
 def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:

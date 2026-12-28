@@ -3696,14 +3696,15 @@ class _TemporaryReader:
         called with nothing, a folder tempfile.mkdtemp made, whose own `dir` is held where it is made, a parameter
         every call in the module passes such a folder and whose function is never handed on as a value, or one of
         these kept by FOLDER_KEEPING_CALLS or FOLDER_KEEPING_METHODS, joined by `/` to what _joins_below accepts,
-        chosen between by a conditional, or, for a held name, its parent. Anything else, such as
+        chosen between by a conditional, or, for a held name, its parent or one of its `parents`. Anything else, such as
         tempfile.gettempdir(), a variable of the environment, or a literal, is not held.
 
         A stated limit: a folder rebound from itself, as `folder = folder / "part"`, in a loop, is read as not
         held, since the rebinding reads as leading back to its own binding, so a script that makes a temporary folder
         or file in such a folder is refused even when the folder it starts from is held; no script here rebinds a
-        folder that way. A chain of conditional rebindings with no cycle, as `f1 = f0 if flag else f0` repeated, is
-        read once per path, so its reads double with each link."""
+        folder that way. Another: a name joined by `/` is read as below the folder even where it holds an absolute path
+        no literal shows, which replaces the folder; no script here joins one. A chain of conditional rebindings with no
+        cycle, as `f1 = f0 if flag else f0` repeated, is read once per path, so its reads double with each link."""
         if id(value) in seen:
             return False
         seen = seen | {id(value)}
@@ -3726,6 +3727,12 @@ class _TemporaryReader:
             return self.holds(value.left, seen) and self._joins_below(value.right)
         if isinstance(value, ast.Attribute) and value.attr == "parent":
             return isinstance(value.value, ast.Name) and self.holds(value.value, seen)
+        if (
+            isinstance(value, ast.Subscript)
+            and isinstance(value.value, ast.Attribute)
+            and value.value.attr == "parents"
+        ):
+            return isinstance(value.value.value, ast.Name) and self.holds(value.value.value, seen)
         if not isinstance(value, ast.Call):
             return False
         called = _reached_name(value.func, self.resolver)

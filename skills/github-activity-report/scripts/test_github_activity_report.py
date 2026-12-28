@@ -42,14 +42,17 @@ from github_activity_report import (
 from github_client import BACKOFF, CommandResult, GitHubError, subprocess_runner
 from markdown_sections import markdown_section
 from skill_roots import SKILLS_ROOT
-from test_permission_denial import makes_file_links
+from test_permission_denial import can_deny_access, makes_file_links
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
 LINKABLE = pytest.mark.skipif(not makes_file_links(), reason="Windows withholds the privilege a link needs")
+DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
 
 SKIP_ALLOWED = {
     "<module>": "LINKABLE leaves out a test that makes a symbolic link where "
-    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs",
+    "test_permission_denial.makes_file_links finds that Windows withholds the privilege it needs; and DENIABLE, for "
+    "root on Linux and macOS, one whose permission refuses root nothing there, so that its outcome never depends on "
+    "who runs it, as test_permission_denial.can_deny_access reads the user",
 }
 
 SPAN = re.compile(r"(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})")
@@ -1933,6 +1936,46 @@ def test_a_history_linked_to_nothing_is_refused_before_querying_and_the_link_kep
         "remove the link [history]\n"
     )
     assert (github.endpoints, list(tmp_path.iterdir()), history.is_symlink()) == ([], [history], True)
+
+
+def test_a_read_only_history_is_refused_before_querying(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    history.write_text(FIRST_HISTORY, encoding="utf-8")
+    history.chmod(stat.S_IREAD)
+    github = group_github()
+    try:
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    finally:
+        history.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert (code, stdout) == (
+        1,
+        f"FAILED History file {history} cannot be written: the file is read-only; make it writable to replace it "
+        "[history]\n",
+    )
+    assert (github.endpoints, history.read_text(encoding="utf-8")) == ([], FIRST_HISTORY)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows gives a folder no permission that refuses a new file")
+@DENIABLE
+@pytest.mark.parametrize("held", [FIRST_HISTORY, None], ids=["a-history", "none-yet"])
+def test_a_history_in_a_folder_that_takes_no_new_file_is_refused_before_querying(
+    held: str | None, tmp_path: Path
+) -> None:
+    folder = tmp_path / "kept"
+    folder.mkdir()
+    history = folder / "activity.csv"
+    if held is not None:
+        history.write_text(held, encoding="utf-8")
+    before = list(folder.iterdir())
+    folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    github = group_github()
+    try:
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    finally:
+        folder.chmod(stat.S_IRWXU)
+    assert code == 1
+    assert stdout.startswith(f"FAILED History file {history} cannot be written: its folder takes no new file, ")
+    assert (github.endpoints, list(folder.iterdir())) == ([], before)
 
 
 def test_a_history_in_a_folder_that_does_not_exist_is_refused(tmp_path: Path) -> None:

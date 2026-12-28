@@ -64,7 +64,7 @@ import whole_number
 from flat_text import single_line
 from github_client import GitHubError
 from path_containment import overlaps, resolved_path
-from review_archive import archive_head, commit_record, pull_directory, pull_records
+from review_archive import archive_head, commit_record, pull_directory, pull_records, refuse_unrecordable
 from review_batches import (
     MAX_PREPARE_PULLS,
     RUN_LIST_FILE,
@@ -888,6 +888,13 @@ def prepare(
         if isinstance(history, str):
             return _skip(selector, history)
         mode, previous, prior = history
+        refuse_unrecordable(
+            Path(config["archive_root"]),
+            repository,
+            number,
+            base["version"],
+            mirror=Path(config["local_mirror_root"]) if config["local_mirror_root"] else None,
+        )
     checkout = Path(entry["checkout_path"]) if entry["checkout_path"] else None
     review = _Review(
         selector=selector,
@@ -1695,15 +1702,21 @@ def _run_validate_reviewer(args: argparse.Namespace, services: Services | None) 
 
 def _run_enumerate(args: argparse.Namespace, services: Services | None) -> int:
     output = working_path(args.output, "review-prs-batch-", "batch.json")
-    batch = enumerate_batch(
-        output,
-        repositories=args.repositories,
-        repository_set=args.repository_set,
-        force=args.force,
-        batch_size=args.batch_size,
-        config_path=args.config,
-        services=services,
-    )
+    try:
+        batch = enumerate_batch(
+            output,
+            repositories=args.repositories,
+            repository_set=args.repository_set,
+            force=args.force,
+            batch_size=args.batch_size,
+            config_path=args.config,
+            services=services,
+        )
+    except BaseException:
+        if args.output is None:  # the folder made for the batch, which holds nothing
+            with contextlib.suppress(OSError):
+                output.parent.rmdir()
+        raise
     failed = False
     for repository, entry in batch["repositories"].items():
         if not entry["complete"]:
