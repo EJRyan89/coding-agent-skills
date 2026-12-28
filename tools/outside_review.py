@@ -4,8 +4,9 @@ read-only passes Codex and Copilot CLI make over a throwaway clone, as "Outside 
     due       count the unread code of each area at HEAD and name each run that is due; with --end, name instead the
               runs that end a release: what is still unread, small areas joined, and one risky part to read whole
     prompt    write one run's prompt, and its diff, in the .outside-review folder of the clone --clone names: for one
-              area or several small ones, for the next risky part whole (--whole), or for the repeat due (--repeat).
-              --part risky, then a second run, splits an area an agent refused
+              area or several small ones, for the next risky part whole or what its last reading did not reach
+              (--whole), or for the repeat due (--repeat). --part risky, then a second run, splits an area an agent
+              refused
     record    append the run a clone's prompt was given to the record, docs/outside-reviews.json, judging from the
               report whether it was a reading; refused in the main checkout, so it lands through a pull request
 
@@ -21,7 +22,7 @@ It prints one fact per line:
     UNREAD <area> "<path>"                  due, record: a file an earlier run, or this one, did not read
     NOT_READ <area> <outcome> <agent> <n>   due: how many runs since the area was last read were no reading
     ALLOWANCE_SPENT <allowance>             due: ask the maintainer before any run named below it
-    REPEAT <area>... <commit>               due: a run's risky files to read again, with the clone at that commit
+    REPEAT <area>... <commit>               due: a run whose files to read again, with the clone at that commit
     DUE <area> <lines>                      due: an area at its threshold
     HOLD <area> <lines>                     due: one already read in this release, held since what is left of the
                                             allowance is kept for the end of the release

@@ -1,7 +1,7 @@
 """What tools/outside_review.py's due, prompt, and record commands do: count the code each area holds that no outside
 review has read, write one run's prompt, and keep the record of the runs. It starts no agent and no model.
 
-Each of audit-repository's four areas counts from the last commit a run read it at, and so does `risky`, the RISKY
+Each of audit-repository's areas counts from the last commit a run read it at, and so does `risky`, the RISKY
 files, which lie in those areas too: a line of one is read once with its area and once with the risky files. Only the
 code lines the range from that commit to HEAD adds are counted, and a regression suite or a file under tests/ neither
 counts nor is listed. A file a run did not read stays unread, counted and listed from the commit that run started at.
@@ -137,7 +137,7 @@ RISKS = (
 COVERAGE = re.compile(r"[\W_]*COVERAGE (read|skimmed|not-read)\b:?\s*(.+)")
 # The JSON string a coverage line's path opens with, whatever the agent wrote after it.
 QUOTED_PATH = re.compile(r'"(?:[^"\\]|\\.)*"')
-RUN_KEYS = {"files", "from", "repeat", "to", "whole"}
+RUN_KEYS = {"carried", "files", "from", "repeat", "to", "whole"}
 
 
 class ReviewError(Exception):
@@ -147,8 +147,9 @@ class ReviewError(Exception):
 @dataclass(frozen=True)
 class Run:
     """One recorded run. `started` holds each area it was given with the commit its range starts at, and is empty for
-    a run that read the part `whole` names; `missed` is how many confirmed findings an earlier reading of the same
-    lines did not give; a `repeat` reads again the risky files of an earlier run's ranges."""
+    a run that read the part `whole` names; `carried` holds each file an earlier run had left unread, with the older
+    commit this one was given it from; `missed` is how many confirmed findings an earlier reading of the same lines
+    did not give; a `repeat` reads again what an earlier run read."""
 
     date: str
     agent: str
@@ -158,6 +159,7 @@ class Run:
     confirmed: int
     missed: int
     started: dict[str, str]
+    carried: dict[str, str]
     to: str
     whole: str | None
     repeat: bool
@@ -212,6 +214,10 @@ def is_ranges(value: object) -> bool:
     return RISKY_AREA not in value or len(value) == 1
 
 
+def is_carried(value: object) -> bool:
+    return isinstance(value, dict) and all(is_commit(ref) for ref in value.values())
+
+
 def is_paths(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(path, str) for path in value)
 
@@ -223,6 +229,8 @@ def scope_fault(item: dict[str, object]) -> str | None:
         return f"has a whole that is not null or one of {', '.join(WHOLE_PARTS)}"
     if not is_ranges(ranges) or bool(ranges) == (whole is not None):
         return "has a from that is not its areas with their commits, or is not empty beside a whole"
+    if not is_carried(item["carried"]) or (item["carried"] and whole is not None):
+        return "has a carried that is not files with their commits, or is not empty beside a whole"
     if not is_commit(item["to"]):
         return "has a to that is not a full commit"
     if not isinstance(item["repeat"], bool):
@@ -390,14 +398,20 @@ def used(runs: Iterable[Run]) -> int:
     return sum(run.agent == ALLOWED_AGENT for run in runs)
 
 
+def repeat_left(record: Record, run: Run) -> list[str] | None:
+    """The files the latest repeat of `run`'s range left unread, or None before its first."""
+    left = None
+    for other in record.runs:
+        if other.repeat and other.outcome == READ and (other.started, other.to) == (run.started, run.to):
+            left = other.unread
+    return left
+
+
 def repeats(record: Record) -> list[Run]:
-    """Each run that confirmed what an earlier reading of its lines missed and has had no repeat, oldest first."""
-    done = [(run.started, run.to) for run in record.runs if run.repeat and run.outcome == READ]
-    return [
-        run
-        for run in record.runs
-        if run.outcome == READ and run.missed and run.started and not run.repeat and (run.started, run.to) not in done
-    ]
+    """Each run that confirmed what an earlier reading of its lines missed and whose files no repeat has read, or not
+    all of them, oldest first."""
+    missed = [run for run in record.runs if run.outcome == READ and run.missed and run.started and not run.repeat]
+    return [run for run in missed if repeat_left(record, run) != []]
 
 
 def unsuccessful(record: Record, area: str) -> dict[tuple[str, str], int]:
@@ -413,10 +427,19 @@ def unsuccessful(record: Record, area: str) -> dict[tuple[str, str], int]:
     return found
 
 
-def next_part(record: Record) -> str:
-    """The whole part read least recently, one never read first, ties in the order WHOLE_PARTS lists them."""
-    last = {run.whole: number for number, run in enumerate(record.runs) if run.whole and run.outcome == READ}
-    return min(WHOLE_PARTS, key=lambda part: last.get(part, -1))
+def next_whole(checkout: Checkout, record: Record) -> tuple[str, list[str]]:
+    """The part to read whole next, and its files HEAD tracks that the run is given: what the latest reading of a part
+    left unread, or else the whole of the part read least recently, one never read first. Ties go in the order
+    WHOLE_PARTS lists them."""
+    last = {run.whole: (number, run.unread) for number, run in enumerate(record.runs) if run.outcome == READ}
+    order = sorted(WHOLE_PARTS, key=lambda part: last[part][0] if part in last else -1)
+    tracked = set(audit.tracked_files(checkout.git, checkout.root, checkout.head))
+    files = {part: [path for path in WHOLE_PARTS[part] if path in tracked] for part in order}
+    for part in order:
+        left = [path for path in files[part] if part in last and path in last[part][1]]
+        if left:
+            return part, left
+    return order[0], files[order[0]]
 
 
 def joined(sizes: dict[str, int]) -> list[list[str]]:
@@ -455,7 +478,8 @@ def due(git: GitClient, root: Path, *, end: bool) -> list[str]:
             again = area != RISKY_AREA and any(run.outcome == READ and area in run.started for run in current)
             held = again and ALLOWANCE - spent <= END_RUNS
             wanted.append(f"{'HOLD' if held else 'DUE'} {area} {sizes[area]}")
-    wanted = [f"REPEAT {' '.join(run.started)} {run.to}" for run in repeats(record)] + wanted
+    # One repeat covers every run of its range.
+    wanted = [*dict.fromkeys(f"REPEAT {' '.join(run.started)} {run.to}" for run in repeats(record)), *wanted]
     if end:
         ordinary = {area: size for area, size in sizes.items() if area != RISKY_AREA and listed[area]}
         wanted = [line for line in wanted if line.startswith("REPEAT ")]
@@ -463,7 +487,7 @@ def due(git: GitClient, root: Path, *, end: bool) -> list[str]:
         ends = [(sum(ordinary[area] for area in run), run) for run in joined(ordinary)]
         wanted += [f"END {size} {' '.join(run)}" for size, run in ends if size]
         if not any(run.whole and run.outcome == READ for run in current):
-            wanted.append(f"WHOLE {next_part(record)}")
+            wanted.append(f"WHOLE {next_whole(checkout, record)[0]}")
     if wanted and spent >= ALLOWANCE:
         lines.append(f"ALLOWANCE_SPENT {ALLOWANCE}")
     return lines + (wanted or ["NOTHING_DUE"])
@@ -478,10 +502,11 @@ def unread_line(area: str, path: str) -> str:
 
 @dataclass(frozen=True)
 class Scope:
-    """What one run is given: `started` and `whole` as a Run holds them, `files` all it could have read, and `listed`
-    the part of them its prompt lists."""
+    """What one run is given: `started`, `carried`, and `whole` as a Run holds them, `files` all it could have read, and
+    `listed` the part of them its prompt lists."""
 
     started: dict[str, str]
+    carried: dict[str, str]
     to: str
     whole: str | None
     repeat: bool
@@ -581,40 +606,52 @@ def prompt_text(scope: Scope) -> str:
 
 
 def area_scope(checkout: Checkout, record: Record, areas: Sequence[str], part: str | None) -> Scope:
-    started, files = {}, []
+    started, carried, files = {}, {}, []
     for area in areas:
         base, left = bases(record, area)
         found = checkout.unread(area, base, left)
         if not found:
             raise ReviewError(f"{area} holds no changed file to read")
         started[area] = base
+        carried |= {file.path: file.base for file in found if file.base != base}
         files += found
     listed = [file for file in files if part is None or (file.path in RISKY) == (part == RISKY_AREA)]
     if not listed:
         raise ReviewError(f"{' '.join(areas)} holds no changed file in its {part} part")
-    return Scope(started, checkout.head, None, False, files, listed)
+    return Scope(started, carried, checkout.head, None, False, files, listed)
 
 
 def repeat_scope(checkout: Checkout, record: Record) -> Scope:
+    """The oldest repeat due: the risky files the run read, or every file it read when none of them is risky; after a
+    repeat that left some of those unread, them alone."""
     waiting = repeats(record)
     if not waiting:
         raise ReviewError("no run is due a repeat reading")
     run = waiting[0]
     if checkout.head != run.to:
         raise ReviewError(f"a repeat reads what the first run read, so check the clone out at {run.to}")
-    before = Record(record.start, record.runs[: record.runs.index(run)])
-    files = [file for area in run.started for file in checkout.unread(area, *bases(before, area))]
-    risky = [file for file in files if file.path in RISKY]
-    return Scope(run.started, run.to, None, True, risky or files, risky or files)
+    # Every waiting run of the range, since one repeat settles them all, each as it was given its own files.
+    same = [other for other in waiting if (other.started, other.to) == (run.started, run.to)]
+    read = {
+        file.path: file
+        for other in same
+        for area, base in other.started.items()
+        for file in checkout.unread(area, base, {p: ref for p, ref in other.carried.items() if holds(area, p)})
+        if file.path not in other.unread
+    }
+    left = repeat_left(record, run)
+    files = [read[path] for path in sorted(read) if left is None or path in left]
+    listed = [file for file in files if file.path in RISKY] or files
+    carried = {path: ref for other in same for path, ref in other.carried.items() if path in read}
+    return Scope(run.started, carried, run.to, None, True, listed, listed)
 
 
 def whole_scope(checkout: Checkout, record: Record) -> Scope:
-    part = next_part(record)
-    tracked = set(audit.tracked_files(checkout.git, checkout.root, checkout.head))
-    files = [Listed(path, "", checkout.head, 0) for path in WHOLE_PARTS[part] if path in tracked]
+    part, paths = next_whole(checkout, record)
+    files = [Listed(path, "", checkout.head, 0) for path in paths]
     if not files:
         raise ReviewError(f"HEAD tracks no file of the part {part}")
-    return Scope({}, checkout.head, part, False, files, files)
+    return Scope({}, {}, checkout.head, part, False, files, files)
 
 
 def diff_text(checkout: Checkout, scope: Scope) -> str:
@@ -651,6 +688,7 @@ def write_prompt(clone: Path, scope: Scope, diff: str) -> list[str]:
     folder = resolved_path(clone) / FOLDER
     run = {
         "from": scope.started,
+        "carried": scope.carried,
         "to": scope.to,
         "whole": scope.whole,
         "repeat": scope.repeat,
@@ -710,6 +748,7 @@ class Prompted:
     """What the prompt command left in the clone of the scope it wrote a prompt for."""
 
     started: dict[str, str]
+    carried: dict[str, str]
     to: str
     whole: str | None
     repeat: bool
@@ -727,7 +766,7 @@ def read_run(path: Path) -> Prompted:
         fault = "has files that are not a list of paths"
     if fault is not None:
         raise ReviewError(f"{name} {fault}")
-    return Prompted(item["from"], item["to"], item["whole"], item["repeat"], item["files"])
+    return Prompted(item["from"], item["carried"], item["to"], item["whole"], item["repeat"], item["files"])
 
 
 def covered(report: str) -> set[str]:
@@ -792,6 +831,7 @@ def record_run(git: GitClient, root: Path, clone: Path, result: Result, today: C
         confirmed=confirmed,
         missed=missed,
         started=given.started,
+        carried=given.carried,
         to=given.to,
         whole=given.whole,
         repeat=given.repeat,

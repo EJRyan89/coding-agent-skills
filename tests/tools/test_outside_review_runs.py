@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, override
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from fixture_template import FixtureTemplate, remove_tree
-from git_client import GitClient
+from git_client import GitClient, GitError
 from markdown_sections import markdown_section
 
 from tools import outside_review, outside_review_runs
@@ -292,11 +293,19 @@ class PromptTests(RunsTestCase):
         self.assertIn("already holds a prompt", lines[-1])
         self.assertEqual(before, report.read_bytes())
 
-    def test_risky_is_read_alone(self) -> None:
-        self.commit({GUARD: "guard = 1\n"})
-        with self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(io.StringIO()):
-            self.run_main("prompt", "risky", "code-review", "--clone", str(self.temporary))
-        self.assertEqual(2, stopped.exception.code)
+    def test_a_prompt_for_no_one_scope_is_a_usage_error(self) -> None:
+        for arguments, reason in (
+            ((), "only one of them"),
+            (("deployer", "--whole"), "only one of them"),
+            (("--whole", "--part", "risky"), "--part goes with areas"),
+            (("risky", "code-review"), "risky is read alone"),
+        ):
+            with self.subTest(arguments=arguments):
+                errors = io.StringIO()
+                with self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(errors):
+                    self.run_main("prompt", *arguments, "--clone", str(self.temporary))
+                self.assertEqual(2, stopped.exception.code)
+                self.assertIn(reason, errors.getvalue())
 
 
 class RecordTests(RunsTestCase):
@@ -316,6 +325,7 @@ class RecordTests(RunsTestCase):
                     "confirmed": 1,
                     "missed": 0,
                     "from": {"deployer": self.start},
+                    "carried": {},
                     "to": head,
                     "whole": None,
                     "repeat": False,
@@ -462,6 +472,87 @@ class RecordTests(RunsTestCase):
         self.assertIn("FILES 1", lines)
         self.assertNotIn(f'"{REVIEW}"', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
 
+    def repeat(self, head: str) -> tuple[list[str], str]:
+        """The lines and the diff of the repeat prompt due at `head`."""
+        self.keep()
+        clone, lines = self.prompt("--repeat", commit=head)
+        return lines, (clone / ".outside-review" / "changes.diff").read_text(encoding="utf-8")
+
+    def repeat_beside(self, left: str) -> None:
+        """Check the repeat of a run whose range another run, recorded first, covered but for a file it calls `left`."""
+        head = self.commit({GUARD: "guard = 1\n", STATE: "state = 1\n"})
+        first, _ = self.prompt("risky")
+        second, _ = self.prompt("risky")
+        self.read(first, {GUARD: "read", STATE: left})
+        self.read(second, {GUARD: "read", STATE: "read"}, found=(1, 1, 1))
+        lines, diff = self.repeat(head)
+        self.assertIn(f"RANGE risky {self.start}", lines)
+        self.assertIn("FILES 2", lines)
+        self.assertIn("+guard = 1", diff)
+        self.assertIn("+state = 1", diff)
+
+    def test_a_repeat_reads_the_run_s_own_range_when_another_run_of_it_was_recorded_first(self) -> None:
+        self.repeat_beside("read")
+
+    def test_a_repeat_reads_more_than_the_files_an_earlier_run_of_its_range_left_unread(self) -> None:
+        self.repeat_beside("not-read")
+
+    def test_a_repeat_reads_a_file_the_run_carried_from_the_commit_the_run_read_it_from(self) -> None:
+        self.commit({GUARD: "guard = 1\n", STATE: "state = 1\n"})
+        first, _ = self.prompt("risky")
+        beside, _ = self.prompt("risky")
+        self.read(first, {GUARD: "read"})
+        self.keep()
+        head = self.commit({GUARD: "guard = 2\n"})
+        carrying, _ = self.prompt("risky")
+        # Takes the carried file off the unread ones after `carrying` was given it.
+        self.read(beside, {STATE: "read"})
+        self.read(carrying, {GUARD: "read", STATE: "read"}, found=(1, 1, 1))
+        self.assertEqual({STATE: self.start}, self.runs()[-1]["carried"])
+        lines, diff = self.repeat(head)
+        self.assertIn("FILES 2", lines)
+        self.assertIn("+state = 1", diff)
+        self.assertIn("-guard = 1", diff)
+        self.assertIn("+guard = 2", diff)
+
+    def test_a_repeat_of_a_run_that_read_no_risky_file_reads_what_it_read(self) -> None:
+        head = self.commit({GUARD: "guard = 1\n", REVIEW: "review, changed\n"})
+        clone, _ = self.prompt("code-review", "--part", "rest")
+        self.read(clone, {REVIEW: "read"}, found=(1, 1, 1))
+        lines, diff = self.repeat(head)
+        self.assertIn("FILES 1", lines)
+        self.assertIn("+review, changed", diff)
+
+    def test_one_repeat_reads_again_what_two_runs_of_one_range_read(self) -> None:
+        head = self.commit({GUARD: "guard = 1\n", STATE: "state = 1\n"})
+        first, _ = self.prompt("risky")
+        second, _ = self.prompt("risky")
+        self.read(first, {GUARD: "read"}, found=(1, 1, 1))
+        self.read(second, {STATE: "read"}, found=(1, 1, 1))
+        self.keep()
+        self.assertEqual([f"REPEAT risky {head}"], [line for line in self.due() if line.startswith("REPEAT ")])
+        clone, lines = self.prompt("--repeat", commit=head)
+        self.assertIn("FILES 2", lines)
+        self.read(clone, {GUARD: "read", STATE: "read"}, found=(1, 1, 1))
+        self.keep()
+        self.assertEqual("NOTHING_DUE", self.due()[-1])
+
+    def test_what_a_repeat_left_unread_stays_due_as_a_repeat_of_its_own(self) -> None:
+        head = self.commit({GUARD: "guard = 1\n", STATE: "state = 1\n"})
+        clone, _ = self.prompt("risky")
+        self.read(clone, {GUARD: "read", STATE: "read"}, found=(1, 1, 1))
+        self.keep()
+        clone, _ = self.prompt("--repeat", commit=head)
+        self.read(clone, {GUARD: "read"})
+        self.keep()
+        self.assertEqual(f"REPEAT risky {head}", self.due()[-1])
+        clone, lines = self.prompt("--repeat", commit=head)
+        self.assertIn("FILES 1", lines)
+        self.assertIn(f'"{STATE}"', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
+        self.read(clone, {STATE: "read"})
+        self.keep()
+        self.assertEqual("NOTHING_DUE", self.due()[-1])
+
     def test_a_repeat_with_none_due_is_refused(self) -> None:
         code, lines = self.run_main("prompt", "--repeat", "--clone", str(self.clone()))
         self.assertEqual((1, ["FAILED no run is due a repeat reading"]), (code, lines))
@@ -520,6 +611,7 @@ class RecordedRuns(RunsTestCase):
             "confirmed": 0,
             "missed": 0,
             "from": {"deployer": self.start},
+            "carried": {},
             "to": head,
             "whole": None,
             "repeat": False,
@@ -610,6 +702,28 @@ class EndTests(RecordedRuns):
         self.assertEqual(f"RECORDED read {name} codex", lines[0])
         self.assertEqual((name, {}), (self.runs()[0]["whole"], self.runs()[0]["from"]))
 
+    def test_what_a_whole_reading_left_unread_is_read_before_another_part(self) -> None:
+        (first, paths), (second, _) = list(outside_review_runs.WHOLE_PARTS.items())[:2]
+        every = [path for part in outside_review_runs.WHOLE_PARTS.values() for path in part]
+        self.commit(dict.fromkeys(every, "x = 1\n"))
+        clone, _ = self.prompt("--whole")
+        lines = self.read(clone, {paths[0]: "read"}, found=(1, 1, 1))
+        self.assertIn(f'UNREAD {first} "{paths[1]}"', lines)
+        self.keep()
+        # A miss in a part makes no repeat due: every part is read whole again in a later release.
+        self.assertFalse([line for line in self.due("--end") if line.startswith(("REPEAT ", "WHOLE "))])
+        git(self.root, "tag", "v0.2.0")
+        (self.root / paths[2]).unlink()
+        self.commit({"docs/guide.md": "guide\n"})
+        self.assertEqual(f"WHOLE {first}", self.due("--end")[-1])
+        clone, lines = self.prompt("--whole")
+        self.assertIn(f"WHOLE {first}", lines)
+        self.assertIn("FILES 1", lines)
+        self.assertIn(f'- `"{paths[1]}"`', (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8"))
+        self.read(clone, {paths[1]: "read"})
+        self.keep()
+        self.assertIn(f"WHOLE {second}", self.prompt("--whole")[1])
+
 
 class ReadRecordTests(RecordedRuns):
     def test_a_record_of_another_shape_is_refused_naming_the_run(self) -> None:
@@ -622,7 +736,14 @@ class ReadRecordTests(RecordedRuns):
             ({"to": "main"}, "to"),
             ({"from": {"somewhere": "0" * 40}}, "from"),
             ({"from": {}}, "from"),
-            ({"whole": "writes"}, "whole"),
+            ({"from": {"risky": "0" * 40, "deployer": "0" * 40}}, "has a from that is not its areas"),
+            ({"whole": "writes"}, "is not empty beside a whole"),
+            ({"whole": "nowhere", "from": {}}, "has a whole that is not null or one of"),
+            ({"carried": {"deployer/plan.py": "main"}}, "has a carried that is not"),
+            ({"carried": ["deployer/plan.py"]}, "has a carried that is not"),
+            ({"carried": {"deployer/plan.py": "0" * 40}, "whole": "writes", "from": {}}, "has a carried that is not"),
+            ({"minutes": -1}, "has a minutes that is not a whole number"),
+            ({"missed": -1}, "has a missed that is not a whole number"),
             ({"repeat": 1}, "repeat"),
             ({"unread": "x"}, "unread"),
             ({"extra": 1}, "exactly"),
@@ -676,6 +797,22 @@ def test_a_git_failure_is_reported_with_no_traceback() -> None:
     ):
         code = outside_review.main(["due"])
     assert (code, output.getvalue()) == (1, "FAILED git broke\n")
+
+
+def test_a_diff_git_cannot_make_is_reported_with_no_traceback() -> None:
+    class NoNumstat(GitClient):
+        @override
+        def names(
+            self, arguments: Sequence[str], *, directory: str | Path | None = None, timeout: float | None = None
+        ) -> list[str]:
+            if "--numstat" in arguments:
+                raise GitError("the diff broke")
+            return super().names(arguments, directory=directory, timeout=timeout)
+
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = outside_review.main(["due"], git=NoNumstat())
+    assert (code, output.getvalue()) == (1, "FAILED git diff: the diff broke\n")
 
 
 def failure() -> Exception:

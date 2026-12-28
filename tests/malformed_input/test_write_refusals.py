@@ -424,6 +424,7 @@ def _write_json(folder: Path) -> object:
 
 OUTSIDE_SCOPE = outside_review_runs.Scope(
     {"deployer": "0" * 40},
+    {},
     "1" * 40,
     None,
     False,

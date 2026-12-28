@@ -306,6 +306,7 @@ OUTSIDE_RUN = {
     "confirmed": 1,
     "missed": 1,
     "from": {"deployer": "0" * 40},
+    "carried": {"deployer/plan.py": "2" * 40},
     "to": "1" * 40,
     "whole": None,
     "repeat": False,
