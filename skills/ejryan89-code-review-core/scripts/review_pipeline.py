@@ -1312,9 +1312,12 @@ def _assembled(
         raise cited_failure("finalize", exc) from exc
 
 
-def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
+def finalize(
+    run: Path, services: Services | None = None, archived: Callable[[Path], None] | None = None
+) -> dict[str, Any]:
     """Commit a validated review. Nothing is archived unless every reviewer result is valid and the archive still
-    holds the version prepare judged the review against."""
+    holds the version prepare judged the review against. `archived` is called with the report's path as soon as the
+    review is archived, before its run is removed."""
     services = services or Services()
     run = resolved_path(run)
     # A marker it cannot stat is the stat's OSError, never a run not yet recorded, which would archive it twice.
@@ -1412,6 +1415,8 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         snapshot=state.get("snapshot"),  # absent from runs prepared before snapshots were measured
         documents=state.get("documents"),  # absent from runs prepared before documents were extracted
     )
+    if archived is not None:
+        archived(markdown_path)
     ledger = ledger_summary(record["ledger"], record["review"]["version"])
     notes = list(state["notes"])
     left = remove_recorded_run(
@@ -1996,7 +2001,8 @@ def _run_wait_reviewers(args: argparse.Namespace, services: Services | None) -> 
 
 def _run_unfinalized(args: argparse.Namespace, services: Services | None) -> int:
     pending = failed = False
-    runs, entries = _run_entries(args, *RUN_STATUSES)
+    # A run the list says is recorded is, even when finalize was stopped before it marked or removed the run's folder.
+    runs, entries = _run_entries(args, *(status for status in RUN_STATUSES if status != "recorded"))
     for run, _ in entries:
         try:
             selector = unfinalized_selector(run)
@@ -2067,13 +2073,21 @@ def _run_check(args: argparse.Namespace, services: Services | None) -> int:
     return 1 if failed or retry else 0
 
 
+def _list_recorded(args: argparse.Namespace, runs: dict[str, Any] | None, entry: dict[str, str], report: Path) -> None:
+    """Record in the run list that a run's review is archived as `report`, so a finalize stopped after it never meets
+    the run again. A list that cannot be written stops no review: the call's last write of it reports that."""
+    entry.update(status="recorded", report=str(report))
+    with contextlib.suppress(PersistenceError):
+        _save_run_list(args, runs)
+
+
 def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
     failed = False
     # From a run list, only the runs check accepted.
     runs, entries = _run_entries(args, "valid")
     for run, entry in entries:
         try:
-            result = finalize(run, services)
+            result = finalize(run, services, functools.partial(_list_recorded, args, runs, entry))
         except EXPECTED_ERRORS as exc:
             # finalize passes over a marker it cannot write once the pair is archived, so this one stopped it before.
             kept = (
@@ -2085,8 +2099,6 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
             entry["status"] = "failed"
             failed = True
             continue
-        entry["status"] = "recorded"
-        entry["report"] = str(result["markdown"])
         for note in result["notes"]:
             print(single_line(f"NOTE {result['selector']} {note}"))
         if result["canary_root"]:

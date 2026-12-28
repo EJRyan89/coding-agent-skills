@@ -617,6 +617,25 @@ class FixtureTemplateTests(unittest.TestCase):
             self.assertEqual("", git(copied, "status", "--porcelain"), "copies must not share a working tree")
 
 
+# Runs `finalize --runs` and ends its process, with no handler run, as the named function is called for the numbered
+# time, as a tool's timeout or a stopped machine does.
+KILLED_FINALIZE = """
+import os, sys
+config, run_list, name, call, *folders = sys.argv[1:]
+sys.path[:0] = folders
+import review_pipeline
+original, calls = getattr(review_pipeline, name), []
+def ending(*arguments, **options):
+    calls.append(name)
+    if len(calls) == int(call):
+        sys.stdout.flush()
+        os._exit(9)
+    return original(*arguments, **options)
+setattr(review_pipeline, name, ending)
+sys.exit(review_pipeline.main(["--config", config, "finalize", "--runs", run_list]))
+"""
+
+
 class PipelineFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -1877,6 +1896,75 @@ class UnfinalizedTests(PipelineFixture):
             (1, f"UNFINALIZED {SELECTOR} {ready['run']}\n", ""),
             self.run_main("unfinalized", "--run", str(ready["run"])),
         )
+
+    def checked_list(self) -> tuple[Path, list[Path]]:
+        """A run list of two pull requests whose runs check accepted, and the two runs."""
+        self.github.pulls[13] = rest_pull(13, self.head, self.base)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = rp.main(
+                ["--config", str(self.config_path), "prepare", "--pull", SELECTOR, "--pull", "example/one#13"],
+                services=self.services,
+            )
+        self.assertEqual(0, code, out.getvalue())
+        run_list = Path(out.getvalue().splitlines()[-1].removeprefix("RUNS ").removesuffix(" pending=0"))
+        runs = [Path(entry["run"]) for entry in review_batches.load_run_list(run_list)["runs"]]
+        for run in runs:
+            self.write_role_result(review_run.load_run(run)["roles"][0], findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--runs", str(run_list))[0])
+        return run_list, runs
+
+    def test_a_finalize_killed_after_it_archived_a_review_leaves_it_recorded_in_the_run_list(self) -> None:
+        # Each point a process can end at once the first review is archived and listed: as its run is marked, as its
+        # run is removed, and as the second review starts, after the first RECORDED line.
+        for name, call, printed in (("remove_recorded_run", 1, 0), ("remove_run", 1, 0), ("finalize", 2, 1)):
+            with self.subTest(name):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                run_list, runs = self.checked_list()
+                folders = [str(Path(__file__).resolve().parent), str(Path(file_presence.__file__).resolve().parent)]
+                arguments = [str(self.config_path), str(run_list), name, str(call), *folders]
+                ended = subprocess.run(
+                    [sys.executable, "-B", "-c", KILLED_FINALIZE, *arguments],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+                self.assertEqual((9, ""), (ended.returncode, ended.stderr))
+                self.assertEqual(printed, ended.stdout.count("RECORDED "), ended.stdout)
+                report = str(pull_directory(self.archive, REPOSITORY, 12) / "review.md")
+                first, second = review_batches.load_run_list(run_list)["runs"]
+                self.assertEqual(("recorded", report), (first["status"], first.get("report")))
+                self.assertEqual(("valid", None), (second["status"], second.get("report")))
+                self.assertEqual(
+                    (1, f"UNFINALIZED example/one#13 {runs[1]}\n", ""),
+                    self.run_main("unfinalized", "--runs", str(run_list)),
+                )
+                code, out, err = self.run_main("finalize", "--runs", str(run_list))
+                self.assertEqual((0, ""), (code, err), out)
+                self.assertTrue(out.startswith("RECORDED example/one#13 verdict="), out)
+                listed = review_batches.load_run_list(run_list)["runs"]
+                self.assertEqual(["recorded", "recorded"], [entry["status"] for entry in listed])
+                self.assertEqual(report, listed[0]["report"])
+                self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+                for number in (12, 13):
+                    self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, number)))
+
+    def test_a_run_list_finalize_cannot_write_fails_the_call_never_the_review_it_recorded(self) -> None:
+        run_list, runs = self.checked_list()
+
+        def refuse_list(path: Path, value: Any, **options: Any) -> None:
+            if path == run_list:
+                raise review_io.TooLargeToRead("the run list is too large")
+            atomic_write_json(path, value, **options)
+
+        with mock.patch.object(rp, "atomic_write_json", refuse_list):
+            code, out, err = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((1, ""), (code, err))
+        self.assertEqual(
+            ["RECORDED", "RECORDED", "FAILED the run list is too large"],
+            [line if line.startswith("FAILED") else line.split(" ", 1)[0] for line in out.splitlines()],
+        )
+        self.assertEqual([False, False], [run.exists() for run in runs])
 
     def test_a_recorded_run_a_held_file_keeps_is_marked_recorded(self) -> None:
         # Antivirus or the exiting Copilot CLI host holding a file left the folder, and unfinalized reported a

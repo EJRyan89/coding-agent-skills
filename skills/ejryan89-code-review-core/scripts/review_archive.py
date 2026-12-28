@@ -12,6 +12,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+from link_probe import is_link_or_junction
 from path_keys import path_order
 from review_config import repository_folders
 from review_io import PersistenceError, ResourceLock, require_folder_above
@@ -158,6 +159,18 @@ def ledger_digest(ledger: list[LedgerEntry]) -> str:
     return sha256_text(canonical_json(ledger))
 
 
+def _refuse_taken(json_path: Path, markdown_path: Path) -> None:
+    """Refuse a version's paths when something the archive did not leave there unfinished holds either: anything in the
+    record's place, or anything but a regular file in the report's. A pair's report is written before its record, so
+    a regular file alone in the report's place is a write that ended between the two, which the next write replaces."""
+    if file_presence.is_occupied(json_path):
+        raise PersistenceError(f"Review destination already exists: {json_path}")
+    if file_presence.is_occupied(markdown_path) and (
+        is_link_or_junction(markdown_path) or not file_presence.is_present(markdown_path)
+    ):
+        raise PersistenceError(f"Review destination already exists: {markdown_path}")
+
+
 def commit_record(
     root: Path,
     repository: str,
@@ -170,7 +183,8 @@ def commit_record(
     unread_source_lines: int | None = None,
 ) -> tuple[Path, Path, ReviewRecord]:
     """Archive the next review version. A re-review's report shows findings raised by earlier versions, so it is
-    rendered from the records already archived here."""
+    rendered from the records already archived here. A report an interrupted call left with no record is replaced, and
+    a version that has its record never is."""
     directory = pull_directory(root, repository, pull_number)
     # From the folders the records live in, so every spelling of one identity takes one lock.
     lock_key = "__".join(repository_folders(repository)) + f"#{pull_number}.lock"
@@ -186,8 +200,7 @@ def commit_record(
         if record["review"]["version"] != version:
             raise ArchiveError(f"Record version must be {version}")
         json_path, markdown_path = record_paths(directory, version)
-        if file_presence.is_occupied(json_path) or file_presence.is_occupied(markdown_path):
-            raise PersistenceError("Review destination already exists")
+        _refuse_taken(json_path, markdown_path)
         prior_records = (
             [validate_record_pair(*record_paths(directory, item)) for item in versions]
             if record["review"]["mode"] == "re-review"

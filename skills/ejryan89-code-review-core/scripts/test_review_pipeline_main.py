@@ -130,6 +130,18 @@ def by_first_argument(outcomes: dict[Any, Any]) -> Callable[..., Any]:
     return effect
 
 
+def finalizing(outcomes: dict[Any, Any]) -> Callable[..., Any]:
+    """A `finalize` effect that answers as by_first_argument does, telling its caller of each review it archived."""
+    answer = by_first_argument(outcomes)
+
+    def effect(run: Path, services: Any, archived: Callable[[Path], None]) -> Any:
+        result = answer(run)
+        archived(Path(result["markdown"]))
+        return result
+
+    return effect
+
+
 class MainCase(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -1669,7 +1681,7 @@ class RunListTests(MainCase):
         )
         self.assertEqual(
             [((Path("run a"), SERVICES), {}), ((Path("run b"), SERVICES), {}), ((Path("run c"), SERVICES), {})],
-            stub.calls,
+            [(call[0][:2], call[1]) for call in stub.calls],
         )
 
     def test_finalize_success_exits_0(self) -> None:
@@ -1841,7 +1853,7 @@ class RunListCommandTests(RunListCase):
             "markdown": "review.md",
         }
         stub = self.stub(
-            "finalize", effect=by_first_argument({Path("run a"): recorded, Path("run c"): StateError("state locked")})
+            "finalize", effect=finalizing({Path("run a"): recorded, Path("run c"): StateError("state locked")})
         )
         self.assertEqual(
             (
@@ -1877,7 +1889,7 @@ class RunListCommandTests(RunListCase):
             "markdown": "review 1.md",
         }
         self.stub("check_run", valid)
-        self.stub("finalize", recorded)
+        self.stub("finalize", effect=finalizing({Path("run a"): recorded}))
         self.stub("unfinalized_selector", None)
         self.stub("worked_by_subagents", True)
         self.stub("workflow_script", (Path("flow.js"), "text\n", 1))
@@ -1937,7 +1949,7 @@ class RunListCommandTests(RunListCase):
         )
         stub = self.stub(
             "unfinalized_selector",
-            effect=by_first_argument({Path("run a"): None, Path("run b"): "example/app#2", Path("run c"): None}),
+            effect=by_first_argument({Path("run b"): "example/app#2", Path("run c"): None}),
         )
         self.assertEqual(
             (
@@ -1949,7 +1961,8 @@ class RunListCommandTests(RunListCase):
             ),
             self.run_main("unfinalized", "--runs", str(self.run_list)),
         )
-        self.assertEqual([Path(f"run {name}") for name in "abc"], [call[0][0] for call in stub.calls])
+        # The list itself says a run is recorded, whatever a finalize stopped after it left of the run's folder.
+        self.assertEqual([Path("run b"), Path("run c")], [call[0][0] for call in stub.calls])
 
     def test_unfinalized_over_an_empty_run_list_is_all_finalized(self) -> None:
         self.write_list([])
