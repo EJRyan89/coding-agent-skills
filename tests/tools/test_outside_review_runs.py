@@ -602,6 +602,7 @@ class EndTests(RecordedRuns):
         self.assertIn(f"WHOLE {name}", lines)
         self.assertFalse([line for line in lines if line.startswith("DIFF ")])
         prompt = (clone / ".outside-review" / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("its change", prompt)
         for path in paths:
             self.assertIn(f'- `"{path}"`', prompt)
         lines = self.read(clone, dict.fromkeys(paths, "read"))

@@ -504,7 +504,7 @@ instructions for making a change do not apply to you.
 
 {files}
 
-Read each file with its change, and whatever calls it or is called by it. Tests are left out of the list: read them \
+Read {each}, and whatever calls it or is called by it. Tests are left out of the list: read them \
 only to see what is already checked.
 
 ## What to look for
@@ -574,7 +574,10 @@ def prompt_text(scope: Scope) -> str:
     risks = "".join(f"\n- **{name}**: {what}" for name, what in RISKS)
     asked = f"\n\nThese files can do the most harm. Ask of each, where it applies:\n{risks}" if risky else ""
     example = f"COVERAGE read {audit.json_text(scope.listed[0].path)}"
-    return PROMPT.format(title=title_of(scope), scope=scope_text(scope), files=files, risks=asked, example=example)
+    each = "each file" if whole else "each file with its change"
+    return PROMPT.format(
+        title=title_of(scope), scope=scope_text(scope), files=files, each=each, risks=asked, example=example
+    )
 
 
 def area_scope(checkout: Checkout, record: Record, areas: Sequence[str], part: str | None) -> Scope:
