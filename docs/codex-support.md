@@ -28,7 +28,7 @@ The skills' scripts run in Codex's sandbox. On Windows, Codex CLI cannot run the
 
 ## Windows sandbox mode
 
-`codex exec` runs in a read-only sandbox by default, and `--sandbox workspace-write` lets it edit ([non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)). On Windows, without a Windows sandbox setting in `~/.codex/config.toml`, the runtime canary found it still read-only under `--sandbox workspace-write`. With approvals turned off, which is how `codex exec` runs, Codex then refuses every shell command, even a `Get-Content` of the skill file, with a message such as:
+`codex exec` runs in a read-only sandbox by default, and `--sandbox workspace-write` lets it edit ([non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)). On Windows, without a Windows sandbox setting in `~/.codex/config.toml`, the runtime canary found it still read-only under `--sandbox workspace-write`. With approvals turned off, which is how the canary runs `codex exec`, Codex then refuses every shell command, even a `Get-Content` of the skill file, with a message such as:
 
 ```text
 exec_command failed: CreateProcess ... Rejected(...) blocked by policy
@@ -80,9 +80,19 @@ These are the pages this was read from, beside the spawn tool's own instructions
 - [Hooks](https://learn.chatgpt.com/docs/hooks), where https://developers.openai.com/codex/hooks now leads
 - [Subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), where https://developers.openai.com/codex/subagents now leads
 
+## Who approves leaving the sandbox
+
+A command the sandbox refuses runs outside it only once it is approved, by you or by Codex's automatic reviewer, a separate model that decides without asking you. `approvals_reviewer` in Codex's configuration chooses between them: `user` keeps the decision with you, and `auto_review` gives it to the reviewer ([Approvals and security](https://learn.chatgpt.com/docs/agent-approvals-security)). While nothing sets it, Codex defaults to the automatic reviewer for a session that may write in the workspace and uses OpenAI's own endpoint, and to you otherwise ([Codex's releases](https://github.com/openai/codex/releases)). To be asked yourself, set it in `~/.codex/config.toml`, above the file's first table:
+
+```toml
+approvals_reviewer = "user"
+```
+
+A trusted project's own `.codex/config.toml`, a command-line option, or your organization's managed policy can still choose the automatic reviewer ([configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)). `codex exec` never asks you: the command fails unless the automatic reviewer is the one to decide and approves it. With `approval_policy = "never"`, nobody is asked, and the command fails.
+
 ## Network access
 
-Codex runs commands with network access turned off by default, on every platform ([Approvals and security](https://learn.chatgpt.com/docs/agent-approvals-security)). A skill whose script calls GitHub through `gh`, or fetches with Git, therefore cannot reach it from the sandbox: in an interactive session Codex asks you to approve each such command to run outside the sandbox, and `codex exec`, which asks for no approval, fails it. The [Runtime support](skills.md#runtime-support) table marks these skills partial on Codex, lacking `sandbox-network`. Two routes let them reach the network: one keeps every command in the sandbox and opens the network to all of them, the other opens it to the commands you name by running them outside the sandbox.
+Codex runs commands with network access turned off by default, on every platform ([Approvals and security](https://learn.chatgpt.com/docs/agent-approvals-security)). A skill whose script calls GitHub through `gh`, or fetches with Git, therefore cannot reach it from the sandbox: you or Codex's automatic reviewer must approve each such command to run outside the sandbox, and `codex exec`, which never asks you, fails it unless that reviewer approves it, as [Who approves leaving the sandbox](#who-approves-leaving-the-sandbox) says. The [Runtime support](skills.md#runtime-support) table marks these skills partial on Codex, lacking `sandbox-network`. Two routes let them reach the network: one keeps every command in the sandbox and opens the network to all of them, the other opens it to the commands you name by running them outside the sandbox.
 
 To let every sandboxed command reach the network, name a [permission profile](https://learn.chatgpt.com/docs/permissions) that turns it on as your default, in `~/.codex/config.toml`, with `default_permissions` above the file's first table:
 
@@ -133,7 +143,7 @@ It prints `"decision": "allow"` and the prefix that matched, and no matched rule
 
 ## Writing outside the workspace
 
-Codex's default sandbox lets a command write in the working directory and the temporary directories, and refuses every other write. Inside the working directory it also keeps `.git` read-only, and for a linked worktree the git folder its `.git` file names ([Approvals and security](https://learn.chatgpt.com/docs/agent-approvals-security)). So from the sandbox a skill cannot change a store in your home folder, such as the code-review state, the flag store, or a Claude Code memory store, nor a file your configuration puts elsewhere, nor a branch, a ref, or what a `git fetch` brings back. In an interactive session Codex asks you to approve the command to run outside the sandbox, and `codex exec`, which asks for no approval, fails it. The [Runtime support](skills.md#runtime-support) table marks these skills partial on Codex, lacking `write-outside-workspace`. These routes let them write, as with the network.
+Codex's default sandbox lets a command write in the working directory and the temporary directories, and refuses every other write. Inside the working directory it also keeps the `.git`, `.agents`, `.codex`, and `.aws` folders read-only, and for a linked worktree the git folder its `.git` file names ([Approvals and security](https://learn.chatgpt.com/docs/agent-approvals-security)). So from the sandbox a skill cannot change a store in your home folder, such as the code-review state, the flag store, or a Claude Code memory store, nor a file your configuration puts elsewhere, nor a branch, a ref, or what a `git fetch` brings back, nor a skill or a setting a repository keeps in `.agents` or `.codex`. You or Codex's automatic reviewer must approve the command to run outside the sandbox, and `codex exec`, which never asks you, fails it unless that reviewer approves it, as [Who approves leaving the sandbox](#who-approves-leaving-the-sandbox) says. The [Runtime support](skills.md#runtime-support) table marks these skills partial on Codex, lacking `write-outside-workspace`. These routes let them write, as with the network.
 
 To run one skill's commands outside the sandbox, add a prefix rule for its script, as [Network access](#network-access) shows. Codex then runs that script as you, outside the sandbox and without asking, whatever arguments follow ([Rules](https://learn.chatgpt.com/docs/agent-configuration/rules)): it can write anywhere you can, not only in the store it keeps, and it reaches the network too. It is the one route here that also covers a skill that changes many repositories, such as `repo-cleanup`, or your installed skills, such as `update-coding-agent-skills`.
 

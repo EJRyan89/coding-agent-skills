@@ -326,10 +326,10 @@ INSTRUCTIONS = {
 # implementation OpenAI recommends where Windows offers it, elevated its fallback. See docs/codex-support.md.
 CODEX_SANDBOXES = ("mxc", "elevated", "unelevated")
 DEFAULT_CODEX_SANDBOX = "elevated"
-# codex exec asks for no approval, but the canary says so itself, beside the sandbox, as OpenAI asks of a
-# non-interactive run, so a changed default cannot make a run wait for an answer or skip the sandbox. It stays a -c
-# override of a legacy key: codex exec takes no --ask-for-approval, and the top-level codex's flags do not all reach a
-# subcommand, as its --sandbox does not reach `codex sandbox` (docs/codex-support.md).
+# codex exec never asks the user, but its automatic reviewer may approve a command outside the sandbox, so the canary
+# turns approvals off itself, beside the sandbox, as OpenAI asks of a non-interactive run. It stays a -c override of a
+# legacy key: codex exec takes no --ask-for-approval, and the top-level codex's flags do not all reach a subcommand, as
+# its --sandbox does not reach `codex sandbox` (docs/codex-support.md).
 CODEX_APPROVAL_POLICY = "approval_policy=never"
 CODEX_SUPPORT = "docs/codex-support.md#windows-sandbox-mode"
 # Whether Codex here has a Windows sandbox mode to be given: on Windows only.
