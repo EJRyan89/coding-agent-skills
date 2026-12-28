@@ -3263,6 +3263,32 @@ class AdapterManifestValidationTests(unittest.TestCase):
                 review_runtime.load_manifest_from_file(path)
             self.assertEqual(str(script), raised.exception.filename)
 
+    def test_a_condition_script_reached_through_a_link_is_refused_naming_the_manifest_and_what_to_do(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            folder = root / "reviewer"
+            (folder / "tools").mkdir(parents=True)
+            (folder / "manifest.json").write_text("{}", encoding="utf-8")
+            (folder / "tools" / "window.py").write_text("", encoding="utf-8")
+            for linked in (folder, folder / "tools", folder / "tools" / "window.py"):
+                with (
+                    self.subTest(linked=linked.name),
+                    mock.patch.object(review_runtime, "validate_adapter_manifest", return_value={}),
+                    mock.patch.object(review_runtime, "local_reviewer_files", return_value=["tools/window.py"]),
+                    # Not a real link, which Windows lets only some accounts make.
+                    mock.patch.object(
+                        review_runtime, "is_link_or_junction", lambda path, linked=linked: path == linked
+                    ),
+                    self.assertRaises(RuntimeContractError) as refused,
+                ):
+                    review_runtime.load_manifest_from_file(folder / "manifest.json")
+                self.assertEqual(
+                    f"Local reviewer manifest {folder / 'manifest.json'} names the condition script tools/window.py, "
+                    f"which is reached through a link at {linked}; keep the manifest and its scripts, as files that "
+                    "are not links, in a folder that is not a link",
+                    str(refused.exception),
+                )
+
     def test_manifest_loaders_refuse_content_the_parser_refuses(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

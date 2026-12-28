@@ -1608,6 +1608,29 @@ class PdfSnapshotTests(unittest.TestCase):
 
         self.assert_held_beside(destination, metadata)
 
+    def test_source_search_of_a_snapshot_with_no_checkout_leaves_out_a_held_pdf_s_text_too(self) -> None:
+        line = "Bound the queue at ten."
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, data in {"docs/spec.pdf": HEAD_PDF, "docs/notes.md": f"{line}\n".encode()}.items():
+                info = tarfile.TarInfo(f"example-one-abc/{name}")
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        destination = self.root / "searched"
+
+        def fetcher(_repository: str, _commit: str, target: Path) -> None:
+            target.write_bytes(buffer.getvalue())
+
+        materialize_source_snapshot_from_github(
+            REPOSITORY, self.head, destination, fetcher=fetcher, changed_paths=["docs/spec.pdf"]
+        )
+        held = destination / "source-snapshot-text" / "docs" / "spec.pdf.txt"
+        self.assertIn(line, held.read_text(encoding="utf-8"), "the text is there to be found")
+        self.assertEqual(
+            ([("docs/notes.md", "1", line)], False),
+            search_source(None, destination, "Bound the queue", repository=REPOSITORY, commit=self.head),
+        )
+
     def test_without_pdftotext_a_changed_pdf_is_unextractable_and_says_why(self) -> None:
         without_pdftotext(self)
 

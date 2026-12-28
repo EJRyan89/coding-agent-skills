@@ -819,6 +819,14 @@ class DiffAndRoutingTests(unittest.TestCase):
         )
         self.assertNotEqual(first["sha256"], fingerprint(3, "def f():", "1111111..2222222", "newer")["sha256"])
 
+    def test_a_blank_last_line_leaves_the_fingerprint_alone(self) -> None:
+        # An earlier release read each diff's final newline as such a line, and its records' fingerprints still compare.
+        text = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+        self.assertEqual(
+            rs.patch_fingerprints(rs.parse_unified_diff(text)),
+            rs.patch_fingerprints(rs.parse_unified_diff(text + "\n")),
+        )
+
     def test_a_binary_patch_fingerprint_follows_its_new_blob(self) -> None:
         def fingerprint(index: str) -> dict[str, Any]:
             text = (
@@ -903,8 +911,7 @@ class DiffAndRoutingTests(unittest.TestCase):
             with self.subTest(left_out=left_out):
                 parsed, unsafe = rs.split_unified_diff(first + left_out + last)
                 self.assertEqual((["a.py", "d.py"], [named]), (list(parsed), unsafe))
-                # The last block keeps the empty line the text's final line break leaves, as every last block does.
-                self.assertEqual((first, last + "\n"), (parsed["a.py"]["block"], parsed["d.py"]["block"]))
+                self.assertEqual((first, last), (parsed["a.py"]["block"], parsed["d.py"]["block"]))
                 self.assertEqual({"d.py": ["c.py"]}, rs.renamed_from(parsed))
 
     def test_routing_honors_excludes_and_conditions_lazily(self) -> None:
@@ -1218,13 +1225,24 @@ PARSED_DIFFS: list[tuple[str, str, dict[str, dict[str, Any]]]] = [
         },
     ),
     (
-        # A diff ending in a newline gives its last file an empty context line, a quirk pinned as it is.
         "a trailing newline",
         "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n",
         {
             "a.py": _entry(
-                [*HEADERS, "@@ -1 +1 @@", "-x", "+y", ""],
-                [*HEADERS, "@@ -1 +1 @@", "-       | x", "+     1 | y", "      2 | "],
+                [*HEADERS, "@@ -1 +1 @@", "-x", "+y"],
+                [*HEADERS, "@@ -1 +1 @@", "-       | x", "+     1 | y"],
+                {1: "y"},
+            )
+        },
+    ),
+    (
+        # Only the newline that ends the last line is dropped, so a last line that is blank is kept.
+        "a blank last line, its context space trimmed",
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n-x\n+y\n\n",
+        {
+            "a.py": _entry(
+                [*HEADERS, "@@ -1,2 +1,2 @@", "-x", "+y", ""],
+                [*HEADERS, "@@ -1,2 +1,2 @@", "-       | x", "+     1 | y", "      2 | "],
                 {1: "y"},
             )
         },
