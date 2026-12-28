@@ -183,6 +183,10 @@ class WorkflowsFixtures(unittest.TestCase):
                     "github.event.action.x",
                     "github.event.actions",
                     "github.event.pull_request.action",
+                    # A pull request's number is allowed whole, and no other number beside it.
+                    "github.event.pull_request.number.x",
+                    "github.event.pull_request.numbers",
+                    "github.event.number",
                     "github.head_ref",
                 )
             ),
@@ -297,6 +301,7 @@ class WorkflowsFixtures(unittest.TestCase):
         "github.event.pull_request.draft == false",
         "github.event.action == 'closed'",
         "!cancelled() && GitHub.Event.Action != 'closed'",
+        "github.event.pull_request.number",
     ],
 )
 def test_the_allowed_github_fields_and_other_contexts_pass(expression: str) -> None:
@@ -3122,7 +3127,8 @@ def mutation_leg(leg: str, runner: str, shellcheck: str) -> str:
 
 MUTATION = (
     "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review, closed]\n"
-    "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n"
+    "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n"
+    "  cancel-in-progress: true\n"
     f"jobs:\n  select:\n    name: Mutation gate mutants\n    if: {MUTATION_SELECT_IF}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
     "    outputs:\n      linux_reach: ${{ steps.select.outputs.linux_reach }}\n"
@@ -3194,14 +3200,24 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
         ),
         pytest.param(
             MUTATION.replace(
-                "  group: ${{ github.workflow }}-${{ github.ref }}\n", "  group: ${{ github.workflow }}\n"
+                "  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n",
+                "  group: ${{ github.workflow }}\n",
             ),
             "concurrency",
             id="one pull request's run cancelling another's",
         ),
+        # GitHub gives a merged pull request's close the base branch as its github.ref, so a group named by the ref
+        # puts that run beside other merges' and not beside the run it should cancel.
+        pytest.param(
+            MUTATION.replace("github.event.pull_request.number", "github.ref"),
+            "concurrency",
+            id="a merge in the base branch's group, which leaves the pull request's run going",
+        ),
         pytest.param(
             MUTATION.replace(
-                "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n", ""
+                "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n"
+                "  cancel-in-progress: true\n",
+                "",
             ),
             "concurrency",
             id="a close in no group, which cancels nothing",

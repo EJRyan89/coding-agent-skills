@@ -64,7 +64,7 @@ None
 - [ ] For a change to a skill's prompt, description, model guidance, or reviewer instructions, each `evaluate-skill` run `change_skill.py gates` owes is cited below with its table, and `docs/skill-evaluations.md` holds its result
 - [ ] For a skill change, `audit-skill` audited each skill whose audit `change_skill.py gates` owes, from the source tree with no MUST FIX left; any SUGGESTION left is named below with why, and so is each changed skill no audit ran on ("Audit the cost" in `.claude/skills/change-skill/SKILL.md`)
 - [ ] For a contract change, an entry under `## Upgrade note` above names each changed contract item
-- [ ] Each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named as equivalent once the gate has run, which may be after the merge, and you copy no result into the pull request: the gate runs when the pull request is marked ready, and its summary is the record of the head it names
+- [ ] Each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named as equivalent once the gate has run, before the merge or after it, and you copy no result into the pull request: the gate runs when the pull request is marked ready, a merge cancels a run still going, which leaves none to name, and its summary is the record of the head it names
 - [ ] Documentation updated in this change
 - [ ] Diff reviewed for personal paths, organization names, credentials, and generated artifacts
 
