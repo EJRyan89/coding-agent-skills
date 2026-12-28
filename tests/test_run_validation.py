@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import functools
 import importlib
 import inspect
 import io
@@ -36,6 +37,7 @@ from job_selection import MARKDOWN_SHELL_JOB, PRE_PUSH_WORKERS, flatten
 from suite_names import is_suite_name
 from validation_support import REPOSITORY_ROOT, PullRequest, PullRequestChecks
 
+from deployer import platform_support
 from tests import run_validation
 from tests.run_validation import documentation_only, is_documentation, main, parse_arguments, shard_option
 from tools import record_job_seconds
@@ -272,6 +274,61 @@ def recording_pool(calls: list[tuple[int, list[Job]]]) -> Any:
     return pool
 
 
+class StartOrder(unittest.TestCase):
+    """The order main starts the selected suite jobs in, seen through the real pool on one worker."""
+
+    MANY = "tests/test_many.py"
+    FAULTS = "tests/malformed_input/test_faults_stat.py"
+    SINGLE = "tests/test_single.py"
+
+    def started(self, argv: list[str], *, table: mock.Mock) -> tuple[int, list[str]]:
+        """main's exit code and the labels of the jobs in the order they started, with `table` as the recorded seconds:
+        a suite of many tests, given first, beside a suite of one test in two shards and a suite of one test."""
+        order: list[str] = []
+        sharded = f"{self.FAULTS} [shard 1/2]", f"{self.FAULTS} [shard 2/2]"
+        labels = [
+            (self.MANY, self.MANY, 200),
+            *((label, self.FAULTS, 1) for label in sharded),
+            (self.SINGLE, self.SINGLE, 1),
+        ]
+        jobs = [Job(label, name, weight, functools.partial(order.append, label)) for label, name, weight in labels]
+        with (
+            mock.patch.object(run_validation, "tool_versions", return_value={}),
+            mock.patch.object(run_validation, "report_prerequisite_problems", return_value=False),
+            mock.patch.object(run_validation, "all_jobs", return_value=jobs),
+            mock.patch.object(job_selection, "recorded_job_seconds", table),
+        ):
+            code = main(
+                ["-k", self.MANY, "-k", self.FAULTS, "-k", self.SINGLE, *argv],
+                out=io.StringIO(),
+                errors=io.StringIO(),
+                environment={"VALIDATION_JOBS": "1"},
+            )
+        return code, order
+
+    def recorded(self, seconds: dict[str, float]) -> mock.Mock:
+        return mock.Mock(return_value={platform_support.PLATFORM_NAME: seconds})
+
+    def test_a_suite_of_one_long_test_starts_before_a_suite_of_many_short_ones(self) -> None:
+        table = self.recorded({self.MANY: 12.0, self.FAULTS: 20.0, self.SINGLE: 261.0})
+        shards = [f"{self.FAULTS} [shard {index}/2]" for index in (1, 2)]
+        self.assertEqual((0, [self.SINGLE, self.MANY, *shards]), self.started([], table=table))
+
+    def test_a_leg_starts_a_shard_by_its_share_of_its_suite_though_the_other_shards_run_on_other_legs(self) -> None:
+        # Each leg gets one 50-second shard of the 100-second suite beside a longer job. Counted as its whole suite, for
+        # want of the shard on the other leg, it would start first.
+        table = self.recorded({self.MANY: 60.0, self.FAULTS: 100.0, self.SINGLE: 55.0})
+        legs = [self.started(["--shard", f"{index}/2"], table=table) for index in (1, 2)]
+        self.assertEqual(
+            [(0, [self.MANY, f"{self.FAULTS} [shard 2/2]"]), (0, [self.SINGLE, f"{self.FAULTS} [shard 1/2]"])], legs
+        )
+
+    def test_a_table_that_cannot_be_read_leaves_the_order_to_the_test_counts_and_fails_no_run(self) -> None:
+        table = mock.Mock(side_effect=ValueError("job_seconds.json cannot be read as JSON"))
+        code, order = self.started([], table=table)
+        self.assertEqual((0, self.MANY), (code, order[0]))
+
+
 class SelectionOptions(unittest.TestCase):
     """What -k and --changed select, read through the stream and the environment main is given."""
 
@@ -473,7 +530,9 @@ class SelectionOptions(unittest.TestCase):
                     run_beside=recording_pool(calls),
                 )
                 self.assertEqual(0, code)
-                self.assertEqual([(expected, kept)], calls)
+                # The recorded seconds set the order; which jobs run, and on how many workers, is what this holds.
+                started = [(count, sorted(jobs, key=lambda job: job.label)) for count, jobs in calls]
+                self.assertEqual([(expected, kept)], started)
                 self.assertIn(
                     "Before a push: 1 files changed since origin/main, a wide change: deployer/plan.py is in deployer, "
                     "which most suites reach. Running the policy checks and the 2 static checks and suites that read "

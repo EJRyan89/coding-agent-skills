@@ -220,9 +220,9 @@ class LegFixtures(unittest.TestCase):
                     )
 
     def test_the_heaviest_job_goes_onto_the_lightest_leg_and_an_unsplit_job_counts_as_a_few_tests(self) -> None:
-        # An unsplit job's weight of 1,000 only starts it first in the pool; dealt at that weight it would fill a leg
-        # alone. At its leg cost the 12-test job goes first, the unsplit job onto the other leg, then the 6-test jobs
-        # each onto the lighter leg, the lower index on a tie.
+        # An unsplit job's weight of 1,000 only marks it as unsplit; dealt at that weight it would fill a leg alone. At
+        # its leg cost the 12-test job goes first, the unsplit job onto the other leg, then the 6-test jobs each onto
+        # the lighter leg, the lower index on a tie.
         jobs = [
             fixture_job("static lint check", UNSPLIT_SUITE_WEIGHT),
             fixture_job("tests/test_twelve.py", 12),

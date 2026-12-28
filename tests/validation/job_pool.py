@@ -42,7 +42,7 @@ NEAR_LIMIT_SECONDS = COMMAND_TIMEOUT_SECONDS * 60 // 100
 OUTPUT_LOCK = threading.Lock()
 
 
-# Bash and PowerShell suites cannot be split, so they start before any shard.
+# The weight of a job whose tests the runner does not count: a static check, or a Bash or PowerShell suite.
 UNSPLIT_SUITE_WEIGHT = 1_000
 
 
@@ -236,7 +236,7 @@ def worker_count(environment: Mapping[str, str] = os.environ, cpus: int | None =
 class Job:
     label: str
     name: str  # what -k matches: the suite's path, without the shard
-    weight: float  # a rough cost: the pool starts the heaviest jobs first
+    weight: float  # its test count or UNSPLIT_SUITE_WEIGHT, which job_selection.leg_cost reads for a job with no record
     run: Callable[[], None]
 
 
@@ -379,8 +379,8 @@ def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, lis
 
 
 def run_jobs(jobs: list[Job], verbose: bool, workers: int) -> PoolResult:
-    """Run every job in one pool, heaviest first, and return the failures, the retries, and the passing jobs' notes in
-    label order.
+    """Run every job in one pool, started in the order given, and return the failures, the retries, and the passing
+    jobs' notes in label order.
 
     A job fails by raising: an AssertionError is a check that failed and reports its message, and any other exception,
     such as an OSError, reports its traceback, so one broken job never stops the pool or the summary. A job that raises
@@ -405,7 +405,7 @@ def run_jobs(jobs: list[Job], verbose: bool, workers: int) -> PoolResult:
                 notes[job.label] = kept
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(run, sorted(jobs, key=lambda job: -job.weight)))
+        list(pool.map(run, jobs))
     return PoolResult(
         sorted(failures, key=lambda failure: failure.job.label),
         sorted(retries, key=lambda retry: retry.job.label),

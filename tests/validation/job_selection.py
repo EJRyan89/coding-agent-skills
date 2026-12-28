@@ -240,8 +240,9 @@ PRE_PUSH_WORKERS = 4
 # What each job and policy check took on CI's runners, by platform and then by name (a suite's path, summed over its
 # shards, a static check's label, or a policy check's unittest ID), the median across several completed validate
 # runs' logs. A job's cost differs between the platforms by up to an order of magnitude, so each platform's legs are
-# dealt by that platform's seconds. tools/record_job_seconds.py writes it, and the release procedure refreshes it, so
-# the legs are dealt by measured seconds that change only when the file does, never by a run's live timings.
+# dealt, and each run's pool starts its jobs, by that platform's seconds. tools/record_job_seconds.py writes it, and the
+# release procedure refreshes it, so the legs are dealt by measured seconds that change only when the file does, never
+# by a run's live timings.
 JOB_SECONDS = Path(__file__).with_name("job_seconds.json")
 # A leg notes a passing job that ran past both of these against its record, which is then out of date: the legs, and the
 # mutation gate's reach pass, are dealt by it. The two leave a slow hosted runner alone: in the runs of main they
@@ -249,11 +250,11 @@ JOB_SECONDS = Path(__file__).with_name("job_seconds.json")
 # a minute took three times it, and a suite whose tests had begun to run on a platform took seventy times it.
 OUTGROWN_FACTOR = 4
 OUTGROWN_SECONDS = 60
-# A job the table does not name yet, such as a new suite, is dealt by its count instead: its typical tests, or for an
-# unsplit job UNSPLIT_JOB_COST of them, at TYPICAL_TEST_SECONDS each; a policy check the table does not name, such as
-# a new one or one the recorder dropped for rounding to no seconds, counts as one typical test. An unsplit job's weight
-# only starts it before any shard in the pool, so dealt at that weight it would fill a leg alone. On a four-core runner
-# the static checks took 2 to 10 seconds each, and the Python suites 0.495 seconds a counted test (2026-10-10).
+# A job the table does not name yet, such as a new suite, is dealt and started by its count instead: its typical tests,
+# or for an unsplit job UNSPLIT_JOB_COST of them, at TYPICAL_TEST_SECONDS each; a policy check the table does not name,
+# such as a new one or one the recorder dropped for rounding to no seconds, counts as one typical test. An unsplit job's
+# weight only marks it as one, so dealt at that weight it would fill a leg alone. On a four-core runner the static
+# checks took 2 to 10 seconds each, and the Python suites 0.495 seconds a counted test (2026-10-10).
 UNSPLIT_JOB_COST = 10
 TYPICAL_TEST_SECONDS = 0.5
 
@@ -417,8 +418,7 @@ def changed_jobs(root: Path, paths: list[str]) -> list[Job]:
 
 def selection_seconds(jobs: list[Job], seconds: Mapping[str, float]) -> float:
     """What `jobs` take in all, in seconds, each weighed as leg_cost weighs it."""
-    shards = Counter(job.name for job in jobs)
-    return sum(leg_cost(job, shards[job.name], seconds) for job in jobs)
+    return sum(leg_cost(job, seconds) for job in jobs)
 
 
 def pre_push_wide_reason(
@@ -645,11 +645,13 @@ def host_job_seconds() -> dict[str, float]:
     return recorded_job_seconds()[platform_support.PLATFORM_NAME]
 
 
-def leg_cost(job: Job, shards: int, seconds: Mapping[str, float]) -> float:
-    """What a job counts for, dealt to a leg, in seconds: its suite's measured seconds shared among the suite's
-    `shards`, or without a measurement its count at TYPICAL_TEST_SECONDS a test."""
+def leg_cost(job: Job, seconds: Mapping[str, float]) -> float:
+    """What a job counts for, dealt to a leg or started in the pool, in seconds: its suite's measured seconds, shared
+    among the suite's shards when its label names one, or without a measurement its count at TYPICAL_TEST_SECONDS a
+    test."""
     if job.name in seconds:
-        return seconds[job.name] / shards
+        _, shard = labelled_shard(job.label)
+        return seconds[job.name] / (shard[1] if shard else 1)
     return (UNSPLIT_JOB_COST if job.weight == UNSPLIT_SUITE_WEIGHT else job.weight) * TYPICAL_TEST_SECONDS
 
 
@@ -667,10 +669,19 @@ def leg_jobs(jobs: list[Job], index: int, count: int, seconds: Mapping[str, floa
     host platform's table in JOB_SECONDS). The legs run every job exactly once between them, and each leg's share
     depends only on the jobs and the table, never on their order, so legs that select alike deal alike."""
     measured = host_job_seconds() if seconds is None else seconds
-    shards = Counter(job.name for job in jobs)
-    costs = {job.label: leg_cost(job, shards[job.name], measured) for job in jobs}
-    legs = deal([job.label for job in jobs], count, costs)
+    legs = deal([job.label for job in jobs], count, {job.label: leg_cost(job, measured) for job in jobs})
     return [job for job in jobs if legs[job.label] == index]
+
+
+def start_order(jobs: list[Job]) -> list[Job]:
+    """`jobs` in the order the pool starts them: the longest first, each weighed by leg_cost from the host platform's
+    table in JOB_SECONDS, so no long job is left to run alone at the end."""
+    try:
+        seconds = host_job_seconds()
+    except ValueError:
+        # The order changes no verdict, so a table that cannot be read fails the policy checks that read it, not this.
+        seconds = {}
+    return sorted(jobs, key=lambda job: -leg_cost(job, seconds))
 
 
 def leg_policies(

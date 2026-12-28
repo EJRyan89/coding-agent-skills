@@ -579,12 +579,12 @@ class NoteFixtures(unittest.TestCase):
                 self.assertEqual("", printed.getvalue())
 
     def test_the_retries_come_back_in_label_order_whatever_order_the_jobs_ran_in(self) -> None:
-        # The heaviest job starts first, so "b" runs before "a" on one worker.
-        light, _ = job_running("a retried", ENDED, PASSES)
-        heavy, _ = job_running("b retried", ENDED, PASSES)
-        heavy = Job(heavy.label, heavy.name, 2, heavy.run)
+        # Jobs start in the order given, whatever they weigh, so "b" runs before "a" on one worker.
+        given_last, _ = job_running("a retried", ENDED, PASSES)
+        given_last = Job(given_last.label, given_last.name, 2, given_last.run)
+        given_first, _ = job_running("b retried", ENDED, PASSES)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            result = run_jobs([light, heavy], verbose=False, workers=1)
+            result = run_jobs([given_first, given_last], verbose=False, workers=1)
         self.assertLess(printed.getvalue().index("b retried"), printed.getvalue().index("a retried"), "b ran first")
         self.assertEqual(["a retried", "b retried"], [retry.job.label for retry in result.retries])
 

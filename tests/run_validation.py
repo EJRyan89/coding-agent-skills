@@ -2,9 +2,9 @@
 
 Usage: python -B tests/run_validation.py [options], which --help lists
 
-It runs every regression suite under tests/ and each skill's scripts/ in one pool of worker processes, largest first,
-and the policy checks in this process while the pool works, printing their report when they finish. The policies live
-in tests/validation/, one module per family, each with its fixture tests beside it as
+It runs every regression suite under tests/ and each skill's scripts/ in one pool of worker processes, the longest
+first by its recorded seconds, and the policy checks in this process while the pool works, printing their report when
+they finish. The policies live in tests/validation/, one module per family, each with its fixture tests beside it as
 tests/validation/test_<module>.py, which run in the pool as regression suites. Each Python suite runs as
 `python -B -m pytest <suite> --basetemp <folder>`, with a base folder of its own for its temporary folders, from the
 repository root, where pytest loads the root conftest.py, and a large one is split into shards, each its own pytest
@@ -151,6 +151,7 @@ from job_selection import (
     name_patterns,
     outgrown_notes,
     pre_push_jobs,
+    start_order,
 )
 from suite_discovery import regression_suites
 from toolchain import report_prerequisite_problems, tool_versions
@@ -717,7 +718,7 @@ def main(
         flush=True,
     )
     policy_result, pool = run_beside(
-        lambda: run_policies(policies, arguments.verbose, out), jobs, arguments.verbose, workers
+        lambda: run_policies(policies, arguments.verbose, out), start_order(jobs), arguments.verbose, workers
     )
     passed = report_run(
         policy_result,
