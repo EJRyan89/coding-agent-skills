@@ -374,7 +374,7 @@ The request a reviewer is given, as `build_adapter_request` in `review_runtime.p
 | `source_snapshot` | object | yes | The hash-verified snapshot of the head commit. |
 | `prior_findings` | array | yes | The findings a re-review must give a disposition for; empty for an initial review. |
 | `github_comments` | array | yes | The open review comments a person started, each needing a disposition. |
-| `coverage` | object | yes | Changed files reviewers see only as diff. |
+| `coverage` | object | yes | Changed files reviewers are not given whole. |
 | `shared_path_leads` | object | no | Given when the change has a [shared-path lead](#shared-path-leads-requestshared_path_leads), or a candidate the run did not search: changes to functions the base branch already ran, for the role whose scope holds each to check for a missing feature gate. |
 
 #### Shared-path leads (`request.shared_path_leads`)

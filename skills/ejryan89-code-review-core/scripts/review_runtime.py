@@ -3738,7 +3738,7 @@ def probes(suffixes: Iterable[str] = ()) -> Exclusion:
 
 
 def review_coverage(diff_path: Path, snapshot: dict[str, Any], suffixes: Iterable[str] = ()) -> RequestCoverage:
-    """The changed files reviewers see only as diff: `unavailable_sources`, whose source the snapshot could not
+    """The changed files reviewers are not given whole: `unavailable_sources`, whose source the snapshot could not
     provide, with each one's reason in `unavailable_reasons` when there is any, and `unreviewed_files`, each binary
     file of a type the review does not read, by its path, with the suffix it matched.
 
