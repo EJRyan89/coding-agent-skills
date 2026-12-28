@@ -19,7 +19,9 @@ from review_analyzers import (
     platform_families,
     reads_settings,
     rule_family,
+    rule_key,
     rule_owners,
+    tool_key,
     tool_names,
 )
 
@@ -552,7 +554,7 @@ class InventoryTests(unittest.TestCase):
         paths = self.write(
             {
                 "setup.cfg": "[mypy]\nstrict = True\n[pylint.MESSAGES CONTROL]\ndisable = C0114\n"
-                "[FLAKE8]\nSelect = E,W\nextend_ignore =\n    E203,\n    W503\nmax-line-length = 120\n",
+                "[flake8]\nSelect = E,W\nextend_ignore =\n    E203,\n    W503\nmax-line-length = 120\n",
                 "tox.ini": "[flake8]\nextend-select = B\n",
                 "pkg/setup.cfg": "[mypy-pkg.*]\nignore_missing_imports = True\n",
                 "lib/.flake8": "[other]\nselect = E\n",
@@ -580,6 +582,40 @@ class InventoryTests(unittest.TestCase):
             [("bad/.flake8", UNREAD), ("bad/setup.cfg", UNREAD), ("bad/tox.ini", UNREAD)],
             [(entry["file"], entry["setting"]) for entry in result["settings"] if entry["file"].startswith("bad/")],
         )
+
+    def test_a_shared_ini_file_names_a_tool_only_by_a_section_the_tool_itself_reads(self) -> None:
+        # flake8 and mypy look their one section up exactly; pylint reads `pylint` and each section `pylint.` starts.
+        for section, tools in {
+            "flake8": ["flake8"],
+            "FLAKE8": [],
+            "\ufb02ake8": [],
+            "mypy": ["mypy"],
+            "MyPy": [],
+            "pylint": ["pylint"],
+            "pylint.MESSAGES CONTROL": ["pylint"],
+            "pylint.messages control": ["pylint"],
+            "pylint.main": ["pylint"],
+            "Pylint.main": [],
+            "PYLINT": [],
+            "pylintrc": [],
+        }.items():
+            for name in ("setup.cfg", "tox.ini"):
+                with self.subTest(section=section, name=name):
+                    result = inventory(self.root, self.write({name: f"[{section}]\nselect = E\n"}))
+                    self.assertEqual(tools, tool_names(result))
+                    settings = ["[flake8] select = E"] if section == "flake8" else []
+                    self.assertEqual(settings, self.settings(result, name))
+        result = inventory(self.root, self.write({".flake8": "[FLAKE8]\nselect = E\n"}))
+        self.assertEqual((["flake8"], []), (tool_names(result), self.settings(result, ".flake8")))
+
+    def test_a_tool_is_keyed_as_nuget_compares_ids_and_a_rule_as_the_compiler_lowers_it(self) -> None:
+        self.assertEqual(tool_key("StyleCop.Analyzers"), tool_key("stylecop.ANALYZERS"))
+        self.assertEqual(tool_key("\u00c9quipe.Analyzers"), tool_key("\u00e9quipe.analyzers"))
+        for other in ("\u017ftylecop.analyzers", "\u212aestrel", "\u0130DE"):
+            self.assertNotEqual(tool_key(other), tool_key(other.casefold()), other)
+        for spelling in ("ide0005", "IDE0005", "\u0130DE0005"):
+            self.assertEqual("ide0005", rule_key(spelling))
+        self.assertNotEqual(rule_key("s1000"), rule_key("\u017f1000"))
 
     def test_shellcheck_directives(self) -> None:
         paths = self.write(

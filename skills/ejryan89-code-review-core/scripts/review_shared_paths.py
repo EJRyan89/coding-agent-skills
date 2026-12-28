@@ -71,6 +71,7 @@ NOT_A_NAME = frozenset(
         "elif",
         "when",
         "case",
+        "class",
     }
 )
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -79,6 +80,23 @@ SQL_ROUTINE = re.compile(
     r"\b(?:PROCEDURE|PROC|FUNCTION|TRIGGER)\s+((?:[\[\"`]?[^\W\d]\w*[\]\"`]?\.)*[\[\"`]?([^\W\d]\w*))",
     re.IGNORECASE,
 )
+
+# A type's name, qualified or not, and a type's declaration before its header's first parenthesis, with its type
+# parameters taken out: a type's keyword and the name it declares, then the constructor, the bases, or the value that
+# follow a declared name. A name another word or a `*` follows is the type a function returns, as in C's
+# `struct node *new_node(int value)`. `object` is also a C# type, so it declares one only before its bases.
+TYPE_NAME = r"[^\W\d][\w$.]*+(?:::[\w$]++)*+"
+TYPE_HEADER = re.compile(
+    rf"\b(?:class|enum|interface|record|struct|trait|type|union)\s+(?:(?:extends|implements)\b|{TYPE_NAME}\s*"
+    r"(?:[(<=@]|:(?!:)|(?:constructor|extends|final|implements|internal|permits|private|protected|public|with)\b))"
+    rf"|\bobject\s+{TYPE_NAME}\s*(?::(?!:)|extends\b)"
+    r"|\bdelegate\s+\w"
+)
+# Visual Basic's generic type, whose type parameters stand in the header's first parentheses, and its delegate.
+VISUAL_BASIC_TYPE = re.compile(r"\b(?:Class|Interface|Structure)\s+\w+\s*\(\s*Of\b|\bDelegate\s+(?:Function|Sub)\b")
+# Rust's restricted visibility, whose parentheses come before what the header declares.
+RUST_VISIBILITY = re.compile(r"\Apub\s*\([^()]*\)")
+TYPE_PARAMETERS = re.compile(r"<[^<>\[\]]*>|\[[^<>\[\]]*\]")
 
 
 class Hunk(NamedTuple):
@@ -117,20 +135,30 @@ class SearchError(Exception):
     """A caller search that could not finish."""
 
 
+def without_type_parameters(text: str) -> str:
+    """The text with each closed pair of angle or square brackets and what it holds taken out."""
+    while (shorter := TYPE_PARAMETERS.sub(" ", text)) != text:
+        text = shorter
+    return text
+
+
 def function_name(header: str) -> str | None:
     """The function a hunk header names: a SQL routine's name after its kind, else the last word before the header's
-    first parenthesis, past a Go method's receiver; None when it names none, such as a class's header or a
-    statement's."""
+    first parenthesis, past its type parameters and a Go method's receiver; None when it names none, such as a type's
+    header, whatever its bases or constructor, or a statement's."""
+    if VISUAL_BASIC_TYPE.search(header):
+        return None
     routine = SQL_ROUTINE.search(header)
     if routine is not None:
         name = routine.group(2)
     else:
-        before, parenthesis, rest = header.partition("(")
+        before, parenthesis, rest = RUST_VISIBILITY.sub("", header).partition("(")
         words = WORD.findall(before)
         if words[-1:] == ["func"] and ")" in rest:  # a Go method, whose receiver comes before its name
             before, parenthesis, _ = rest.partition(")")[2].partition("(")
-            words = WORD.findall(before)
-        if not parenthesis or not words:
+        before = without_type_parameters(before)
+        words = WORD.findall(before)
+        if not parenthesis or not words or TYPE_HEADER.search(before + parenthesis):
             return None
         name = words[-1]
     if name.casefold() in NOT_A_NAME or len(name) > MAX_NAME_CHARACTERS:

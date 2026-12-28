@@ -64,6 +64,86 @@ def test_a_header_names_the_function_before_its_first_parenthesis_or_after_a_sql
 
 
 @pytest.mark.parametrize(
+    "header",
+    [
+        "class Foo:",
+        "class Foo(Base):",
+        "class Foo[T](Base[T]):",
+        "class Foo(metaclass=Meta):",
+        "record Person(string Name)",
+        "public sealed record Person(string Name) : Entity(Name)",
+        "public readonly record struct Point(int X, int Y);",
+        "public record Pair<TLeft, TRight>(TLeft Left, TRight Right);",
+        "public class OrderGate(IClock clock) : Gate(clock)",
+        "public class OrderGate : Gate<(int, int)>",
+        "class Repository<T : Entity<T>>(private val source: Source<T>)",
+        "class OrderGate @Inject constructor(private val clock: Clock)",
+        "class OrderGate private constructor(clock: Clock)",
+        "enum class Color(val rgb: Int) {",
+        "object Registry : Base() {",
+        "object Main extends App(1) {",
+        "final case class Order(id: Int) extends Entity(id)",
+        "export class Gate extends mixin(Base) {",
+        "export default class extends mixin(Base) {",
+        "export type Handler = (order: Order) => void;",
+        "interface Gate extends Base<(order: Order) => void> {",
+        "class Order < DelegateClass(Base)",
+        "class Foo::Order < Struct(:id)",
+        "type Order(id: int) =",
+        "pub struct Meters(u32);",
+        "pub(crate) struct Order {",
+        "pub(crate) struct Meters(u32);",
+        "struct foo final : bar<int()> {",
+        "public delegate void Handler(object sender);",
+        "Public Class Gate(Of T)",
+        "Public Delegate Function Handler(sender As Object) As Boolean",
+        "enum Suit(val symbol: Char) {",
+        "sealed trait Gate(clock: Clock)",
+        "public union Pet(Cat, Dog);",
+        "public final class Gate implements Handler<int[], (order)> {",
+        "public sealed interface Gate permits Open, Closed (",
+        "class Gate internal constructor(clock: Clock)",
+        "class Gate protected constructor(clock: Clock)",
+        "class Gate public constructor(clock: Clock)",
+        "class Gate constructor(clock: Clock)",
+        "class Gate with Clock (",
+        "return new class(1) extends Base {",
+    ],
+)
+def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(header: str) -> None:
+    assert review_shared_paths.function_name(header) is None
+
+
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        # A type's keyword before the type a function returns, takes, or is generic over declares no type.
+        ("struct node *new_node(int value)", "new_node"),
+        ("static struct node new_node(int value)", "new_node"),
+        ("struct ns::node<int> new_node(int value)", "new_node"),
+        ("enum color Palette::pick(int index)", "pick"),
+        ("template <class T, class U> T convert(U value)", "convert"),
+        ("template <typename T, template <class> class C> T first(C<T> all)", "first"),
+        ("struct nodewith *make(int value)", "make"),
+        ("public static object Create(string name)", "Create"),
+        ("def record(entry):", "record"),
+        ("def type(value):", "type"),
+        ("def delegate(call):", "delegate"),
+        # A generic function is named before its type parameters.
+        ("public async Task<T> GetAsync<T>(string key)", "GetAsync"),
+        ("func Map[K comparable, V any](values map[K]V) {", "Map"),
+        ("func (s *Store[T]) Get(key string) T {", "Get"),
+        ("def first[T](items: list[T]) -> T:", "first"),
+        ("Public Function Map(Of T)(value As T) As T", "Map"),
+        ("CREATE PROCEDURE dbo.usp_Find @type int = COALESCE(1, 2)", "usp_Find"),
+        ("pub(crate) fn cancel(order: &Order) -> bool {", "cancel"),
+    ],
+)
+def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: str, name: str) -> None:
+    assert review_shared_paths.function_name(header) == name
+
+
+@pytest.mark.parametrize(
     ("text", "adds"),
     [
         ("    if (order.Region == Region.Eu)", True),
