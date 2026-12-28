@@ -323,6 +323,13 @@ class PromptTests(RunsTestCase):
         self.assertEqual((1, ["FAILED deployer holds no changed file to read"]), (code, lines))
         self.assertFalse((clone / ".outside-review").exists())
 
+    def test_an_area_with_no_file_in_the_part_asked_for_has_no_prompt(self) -> None:
+        self.commit({REVIEW: "review, changed\n"})
+        clone = self.clone()
+        code, lines = self.run_main("prompt", "code-review", "--part", "risky", "--clone", str(clone))
+        self.assertEqual((1, ["FAILED code-review holds no changed file in its risky part"]), (code, lines))
+        self.assertFalse((clone / ".outside-review").exists())
+
     def test_only_a_clone_of_its_own_is_written_into(self) -> None:
         self.commit({"deployer/plan.py": "plan = 2\n"})
         for folder, reason in (
@@ -717,6 +724,14 @@ class RecordTests(RunsTestCase):
                 self.assertIn(reason, lines[-1])
         self.assertEqual(before, (self.root / RECORD).read_bytes())
 
+    def test_a_run_that_read_a_commit_the_checkout_does_not_hold_is_not_recorded(self) -> None:
+        head = self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        git(self.root, "checkout", "--quiet", "--detach", "HEAD~1")
+        reason = f"HEAD does not hold {head}, which the run read; record it where that commit is merged"
+        self.assertEqual((1, [f"FAILED {reason}"]), self.record(clone, "--outcome", "failed"))
+        self.assertEqual([], self.runs())
+
     def test_the_main_checkout_is_never_written(self) -> None:
         self.commit({"deployer/plan.py": "plan = 2\n"})
         clone, _ = self.prompt("deployer")
@@ -834,6 +849,10 @@ class AllowanceTests(RecordedRuns):
         git(self.root, "tag", "v0.2.0")
         self.commit({"deployer/plan.py": "plan = 2\n"})
         self.assertIn("RUNS 0 10", self.due())
+
+    def test_tags_git_cannot_read_are_reported_with_its_reason(self) -> None:
+        with mock.patch.object(outside_review_runs, "last_release", side_effect=GitError("the tags broke")):
+            self.assertEqual((1, ["FAILED git for-each-ref: the tags broke"]), self.run_main("due"))
 
     def test_an_area_already_read_in_this_release_is_held_once_the_rest_is_kept_for_the_end(self) -> None:
         for used, printed in ((5, "DUE"), (6, "HOLD")):
