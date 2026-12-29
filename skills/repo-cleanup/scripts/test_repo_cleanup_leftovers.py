@@ -38,6 +38,7 @@ from test_repo_cleanup import (
     stat_failing_at,
     unlistable,
 )
+from tree_removal import remove_tree
 
 # Why a confirmation keeps a directory that is not as the sweep offered it.
 NO_LONGER_OFFERED = "it no longer holds what the sweep offered; run the sweep again for a new plan"
@@ -74,6 +75,13 @@ def refusing_deletion(name: str) -> Iterator[None]:
 
     with mock.patch("os.unlink", refusing(os.unlink)), mock.patch("os.rmdir", refusing(os.rmdir)):
         yield
+
+
+def rewrite(file: Path, text: str, *, later: int) -> None:
+    """Write `text` into the file in place, leaving its modification time `later` seconds after what it was."""
+    before = file.stat()
+    file.write_text(text, encoding="utf-8")
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns + later * 10**9))
 
 
 class LeftoverTests(Fixture):
@@ -862,7 +870,9 @@ class LeftoverTests(Fixture):
         changes: dict[str, Callable[[Path], object]] = {
             "a file added": lambda stale: (stale / "src" / "added.txt").write_text("new\n", encoding="utf-8"),
             "a folder added": lambda stale: (stale / "src" / "added").mkdir(),
-            "a file edited": lambda stale: (stale / "notes.txt").write_text("longer than it was\n", encoding="utf-8"),
+            "a file edited at the same size": lambda stale: rewrite(stale / "notes.txt", "new\n", later=1),
+            "a file edited and its time put back": lambda stale: rewrite(stale / "notes.txt", "longer\n", later=0),
+            "a file made read-only": lambda stale: (stale / "notes.txt").chmod(stat.S_IREAD),
             "a file removed": lambda stale: (stale / "notes.txt").unlink(),
             "a file renamed": lambda stale: (stale / "notes.txt").rename(stale / "other.txt"),
             "a file moved into a folder": lambda stale: (stale / "notes.txt").rename(stale / "src" / "notes.txt"),
@@ -873,7 +883,7 @@ class LeftoverTests(Fixture):
                 stale = self.offered_leftover(f"stale {index}")
                 change(stale)
                 self.assert_kept_as_changed(stale)
-                shutil.rmtree(stale)
+                remove_tree(stale)
 
     def test_a_confirmed_orphan_with_a_folder_replaced_by_one_of_the_same_names_is_kept(self) -> None:
         # Each new folder is made while the old one is there, so no file system gives it the old one's file number.
@@ -892,18 +902,6 @@ class LeftoverTests(Fixture):
                 made.rename(old)
                 self.assert_kept_as_changed(stale)
                 shutil.rmtree(stale)
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="Windows records no time a file's own metadata changed")
-    def test_a_confirmed_orphan_with_an_edit_that_kept_the_size_and_put_the_time_back_is_kept(self) -> None:
-        stale = self.offered_leftover()
-        notes = stale / "notes.txt"
-        before = notes.stat()
-        notes.write_text("new\n", encoding="utf-8")
-        os.utime(notes, ns=(before.st_atime_ns, before.st_mtime_ns))
-        after = notes.stat()
-        self.assertEqual((before.st_size, before.st_mtime_ns), (after.st_size, after.st_mtime_ns))
-        self.assert_kept_as_changed(stale)
-        self.assertEqual("new\n", notes.read_text(encoding="utf-8"))
 
     def test_a_ds_store_finder_wrote_since_the_sweep_leaves_the_offer_as_it_was_and_another_does_not(self) -> None:
         stale = self.offered_leftover()
@@ -981,6 +979,58 @@ class LeftoverTests(Fixture):
         self.assertEqual(0, code, lines)
         self.assertEqual((3, 1), (len(facts(lines, "DELETED_DIR")), len(facts(lines, "REMOVED"))), lines)
         self.assertFalse(group.exists())
+
+    def assert_linked_leftovers_deleted(self, store: Path, *worktrees: Path) -> None:
+        """Two directories, each holding a hard link to `store`, as packages linked from one store, are offered and
+        then deleted as confirmed, after `worktrees`. On macOS and Linux, removing one link changes the time the
+        metadata of each other link changed."""
+        offered = [self.area / name for name in ("first", "second")]
+        for leftover in offered:
+            leftover.mkdir(parents=True)
+            os.link(store, leftover / "linked.txt")
+        _, applied = self.clean()
+        self.assertEqual(2, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(*worktrees, *offered)
+        self.assertEqual([], facts(lines, "PRESERVED"), lines)
+        self.assertEqual((0, 2), (code, len(facts(lines, "DELETED_DIR"))), lines)
+        self.assertEqual(len(worktrees), len(facts(lines, "REMOVED")), lines)
+
+    def test_directories_holding_hard_links_to_one_file_are_all_deleted_as_confirmed(self) -> None:
+        store = self.root / "store.txt"
+        store.write_text("linked\n", encoding="utf-8")
+        self.assert_linked_leftovers_deleted(store)
+        self.assertEqual("linked\n", store.read_text(encoding="utf-8"))
+
+    def test_directories_holding_hard_links_to_a_file_of_a_worktree_removed_first_are_deleted(self) -> None:
+        (self.clone / "linked.txt").write_text("linked\n", encoding="utf-8")
+        git(self.clone, "add", "linked.txt")
+        self.commit(self.clone, "a tracked file")
+        git(self.clone, "push", "--quiet", "origin", "main")
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.assert_linked_leftovers_deleted(tree / "linked.txt", tree)
+
+    def test_an_offered_directory_reached_through_a_link_inside_the_area_is_kept(self) -> None:
+        # The link leads to the very folder that was there, so what the directory holds is as offered.
+        group = self.area / "group"
+        tree = group / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        leftover = group / "middle" / "leftover"
+        leftover.mkdir(parents=True)
+        (leftover / "notes.txt").write_text("left\n", encoding="utf-8")
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "middle" / "detached wt"), "main")
+        _, applied = self.clean()
+        self.same(leftover, facts(applied, "ORPHAN")[0][0])
+        code, lines = self.remove(tree, group / "middle" / "detached wt")
+        self.assertEqual((0, 2), (code, len(facts(lines, "REMOVED"))), lines)
+        moved = self.area / "moved"
+        leftover.parent.rename(moved)
+        link_directory(moved, leftover.parent)
+        code, lines = self.remove(leftover)
+        self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+        self.preserved(lines, (leftover, "no longer a directory Git does not track"))
+        self.assertEqual(0, code, lines)
+        self.assertTrue((moved / "leftover" / "notes.txt").is_file())
 
     def test_leftovers_beside_a_worktree_removed_first_are_deleted_as_confirmed(self) -> None:
         # Without its worktree the folder is itself a directory Git does not track, the outermost the search finds.
@@ -1082,17 +1132,22 @@ class LeftoverTests(Fixture):
         plan = rc.load_plan(self.plan_file)
         services = rc.Services(gh=self.github)
         failure = git_client.GitError("git rev-parse failed: no answer")
-        output = io.StringIO()
-        with (
-            mock.patch.object(services.git, "rev_parse_path", side_effect=failure),
-            contextlib.redirect_stdout(output),
-        ):
-            self.assertFalse(rc.delete_orphan(services, plan, stale.as_posix()))
-        self.preserved(
-            output.getvalue().splitlines(),
-            (stale, "could not ask Git where the repository's own Git directory is: git rev-parse failed: no answer"),
-        )
-        self.assertTrue((stale / "notes.txt").is_file())
+        answers: dict[str, dict[str, Any]] = {
+            "could not ask Git where the repository's own Git directory is: git rev-parse failed: no answer": {
+                "side_effect": failure
+            },
+            "Git names no Git directory for the repository": {"return_value": None},
+        }
+        for why, answer in answers.items():
+            output = io.StringIO()
+            with (
+                self.subTest(why),
+                mock.patch.object(services.git, "rev_parse_path", **answer),
+                contextlib.redirect_stdout(output),
+            ):
+                self.assertFalse(rc.delete_orphan(services, plan, stale.as_posix()))
+                self.preserved(output.getvalue().splitlines(), (stale, why))
+                self.assertTrue((stale / "notes.txt").is_file())
 
     def test_an_offered_directory_around_a_deleted_one_no_longer_holds_what_was_offered(self) -> None:
         outer = self.offered_leftover("outer")

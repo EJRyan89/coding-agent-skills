@@ -1812,13 +1812,13 @@ def offer_orphan(plan: dict[str, Any], path: str) -> None:
 
 def tree_digest(directory: Path) -> str:
     """The SHA-256 of what a directory holds, judged by each entry's metadata and never its content: a folder by its
-    path and file number, and anything else, a link included, by its path, mode, size, file number, and the times
-    `lstat` gives for its content and its metadata. No link is followed. A `.DS_Store` Finder wrote and a folder's own
-    times are left out, since opening a folder in Finder changes both.
+    path and file number, and anything else, a link included, by its path, mode, size, modification time, and file
+    number. No link is followed. A `.DS_Store` Finder wrote and a folder's own times are left out, since opening a
+    folder in Finder changes both, and so is `st_ctime`, which on macOS and Linux moves when a hard link to the same
+    file is made or removed elsewhere.
 
-    An edit that keeps a file's size and puts its modification time back shows on macOS and Linux, whose `st_ctime`
-    moves with every write, and not on Windows, where it is the creation time. An entry that cannot be read raises its
-    OSError.
+    An edit in place that keeps a file's size and puts its modification time back is not seen. An entry that cannot be
+    read raises its OSError.
     """
     digest = hashlib.sha256(f"{os.lstat(directory).st_ino}\n".encode())
     pending = [(directory, "")]
@@ -1836,7 +1836,7 @@ def tree_digest(directory: Path) -> str:
             if is_plain_directory(entry.path, own):
                 pending.append((Path(entry.path), path))
             else:
-                facts = ("entry", path, own.st_mode, own.st_size, own.st_mtime_ns, own.st_ctime_ns, own.st_ino)
+                facts = ("entry", path, own.st_mode, own.st_size, own.st_mtime_ns, own.st_ino)
             # repr quotes and escapes each name, so no two trees give the same bytes and a name that is not UTF-8 has
             # some.
             digest.update(f"{facts!r}\n".encode())
