@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import stat
 import sys
 import unittest
@@ -136,6 +137,27 @@ class ConfigureTests(DeployerTestCase):
                     result.output,
                 )
                 self.assertEqual(others, target.read_bytes())
+
+    def test_a_config_saved_as_the_new_one_is_staged_is_kept_and_the_change_refused(self) -> None:
+        self.make_source_json()
+        self.make_config()
+        target = self.config_file()
+        others = target.read_bytes() + b"UPDATE_CHANNEL=main\n"
+        fsync = os.fsync
+
+        def saved_meanwhile(descriptor: int) -> None:
+            target.write_bytes(others)
+            fsync(descriptor)
+
+        def run() -> int:
+            with mock.patch("deployer.fsops.os.fsync", saved_meanwhile):
+                return configure.run([], self.paths, stdin=io.StringIO("\n\n\n\n\n"))
+
+        result = self.run_command(run, changes_home="the test saves another run's configuration during the write")
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn(f"ERROR: The configuration changed while you were answering: {forward(target)}\n", result.output)
+        self.assertEqual(others, target.read_bytes())
+        self.assertEqual([target.name], [path.name for path in target.parent.iterdir()], "no copy is left")
 
     def test_reset_writes_over_a_config_that_cannot_be_read(self) -> None:
         self.make_source_json()

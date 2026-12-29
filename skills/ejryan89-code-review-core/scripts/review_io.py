@@ -266,11 +266,13 @@ def atomic_write_text(path: Path, content: str, *, mode: int = 0o600) -> None:
     atomic_write_bytes(path, data, mode=mode)
 
 
-def atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
-    """Replace `path` with `data` as ejryan89-skill-core's replace_bytes does; on any failure `path` is untouched and
-    the copy is removed, and an OSError is a PersistenceError, which names the copy when it cannot be removed."""
+def atomic_write_bytes(
+    path: Path, data: bytes, *, mode: int = 0o600, check: Callable[[], object] | None = None
+) -> None:
+    """Replace `path` with `data` as ejryan89-skill-core's replace_bytes does, `check` included. An OSError, which
+    leaves `path` untouched, is a PersistenceError, which names the copy when it cannot be removed."""
     try:
-        replace_bytes(path, data, mode=mode)
+        replace_bytes(path, data, mode=mode, check=check)
     except UnfinishedCopyError as exc:
         raise PersistenceError(str(exc)) from exc
     except OSError as exc:
@@ -303,13 +305,14 @@ def atomic_write_json(
     validator: Callable[[Any], object] | None = None,
     mode: int = 0o600,
     maximum_bytes: int | None = JSON_MAXIMUM_BYTES,
+    check: Callable[[], object] | None = None,
 ) -> None:
     """Replace `path` with `value` as ejryan89-skill-core's json_writer writes it, indented with sorted keys, as
-    atomic_write_text does. A value the writer refuses, such as one holding NaN or a lone surrogate, leaves `path`
-    untouched and is a PersistenceError naming it; `validator` judges the value and the text read back. A value whose
-    file would hold more than `maximum_bytes`, the most the step that reads it back reads, leaves `path` untouched too
-    and is a TooLargeToRead naming the size, the bound, and the largest fields, and none of their values. A caller
-    passes None only for a file no step reads within a bound."""
+    atomic_write_bytes does, `check` included. A value the writer refuses, such as one holding NaN or a lone surrogate,
+    leaves `path` untouched and is a PersistenceError naming it; `validator` judges the value and the text read back. A
+    value whose file would hold more than `maximum_bytes`, the most the step that reads it back reads, leaves `path`
+    untouched too and is a TooLargeToRead naming the size, the bound, and the largest fields, and none of their values.
+    A caller passes None only for a file no step reads within a bound."""
     if validator is not None:
         validator(value)
     try:
@@ -324,7 +327,7 @@ def atomic_write_json(
         )
     if validator is not None:
         validator(json_reader.loads(content))
-    atomic_write_bytes(path, data, mode=mode)
+    atomic_write_bytes(path, data, mode=mode, check=check)
 
 
 # How long a lock directory may stay without a valid owner file before it is taken for one its creator never

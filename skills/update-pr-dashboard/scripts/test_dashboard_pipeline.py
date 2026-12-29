@@ -2578,6 +2578,21 @@ class ConfigurationChangedByAnotherRunTests(TrackerPipelineFixture):
         )
         self.assertEqual(edited, self.config_path.read_bytes())
 
+    def test_an_editor_s_save_as_the_new_configuration_is_staged_is_kept_and_the_change_refused(self) -> None:
+        edited = self.config_path.read_text(encoding="utf-8").replace("reviewer", "someone", 1).encode() + b"\n"
+        fsync, saves = os.fsync, list[int]()
+
+        def saved_meanwhile(descriptor: int) -> None:
+            if any(self.config_path.parent.glob(f".{self.config_path.name}.*.tmp")):  # not the lock's own file
+                saves.append(self.config_path.write_bytes(edited))
+            fsync(descriptor)
+
+        with mock.patch("atomic_file.os.fsync", saved_meanwhile):
+            code, out, _ = self.run_main("repository", "--add", "example/three")
+        self.assertEqual((1, True), (code, bool(saves)), out)
+        self.assertIn(f"FAILED {self.config_path} changed while this change was being made", out)
+        self.assertEqual(edited, self.config_path.read_bytes())
+
     @LINKABLE
     def test_a_link_to_the_configuration_takes_the_lock_of_the_file_it_leads_to(self) -> None:
         link = self.root / "elsewhere" / "linked.json"

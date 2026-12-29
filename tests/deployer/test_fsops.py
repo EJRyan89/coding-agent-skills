@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -1056,6 +1057,33 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual("next\n", target.read_text(encoding="utf-8"))
         self.assertEqual([".deploy-manifest.json"], sorted(path.name for path in self.root.iterdir()))
 
+    def test_write_atomic_runs_a_check_before_every_try_and_keeps_a_save_made_during_a_wait(self) -> None:
+        class Changed(Exception):
+            pass
+
+        target = self.root / "skills.config"
+        target.write_text("previous\n", encoding="utf-8")
+        staged: list[int] = []
+
+        def check() -> None:
+            staged.append(len(list(self.root.iterdir())))
+            if target.read_text(encoding="utf-8") != "previous\n":
+                raise Changed
+
+        def wait(_seconds: float) -> None:
+            target.write_text("saved\n", encoding="utf-8")
+
+        replace = mock.Mock(side_effect=PermissionError(5, "Access is denied"))
+        with (
+            mock.patch.object(Path, "replace", replace),
+            mock.patch("time.sleep", wait),
+            self.assertRaises(Changed),
+        ):
+            fsops.write_atomic(target, b"next\n", check=check)
+        self.assertEqual((1, [2, 2]), (replace.call_count, staged), "each check runs with the copy already written")
+        self.assertEqual("saved\n", target.read_text(encoding="utf-8"))
+        self.assertEqual(["skills.config"], sorted(path.name for path in self.root.iterdir()))
+
     def test_write_atomic_raises_a_replace_failure_other_than_a_refusal_at_once(self) -> None:
         target = self.root / "info.json"
         target.write_text("previous\n", encoding="utf-8")
@@ -1101,9 +1129,12 @@ class FilesystemOperationTests(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "Windows keeps no permission bits but the read-only one")
     def test_write_atomic_gives_the_file_the_mode_asked_for_and_the_owner_s_alone_unasked(self) -> None:
         target = self.root / "info.json"
-        for asked, given in (({"mode": 0o644}, 0o644), ({}, 0o600)):
+        for asked, write, given in (
+            ("a mode", partial(fsops.write_atomic, mode=0o644), 0o644),
+            ("none", fsops.write_atomic, 0o600),
+        ):
             with self.subTest(asked=asked):
-                fsops.write_atomic(target, b"next\n", **asked)
+                write(target, b"next\n")
                 self.assertEqual(given, stat.S_IMODE(target.stat().st_mode))
 
     def test_write_atomic_never_writes_through_a_file_already_at_a_temporary_name(self) -> None:

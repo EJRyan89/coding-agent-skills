@@ -834,7 +834,8 @@ def rewrite_config(edit: Callable[[dict[str, Any], dict[str, Any]], None], confi
 
     The configuration's lock (`config_lock`) is held from the read `edit` changes to the write, so of two runs at once
     neither writes back what the other changed. An editor takes no lock: a file that changed since that read is
-    refused, writing nothing, and only a save between the second read and the replace is lost. `edit` runs twice,
+    refused, writing nothing, as each try of the replace finds by reading it again, and only a save between that second
+    read and the replace itself is lost. `edit` runs twice,
     first on a copy before the lock is taken, since the lock makes a folder beside the configuration, which a refused
     change leaves as it was."""
     path = config_path or default_config_path()
@@ -845,13 +846,16 @@ def rewrite_config(edit: Callable[[dict[str, Any], dict[str, Any]], None], confi
     validate_config(trial)
     with config_lock(path):
         before = _configuration_bytes(path)
+
+        def unchanged() -> None:
+            if _configuration_bytes(path) != before:
+                raise ConfigurationError(
+                    f"{path} changed while this change was being made, so nothing was written; run the command again"
+                )
+
         raw = read_json(path, replaced=True)
         edit(raw, validate_config(raw))
-        if _configuration_bytes(path) != before:
-            raise ConfigurationError(
-                f"{path} changed while this change was being made, so nothing was written; run the command again"
-            )
-        atomic_write_json(target, raw, validator=validate_config, mode=mode)
+        atomic_write_json(target, raw, validator=validate_config, mode=mode, check=unchanged)
     return path
 
 
