@@ -801,6 +801,12 @@
       ]
     },
     {
+      "url": "https://code.visualstudio.com/docs/languages/json",
+      "subject": "copilot-cli",
+      "governs": "MCP: the comments and trailing commas VS Code takes in its configuration files, as audit-ai-config reads .vscode/mcp.json",
+      "read": []
+    },
+    {
       "url": "https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/add-custom-instructions/add-repository-instructions",
       "subject": "copilot-cli",
       "governs": "instructions: repository-wide and path-specific files",
