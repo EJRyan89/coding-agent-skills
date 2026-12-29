@@ -144,8 +144,9 @@ NAMED_BY_FILE = {
     ".shellcheckrc": "ShellCheck",
     "shellcheckrc": "ShellCheck",
 }
-# The section of a setup.cfg or tox.ini each tool looks up there, exactly as it is spelled: flake8 and mypy that one
-# alone, and pylint, which takes its files from _cfg_or_ini_has_config, each one `pylint.` starts too.
+# The section each tool looks up in a setup.cfg or tox.ini it reads, exactly as it is spelled: flake8 and mypy that one
+# alone, and pylint, which takes its files from _cfg_or_ini_has_config, each one `pylint.` starts too. mypy reads a
+# tox.ini only when it is given the file with --config-file.
 SETUP_CFG_TOOLS = {"flake8": "flake8", "mypy": "mypy", "pylint": "pylint"}
 PYLINT_SECTION_PREFIX = "pylint."
 ESLINT_PLUGIN = re.compile(r"(?:@[^/]+/)?eslint-plugin(?:-.+)?")
