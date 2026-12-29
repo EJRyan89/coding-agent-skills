@@ -457,7 +457,6 @@ def _heading_styles(data: bytes) -> dict[str, int]:
 
 INT_PARSE_ALLOWED = {
     "_style_levels": "the pattern takes one digit from 1 to 9",
-    "_named_characters": "the pattern takes at most six hexadecimal digits",
 }
 
 
