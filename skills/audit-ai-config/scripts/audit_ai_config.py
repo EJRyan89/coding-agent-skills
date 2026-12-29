@@ -3248,6 +3248,56 @@ def _nested_files(root: Path, name: str) -> list[Path]:
     return [path for path in named_files(root, name) if path.parent != root]
 
 
+# The most nested files a finding names before it says how many more there are.
+NAMED_NESTED = 5
+
+
+def _nested_listed(root: Path, paths: list[Path]) -> str:
+    """The paths a finding names, sorted, and how many more there are; "" for none."""
+    names = sorted(path.relative_to(root).as_posix() for path in paths)
+    more = [f"and {len(names) - NAMED_NESTED} more"] if len(names) > NAMED_NESTED else []
+    return ", ".join([*names[:NAMED_NESTED], *more])
+
+
+def _redirects_to_no_claude_md(root: Path, nested: Path) -> bool:
+    """Whether a nested file is an AGENTS.md that only redirects to a CLAUDE.md found neither in its folder nor in one
+    above it, up to the root, and so gives no instructions. One that cannot be read is none, as at the root."""
+    if nested.name.casefold() != "agents.md":
+        return False
+    try:
+        if not is_redirecting_agents_md(read_text(root, nested)):
+            return False
+    except (OSError, UnicodeError):
+        return False
+    folders = nested.parents[: len(nested.relative_to(root).parts)]
+    return not any(found_file(root, folder / rel) for folder in folders for rel in ("CLAUDE.md", ".claude/CLAUDE.md"))
+
+
+def _copilot_nested(root: Path, *names: str) -> list[Path]:
+    """The nested files of these names that give a Copilot surface instructions: neither one of whitespace alone nor a
+    redirect to nothing."""
+    sources = []
+    for nested in named_files(root, *names):
+        if nested.parent == root or _redirects_to_no_claude_md(root, nested):
+            continue
+        with contextlib.suppress(OSError, UnicodeError):
+            if not read_text(root, nested).strip():
+                continue
+        sources.append(nested)
+    return sources
+
+
+def _copilot_nested_clause(root: Path, paths: list[Path]) -> str:
+    """Where the nested files a Copilot surface reads apply, naming them; "" for none."""
+    listed = _nested_listed(root, paths)
+    return listed and f"nested files apply only to work in their part of the repository: {listed}"
+
+
+def _only_nested_finding(agent: str, clause: str) -> Finding:
+    """The INFO for a Copilot surface whose only sources are the nested files `clause` names."""
+    return Finding("INFO", "layering", message=f"{agent}: no instruction sources at the root — {clause}")
+
+
 # The files Codex looks for in each directory from the project root to its working directory, before the fallbacks
 # its project_doc_fallback_filenames setting names: it takes the first that exists, at most one per directory.
 CODEX_INSTRUCTION_FILES = ("AGENTS.override.md", "AGENTS.md")
@@ -3330,7 +3380,7 @@ def _layering_codex(
     """The root file Codex loads, whether CLAUDE.md reaches it through that file, and whether Codex reads it whole;
     with none, a finding of severity `no_source`."""
     choice = _codex_choice(root, root, _codex_fallback_filenames(root))
-    findings = _codex_root_selection(sources, choice, no_source, scheme=scheme)
+    findings = _codex_root_selection(root, sources, choice, no_source, scheme=scheme)
     if choice is not None and choice[1]:
         findings.extend(_codex_size(root, choice[0]))
     return findings
@@ -3363,9 +3413,10 @@ def _codex_size(root: Path, name: str) -> list[Finding]:
     )
 
 
-def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -> list[Finding]:
+def _redirect_finding(agent: str, sources: InstructionSources, no_source: str, nested: str) -> list[Finding]:
     """A root AGENTS.md that only redirects to CLAUDE.md: the adapter, or, with no project CLAUDE.md, a redirect to
-    nothing, which leaves the agent no instructions but the redirect, so a finding of severity `no_source`."""
+    nothing, which leaves the agent no root instructions but the redirect, so a finding of severity `no_source`, with
+    the clause `nested` where nested files give it some."""
     if sources.project_claude_md:
         return [Finding("INFO", "layering", message=f"{agent}: AGENTS.md adapter redirects to CLAUDE.md")]
     return [
@@ -3373,7 +3424,8 @@ def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -
             no_source,
             "layering",
             "AGENTS.md",
-            message=f"{agent}: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all {agent} loads",
+            message=f"{agent}: AGENTS.md redirects to CLAUDE.md, which is missing — "
+            + (nested or f"the redirect is all {agent} loads"),
         )
     ]
 
@@ -3386,8 +3438,22 @@ def _effective_sources(agent: str, names: list[str], sources: InstructionSources
     return Finding("INFO", "layering", message=message)
 
 
+def _codex_nested_clause(root: Path) -> str:
+    """Which sessions load the nested files Codex takes instructions from, naming them, or "" for none: in each folder
+    the file it chooses, where that holds text and is no redirect to nothing."""
+    fallbacks = _codex_fallback_filenames(root)
+    folders = {path.parent for path in named_files(root, *CODEX_INSTRUCTION_FILES, *fallbacks)} - {root}
+    nested = []
+    for folder in folders:
+        choice = _codex_choice(root, folder, fallbacks)
+        if choice is not None and choice[1] and not _redirects_to_no_claude_md(root, folder / choice[0]):
+            nested.append(folder / choice[0])
+    listed = _nested_listed(root, nested)
+    return listed and f"only a session started in or below the folder of a nested file loads that file: {listed}"
+
+
 def _codex_root_selection(
-    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
+    root: Path, sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
 ) -> list[Finding]:
     """The root file Codex chooses, and whether CLAUDE.md reaches it through that file.
 
@@ -3401,6 +3467,10 @@ def _codex_root_selection(
                 "WARNING",
                 f"Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in {CODEX_FALLBACK_SETTING}"
                 " — Codex loads CLAUDE.md only when a user's own configuration names it",
+            )
+        if nested := _codex_nested_clause(root):
+            return _codex_layering_finding(
+                no_source, f"Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — {nested}"
             )
         return _codex_layering_finding(
             no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
@@ -3437,13 +3507,15 @@ def _codex_root_selection(
         )
     if not holds_text:
         # A root file Codex chooses and skips leaves it no root instructions: a missing source.
+        nested = _codex_nested_clause(root)
         return _codex_layering_finding(
             no_source,
-            f"Codex: the root {name} is empty — Codex chooses it, skips it, and loads no root instructions",
+            f"Codex: the root {name} is empty — Codex chooses it, skips it, and loads no root instructions"
+            + (nested and f"; {nested}"),
             name,
         )
     if name == "AGENTS.md" and sources.agents_redirects:
-        return _redirect_finding("Codex", sources, no_source)
+        return _redirect_finding("Codex", sources, no_source, _codex_nested_clause(root))
     if not scheme and not sources.project_claude_md:
         # Outside the generator scheme, without a project CLAUDE.md there is none for the file Codex chooses to leave
         # unloaded: it is the source. The scheme requires its CLAUDE.md, so there these findings stand.
@@ -3531,16 +3603,26 @@ def _copilot_cli_sources(sources: InstructionSources) -> list[str]:
     ]
 
 
-def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[Finding]:
+def _copilot_cli_nested_clause(root: Path) -> str:
+    """The clause for the nested files Copilot CLI discovers on the path of a file it works on, but path-specific
+    instructions."""
+    agent_files = _copilot_nested(root, "AGENTS.md", "CLAUDE.md", "GEMINI.md")
+    copilot_files = _copilot_nested(root, "copilot-instructions.md")
+    return _copilot_nested_clause(root, agent_files + [path for path in copilot_files if path.parent.name == ".github"])
+
+
+def _layering_copilot_cli(root: Path, sources: InstructionSources, no_source: str) -> list[Finding]:
     """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
     .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
-    repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
-    finding of severity `no_source`, as for Codex."""
+    repository does not hold is no source of its own; when the root holds no other, it is a finding of severity
+    `no_source`, as for Codex."""
     effective = _copilot_cli_sources(sources)
     if sources.redirects_to_nothing and not effective:
-        first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
+        first = _redirect_finding("Copilot CLI/app", sources, no_source, _copilot_cli_nested_clause(root))[0]
     elif effective:
         first = _effective_sources("Copilot CLI/app", effective, sources)
+    elif nested := _copilot_cli_nested_clause(root):
+        first = _only_nested_finding("Copilot CLI/app", nested)
     else:
         first = Finding(
             severity=no_source, check="layering", message="Copilot CLI/app: no instruction sources available"
@@ -3581,15 +3663,25 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
     ]
 
 
-def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
+def _cloud_agent_selection(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
     """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
     Copilot's own it reads beside one."""
     no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
     copilot_files = _copilot_files(sources)
     if copilot_files and (sources.redirects_to_nothing or no_agent_file):
         return _effective_sources("Cloud agent", copilot_files, sources)
+    nested = _copilot_nested_clause(root, _copilot_nested(root, "AGENTS.md"))
+    if sources.redirects_to_nothing and sources.gemini_md:
+        return Finding(
+            no_source,
+            "layering",
+            "AGENTS.md",
+            message="Cloud agent: AGENTS.md redirects to CLAUDE.md, which is missing, and GitHub's pages do not say "
+            "whether it or the GEMINI.md beside it is read — "
+            + (nested or "the redirect may be all Cloud agent loads"),
+        )
     if sources.agents_md and sources.agents_redirects:
-        return _redirect_finding("Cloud agent", sources, no_source)[0]
+        return _redirect_finding("Cloud agent", sources, no_source, nested)[0]
     if not scheme and sources.agents_md and not sources.project_claude_md:
         # Outside the generator scheme, without a project CLAUDE.md there is none for AGENTS.md to leave unloaded: it is
         # the source. The scheme requires its CLAUDE.md, so there the finding that names it stands.
@@ -3610,6 +3702,8 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
             check="layering",
             message="Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative",
         )
+    if nested:
+        return _only_nested_finding("Cloud agent", nested)
     return Finding(
         severity=no_source,
         check="layering",
@@ -3620,7 +3714,7 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
 def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> list[Finding]:
     """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter, which is one
     only while the CLAUDE.md it redirects to is there: a redirect to a missing one is no source to supersede."""
-    findings = [_cloud_agent_selection(sources, no_source, scheme=scheme)]
+    findings = [_cloud_agent_selection(root, sources, no_source, scheme=scheme)]
     if sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         findings.extend(
             Finding(
@@ -3714,11 +3808,18 @@ def _copilot_files(sources: InstructionSources) -> list[str]:
     ]
 
 
-def _vscode_sources(sources: InstructionSources) -> list[str]:
-    """The repository files VS Code reads, each behind a setting: CLAUDE.md, AGENTS.md, and Copilot's own files, as
-    check 7's table in audit-policy.md gives them."""
+def _vscode_sources(root: Path, sources: InstructionSources) -> list[str]:
+    """The repository files VS Code reads as its settings allow, as check 7's table in audit-policy.md gives them."""
     return [
-        name for name, present in (("CLAUDE.md", sources.claude_md), ("AGENTS.md", sources.agents_md)) if present
+        name
+        for name, present in (
+            ("CLAUDE.md", sources.claude_md),
+            (".claude/CLAUDE.md", sources.dot_claude_md),
+            (CLAUDE_LOCAL_MD, found_file(root, root / CLAUDE_LOCAL_MD)),
+            ("AGENTS.md", sources.agents_md),
+            (CLAUDE_RULES, sources.claude_rules),
+        )
+        if present
     ] + _copilot_files(sources)
 
 
@@ -3740,7 +3841,7 @@ def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
     if {"copilot_cli", "copilot_app"} & surfaces:
         names.update(_copilot_cli_sources(sources))
     if "vscode" in surfaces:
-        names.update(_vscode_sources(sources))
+        names.update(_vscode_sources(root, sources))
     if "jetbrains" in surfaces:
         names.update(_copilot_files(sources))
     if "cloud_agent" in surfaces:
@@ -3883,7 +3984,7 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
     elif not scheme and sources.claude_md:
         findings.append(_claude_md_unread_by_codex())
     if {"copilot_cli", "copilot_app"} & surfaces:
-        findings.extend(_layering_copilot_cli(sources, no_source))
+        findings.extend(_layering_copilot_cli(root, sources, no_source))
     if "jetbrains" in surfaces:
         findings.extend(_layering_jetbrains(sources))
     if "cloud_agent" in surfaces:
@@ -5034,7 +5135,7 @@ def _claude_memory(root: Path) -> list[Finding]:
         text = read_text_or_none(root, root / rel)  # the inventory reports each one it cannot read as an ERROR
         if text is None:
             continue
-        findings.extend(_length_finding(rel, text))
+        findings.extend(_length_finding(rel, claude_injected_text(text)))
         read = read_claude_imports(text)
         imports = read.loaded
         if read.unknown:
@@ -5068,8 +5169,9 @@ def _unknown_imports_message(paths: list[str]) -> str:
     )
 
 
-def _length_finding(rel: str, text: str) -> list[Finding]:
-    lines = len(text_lines(text))
+def _length_finding(rel: str, loaded: str) -> list[Finding]:
+    """The WARNING for a file whose text, as Claude Code loads it, is longer than the memory page targets."""
+    lines = len(text_lines(loaded))
     if lines <= CLAUDE_MD_TARGET_LINES:
         return []
     return [
@@ -5077,8 +5179,8 @@ def _length_finding(rel: str, text: str) -> list[Finding]:
             "WARNING",
             "claude-memory",
             rel,
-            message=f"{lines} lines, over the {CLAUDE_MD_TARGET_LINES} lines Claude Code's memory page targets; "
-            "longer files consume more context and reduce adherence",
+            message=f"{lines} lines as Claude Code loads it, over the {CLAUDE_MD_TARGET_LINES} lines its memory page "
+            "targets; longer files consume more context and reduce adherence",
         )
     ]
 
@@ -5146,7 +5248,8 @@ def _claude_rules(root: Path) -> list[Finding]:
                 Finding("ERROR", "claude-memory", rel, message="Could not read, so the rule was not checked")
             )
             continue
-        findings.extend(_length_finding(rel, text))
+        # The memory page has a rule's front matter removed before it loads, and names no comment stripped from one.
+        findings.extend(_length_finding(rel, _lexed_body(text)))
         findings.extend(_rule_scope(root, path, rel, text))
     return findings
 

@@ -22,9 +22,8 @@
 
 ## Scope integrity is conditional
 
-Check 3 of `audit-policy.md` cannot compare a manifest's scope when there is no recognized generator, its assignments
-are dynamic, parsing fails, or its target declarations are incomplete. The report is then `manifest-declared-only`, and
-a structurally valid but narrowed manifest can still suppress checks.
+Where check 3 of `audit-policy.md` reports the scope as `manifest-declared-only`, a structurally valid but narrowed
+manifest can still suppress checks.
 
 The `file-derived` scope of that check is a heuristic: in a conforming repository a `.github` folder stands for
 Copilot's CLI, app, and code review, though a repository on GitHub may not use them.
@@ -43,7 +42,7 @@ Codex `config.toml` and workflow YAML artifacts are checked for the ownership ma
 
 ## Instruction-layering analysis is incomplete
 
-Codex nested files use correct additive-chain semantics for `AGENTS.override.md` and `AGENTS.md`; the fallback names a repository's `.codex/config.toml` gives Codex are read for the root only. The Copilot CLI/app resolver reads each source at the repository root only, not the files Copilot CLI also reads from the working directory, the directories between, and the directories in the path of a file it works on. The size cap is held for the root file only, not for the chain of nested files Codex adds below it.
+Codex nested files use correct additive-chain semantics for `AGENTS.override.md` and `AGENTS.md`; the fallback names a repository's `.codex/config.toml` gives Codex are read for the root, and for nested files only where the root holds no source, so a nested file under one draws no additive-chain finding. The Copilot CLI/app resolver reads each source at the repository root, and names the nested files Copilot CLI also reads, from the working directory, the directories between, and the directories in the path of a file it works on, only where the root holds none; a nested `.github/instructions` folder is never named. A path-specific instructions file counts as a source of the cloud agent, code review, and Copilot CLI whatever its `excludeAgent` says, though `cloud-agent` there keeps the file from the cloud agent and Copilot CLI, and `code-review` from code review. The size cap is held for the root file only, not for the chain of nested files Codex adds below it.
 
 ## Codex rules are read with Python's parser
 
