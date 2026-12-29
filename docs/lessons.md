@@ -1829,11 +1829,14 @@ or removed fails validation until its pattern follows it.
 - **Why:** A process that is killed runs no `except` and no `finally`, so a clean-up there covers a failed write and not
   a stopped one. An archive that wrote a report and then its record refused every later review of a pull request over a
   report whose record was never written, and a run list saved after its loop named as failed a review already archived.
+  Saving the list sooner left the same failure between the record and the list, until the next run judged the archived
+  review by its content.
 - **Use:** `review_archive:commit_record`, which replaces, under the archive's lock, a report that has no record, and
-  `review_pipeline:finalize`, which tells its caller of a review as soon as it is archived.
+  `review_pipeline:finalize`, which tells its caller of a review as soon as it is archived, and
+  `review_operation:commit_adapter_result`, which knows a review it already archived by its content.
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_archive.py::ArchiveTests::test_a_review_killed_between_its_report_and_its_record_leaves_the_next_one_recorded`
-  and `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::UnfinalizedTests::test_a_finalize_killed_after_it_archived_a_review_leaves_it_recorded_in_the_run_list`,
-  each of which ends a child process at that point
+  and `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::UnfinalizedTests::test_a_finalize_killed_once_it_archived_a_review_is_finished_by_the_next_one`,
+  which end a child process at each such point
 - **Search for:** an `unlink(` in an `except BaseException` that undoes an earlier write; two `atomic_write_text(`,
   `atomic_write_json(`, or `replace_text(` calls in a row, where the next run refuses either name as taken or compares
   one file with the other; a save of a list or a state after a `for` loop whose steps each change something for good.

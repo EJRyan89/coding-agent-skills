@@ -134,10 +134,10 @@ def finalizing(outcomes: dict[Any, Any]) -> Callable[..., Any]:
     """A `finalize` effect that answers as by_first_argument does, telling its caller of each review it archived."""
     answer = by_first_argument(outcomes)
 
-    def effect(run: Path, services: Any, archived: Callable[[Path], None]) -> Any:
+    def effect(run: Path, services: Any, archived: Callable[[dict[str, Any]], None], *, report: Path | None) -> Any:
         result = answer(run)
-        archived(Path(result["markdown"]))
-        return result
+        archived(result)
+        return {"kept": None, **result}
 
     return effect
 
@@ -1599,7 +1599,7 @@ class RunListTests(MainCase):
             self.run_main("check", "--run", "run a", "--run", "run b", "--run", "run c"),
         )
         self.assertEqual(
-            [((Path("run a"), SERVICES), {}), ((Path("run b"), SERVICES), {}), ((Path("run c"), SERVICES), {})],
+            [((Path(f"run {name}"), SERVICES), {}) for name in "abc"],
             stub.calls,
         )
 
@@ -1625,7 +1625,7 @@ class RunListTests(MainCase):
     def test_finalize(self) -> None:
         stub = self.stub(
             "finalize",
-            effect=by_first_argument(
+            effect=finalizing(
                 {
                     Path("run a"): {
                         "selector": "example/app#3",
@@ -1680,27 +1680,31 @@ class RunListTests(MainCase):
             self.run_main("finalize", "--run", "run a", "--run", "run b", "--run", "run c"),
         )
         self.assertEqual(
-            [((Path("run a"), SERVICES), {}), ((Path("run b"), SERVICES), {}), ((Path("run c"), SERVICES), {})],
+            [((Path(f"run {name}"), SERVICES), {"report": None}) for name in "abc"],
             [(call[0][:2], call[1]) for call in stub.calls],
         )
 
     def test_finalize_success_exits_0(self) -> None:
         self.stub(
             "finalize",
-            {
-                "selector": "example/app#3",
-                "notes": [],
-                "canary_root": "",
-                "hashes": {"ignored.json": "d1"},
-                "verdict": "approve",
-                "new": 0,
-                "open": 0,
-                "unverified": 0,
-                "flagged": 0,
-                "addressed": 0,
-                "diff": "full",
-                "markdown": "review.md",
-            },
+            effect=finalizing(
+                {
+                    Path("run a"): {
+                        "selector": "example/app#3",
+                        "notes": [],
+                        "canary_root": "",
+                        "hashes": {"ignored.json": "d1"},
+                        "verdict": "approve",
+                        "new": 0,
+                        "open": 0,
+                        "unverified": 0,
+                        "flagged": 0,
+                        "addressed": 0,
+                        "diff": "full",
+                        "markdown": "review.md",
+                    }
+                }
+            ),
         )
         self.assertEqual(
             (
@@ -1748,9 +1752,8 @@ class RunListTests(MainCase):
         for command, (name, success) in commands.items():
             for error_class in EXPECTED:
                 with self.subTest(command=command, error=error_class.__name__):
-                    self.stub(
-                        name, effect=by_first_argument({Path("run a"): error_class("boom"), Path("run b"): success})
-                    )
+                    answering = finalizing if command == "finalize" else by_first_argument
+                    self.stub(name, effect=answering({Path("run a"): error_class("boom"), Path("run b"): success}))
                     self.assertEqual(
                         (1, f"FAILED run a boom\n{second[command]}", ""),
                         self.run_main(command, "--run", "run a", "--run", "run b"),

@@ -137,14 +137,17 @@ def pull_records(root: Path, repository: str, pull_number: int) -> list[ReviewRe
     return [validate_record_pair(*record_paths(directory, version)) for version in every_version(directory)]
 
 
-def archive_head(root: Path, repository: str, pull_number: int) -> tuple[int | None, list[LedgerEntry]]:
-    """A pull request's latest review version (None without one) and that version's finding ledger, from one read.
+def archive_head(
+    root: Path, repository: str, pull_number: int, *, below: int | None = None
+) -> tuple[int | None, list[LedgerEntry]]:
+    """A pull request's latest review version (None without one) and that version's finding ledger, from one read, or
+    the latest version under `below` and its ledger, as they were before that version was archived.
 
     The ledger is computed from the earlier records when the latest was written before ledgers, and is empty when the
     pull request has no review, and a record missing below the latest is the ArchiveError every_version raises.
     """
     directory = pull_directory(root, repository, pull_number)
-    versions = every_version(directory)
+    versions = [version for version in every_version(directory) if below is None or version < below]
     history = ledger_history(validate_record_pair(*record_paths(directory, version)) for version in versions)
     return (versions[-1] if versions else None), (history[max(history)] if history else [])
 
