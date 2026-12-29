@@ -1108,8 +1108,9 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceRefusedForAMomentTests::test_a_check_runs_before_every_try_so_a_save_made_during_a_wait_is_kept`
 - **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
   passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
-  program started later refuses a state that the option passed to it lets through; a file compared with what was read
-  from it and then replaced, with the comparison before the replace rather than in its `check`.
+  program started later refuses a state that the option passed to it lets through; a file a person or another
+  program also saves, replaced with content built from an earlier read of it, with no comparison, or with one made
+  before the replace rather than in its `check`.
 - **Examples:** #3375, #4924
 
 ### A bound on a file's size holds on the bytes read
