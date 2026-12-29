@@ -795,6 +795,7 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         config, deep = ".codex/config.toml", "api/v1/AGENTS.md"
         both = f"{agents}, web/AGENTS.md"
         many = [f"p{number}/AGENTS.md" for number in range(7)]
+        first = ", ".join(many[:5]) + ", and 2 more"
         rows: list[tuple[dict[str, str | bytes], str | None, str | None, str | None]] = [
             ({agents: text, "web/AGENTS.md": text}, both, both, both),
             ({override: text, agents: text}, override, agents, agents),
@@ -805,11 +806,11 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             ({"api/copilot-instructions.md": text}, None, None, None),
             ({"node_modules/api/AGENTS.md": text}, None, None, None),
             ({}, None, None, None),
-            (dict.fromkeys(many, text), *([", ".join(many[:5]) + ", and 2 more"] * 3)),
+            (dict.fromkeys(many, text), first, first, first),
             # The names .codex/config.toml gives Codex, after its own two in each folder.
             ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text}, "api/TEAM.md", None, None),
             ({config: f'{CODEX_FALLBACK} = ["CLAUDE.md"]\n', claude: text}, claude, claude, None),
-            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text, agents: text}, *([agents] * 3)),
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text, agents: text}, agents, agents, agents),
             ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": blank}, None, None, None),
             # Whitespace gives no instructions, and Codex tries no other name after it.
             ({agents: blank}, None, None, None),
