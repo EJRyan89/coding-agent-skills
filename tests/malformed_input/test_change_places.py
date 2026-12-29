@@ -126,7 +126,7 @@ NOT_HELD: dict[str, str] = {
     "review_pipeline._run_fixture": RUN,
     "review_pipeline._prepare_run": RUN,
     "review_pipeline._run_prepare": RUN,
-    "review_pipeline.finalize": RUN + ", and the review record pair commit_record creates new",
+    "review_pipeline._archived_review": RUN + ", and the review record pair commit_record creates new",
     "review_pipeline.remove_recorded_run": RUN + ", and the run list naming it",
     "review_pipeline._save_run_list": "the list of runs a batch prepared, the pipeline's own hand-off between commands",
     "review_reviewer_setup._pull_changes": RUN,
