@@ -1510,7 +1510,10 @@ class DiffTests(unittest.TestCase):
         self.assertTrue(note.startswith("extracted: the text of this Word document"))
         self.assertIn("[symbol <code> of font <name>]", note)
         self.assertIn("[equation ...]", note)
-        self.assertIn("not extracted: ", note)
+        self.assertIn("a field that draws either as [field <code>], its code", note)
+        _, _, left_out = note.partition("not extracted: ")
+        self.assertIn("the code of any other field", left_out)
+        self.assertIn("a button's text or a form field's choice", left_out)
         self.assertEqual(patch_fingerprints(parsed)["docs/design.docx"]["lines"], 1)
 
     def test_an_added_document_is_all_added_lines_and_an_unchanged_text_has_no_hunk(self) -> None:

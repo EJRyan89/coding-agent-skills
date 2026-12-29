@@ -142,10 +142,11 @@ EXTRACTED_NOTES = {
     "docx": (
         "extracted: the text of this Word document, one line per paragraph or table row, each starting with its "
         "place in the document: [P<paragraph>] or [P<paragraph> R<table row>]; tracked changes show as {{+inserted+}} "
-        "and [-deleted-], a symbol as [symbol <code> of font <name>], its character code in that font, and an equation "
-        "as [equation ...], its text and its structure by Office Math's element names; not extracted: headers, "
-        "footers, footnotes, endnotes, comments, link targets, images, charts, diagrams, drawn text outside a text "
-        "box, and embedded objects and files"
+        "and [-deleted-], a symbol as [symbol <code> of font <name>], its character code in that font, an equation "
+        "as [equation ...], its text and its structure by Office Math's element names, and a field that draws either "
+        "as [field <code>], its code; not extracted: headers, footers, footnotes, endnotes, comments, link targets, "
+        "images, charts, diagrams, drawn text outside a text box, the code of any other field, what a field shows but "
+        "stores no result for, such as a button's text or a form field's choice, and embedded objects and files"
     ),
     "pdf": (
         "extracted: the text of this PDF as pdftotext reads it, one line per line of text in the order the PDF draws "
