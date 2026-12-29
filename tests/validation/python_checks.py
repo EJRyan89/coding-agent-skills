@@ -5633,7 +5633,20 @@ def _plainly_bytes(receiver: ast.expr) -> bool:
     )
 
 
-def _authored_text(node: ast.expr, bound: frozenset[str]) -> bool:
+def _keeps_line_ends(read: ast.Call, aliases: dict[str, str]) -> bool:
+    """Whether a call of a path's read_text(), bound or unbound, is seen to give a newline other than None, so the text
+    keeps its CRs. An unpacking that may hold one is not seen to."""
+    # read_text takes its encoding, its errors, and its newline in turn, whichever slot the encoding sits at.
+    slot = next((opener.encoding + 2 for opener in _openers(read, aliases) if opener.encoding is not None), None)
+    newline = call_argument(read, slot, "newline")
+    return not (
+        newline is None
+        or isinstance(newline, ast.Starred)
+        or (isinstance(newline, ast.Constant) and newline.value is None)
+    )
+
+
+def _authored_text(node: ast.expr, bound: frozenset[str], aliases: dict[str, str]) -> bool:
     """Whether an expression is text an author writes read with its CRs kept, as the line-split policy reads it: a
     read_bytes().decode(), a read_text() given a newline other than None, a replace("\\r\\n", "\\n"), or a name in
     `bound`, through any line-keeping method."""
@@ -5646,8 +5659,7 @@ def _authored_text(node: ast.expr, bound: frozenset[str]) -> bool:
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
         return False
     if node.func.attr == "read_text":
-        newline = next((item.value for item in node.keywords if item.arg == "newline"), None)
-        return newline is not None and not (isinstance(newline, ast.Constant) and newline.value is None)
+        return _keeps_line_ends(node, aliases)
     if node.func.attr == "decode":
         read = node.func.value
         return isinstance(read, ast.Call) and isinstance(read.func, ast.Attribute) and read.func.attr == "read_bytes"
@@ -5655,7 +5667,7 @@ def _authored_text(node: ast.expr, bound: frozenset[str]) -> bool:
     return node.func.attr == "replace" and given[:2] == ["\r\n", "\n"]
 
 
-def _authored_names(tree: ast.Module) -> dict[str, frozenset[str]]:
+def _authored_names(tree: ast.Module, aliases: dict[str, str]) -> dict[str, frozenset[str]]:
     """Each scope's names that an assignment, an annotated assignment, or an assignment expression in it binds to text
     an author writes."""
     found: dict[str, set[str]] = {}
@@ -5666,12 +5678,12 @@ def _authored_names(tree: ast.Module) -> dict[str, frozenset[str]]:
             targets, value = [node.target], node.value
         else:
             continue
-        if _authored_text(value, frozenset()):
+        if _authored_text(value, frozenset(), aliases):
             found.setdefault(scope, set()).update(target.id for target in targets if isinstance(target, ast.Name))
     return {scope: frozenset(names) for scope, names in found.items()}
 
 
-def _line_split(node: ast.Call, bound: frozenset[str]) -> str | None:
+def _line_split(node: ast.Call, bound: frozenset[str], aliases: dict[str, str]) -> str | None:
     """The refusal of a splitlines() of anything but plain bytes, or of a split() or rsplit() of text an author writes
     at "\\n", or None."""
     lines = _method_receiver(node, "splitlines")
@@ -5687,7 +5699,7 @@ def _line_split(node: ast.Call, bound: frozenset[str]) -> str | None:
         return None
     receiver, given = split
     separator = given[0] if given else next((item.value for item in node.keywords if item.arg == "sep"), None)
-    if separator is None or _literal(separator) != "\n" or not _authored_text(receiver, bound):
+    if separator is None or _literal(separator) != "\n" or not _authored_text(receiver, bound, aliases):
         return None
     return (
         'splits a file an author writes, read with its CRs kept, at "\\n" alone, which misses a lone CR that YAML, '
@@ -5706,12 +5718,13 @@ def line_split_problems(root: Path, files: list[Path]) -> list[str]:
     for _, name, tree in python_trees(claimed, root, problems):
         if name == LINE_SPLIT_OWNER:
             continue
-        authored = _authored_names(tree)
+        aliases = import_aliases(tree)
+        authored = _authored_names(tree, aliases)
         found = [
             (node.lineno, scope, refusal)
             for node, scope in scoped_nodes(tree.body)
             if isinstance(node, ast.Call)
-            and (refusal := _line_split(node, authored.get(scope, frozenset()))) is not None
+            and (refusal := _line_split(node, authored.get(scope, frozenset()), aliases)) is not None
         ]
         problems += sanctioned_problems(name, tree, LINE_SPLIT_ALLOWANCE, found)
     return problems
@@ -5735,7 +5748,7 @@ def line_split_problems(root: Path, files: list[Path]) -> list[str]:
 FRONTMATTER_TEXT_READERS = frozenset({"frontmatter.document_lines", "frontmatter.parse"})
 
 
-def _universal_text(node: ast.expr) -> bool:
+def _universal_text(node: ast.expr, aliases: dict[str, str]) -> bool:
     """Whether an expression is a read_text() that reads with universal newlines, given no newline or newline=None,
     through any line-keeping method."""
     while (
@@ -5744,11 +5757,10 @@ def _universal_text(node: ast.expr) -> bool:
         node = node.func.value
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "read_text"):
         return False
-    newline = next((item.value for item in node.keywords if item.arg == "newline"), None)
-    return newline is None or (isinstance(newline, ast.Constant) and newline.value is None)
+    return not _keeps_line_ends(node, aliases)
 
 
-def _universal_names(tree: ast.Module) -> dict[str, frozenset[str]]:
+def _universal_names(tree: ast.Module, aliases: dict[str, str]) -> dict[str, frozenset[str]]:
     """Each scope's names that an assignment, an annotated assignment, or an assignment expression in it binds to a
     read_text() that reads with universal newlines."""
     found: dict[str, set[str]] = {}
@@ -5759,7 +5771,7 @@ def _universal_names(tree: ast.Module) -> dict[str, frozenset[str]]:
             targets, value = [node.target], node.value
         else:
             continue
-        if _universal_text(value):
+        if _universal_text(value, aliases):
             found.setdefault(scope, set()).update(target.id for target in targets if isinstance(target, ast.Name))
     return {scope: frozenset(names) for scope, names in found.items()}
 
@@ -5773,7 +5785,8 @@ def frontmatter_text_problems(root: Path, files: list[Path]) -> list[str]:
     problems: list[str] = []
     for _, name, tree in python_trees(claimed, root, problems):
         resolver = CallableResolver(tree)
-        universal = _universal_names(tree)
+        aliases = import_aliases(tree)
+        universal = _universal_names(tree, aliases)
         for node, scope in scoped_nodes(tree.body):
             if not isinstance(node, ast.Call):
                 continue
@@ -5782,7 +5795,7 @@ def frontmatter_text_problems(root: Path, files: list[Path]) -> list[str]:
                     continue
                 given = read.args[0]
                 bound = universal.get(scope, frozenset())
-                if _universal_text(given) or (isinstance(given, ast.Name) and given.id in bound):
+                if _universal_text(given, aliases) or (isinstance(given, ast.Name) and given.id in bound):
                     problems.append(
                         f"{name}:{node.lineno} hands {read.name} text read_text() read with universal newlines, which "
                         "turn a lone CR into a line feed before the reader can refuse it; read the file with "
