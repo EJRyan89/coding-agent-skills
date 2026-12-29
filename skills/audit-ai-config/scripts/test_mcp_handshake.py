@@ -606,7 +606,7 @@ class HandshakeTests(unittest.TestCase):
         )
 
     def test_a_line_over_the_limit_fails_that_server_and_the_next_still_runs(self) -> None:
-        servers = {"flood": self._stdio("flood"), "ok": self._stdio("ok")}
+        servers: dict[str, object] = {"flood": self._stdio("flood"), "ok": self._stdio("ok")}
         self._write(".mcp.json", "mcpServers", servers)
         with mock.patch.object(mcp_handshake, "MAX_LINE_MIB", 1):
             code, lines = self._run()

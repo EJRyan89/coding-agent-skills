@@ -5290,7 +5290,7 @@ class RunPieceTests(unittest.TestCase):
     def test_a_trigger_session_whose_stream_was_cut_is_recorded_as_cut_never_as_one_that_could_not_start(self) -> None:
         cut = runtime_canary.Completed(0, "", "", error=CUT_OUTPUT, cut=True)
         self.assertEqual(
-            (CUT_OUTPUT, CUT_OUTPUT, skill_evals_runs.RUN),
+            (CUT_OUTPUT, CUT_OUTPUT, skill_evals_records.RUN),
             skill_evals_runs.trigger_failure("haiku", cut, 60, "review-prs"),
         )
 
