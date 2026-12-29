@@ -11432,6 +11432,10 @@ LINE_SPLIT_FORMS = [
         "def f(path, end):\n    return path.read_text(newline=end).split('\\n')  # read\n",
         id="a file read with a newline the policy cannot settle split at LF",
     ),
+    pytest.param(
+        "def f(path):\n    return path.read_text('utf-8', None, '').split('\\n')  # read\n",
+        id="a file read with its line ends kept by position split at LF",
+    ),
     pytest.param(f"def f(path):\n    return {DECODED}.rsplit('\\n', 1)  # read\n", id="decoded bytes rsplit at LF"),
     pytest.param(f"def f(path):\n    return {DECODED}.split(sep='\\n')  # read\n", id="LF given by keyword"),
     pytest.param(f"def f(path):\n    return str.split({DECODED}, '\\n')  # read\n", id="split unbound"),
@@ -11468,6 +11472,10 @@ LINE_SPLIT_FORMS = [
     pytest.param(
         "def f(path):\n    return path.read_text(newline=None).split('\\n')\n",
         id="read_text given newline None split at LF passes",
+    ),
+    pytest.param(
+        "def f(path):\n    return path.read_text('utf-8', None, None).split('\\n')\n",
+        id="read_text given newline None by position split at LF passes",
     ),
     pytest.param(
         "def f(output):\n    return output.decode('utf-8').split('\\n')\n", id="a program's output decoded passes"
@@ -11518,6 +11526,15 @@ FRONTMATTER_TEXT_FORMS = [
         "        return frontmatter.document_lines(text)  # read\n    return None\n",
         id="a name an assignment expression binds to read_text is refused",
     ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text('utf-8', None, None))"
+        "  # read\n",
+        id="read_text given newline None by position is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path, given):\n    return frontmatter.parse(path.read_text(**given))  # read\n",
+        id="read_text given arguments the policy cannot see is refused",
+    ),
     # Each passes: text read as written, or not traced to a file.
     pytest.param(
         "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(frontmatter.document_text(path))\n",
@@ -11530,6 +11547,10 @@ FRONTMATTER_TEXT_FORMS = [
     pytest.param(
         "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(newline=''))\n",
         id="read_text keeping every line end passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text('utf-8', None, ''))\n",
+        id="read_text keeping every line end by position passes",
     ),
     pytest.param(
         "import frontmatter\n\n\ndef f(path):\n    return frontmatter.read(path)\n", id="read of a path passes"

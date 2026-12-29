@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -330,7 +331,17 @@ class SilentRevertFixture(unittest.TestCase):
         self.commit("start (#1)", {"a.txt": "one\n"})
         problems = silent_revert_problems(self.root, "")
         self.assertEqual(1, len(problems))
-        self.assertIn("`git fetch origin main`", problems[0])
+        self.assertIn("`git fetch origin main:refs/remotes/origin/main`", problems[0])
+
+    def test_the_fetch_it_prints_brings_back_origin_main_in_a_clone_of_one_other_branch(self) -> None:
+        self.commit("start (#1)", {"a.txt": "one\n"})
+        self.git("branch", "feature")
+        clone = self.home / "one branch"
+        self.git("clone", "-q", "--single-branch", "--branch", "feature", self.root.as_uri(), str(clone))
+        [problem] = silent_revert_problems(clone, "")
+        [command] = re.findall(r"`git ([^`]+)`", problem)
+        self.git("-C", str(clone), *command.split())
+        self.assertEqual([], silent_revert_problems(clone, ""))
 
     def run_with_body(self, body: str | None) -> tuple[int, str]:
         body_file = self.home / "pull request body.md"

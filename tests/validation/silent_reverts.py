@@ -221,7 +221,7 @@ def silent_revert_problems(root: Path, body: str | None = None) -> list[str]:
         if CLIENT.commit_of(RELEASE_BRANCH, directory=root) is None:
             return [
                 f"{RELEASE_BRANCH} is missing, so the silent-revert check cannot compare the change with main's "
-                "history; fetch it with `git fetch origin main`"
+                "history; fetch it with `git fetch origin main:refs/remotes/origin/main`"
             ]
         # git_output raises on a failure, so a clone git cannot read is named, never taken for one that is not shallow.
         if output_line(git_output(root, "rev-parse", "--is-shallow-repository")) == "true":

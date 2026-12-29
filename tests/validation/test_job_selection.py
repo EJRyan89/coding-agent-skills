@@ -804,6 +804,26 @@ class JobSelectionFixtures(unittest.TestCase):
             self.assertEqual([suites["tail"], suites["path"]], suites_naming(["out/codex/version.txt"], listed, shared))
             self.assertEqual([suites["other"]], suites_naming(["out/copilot/version.txt"], listed, shared))
 
+    def test_a_suite_names_a_file_by_a_path_it_joins_from_its_parts(self) -> None:
+        files = ["skills/demo/SKILL.md", "skills/other/SKILL.md"]
+        sources = {
+            "joined": 'TEXT = (ROOT / "skills" / "demo" / "SKILL.md").read_text()\n',
+            "tail": 'TEXT = (SKILLS / "demo/SKILL.md").read_text()\n',
+            "quotes": "TEXT = (ROOT / 'skills'/'demo' / 'SKILL.md').read_text()\n",
+            "lines": 'PATH = (\n    ROOT\n    / "skills"\n    / "demo"\n    / "SKILL.md"\n)\n',
+            "another": 'TEXT = (ROOT / "skills" / "other" / "SKILL.md").read_text()\n',
+            "name alone": 'TEXT = (folder / "SKILL.md").read_text()\n',
+            "apart": 'PARTS = ("demo", "SKILL.md")\n',
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            suites = {name: Path(temporary) / f"test_{name}.py" for name in sources}
+            for name, source in sources.items():
+                suites[name].write_text(source, encoding="utf-8")
+            self.assertEqual(
+                [suites[name] for name in ("joined", "tail", "quotes", "lines")],
+                suites_naming(["skills/demo/SKILL.md"], list(suites.values()), shared_suffixes(files)),
+            )
+
     def test_changed_files_include_commits_uncommitted_untracked_and_both_sides_of_a_rename(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repository with spaces"
@@ -1039,6 +1059,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             [
                 "skills/a/scripts/test_tool.sh",
                 "skills/b/scripts/test_b.py",
+                # The check suite reads every skill's scripts for the one that lists worktrees.
+                "tests/deployer/test_check.py",
                 "tests/deployer/test_rendering_locking.py",
             ],
             self.selected(["skills/a/scripts/helper.py"]),
@@ -1111,10 +1133,11 @@ class ChangedSelectionFixtures(unittest.TestCase):
     def test_a_wide_pre_push_run_keeps_the_suites_that_read_or_run_a_changed_file(self) -> None:
         # test_b.py reaches helper.py only through tool.py, so it does not read helper.py; tool.py's suite neighbours
         # are not its readers either. The rendering suite renders and runs every file of a shipped skill, and the
-        # rendering and bundles suites read every skill's metadata, which CHANGE_REACHES's rows say for them.
-        rendering = "tests/deployer/test_rendering_locking.py"
-        self.assertEqual([rendering], self.direct(["skills/a/scripts/helper.py"]))
-        self.assertEqual(["skills/b/scripts/test_b.py", rendering], self.direct(["skills/a/scripts/tool.py"]))
+        # rendering and bundles suites read every skill's metadata, and the check suite every skill's scripts, which
+        # CHANGE_REACHES's rows say for them.
+        check, rendering = "tests/deployer/test_check.py", "tests/deployer/test_rendering_locking.py"
+        self.assertEqual([check, rendering], self.direct(["skills/a/scripts/helper.py"]))
+        self.assertEqual(["skills/b/scripts/test_b.py", check, rendering], self.direct(["skills/a/scripts/tool.py"]))
         self.assertEqual([rendering, "tests/tools/test_names_the_skill_file.py"], self.direct(["skills/a/SKILL.md"]))
         self.assertEqual(
             ["tests/deployer/test_bundles_dependencies.py", rendering], self.direct(["deploy-meta/a.json"])
@@ -1226,6 +1249,12 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/fixtures/audit-skill/family/case/after.md",
             "tests/fixtures/runtime-canary/source.json",
             "tests/fixtures/skill-evals/a/case/scenario.json",
+            "source.json",
+            ".claude-plugin/marketplace.json",
+            ".claude/skills/audit-repository/SKILL.md",
+            ".claude/skills/review-repository/SKILL.md",
+            "skills/review-document/SKILL.md",
+            "skills/review-insights/SKILL.md",
             "tests/fixtures/reader-outputs/alpha.read.txt",
             "tools/reader_outputs.py",
             "docs/runtime-prompts/a/role.txt",
@@ -1258,6 +1287,12 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/audit-skill/test_audit_skill_corpus.py",
             "tests/tools/test_runtime_canary.py",
             "tests/tools/test_skill_evals.py",
+            "tests/tools/test_trigger_scenarios.py",
+            "tests/tools/test_plugin_build.py",
+            "tests/tools/test_plugin_canary.py",
+            "tests/tools/test_plugin_release.py",
+            "tests/tools/test_runtime_prompts.py",
+            "tests/tools/test_reader_outputs.py",
             "tests/malformed_input/test_reader_output_records.py",
             "tests/tools/test_mutation_gate_sanctions.py",
             "tests/tools/test_mutation_gate_validation_modules.py",
@@ -1783,6 +1818,41 @@ class ChangedSelectionFixtures(unittest.TestCase):
         for module in modules:
             with self.subTest(module=relative(module)):
                 self.assertIn(suite, reached_suite_patterns([relative(module)]))
+
+    def test_every_skill_agent_metadata_and_fixture_file_a_suite_builds_from_reaches_it(self) -> None:
+        # The plugin suites build this repository's plugins from every shipped skill's files, metadata, and agents, the
+        # trigger suite reads each shipped skill's description, the runtime-prompt suite renders its samples from the
+        # evaluation fixtures and the reviewers' instructions, and two suites read every skill's scripts for a name.
+        # None names what it reads, so each row is held to the files in those places, listed here.
+        plugins = tuple(f"tests/tools/test_plugin_{name}.py" for name in ("build", "canary", "release"))
+        trigger = "tests/tools/test_trigger_scenarios.py"
+        for suites, patterns in (
+            (plugins, ("skills/**/*", "agents/*.md", "deploy-meta/*.json", ".claude-plugin/*", "source.json")),
+            ((trigger,), ("skills/*/SKILL.md", "tests/fixtures/skill-evals/*/*/scenario.json")),
+            (
+                ("tests/tools/test_runtime_prompts.py",),
+                (
+                    "tests/fixtures/skill-evals/**/*",
+                    ".claude/skills/audit-repository/**/*",
+                    ".claude/skills/review-repository/**/*",
+                    "skills/ejryan89-code-review-core/**/*",
+                    "skills/review-document/**/*",
+                    "skills/review-insights/**/*",
+                ),
+            ),
+            (("tests/deployer/test_check.py", "tests/tools/test_reader_outputs.py"), ("skills/*/scripts/*.py",)),
+        ):
+            for pattern in patterns:
+                read = [relative(path) for path in file_presence.matching(REPOSITORY_ROOT, pattern) if path.is_file()]
+                with self.subTest(pattern=pattern):
+                    self.assertTrue(read)
+                    self.assertEqual([], [path for path in read if not set(suites) <= reached_suite_patterns([path])])
+                    self.assertFalse(set(suites) & reached_suite_patterns(read, whole_tree=False))
+        # The whole evaluation suite, one of the longest, is left to what imports or names a change.
+        self.assertNotIn("tests/tools/test_skill_evals.py", reached_suite_patterns(["skills/a/SKILL.md"]))
+        for path in ("docs/guide.md", "tools/new_tool.py", ".claude/skills/a/SKILL.md"):
+            with self.subTest(path=path):
+                self.assertFalse({*plugins, trigger} & reached_suite_patterns([path]))
 
     def test_the_mutation_gate_s_reach_leaves_out_the_whole_tree_rows(self) -> None:
         # A suite that reads the tree as text executes no mutant, so only --changed's reach adds it for any change.

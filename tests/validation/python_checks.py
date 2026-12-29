@@ -5633,6 +5633,17 @@ def _plainly_bytes(receiver: ast.expr) -> bool:
     )
 
 
+def _keeps_line_ends(read: ast.Call) -> bool:
+    """Whether a call of a path's read_text() is seen to give a newline other than None, so the text keeps its CRs. An
+    unpacking that may hold one is not seen to."""
+    newline = call_argument(read, 2, "newline")
+    return not (
+        newline is None
+        or isinstance(newline, ast.Starred)
+        or (isinstance(newline, ast.Constant) and newline.value is None)
+    )
+
+
 def _authored_text(node: ast.expr, bound: frozenset[str]) -> bool:
     """Whether an expression is text an author writes read with its CRs kept, as the line-split policy reads it: a
     read_bytes().decode(), a read_text() given a newline other than None, a replace("\\r\\n", "\\n"), or a name in
@@ -5646,8 +5657,7 @@ def _authored_text(node: ast.expr, bound: frozenset[str]) -> bool:
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
         return False
     if node.func.attr == "read_text":
-        newline = next((item.value for item in node.keywords if item.arg == "newline"), None)
-        return newline is not None and not (isinstance(newline, ast.Constant) and newline.value is None)
+        return _keeps_line_ends(node)
     if node.func.attr == "decode":
         read = node.func.value
         return isinstance(read, ast.Call) and isinstance(read.func, ast.Attribute) and read.func.attr == "read_bytes"
@@ -5744,8 +5754,7 @@ def _universal_text(node: ast.expr) -> bool:
         node = node.func.value
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "read_text"):
         return False
-    newline = next((item.value for item in node.keywords if item.arg == "newline"), None)
-    return newline is None or (isinstance(newline, ast.Constant) and newline.value is None)
+    return not _keeps_line_ends(node)
 
 
 def _universal_names(tree: ast.Module) -> dict[str, frozenset[str]]:

@@ -9,6 +9,7 @@ import ast
 import fnmatch
 import functools
 import math
+import re
 import unittest
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -69,7 +70,8 @@ LINT_JOB = "static lint check (ruff check)"
 # each scenario there; the runtime-canary suite, which starts none either, deploys its fixture folder; and the
 # reader-output suite runs every recorded reader on its forms through tools/reader_outputs.py and reads its records
 # and reproductions, so a change to an ejryan89-skill-core module a reader imports, which the suite's own imports
-# reach only through the tool, runs it.
+# reach only through the tool, runs it. The plugin, trigger, runtime-prompt, check, and reader-tool suites read the
+# skills' files their rows in CHANGE_REACHES name.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
@@ -90,6 +92,14 @@ CORPUS_SUITE = "tests/audit-skill/test_audit_skill_corpus.py"
 RUNTIME_CANARY_SUITE = "tests/tools/test_runtime_canary.py"
 SKILL_EVALUATION_SUITE = "tests/tools/test_skill_evals.py"
 READER_OUTPUT_SUITE = "tests/malformed_input/test_reader_output_records.py"
+PLUGIN_SUITES = (
+    "tests/tools/test_plugin_build.py",
+    "tests/tools/test_plugin_canary.py",
+    "tests/tools/test_plugin_release.py",
+)
+TRIGGER_SUITE = "tests/tools/test_trigger_scenarios.py"
+RUNTIME_PROMPT_SUITE = "tests/tools/test_runtime_prompts.py"
+SCRIPT_NAME_SUITES = ("tests/deployer/test_check.py", "tests/tools/test_reader_outputs.py")
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
 SCANNED_CODE = (
     "tools/*.py",
@@ -103,8 +113,9 @@ SCANNED_CODE = (
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
-# Limit: a fixture the captured-sample, corpus, runtime-canary, or skill-evaluation suite reads, or a skill's file the
-# runtime-needs or source-tree audit suite runs audit-skill on, is data a suite runs its module on, so a change to it
+# Limit: a fixture the captured-sample, corpus, runtime-canary, skill-evaluation, trigger, or runtime-prompt suite
+# reads, or a skill's file the runtime-needs or source-tree audit suite runs audit-skill on, a plugin suite builds a
+# plugin from, or the runtime-prompt suite renders a prompt from, is data a suite runs its module on, so a change to it
 # can change which of that module's mutants die, yet keeps the verdict, as it did before these rows.
 WHOLE_TREE_SUITES = (
     ROUTING_SUITE,
@@ -122,7 +133,13 @@ WHOLE_TREE_SUITES = (
     CORPUS_SUITE,
     RUNTIME_CANARY_SUITE,
     SKILL_EVALUATION_SUITE,
+    *PLUGIN_SUITES,
+    TRIGGER_SUITE,
+    RUNTIME_PROMPT_SUITE,
+    *SCRIPT_NAME_SUITES,
 )
+# Where one string literal ends and the next begins in a path a suite joins with `/`, on one line or several.
+JOINED_LITERALS = re.compile(r"""["']\s*/\s*["']""")
 # The folders skills sit in: a change anywhere in a skill reaches the suites in its scripts/.
 SKILL_PARENTS = ("skills", REPOSITORY_SKILLS)
 # The review pipeline's modules the cross-skill suite reads by a name it builds, reading their source as one text.
@@ -215,6 +232,26 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("tests/fixtures/audit-skill/*",), (CORPUS_SUITE,)),
     (("tests/fixtures/runtime-canary/*",), (RUNTIME_CANARY_SUITE,)),
     (("tests/fixtures/skill-evals/*",), (SKILL_EVALUATION_SUITE,)),
+    # The trigger suite holds the committed trigger scenarios to the skills' descriptions, apart from the evaluation
+    # suite, one of the longest, so a change to a SKILL.md runs a suite of seconds.
+    (("skills/*/SKILL.md", "tests/fixtures/skill-evals/*"), (TRIGGER_SUITE,)),
+    # The plugin suites build this source's plugins, each from every file of the skills it holds.
+    (("skills/*", "deploy-meta/*.json", "agents/*.md", "source.json", ".claude-plugin/*"), PLUGIN_SUITES),
+    # The runtime-prompt suite renders the prompts these skills' scripts write, over the evaluation fixtures.
+    (
+        (
+            "tests/fixtures/skill-evals/*",
+            ".claude/skills/audit-repository/*",
+            ".claude/skills/review-repository/*",
+            "skills/ejryan89-code-review-core/*",
+            "skills/review-document/*",
+            "skills/review-insights/*",
+        ),
+        (RUNTIME_PROMPT_SUITE,),
+    ),
+    # The check suite reads each skill's scripts for the one that lists worktrees, and the reader-tool suite lists them
+    # for the ones review-repository's reader-change reviewer reads.
+    ((SKILL_SCRIPTS,), SCRIPT_NAME_SUITES),
     (
         ("tests/fixtures/reader-outputs/*", "skills/ejryan89-skill-core/scripts/*.py", "tools/reader_outputs.py"),
         (READER_OUTPUT_SUITE,),
@@ -533,11 +570,13 @@ def suites_naming(paths: list[str], suites: list[Path], shared: frozenset[str] =
     """The suites whose source names a changed file, by path or by an end of its path, as path_ends gives them, that
     shared does not hold: shared_suffixes holds an end several files' paths have, such as SKILL.md or version.txt,
     which then matches by a longer end alone, such as codex/version.txt for a suite that names a captured sample
-    within the folder it reads."""
+    within the folder it reads. A path a suite joins from string literals with `/`, such as
+    `ROOT / "skills" / "a" / "SKILL.md"`, is read as the one path they make; a path a suite makes any other way, such
+    as with a variable or a glob, names no file here and needs a row in CHANGE_REACHES."""
     names = {end for path in paths for end in path_ends(path) if end == path or end not in shared}
     named = []
     for suite in suites:
-        source = suite.read_text(encoding="utf-8")
+        source = JOINED_LITERALS.sub("/", suite.read_text(encoding="utf-8"))
         if any(name in source for name in names):
             named.append(suite)
     return named
