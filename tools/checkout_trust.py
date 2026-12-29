@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
+from name_lists import listed_names
 from remote_url import redacted, setting_step
 
 # The upstreams of a branch that is the user's own: none, a local branch, or this repository's origin.
@@ -143,7 +144,7 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
         return f"its branch {shown} follows {flat_text(pull_request)}, a pull request's ref; {PULL_REQUEST_STEP}"
     for key, values in settings.items():
         if len(values) > 1:
-            listed = ", ".join(flat_text(redacted(value) if key == "remote" else value) for value in values)
+            listed = listed_names(redacted(value) if key == "remote" else value for value in values)
             setting = f"branch.{name}.{key}"
             step = setting_step(
                 setting, f"keep one value: run git config --unset-all {setting}, then set the one you mean"

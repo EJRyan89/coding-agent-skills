@@ -637,6 +637,12 @@ class DeploymentTests(RuntimeCanaryTestCase):
             records,
         )
 
+    def test_an_unknown_skill_holding_the_separator_reads_as_one_name(self) -> None:
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output), self.assertRaises(SystemExit):
+            runtime_canary.main(["no, such", "neither"])
+        self.assertIn('unknown skill: "no, such", neither', output.getvalue())
+
     def test_unknown_skills_are_refused_before_a_home_is_made(self) -> None:
         output = io.StringIO()
         with (

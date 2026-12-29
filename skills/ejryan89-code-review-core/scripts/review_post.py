@@ -76,6 +76,7 @@ import whole_number
 from flat_text import flat_text, single_line
 from git_client import GitError
 from github_client import GitHubError, Runner, subprocess_runner
+from name_lists import listed_names
 from review_archive import ArchiveError, every_version, pull_directory, record_paths
 from review_binaries import shows_no_line
 from review_config import (
@@ -198,9 +199,9 @@ def unique(names: list[str], identifiers: list[str] | None = None) -> list[str]:
     """`names`, refused when two of them name one finding, by `identifiers`, the finding each names, or by the names
     themselves."""
     keys = names if identifiers is None else identifiers
-    repeated = sorted({flat_text(name) for name, key in zip(names, keys, strict=True) if keys.count(key) > 1})
+    repeated = sorted({name for name, key in zip(names, keys, strict=True) if keys.count(key) > 1})
     if repeated:
-        raise PostError(f"each finding is chosen once; {', '.join(repeated)} name one finding more than once")
+        raise PostError(f"each finding is chosen once; {listed_names(repeated)} name one finding more than once")
     return names
 
 
@@ -280,7 +281,7 @@ def file_findings(path: Path, repository: str, pull: int, names: list[str]) -> t
     findings = {finding["candidate_key"]: finding for finding in result["findings"]}
     missing = [name for name in unique(names) if name not in findings]
     if missing:
-        raise PostError(f"the findings file has no finding {', '.join(flat_text(name) for name in missing)}")
+        raise PostError(f"the findings file has no finding {listed_names(missing)}")
     return result["head_sha"], [
         Chosen(
             name,
@@ -440,13 +441,13 @@ def posted(client: GitHubClient, repository: str, pull: int, review: int, chosen
             None,
         )
         if match is None:
-            unmatched.append(flat_text(item.name))
+            unmatched.append(item.name)
             continue
         held.remove(match)
         lines.append(f"POSTED {flat_text(item.name)} {flat_text(item.path)}:{item.line} {flat_text(match['node_id'])}")
     if unmatched:
         lines.append(
-            f"UNLISTED {', '.join(unmatched)} {'matches' if len(unmatched) == 1 else 'match'} no comment of pending "
+            f"UNLISTED {listed_names(unmatched)} {'matches' if len(unmatched) == 1 else 'match'} no comment of pending "
             f"review {review} by path, line, and body; give edit its node ID"
         )
     return lines

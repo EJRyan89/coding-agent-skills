@@ -1255,8 +1255,10 @@ or removed fails validation until its pattern follows it.
   `skills/curate-agent-memory/scripts/test_memory_audit.py::test_a_skill_file_holding_a_line_break_prints_on_one_line`,
   `skills/ejryan89-skill-core/scripts/test_name_lists.py::ListedNameTests`
 - **Search for:** a name listing whose arguments a function builds from names rather than string literals;
-  `", ".join(` of paths, branches, solutions, or other names in a refusal or a report line, not through
-  `name_lists:listed_names`;
+  `", ".join(`, or `', '.join(` inside an f-string, of paths, branches, solutions, tool grants, categories, or other
+  names in a refusal or a report line, not through `name_lists:listed_names`, whether of a list, of a comprehension,
+  as `", ".join(<item> for ` or `', '.join(<item> for `, or of a map, as `", ".join(map(` or `', '.join(map(`; a name
+  such a join shows beside a detail, as a path and its reason, not through `name_lists:listed_name`;
   `split("|")` or
   `splitlines()` on another program's output, git's included where the policy cannot trace it to the call, such as
   output a method's parameter takes through self, a file another module's process start writes, a log another

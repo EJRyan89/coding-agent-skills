@@ -863,6 +863,27 @@ class PostTests(PostFixture):
         self.assert_refused(github, result, "A001 name one finding more than once")
         self.assertEqual([], github.calls)
 
+    def test_a_finding_key_holding_the_separator_reads_as_one_finding(self) -> None:
+        path = str(self.findings_file([self.audit_finding("A, B", "src/lock.py", 13, "Release it.")]))
+        github = FakeGitHub()
+        for names, reason in (
+            (("A, B", "A, B"), 'each finding is chosen once; "A, B" name one finding more than once'),
+            (("C, D", "E"), 'has no finding "C, D", E'),
+        ):
+            with self.subTest(names=names):
+                self.assert_refused(github, self.review(github, "--findings-file", path, *names), reason)
+        self.assertEqual([], github.calls)
+
+    def test_an_unlisted_finding_whose_key_holds_the_separator_reads_as_one_finding(self) -> None:
+        chosen = [review_post.Chosen(name, "src/lock.py", 13, "Body.") for name in ("A, B", "C")]
+        client = mock.Mock(spec=GitHubClient)
+        client.posted_review_comments.return_value = []
+        lines = review_post.posted(client, REPOSITORY, 7, 77, chosen)
+        self.assertEqual(
+            'UNLISTED "A, B", C match no comment of pending review 77 by path, line, and body; give edit its node ID',
+            lines[-1],
+        )
+
     def test_a_findings_file_measured_at_another_head_or_lacking_a_key_is_refused(self) -> None:
         finding = self.audit_finding("A001", "src/retry.py", 5, "Body.")
         github = FakeGitHub()

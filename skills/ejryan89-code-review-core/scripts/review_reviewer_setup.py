@@ -16,6 +16,7 @@ import file_presence
 import private_folder
 from flat_text import flat_text
 from git_client import OBJECT_NAME, output_lines
+from name_lists import listed_names
 from path_containment import resolved_path
 from review_config import (
     ConfigurationError,
@@ -388,7 +389,9 @@ def inspect_reviewer(
         return [*lines, f"MANIFEST repository {reviewer['manifest_path']}", "VERDICT manifest-configured"]
     inspection = inspect_configured_skill(_reviewer_root(reviewer) or checkout, commit, reviewer["skill"], services.git)
     lines.append(f"SKILL {inspection.skill}")
-    lines.append("TOOLS " + (", ".join(inspection.tools) if inspection.tools is not None else "inherited (all)"))
+    lines.append(
+        "TOOLS " + (listed_names(inspection.tools, line=str) if inspection.tools is not None else "inherited (all)")
+    )
     lines.append(f"DELEGATES {inspection.delegates} {inspection.reason}")
     lines.extend(f"EVIDENCE {number} {text}" for number, text in inspection.evidence)
     lines.extend(f"REFERENCES {path}" for path in inspection.references)
@@ -579,7 +582,7 @@ def validate_reviewer(
             if excluded:
                 raise PipelineError(
                     f"snapshot_exclude of {repository} matches a file its reviewer declares, which a review must be "
-                    "able to read; narrow the pattern: " + ", ".join(excluded)
+                    "able to read; narrow the pattern: " + listed_names(excluded, line=str)
                 )
             if commit not in checked:
                 checked.add(commit)

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import json_reader
+from name_lists import listed_names
 from typed_fields import FieldError, FieldReader, describe
 
 # Where a skill keeps the file, relative to its folder.
@@ -70,7 +71,7 @@ def load(path: Path, checks: Collection[str]) -> dict[str, tuple[Source, ...]]:
     unknown = sorted(set(entries) - set(checks))
     if missing or unknown:
         problems = [f"no entry for {', '.join(missing)}"] if missing else []
-        problems += [f"an entry for no check: {', '.join(unknown)}"] if unknown else []
+        problems += [f"an entry for no check: {listed_names(unknown, line=str)}"] if unknown else []
         raise ProvenanceError(f"{path.as_posix()}: {'; '.join(problems)}")
     return {
         check: tuple(READ.array(entries[check], f"$.checks.{check}", _source, nonempty=True))

@@ -155,6 +155,13 @@ class AdapterLineTests(unittest.TestCase):
                 with self.subTest(copies=copies):
                     self.assertEqual(expected, verify.adapter_line("alpha", copies, ours))
 
+    def test_a_shadowing_folder_whose_path_holds_the_separator_reads_as_one_folder(self) -> None:
+        copies = [Listed("/a, b/alpha", True), Listed("/c/alpha", True)]
+        self.assertEqual(
+            ReportLine("alpha", "SHADOWED", 'also "/a, b/alpha", /c/alpha'),
+            verify.adapter_line("alpha", copies, Path("/ours/alpha")),
+        )
+
 
 # Real listings, captured with their provenance in tests/fixtures/captured-output/provenance.json, with the throwaway
 # folder they were captured in written <temp> and the profile folder <home>; each is read here with both put back.
@@ -625,6 +632,7 @@ class ParsingTests(unittest.TestCase):
             ({"name": "alpha", "enabled": True}, "an object with enabled, name"),
             ({"path": "C:/x", "enabled": True}, "an object with enabled, path"),
             ({"name": "beta", "path": "C:/b", "enabled": "yes"}, "an object with enabled, name, path"),
+            ({"a, b": 1, "c": 2}, 'an object with "a, b", c'),
             ({}, "an object with no key"),
             ("text", "str"),
             (["alpha"], "a list"),

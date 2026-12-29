@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import assert_never
 
 import file_presence
+from name_lists import listed_names
 from text_lines import text_lines
 
 from . import fsops, hashing, journal, manifest, platform_support, render, source, state_files
@@ -361,7 +362,7 @@ def check_forced_items(force_items: list[str], wanted: Mapping[ItemKind, list[st
     choices = sorted(set(accepted.values()))
     raise usage_error(
         f"--force-item names {named}, which this run does not install.",
-        f"Name one of: {', '.join(choices)}."
+        f"Name one of: {listed_names(choices, line=str)}."
         if choices
         else "This run installs nothing, so --force-item has nothing to replace.",
     )

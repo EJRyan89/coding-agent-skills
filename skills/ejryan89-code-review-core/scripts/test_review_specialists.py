@@ -3064,6 +3064,16 @@ class FindingCategoryTests(unittest.TestCase):
             role = {**self.role(Path(temporary), "csharp-review", [self.finding(path="\u00a0")]), "files": ["\u00a0"]}
             self.assertEqual(["\u00a0"], [item["path"] for item in rs.load_role_result(role, added)["findings"]])
 
+    def test_a_declared_category_holding_the_separator_reads_as_one_category(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            categories = ["Style, naming", "Correctness"]
+            role = self.role(Path(temporary), "csharp-review", [self.finding()], finding_categories=categories)
+            with self.assertRaises(rs.SpecialistError) as raised:
+                rs.load_role_result(role, {"Sources/Q.cs": {"134": "x"}})
+        self.assertEqual(
+            'csharp-review: finding 0 category must be one of: "Style, naming", Correctness', str(raised.exception)
+        )
+
     def test_a_finding_must_name_one_of_the_declared_categories(self) -> None:
         added = {"Sources/Q.cs": {"134": "x"}}
         with tempfile.TemporaryDirectory() as temporary:
@@ -6436,6 +6446,21 @@ class CitedSiteTests(unittest.TestCase):
         self.assertEqual("caf\ufffd", rs.cited_text(b"caf\xe9"))
         self.assertEqual("x" * limit, rs.cited_text(b"x" * limit))
         self.assertEqual("x" * limit + "...", rs.cited_text(b"x" * (limit + 1)))
+
+
+class UncoveredNameTests(SpecialistFixture, unittest.TestCase):
+    HEAD_EXTRA: ClassVar[dict[str, str]] = {"a, b.md": "One\n", "c.md": "Two\n"}
+
+    def test_an_ignored_file_whose_path_holds_the_separator_reads_as_one_file(self) -> None:
+        root = self.root / "reviewer-ignore"
+        materialize_reviewer(self.checkout, self.trusted, validate_adapter_manifest(manifest(uncovered="ignore")), root)
+        write_adapter_request(self.request_path, build_adapter_request(mode="initial", **self.request_args))
+        plan = rs.build_plan(self.request_path, root, self.root / "work-ignore")
+        self.assertIn(
+            "No reviewer reviews 2 changed files that no specialist covers, because the reviewer manifest "
+            'sets uncovered to ignore: "a, b.md", c.md.',
+            plan["notes"],
+        )
 
 
 class UncoveredFilesTests(SpecialistFixture, unittest.TestCase):

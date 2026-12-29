@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from evaluation_results import NOT_RUN, RESULTS_HEADER, cells, results_table, samples_layout, samples_table
 from markdown_literal import markdown_line
+from name_lists import listed_name, listed_names
 from text_lines import LINE_BREAK
 
 from tools.skill_evals_judging import Outcome, counts
@@ -75,7 +76,7 @@ def result_rows(
     for model in models:
         mine = [(key, runs[key]) for key in run_keys(scenarios, [model], runs)]
         reviewers = sorted({name for _, run in mine for name in run.reviewers})
-        session = ", ".join(sorted({name for _, run in mine for name in run.session})) or UNKNOWN_SESSION
+        session = listed_names(sorted({name for _, run in mine for name in run.session}), line=str) or UNKNOWN_SESSION
         theirs = [outcome for outcome in outcomes if outcome.model == model]
         unreviewed = {(key[0], key[2]) for key, run in mine if not run.reviewers}
         counted = [
@@ -85,9 +86,9 @@ def result_rows(
         ]
         if reviewers or counted:
             theirs = counted
-            identifier = ", ".join(reviewers) or NO_MODEL_ID
+            identifier = listed_names(reviewers, line=str) or NO_MODEL_ID
             detail = ", ".join(
-                f"{scenario.name} {counts(judged, scenario.varies)}" if judged else f"{scenario.name} {NOT_RUN}"
+                f"{listed_name(scenario.name, str)} {counts(judged, scenario.varies) if judged else NOT_RUN}"
                 for scenario in scenarios
                 for judged in [[outcome for outcome in theirs if outcome.scenario == scenario.name]]
             )

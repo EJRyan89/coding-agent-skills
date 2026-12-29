@@ -3752,6 +3752,15 @@ class ResolveTests(unittest.TestCase):
             result["source"],
         )
 
+    def test_a_managed_settings_file_whose_name_holds_the_separator_reads_as_one_file(self) -> None:
+        drop_in = self.managed.parent / "managed-settings.d" / "10-a, b.json"
+        write(self.managed, "{}")
+        write(drop_in, json.dumps({"autoMemoryDirectory": "~/memory-10"}))
+        self.assertEqual(
+            f"autoMemoryDirectory in managed settings ({self.managed}, {json.dumps(str(drop_in), ensure_ascii=False)})",
+            self.resolve()["source"],
+        )
+
     def test_managed_settings_files_merge_objects_key_by_key_and_combine_lists(self) -> None:
         # Nested blocks merge key by key, each key inside following the same rules, and two lists combine with
         # duplicates removed (https://code.claude.com/docs/en/managed-settings, "Split a file-based policy across

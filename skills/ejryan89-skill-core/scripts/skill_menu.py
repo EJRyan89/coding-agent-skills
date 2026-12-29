@@ -38,6 +38,7 @@ from typing import Protocol
 import file_presence
 import json_reader
 import link_probe
+from name_lists import listed_names
 
 # What each template value becomes in a plugin, which has no deployer to render it. A plugin is one tree for every
 # platform, so the interpreter is the command the deployer renders on Windows, and the plugin's README states that it
@@ -459,5 +460,5 @@ def read_menu(root: Path, read_bytes: ReadBytes) -> SourceMenu:
     named = [*(name for entry in menu.skills.values() for name in entry.skill_deps), *menu.skill_bundle]
     unknown = sorted({name for name in named if name not in menu.skills})
     if unknown:
-        raise MenuError(f"{root.as_posix()} names skills it has no metadata for: {', '.join(unknown)}")
+        raise MenuError(f"{root.as_posix()} names skills it has no metadata for: {listed_names(unknown, line=str)}")
     return menu

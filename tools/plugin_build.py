@@ -73,6 +73,7 @@ import json_reader
 import json_writer
 import private_folder
 from flat_text import flat_text
+from name_lists import listed_names
 from path_containment import refused_in, resolved_path
 from skill_menu import (
     PLUGIN_FRONTMATTER_VALUES,
@@ -322,7 +323,7 @@ def assemble(
     closures, left_out = plugin_plan(source)
     if set(closures) != set(catalogue):
         raise BuildError(
-            f"the marketplace lists {', '.join(sorted(catalogue)) or 'no plugin'}, but the source makes "
+            f"the marketplace lists {listed_names(sorted(catalogue), line=str) or 'no plugin'}, but the source makes "
             f"{', '.join(closures) or 'none'}"
         )
     assembly = Assembly(left_out=left_out)

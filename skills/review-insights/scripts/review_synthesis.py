@@ -1345,7 +1345,7 @@ class _Checker:
             self.category(where, item, expected[name], titles)
         missing = sorted(set(expected) - seen) if isinstance(expected, dict) else []
         if missing:
-            self.problem("categories", f"has no entry for {', '.join(missing)}")
+            self.problem("categories", f"has no entry for {listed_names(missing, line=str)}")
 
     def category(self, where: str, item: dict[str, Any], small: list[str] | None, titles: Container[str]) -> None:
         topics = item["topics"]

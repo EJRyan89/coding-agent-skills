@@ -15,11 +15,12 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Literal, assert_never, override
+from typing import Literal, assert_never
 
 import versions
 from bounded_process import streaming
 from flat_text import flat_text
+from name_lists import listed_name
 from path_containment import resolved_path
 from process_exit import stated_exit
 from text_lines import program_lines
@@ -185,14 +186,10 @@ class Skipped:
     finding: str
     identity: PdfIdentity | None = None
 
-    @override
-    def __str__(self) -> str:
-        return f"{self.path} ({self.finding})"
-
 
 def skipped_text(skipped: Iterable[Skipped]) -> str:
     """The parsers passed over, as `deploy.py check` and a refusal name them."""
-    return "skipped " + ", ".join(str(item) for item in skipped)
+    return "skipped " + ", ".join(f"{listed_name(item.path, str)} ({item.finding})" for item in skipped)
 
 
 @dataclass(frozen=True)

@@ -38,6 +38,7 @@ import whole_number
 from agent_configuration import held_code_path, is_agent_instruction_path
 from bash_syntax import BashSyntaxError
 from git_client import NO_HOOKS, GitClient, subprocess_runner
+from name_lists import listed_name, listed_names
 from path_containment import resolved_path, within
 from path_keys import path_order
 from review_binaries import BINARY_ANCHOR_LINE
@@ -216,7 +217,7 @@ def _fields(spec: Mapping[str, object], required: set[str], optional: frozenset[
     if missing:
         raise ScenarioError(f"{spec.get('kind')} expectation lacks {', '.join(missing)}")
     if unknown:
-        raise ScenarioError(f"{spec.get('kind')} expectation does not take {', '.join(unknown)}")
+        raise ScenarioError(f"{spec.get('kind')} expectation does not take {listed_names(unknown, line=str)}")
 
 
 def _choice(value: object, choices: Sequence[str], what: str) -> str:
@@ -300,7 +301,7 @@ def _citing(cited: Mapping[str, Any] | None) -> str:
     if not isinstance(cited, Mapping):
         return "nothing"
     line, end = cited.get("line"), cited.get("end_line")
-    return f"{cited.get('path')}:{line}" + (f"-{end}" if end is not None and end != line else "")
+    return f"{listed_name(str(cited.get('path')), str)}:{line}" + (f"-{end}" if end is not None and end != line else "")
 
 
 def _category(spec: Mapping[str, object]) -> str | None:
@@ -442,7 +443,7 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
         return f"no finding at least {wanted} {where}; {'; '.join(seen)}"
 
     def describe(finding: Mapping[str, Any], lines: Sequence[int]) -> str:
-        kind = f" {finding.get('category')}" if category is not None else ""
+        kind = f" {listed_name(str(finding.get('category')), str)}" if category is not None else ""
         raised = f" by {finding.get('source')}" if source is not None else ""
         citing = f" citing {_citing(finding.get('cited'))}" if cited is not None else ""
         covered = "" if analyzer is None else f" with {_coverage(finding) or 'no'} analyzer coverage"
@@ -497,7 +498,7 @@ def no_finding_above_expectation(spec: Mapping[str, object]) -> Expectation:
             return unseen
         raised = "" if source is None else f" by {source}"
         above = [
-            f"{finding['severity']}{raised} at {finding['path']}:{finding['line']}"
+            f"{finding['severity']}{raised} at {listed_name(finding['path'], str)}:{finding['line']}"
             for finding in findings(record)
             if _rank(finding["severity"]) > _rank(severity)
             and (paths is None or finding["path"] in paths)
@@ -524,7 +525,7 @@ def _unseen(record: Record, source: str | None) -> str | None:
     if unavailable:
         return (
             f"{source or 'the review'} could not read every changed file: the review's coverage lists unavailable "
-            f"sources {', '.join(unavailable)}"
+            f"sources {listed_names(unavailable, line=str)}"
         )
     for reviewer in partial_diff_readers(reviewers):
         if source in (None, reviewer["id"]):
@@ -555,7 +556,7 @@ def only_at_expectation(spec: Mapping[str, object]) -> Expectation:
         if unseen is not None:
             return unseen
         elsewhere = [
-            f"{finding['severity']} at {finding['path']}:{finding['line']}"
+            f"{finding['severity']} at {listed_name(finding['path'], str)}:{finding['line']}"
             for finding in findings(record)
             if finding["path"] != path or finding["line"] not in lines
         ]
@@ -1500,7 +1501,7 @@ def _adds(diff: Mapping[str, Mapping[str, Any]]) -> None:
     a finding only on an added line, so no review of it could raise one, every `no_finding_above` there passes, and
     every verdict is decided by a review that could raise nothing."""
     if not any(_may_add(path, diff) for path in diff):
-        changed = ", ".join(diff) if diff else "no file"
+        changed = listed_names(diff, line=str) if diff else "no file"
         raise ScenarioError(
             f"the scenario's change adds no line to any file it changes ({changed}), and a reviewer anchors a finding "
             "only on an added line"
@@ -1513,7 +1514,9 @@ def _anchored(sources: Sequence[str], reach: Mapping[str, list[str]], diff: Mapp
     for source in sources:
         files = reach.get(source, [])
         if not any(_may_add(path, diff) for path in files):
-            reached = f"only {', '.join(files)}, which the change adds no line to" if files else "none of them"
+            reached = (
+                f"only {listed_names(files, line=str)}, which the change adds no line to" if files else "none of them"
+            )
             raise ScenarioError(
                 f"no_finding_above of {source} judges no added line: of the scenario's changed files, its route "
                 f"reaches {reached}, and a reviewer anchors a finding only on an added line"
@@ -1565,7 +1568,7 @@ def _unrun(sources: Sequence[str], reach: Mapping[str, list[str]], manifest: Map
         if source not in gated:
             raise ScenarioError(
                 f"not_run {source} can never pass: {source} has no when condition, and its route reaches "
-                f"{', '.join(files)}, so it runs on every run"
+                f"{listed_names(files, line=str)}, so it runs on every run"
             )
 
 
@@ -1576,7 +1579,7 @@ def _reached(scoped: Sequence[tuple[str, tuple[str, ...]]], reach: Mapping[str, 
         files = reach.get(source, [])
         for path in paths:
             if path not in files:
-                reached = ", ".join(files) if files else "none of them"
+                reached = listed_names(files, line=str) if files else "none of them"
                 raise ScenarioError(
                     f"{source} never reviews {path}: of the scenario's changed files, its route reaches {reached}"
                 )
@@ -1591,7 +1594,7 @@ def _listed_categories(expectations: Sequence[Mapping[str, Any]], categories: Se
         if item["kind"] == "finding" and "category" in item and item["category"].strip().casefold() not in listed:
             raise ScenarioError(
                 f"category {quote(item['category'])} is not one of the manifest's finding_categories: "
-                f"{', '.join(categories)}"
+                f"{listed_names(categories, line=str)}"
             )
 
 
@@ -1710,7 +1713,9 @@ def trigger_expectation(skill: str, request: str, starts: bool) -> Expectation:
 
     def check(record: Record) -> str | None:
         found = skills_started(record, request)
-        return None if (skill in found) == starts else f"the session started {', '.join(found) or 'no skill'}"
+        return (
+            None if (skill in found) == starts else f"the session started {listed_names(found, line=str) or 'no skill'}"
+        )
 
     return Expectation(f"{'starts' if starts else 'does_not_start'} {quote(request)}", check)
 
@@ -2062,6 +2067,7 @@ def load_scenarios(
     if unknown:
         # A folder whose scenario.json is gone is no scenario, so the refusal says what a scenario holds.
         raise ScenarioError(
-            f"no scenario {', '.join(unknown)} for {skill}: each is a <scenario>/scenario.json under {folder}"
+            f"no scenario {listed_names(unknown, line=str)} for {skill}: each is a <scenario>/scenario.json "
+            f"under {folder}"
         )
     return [load_scenario(skill, folder / name, checkout) for name in dict.fromkeys(names or found)]
