@@ -4314,8 +4314,8 @@ def _claude_permissions(permissions: Any) -> list[Finding]:
         findings.append(
             finding(
                 "INFO",
-                f"The shared settings set {', '.join(f'permissions.{key}' for key in set_keys)} for everyone who "
-                "opens the repository",
+                f"The shared settings set {listed_names((f'permissions.{key}' for key in set_keys), line=str)} "
+                "for everyone who opens the repository",
             )
         )
     return findings

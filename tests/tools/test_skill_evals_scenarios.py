@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tools import skill_evals_judging, skill_evals_results, skill_evals_runs
 from tools import skill_evals_scenarios as scenarios
 
 # A changed file whose path holds the separator, beside one whose path does not.
@@ -35,8 +37,12 @@ DELETED_LISTED = '"src/a, b.py", c.py'
             lambda: scenarios._listed_categories([{"kind": "finding", "category": "x"}], ["Style, naming", "Tests"]),
             'finding_categories: "Style, naming", Tests',
         ),
+        (
+            lambda: scenarios.expectation({"kind": "not_run", "source": "docs", "a, b": 1, "c": 1}, "review"),
+            'not_run expectation does not take "a, b", c',
+        ),
     ],
-    ids=["no added line", "no line to judge", "always runs", "never reviews", "categories"],
+    ids=["no added line", "no line to judge", "always runs", "never reviews", "categories", "unknown fields"],
 )
 def test_a_refusal_lists_a_name_holding_the_separator_as_one(refuse: Callable[[], None], listed: str) -> None:
     with pytest.raises(scenarios.ScenarioError) as refused:
@@ -79,3 +85,56 @@ def test_a_failed_expectation_lists_a_path_holding_the_separator_as_one(
     found = [{"severity": "MUST_FIX", "path": path, "line": 3, "source": "docs-review"} for path in (SPLIT, PLAIN)]
     record = {"review": {"reviewers": [], "coverage": {"unavailable_sources": unavailable}}, "findings": found}
     assert scenarios.expectation(spec, "review").check(record) == reason
+
+
+def test_a_finding_s_category_and_cited_path_holding_the_separator_each_read_as_one() -> None:
+    spec = {"kind": "finding", "path": PLAIN, "lines": [9], "severity": "MUST_FIX", "category": "Style, naming"}
+    spec["cited"] = {"path": SPLIT, "lines": [2]}
+    raised = {"severity": "MUST_FIX", "path": PLAIN, "line": 3, "source": "docs-review", "category": "Style, naming"}
+    cited = {**raised, "cited": {"path": SPLIT, "line": 2}}
+    reason = scenarios.expectation(spec, "review").check({"review": {}, "findings": [cited, {**raised, "line": 4}]})
+    assert str(reason).endswith(
+        f'findings on {PLAIN}: MUST_FIX "Style, naming" at line 3 citing "{SPLIT}":2, '
+        'MUST_FIX "Style, naming" at line 4 citing nothing'
+    )
+
+
+def test_a_started_skill_whose_name_holds_the_separator_reads_as_one_skill() -> None:
+    record = {"requests": [{"request": "do it", "started": ["a, b", "c"]}], "models": []}
+    assert scenarios.trigger_expectation("demo", "do it", True).check(record) == 'the session started "a, b", c'
+
+
+def trigger_scenario(name: str) -> scenarios.Scenario:
+    return scenarios.Scenario(
+        skill="demo",
+        name=name,
+        directory=Path(name),
+        mode=scenarios.TRIGGER,
+        prior=None,
+        expectations=(),
+        requests=("do it",),
+    )
+
+
+def test_a_trigger_record_s_model_holding_the_separator_reads_as_one_model() -> None:
+    record = {"requests": [{"request": "do it", "started": []}], "models": ["a, b", "c"]}
+    problem = skill_evals_judging.trigger_record_problem(record, trigger_scenario("one"), "opus")
+    assert str(problem).startswith('its sessions ran on "a, b", c, not ')
+
+
+def test_a_result_row_lists_a_scenario_or_model_holding_the_separator_as_one() -> None:
+    names = ["a, b", "c"]
+    models = frozenset({"model, one", "two"})
+    run = skill_evals_runs.Run({}, None, models, models)
+    (row,) = skill_evals_results.result_rows(
+        "demo",
+        [trigger_scenario(name) for name in names],
+        ["opus"],
+        [skill_evals_judging.Outcome(name, "opus", "starts", None) for name in names],
+        {(name, "opus", None): run for name in names},
+        "1.0.0",
+        datetime.date(2000, 1, 1),
+    )
+    cells = skill_evals_results.cells(row) or []
+    assert (cells[2], cells[8]) == ('"model, one", two', '"model, one", two')
+    assert cells[7] == '"a, b" 1/1, c 1/1'

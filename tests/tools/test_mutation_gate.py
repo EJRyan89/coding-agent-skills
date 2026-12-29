@@ -8438,6 +8438,42 @@ def test_a_run_file_that_is_a_link_to_nothing_is_one_the_job_never_wrote() -> No
             mutation_gate.read_run(folder)
 
 
+def test_a_run_file_whose_name_holds_the_separator_reads_as_one_file() -> None:
+    stray = "outcomes-linux-3, 4.json"
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        write_sharded(folder, shard_run(1, lambda found: KILLED), shard_run(2, lambda found: KILLED))
+        (folder / stray).write_text("{}", encoding="utf-8")
+        with pytest.raises(RecordError) as undealt:
+            mutation_gate.join(folder)
+        (folder / "outcomes-linux.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(RecordError) as doubled:
+            mutation_gate.join(folder)
+        (folder / "outcomes-linux.json").unlink()
+        (folder / stray).unlink()
+        for name in ("local-a, b.json", "local-mac.json"):
+            (folder / name).write_text("{}", encoding="utf-8")
+        with pytest.raises(RecordError) as local:
+            mutation_gate.join(folder)
+    assert str(undealt.value) == f'"{stray}" names a shard of the Linux leg its selection does not deal'
+    assert str(doubled.value) == (
+        "outcomes-linux.json holds the whole Linux leg's run beside its shards' "
+        f'outcomes-linux-1.json, outcomes-linux-2.json, "{stray}"'
+    )
+    assert str(local.value) == (
+        '"local-a, b.json", local-mac.json holds a local run of a leg that ran no mutant of this run'
+    )
+
+
+def test_a_module_without_outcomes_whose_path_holds_the_separator_reads_as_one_module() -> None:
+    mutants = {"tools/a, b.py": [mutant(1)], "tools/calc.py": [mutant(1)]}
+    with pytest.raises(RecordError) as missing:
+        mutation_gate.read_outcomes(Path("outcomes-linux.json"), {}, mutants, "the Linux leg")
+    assert str(missing.value) == (
+        'outcomes-linux.json holds no outcomes of "tools/a, b.py", tools/calc.py, so its mutants have no verdict'
+    )
+
+
 def test_a_local_run_is_read_by_its_own_files_name() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
@@ -8663,6 +8699,11 @@ def test_coverage_data_written_after_the_combine_marks_the_reach_late_and_none_l
         "left coverage data a process it started wrote after `coverage combine`, so its reach misses what that "
         "process ran: `data.host.4242.Xyz, data.host.4243.Abc`"
     )
+    # A data file is named after its machine, so one whose name holds the separator reads as one file.
+    with mock.patch.object(mutation_gate, "run_bounded", ReachCalls(["data.a, b.4242.Xyz", "data.host.4243.Abc"])):
+        split = mutation_gate.coverage_reach(Path("tree"), "tests/x.py", ["tools/calc.py"], 42.0)
+    assert isinstance(split, Reach)
+    assert str(split.late).endswith('that process ran: `"data.a, b.4242.Xyz", data.host.4243.Abc`')
     # The combined data file, the settings, the output, the report, and the listing are the run's own.
     calls = ReachCalls()
     with mock.patch.object(mutation_gate, "run_bounded", calls):

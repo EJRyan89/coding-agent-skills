@@ -7191,6 +7191,13 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         )
         self.assertEqual([], settings_rows({"permissions": {}}))
 
+    def test_a_permission_key_holding_the_separator_reads_as_one_setting(self) -> None:
+        ((_, _, _, message),) = settings_rows({"permissions": {"deny, ask": ["Read(.env)"], "ask": ["Bash(git *)"]}})
+        self.assertEqual(
+            'The shared settings set "permissions.deny, ask", permissions.ask for everyone who opens the repository',
+            message,
+        )
+
     def test_a_default_mode_is_checked_against_the_settings_reference(self) -> None:
         self.assertEqual(
             [

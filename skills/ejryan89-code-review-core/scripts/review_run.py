@@ -21,6 +21,7 @@ from executable_locator import PYTHON
 from flat_text import flat_text, reason_line
 from git_client import Runner, subprocess_runner
 from github_client import UNKNOWN_OUTCOME, GitHubError
+from name_lists import listed_names
 from path_containment import resolved_path, within
 from path_keys import path_key, path_order
 from process_identity import ProcessStatus, process_status
@@ -688,7 +689,9 @@ def verify_seal(run: Path, state: RunState) -> None:
     expected.extend((results[identity], digest) for identity, digest in seal["results"].items())
     changed = _changed(run, expected)
     if changed:
-        raise PipelineError(f"{state['selector']}: run files changed during the inline review: {', '.join(changed)}")
+        raise PipelineError(
+            f"{state['selector']}: run files changed during the inline review: {listed_names(changed, line=str)}"
+        )
 
 
 # Why a run no seal holds is refused when it records no hash of the files prepare wrote, ending with the remedy.
@@ -712,7 +715,7 @@ def verify_prepared(run: Path, state: RunState) -> None:
     expected = [(run.joinpath(*relative.split("/")), digest) for relative, digest in state["prepared"].items()]
     changed = _changed(run, expected)
     if changed:
-        raise PipelineError(f"{state['selector']}: run files changed after prepare: {', '.join(changed)}")
+        raise PipelineError(f"{state['selector']}: run files changed after prepare: {listed_names(changed, line=str)}")
 
 
 def _changed(run: Path, expected: list[tuple[Path, str]]) -> list[str]:

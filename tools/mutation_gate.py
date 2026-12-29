@@ -316,7 +316,7 @@ from job_selection import (
     reached_suites,
     recorded_job_seconds,
 )
-from name_lists import listed_name
+from name_lists import listed_name, listed_names
 from path_containment import relative_within, resolved_path
 from path_keys import path_order
 from process_exit import stated_exit
@@ -1684,7 +1684,7 @@ def late_data(folder: Path) -> str | None:
         return None
     return (
         f"left coverage data a process it started wrote after {code('coverage combine')}, so its reach misses what "
-        f"that process ran: {code(', '.join(names))}"
+        f"that process ran: {code(listed_names(names, line=str))}"
     )
 
 
@@ -3411,7 +3411,9 @@ def read_outcomes(
     found = READ.json_object(value, f"{path.name}.outcomes")
     missing = [module for module in mutants if module not in found]
     if missing:
-        raise RecordError(f"{path.name} holds no outcomes of {', '.join(missing)}, so its mutants have no verdict")
+        raise RecordError(
+            f"{path.name} holds no outcomes of {listed_names(missing, line=str)}, so its mutants have no verdict"
+        )
     outcomes: dict[str, list[Outcome]] = {}
     for module, entries in found.items():
         if module not in mutants:
@@ -4286,7 +4288,9 @@ def read_leg_files(files: Mapping[str, Path], selected: Selected, name: str) -> 
     shards = sorted(found for found in files if found.startswith(prefix))
     whole = files.get(outcomes_name(name))
     if whole and shards:
-        raise RecordError(f"{whole.name} holds the whole {name} leg's run beside its shards' {', '.join(shards)}")
+        raise RecordError(
+            f"{whole.name} holds the whole {name} leg's run beside its shards' {listed_names(shards, line=str)}"
+        )
     if whole:
         return read_leg(whole, selected, name)
     if name not in selected.dealt and shards:
@@ -4294,7 +4298,9 @@ def read_leg_files(files: Mapping[str, Path], selected: Selected, name: str) -> 
     dealt = [shard_name(name, shard) for shard in range(1, leg_shards(name, selected) + 1)]
     stray = sorted(set(shards) - set(dealt))
     if stray:
-        raise RecordError(f"{', '.join(stray)} names a shard of the {name} leg its selection does not deal")
+        raise RecordError(
+            f"{listed_names(stray, line=str)} names a shard of the {name} leg its selection does not deal"
+        )
     runs = [
         read_leg(files[found], selected, name, shard) if found in files else unwritten_shard(name, selected, shard)
         for shard, found in enumerate(dealt, start=1)
@@ -4329,7 +4335,7 @@ def read_run(folder: Path) -> tuple[Selected, list[LegRun]]:
         legs.append(leg)
     stray = sorted(found for found in files if found.startswith("local-") and found not in map(local_name, needed))
     if stray:
-        raise RecordError(f"{', '.join(stray)} holds a local run of a leg that ran no mutant of this run")
+        raise RecordError(f"{listed_names(stray, line=str)} holds a local run of a leg that ran no mutant of this run")
     return selected, legs
 
 

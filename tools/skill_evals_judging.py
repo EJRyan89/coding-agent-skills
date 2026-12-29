@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 import file_presence
 import json_reader
+from name_lists import listed_names
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
@@ -84,7 +85,7 @@ def trigger_record_problem(record: object, scenario: Scenario, model: str) -> st
     if not isinstance(models, list) or not models or any(not isinstance(name, str) for name in models):
         return "its models must be the model IDs its sessions ran on"
     other = sorted(name for name in models if not names_model(name, MODELS[model]))
-    return f"its sessions ran on {', '.join(other)}, not {MODELS[model]}" if other else None
+    return f"its sessions ran on {listed_names(other, line=str)}, not {MODELS[model]}" if other else None
 
 
 def records_in(directory: Path) -> RecordSource:

@@ -51,7 +51,7 @@ from git_client import (
 from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_file
-from name_lists import listed_name
+from name_lists import listed_name, listed_names
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
 from process_exit import stated_exit
 from process_identity import long_paths_enabled
@@ -1087,7 +1087,7 @@ def negotiate_capabilities(runtime: str, required: Iterable[str], *, dispatch: D
     wanted = set(required)
     missing = sorted(wanted - available)
     if missing:
-        raise RuntimeContractError(f"Runtime {runtime} lacks required capabilities: {', '.join(missing)}")
+        raise RuntimeContractError(f"Runtime {runtime} lacks required capabilities: {listed_names(missing, line=str)}")
     if dispatch != "inline":
         return available
     missing = sorted(wanted - INLINE_CAPABILITIES)

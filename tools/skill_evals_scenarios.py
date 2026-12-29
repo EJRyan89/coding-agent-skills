@@ -217,7 +217,7 @@ def _fields(spec: Mapping[str, object], required: set[str], optional: frozenset[
     if missing:
         raise ScenarioError(f"{spec.get('kind')} expectation lacks {', '.join(missing)}")
     if unknown:
-        raise ScenarioError(f"{spec.get('kind')} expectation does not take {', '.join(unknown)}")
+        raise ScenarioError(f"{spec.get('kind')} expectation does not take {listed_names(unknown, line=str)}")
 
 
 def _choice(value: object, choices: Sequence[str], what: str) -> str:
@@ -301,7 +301,7 @@ def _citing(cited: Mapping[str, Any] | None) -> str:
     if not isinstance(cited, Mapping):
         return "nothing"
     line, end = cited.get("line"), cited.get("end_line")
-    return f"{cited.get('path')}:{line}" + (f"-{end}" if end is not None and end != line else "")
+    return f"{listed_name(str(cited.get('path')), str)}:{line}" + (f"-{end}" if end is not None and end != line else "")
 
 
 def _category(spec: Mapping[str, object]) -> str | None:
@@ -443,7 +443,7 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
         return f"no finding at least {wanted} {where}; {'; '.join(seen)}"
 
     def describe(finding: Mapping[str, Any], lines: Sequence[int]) -> str:
-        kind = f" {finding.get('category')}" if category is not None else ""
+        kind = f" {listed_name(str(finding.get('category')), str)}" if category is not None else ""
         raised = f" by {finding.get('source')}" if source is not None else ""
         citing = f" citing {_citing(finding.get('cited'))}" if cited is not None else ""
         covered = "" if analyzer is None else f" with {_coverage(finding) or 'no'} analyzer coverage"
@@ -1713,7 +1713,9 @@ def trigger_expectation(skill: str, request: str, starts: bool) -> Expectation:
 
     def check(record: Record) -> str | None:
         found = skills_started(record, request)
-        return None if (skill in found) == starts else f"the session started {', '.join(found) or 'no skill'}"
+        return (
+            None if (skill in found) == starts else f"the session started {listed_names(found, line=str) or 'no skill'}"
+        )
 
     return Expectation(f"{'starts' if starts else 'does_not_start'} {quote(request)}", check)
 

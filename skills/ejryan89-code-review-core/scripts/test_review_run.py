@@ -714,6 +714,25 @@ def test_the_seal_holds_for_unchanged_files_and_names_one_gone_or_replaced_by_a_
     )
 
 
+@pytest.mark.parametrize(
+    ("check", "field", "when"),
+    [
+        (review_run.verify_seal, "seal", "during the inline review"),
+        (review_run.verify_prepared, "prepared", "after prepare"),
+    ],
+    ids=["seal", "prepared"],
+)
+def test_a_changed_run_file_whose_path_holds_the_separator_reads_as_one_file(
+    check: Callable[[Path, Any], None], field: str, when: str, tmp_path: Path
+) -> None:
+    digests = {"work/a, b.md": "0" * 64, "work/c.md": "0" * 64}
+    sealed: object = {"files": digests, "results": {}} if field == "seal" else digests
+    state = {"selector": "owner/repo#1", "dispatch": "subagents", "roles": [], field: sealed}
+    with pytest.raises(review_run.PipelineError) as raised:
+        check(tmp_path, state)
+    assert str(raised.value) == f'owner/repo#1: run files changed {when}: "work/a, b.md", work/c.md'
+
+
 def test_the_seal_refuses_a_sealed_file_it_cannot_stat_rather_than_read_it_as_changed(tmp_path: Path) -> None:
     run, state = _sealed_run(tmp_path)
     with unstatable(run / "plan.json"), pytest.raises(PermissionError) as raised:

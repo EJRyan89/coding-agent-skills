@@ -54,6 +54,10 @@ class LoadTests(unittest.TestCase):
         message = self.refusal({"checks": {"gone": [PAGE]}}, ("alpha", "beta"))
         self.assertTrue(message.endswith("provenance.json: no entry for alpha, beta; an entry for no check: gone"))
 
+    def test_an_entry_for_no_check_whose_name_holds_the_separator_reads_as_one(self) -> None:
+        message = self.refusal({"checks": {"alpha": [PAGE], "gone, too": [PAGE], "old": [PAGE]}})
+        self.assertTrue(message.endswith('provenance.json: an entry for no check: "gone, too", old'), message)
+
     def test_an_entry_without_a_source_is_refused(self) -> None:
         self.assertIn(
             "$.checks.alpha must be a non-empty array, found an empty array", self.refusal({"checks": {"alpha": []}})
