@@ -5365,7 +5365,10 @@ class LeftOutPdfTests(RecordedFindingFixture):
 
     def test_an_added_left_out_pdf_whose_text_is_extracted_is_reviewed_as_its_whole_change(self) -> None:
         for status in ("added", "copied"):
-            with self.subTest(status=status), mock.patch("review_pipeline.build_plan", wraps=rp.build_plan) as planned:
+            with (
+                self.subTest(status=status),
+                mock.patch("review_pipeline.build_plan", wraps=review_specialists.build_plan) as planned,
+            ):
                 ready = self.push(status)
                 diff = (ready["run"] / "diff.patch").read_text(encoding="utf-8")
                 self.assertIn("+[p1 l1] Scope\n+[p1 l2] Approve this change.\n", diff)
