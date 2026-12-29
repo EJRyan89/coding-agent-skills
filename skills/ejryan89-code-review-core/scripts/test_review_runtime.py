@@ -10,7 +10,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -349,44 +348,47 @@ class RuntimeContractTests(unittest.TestCase):
                 json.loads((destination / "materialization.json").read_text(encoding="utf-8"))["entrypoint"],
             )
 
-    if sys.platform == "win32":
-
-        def test_declared_files_a_case_insensitive_file_system_merges_are_refused_naming_both(self) -> None:
-            with tempfile.TemporaryDirectory() as temporary:
+    def test_declared_files_a_case_insensitive_file_system_merges_are_refused_naming_both(self) -> None:
+        skill = ".claude/skills/fixture-review"
+        for title, other, named in (
+            (
+                "a file",
+                f"{skill}/references/RULES.md",
+                (f"{skill}/references/rules.md", f"{skill}/references/RULES.md"),
+            ),
+            ("a folder", f"{skill}/REFERENCES/other.md", (f"{skill}/references/", f"{skill}/REFERENCES/")),
+            ("a folder and a file", f"{skill}/References", (f"{skill}/references/", f"{skill}/References")),
+            (
+                "a normalization form",
+                f"{skill}/r\u00e9sum\u00e9.md",
+                (f"{skill}/re\u0301sume\u0301.md", f"{skill}/r\u00e9sum\u00e9.md"),
+            ),
+        ):
+            with self.subTest(title), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 checkout, _, _ = self._repository(root)
                 manifest = self._manifest()
-                first = manifest["resources"][0]
-                other = first.replace("rules.md", "RULES.md")
+                if title == "a normalization form":
+                    manifest["resources"].append(named[0])
+                added = [*manifest["resources"][1:], other]
                 manifest["resources"].append(other)
-                # Added by its blob, since the checkout's file system holds only one of the two names.
+                # Added by blob, since the checkout's file system may hold only one of the two names.
                 blob = self._git_bytes(checkout, "hash-object", "-w", "--stdin", data=b"Other rules\n").decode().strip()
-                self._git(checkout, "update-index", "--add", "--cacheinfo", f"100644,{blob},{other}")
+                for path in added:
+                    self._git(checkout, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
                 self._git(
                     checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "x"
                 )
                 commit = self._git(checkout, "rev-parse", "HEAD")
                 destination = root / "materialized"
-                held: list[bytes] = []
-                remove = shutil.rmtree
-
-                def keeping(path: Path, ignore_errors: bool = False) -> None:
-                    # What the refused materialization holds at the first name, read before its cleanup removes it.
-                    held.append(Path(path).joinpath(*first.split("/")).read_bytes())
-                    remove(path, ignore_errors=ignore_errors)
-
-                with (
-                    mock.patch.object(shutil, "rmtree", keeping),
-                    self.assertRaises(RuntimeContractError) as refused,
-                ):
+                with self.assertRaises(RuntimeContractError) as refused:
                     materialize_reviewer(checkout, commit, manifest, destination)
                 self.assertEqual(
-                    f'Source snapshot path "{other}" is another name, in another case or as a short name, for '
-                    f'"{first}", which the snapshot already holds',
+                    f"The reviewer declares {json.dumps(named[0])} and {json.dumps(named[1])}, which a file system "
+                    "that ignores case or Unicode form holds as one; spell them one way, or rename one",
                     str(refused.exception),
                 )
-                self.assertEqual([b"Rules\n"], held, "the first file keeps its own bytes")
-                self.assertFalse(destination.exists(), "a refused materialization leaves nothing behind")
+                self.assertFalse(destination.exists(), "nothing is written before the refusal")
 
     def test_trusted_files_are_materialized_as_their_exact_committed_bytes(self) -> None:
         crlf, latin1 = b"line one\r\nline two\r\n", b"caf\xe9\n"

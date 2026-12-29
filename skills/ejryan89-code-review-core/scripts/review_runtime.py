@@ -1449,6 +1449,13 @@ def load_manifest_from_file(path: Path) -> dict[str, Any]:
             raise RuntimeContractError(f"Local condition script beside the manifest is not a file: {relative}") from exc
         if not present:
             raise RuntimeContractError(f"Local condition script is missing beside the manifest: {relative}")
+        for part in reversed([target, *target.parents[: len(PurePosixPath(relative).parts)]]):
+            if is_link_or_junction(part):
+                raise RuntimeContractError(
+                    f"Local reviewer manifest {path} names the condition script {relative}, which is reached through a "
+                    f"link at {part}; keep the manifest and its scripts, as files that are not links, in a folder that "
+                    "is not a link"
+                )
         _require_safe_snapshot_path(path.parent, target)
     return manifest
 
@@ -1552,8 +1559,9 @@ def materialize_reviewer(
             raise RuntimeContractError("Guideline commit did not resolve exactly")
     guidelines = specialist_guidelines(normalized) if guideline_commit is not None else set()
     local = set(local_reviewer_files(normalized)) if local_root is not None else set()
-    destination.mkdir(parents=True, exist_ok=True)
     declared = declared_reviewer_files(normalized)
+    _require_distinct_names(declared)
+    destination.mkdir(parents=True, exist_ok=True)
     hashes: dict[str, str] = {}
     try:
         contents, guideline_sources = _reviewer_contents(
@@ -2210,6 +2218,22 @@ def _name_claims(relative: str) -> list[tuple[str, str]]:
     prefixes = ["/".join(parts[: index + 1]) for index in range(len(parts))]
     spelled = [f"{prefix}/" for prefix in prefixes[:-1]] + [relative]
     return [(snapshot_name_key(prefix), spelling) for prefix, spelling in zip(prefixes, spelled, strict=True)]
+
+
+def _require_distinct_names(declared: Sequence[str]) -> None:
+    """Refuse a reviewer's declared files when a file system that ignores case or Unicode form would merge two of them,
+    or two folders on their way, naming both as `_name_claims` spells them. Judged by name alone, so the same reviewer
+    is refused on every platform. A file declared at a folder's very name is left to the commit, which holds no such
+    file."""
+    names: dict[str, str] = {}
+    for relative in declared:
+        for key, spelling in _name_claims(relative):
+            first = names.setdefault(key, spelling)
+            if first.rstrip("/") != spelling.rstrip("/"):
+                raise RuntimeContractError(
+                    f"The reviewer declares {json_writer.dumps(first)} and {json_writer.dumps(spelling)}, which a file "
+                    "system that ignores case or Unicode form holds as one; spell them one way, or rename one"
+                )
 
 
 def _case_twins(pending: Sequence[tuple[str, str, int]], documents: _Documents) -> set[str]:
@@ -2919,7 +2943,8 @@ def search_source(
     fetchable: dict[str, str] = metadata.get(SNAPSHOT_FETCHABLE, {}) if checkout is not None else {}
     held: dict[str, str] = metadata.get(SNAPSHOT_HELD, {}) if checkout is not None else {}
     text = dict.fromkeys(metadata["source_hashes"], True)  # path -> whether the snapshot's test finds it text
-    text.update(dict.fromkeys(metadata.get(SNAPSHOT_EXTRACTED, {}), False))
+    for path, form in metadata.get(SNAPSHOT_EXTRACTED, {}).items():
+        text.update({path: False, held_path(path, form): False})
     prefix = f"{commit}:".encode("ascii") if checkout is not None else b""
     # The commit, the longest path, two NULs, a line number, and enough bytes of text to run past
     # MAX_MATCH_CHARACTERS however they decode.

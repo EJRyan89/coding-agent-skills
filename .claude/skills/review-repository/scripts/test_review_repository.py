@@ -635,6 +635,7 @@ def validated_routes(added: int, reviewer_effort: str | None = "medium") -> list
             diff_file=Path(temporary) / "diff.patch",
             services=Services(),
             exclude=[],
+            unreviewed_suffixes=(),
             default_effort=reviewer_effort,
             default_model=None,
             title="fix(code-review-core): a sized change",
