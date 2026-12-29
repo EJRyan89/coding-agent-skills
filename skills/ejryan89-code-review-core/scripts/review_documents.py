@@ -9,7 +9,8 @@ Each extracted line starts with its place in the document, `[P<n>]` for the body
 whole table, every paragraph counted, empty ones included) and `[P<n> R<r>]` for a table's r-th row, so a finding on
 a line points back into the document. Tracked changes stay in the line of the paragraph or row that holds them, as
 `{+inserted+}` and `[-deleted-]`. A symbol is shown as its character code and font, and an equation as its text and its
-structure, each in the line that holds it; text the reader has no line for refuses the document.
+structure, each in the line that holds it; either of them, or text that is not blank, outside every paragraph and table
+cell refuses the document.
 
 The standard library cannot read a PDF's text, so a `.pdf` is read by `pdftotext`, an optional tool: absent, the
 document is refused with a reason that names it, so the review is incomplete rather than silently partial. It is given
