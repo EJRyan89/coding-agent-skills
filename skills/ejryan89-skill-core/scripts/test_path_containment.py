@@ -279,6 +279,19 @@ class RefusedInTests(unittest.TestCase):
         link_folder(self.tree, link)
         self.assertTrue(refused_in(self.tree / "x", link))
 
+    def test_a_path_that_cannot_be_resolved_is_refused_never_raised(self) -> None:
+        # Where such a path leads cannot be told, and a check where inside means refuse never reads that as outside.
+        outside = self.root / "elsewhere"
+        unresolvable = ValueError("lstat: embedded null character in path"), OSError(errno.EIO, "Input/output error")
+        for failure in unresolvable:
+            with self.subTest(failure=failure), mock.patch.object(os.path, "realpath", side_effect=failure):
+                self.assertTrue(refused_in(outside, self.tree))
+                self.assertTrue(overlaps(outside, self.tree))
+        for path in (f"{outside}\0", self.tree / "a\0b"):
+            with self.subTest(path=path):
+                self.assertTrue(refused_in(path, self.tree))
+                self.assertTrue(overlaps(self.tree, path))
+
     def test_two_trees_overlap_when_either_may_lie_in_the_other(self) -> None:
         inside = self.tree / "a"
         self.assertTrue(overlaps(inside, self.tree))

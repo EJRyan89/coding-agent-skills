@@ -28,7 +28,8 @@ the path, or a folder on its way, is named as the file is, whatever follows the 
 `refused_in` and `overlaps` are the form a check where inside means refuse takes: `refused_in` refuses a path that
 `may_lie_in` the tree as given or as `resolved_path` resolves both, so neither a link nor a spelling a file system
 merges takes it out, and `overlaps` refuses two trees that must stay apart when either is `refused_in` the other.
-Neither raises: each caller refuses in its own words.
+Neither raises: a path that cannot be resolved, such as one holding a NUL, is refused, and each caller refuses in its
+own words.
 
 `refusal` judges an entry taken from input, such as a repository path a record or a list names, inside the tree it
 must stay in, before anything opens it. It runs three tests in turn and names the first that fails, or gives None:
@@ -141,8 +142,12 @@ def may_begin_as(path: StrPath, file: StrPath) -> bool:
 def refused_in(path: StrPath, tree: StrPath) -> bool:
     """Whether a check where inside means refuse refuses `path` for `tree`: `may_lie_in` of the two as given, or of the
     two resolved by `resolved_path`, so a link that leads in, or a spelling a file system opens as the tree's, such as
-    the long s APFS folds onto `s`, a case, a composition, or Windows' trailing dots, is refused."""
-    return may_lie_in(path, tree) or may_lie_in(resolved_path(path), resolved_path(tree))
+    the long s APFS folds onto `s`, a case, a composition, or Windows' trailing dots, is refused. So is a path or a
+    tree that cannot be resolved, such as one holding a NUL, since where it leads cannot be told."""
+    try:
+        return may_lie_in(path, tree) or may_lie_in(resolved_path(path), resolved_path(tree))
+    except (OSError, ValueError):
+        return True
 
 
 def overlaps(one: StrPath, other: StrPath) -> bool:

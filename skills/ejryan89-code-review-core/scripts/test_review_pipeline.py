@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import file_presence
 import json_writer
+import path_keys
 import process_identity
 import review_batches
 import review_canary
@@ -1045,6 +1046,16 @@ class GenericReviewTests(PipelineFixture):
             "the checkout.",
             out.splitlines(),
         )
+
+    def test_prepare_warns_whatever_spelling_the_session_s_folder_names_the_checkout_by(self) -> None:
+        # No folder shows the other case to be the checkout's own, as none shows a spelling only the file system merges.
+        spelled = self.checkout.with_name(self.checkout.name.upper()) / "app"
+        with (
+            mock.patch.dict(path_keys._FOLDS_CASE, {str(self.checkout.parent): False}),
+            mock.patch.object(Path, "cwd", return_value=spelled),
+        ):
+            ready = self.prepare()
+        self.assertTrue(any(f"runs inside {self.checkout}," in note for note in ready["notes"]), ready["notes"])
 
     def test_prepare_never_reads_back_the_snapshot_it_wrote(self) -> None:
         # Under real-time antivirus every file read costs milliseconds; three re-reads took minutes on a large
