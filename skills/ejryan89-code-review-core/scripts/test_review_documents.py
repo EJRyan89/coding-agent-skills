@@ -151,6 +151,22 @@ def math_text(text: str) -> str:
     return f'<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{text}</m:t></m:r>'
 
 
+def field(code: str, result: str | None = None) -> str:
+    """A field Word keeps as runs: its code as the markup given, and its stored result when it has one."""
+    separate = "" if result is None else f'<w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}'
+    begin, end = (f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>' for kind in ("begin", "end"))
+    return f"{begin}{code}{separate}{end}"
+
+
+def code(text: str, element: str = "instrText") -> str:
+    """A run of a field's code."""
+    return f'<w:r><w:{element} xml:space="preserve">{text}</w:{element}></w:r>'
+
+
+def run(text: str) -> str:
+    return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
 def lzma_word_document() -> bytes:
     """A `.docx` whose main part is stored with LZMA under properties no LZMA filter accepts."""
     buffer = io.BytesIO()
@@ -501,6 +517,8 @@ class ExtractionTests(unittest.TestCase):
                 word_document(paragraph(inner=f'<w:r><w:sym w:font="Symbol" w:char="{value}"/></w:r>')),
                 word_document(paragraph(inner=math(prop))),
                 word_document(paragraph(inner=math(math_text(value)))),
+                word_document(paragraph(inner=field(code(f"EQ {value}")))),
+                word_document(paragraph(inner=f'<w:fldSimple w:instr="SYMBOL {value}"/>')),
             )
 
         for content in held("a&#10;[P9] # Planted&#13;&#x2028;&#x85;b"):
@@ -512,6 +530,201 @@ class ExtractionTests(unittest.TestCase):
             for content in held("x" * 1000):
                 with self.assertRaisesRegex(ExtractionRefused, "its text is over 1,000 bytes"):
                     extract("docx", content)
+
+    def test_a_symbol_or_an_equation_written_as_a_field_shows_the_field_s_code(self) -> None:
+        symbol, equation = r' SYMBOL 163 \f "Symbol" ', r" EQ \f(1,2) "
+        attribute = symbol.replace('"', "&quot;")
+        for inner, expected in (
+            (field(code(symbol)), r'[field SYMBOL 163 \f "Symbol"]'),
+            (field(code(symbol), ""), r'[field SYMBOL 163 \f "Symbol"]'),
+            (field(code(equation)), r"[field EQ \f(1,2)]"),
+            (field(code(r"eq\f(1,2)")), r"[field eq\f(1,2)]"),
+            (field(code(" SYM") + code("BOL 1") + code("63 ") + code(" ")), "[field SYMBOL 163]"),
+            (f'<w:fldSimple w:instr="{attribute}"/>', r'[field SYMBOL 163 \f "Symbol"]'),
+            (f'<w:fldSimple w:instr="{equation}"/>', r"[field EQ \f(1,2)]"),
+        ):
+            with self.subTest(inner=inner):
+                content = word_document(paragraph("limit ", inner=inner + run(" 5")))
+                self.assertEqual([f"[P1] limit {expected} 5"], lines(content))
+        cell = f"{paragraph('one')}{paragraph(inner=field(code(equation)))}{paragraph('two')}"
+        row = f"<w:tbl><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl>"
+        self.assertEqual([r"[P1 R1] | one / [field EQ \f(1,2)] / two |"], lines(word_document(row)))
+
+    def test_a_symbol_field_s_result_shows_only_when_it_is_not_the_character_the_code_names(self) -> None:
+        def sign(char: str, font: str = "Symbol") -> str:
+            return f'<w:r><w:sym w:font="{font}" w:char="{char}"/></w:r>'
+
+        symbol, shown = r' SYMBOL 163 \f "Symbol" ', r'[field SYMBOL 163 \f "Symbol"]'
+        for result, after in (
+            (run("\u00a3"), ""),
+            (run("\uf0a3"), ""),
+            (sign("F0A3"), ""),
+            (sign("00A3"), ""),
+            (sign("F0A3", "Wingdings"), "[symbol F0A3 of font Wingdings]"),
+            (run("5"), "5"),
+            (run("at least"), "at least"),
+            (run("\u00a3") + run("5"), "\u00a35"),
+            (run("5") + run("\u00a3"), "5\u00a3"),
+        ):
+            attribute = symbol.replace('"', "&quot;")
+            for inner in (field(code(symbol), result), f'<w:fldSimple w:instr="{attribute}">{result}</w:fldSimple>'):
+                with self.subTest(inner=inner):
+                    content = word_document(paragraph("limit ", inner=inner + run(" 5")))
+                    self.assertEqual([f"[P1] limit {shown}{after} 5"], lines(content))
+        for name, result in (
+            (r"SYMBOL 128 \f Arial", "\u20ac"),
+            ("SYMBOL 0x20AC", "\u20ac"),
+            (r"SYMBOL 8364 \u", "\u20ac"),
+        ):
+            self.assertEqual(
+                [f"[P1] [field {name}]"], lines(word_document(paragraph(inner=field(code(name), run(result)))))
+            )
+        for name in ("SYMBOL", "SYMBOL x", "SYMBOL 9999999", "SYMBOL 0xFFFFFF", r"EQ \f(1,2)"):
+            content = word_document(paragraph(inner=field(code(name), run("1/2"))))
+            self.assertEqual([f"[P1] [field {name}]1/2"], lines(content))
+        # A result runs on to the field's end, so whole paragraphs could be put in one.
+        begin, end = field(code(symbol), "|").split("|")
+        content = word_document(
+            paragraph("a", inner=begin), paragraph("\u00a3"), paragraph("b", inner=run("c") + run("\u00a3") + end)
+        )
+        self.assertEqual([f"[P1] a{shown}", "[P2] \u00a3", "[P3] bc\u00a3"], lines(content))
+
+    def test_a_field_inside_another_field_s_code_shows_in_its_place(self) -> None:
+        symbol = field(code("SYMBOL 163"), code("\u00a3"))
+        equation = field(code(r"EQ \f(1,") + symbol + code(")"))
+        page = field(code("PAGE"), code("2"))
+        for inner, expected in (
+            (equation, r"[field EQ \f(1,[field SYMBOL 163])]"),
+            (field(code(r"EQ \f(1,") + page + code(")")), r"[field EQ \f(1,2)]"),
+            (field(code(r"EQ \f(1,") + field(code("PAGE"), run("2")) + code(")")), r"[field EQ \f(1,2)]"),
+            (field(code("IF ") + page + code(' = 2 "a" "b"'), run("a")), "a"),
+            (field(code("IF 1 = 1 ") + symbol, run("a")), "[field SYMBOL 163]a"),
+            (field(code("TOC"), equation + run(" x")), r"[field EQ \f(1,[field SYMBOL 163])] x"),
+            (
+                field(code(r"EQ \f(1,") + '<w:fldSimple w:instr="SYMBOL 163"/>' + code(")")),
+                r"[field EQ \f(1,[field SYMBOL 163])]",
+            ),
+            (
+                field(code(r"EQ \o(") + '<w:r><w:sym w:font="Symbol" w:char="F0A3"/></w:r>' + code(",1)")),
+                r"[field EQ \o([symbol F0A3 of font Symbol],1)]",
+            ),
+        ):
+            with self.subTest(expected=expected, inner=inner):
+                self.assertEqual([f"[P1] so {expected}"], lines(word_document(paragraph("so ", inner=inner))))
+        depth = 10 * sys.getrecursionlimit()
+        begin, end = field(code("EQ ") + "|").split("|")
+        content = word_document(paragraph(inner=begin * depth + end * depth))
+        self.assertEqual([f"[P1] {'[field EQ]' * depth}"], lines(content))
+
+    def test_a_tracked_change_to_a_symbol_or_equation_field_shows_as_one(self) -> None:
+        def inserted(inner: str) -> str:
+            return f'<w:ins w:id="1" w:author="a">{inner}</w:ins>'
+
+        def deleted(inner: str) -> str:
+            return f'<w:del w:id="2" w:author="a">{inner}</w:del>'
+
+        begin, end = field("|").split("|")
+        gone = field(code("SYMBOL 163", "delInstrText"), "<w:r><w:delText>\u00a3</w:delText></w:r>")
+        for inner, expected in (
+            (inserted(field(code("SYMBOL 163"))), "{+[field SYMBOL 163]+}"),
+            (inserted(begin) + inserted(code("SYMBOL 163")) + inserted(end), "{+[field SYMBOL 163]+}"),
+            (inserted(begin + code("SYMBOL 163")) + inserted(end), "{+[field SYMBOL 163]+}"),
+            (deleted(gone), "[-[field SYMBOL 163]-]"),
+            (
+                field(code(r"EQ \f(1,") + deleted(code("2", "delInstrText")) + inserted(code("3")) + code(")")),
+                r"[field EQ \f(1,[-2-]{+3+})]",
+            ),
+            (
+                field(deleted(code("SYMBOL 163", "delInstrText")) + inserted(code("PAGE"))),
+                "[-[field SYMBOL 163-]{+PAGE]+}",
+            ),
+            (
+                field(deleted(code("PAGE", "delInstrText")) + inserted(code("SYMBOL 163"))),
+                "[-[field PAGE-]{+SYMBOL 163]+}",
+            ),
+            (
+                field(inserted(code("PAGE ")) + deleted(code("SYMBOL 163", "delInstrText"))),
+                "{+[field PAGE +}[-SYMBOL 163]-]",
+            ),
+            (
+                inserted(run("x")) + field(deleted(code("SYMBOL 163", "delInstrText")) + inserted(code("PAGE"))),
+                "{+x+}[-[field SYMBOL 163-]{+PAGE]+}",
+            ),
+            *(
+                (
+                    field(code("SYMBOL 16") + deleted(code("3", "delInstrText")) + inserted(code("4")), run(result)),
+                    f"[field SYMBOL 16[-3-]{{+4]+}}{result}",
+                )
+                for result in ("\u00a3", "\u00a4")
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual([f"[P1] so {expected}"], lines(word_document(paragraph("so ", inner=inner))))
+
+    def test_any_other_field_shows_its_result_and_never_its_code(self) -> None:
+        link = field(code(r' HYPERLINK "https://example.com/EQ" '), run("the plan"))
+        for inner, expected in (
+            (link, "the plan"),
+            (field(code(" PAGE "), run("3")), "3"),
+            (field(code(" = 1 + 2 "), run("3")), "3"),
+            (field(code(" EQUIP "), run("3")), "3"),
+            (field(code(" SYMBOLS 163 "), run("3")), "3"),
+            (field(code("PAGE")), ""),
+            (field(""), ""),
+            ('<w:fldSimple w:instr=" PAGE "><w:r><w:t>3</w:t></w:r></w:fldSimple>', "3"),
+            ("<w:fldSimple><w:r><w:t>3</w:t></w:r></w:fldSimple>", "3"),
+        ):
+            with self.subTest(inner=inner):
+                content = word_document(paragraph("see ", inner=inner + run(" now")))
+                self.assertEqual([f"[P1] see {expected} now".replace("  ", " ")], lines(content))
+        begin, end = field(code("TOC"), "|").split("|")
+        content = word_document(paragraph(inner=begin + run("One")), paragraph("Two", inner=end), paragraph("Three"))
+        self.assertEqual(["[P1] One", "[P2] Two", "[P3] Three"], lines(content))
+        # A condition may hold paragraphs of its own in its code.
+        begin, end = field(code('IF 1 = 1 "a') + "|" + code('eq b" "c"'), run("a")).split("|")
+        content = word_document(paragraph(inner=begin), paragraph(inner=end), paragraph(inner=field(code("EQ 1"))))
+        self.assertEqual(["[P2] a", "[P3] [field EQ 1]"], lines(content))
+        cell = f"{paragraph('one')}{paragraph(inner=field(code('PAGE')))}{paragraph('two')}"
+        row = f"<w:tbl><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl>"
+        self.assertEqual(["[P1 R1] | one / two |"], lines(word_document(row)))
+        box = f"<w:r><w:pict><w:txbxContent>{paragraph('box')}</w:txbxContent></w:pict></w:r>"
+        content = word_document(paragraph(inner=field(code("IF ") + run("a") + box, run("b"))))
+        self.assertEqual(["[P1] a / boxb"], lines(content))
+        # A separator and an end that belong to no field are passed over.
+        begin, end = field("|", "").split("|")
+        self.assertEqual(["[P1] a"], lines(word_document(paragraph("a", inner=end))))
+
+    def test_a_blank_run_keeps_the_words_around_it_apart(self) -> None:
+        self.assertEqual(["[P1] Keep one"], lines(word_document(paragraph("Keep", inner=run(" ") + run("one")))))
+
+    def test_an_equation_run_shows_the_alphabet_it_is_drawn_in_and_no_other_property(self) -> None:
+        def shown(properties: str) -> str:
+            drawn = f"<m:r><m:rPr>{properties}</m:rPr><m:t>R</m:t></m:r>"
+            inner = math(math_text("x") + drawn + math_text("=1"))
+            (line,) = lines(word_document(paragraph(inner=inner)))
+            return line.removeprefix("[P1] ")
+
+        for alphabet in ("double-struck", "fraktur", "monospace", "sans-serif", "script"):
+            with self.subTest(alphabet=alphabet):
+                self.assertEqual(
+                    f"[equation x scr={alphabet}(R)=1]", shown(f'<m:scr m:val="{alphabet}"/><m:sty m:val="p"/>')
+                )
+        for properties in (
+            '<m:scr m:val="roman"/>',
+            "<m:scr/>",
+            "<m:lit/>",
+            "<m:nor/>",
+            '<m:sty m:val="b"/>',
+            '<m:brk m:alnAt="1"/>',
+            "<m:aln/>",
+        ):
+            with self.subTest(properties=properties):
+                self.assertEqual("[equation xR=1]", shown(properties))
+        stray = math('<m:rPr><m:scr m:val="script"/></m:rPr>' + math_text("x"))
+        self.assertEqual(["[P1] [equation x]"], lines(word_document(paragraph(inner=stray))))
+        drawn = '<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>L</m:t></m:r>'
+        content = word_document(paragraph(inner=math(f"<m:sSub><m:e>{drawn}</m:e><m:sub>{drawn}</m:sub></m:sSub>")))
+        self.assertEqual(["[P1] [equation sSub(e(scr=script(L)) sub(scr=script(L)))]"], lines(content))
 
     def test_an_equation_nested_past_the_recursion_limit_is_read(self) -> None:
         depth = 10 * sys.getrecursionlimit()
@@ -835,6 +1048,33 @@ class RefusalTests(unittest.TestCase):
                     self.assertRaisesRegex(ExtractionRefused, "holds text outside"),
                 ):
                     extract("docx", word_document(paragraph("shown"), blocks))
+
+    def test_a_symbol_or_equation_field_that_cannot_be_read_whole_is_refused(self) -> None:
+        begin, rest = field("|").split("|")
+        equation = code(r"EQ \f(1,")
+        box = f"<w:r><w:pict><w:txbxContent>{paragraph('box')}</w:txbxContent></w:pict></w:r>"
+        for name, blocks in (
+            ("never ended", (paragraph(inner=begin + equation),)),
+            ("ended in a later paragraph", (paragraph(inner=begin + equation), paragraph(inner=code("2)") + rest))),
+            ("named in a later paragraph", (paragraph(inner=begin), paragraph(inner=equation + rest))),
+            ("a paragraph inside its code", (paragraph(inner=begin + equation + box + code("2)") + rest),)),
+            ("never begun", (paragraph(inner=equation + rest),)),
+            (
+                "never begun, after a condition's code went on past its paragraph",
+                (paragraph(inner=begin + code("IF")), paragraph(inner=rest + equation)),
+            ),
+            ("begun again after its result", (paragraph(inner=field(code("PAGE"), equation)),)),
+            ("inside a field that ends first", (paragraph(inner=f"<w:fldSimple>{begin}{equation}</w:fldSimple>"),)),
+        ):
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(ExtractionRefused, "holds a field whose code cannot be read whole"),
+            ):
+                extract("docx", word_document(paragraph("a"), *blocks))
+        simple = r'<w:fldSimple w:instr="EQ \f(1,2)"/>'
+        for block in (field(equation), simple, f"<w:p>{formerly(field(equation))}</w:p>"):
+            with self.assertRaisesRegex(ExtractionRefused, "holds text outside a paragraph or a table cell"):
+                extract("docx", word_document(paragraph("a"), block))
 
     def test_blank_text_outside_a_paragraph_refuses_nothing(self) -> None:
         blank = '<w:r><w:t xml:space="preserve"> \n </w:t></w:r>'
