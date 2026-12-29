@@ -108,7 +108,6 @@ from console import run_main
 
 import argparse
 import ast
-import contextlib
 import re
 import tempfile
 from collections.abc import Callable, Sequence
@@ -1905,7 +1904,8 @@ def remove_briefs(directory: Path) -> list[str]:
     """Delete a briefs directory this script made: a BRIEFS_PREFIX directory directly in the temporary directory,
     reached through no link, holding the BRIEFS_MARKER that names it and otherwise only Markdown files. Anything else
     is refused and left as it is. The marker goes last, and only once the folder holds nothing else, and it is put back
-    when the folder itself cannot go, so a removal that fails part way can be run again."""
+    when the folder itself cannot go, so a removal that fails part way can be run again; when it cannot be put back, the
+    AuditError says so and that the folder is the user's to delete."""
     temporary = resolved_path(tempfile.gettempdir())
     # A folder a stat cannot examine is named so, never as one this script did not make. A plain directory, no link
     # or junction, resolves to a directory.
@@ -1935,10 +1935,15 @@ def remove_briefs(directory: Path) -> list[str]:
         marker.unlink()
         try:
             resolved.rmdir()
-        except OSError:
-            # Put back, so a rerun still knows the folder as this script's; a failure here leaves the rmdir's reason.
-            with contextlib.suppress(OSError, json_writer.JsonWriteRefused):
+        except OSError as exc:
+            # Put back, so a rerun still knows the folder as this script's.
+            try:
                 mark(resolved)
+            except (OSError, json_writer.JsonWriteRefused) as unmarked:
+                raise AuditError(
+                    f"cannot remove {resolved.as_posix()}: {exc}; its marker {BRIEFS_MARKER} cannot be put back "
+                    f"({unmarked}), so remove-briefs no longer knows the folder: delete it yourself"
+                ) from exc
             raise
     except OSError as exc:
         raise AuditError(f"cannot remove {resolved.as_posix()}: {exc}") from exc
