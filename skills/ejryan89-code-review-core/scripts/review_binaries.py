@@ -22,7 +22,7 @@ from typing import Final, Literal, NamedTuple, NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from diff_paths import unquote
-from git_client import GitClient, GitError, Runner, subprocess_runner
+from git_client import GitClient, GitError, Runner, output_line, subprocess_runner
 from github_client import GitHubError
 
 # The build, project, and installer files a binary's reference is looked for in, as glob patterns over a file's name,
@@ -224,13 +224,31 @@ def gather(
     return facts
 
 
+def _unread_history(client: GitClient, checkout: Path) -> str | None:
+    """Why the checkout's history cannot say what a pull request deleted, or None when git holds the whole of it. A
+    shallow clone's stops at a commit git shows as if it had no parent, so a range read there leaves out a deletion
+    below that commit, and counts as the pull request's own a commit it no longer sees the base reach."""
+    try:
+        answer = output_line(client.output(["rev-parse", "--is-shallow-repository"], directory=checkout))
+    except GitError as exc:
+        return str(exc)
+    if answer == "true":
+        return "the checkout is a shallow clone, whose history is cut short"
+    # A git older than the option prints it back, and exits 0.
+    return None if answer == "false" else f"git answered {answer!r} for whether the checkout is a shallow clone"
+
+
 def checkout_deletions(
     checkout: Path, base: str, head: str, paths: Sequence[str], *, runner: Runner = subprocess_runner
 ) -> dict[str, Deletion]:
     """For each path, the latest commit between `base` and `head` in the checkout that deleted it, as the pull request's
     own commits are those `head` reaches and `base` does not. A merge that leaves out a file one of its parents holds
-    deletes it. A range git cannot read is unknown, naming why. git runs through `runner`, which tests replace."""
+    deletes it. A range git cannot read is unknown, naming why, and so is every path in a checkout whose history is not
+    whole. git runs through `runner`, which tests replace."""
     client = GitClient(runner)
+    unread = _unread_history(client, checkout)
+    if unread is not None:
+        return {path: Deletion("unknown", unread) for path in paths}
     answers: dict[str, Deletion] = {}
     for path in paths:
         try:
