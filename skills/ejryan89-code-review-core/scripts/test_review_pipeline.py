@@ -1278,7 +1278,7 @@ class GenericReviewTests(PipelineFixture):
                     "bytes_read": 0,
                     "searches": 0,
                     # Its reviewer read every line of its diff.
-                    "diff_read": {"lines": 17, "read": 17, "unread": []},
+                    "diff_read": {"lines": 16, "read": 16, "unread": []},
                 }
             ],
             record["review"]["reviewers"],
@@ -2576,14 +2576,14 @@ class PendingAttemptTests(PipelineFixture):
         with self.subTest("attempt 0, a valid result owing lines"):
             ready = self.prepare_now(force=True)
             role = ready["roles"][0]
-            self.tracked(role, last=16)
+            self.tracked(role, last=15)
             self.write_role_result(role, findings=[self.finding()], claimed=False)
             self.assertEqual((0, running), self.check(ready))
             self.assertEqual(0, self.attempts(ready))
         with self.subTest("attempt 1, the last, owing lines"):
             ready = self.prepare_now(force=True)
             retry = self.set_aside(ready)
-            self.tracked(retry, last=16)
+            self.tracked(retry, last=15)
             self.write_role_result(retry, findings=[self.finding()], claimed=False)
             self.assertEqual((0, running), self.check(ready))
             self.assertEqual(1, self.attempts(ready))
@@ -2593,7 +2593,7 @@ class PendingAttemptTests(PipelineFixture):
             code, _, err = self.run_main("finalize", "--run", str(ready["run"]))
             self.assertEqual(0, code, err)
             [reviewer] = archived_record(self.archive, 12)["review"]["reviewers"]
-            self.assertEqual({"lines": 17, "read": 16, "unread": [[17, 17]]}, reviewer["diff_read"])
+            self.assertEqual({"lines": 16, "read": 15, "unread": [[16, 16]]}, reviewer["diff_read"])
 
     def test_a_settled_result_is_accepted_while_its_reviewer_is_still_running(self) -> None:
         ready = self.prepare_now()
@@ -2648,7 +2648,7 @@ class PendingAttemptTests(PipelineFixture):
     def test_wait_reviewers_stops_waiting_on_a_reviewer_that_ended_owing_lines(self) -> None:
         ready = self.start()
         role = ready["roles"][0]
-        self.tracked(role, last=16)
+        self.tracked(role, last=15)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 5s\n", ""), self.wait(ready))
         self.ended(role)
@@ -4644,7 +4644,7 @@ class GuardClaimTests(PipelineFixture):
         }
         self.assertIn("set this reviewer's role aside", guard.decide(event) or "")
         # The log holds only the reviewer's read of its whole diff, from before check set it aside.
-        self.assertEqual('{"diff": [1, 18, 18]}\n', guard.read_log(run, role["id"], 0).read_text(encoding="utf-8"))
+        self.assertEqual('{"diff": [1, 17, 17]}\n', guard.read_log(run, role["id"], 0).read_text(encoding="utf-8"))
         self.assertFalse(guard.claimed(run, role["id"], 1))
         state = review_run.load_run(run)
         self.assertEqual({role["id"]: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [role["id"]]))
@@ -4898,7 +4898,7 @@ class GuardClaimTests(PipelineFixture):
         }
         self.assertIn("set this reviewer's role aside", guard.decide(event) or "")
         # Each log holds only its own reviewer's read of its whole diff.
-        whole = '{"diff": [1, 18, 18]}\n'
+        whole = '{"diff": [1, 17, 17]}\n'
         self.assertEqual(
             (whole, whole),
             tuple(guard.read_log(run, role["id"], attempt).read_text(encoding="utf-8") for attempt in (0, 1)),
@@ -4928,7 +4928,7 @@ class DiffReadTests(PipelineFixture):
     """Where the reviewer guard counts reads, a reviewer that did not read every line of its DIFF_FILE is told the lines
     it left by its self-check, its role is run again once by check, and a last attempt that still left lines is
     accepted and recorded as not read in full: the review is INCOMPLETE and its report names the lines. The fixture's
-    generic reviewer has a diff of 17 lines, which Read numbers 18, the last the empty one after its final LF."""
+    generic reviewer has a diff of 16 lines, which Read numbers 17, the last the empty one after its final LF."""
 
     FIRST = "a71dab35ebc1b97eb"
     SECOND = "a73176509870d6114"
@@ -4954,7 +4954,7 @@ class DiffReadTests(PipelineFixture):
         return next(str(entry["diff_file"]) for entry in self.state(role)["roles"] if entry["id"] == role["id"])
 
     def read_lines(
-        self, role: Mapping[str, Any], agent: str, first: int, last: int, total: int = 18, content: str | None = None
+        self, role: Mapping[str, Any], agent: str, first: int, last: int, total: int = 17, content: str | None = None
     ) -> None:
         """The guard's PostToolUse hook counting a Read of lines `first` to `last` of the role's DIFF_FILE, which Read
         numbers `total` lines, returning `content`, by default those lines as Read returns them."""
@@ -4996,7 +4996,7 @@ class DiffReadTests(PipelineFixture):
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_role(role, self.FIRST)
         self.read_lines(role, self.FIRST, 1, 10)
-        self.read_lines(role, self.FIRST, 6, 18)
+        self.read_lines(role, self.FIRST, 6, 17)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
@@ -5007,7 +5007,7 @@ class DiffReadTests(PipelineFixture):
             f"flagged=0 addressed=0 diff=full {report_path}",
             line,
         )
-        self.assertEqual({"lines": 17, "read": 17, "unread": []}, reviewer["diff_read"])
+        self.assertEqual({"lines": 16, "read": 16, "unread": []}, reviewer["diff_read"])
         self.assertEqual(5, archived_record(self.archive, 12)["schema_version"])
         self.assertNotIn("Diff not read in full", report)
         self.assertNotIn("Diff read not counted", report)
@@ -5019,7 +5019,7 @@ class DiffReadTests(PipelineFixture):
         self.read_lines(role, self.FIRST, 1, 5)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         reason = (
-            "the reviewer has not read lines 6-17 of its DIFF_FILE's 17 lines; read them, in pages with Read's offset "
+            "the reviewer has not read lines 6-16 of its DIFF_FILE's 16 lines; read them, in pages with Read's offset "
             "and limit, before you conclude"
         )
         self.assertEqual(
@@ -5027,7 +5027,7 @@ class DiffReadTests(PipelineFixture):
             self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2],
         )
         # Once the reviewer reads the rest, the self-check passes.
-        self.read_lines(role, self.FIRST, 6, 18)
+        self.read_lines(role, self.FIRST, 6, 17)
         self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
 
     def test_check_runs_a_partial_read_again_once_then_records_the_lines_its_last_attempt_left(self) -> None:
@@ -5039,7 +5039,7 @@ class DiffReadTests(PipelineFixture):
         code, out, _ = self.run_main("check", "--run", str(run))
         retry = self.current(ready)
         reason = (
-            "the reviewer has not read lines 6-17 of its DIFF_FILE's 17 lines; read them, in pages with Read's offset "
+            "the reviewer has not read lines 6-16 of its DIFF_FILE's 16 lines; read them, in pages with Read's offset "
             "and limit, before you conclude; rerun the role"
         )
         self.assertEqual((1, f"RETRY {SELECTOR} generic-review {retry['prompt_file']} {reason}\n"), (code, out))
@@ -5047,7 +5047,7 @@ class DiffReadTests(PipelineFixture):
         # which only the first read, stay unread.
         self.claim_role(retry, self.SECOND)
         self.read_lines(retry, self.SECOND, 1, 3)
-        self.read_lines(retry, self.SECOND, 8, 18)
+        self.read_lines(retry, self.SECOND, 8, 17)
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         line, reviewer, report = self.recorded(run)
@@ -5057,9 +5057,9 @@ class DiffReadTests(PipelineFixture):
             f"flagged=0 addressed=0 diff=partial {report_path}",
             line,
         )
-        self.assertEqual({"lines": 17, "read": 13, "unread": [[4, 7]]}, reviewer["diff_read"])
+        self.assertEqual({"lines": 16, "read": 12, "unread": [[4, 7]]}, reviewer["diff_read"])
         self.assertIn(
-            "> **Diff not read in full:** `generic-review` read 13 of its 17 diff lines, not lines 4-7.\n", report
+            "> **Diff not read in full:** `generic-review` read 12 of its 16 diff lines, not lines 4-7.\n", report
         )
 
     def test_a_must_fix_still_requests_changes_whatever_the_diff_read(self) -> None:
@@ -5076,25 +5076,25 @@ class DiffReadTests(PipelineFixture):
         line, reviewer, report = self.recorded(run)
         self.assertIn(" verdict=CHANGES_REQUESTED ", line)
         self.assertIn(" diff=partial ", line)
-        self.assertEqual({"lines": 17, "read": 1, "unread": [[2, 17]]}, reviewer["diff_read"])
+        self.assertEqual({"lines": 16, "read": 1, "unread": [[2, 16]]}, reviewer["diff_read"])
         self.assertIn(
-            "> **Diff not read in full:** `generic-review` read 1 of its 17 diff lines, not lines 2-17.", report
+            "> **Diff not read in full:** `generic-review` read 1 of its 16 diff lines, not lines 2-16.", report
         )
 
     def test_a_read_that_numbered_the_diff_otherwise_is_recorded_never_retried(self) -> None:
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 19, total=19)
+        self.read_lines(role, self.FIRST, 1, 18, total=18)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         line, reviewer, report = self.recorded(run)
         self.assertIn(" verdict=INCOMPLETE ", line)
         self.assertIn(" diff=partial ", line)
-        self.assertEqual({"lines": 17, "read": 0, "unread": [[1, 17]], "mismatched": True}, reviewer["diff_read"])
+        self.assertEqual({"lines": 16, "read": 0, "unread": [[1, 16]], "mismatched": True}, reviewer["diff_read"])
         self.assertIn(
-            "> **Diff not read in full:** `generic-review` read 0 of its 17 diff lines, not lines 1-17 (a Read "
+            "> **Diff not read in full:** `generic-review` read 0 of its 16 diff lines, not lines 1-16 (a Read "
             "numbered its diff with another line count, so that read could not be counted).",
             report,
         )
@@ -5126,7 +5126,7 @@ class DiffReadTests(PipelineFixture):
         state = self.state(role)
         diff = Path(state["roles"][0]["diff_file"])
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 18)
+        self.read_lines(role, self.FIRST, 1, 17)
         diff.write_bytes(b"")
         with self.assertRaises(review_run.PipelineError) as caught:
             review_dispatch.diff_coverage(run, state, state["roles"][0])
@@ -5137,14 +5137,14 @@ class DiffReadTests(PipelineFixture):
         run, role = Path(ready["run"]), ready["roles"][0]
         state = self.state(role)
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 16)
+        self.read_lines(role, self.FIRST, 1, 15)
         self.assertEqual(
-            {"lines": 17, "read": 16, "unread": [[17, 17]]},
+            {"lines": 16, "read": 15, "unread": [[16, 16]]},
             review_dispatch.diff_coverage(run, state, state["roles"][0]),
         )
-        self.read_lines(role, self.FIRST, 17, 18)
+        self.read_lines(role, self.FIRST, 16, 17)
         self.assertEqual(
-            {"lines": 17, "read": 17, "unread": []}, review_dispatch.diff_coverage(run, state, state["roles"][0])
+            {"lines": 16, "read": 16, "unread": []}, review_dispatch.diff_coverage(run, state, state["roles"][0])
         )
 
     def progress(self, run: Path, role: Mapping[str, Any], now: float = 0.0, started: float | None = None) -> Any:
@@ -5161,7 +5161,7 @@ class DiffReadTests(PipelineFixture):
         return code, out
 
     LINE_17_OWED = (
-        "INVALID generic-review: the reviewer has not read line 17 of its DIFF_FILE's 17 lines; read them, in pages "
+        "INVALID generic-review: the reviewer has not read line 16 of its DIFF_FILE's 16 lines; read them, in pages "
         "with Read's offset and limit, before you conclude, then run this check again\n"
     )
 
@@ -5171,11 +5171,11 @@ class DiffReadTests(PipelineFixture):
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 16)
+        self.read_lines(role, self.FIRST, 1, 15)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, role))
         self.assertEqual(("running", 0), self.progress(run, role))
-        self.read_lines(role, self.FIRST, 17, 18)
+        self.read_lines(role, self.FIRST, 16, 17)
         self.assertEqual((0, "VALID\n"), self.self_check(run, role))
         self.assertEqual(("ready", 0), self.progress(run, role))
 
@@ -5190,30 +5190,30 @@ class DiffReadTests(PipelineFixture):
         self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
         retry = self.current(ready)
         self.claim_role(retry, self.SECOND)
-        self.read_lines(retry, self.SECOND, 1, 16)
+        self.read_lines(retry, self.SECOND, 1, 15)
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
         self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, retry, "--attempt", "1"))
         self.assertEqual(("running", 0), self.progress(run, retry))
-        self.read_lines(retry, self.SECOND, 17, 18)
+        self.read_lines(retry, self.SECOND, 16, 17)
         self.assertEqual(("ready", 0), self.progress(run, retry))
 
     def test_a_reviewer_that_still_owes_lines_at_the_limit_is_overdue(self) -> None:
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 16)
+        self.read_lines(role, self.FIRST, 1, 15)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual(("overdue", 3600), self.progress(run, role, now=3600.0, started=0.0))
 
     def test_a_line_no_read_can_mend_is_neither_asked_for_nor_retried_and_is_recorded_unread(self) -> None:
-        # A Read that starts at line 17 and returns it cut: Read cannot start inside a line, so a further Read returns
+        # A Read that starts at line 16 and returns it cut: Read cannot start inside a line, so a further Read returns
         # the same text, and the line stays unread in the record without holding the reviewer or its role.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 16)
-        cut = returned_text(Path(self.diff_file(role)), 17, 17)[:3]
-        self.read_lines(role, self.FIRST, 17, 18, content=cut)
+        self.read_lines(role, self.FIRST, 1, 15)
+        cut = returned_text(Path(self.diff_file(role)), 16, 16)[:3]
+        self.read_lines(role, self.FIRST, 16, 17, content=cut)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, "VALID\n"), self.self_check(run, role))
         self.assertEqual(("ready", 0), self.progress(run, role))
@@ -5225,17 +5225,17 @@ class DiffReadTests(PipelineFixture):
             f"flagged=0 addressed=0 diff=partial {report_path}",
             line,
         )
-        self.assertEqual({"lines": 17, "read": 16, "unread": [[17, 17]]}, reviewer["diff_read"])
+        self.assertEqual({"lines": 16, "read": 15, "unread": [[16, 16]]}, reviewer["diff_read"])
 
     def test_a_settled_line_inside_an_unread_range_splits_it_around_the_line(self) -> None:
         # The owed lines are the unread ones less each settled line, so one settled inside a range leaves the lines
         # before it and the lines after it, each a range of its own; one at either end only shortens the range.
         cases = [
-            ([[5, 17]], {9}, [[5, 8], [10, 17]]),
-            ([[5, 17]], {5}, [[6, 17]]),
-            ([[5, 17]], {17}, [[5, 16]]),
-            ([[5, 17]], {9, 10}, [[5, 8], [11, 17]]),
-            ([[5, 17]], {4, 18}, [[5, 17]]),
+            ([[5, 16]], {9}, [[5, 8], [10, 16]]),
+            ([[5, 16]], {5}, [[6, 16]]),
+            ([[5, 16]], {16}, [[5, 15]]),
+            ([[5, 16]], {9, 10}, [[5, 8], [11, 16]]),
+            ([[5, 16]], {4, 17}, [[5, 16]]),
         ]
         for unread, settled, owed in cases:
             with self.subTest(unread=unread, settled=settled):
@@ -5247,10 +5247,10 @@ class DiffReadTests(PipelineFixture):
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_role(role, self.FIRST)
-        self.read_lines(role, self.FIRST, 1, 16)
+        self.read_lines(role, self.FIRST, 1, 15)
         log = guard.read_log(run, role["id"], 0)
         with log.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"unmatched": [17, 19]}) + "\n")
+            handle.write(json.dumps({"unmatched": [16, 18]}) + "\n")
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, role))
 
@@ -8271,6 +8271,8 @@ class ReviewerSourceTests(PipelineFixture):
                 "results": {},
                 "notes": [],
                 "services": review_run.Services(),
+                "exclude": [],
+                "unreviewed_suffixes": [],
             }
             with (
                 mock.patch.object(review_reviewer_setup, "condition_reads", return_value=None),
@@ -9974,6 +9976,27 @@ class SnapshotSizeTests(PipelineFixture):
                 snapshot = [line for line in out.splitlines() if line.startswith(f"SNAPSHOT {head[:12]} ")]
                 self.assertEqual(1, len(snapshot), out)
                 self.assertTrue(snapshot[0].endswith(f" excluded=agent-instruction:3,{reason}:1"), snapshot)
+
+    def test_a_condition_reads_the_reason_a_configured_suffix_gives_in_validation_and_in_a_review(self) -> None:
+        # The condition opens only where the snapshot it runs on found the oversized package binary by its suffix.
+        manifest = self.local_manifest()
+        (manifest.parent / "window.py").write_text(
+            "import json, sys\nfrom pathlib import Path\n"
+            "snapshot = json.loads((Path(sys.argv[2]) / 'source-snapshot.json').read_text(encoding='utf-8'))\n"
+            "sys.exit(0 if snapshot['excluded_paths'].get('models/net.onnx') == 'binary' else 1)\n",
+            encoding="utf-8",
+        )
+        limit = 2 * review_runtime.BINARY_PROBE_BYTES
+        self.push({"models/net.onnx": "ONNX\0" + "x" * limit})
+        self.configure(
+            self.skill_reviewer(".claude/agents/team-review.md", manifest=str(manifest)), unreviewed_suffixes=[".onnx"]
+        )
+        with mock.patch.object(review_runtime, "MAX_CHANGED_FILE_BYTES", limit):
+            code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--pull", "12")
+            roles = [role["id"] for role in self.prepare()["roles"]]
+        self.assertEqual(0, code, err)
+        self.assertIn("python-reviewer", roles)
+        self.assertIn("CONDITION window open", out.splitlines())
 
     def test_validate_reviewer_refuses_a_configured_exclusion_over_a_file_the_reviewer_declares(self) -> None:
         reviewer = self.skill_reviewer(".claude/agents/team-review.md", manifest=str(self.local_manifest()))

@@ -481,7 +481,8 @@ def _route_condition(
     results: dict[str, bool],
     notes: list[str],
     services: Services,
-    exclude: Sequence[str] = (),
+    exclude: Sequence[str],
+    unreviewed_suffixes: Sequence[str],
 ) -> bool:
     """Evaluate one routing condition on the pull request's source snapshot, taken on first use as a review takes it,
     and record it: lazy, holding the paths the conditions routing runs declare they read, when each declares them.
@@ -499,6 +500,7 @@ def _route_condition(
             changed_paths=changed,
             upfront=None if reads is None else lazy_upfront(reads),
             exclude=exclude,
+            unreviewed_suffixes=unreviewed_suffixes,
         )
     work.mkdir(exist_ok=True)
     output = work / f"{name}.txt"
@@ -610,6 +612,7 @@ def validate_reviewer(
                 diff_file,
                 services,
                 exclude,
+                suffixes,
                 default_effort,
                 default_model,
                 pull["title"],
@@ -674,6 +677,7 @@ class _Routing(NamedTuple):
     diff_file: Path  # the pull request's diff, which a condition script is given
     services: Services
     exclude: Sequence[str]
+    unreviewed_suffixes: Sequence[str]
     default_effort: str | None  # the configuration's reviewer_effort, which a specialist without its own effort gets
     default_model: str | None  # the configuration's reviewer_model, which a specialist naming no model gets
     title: str  # the pull request's title, whose type a specialist's title_types are held to
@@ -707,6 +711,7 @@ def _routing_lines(
         notes=notes,
         services=routing.services,
         exclude=routing.exclude,
+        unreviewed_suffixes=routing.unreviewed_suffixes,
     )
     routes = route(manifest, changed, condition, renamed, title=routing.title)
     lines = [
