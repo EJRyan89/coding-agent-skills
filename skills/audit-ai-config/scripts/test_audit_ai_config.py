@@ -338,6 +338,48 @@ AGENTS_TEXT = "# Instructions\n\nRun the tests before a pull request.\n"
 REDIRECT_TO_NOTHING = " — AGENTS.md redirects to CLAUDE.md, which is missing, so it adds none"
 
 
+CODEX_FALLBACK = "project_doc_fallback_filenames"
+CODEX_NESTED = "only a session started in or below the folder of a nested file loads that file"
+
+
+def _nested_expected(at_root: str, severity: str, named: list[str | None]) -> set[tuple[str, str | None, str]]:
+    """The severity, path, and message for Codex, Copilot CLI, and the cloud agent, where the finding names the nested
+    files in `named`, one listing for each, or None for no nested source."""
+    codex, cli, cloud = named
+    applies = "nested files apply only to work in their part of the repository"
+    redirect = "AGENTS.md redirects to CLAUDE.md, which is missing"
+    if at_root == "nothing":
+        no_file = "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md"
+        copilot = "{}: no instruction sources at the root — " + applies + ": {}"
+        return {
+            (severity, None, f"{no_file} at the root — {CODEX_NESTED}: {codex}")
+            if codex
+            else (severity, None, f"{no_file} — no instructions available"),
+            ("INFO", None, copilot.format("Copilot CLI/app", cli))
+            if cli
+            else (severity, None, "Copilot CLI/app: no instruction sources available"),
+            ("INFO", None, copilot.format("Cloud agent", cloud))
+            if cloud
+            else (
+                severity,
+                None,
+                "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
+            ),
+        }
+    gemini = at_root == "redirect and GEMINI.md"
+    unknown = ", and GitHub's pages do not say whether it or the GEMINI.md beside it is read" if gemini else ""
+    all_loaded = f"the redirect {'may be' if gemini else 'is'} all Cloud agent loads"
+    codex_tail = f"{CODEX_NESTED}: {codex}" if codex else "the redirect is all Codex loads"
+    cli_tail = f"{applies}: {cli}" if cli else "the redirect is all Copilot CLI/app loads"
+    return {
+        (severity, "AGENTS.md", f"Codex: {redirect} — {codex_tail}"),
+        ("INFO", None, f"Copilot CLI/app: effective sources: GEMINI.md — {redirect}, so it adds none")
+        if gemini
+        else (severity, "AGENTS.md", f"Copilot CLI/app: {redirect} — {cli_tail}"),
+        (severity, "AGENTS.md", f"Cloud agent: {redirect}{unknown} — {f'{applies}: {cloud}' if cloud else all_loaded}"),
+    }
+
+
 class LayoutsOutsideTheSchemeTests(unittest.TestCase):
     """The generator scheme's classification selects only the scheme's own checks: every agent-support check runs on
     any repository with configuration to read, whatever its layout."""
@@ -746,59 +788,76 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         self.assertEqual("COMPLIANT", result.result)
 
     def test_nested_files_alone_are_named_with_where_they_apply(self) -> None:
-        scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
-        none = {
-            "Codex": "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available",
-            "Copilot CLI/app": "Copilot CLI/app: no instruction sources available",
-            "Cloud agent": "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no "
-            "instructions available",
-        }
-        codex = (
-            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — only a session started in or below "
-            "the folder of a nested file loads it: {}"
-        )
-        copilot = (
-            "{}: no instruction sources at the root — nested files apply only to work in their part of the "
-            "repository: {}"
-        )
-        both = "api/AGENTS.md, web/AGENTS.md"
+        # Each row: what the nested files hold, and the ones the finding names for Codex, Copilot CLI, and the cloud
+        # agent. Each is tried with no root file, with a root redirect to nothing, and with a GEMINI.md beside that.
+        text, blank, redirect = AGENTS_TEXT, " \n\t\n", REDIRECTING_AGENTS
+        agents, override, claude = "api/AGENTS.md", "api/AGENTS.override.md", "api/CLAUDE.md"
+        config, deep = ".codex/config.toml", "api/v1/AGENTS.md"
+        both = f"{agents}, web/AGENTS.md"
         many = [f"p{number}/AGENTS.md" for number in range(7)]
-        for names, codex_files, cli_files, cloud_files in (
-            (["api/AGENTS.md", "web/AGENTS.md"], both, both, both),
-            (["api/AGENTS.override.md", "api/AGENTS.md"], "api/AGENTS.override.md", "api/AGENTS.md", "api/AGENTS.md"),
-            (["api/AGENTS.override.md"], "api/AGENTS.override.md", None, None),
-            (["api/CLAUDE.md"], None, "api/CLAUDE.md", None),
-            (["api/GEMINI.md"], None, "api/GEMINI.md", None),
-            (["api/.github/copilot-instructions.md"], None, "api/.github/copilot-instructions.md", None),
-            (["api/copilot-instructions.md"], None, None, None),
-            (["node_modules/api/AGENTS.md"], None, None, None),
-            ([], None, None, None),
-            (many, *([", ".join(many[:5]) + ", and 2 more"] * 3)),
+        rows: list[tuple[dict[str, str | bytes], str | None, str | None, str | None]] = [
+            ({agents: text, "web/AGENTS.md": text}, both, both, both),
+            ({override: text, agents: text}, override, agents, agents),
+            ({override: text}, override, None, None),
+            ({claude: text}, None, claude, None),
+            ({"api/GEMINI.md": text}, None, "api/GEMINI.md", None),
+            ({"api/.github/copilot-instructions.md": text}, None, "api/.github/copilot-instructions.md", None),
+            ({"api/copilot-instructions.md": text}, None, None, None),
+            ({"node_modules/api/AGENTS.md": text}, None, None, None),
+            ({}, None, None, None),
+            (dict.fromkeys(many, text), *([", ".join(many[:5]) + ", and 2 more"] * 3)),
+            # The names .codex/config.toml gives Codex, after its own two in each folder.
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text}, "api/TEAM.md", None, None),
+            ({config: f'{CODEX_FALLBACK} = ["CLAUDE.md"]\n', claude: text}, claude, claude, None),
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text, agents: text}, *([agents] * 3)),
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": blank}, None, None, None),
+            # Whitespace gives no instructions, and Codex tries no other name after it.
+            ({agents: blank}, None, None, None),
+            ({claude: blank}, None, None, None),
+            ({override: blank, agents: text}, None, agents, agents),
+            # A redirect is a source only while the CLAUDE.md it names is beside it or in a folder above.
+            ({agents: redirect}, None, None, None),
+            ({agents: redirect, "web/CLAUDE.md": text}, None, "web/CLAUDE.md", None),
+            ({agents: redirect, claude: text}, agents, f"{agents}, {claude}", agents),
+            ({agents: redirect, "api/.claude/CLAUDE.md": text}, agents, f"api/.claude/CLAUDE.md, {agents}", agents),
+            ({deep: redirect, claude: text}, deep, f"{claude}, {deep}", deep),
+            # As at the root, a file the audit cannot decode counts as one that holds text.
+            ({agents: b"\xff\xfe"}, agents, agents, agents),
+        ]
+        for files, *named in rows:
+            for at_root in ("nothing", "redirect", "redirect and GEMINI.md"):
+                for scheme, severity in ((False, "WARNING"), (True, "ERROR")):
+                    with self.subTest(files=files, at_root=at_root, scheme=scheme):
+                        self._assert_nested_named(files, at_root, scheme, _nested_expected(at_root, severity, named))
+
+    def _assert_nested_named(
+        self, files: dict[str, str | bytes], at_root: str, scheme: bool, expected: set[tuple[str, str | None, str]]
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _write_fixture(root, files)
+            if at_root != "nothing":
+                _write_fixture(root, {"AGENTS.md": REDIRECTING_AGENTS})
+            if at_root == "redirect and GEMINI.md":
+                _write_fixture(root, {"GEMINI.md": AGENTS_TEXT})
+            scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
+            found = audit.check_instruction_layering(root, scope, scheme=scheme)
+        agents = ("Codex:", "Copilot CLI/app:", "Cloud agent:")
+        self.assertEqual(expected, {(f.severity, f.path, f.message) for f in found if f.message.startswith(agents)})
+
+    def test_an_empty_root_file_codex_skips_names_the_nested_files_too(self) -> None:
+        skipped = "Codex: the root AGENTS.md is empty — Codex chooses it, skips it, and loads no root instructions"
+        for files, tail in (
+            ({"api/AGENTS.md": AGENTS_TEXT}, f"; {CODEX_NESTED}: api/AGENTS.md"),
+            ({"api/AGENTS.md": " \n"}, ""),
         ):
-            for scheme, severity in ((False, "WARNING"), (True, "ERROR")):
-                with self.subTest(names=names, scheme=scheme), tempfile.TemporaryDirectory() as folder:
-                    root = Path(folder)
-                    _write_fixture(root, dict.fromkeys(names, AGENTS_TEXT))
-                    found = audit.check_instruction_layering(root, scope, scheme=scheme)
-                    expected = {
-                        (severity, codex.format(codex_files) if codex_files else none["Codex"]),
-                        *(
-                            ("INFO", copilot.format(agent, files)) if files else (severity, none[agent])
-                            for agent, files in (("Copilot CLI/app", cli_files), ("Cloud agent", cloud_files))
-                        ),
-                    }
-                    self.assertEqual(
-                        expected,
-                        {(f.severity, f.message) for f in found if f.message.startswith(tuple(none))} & expected,
-                    )
-                    self.assertEqual(
-                        [],
-                        [
-                            f.message
-                            for f in found
-                            if f.message in none.values() and (severity, f.message) not in expected
-                        ],
-                    )
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {"AGENTS.md": " \n", **files})
+                found = audit.check_instruction_layering(root, {"runtimes": ["codex"]}, scheme=False)
+                self.assertEqual(
+                    [("WARNING", "AGENTS.md", skipped + tail)], [(f.severity, f.path, f.message) for f in found]
+                )
 
     def test_a_nested_file_beside_a_root_one_changes_no_root_finding(self) -> None:
         scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
