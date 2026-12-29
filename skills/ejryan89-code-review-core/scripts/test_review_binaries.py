@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import review_binaries
+from git_client import GitResult
 from review_binaries import Deletion
 from test_git_client import signed_commit
 
@@ -448,6 +450,137 @@ def test_the_checkout_route_answers_unknown_when_git_cannot_read_the_range(tmp_p
     assert answers["native/Foo.dll"].detail
 
 
+def shallow_clone(origin: Path, directory: Path, depth: int) -> Path:
+    """A clone of every branch of `origin`, each cut `depth` commits below its tip. The address is a URL, since git
+    ignores the depth when it copies a path."""
+    git(origin, "clone", "-q", "--depth", str(depth), "--no-single-branch", origin.as_uri(), str(directory))
+    return directory
+
+
+def test_a_shallow_checkout_that_lacks_the_deletion_answers_unknown_and_never_no(tmp_path: Path) -> None:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    base = branched(origin)
+    add_tool(origin)
+    removed = remove_tool(origin)
+    (origin / "other.dll").write_bytes(b"MZ\0\2")
+    git(origin, "add", "other.dll")
+    add_tool(origin)
+    head = git(origin, "rev-parse", "HEAD")
+    whole = review_binaries.checkout_deletions(origin, base, head, ["other.dll", "tool.dll"])
+    assert whole == {"other.dll": Deletion("no", ""), "tool.dll": Deletion("yes", removed)}
+    checkout = shallow_clone(origin, tmp_path / "checkout", depth=1)
+    assert git(checkout, "log", "--format=%H", f"{base}..{head}") == head, "the clone holds the range's last commit"
+    answers = review_binaries.checkout_deletions(checkout, base, head, ["other.dll", "tool.dll"])
+    assert {path: deletion.state for path, deletion in answers.items()} == {
+        "other.dll": "unknown",
+        "tool.dll": "unknown",
+    }
+    assert all("shallow" in deletion.detail for deletion in answers.values())
+
+
+def test_a_shallow_checkout_that_takes_a_base_commit_for_the_branch_s_answers_unknown_and_never_yes(
+    tmp_path: Path,
+) -> None:
+    # The base branch deleted the tool before the branch was cut. The clone's history of the base stops above that
+    # commit, so git no longer knows that the base reaches it and lists it among the pull request's own.
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    add_tool(origin)
+    remove_tool(origin)
+    git(origin, "switch", "-q", "-c", "topic")
+    add_tool(origin)
+    head = git(origin, "rev-parse", "HEAD")
+    git(origin, "switch", "-q", "main")
+    for later in ("one", "two", "three"):
+        git(origin, "commit", "-q", "--allow-empty", "-m", later)
+    base = git(origin, "rev-parse", "HEAD")
+    whole = review_binaries.checkout_deletions(origin, base, head, ["tool.dll"])
+    assert whole == {"tool.dll": Deletion("no", "")}
+    checkout = shallow_clone(origin, tmp_path / "checkout", depth=3)
+    answers = review_binaries.checkout_deletions(checkout, base, head, ["tool.dll"])
+    assert answers["tool.dll"].state == "unknown"
+    assert "shallow" in answers["tool.dll"].detail
+
+
+def test_a_shallow_checkout_answers_once_its_history_is_fetched(tmp_path: Path) -> None:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    base = branched(origin)
+    add_tool(origin)
+    head = git(origin, "rev-parse", "HEAD")
+    checkout = shallow_clone(origin, tmp_path / "checkout", depth=1)
+    git(checkout, "fetch", "-q", "--unshallow")
+    answers = review_binaries.checkout_deletions(checkout, base, head, ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("no", "")}
+
+
+@pytest.mark.parametrize("answer", ["", "--is-shallow-repository\n"])
+def test_the_checkout_route_answers_unknown_when_git_does_not_say_whether_it_is_shallow(
+    tmp_path: Path, answer: str
+) -> None:
+    # A git older than the option prints it back and exits 0.
+    calls: list[list[str]] = []
+
+    def runner(arguments: Sequence[str], timeout: float) -> GitResult:
+        calls.append(list(arguments))
+        return GitResult(0, answer, "")
+
+    paths = ["native/Bar.dll", "native/Foo.dll"]
+    answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, paths, runner=runner)
+    assert list(answers) == paths
+    assert {deletion.state for deletion in answers.values()} == {"unknown"}
+    assert all(repr(answer.strip()) in deletion.detail for deletion in answers.values())
+    assert len(calls) == 1, "no history is read"
+
+
+def test_the_checkout_route_answers_unknown_for_every_path_when_git_cannot_say_whether_it_is_shallow(
+    tmp_path: Path,
+) -> None:
+    calls: list[list[str]] = []
+
+    def runner(arguments: Sequence[str], timeout: float) -> GitResult:
+        calls.append(list(arguments))
+        return GitResult(128, "", "fatal: not a git repository\n")
+
+    paths = ["native/Bar.dll", "native/Foo.dll"]
+    answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, paths, runner=runner)
+    assert list(answers) == paths
+    assert {deletion.state for deletion in answers.values()} == {"unknown"}
+    assert all("not a git repository" in deletion.detail for deletion in answers.values())
+    assert ["log" in call for call in calls] == [False], "no history is read"
+
+
+def test_the_checkout_route_reads_past_a_replacement_that_hides_the_deletion(tmp_path: Path) -> None:
+    base = branched(tmp_path)
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    add_tool(tmp_path)
+    head = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "replace", "--graft", head, base)
+    assert git(tmp_path, "rev-list", f"{base}..{head}") == head, "git passes over the deletion"
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", removed)}
+
+
+def test_the_checkout_route_reads_past_a_replacement_that_cuts_the_base_s_history(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "-c", "topic")
+    add_tool(tmp_path)
+    head = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "later")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "replace", "--graft", base)
+    listed = git(tmp_path, "rev-list", f"{base}..{head}").splitlines()
+    assert removed in listed, "git takes the base's commit for the branch's"
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("no", "")}
+
+
 def test_the_github_route_finds_a_deletion_among_the_pull_request_s_own_commits() -> None:
     pull_commits = ["c1", "c2", "c3"]
     path_commits = {"native/Foo.dll": ["c3", "c2", "c1", "old-base-commit"], "native/Bar.dll": ["c1"]}
@@ -798,17 +931,13 @@ def test_a_repository_s_own_globs_add_build_files_to_the_suite_s() -> None:
 
 
 def test_the_checkout_route_runs_git_through_the_runner_it_is_given(tmp_path: Path) -> None:
-    from collections.abc import Sequence
-
-    from git_client import GitResult
-
     calls: list[list[str]] = []
 
     def runner(arguments: Sequence[str], timeout: float) -> GitResult:
         calls.append(list(arguments))
-        return GitResult(0, "", "")
+        return GitResult(0, "false\n" if "--is-shallow-repository" in arguments else "", "")
 
     answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, ["native/Foo.dll"], runner=runner)
     assert answers == {"native/Foo.dll": Deletion("no", "")}
-    assert len(calls) == 1
-    assert calls[0][-3:] == [f"{'a' * 40}..{'b' * 40}", "--", ":(literal)native/Foo.dll"]
+    assert len(calls) == 2
+    assert calls[1][-3:] == [f"{'a' * 40}..{'b' * 40}", "--", ":(literal)native/Foo.dll"]
