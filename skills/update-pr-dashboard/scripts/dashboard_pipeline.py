@@ -388,6 +388,11 @@ def _profile_name(value: Any) -> str | None:
     return READ.string(value, "author.name", empty=True).strip() or None
 
 
+def _commit_oid(value: Any, field: str) -> Any:
+    """The commit ID a commit GitHub answers holds, or None for a null one or one that names none."""
+    return None if value is None else READ.json_object(value, field).get("oid")
+
+
 def tracker_item(
     repository: str,
     node: dict[str, Any],
@@ -403,23 +408,25 @@ def tracker_item(
     flags = list(flags)
     try:
         number = node["number"]
-        author = node["author"] or {"login": GHOST_LOGIN}
-        name = author.get("name")
+        # A null author is a deleted account, which GitHub shows as its ghost user.
+        author = {"login": GHOST_LOGIN} if node["author"] is None else READ.json_object(node["author"], "author")
         # The user's latest review that counts as one: a reply to a review thread is not one.
         latest = _user_review(node["reviews"])
         # When GitHub says that review was submitted, which places it among review versions written at its commit.
         submitted_at = latest["submittedAt"] if latest else None
         # The tip of the base branch as GitHub holds it now, which the tracker record keeps as the base a user review
         # first seen now is compared from; none when the branch is gone or GitHub names no commit for it.
-        base_sha = ((node["baseRef"] or {}).get("target") or {}).get("oid")
-        deciding = node["decidingReviews"]["nodes"][-1] if node["decidingReviews"]["nodes"] else None
+        base = READ.optional(READ.json_object, node["baseRef"], "baseRef")
+        base_sha = None if base is None else _commit_oid(base["target"], "baseRef.target")
+        decisions = READ.array(node["decidingReviews"]["nodes"], "decidingReviews.nodes")
+        deciding = decisions[-1] if decisions else None
         item = {
             "repository": repository,
             "number": number,
             "url": node["url"],
             "title": node["title"],
-            "author": author["login"],
-            "author_name": _profile_name(name),
+            "author": READ.string(author.get("login"), "author.login"),
+            "author_name": _profile_name(author.get("name")),
             "requested_reviewers": _complete_logins(node["reviewRequests"], "requestedReviewer", "review requests"),
             "draft": node["isDraft"],
             "base_ref": node["baseRefName"],
@@ -428,7 +435,7 @@ def tracker_item(
             "updated_at": node["updatedAt"],
             "review_decision": node["reviewDecision"],
             "user_review_state": latest["state"] if latest else None,
-            "user_review_sha": (latest["commit"] or {}).get("oid") if latest else None,
+            "user_review_sha": _commit_oid(latest["commit"], "review.commit") if latest else None,
             # GitHub's ID for that review, so a review made again at the same commit is told apart from it.
             "user_review_id": latest["id"] if latest else None,
             "user_review_decision": deciding["state"] if deciding else None,

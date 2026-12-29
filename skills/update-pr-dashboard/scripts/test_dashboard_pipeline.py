@@ -5,6 +5,7 @@ import errno
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -2582,6 +2583,7 @@ class ConfigurationChangedByAnotherRunTests(TrackerPipelineFixture):
             "an override that is not set": ("override", "--clear", "example/one#1"),
             "a repository already in the set": ("repository", "--add", "example/one"),
             "a repository not ignored": ("repository", "--unignore", "other/*"),
+            "a tracked repository to ignore": ("repository", "--ignore", "example/one"),
         }
         (self.root / "asked").mkdir()
         self.config_path = self.config_path.replace(self.root / "asked" / "config.json")
@@ -2879,6 +2881,34 @@ class ActorFieldTests(TrackerPipelineFixture):
                 self.assertEqual((1, ""), (code, err))
                 self.assertTrue(out.startswith(f"REPOSITORY_FAILED example/one example/one#1 {field} must be "), out)
                 self.assertFalse(self.input.exists())
+
+    def test_only_null_is_an_absent_field_and_any_other_shape_fails_its_repository(self) -> None:
+        reviewed = {"id": REVIEW_ID, "state": "APPROVED"}
+        fields: dict[str, tuple[Callable[[Any], dict[str, Any]], str]] = {
+            "author": (lambda value: {"author": value}, "author"),
+            "baseRef": (lambda value: {"baseRef": value}, "baseRef"),
+            "baseRef.target": (lambda value: {"baseRef": {"target": value}}, "baseRef.target"),
+            "review.commit": (lambda value: {"reviews": {"nodes": [{**reviewed, "commit": value}]}}, "review.commit"),
+        }
+        for name, (changed, field) in fields.items():
+            with self.subTest(name, value=None):
+                self.assertEqual(
+                    1, tp.tracker_item("example/one", pull_node(1, **changed(None)), self.archive)["number"]
+                )
+            for value in (False, 0, "", [], 5, "ada", ["ada"]):
+                refused = f"^example/one#1 {re.escape(field)} must be an object"
+                with self.subTest(name, value=value), self.assertRaisesRegex(tp.CollectionError, refused):
+                    tp.tracker_item("example/one", pull_node(1, **changed(value)), self.archive)
+        for node in (pull_node(1, author={}), pull_node(1, author={"login": ""}), pull_node(1, baseRef={})):
+            with self.subTest(author=node["author"], base=node["baseRef"]), self.assertRaises(tp.CollectionError):
+                tp.tracker_item("example/one", node, self.archive)
+        for nodes in (None, False, 0, "", {}):
+            refused = r"^example/one#1 decidingReviews\.nodes must be an array"
+            with (
+                self.subTest("decidingReviews.nodes", value=nodes),
+                self.assertRaisesRegex(tp.CollectionError, refused),
+            ):
+                tp.tracker_item("example/one", pull_node(1, decidingReviews={"nodes": nodes}), self.archive)
 
     def test_a_pull_request_number_that_is_true_is_refused_before_anything_is_asked_about_it(self) -> None:
         crowded = {"pageInfo": {"hasNextPage": True}, "nodes": []}
