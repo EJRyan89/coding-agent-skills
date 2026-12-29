@@ -1181,6 +1181,41 @@ class MarkerTests(BriefsRemoval):
         self.addCleanup(shutil.rmtree, made[0])
         self.assertEqual([], list(made[0].iterdir()))
 
+    def test_a_folder_that_cannot_go_gets_its_marker_back_so_the_removal_runs_again(self) -> None:
+        directory = self.made_directory()
+        with mock.patch("pathlib.Path.rmdir", side_effect=OSError("in use")):
+            code, lines = self.remove(directory)
+        shown = directory.resolve().as_posix()
+        self.assertEqual((1, [f"FAILED cannot remove {shown}: in use"]), (code, lines))
+        self.assertEqual((0, [f'REMOVED "{shown}"']), self.remove(directory))
+
+    def test_a_marker_that_cannot_be_put_back_is_named_with_the_step_that_is_left(self) -> None:
+        directory = self.made_directory()
+        shown = directory.resolve().as_posix()
+        for refused in (OSError("disk full"), json_writer.JsonWriteRefused("disk full")):
+            (directory / audit.BRIEFS_MARKER).write_text(json.dumps({"directory": shown}), encoding="utf-8")
+            with (
+                self.subTest(refused=type(refused).__name__),
+                mock.patch("pathlib.Path.rmdir", side_effect=OSError("in use")),
+                mock.patch.object(json_writer, "write", side_effect=refused),
+            ):
+                self.assertEqual(
+                    (
+                        1,
+                        [
+                            f"FAILED cannot remove {shown}: in use; its marker {audit.BRIEFS_MARKER} cannot be put "
+                            "back (disk full), so remove-briefs no longer knows the folder: delete it yourself"
+                        ],
+                    ),
+                    self.remove(directory),
+                )
+
+    def made_directory(self) -> Path:
+        directory = self.briefs_lookalike()
+        marker = json.dumps({"directory": directory.resolve().as_posix()})
+        (directory / audit.BRIEFS_MARKER).write_text(marker, encoding="utf-8")
+        return directory
+
 
 class RemoveBriefsTests(Fixture, BriefsRemoval):
     def test_removes_the_directory_a_run_printed(self) -> None:

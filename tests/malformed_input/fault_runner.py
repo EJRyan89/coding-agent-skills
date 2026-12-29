@@ -57,9 +57,22 @@ GIT_EXIT = 128
 # refusal.
 FLOOR_ONLY = frozenset({"local_checks.py"})
 # The audit events that start a program, a fork among them, since os.spawn forks and execs outside Windows, where only
-# the child would see its exec, and those that write, make, move, or remove a path, by the argument that names it.
+# the child would see its exec, and the two calls multiprocessing starts one with, and those that write, make, move, or
+# remove a path, by the argument that names it.
 STARTS = frozenset(
-    {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile", "os.fork"}
+    {
+        "subprocess.Popen",
+        "_posixsubprocess.fork_exec",
+        "_winapi.CreateProcess",
+        "os.system",
+        "os.exec",
+        "os.posix_spawn",
+        "os.spawn",
+        "os.startfile",
+        "os.fork",
+        "os.forkpty",
+        "pty.spawn",
+    }
 )
 WRITES = {
     "os.mkdir": (0,),
@@ -122,12 +135,14 @@ def program_of(program: Any, command: Any) -> str:
 
 
 def started_program(event: str, arguments: tuple[Any, ...]) -> str:
-    """The program one of STARTS names, read from that event's own arguments: Popen's `(executable, args, cwd, env)`,
-    os.system's `(command,)`, a command line, os.spawn's `(mode, path, args, env)`, the path first for os.exec,
-    os.posix_spawn, and os.startfile, and none for os.fork, which names no program."""
-    if event == "subprocess.Popen":
+    """The program one of STARTS names, read from that event's own arguments: Popen's `(executable, args, cwd, env)`
+    and CreateProcess's `(executable, command line, cwd)`, os.system's `(command,)`, a command line, pty.spawn's
+    `(argv,)`, fork_exec's `(paths, args, env)`, the paths it tries in turn, os.spawn's `(mode, path, args, env)`, the
+    path first for os.exec, os.posix_spawn, and os.startfile, and none for os.fork and os.forkpty, which name no
+    program."""
+    if event in {"subprocess.Popen", "_winapi.CreateProcess"}:
         return program_of(arguments[0], arguments[1])
-    if event == "os.system":
+    if event in {"os.system", "pty.spawn", "_posixsubprocess.fork_exec"}:
         return program_of(None, arguments[0])
     if event == "os.spawn":
         return program_of(arguments[1], None)
