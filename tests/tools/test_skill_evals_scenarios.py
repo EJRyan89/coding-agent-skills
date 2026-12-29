@@ -11,6 +11,9 @@ from typing import Any
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+import evaluation_results
 
 from tools import skill_evals_judging, skill_evals_results, skill_evals_runs
 from tools import skill_evals_scenarios as scenarios
@@ -88,8 +91,8 @@ def test_a_failed_expectation_lists_a_path_holding_the_separator_as_one(
 
 
 def test_a_finding_s_category_and_cited_path_holding_the_separator_each_read_as_one() -> None:
-    spec = {"kind": "finding", "path": PLAIN, "lines": [9], "severity": "MUST_FIX", "category": "Style, naming"}
-    spec["cited"] = {"path": SPLIT, "lines": [2]}
+    spec: dict[str, object] = {"kind": "finding", "path": PLAIN, "lines": [9], "severity": "MUST_FIX"}
+    spec.update({"category": "Style, naming", "cited": {"path": SPLIT, "lines": [2]}})
     raised = {"severity": "MUST_FIX", "path": PLAIN, "line": 3, "source": "docs-review", "category": "Style, naming"}
     cited = {**raised, "cited": {"path": SPLIT, "line": 2}}
     reason = scenarios.expectation(spec, "review").check({"review": {}, "findings": [cited, {**raised, "line": 4}]})
@@ -135,6 +138,6 @@ def test_a_result_row_lists_a_scenario_or_model_holding_the_separator_as_one() -
         "1.0.0",
         datetime.date(2000, 1, 1),
     )
-    cells = skill_evals_results.cells(row) or []
+    cells = evaluation_results.cells(row) or []
     assert (cells[2], cells[8]) == ('"model, one", two', '"model, one", two')
     assert cells[7] == '"a, b" 1/1, c 1/1'
