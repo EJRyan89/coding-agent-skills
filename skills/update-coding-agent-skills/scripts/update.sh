@@ -547,8 +547,8 @@ if [ "$FOUND" -eq 1 ]; then
 fi
 if [ "$FOUND" -eq 1 ]; then
   echo "FAILED cannot read the pin with main's deploy.py: the clone has neither $MAIN nor $ORIGIN_MAIN;" \
-    "run 'git fetch origin main:refs/heads/main' in the clone, whose origin must be the repository it was cloned" \
-    "from, then retry"
+    "run 'git fetch origin refs/heads/main:refs/heads/main' in the clone, whose origin must be the repository it" \
+    "was cloned from, then retry"
   exit 1
 elif [ "$FOUND" -eq 2 ]; then
   echo "FAILED cannot look up $MAIN_SOURCE: $GIT_REASON"

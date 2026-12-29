@@ -1236,7 +1236,7 @@ class UpgradeNotesPolicy(unittest.TestCase):
         self.assertEqual(
             [
                 "origin/main is missing, so the upgrade-notes check cannot find the last tag; "
-                "fetch it with `git fetch origin main:refs/remotes/origin/main --tags`"
+                "fetch it with `git fetch origin refs/heads/main:refs/remotes/origin/main --tags`"
             ],
             upgrade_notes_problems(self.root),
         )
@@ -1244,11 +1244,17 @@ class UpgradeNotesPolicy(unittest.TestCase):
     def test_the_fetch_it_prints_brings_back_origin_main_in_a_clone_of_one_other_branch(self) -> None:
         self.release()
         self.git("branch", "feature")
+        # git looks a short source name up among origin's tags before its branches.
+        self.git("tag", "main")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "chore: next (#2)")
         clone = self.home / "one branch"
         self.git("clone", "-q", "--no-tags", "--single-branch", "--branch", "feature", self.root.as_uri(), str(clone))
         [problem] = upgrade_notes_problems(clone)
         [command] = re.findall(r"`git ([^`]+)`", problem)
         self.git(*command.split(), cwd=clone)
+        main = release_notes.CLIENT.commit_of("refs/heads/main", directory=self.root)
+        self.assertIsNotNone(main)
+        self.assertEqual(main, release_notes.CLIENT.commit_of("refs/remotes/origin/main", directory=clone))
         self.assertEqual([], upgrade_notes_problems(clone))
 
     def test_a_shallowness_git_cannot_tell_is_named_not_taken_for_a_full_clone(self) -> None:

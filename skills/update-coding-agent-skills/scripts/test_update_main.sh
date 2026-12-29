@@ -198,8 +198,8 @@ expect_main_deployer "branch's deployer, failed"
 # A clone with neither main nor origin/main has no main to read the pin with, so nothing runs, and the stop names the
 # step past it.
 NO_MAIN="FAILED cannot read the pin with main's deploy.py: the clone has neither refs/heads/main nor"
-NO_MAIN+=" refs/remotes/origin/main; run 'git fetch origin main:refs/heads/main' in the clone, whose origin must be"
-NO_MAIN+=" the repository it was cloned from, then retry"
+NO_MAIN+=" refs/remotes/origin/main; run 'git fetch origin refs/heads/main:refs/heads/main' in the clone, whose"
+NO_MAIN+=" origin must be the repository it was cloned from, then retry"
 # The step works as printed, and the retry deploys, in a clone whose refspec takes every branch and in a clone of one
 # other branch, whose refspec makes no origin/main and lets no branch track one.
 for branch in "*" topic; do
@@ -222,6 +222,21 @@ for branch in "*" topic; do
   expect_deployed "$CASE, retried"
   expect_main_deployer "$CASE, retried"
 done
+# The step names origin's branch in full, so a tag named main there, at another commit, never becomes local main.
+begin_case "no main to read the pin with, a tag named main on origin"
+new_clone
+checkout_branch_deployer topic
+git_quiet -C "$CLONE" branch -D main
+git_quiet -C "$CLONE" update-ref -d refs/remotes/origin/main
+git_quiet -C "$SEED" push origin "main~1:refs/tags/main"
+run_subject "$CLONE" main
+expect_failed "$NO_MAIN" "$CASE"
+STEP=${OUTPUT#*run \'}
+STEP=${STEP%%\'*}
+(cd "$CLONE" && bash -c "$STEP" 2>/dev/null) || fail "$CASE: the step failed: $STEP"
+[ "$(git -C "$CLONE" rev-parse refs/heads/main)" = "$(git -C "$UPSTREAM" rev-parse refs/heads/main)" ] ||
+  fail "$CASE: local main is not origin's branch"
+git_quiet -C "$SEED" push origin ":refs/tags/main"
 # origin/main is looked up exactly too: a tag whose own name is refs/remotes/origin/main, at the branch's commit, which
 # git's lookup rules would find for the absent refs/remotes/origin/main, never stands in for it.
 begin_case "no main, a tag named refs/remotes/origin/main"

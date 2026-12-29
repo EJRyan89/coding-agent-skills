@@ -11484,6 +11484,11 @@ LINE_SPLIT_FORMS = [
         id="read_text unbound, keeping every line end by position",
     ),
     pytest.param(
+        "from pathlib import Path\n\n\ndef f(path):\n"
+        "    text = Path.read_text(path, 'utf-8', None, '')\n    return text.split('\\n')  # read\n",
+        id="a name bound to read_text unbound, keeping every line end by position",
+    ),
+    pytest.param(
         "from pathlib import Path\n\n\ndef f(path):\n    return Path.read_text(path, 'utf-8', 'strict').split('\\n')\n",
         id="read_text unbound, given errors and no newline, split at LF passes",
     ),

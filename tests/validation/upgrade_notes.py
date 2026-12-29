@@ -96,7 +96,7 @@ def last_release_tag(root: Path) -> tuple[str | None, str | None]:
         if CLIENT.commit_of(RELEASE_BRANCH, directory=root) is None:
             return None, (
                 f"{RELEASE_BRANCH} is missing, so the upgrade-notes check cannot find the last tag; "
-                "fetch it with `git fetch origin main:refs/remotes/origin/main --tags`"
+                "fetch it with `git fetch origin refs/heads/main:refs/remotes/origin/main --tags`"
             )
         # output raises on a failure, so a clone git cannot read is named, never taken for one that is not shallow.
         if output_line(CLIENT.output(["rev-parse", "--is-shallow-repository"], directory=root)) == "true":
