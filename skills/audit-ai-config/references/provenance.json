@@ -79,7 +79,7 @@
       },
       {
         "page": "https://code.claude.com/docs/en/memory",
-        "passage": "Every .md file under .claude/rules is discovered recursively; a rule is scoped to files by a paths frontmatter list of globs, and rules without a paths field are loaded unconditionally."
+        "passage": "Every .md file under .claude/rules is discovered recursively; a rule is scoped to files by a paths frontmatter list of globs, rules without a paths field are loaded unconditionally, and the frontmatter is removed before a rule is loaded into context."
       }
     ],
     "claude-settings": [
@@ -334,7 +334,7 @@
       },
       {
         "page": "https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference",
-        "passage": "In VS Code's Local harness, settings decide which instruction files chat reads, chat.useAgentsMdFile for a workspace-root AGENTS.md, chat.useClaudeMdFile for CLAUDE.md, github.copilot.chat.codeGeneration.useInstructionFiles for .github/copilot-instructions.md, and chat.includeApplyingInstructions for applyTo instructions, while Copilot CLI and the Copilot app do not inherit editor settings."
+        "passage": "In VS Code's Local harness, settings decide which instruction files chat reads, chat.useAgentsMdFile for a workspace-root AGENTS.md, chat.useClaudeMdFile for a workspace-root CLAUDE.md, .claude/CLAUDE.md, and CLAUDE.local.md, github.copilot.chat.codeGeneration.useInstructionFiles for .github/copilot-instructions.md, and chat.includeApplyingInstructions for applyTo instructions; chat also reads the rules in .claude/rules, and no GEMINI.md is listed for it, while Copilot CLI and the Copilot app do not inherit editor settings."
       },
       {
         "page": "https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/copilot-code-review",

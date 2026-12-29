@@ -3646,11 +3646,18 @@ def _copilot_files(sources: InstructionSources) -> list[str]:
     ]
 
 
-def _vscode_sources(sources: InstructionSources) -> list[str]:
-    """The repository files VS Code reads, each behind a setting: CLAUDE.md, AGENTS.md, and Copilot's own files, as
-    check 7's table in audit-policy.md gives them."""
+def _vscode_sources(root: Path, sources: InstructionSources) -> list[str]:
+    """The repository files VS Code reads as its settings allow, as check 7's table in audit-policy.md gives them."""
     return [
-        name for name, present in (("CLAUDE.md", sources.claude_md), ("AGENTS.md", sources.agents_md)) if present
+        name
+        for name, present in (
+            ("CLAUDE.md", sources.claude_md),
+            (".claude/CLAUDE.md", sources.dot_claude_md),
+            (CLAUDE_LOCAL_MD, found_file(root, root / CLAUDE_LOCAL_MD)),
+            ("AGENTS.md", sources.agents_md),
+            (CLAUDE_RULES, sources.claude_rules),
+        )
+        if present
     ] + _copilot_files(sources)
 
 
@@ -3672,7 +3679,7 @@ def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
     if {"copilot_cli", "copilot_app"} & surfaces:
         names.update(_copilot_cli_sources(sources))
     if "vscode" in surfaces:
-        names.update(_vscode_sources(sources))
+        names.update(_vscode_sources(root, sources))
     if "jetbrains" in surfaces:
         names.update(_copilot_files(sources))
     if "cloud_agent" in surfaces:
@@ -4966,7 +4973,7 @@ def _claude_memory(root: Path) -> list[Finding]:
         text = read_text_or_none(root, root / rel)  # the inventory reports each one it cannot read as an ERROR
         if text is None:
             continue
-        findings.extend(_length_finding(rel, text))
+        findings.extend(_length_finding(rel, claude_injected_text(text)))
         read = read_claude_imports(text)
         imports = read.loaded
         if read.unknown:
@@ -5000,8 +5007,9 @@ def _unknown_imports_message(paths: list[str]) -> str:
     )
 
 
-def _length_finding(rel: str, text: str) -> list[Finding]:
-    lines = len(text_lines(text))
+def _length_finding(rel: str, loaded: str) -> list[Finding]:
+    """The WARNING for a file whose text, as Claude Code loads it, is longer than the memory page targets."""
+    lines = len(text_lines(loaded))
     if lines <= CLAUDE_MD_TARGET_LINES:
         return []
     return [
@@ -5009,7 +5017,8 @@ def _length_finding(rel: str, text: str) -> list[Finding]:
             "WARNING",
             "claude-memory",
             rel,
-            message=f"{lines} lines, over the {CLAUDE_MD_TARGET_LINES} lines Claude Code's memory page targets; "
+            message=f"{lines} lines as Claude Code loads it, over the {CLAUDE_MD_TARGET_LINES} lines its memory page "
+            "targets; "
             "longer files consume more context and reduce adherence",
         )
     ]
@@ -5078,7 +5087,8 @@ def _claude_rules(root: Path) -> list[Finding]:
                 Finding("ERROR", "claude-memory", rel, message="Could not read, so the rule was not checked")
             )
             continue
-        findings.extend(_length_finding(rel, text))
+        # The memory page has a rule's front matter removed before it loads, and names no comment stripped from one.
+        findings.extend(_length_finding(rel, _lexed_body(text)))
         findings.extend(_rule_scope(root, path, rel, text))
     return findings
 

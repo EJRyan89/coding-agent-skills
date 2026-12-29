@@ -5694,6 +5694,8 @@ TABLE_SURFACES = {
 # Each instruction file a surface may read, by the words the table names it with.
 TABLE_SOURCES: dict[str, dict[str, str | bytes]] = {
     "`CLAUDE.md`": {"CLAUDE.md": "# Rules\n"},
+    "`.claude/CLAUDE.md`": {".claude/CLAUDE.md": "# Rules\n"},
+    "`CLAUDE.local.md`": {"CLAUDE.local.md": "# Rules\n"},
     "`AGENTS.md`": {"AGENTS.md": PLAIN_AGENTS},
     "`GEMINI.md`": {"GEMINI.md": "# Rules\n"},
     "`REVIEW.md`": {"REVIEW.md": "# Rules\n"},
@@ -6136,9 +6138,9 @@ class ReviewLinesTests(unittest.TestCase):
             ".github/instructions/a.instructions.md": AGENTS_TEXT,
         }
         files[".claude/rules/style.md"] = AGENTS_TEXT
-        # Check 7's table in audit-policy.md: VS Code reads CLAUDE.md, AGENTS.md, Copilot's file, and path-specific
-        # instructions, each behind a setting, and neither GEMINI.md nor Claude Code's rules.
+        # Check 7's table in audit-policy.md: VS Code reads every one of these but GEMINI.md, as its settings allow.
         every = [
+            ".claude/rules/style.md",
             ".github/copilot-instructions.md",
             ".github/instructions/a.instructions.md",
             "AGENTS.md",
@@ -7356,11 +7358,33 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                             "WARNING",
                             "claude-memory",
                             name,
-                            "201 lines, over the 200 lines Claude Code's memory page targets; longer files consume "
-                            "more context and reduce adherence",
+                            "201 lines as Claude Code loads it, over the 200 lines its memory page targets; longer "
+                            "files consume more context and reduce adherence",
                         )
                     ],
                     claude_code_rows({name: "line\n" * 201}),
+                )
+
+    def test_the_target_length_counts_what_claude_code_loads(self) -> None:
+        # The memory page strips a CLAUDE.md's block-level comments and removes a rule's frontmatter before either is
+        # loaded, and says nothing of a comment in a rule, so one there counts. The end of a comment's last line stays.
+        note = "<!--\n" + "note\n" * 50 + "-->\n"
+        body = "line\n" * 200
+        rule = ".claude/rules/api.md"
+        scoped = "---\npaths:\n  - 'src/**'\n---\n"
+        for name, text, lines in (
+            ("CLAUDE.md", f"{note}\n{'line\n' * 198}", None),
+            (".claude/CLAUDE.md", f"{note}{'line\n' * 199}", None),
+            ("CLAUDE.local.md", f"---\nowner: us\n---\n{body}", None),
+            ("CLAUDE.md", f"{note}{body}line\nline\n", 203),
+            ("CLAUDE.md", f"```\n{note}```\n{body}", 254),
+            (rule, f"{scoped}{'line\n' * 199}", None),
+            (rule, f"{note}{body}", 252),
+        ):
+            with self.subTest(name=name, lines=lines):
+                self.assertEqual(
+                    [] if lines is None else [f"{lines} lines as Claude Code loads it"],
+                    [row[3].split(",")[0] for row in claude_code_rows({name: text}) if "lines" in row[3]],
                 )
 
     def test_a_line_is_counted_where_commonmark_ends_one(self) -> None:
@@ -7371,8 +7395,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 self.assertEqual([], claude_code_rows({"CLAUDE.md": f"one{separator}two\n" * 200}))
         self.assertEqual(
             [
-                "201 lines, over the 200 lines Claude Code's memory page targets; longer files consume more "
-                "context and reduce adherence"
+                "201 lines as Claude Code loads it, over the 200 lines its memory page targets; longer files consume "
+                "more context and reduce adherence"
             ],
             [row[3] for row in claude_code_rows({"CLAUDE.md": "line\r" * 201})],
         )
