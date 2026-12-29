@@ -773,6 +773,10 @@ class ToolsTests(TemporaryTestCase):
                 "ALLOWED mcp__srv__find",
             ],
             "name: x": ["MODEL none", "NO_ALLOWED_TOOLS"],
+            # YAML's null is no value, and the same text quoted is one.
+            "allowed-tools: null\nmodel: ~": ["MODEL none", "NO_ALLOWED_TOOLS"],
+            "allowed-tools: ~ # none": ["MODEL none", "NO_ALLOWED_TOOLS"],
+            "allowed-tools: 'null'\nmodel: 'null'": ["MODEL null", "ALLOWED null"],
         }
         for frontmatter, expected in cases.items():
             with self.subTest(frontmatter=frontmatter):
@@ -1551,6 +1555,10 @@ class ToolsTests(TemporaryTestCase):
         self.assertEqual(
             ["MODEL none", "DESCRIPTION 4 1", "INVOCATION model", "DESCRIPTION_LEAD Run.", "NO_ALLOWED_TOOLS"], lines
         )
+
+    def test_a_null_description_is_none(self) -> None:
+        lines = self.tools("---\ndescription: null\n---\nBody.\n")
+        self.assertEqual(["MODEL none", "DESCRIPTION 0 0", "INVOCATION model", "NO_ALLOWED_TOOLS"], lines)
 
     def test_missing_file_fails(self) -> None:
         code, lines, error = run("tools", str(self.root / "absent.md"))
@@ -4365,6 +4373,20 @@ class SubagentSettingTests(SourceTreeTestCase):
             ],
             self.lines("tools", skill, ("PINNED",)),
         )
+
+    def test_a_definition_whose_settings_are_null_inherits_every_tool_and_sets_no_model_or_effort(self) -> None:
+        for null in ("null", "~", "NULL # inherited"):
+            with self.subTest(null=null):
+                text = f"---\nname: x\ndescription: d\ntools: {null}\nmodel: {null}\neffort: {null}\n---\nBody.\n"
+                path = write(self.root / "agents" / "x.md", text)
+                read = skill_inventory.read_agent(path)
+                assert isinstance(read, skill_inventory.AgentDefinition)
+                self.assertEqual(("all", "none", None), (read.tools, read.model, read.effort))
+                self.assertEqual(([], []), skill_inventory.markdown_settings(path, text))
+        path = write(self.root / "agents" / "x.md", "---\nname: x\ndescription: d\ntools: 'null'\n---\nBody.\n")
+        read = skill_inventory.read_agent(path)
+        assert isinstance(read, skill_inventory.AgentDefinition)
+        self.assertEqual("null", read.tools)
 
     def test_a_definition_the_frontmatter_reader_refuses_whole_keeps_its_path(self) -> None:
         # An unreadable definition carries the path setting_lines names it by: read_agent keeps the path of one whose
