@@ -20,7 +20,7 @@ The engine never writes, modifies, or deletes files. It starts no subprocess, so
 1. Inventory runs for every repository.
 2. Authority classification runs for every repository. It names whether the retired `ai_config.py` generator scheme governs the repository, and so selects the scheme's own checks.
 3. When the inventory found nothing, no `inventory` finding of any severity, the scope is `not-applicable` and no check after classification runs.
-4. Otherwise every agent-support check runs on any repository, whatever its layout: MCP configuration (check 6), instruction layering (check 7), skills, agents, and roles (check 8) but for `provenance` and `runtime-role`, Claude Code's and Codex's project configuration (checks 12 and 13), Copilot CLI's hooks (check 14), and the applicable limitations (check 15).
+4. Otherwise every agent-support check runs on any repository, whatever its layout, since whether Claude Code, Codex, and Copilot load and honor its configuration does not depend on what keeps its instructions: MCP configuration (check 6), instruction layering (check 7), skills, agents, and roles (check 8) but for `provenance` and `runtime-role`, Claude Code's and Codex's project configuration (checks 12 and 13), Copilot CLI's hooks (check 14), and the applicable limitations (check 15).
 5. A **conforming** repository also receives the scheme's own checks: vocabulary and the generator scope (check 3), parity (check 4), orphans (check 5), `provenance` and `runtime-role` (check 8), behavioral constraints (check 9), ownership (check 10), user-authored collisions (check 11), and the limitation that a generated Copilot projection is provenance-checked only.
 
 The result table in step 1 of `SKILL.md` gives the conditions of each result. An `ERROR` decides it whatever was left unjudged, since the checks that found it ran, and under `no-declared-scope` the checks of the files the repository holds still ran.
@@ -58,7 +58,7 @@ Independent signals:
 
 A malformed or non-object manifest is a `WARNING` and is not a signal; a structurally valid manifest that fails schema validation produces `ERROR` findings.
 
-**Why**: Prevents false drift reports on repositories that do not use `CLAUDE.md` as canonical. Ordinary user-authored `AGENTS.md` or Copilot instructions are not drift unless the repository is conforming. Whether Claude Code, Codex, and Copilot load and honor a repository's configuration holds whatever keeps its instructions.
+**Why**: Prevents false drift reports on repositories that do not use `CLAUDE.md` as canonical. Ordinary user-authored `AGENTS.md` or Copilot instructions are not drift unless the repository is conforming.
 
 ### 3. Vocabulary and Scope Integrity (`vocabulary`, `scope`)
 
