@@ -423,7 +423,7 @@ def _merged_after_update(
     for pull, tests in judged:
         number, pull_head = pull.get("number"), pull.get("headRefOid")
         if (
-            isinstance(number, int)
+            type(number) is int
             and isinstance(pull_head, str)
             and carried(head_sha, pull_head, pull_commits(repository, number, runner), tests.contains)
         ):

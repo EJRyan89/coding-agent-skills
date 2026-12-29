@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import errno
 import io
 import json
 import os
@@ -26,7 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import console
 
+import file_lock
 import github_activity_report as report
+from atomic_file import replace_text
 from bounded_process import Finished
 from github_activity_report import (
     MAX_INTERVAL,
@@ -41,6 +44,7 @@ from github_activity_report import (
 )
 from github_client import BACKOFF, CommandResult, GitHubError, subprocess_runner
 from markdown_sections import markdown_section
+from path_containment import without_extended_prefix
 from skill_roots import SKILLS_ROOT
 from test_permission_denial import can_deny_access, makes_file_links
 
@@ -1518,6 +1522,32 @@ def history_lines(path: Path) -> dict[str, str]:
     return {",".join(line.split(",")[:2]): line for line in path.read_text(encoding="utf-8").splitlines()[1:]}
 
 
+def history_lock(history: Path) -> Path:
+    """The file whose lock a run holds while it writes `history`."""
+    return history.with_name(f".{history.name}.lock")
+
+
+def files_left(folder: Path) -> list[str]:
+    """The names a run left in the folder of activity.csv, without the lock's own empty file on Windows, where a
+    release leaves it."""
+    names = sorted(path.name for path in folder.iterdir())
+    lock = history_lock(folder / "activity.csv").name
+    return names if file_lock.DELETES_AT_RELEASE else [name for name in names if name != lock]
+
+
+@contextlib.contextmanager
+def held_elsewhere(history: Path) -> Iterator[None]:
+    """The history's lock held by another open of its file, as another run holds it, with no wait for it."""
+    lock = history_lock(history)
+    descriptor = file_lock.take(lock)
+    assert descriptor is not None
+    try:
+        with mock.patch.object(report, "LOCK_WAIT_SECONDS", 0.0):
+            yield
+    finally:
+        file_lock.release(descriptor, lock)
+
+
 def query_starts(queries: list[str]) -> set[str]:
     starts = set()
     for query in queries:
@@ -1598,7 +1628,7 @@ def test_a_history_reached_through_a_link_is_written_where_the_link_leads_and_st
     assert synced.read_text(encoding="utf-8") == FIRST_HISTORY
     assert stat.S_IMODE(synced.stat().st_mode) == 0o644
     assert history.is_symlink()
-    assert [path.name for path in synced.parent.iterdir()] == ["activity.csv"]
+    assert files_left(synced.parent) == ["activity.csv"]
 
 
 def test_a_second_run_changes_only_the_partial_month(tmp_path: Path) -> None:
@@ -1786,7 +1816,7 @@ def test_a_failed_user_is_named_and_every_other_user_is_recorded(tmp_path: Path)
     assert {key: line for key, line in second.items() if key.endswith(",mona")} == {
         key: line for key, line in first.items() if key.endswith(",mona")
     }, "the failed user's rows are left as they were"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["activity.csv"]
+    assert files_left(tmp_path) == ["activity.csv"]
     assert f"Recorded octo's months in {history}." in stderr
     assert "The searches for mona failed; their months are not recorded, and the run goes on." in stderr
     assert f"Recorded lisa's months in {history}." in stderr
@@ -1806,7 +1836,7 @@ def test_every_failed_user_is_named_and_the_history_is_left_as_it_was(tmp_path: 
         "FAILED lisa: gh: Validation Failed (HTTP 422) [api]\n",
     )
     assert history.read_bytes() == before
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["activity.csv"]
+    assert files_left(tmp_path) == ["activity.csv"]
 
 
 def test_a_new_history_every_user_failed_for_is_not_created(tmp_path: Path) -> None:
@@ -1816,7 +1846,7 @@ def test_a_new_history_every_user_failed_for_is_not_created(tmp_path: Path) -> N
     code, stdout, _ = run_group([*TRIO, "--history", str(history)], github, at(TODAY))
     assert code == 1
     assert stdout.count("FAILED ") == 3
-    assert list(tmp_path.iterdir()) == []
+    assert files_left(tmp_path) == []
 
 
 def test_a_run_stopped_between_users_keeps_every_user_recorded_before_it(tmp_path: Path) -> None:
@@ -1832,7 +1862,7 @@ def test_a_run_stopped_between_users_keeps_every_user_recorded_before_it(tmp_pat
     assert {key: line for key, line in stopped.items() if not key.endswith(",octo")} == {
         key: line for key, line in first.items() if not key.endswith(",octo")
     }, "a user the run did not reach is left as they were"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["activity.csv"]
+    assert files_left(tmp_path) == ["activity.csv"]
 
 
 def test_a_group_without_a_history_stops_at_the_first_failed_user() -> None:
@@ -1841,6 +1871,200 @@ def test_a_group_without_a_history_stops_at_the_first_failed_user() -> None:
     code, stdout, _ = run_group(TRIO, github, at(TODAY))
     assert (code, stdout) == (1, "FAILED octo: gh: Validation Failed (HTTP 422) [api]\n")
     assert not [query for query in github.queries if "author:mona " in query or "author:lisa " in query]
+
+
+def test_a_users_failure_keeps_every_field_of_ghs_own(tmp_path: Path) -> None:
+    original = GitHubError(
+        "gh failed", kind="rate_limit", retryable=True, returncode=4, transient=True, stderr="gh: every line\nit wrote"
+    )
+    for history in (None, tmp_path / "activity.csv"):
+        request = report.Request("acme", ["octo"], 3, "commits", history)
+        with (
+            mock.patch.object(report, "collect_activity", side_effect=original),
+            contextlib.redirect_stderr(io.StringIO()),
+            pytest.raises((GitHubError, report.UsersFailed)) as caught,
+        ):
+            report.compare(GitHubSearchClient(group_github(), Recorder()), request, {}, at(TODAY))
+        failure = caught.value.failures[0] if isinstance(caught.value, report.UsersFailed) else caught.value
+        assert str(failure) == "octo: gh failed"
+        assert {**vars(failure)} == vars(original)
+
+
+def test_rows_another_run_records_during_the_searches_are_kept(tmp_path: Path) -> None:
+    # The run reads the history before its searches, which take minutes, and wrote back what it had read then.
+    history = tmp_path / "activity.csv"
+    github = trio_github()
+    assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    collect, meanwhile = report.collect_activity, list[int]()
+
+    def overlapped(*arguments: Any) -> Activity:
+        if not meanwhile:
+            meanwhile.append(0)
+            other = ["--org", "acme", "--user", "lisa", "--months", "3", "--history", str(history)]
+            meanwhile[0] = run_group(other, github, at(TODAY))[0]
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", overlapped):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, meanwhile) == (0, [0]), stdout
+    assert COMPARISON in stdout
+    assert {key.split(",")[1] for key in history_lines(history)} == {"octo", "mona", "lisa"}
+
+
+def test_two_runs_that_write_one_history_at_once_both_keep_their_rows(tmp_path: Path) -> None:
+    # The second run writes between the first one's read of the history and its replace, unless the lock makes it wait.
+    history = tmp_path / "activity.csv"
+    _, rows = recorded_trio(history)
+    recorded = report.read_history(history)
+    history.unlink()
+    first, second = ({key: row for key, row in recorded.items() if row.user == user} for user in ("octo", "lisa"))
+    went_on, written = threading.Event(), threading.Event()
+    refused: list[report.ReportFailure] = []
+
+    def run() -> None:
+        try:
+            report._record(history, second)
+        except report.ReportFailure as exc:
+            refused.append(exc)
+        finally:
+            went_on.set()
+
+    other = threading.Thread(target=run)
+
+    def replaced(*arguments: Any, **options: Any) -> None:
+        if threading.current_thread() is not other:
+            other.start()
+            went_on.wait()
+        replace_text(*arguments, **options)
+
+    def waited(_seconds: float) -> None:
+        went_on.set()
+        written.wait()
+
+    with (
+        mock.patch.object(report, "replace_text", replaced),
+        mock.patch("github_activity_report.time.sleep", waited),
+    ):
+        try:
+            report._record(history, first)
+        finally:
+            written.set()
+        other.join()
+    assert refused == []
+    assert history_lines(history) == {key: line for key, line in rows.items() if not key.endswith(",mona")}
+    assert files_left(tmp_path) == ["activity.csv"]
+
+
+HELD = "another run of this report is writing it; rerun once that run has ended"
+
+
+@pytest.mark.parametrize("linked", [False, pytest.param(True, marks=LINKABLE)], ids=["its-own-path", "a-link-to-it"])
+def test_a_history_another_run_holds_is_refused_before_querying(linked: bool, tmp_path: Path) -> None:
+    kept = tmp_path / "kept" / "activity.csv"
+    kept.parent.mkdir()
+    kept.write_text(FIRST_HISTORY, encoding="utf-8")
+    named = tmp_path / "activity.csv" if linked else kept
+    if linked:
+        named.symlink_to(kept)
+    github = group_github()
+    with held_elsewhere(kept):
+        code, stdout, _ = run_group([*GROUP, "--history", str(named)], github, at(TODAY))
+    assert (code, stdout) == (1, f"FAILED History file {named} cannot be written: {HELD} [history]\n")
+    assert (github.endpoints, kept.read_text(encoding="utf-8")) == ([], FIRST_HISTORY)
+
+
+def test_a_history_another_run_holds_at_the_write_ends_the_run_and_is_kept(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    history.write_text(FIRST_HISTORY, encoding="utf-8")
+    github, collect = group_github(), report.collect_activity
+    with contextlib.ExitStack() as held:
+
+        def overlapped(*arguments: Any) -> Activity:
+            held.enter_context(held_elsewhere(history))
+            return collect(*arguments)
+
+        with mock.patch.object(report, "collect_activity", overlapped):
+            code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout) == (1, f"FAILED History file {history} cannot be written: {HELD} [history]\n")
+    assert history.read_text(encoding="utf-8") == FIRST_HISTORY
+    assert not [query for query in github.queries if "author:mona " in query], "no user after the write is searched"
+
+
+@pytest.mark.parametrize(
+    ("code", "step", "left"),
+    [
+        pytest.param(errno.ENOTSUP, "supports file locks", [], id="no-lock-at-all"),
+        pytest.param(errno.ENOLCK, "retry in a moment", [".activity.csv.lock"], id="a-refusal-that-may-pass"),
+    ],
+)
+def test_a_history_whose_file_system_refuses_the_lock_is_refused_before_querying(
+    code: int, step: str, left: list[str], tmp_path: Path
+) -> None:
+    history = tmp_path / "activity.csv"
+    github = group_github()
+    refused = file_lock.FileLockError(code, "refused here")
+    with mock.patch.object(file_lock, "try_lock", side_effect=refused):
+        exit_code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (exit_code, github.endpoints) == (1, [])
+    lock = history_lock(history)
+    assert stdout.startswith(f"FAILED History file {history} cannot be written: cannot lock {lock}: refused here; ")
+    assert step in stdout
+    assert stdout.endswith(" [history]\n")
+    assert [path.name for path in tmp_path.iterdir()] == left, "a file another run may hold the lock of is kept"
+
+
+def test_a_history_whose_lock_file_cannot_be_opened_is_refused_before_querying(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    lock = history_lock(history)
+    lock.mkdir()
+    github = group_github()
+    code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, github.endpoints) == (1, [])
+    assert stdout.startswith(f"FAILED History file {history} cannot be written: cannot open its lock {lock}: "), stdout
+    assert stdout.endswith(" [history]\n")
+    assert [path.name for path in tmp_path.iterdir()] == [lock.name]
+
+
+def test_a_history_that_stops_being_one_during_the_searches_is_kept_and_ends_the_run(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github = trio_github()
+    assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    collect = report.collect_activity
+
+    def overwritten(*arguments: Any) -> Activity:
+        history.write_text("notes of the user's\n", encoding="utf-8")
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", overwritten):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout.count("\n")) == (1, 1), stdout
+    assert stdout.startswith(f"FAILED History file {history} does not start with the header "), stdout
+    assert stdout.endswith(" [history]\n")
+    assert history.read_text(encoding="utf-8") == "notes of the user's\n"
+
+
+@LINKABLE
+def test_a_history_that_becomes_a_link_to_nothing_during_the_searches_ends_the_run_and_the_link_is_kept(
+    tmp_path: Path,
+) -> None:
+    history, away = tmp_path / "activity.csv", tmp_path / "away" / "activity.csv"
+    github, collect = group_github(), report.collect_activity
+    github.failing = {"octo": PER_USER}
+
+    def unmounted(*arguments: Any) -> Activity:
+        if not history.is_symlink():
+            history.symlink_to(away)
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", unmounted):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout) == (
+        1,
+        "FAILED octo: gh: Validation Failed (HTTP 422) [api]\n"
+        f"FAILED History file {history} cannot be written: a link to a file that is not there; bring the file back, "
+        "or remove the link [history]\n",
+    )
+    assert (without_extended_prefix(history.readlink()), files_left(tmp_path)) == (away, ["activity.csv"])
 
 
 def test_a_failure_of_the_token_or_the_machine_stops_the_run_keeping_the_users_saved_before_it(tmp_path: Path) -> None:

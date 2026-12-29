@@ -27,7 +27,7 @@ from typing import Any
 import file_presence
 import json_reader
 import json_writer
-from atomic_file import replaced_file
+from atomic_file import refuse_unwritable, replaced_file
 from device_names import is_reserved_device_name
 from executable_locator import RelativeEnvironmentPath, absolute_home
 from flat_text import LINE_UNSAFE, flat_text, prints_as_is, reason_line, single_line
@@ -36,7 +36,7 @@ from github_logins import LOGIN, is_login
 from github_remote import REPOSITORY_CHARACTERS
 from path_containment import refused_in, resolved_path, within
 from path_keys import path_key
-from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, read_json
+from review_io import CONTENT_ERRORS, PersistenceError, ResourceLock, atomic_write_json, locks_folder, read_json
 from review_vocabularies import RUNTIMES, SEVERITIES, Severity
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
@@ -232,6 +232,10 @@ COMPUTED_DASHBOARD_STATES = frozenset(
     | {"my pull requests"}
     | set(DASHBOARD_AI_REVIEW_STATES)
 )
+
+
+# What a refusal of the configuration's lock tells its user to keep on a local disk.
+CONFIG_LOCK_PLACE = "the code-review configuration"
 
 
 class ConfigurationError(ValueError):
@@ -1093,12 +1097,19 @@ def refuse_configuration_in_skills_directory(path: Path) -> None:
         )
 
 
+def config_lock(path: Path) -> ResourceLock:
+    """The lock every change to the configuration at `path` is made under, one for every path that leads to the file
+    (`locks_folder`). It is not re-entrant: a holder that takes it again waits for itself."""
+    return ResourceLock(locks_folder(path) / "config.lock", place=CONFIG_LOCK_PLACE)
+
+
 def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
     """Write `value`, once it validates, to `path`, by default the standard configuration; a path inside a skills
     directory is refused before anything is written, since the deployer would then see that skill as modified, and so
     is one `prints_as_is` refuses, since the WROTE line prints it and would then name another file. A link to a
     configuration stays, and the file it leads to is the one written, with the mode it has; a link to any other file
-    is refused, since the path may lie in a checkout somebody else wrote, whose link may lead to any file."""
+    is refused, since the path may lie in a checkout somebody else wrote, whose link may lead to any file. The write
+    takes `config_lock`, so a caller that holds it must not call this."""
     selected_path = path or default_config_path()
     if not prints_as_is(str(selected_path)):
         raise ConfigurationError(
@@ -1117,7 +1128,12 @@ def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
                 f"{selected_path} is a link to {target}, which is no configuration: {exc}; name that file itself to "
                 "replace it"
             ) from exc
-    atomic_write_json(target, normalized, validator=validate_config, mode=mode)
+    try:  # before the lock, which makes a folder beside the file
+        refuse_unwritable(target)
+    except OSError as exc:
+        raise PersistenceError(f"Cannot atomically replace {target}: {exc}") from exc
+    with config_lock(selected_path):
+        atomic_write_json(target, normalized, validator=validate_config, mode=mode)
     return normalized
 
 

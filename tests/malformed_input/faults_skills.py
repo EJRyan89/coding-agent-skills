@@ -635,9 +635,11 @@ ACTIVITY = "skills/github-activity-report/scripts/github_activity_report.py"
 CLEANUP = "skills/repo-cleanup/scripts/repo_cleanup.py"
 CODE_REVIEW = "{home}/.coding-agent-skills/code-review"
 FLAG_STORE = f"{CODE_REVIEW}/flags.json"
-# The folders review_io.ResourceLock takes for the flag store's changes and the review state's, which a run makes.
+# The folders review_io.ResourceLock takes for the changes of the flag store, the review state, and the configuration,
+# which a run makes.
 FLAGS_LOCK = f"{CODE_REVIEW}/.locks/flags.lock"
 STATE_LOCK = f"{CODE_REVIEW}/.locks/state.lock"
+CONFIG_LOCK = f"{CODE_REVIEW}/.locks/config.lock"
 ARCHIVE = "{root}/archive"
 ARCHIVED_PULL = "{root}/archive/example/one/pulls/12"
 ARCHIVE_LOCK = f"{ARCHIVE}/.locks/example__inventory#1.lock"
@@ -1370,7 +1372,7 @@ DRIVERS: list[Driver] = [
         ("write", CONFIG_INPUT, "--output", CONFIG),
         prepare=configured,
         changes=(CONFIG,),
-        folders=(CODE_REVIEW,),
+        folders=(CODE_REVIEW, CONFIG_LOCK),
     ),
     Driver(
         PIPELINE,
@@ -1897,7 +1899,7 @@ DRIVERS: list[Driver] = [
         prepare=dashboard_fixture,
         inputs=(CONFIG, TRACKER),
         changes=(CONFIG,),
-        folders=(CODE_REVIEW,),
+        folders=(CODE_REVIEW, CONFIG_LOCK),
     ),
     Driver(
         DASHBOARD,
@@ -1906,7 +1908,7 @@ DRIVERS: list[Driver] = [
         prepare=dashboard_fixture,
         inputs=(CONFIG,),
         changes=(CONFIG,),
-        folders=(CODE_REVIEW,),
+        folders=(CODE_REVIEW, CONFIG_LOCK),
     ),
     Driver(
         DASHBOARD,

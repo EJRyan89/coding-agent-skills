@@ -48,7 +48,7 @@ HELD: dict[str, tuple[str, ...]] = {
     "review_state.update_state": (f"{CORE}/review_pipeline.py advance", f"{CORE}/review_pipeline.py enumerate"),
     "review_batches.enumerate_batch": (f"{CORE}/review_pipeline.py enumerate",),
     "dashboard_pipeline.collect": (f"{DASHBOARD} collect",),
-    "github_activity_report.compare": (ACTIVITY,),
+    "github_activity_report._record": (ACTIVITY,),
     "review_insights.write_report": (
         f"{INSIGHTS} report",
         f"{INSIGHTS} decide",
@@ -84,6 +84,8 @@ NOT_HELD: dict[str, str] = {
     "review_io.ResourceLock._reclaim_stale": LOCK,
     "review_io.ResourceLock._remove_directory": LOCK,
     "review_io._remove_made": LOCK,
+    "github_activity_report._history_lock": "removes the lock file it made beside the history, once the history itself "
+    "was refused when it cannot be written",
     "review_github.write_request": (
         "writes the request review_post.py sends, in a new folder of its own under the temporary directory, "
         "before any GitHub call; nothing a refused command must leave as it was"

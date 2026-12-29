@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bounded_process
 import executable_locator
 import git_client
-from flat_text import REASON_CHARACTERS, reason_line
+from flat_text import REASON_BYTES, REASON_CHARACTERS, reason_line
 from git_client import GitClient, GitError, GitErrorKind, GitResult, classify_failure
 from job_tree import GroupTree, JobTree, TreeNotEnded
 from process_identity import process_status
@@ -1222,6 +1222,15 @@ class StreamTests(unittest.TestCase):
                 self.assertEqual(b"", stream.read(1))
                 self.assertEqual(0, stream.wait())
                 self.assertEqual("", stream.stderr())
+
+    def test_stderr_is_the_start_of_what_git_wrote_up_to_its_limit(self) -> None:
+        program = "import sys; sys.stderr.buffer.write(b'fatal: the reason' + bytes([10]) + b'x' * 200000)"
+        with bounded_process.streaming([sys.executable, "-c", program], idle_timeout=60) as running:
+            stream = git_client.GitStream(running)
+            self.assertEqual(0, stream.wait())
+            said = stream.stderr()
+        self.assertEqual(REASON_BYTES, len(said))
+        self.assertTrue(said.startswith("fatal: the reason\nxxx"), said[:40])
 
     def test_a_read_that_gets_no_output_is_a_timeout(self) -> None:
         program = "import time; time.sleep(60)"

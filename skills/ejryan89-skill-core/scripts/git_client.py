@@ -106,7 +106,7 @@ from bounded_process import (
     streaming,
 )
 from executable_locator import Found, located_command
-from flat_text import flat_text, reason_line
+from flat_text import REASON_BYTES, flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from process_exit import stated_exit
 from text_lines import output_lines as output_lines
@@ -1126,8 +1126,9 @@ class GitStream:
         return self._bounded(self._running.wait, "had not exited after")
 
     def stderr(self) -> str:
-        """What git has written to stderr so far, with each byte that is not UTF-8 as U+FFFD."""
-        return self._running.errors().decode("utf-8", "replace")
+        """The start of what git has written to stderr so far, at most the REASON_BYTES a reason is taken from, with
+        each byte that is not UTF-8 as U+FFFD."""
+        return self._running.errors(REASON_BYTES).decode("utf-8", "replace")
 
     def _bounded(self, call: Callable[[], T], waited: str) -> T:
         """`call`'s answer, or a `timeout` GitError naming what git `waited` through the time limit doing."""

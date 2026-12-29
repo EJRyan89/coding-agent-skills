@@ -292,7 +292,7 @@ class BoundedProcessTests(unittest.TestCase):
             running.stdin.close()
             self.assertEqual(b"outerr", running.read(100))
             self.assertEqual(0, running.wait())
-            self.assertEqual(b"", running.errors())
+            self.assertEqual(b"", running.errors(100))
 
     def test_the_command_reads_no_stdin_and_sees_every_prompt_turned_off(self) -> None:
         inherited = {
@@ -676,7 +676,35 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(b"", running.readline())
             self.assertEqual(b"", running.read(1))
             self.assertEqual(3, running.wait())
-            self.assertEqual(b"done", running.errors())
+            self.assertEqual(b"done", running.errors(4))
+
+    def test_errors_gives_at_most_its_limit_from_either_end_and_no_part_of_a_character(self) -> None:
+        # A one-byte character, then characters of two, three, and four bytes, each cut at every byte.
+        for character in ("\u00e9", "\u20ac", "\U0001f600"):
+            written = "a" + character * 3 + "z"
+            encoded = written.encode()
+            program = f"import sys; sys.stdin.read(); sys.stderr.buffer.write({encoded!r})"
+            with bounded_process.streaming([sys.executable, "-c", program], idle_timeout=60) as running:
+                running.stdin.close()
+                self.assertEqual(0, running.wait())
+                for limit in range(1, len(encoded) + 2):
+                    with self.subTest(character=character, limit=limit):
+                        start, end = running.errors(limit), running.errors(limit, end=True)
+                        self.assertLessEqual(max(len(start), len(end)), limit)
+                        self.assertGreater(
+                            min(len(start), len(end)) + len(character.encode()), min(limit, len(encoded))
+                        )
+                        self.assertTrue(written.startswith(start.decode()))
+                        self.assertTrue(written.endswith(end.decode()))
+                self.assertEqual((encoded, encoded), (running.errors(100), running.errors(100, end=True)))
+
+    def test_errors_leaves_a_byte_that_is_not_utf_8_where_nothing_is_cut(self) -> None:
+        program = "import sys; sys.stdin.read(); sys.stderr.buffer.write(bytes([0x80, 97, 0xc3]))"
+        with bounded_process.streaming([sys.executable, "-c", program], idle_timeout=60) as running:
+            running.stdin.close()
+            self.assertEqual(0, running.wait())
+            self.assertEqual(b"\x80a\xc3", running.errors(3))
+            self.assertEqual(b"\x80a\xc3", running.errors(3, end=True))
 
     def test_a_line_read_with_a_limit_is_cut_and_its_rest_left_to_the_next_read(self) -> None:
         # Sixteen megabytes in one line, written in pieces, then two short lines.

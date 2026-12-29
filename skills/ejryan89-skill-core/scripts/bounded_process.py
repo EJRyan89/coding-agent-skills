@@ -48,6 +48,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Protocol
 
+from flat_text import whole_characters
+
 POLICED_CALL_ALLOWED = {
     "run_bounded": "takes its process tree's start options, creationflags on Windows and start_new_session elsewhere, "
     "which job_tree builds for each platform",
@@ -499,10 +501,14 @@ class Streaming:
             raise OSError("the command's stdin failed")
         return True
 
-    def errors(self) -> bytes:
-        """What the command has written to stderr so far."""
-        self._errors.seek(0)
-        return self._errors.read()
+    def errors(self, limit: int, *, end: bool = False) -> bytes:
+        """The first `limit` bytes of what the command has written to stderr so far, or, with `end`, the last. Where
+        that leaves some out, a UTF-8 character the cut falls inside is left out whole. The limit bounds what is read
+        into memory, not what the command writes to the temporary file its stderr goes to."""
+        written = self._errors.seek(0, os.SEEK_END)
+        self._errors.seek(max(0, written - limit) if end else 0)
+        kept = self._errors.read(limit)
+        return whole_characters(kept, end=end) if written > limit else kept
 
     def close(self) -> None:
         """Stop reading, let the command exit, kill it if it has not exited `exit_wait` seconds later or by the end of

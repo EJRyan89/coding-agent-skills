@@ -54,7 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import calendar_date
 import json_writer
-from atomic_file import refuse_unwritable
+from atomic_file import read_refusals, refuse_unwritable, while_refused
 from flat_text import flat_text, single_line
 from github_client import GitHubError
 from path_containment import resolved_path
@@ -65,6 +65,7 @@ from review_config import (
     DASHBOARD_AI_REVIEW_MISSING,
     DEFAULT_CONFIG_NAME,
     ConfigurationError,
+    config_lock,
     default_config_path,
     ignored_repository_match,
     load_config,
@@ -112,7 +113,8 @@ from update_pr_dashboard import (
 
 # Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for the skill.
 WRITES_OUTSIDE_WORKSPACE = (
-    "the code-review configuration, in the home folder, and the dashboard file and its record, where it names them"
+    "the code-review configuration and its lock, in the home folder, and the dashboard file and its record, where it "
+    "names them"
 )
 # One query per page of 50 open pull requests. A pull request with more than 100 review requests has that connection
 # read again, whole, by `CONNECTION_QUERIES`, so no item is tracked from partial data. The user's latest review is read
@@ -275,7 +277,7 @@ def complete_connections(github: GitHubClient, repository: str, node: Any, login
     """The pull-request node with each review-request connection that has another page replaced by every node of it,
     and its reviews by `login` replaced by `_every_user_review` when the latest one leaves the user's review untold,
     each read through `github`; a node of an unexpected shape is returned as it is, for `tracker_item` to refuse."""
-    if not isinstance(node, dict) or not isinstance(node.get("number"), int):
+    if not isinstance(node, dict) or type(node.get("number")) is not int:
         return node
     owner, name = repository.split("/", 1)
     completed = dict(node)
@@ -313,7 +315,7 @@ def _every_user_review(github: GitHubClient, repository: str, number: int, login
                 comments = github.graphql_nodes(REVIEW_COMMENTS_QUERY, {"id": review["id"]}, ("node", "comments"))
                 review["comments"] = {"pageInfo": {"hasNextPage": False}, "nodes": comments}
                 counts = _counts_as_review(review)
-        except (KeyError, TypeError, IndexError, AttributeError):
+        except (FieldError, KeyError, TypeError, IndexError, AttributeError):
             break
         if counts is not False:
             break
@@ -326,8 +328,9 @@ def _counts_as_review(review: dict[str, Any]) -> bool | None:
     reply to a review thread, and None when every comment read replies to a thread and GitHub holds more."""
     blank = not review["body"].strip()
     comments = review["comments"]
-    starts_thread = any(comment["replyTo"] is None for comment in comments["nodes"])
-    more = comments["pageInfo"]["hasNextPage"]
+    replies = [READ.optional(READ.json_object, node["replyTo"], "comment.replyTo") for node in comments["nodes"]]
+    starts_thread = any(reply is None for reply in replies)
+    more = READ.boolean(comments["pageInfo"]["hasNextPage"], "review.comments.pageInfo.hasNextPage")
     if review["state"] != "COMMENTED" or not blank or starts_thread:
         return True
     return None if more else False
@@ -338,7 +341,7 @@ def _user_review(reviews: dict[str, Any]) -> dict[str, Any] | None:
     None when none does. Fails closed: a review that cannot be told from replies, or reviews earlier than those read
     when none read counts, are refused rather than taken as no review. `collect` never meets either, since
     `complete_connections` reads every review and comment that would tell it first."""
-    earlier = reviews["pageInfo"]["hasPreviousPage"]
+    earlier = READ.boolean(reviews["pageInfo"]["hasPreviousPage"], "reviews.pageInfo.hasPreviousPage")
     nodes: list[dict[str, Any]] = reviews["nodes"]
     for review in nodes[::-1]:
         counts = _counts_as_review(review)
@@ -361,31 +364,34 @@ def _leaves_user_review_untold(reviews: Any) -> bool:
         _user_review(reviews)
     except CollectionError:
         return True
-    except (KeyError, TypeError, IndexError, AttributeError):
+    except (FieldError, KeyError, TypeError, IndexError, AttributeError):
         return False
     return False
 
 
 def _complete_logins(connection: dict[str, Any], key: str, what: str) -> list[str]:
-    if connection["pageInfo"]["hasNextPage"]:
+    if READ.boolean(connection["pageInfo"]["hasNextPage"], f"{what}.pageInfo.hasNextPage"):
         raise CollectionError(f"has more than 100 {what}")
     logins = []
     for node in connection["nodes"]:
         actor = node[key]
-        # A team review request has no login and can never name the configured user.
-        try:
-            logins.append(READ.string(READ.json_object(actor, "actor").get("login"), "actor.login"))
-        except FieldError:
+        # A team review request, which answers with no field, and a deleted reviewer can never name the configured user.
+        if actor is None or actor == {}:
             continue
+        logins.append(READ.string(READ.json_object(actor, "actor").get("login"), "actor.login"))
     return logins
 
 
 def _profile_name(value: Any) -> str | None:
-    """An author's profile name, trimmed, or None when the author has none."""
-    try:
-        return READ.string(value, "author.name").strip()
-    except FieldError:
+    """An author's profile name, trimmed, or None when the author has none or a blank one."""
+    if value is None:
         return None
+    return READ.string(value, "author.name", empty=True).strip() or None
+
+
+def _commit_oid(value: Any, field: str) -> Any:
+    """The commit ID a commit GitHub answers holds, or None for a null one or one that names none."""
+    return None if value is None else READ.json_object(value, field).get("oid")
 
 
 def tracker_item(
@@ -403,23 +409,25 @@ def tracker_item(
     flags = list(flags)
     try:
         number = node["number"]
-        author = node["author"] or {"login": GHOST_LOGIN}
-        name = author.get("name")
+        # A null author is a deleted account, which GitHub shows as its ghost user.
+        author = {"login": GHOST_LOGIN} if node["author"] is None else READ.json_object(node["author"], "author")
         # The user's latest review that counts as one: a reply to a review thread is not one.
         latest = _user_review(node["reviews"])
         # When GitHub says that review was submitted, which places it among review versions written at its commit.
         submitted_at = latest["submittedAt"] if latest else None
         # The tip of the base branch as GitHub holds it now, which the tracker record keeps as the base a user review
         # first seen now is compared from; none when the branch is gone or GitHub names no commit for it.
-        base_sha = ((node["baseRef"] or {}).get("target") or {}).get("oid")
-        deciding = node["decidingReviews"]["nodes"][-1] if node["decidingReviews"]["nodes"] else None
+        base = READ.optional(READ.json_object, node["baseRef"], "baseRef")
+        base_sha = None if base is None else _commit_oid(base["target"], "baseRef.target")
+        decisions = READ.array(node["decidingReviews"]["nodes"], "decidingReviews.nodes")
+        deciding = decisions[-1] if decisions else None
         item = {
             "repository": repository,
             "number": number,
             "url": node["url"],
             "title": node["title"],
-            "author": author["login"],
-            "author_name": _profile_name(name),
+            "author": READ.string(author.get("login"), "author.login"),
+            "author_name": _profile_name(author.get("name")),
             "requested_reviewers": _complete_logins(node["reviewRequests"], "requestedReviewer", "review requests"),
             "draft": node["isDraft"],
             "base_ref": node["baseRefName"],
@@ -428,12 +436,12 @@ def tracker_item(
             "updated_at": node["updatedAt"],
             "review_decision": node["reviewDecision"],
             "user_review_state": latest["state"] if latest else None,
-            "user_review_sha": (latest["commit"] or {}).get("oid") if latest else None,
+            "user_review_sha": _commit_oid(latest["commit"], "review.commit") if latest else None,
             # GitHub's ID for that review, so a review made again at the same commit is told apart from it.
             "user_review_id": latest["id"] if latest else None,
             "user_review_decision": deciding["state"] if deciding else None,
         }
-    except CollectionError as exc:
+    except (CollectionError, FieldError) as exc:
         raise CollectionError(f"{repository}#{node.get('number')} {exc}") from exc
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise CollectionError(f"{repository} pull-request data has an unexpected shape") from exc
@@ -580,7 +588,7 @@ def _has_user_review(github: GitHubClient, repository: str, node: dict[str, Any]
         if _leaves_user_review_untold(reviews):
             reviews = _every_user_review(github, repository, number, login)
         return _user_review(reviews) is not None
-    except CollectionError as exc:
+    except (CollectionError, FieldError) as exc:
         raise CollectionError(f"{repository}#{number} {exc}") from exc
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise CollectionError(f"{repository}#{number} search data has an unexpected shape") from exc
@@ -822,14 +830,33 @@ def rewrite_config(edit: Callable[[dict[str, Any], dict[str, Any]], None], confi
     is not written either. The write replaces the file the configuration path leads to, through any symbolic link, and
     keeps that file's mode. The read is marked `replaced`, since a concurrent change replaces the configuration, so on
     Windows a read that meets that replace waits out the name hidden for a moment rather than failing. A configuration
-    inside a skills directory is refused, as `review_config.py write` refuses one, before anything is read."""
+    inside a skills directory is refused, as `review_config.py write` refuses one, before anything is read.
+
+    The configuration's lock (`config_lock`) is held from the read `edit` changes to the write, so of two runs at once
+    neither writes back what the other changed. An editor takes no lock: a file that changed since that read is
+    refused, writing nothing, and only a save between the second read and the replace is lost. `edit` runs twice,
+    first on a copy before the lock is taken, since the lock makes a folder beside the configuration, which a refused
+    change leaves as it was."""
     path = config_path or default_config_path()
     refuse_configuration_in_skills_directory(path)
     target, mode = replacement(path, "the configuration change")
-    raw = read_json(path, replaced=True)
-    edit(raw, validate_config(raw))
-    atomic_write_json(target, raw, validator=validate_config, mode=mode)
+    trial = read_json(path, replaced=True)
+    edit(trial, validate_config(trial))
+    validate_config(trial)
+    with config_lock(path):
+        before = _configuration_bytes(path)
+        raw = read_json(path, replaced=True)
+        edit(raw, validate_config(raw))
+        if _configuration_bytes(path) != before:
+            raise ConfigurationError(
+                f"{path} changed while this change was being made, so nothing was written; run the command again"
+            )
+        atomic_write_json(target, raw, validator=validate_config, mode=mode)
     return path
+
+
+def _configuration_bytes(path: Path) -> bytes:
+    return while_refused(path.read_bytes, read_refusals(replaced=True))
 
 
 def change_overrides(
@@ -884,6 +911,7 @@ def add_repositories(
 
     def edit(raw: dict[str, Any], config: dict[str, Any]) -> None:
         nonlocal chosen
+        added.clear()
         chosen = selected_repository_set(config, repository_set=repository_set, operation="update-pr-dashboard")
         if chosen not in config["repository_sets"]:
             raise ConfigurationError(f"Unknown repository set: {chosen}")
