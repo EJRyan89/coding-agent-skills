@@ -3793,6 +3793,23 @@ class ResolveTests(unittest.TestCase):
             with self.subTest(value=value), self.registry(hkcu=value):
                 self.assertEqual(derived, self.resolve()["memory_dir"])
 
+    def test_a_user_registry_policy_only_the_audits_own_reader_refuses_leaves_the_directory_unresolved(self) -> None:
+        # Claude Code may read each of these, so the folder it names may be the one Claude Code uses, not the derived.
+        chosen = '"autoMemoryDirectory": "~/memory-hkcu"'
+        for value, why in (
+            (f'{{{chosen}, "model": "a", "model": "b"}}', "the JSON repeats the key 'model' in one object"),
+            (f'{{{chosen}, "n": 1e400}}', "the JSON holds a number too large for a float"),
+            (f'{{{chosen}, "n": {"9" * 5000}}}', "the JSON holds an integer of more than 4300 digits"),
+            (f'{{{chosen}, "n": {"[" * 2000}{"]" * 2000}}}', "the JSON nests deeper than the parser can read"),
+            (f'{{{chosen}, "n": "\\ud800"}}', "the JSON holds a lone surrogate U+D800, which UTF-8 cannot encode"),
+        ):
+            with self.subTest(why=why), self.registry(hkcu=value):
+                result = self.resolve()
+                self.assertIsNone(result["memory_dir"])
+                self.assertEqual(
+                    f"Cannot read HKCU\\SOFTWARE\\Policies\\ClaudeCode Settings: {why}", result["notes"][-1]
+                )
+
     def test_a_malformed_admin_source_leaves_the_directory_unresolved_whatever_the_user_registry_holds(self) -> None:
         hkcu = {"autoMemoryDirectory": "~/memory-hkcu"}
         with self.registry(hklm="{", hkcu=hkcu):
