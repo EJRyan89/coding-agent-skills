@@ -114,6 +114,10 @@ def set_tools(test: DeployerTestCase, name: str, names: list[str], key: str = "t
     path.write_text(json.dumps(metadata), encoding="utf-8")
 
 
+# The section of the installation guide each Python command line that asks for another Python names.
+INSTALL_SECTION = 'see "Installing the tools" in docs/installation.md'
+
+
 class Machine:
     """Fake tool locations and version output for one simulated machine."""
 
@@ -374,6 +378,7 @@ class CheckCommandTests(DeployerTestCase):
                 self.assertNotIn("pwsh command", self.check(machine).output)
 
     def test_a_sandbox_mode_codex_does_not_name_is_unusable_and_no_python_command_is_missing(self) -> None:
+        # No setting is known to be missing, so the line gives the probe to run by hand, not the config.toml remedy.
         for status, output, unread in (
             (0, "no permissions here\n", "codex debug prompt-input named no sandbox mode"),
             (1, "", "codex debug prompt-input failed with exit code 1"),
@@ -391,14 +396,13 @@ class CheckCommandTests(DeployerTestCase):
                     "CHECK",
                 )
                 self.assertIn(
-                    f"codex sandbox ({unread}; set [features] prefer_mxc = true with [windows] sandbox = "
-                    '"elevated" as its fallback in ~/.codex/config.toml; see "Windows sandbox mode" in '
-                    "docs/codex-support.md)",
+                    f"codex sandbox ({unread}; run 'codex --sandbox workspace-write debug prompt-input' by hand to "
+                    'see why; see "Windows sandbox mode" in docs/codex-support.md)',
                     [" ".join(line.split()) for line in groups["UNUSABLE"]],
                 )
                 self.assertIn(
                     f"{platform_support.PYTHON} command (every skill's scripts run {platform_support.PYTHON}; put "
-                    "Python on PATH)",
+                    f"Python on PATH; {INSTALL_SECTION})",
                     [" ".join(line.split()) for line in groups["MISSING"]],
                 )
 
@@ -455,7 +459,7 @@ class CheckCommandTests(DeployerTestCase):
                 self.assertEqual(
                     [
                         f"{command} command (runs {PYTHON_COMMAND}, Python 3.9.6; every skill's scripts run "
-                        f"{command}, which needs 3.14.0 or newer)"
+                        f"{command}, which needs 3.14.0 or newer; {INSTALL_SECTION})"
                     ],
                     [" ".join(line.split()) for line in groups["OUTDATED"]],
                 )
@@ -479,7 +483,7 @@ class CheckCommandTests(DeployerTestCase):
                 missing = self.check(Machine(settings=settings, python_command=None))
                 self.assertEqual(0, missing.code, missing.output)
                 self.assertIn(
-                    f"{command} command (every skill's scripts run {command}; put Python on PATH)",
+                    f"{command} command (every skill's scripts run {command}; put Python on PATH; {INSTALL_SECTION})",
                     [" ".join(line.split()) for line in self.report_groups(missing.output, "CHECK")["MISSING"]],
                 )
                 for machine, reason in (
@@ -495,7 +499,7 @@ class CheckCommandTests(DeployerTestCase):
                     result = self.check(machine)
                     self.assertEqual(0, result.code, result.output)
                     self.assertEqual(
-                        [f"{command} command (runs {PYTHON_COMMAND}; {reason})"],
+                        [f"{command} command (runs {PYTHON_COMMAND}; {reason}; {INSTALL_SECTION})"],
                         [" ".join(line.split()) for line in self.report_groups(result.output, "CHECK")["UNUSABLE"]],
                     )
 
@@ -1129,8 +1133,11 @@ class CheckCommandTests(DeployerTestCase):
         result = self.check(Machine(settings=True, codex_probe=refused))
         self.assertEqual(0, result.code, result.output)
         [line] = [line for line in self.report_groups(result.output, "CHECK")["UNUSABLE"] if "sandbox" in line]
-        self.assertTrue(
-            line.startswith("codex sandbox (codex debug prompt-input could not start: Exec format error; set "), line
+        self.assertEqual(
+            "codex sandbox (codex debug prompt-input could not start: Exec format error; run 'codex --sandbox "
+            'workspace-write debug prompt-input\' by hand to see why; see "Windows sandbox mode" in '
+            "docs/codex-support.md)",
+            " ".join(line.split()),
         )
 
     @unittest.skipIf(sys.platform == "win32", "Windows starts no script by its #! line")
