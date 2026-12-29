@@ -290,7 +290,8 @@ def split_unified_diff(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]
     current: dict[str, Any] | None = None
     new_line = 0
     in_hunk = False
-    for raw in text.split("\n"):
+    # The newline that ends the last line starts no other line; a last line that is blank keeps its own.
+    for raw in text.removesuffix("\n").split("\n"):
         line = raw[:-1] if raw.endswith("\r") else raw
         if line.startswith("diff --git "):
             _finish_diff_block(files, unsafe, current)
