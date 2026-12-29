@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import tomllib
@@ -19,6 +20,21 @@ from deployer.errors import DeployError, SourceRefusal
 
 # Where a unit test of the checks says they run; nothing is written there.
 WORKSPACE = Path("C:/work")
+# Prints, for each quote a PowerShell string opens with, the UTF-16 code units that string does not keep, as the parser
+# itself reads a value holding one: it ends the string, or opens an expansion or an escape.
+POWERSHELL_BREAKS_PROBE = """
+$parser = [System.Management.Automation.Language.Parser]
+foreach ($quote in [char]0x27, [char]0x22) {
+    $broken = foreach ($code in 1..0xFFFF) {
+        $value = 'a' + [char]$code + 'b'
+        $tokens = $errors = $null
+        $null = $parser::ParseInput($quote + $value + $quote, [ref]$tokens, [ref]$errors)
+        $kept = -not $errors.Count -and $tokens.Count -eq 2 -and -not $tokens[0].NestedTokens
+        if (-not ($kept -and [string]::Equals($tokens[0].Value, $value))) { '{0:x4}' -f $code }
+    }
+    [Console]::Out.WriteLine($broken -join ' ')
+}
+"""
 # A rendered script ShellCheck flags on its second line.
 FLAGGED_SCRIPT = b"#!/usr/bin/env bash\ncd $1\n"
 
@@ -109,6 +125,57 @@ class SubstitutionContextTests(unittest.TestCase):
         for logical, value in cases.items():
             with self.subTest(logical=logical), self.assertRaisesRegex(DeployError, "cannot be safely substituted"):
                 render.render_file(logical, b"value {{X}}\n", {"X": value})
+
+    def run_pwsh(self, *arguments: str) -> str:
+        pwsh = platform_support.find_pwsh(os.environ.get("PATH", ""))
+        if pwsh is None:
+            self.fail("PowerShell 7 is a validation prerequisite")
+        result = platform_support.run_tool([pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", *arguments])
+        self.assertEqual(0, result.returncode, result.output)
+        return result.output
+
+    def test_every_character_powershell_does_not_keep_in_a_string_is_refused_in_powershell(self) -> None:
+        output = self.run_pwsh("-Command", POWERSHELL_BREAKS_PROBE)
+        single, double = ({chr(int(code, 16)) for code in line.split()} for line in output.splitlines())
+        # Pinned apart from the renderer's set, so a probe that finds nothing cannot pass.
+        self.assertEqual(set("'\u2018\u2019\u201a\u201b"), single)
+        self.assertEqual(set('"$`\u201c\u201d\u201e'), double)
+        for character in sorted(single | double):
+            for logical, template in (
+                ("s/run.ps1", "Write-Output '{{X}}'\n"),
+                ("s/SKILL.md", '```powershell\nWrite-Output "{{X}}"\n```\n'),
+            ):
+                with self.subTest(character=ascii(character), logical=logical):
+                    with self.assertRaises(DeployError) as raised:
+                        render.render_file(logical, template.encode(), {"X": f"a{character}b"})
+                    self.assertEqual(
+                        f"ERROR: Variable X cannot be safely substituted into {logical} (powershell context): value "
+                        f"contains {character!r}",
+                        raised.exception.lines[0],
+                    )
+
+    def test_a_powershell_value_with_spaces_arrives_whole_and_one_that_ends_its_string_is_refused(self) -> None:
+        template = "Write-Output '{{X}}'\nWrite-Output \"{{X}}\"\n"
+        kept = "My Repos (work) & co; a, b"
+        with tempfile.TemporaryDirectory() as temporary:
+            script = Path(temporary) / "run.ps1"
+            options = ("-ExecutionPolicy", "Bypass", "-File", str(script))
+            script.write_bytes(render.render_file("s/run.ps1", template.encode(), {"X": kept}))
+            self.assertEqual([kept, kept], self.run_pwsh(*options).splitlines())
+            for opened, closed in (("\u2019", "\u2018"), ("\u201d", "\u201c")):
+                value = f"a{closed}; Write-Output INJECTED; {opened}b"
+                with self.subTest(value=ascii(value)):
+                    # Substituted as it is, the value ends its string and runs as a command.
+                    script.write_bytes(template.replace("{{X}}", value).encode())
+                    self.assertIn("INJECTED", self.run_pwsh(*options).splitlines())
+                    with self.assertRaisesRegex(DeployError, "cannot be safely substituted into s/run.ps1"):
+                        render.render_file("s/run.ps1", template.encode(), {"X": value})
+
+    def test_a_typographic_quote_is_kept_where_the_language_keeps_it(self) -> None:
+        for logical in ("s/run.sh", "s/tool.py", "s/config.yml"):
+            with self.subTest(logical=logical):
+                value = "a\u2019b\u201cc"
+                self.assertEqual(f'x "{value}"\n'.encode(), render.render_file(logical, b'x "{{X}}"\n', {"X": value}))
 
     def test_markdown_applies_fence_context_and_leaves_prose_raw(self) -> None:
         prose = render.render_file("s/SKILL.md", b"Owner: {{X}}\n", {"X": "O'Brien"})
@@ -404,17 +471,29 @@ class FenceTests(unittest.TestCase):
         rendered = render.render_file("s/SKILL.md", source, {"X": "plain"})
         self.assertEqual(b"---\r\nname: s\n---\nA plain\r\n```bash\recho plain\n```\rlast plain", rendered)
 
-    def test_a_shell_fence_closed_only_after_a_lone_cr_is_refused_naming_the_lone_cr(self) -> None:
-        # CommonMark closes the fence at the line after the lone CR; a reader ending lines at LF alone reads it open to
-        # the end. A closer added after it would open a new fence, so the refusal names the lone CR and its remedy.
-        content = b"Intro\n\n```bash\necho hi\r```\n\nAfter.\n"
-        with tempfile.TemporaryDirectory() as workspace:
-            staged = render.Staged(skills={"s": {"SKILL.md": content}})
-            with self.assertRaises(SourceRefusal) as refused:
-                render._extract_units(staged, Path(workspace))
-        self.assertIn("lone carriage return", refused.exception.lines[0])
-        self.assertIn("s/SKILL.md", refused.exception.lines[0])
-        self.assertEqual(render.LONE_CR_REMEDY, refused.exception.lines[-1])
+    def test_a_shell_fence_a_lone_cr_leaves_open_is_refused_naming_what_the_lone_cr_did(self) -> None:
+        # Each fence is never closed for a reader ending lines at LF alone. The refusal says whether the lone CR ends a
+        # line that closes it, or one that opens a fence CommonMark reads instead.
+        closes = (
+            "ERROR: A Bash code fence in s/SKILL.md is closed only where a lone carriage return ends a line: a reader "
+            "that ends a line at a line feed alone reads it as never closed"
+        )
+        opens = (
+            "ERROR: A lone carriage return in s/SKILL.md hides or changes the line that opens a code fence: a reader "
+            "that ends a line at a line feed alone reads a Bash code fence there as never closed"
+        )
+        for form, content, message in (
+            ("the closer follows it", b"Intro\n\n```bash\necho hi\r```\n", closes),
+            ("the closer ends at it", b"```bash\necho hi\n```\rAfter.\n", closes),
+            ("a list item's fence ends at it", b"- ```bash\n  echo\n  ```\rAfter.\n", closes),
+            ("after an earlier lone CR", b"One\rtwo\r\n\n```bash\necho hi\r```\n", closes),
+            ("it hides the opener of the fence around it", b"para\r~~~\n```bash\necho hi\n~~~\n", opens),
+            ("it splits the label from its opener", b"```\rbash\necho hi\n", opens),
+        ):
+            with self.subTest(form=form), tempfile.TemporaryDirectory() as workspace:
+                with self.assertRaises(SourceRefusal) as refused:
+                    render._extract_units(render.Staged(skills={"s": {"SKILL.md": content}}), Path(workspace))
+                self.assertEqual((message, render.LONE_CR_REMEDY), refused.exception.lines)
 
     def test_an_unclosed_tilde_shell_fence_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
@@ -444,6 +523,25 @@ class WorkspaceNameTests(unittest.TestCase):
             )
             self.assertEqual(
                 [b"echo Run\n", b"echo run\n", b"echo x\n"],
+                [(Path(workspace) / unit.name).read_bytes() for unit in units],
+            )
+
+    def test_a_shell_file_whose_suffix_folds_to_a_shell_s_is_named_in_ascii(self) -> None:
+        # A long s case-folds to s, so each file is Bash; `.sh` leaves ShellCheck asking for a shebang, as it does for
+        # any suffix but `.bash` as written.
+        files = {"scripts/a.\u017fh": b"echo a\n", "scripts/b.ba\u017fh": b"echo b\n", "scripts/c.BASH": b"echo c\n"}
+        with tempfile.TemporaryDirectory() as workspace:
+            units = render._extract_units(render.Staged(skills={"s": files}), Path(workspace))
+            self.assertEqual(
+                [
+                    render.ShellUnit("files/0.sh", "s/scripts/a.\u017fh", False),
+                    render.ShellUnit("files/1.sh", "s/scripts/b.ba\u017fh", False),
+                    render.ShellUnit("files/2.BASH", "s/scripts/c.BASH", False),
+                ],
+                units,
+            )
+            self.assertEqual(
+                [b"echo a\n", b"echo b\n", b"echo c\n"],
                 [(Path(workspace) / unit.name).read_bytes() for unit in units],
             )
 

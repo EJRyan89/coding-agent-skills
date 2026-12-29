@@ -1606,10 +1606,11 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
 
 
 # A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
-# two modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
+# modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
 # screens with skill-core's own UNSAFE_ARGUMENT, and each module the loop names with its pass_back_refusal, both of
 # which skill-core's suite holds to every quote break, so for them the probe prints whether each takes that one check
-# rather than a copy. argv: the scripts folders of skill-core, code-review-core, and each of those skills.
+# rather than a copy. argv: the scripts folders of skill-core, code-review-core, and each of those skills, then the
+# repository root, which holds the deployer.
 QUOTE_BREAK_PROBE = """
 import sys
 from pathlib import Path
@@ -1625,6 +1626,7 @@ import dotnet_format_targets
 import memory_audit
 import repo_cleanup
 import skill_inventory
+from deployer import errors, render
 value = "a\\u00a7b"
 refused = {"review_guard": review_guard.quoted_value_refusal(value) is not None}
 try:
@@ -1632,6 +1634,11 @@ try:
     refused["review_document"] = False
 except review_document.DocumentError:
     refused["review_document"] = True
+try:
+    render.render_file("s/run.ps1", b'"{{X}}"', {"X": value})
+    refused["render"] = False
+except errors.DeployError:
+    refused["render"] = True
 refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT is double_quotes.UNSAFE_ARGUMENT
 callers = (dependency_graph, dotnet_format_targets, memory_audit, repo_cleanup, review_document, skill_inventory)
 for module in callers:
@@ -1712,9 +1719,10 @@ class EvaluationMentionTests(unittest.TestCase):
 
 class QuoteBreakTests(unittest.TestCase):
     def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
-        # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
-        # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights,
-        # with each script that prints a name or path passed back, takes skill-core's one check built from it.
+        # The reviewer guard, review-document, review-insights, and the deployer's rendering of PowerShell each refuse a
+        # value a double-quoted argument does not keep in Bash or PowerShell; they share one set, so a character found
+        # later is added once, and review-insights, with each script that prints a name or path passed back, takes
+        # skill-core's one check built from it.
         folders = [
             REPOSITORY_ROOT / "skills" / name / "scripts"
             for name in (
@@ -1730,7 +1738,7 @@ class QuoteBreakTests(unittest.TestCase):
             )
         ]
         done = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", QUOTE_BREAK_PROBE, *map(str, folders)],
+            [sys.executable, "-I", "-B", "-c", QUOTE_BREAK_PROBE, *map(str, folders), str(REPOSITORY_ROOT)],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1745,6 +1753,7 @@ class QuoteBreakTests(unittest.TestCase):
             "skill_inventory",
         )
         checks = (
+            "render",
             "review_document",
             "review_guard",
             "review_synthesis",
