@@ -306,7 +306,7 @@
     "layering": [
       {
         "page": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
-        "passage": "In each directory from the project root down to the working directory, Codex takes the first non-empty file of AGENTS.override.md, AGENTS.md, and the names project_doc_fallback_filenames lists, and stops adding content at project_doc_max_bytes, 32 KiB by default."
+        "passage": "Codex builds its instruction chain once, when it starts. In each directory from the project root down to the working directory, Codex takes the first non-empty file of AGENTS.override.md, AGENTS.md, and the names project_doc_fallback_filenames lists, and stops adding content at project_doc_max_bytes, 32 KiB by default."
       },
       {
         "page": "https://learn.chatgpt.com/docs/config-file/config-reference",
@@ -333,8 +333,12 @@
         "passage": "The instruction files Copilot Chat, the cloud agent, code review, and Copilot CLI read differ by surface and by editor: in VS Code, Copilot Chat reads AGENTS.md as its only agent file and code review reads only repository-wide instructions, while the cloud agent reads repository-wide and path-specific instructions beside an AGENTS.md, CLAUDE.md, or GEMINI.md."
       },
       {
+        "page": "https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/add-custom-instructions/add-repository-instructions",
+        "passage": "A repository may hold one or more AGENTS.md files, stored anywhere within it, and the nearest one in the directory tree takes precedence while Copilot is working; a single CLAUDE.md or GEMINI.md in the root is the alternative."
+      },
+      {
         "page": "https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference",
-        "passage": "In VS Code's Local harness, settings decide which instruction files chat reads, chat.useAgentsMdFile for a workspace-root AGENTS.md, chat.useClaudeMdFile for a workspace-root CLAUDE.md, .claude/CLAUDE.md, and CLAUDE.local.md, github.copilot.chat.codeGeneration.useInstructionFiles for .github/copilot-instructions.md, and chat.includeApplyingInstructions for applyTo instructions; chat also reads the rules in .claude/rules, and no GEMINI.md is listed for it, while Copilot CLI and the Copilot app do not inherit editor settings."
+        "passage": "In VS Code's Local harness, settings decide which instruction files chat reads, chat.useAgentsMdFile for a workspace-root AGENTS.md, chat.useClaudeMdFile for a workspace-root CLAUDE.md, .claude/CLAUDE.md, and CLAUDE.local.md, github.copilot.chat.codeGeneration.useInstructionFiles for .github/copilot-instructions.md, and chat.includeApplyingInstructions for applyTo instructions; chat also reads the rules in .claude/rules, while Copilot CLI and the Copilot app do not inherit editor settings."
       },
       {
         "page": "https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/copilot-code-review",

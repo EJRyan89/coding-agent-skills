@@ -3180,6 +3180,27 @@ def _nested_files(root: Path, name: str) -> list[Path]:
     return [path for path in named_files(root, name) if path.parent != root]
 
 
+# The most nested files a finding names before it says how many more there are.
+NAMED_NESTED = 5
+
+
+def _nested_listed(root: Path, paths: list[Path]) -> str:
+    """The paths a finding names, sorted, and how many more there are; "" for none."""
+    names = sorted(path.relative_to(root).as_posix() for path in paths)
+    more = [f"and {len(names) - NAMED_NESTED} more"] if len(names) > NAMED_NESTED else []
+    return ", ".join([*names[:NAMED_NESTED], *more])
+
+
+def _only_nested_finding(agent: str, listed: str) -> Finding:
+    """The INFO for a Copilot surface whose only sources are the nested files `listed`."""
+    return Finding(
+        "INFO",
+        "layering",
+        message=f"{agent}: no instruction sources at the root — nested files apply only to work in their part of the "
+        f"repository: {listed}",
+    )
+
+
 # The files Codex looks for in each directory from the project root to its working directory, before the fallbacks
 # its project_doc_fallback_filenames setting names: it takes the first that exists, at most one per directory.
 CODEX_INSTRUCTION_FILES = ("AGENTS.override.md", "AGENTS.md")
@@ -3262,7 +3283,7 @@ def _layering_codex(
     """The root file Codex loads, whether CLAUDE.md reaches it through that file, and whether Codex reads it whole;
     with none, a finding of severity `no_source`."""
     choice = _codex_choice(root, root, _codex_fallback_filenames(root))
-    findings = _codex_root_selection(sources, choice, no_source, scheme=scheme)
+    findings = _codex_root_selection(root, sources, choice, no_source, scheme=scheme)
     if choice is not None and choice[1]:
         findings.extend(_codex_size(root, choice[0]))
     return findings
@@ -3318,8 +3339,16 @@ def _effective_sources(agent: str, names: list[str], sources: InstructionSources
     return Finding("INFO", "layering", message=message)
 
 
+def _codex_nested(root: Path) -> list[Path]:
+    """The nested files Codex loads in a session started in or below their folder: in each, an AGENTS.override.md in
+    place of the AGENTS.md beside it."""
+    overrides = _nested_files(root, "AGENTS.override.md")
+    folders = {override.parent for override in overrides}
+    return overrides + [nested for nested in _nested_files(root, "AGENTS.md") if nested.parent not in folders]
+
+
 def _codex_root_selection(
-    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
+    root: Path, sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
 ) -> list[Finding]:
     """The root file Codex chooses, and whether CLAUDE.md reaches it through that file.
 
@@ -3333,6 +3362,12 @@ def _codex_root_selection(
                 "WARNING",
                 f"Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in {CODEX_FALLBACK_SETTING}"
                 " — Codex loads CLAUDE.md only when a user's own configuration names it",
+            )
+        if nested := _nested_listed(root, _codex_nested(root)):
+            return _codex_layering_finding(
+                no_source,
+                "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — only a session started in or "
+                f"below the folder of a nested file loads it: {nested}",
             )
         return _codex_layering_finding(
             no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
@@ -3463,7 +3498,15 @@ def _copilot_cli_sources(sources: InstructionSources) -> list[str]:
     ]
 
 
-def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[Finding]:
+def _copilot_cli_nested(root: Path) -> list[Path]:
+    """The nested files Copilot CLI discovers on the path of a file it works on, but path-specific instructions."""
+    agent_files = [nested for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md") for nested in _nested_files(root, name)]
+    return agent_files + [
+        nested for nested in _nested_files(root, "copilot-instructions.md") if nested.parent.name == ".github"
+    ]
+
+
+def _layering_copilot_cli(root: Path, sources: InstructionSources, no_source: str) -> list[Finding]:
     """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
     .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
     repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
@@ -3473,6 +3516,8 @@ def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[F
         first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
     elif effective:
         first = _effective_sources("Copilot CLI/app", effective, sources)
+    elif nested := _nested_listed(root, _copilot_cli_nested(root)):
+        first = _only_nested_finding("Copilot CLI/app", nested)
     else:
         first = Finding(
             severity=no_source, check="layering", message="Copilot CLI/app: no instruction sources available"
@@ -3513,7 +3558,7 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
     ]
 
 
-def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
+def _cloud_agent_selection(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
     """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
     Copilot's own it reads beside one."""
     no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
@@ -3550,6 +3595,8 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
             check="layering",
             message="Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative",
         )
+    if nested := _nested_listed(root, _nested_files(root, "AGENTS.md")):
+        return _only_nested_finding("Cloud agent", nested)
     return Finding(
         severity=no_source,
         check="layering",
@@ -3560,7 +3607,7 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
 def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> list[Finding]:
     """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter, which is one
     only while the CLAUDE.md it redirects to is there: a redirect to a missing one is no source to supersede."""
-    findings = [_cloud_agent_selection(sources, no_source, scheme=scheme)]
+    findings = [_cloud_agent_selection(root, sources, no_source, scheme=scheme)]
     if sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         findings.extend(
             Finding(
@@ -3830,7 +3877,7 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
     elif not scheme and sources.claude_md:
         findings.append(_claude_md_unread_by_codex())
     if {"copilot_cli", "copilot_app"} & surfaces:
-        findings.extend(_layering_copilot_cli(sources, no_source))
+        findings.extend(_layering_copilot_cli(root, sources, no_source))
     if "jetbrains" in surfaces:
         findings.extend(_layering_jetbrains(sources))
     if "cloud_agent" in surfaces:

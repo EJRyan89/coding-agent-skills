@@ -745,6 +745,77 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         self.assertEqual([], self._checks(result, "ERROR"))
         self.assertEqual("COMPLIANT", result.result)
 
+    def test_nested_files_alone_are_named_with_where_they_apply(self) -> None:
+        scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
+        none = {
+            "Codex": "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available",
+            "Copilot CLI/app": "Copilot CLI/app: no instruction sources available",
+            "Cloud agent": "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no "
+            "instructions available",
+        }
+        codex = (
+            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — only a session started in or below "
+            "the folder of a nested file loads it: {}"
+        )
+        copilot = (
+            "{}: no instruction sources at the root — nested files apply only to work in their part of the "
+            "repository: {}"
+        )
+        both = "api/AGENTS.md, web/AGENTS.md"
+        many = [f"p{number}/AGENTS.md" for number in range(7)]
+        for names, codex_files, cli_files, cloud_files in (
+            (["api/AGENTS.md", "web/AGENTS.md"], both, both, both),
+            (["api/AGENTS.override.md", "api/AGENTS.md"], "api/AGENTS.override.md", "api/AGENTS.md", "api/AGENTS.md"),
+            (["api/AGENTS.override.md"], "api/AGENTS.override.md", None, None),
+            (["api/CLAUDE.md"], None, "api/CLAUDE.md", None),
+            (["api/GEMINI.md"], None, "api/GEMINI.md", None),
+            (["api/.github/copilot-instructions.md"], None, "api/.github/copilot-instructions.md", None),
+            (["api/copilot-instructions.md"], None, None, None),
+            (["node_modules/api/AGENTS.md"], None, None, None),
+            ([], None, None, None),
+            (many, *([", ".join(many[:5]) + ", and 2 more"] * 3)),
+        ):
+            for scheme, severity in ((False, "WARNING"), (True, "ERROR")):
+                with self.subTest(names=names, scheme=scheme), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    _write_fixture(root, dict.fromkeys(names, AGENTS_TEXT))
+                    found = audit.check_instruction_layering(root, scope, scheme=scheme)
+                    expected = {
+                        (severity, codex.format(codex_files) if codex_files else none["Codex"]),
+                        *(
+                            ("INFO", copilot.format(agent, files)) if files else (severity, none[agent])
+                            for agent, files in (("Copilot CLI/app", cli_files), ("Cloud agent", cloud_files))
+                        ),
+                    }
+                    self.assertEqual(
+                        expected,
+                        {(f.severity, f.message) for f in found if f.message.startswith(tuple(none))} & expected,
+                    )
+                    self.assertEqual(
+                        [],
+                        [
+                            f.message
+                            for f in found
+                            if f.message in none.values() and (severity, f.message) not in expected
+                        ],
+                    )
+
+    def test_a_nested_file_beside_a_root_one_changes_no_root_finding(self) -> None:
+        scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
+        for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"):
+            for nested in ("api/AGENTS.md", "api/CLAUDE.md"):
+                with self.subTest(name=name, nested=nested), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    _write_fixture(root, {name: AGENTS_TEXT})
+                    before = audit.check_instruction_layering(root, scope, scheme=False)
+                    _write_fixture(root, {nested: AGENTS_TEXT})
+                    after = audit.check_instruction_layering(root, scope, scheme=False)
+                    if name in ("GEMINI.md", ".github/copilot-instructions.md") and nested == "api/AGENTS.md":
+                        # Codex reads neither at the root, so the nested file is all it can load.
+                        before = [f for f in before if not f.message.startswith("Codex")]
+                        after = [f for f in after if not f.message.startswith("Codex")]
+                    self.assertEqual(before, after)
+
     def test_a_copilot_surface_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
         result = self._audit({".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n"})
         self.assertEqual(
