@@ -726,6 +726,15 @@ class HandshakeTests(unittest.TestCase):
             (0, ["SKIPPED events source=.codex/config.toml transport=sse"]), self._run("--server", "events")
         )
 
+    def test_a_config_with_comments_is_read_where_its_runtime_takes_them(self) -> None:
+        entry = '{\n  // ours\n  "KEY": {"docs": {"type": "http", "url": "https://example.invalid/mcp"},},\n}\n'
+        for rel, key in ((".github/mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
+            with self.subTest(rel=rel):
+                self._write(rel, key, {})
+                (self.root / rel).write_text(entry.replace("KEY", key), encoding="utf-8")
+                self.assertEqual((0, [f"SKIPPED docs source={rel} transport=http"]), self._run())
+                (self.root / rel).unlink()
+
     def test_a_url_without_a_type_names_a_transport_only_in_codex(self) -> None:
         self._write(".mcp.json", "mcpServers", {"remote": {"url": "https://example.invalid/mcp"}})
         (self.root / ".codex").mkdir()

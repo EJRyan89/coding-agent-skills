@@ -1614,6 +1614,36 @@ class McpTests(unittest.TestCase):
             any(f.check == "mcp" and "Duplicate" in f.message for f in result.findings),
         )
 
+    COMMENTED = '{\n  // "ours"\n  "KEY": {\n    "docs": {"command": "docs" /* here */, },\n  },\n}\n// end'
+
+    def test_an_mcp_file_whose_reader_takes_comments_and_trailing_commas_is_read_with_them(self) -> None:
+        for rel, key in ((".github/mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {rel: self.COMMENTED.replace("KEY", key)})
+                self.assertEqual(({"docs": {"command": "docs"}}, []), audit.read_mcp_json(root, rel))
+                _write_fixture(root, {rel: "{\n  /* one\n     two */\n  // three\n  'x': 1\n}"})
+                servers, (finding,) = audit.read_mcp_json(root, rel)
+                self.assertEqual({}, servers)
+                self.assertEqual("ERROR", finding.severity)
+                # The error stands where the file's own text goes wrong, below the comments.
+                self.assertIn("line 5 column 3", finding.message)
+
+    def test_an_mcp_json_with_comments_says_which_runtime_takes_them(self) -> None:
+        note = (
+            "; Copilot CLI accepts comments and trailing commas here, but Claude Code's documentation does not say "
+            "whether it does, so write plain JSON"
+        )
+        for text, noted in ((self.COMMENTED.replace("KEY", "mcpServers"), True), ('{"mcpServers": {', False)):
+            with self.subTest(noted=noted), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {".mcp.json": text})
+                servers, (finding,) = audit.read_mcp_json(root, ".mcp.json")
+                self.assertEqual({}, servers)
+                self.assertEqual("ERROR", finding.severity)
+                self.assertTrue(finding.message.startswith("Could not read or parse: "), finding.message)
+                self.assertEqual(noted, finding.message.endswith(note), finding.message)
+
     def test_a_github_server_beside_an_mcp_json_is_one_copilot_cli_never_loads(self) -> None:
         # The file's presence decides, whatever it declares: Copilot CLI's changelog says a directory's .github/mcp.json
         # is ignored when the same directory has a .mcp.json.
@@ -5747,6 +5777,41 @@ def test_the_policy_s_surface_table_names_exactly_the_sources_the_audit_reads(
         assert named == (not sourceless), sourceless
 
 
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        ('{"a": 1} // end', '{"a": 1}       '),
+        ('// one\r\n{"a": 1}', '      \r\n{"a": 1}'),
+        ('{/* a\r\n b */"a": 1}', '{    \r\n     "a": 1}'),
+        ('["https://x/*y*/", 1]', '["https://x/*y*/", 1]'),
+        (r'["\"//", "\\"] // "', r'["\"//", "\\"]     '),
+        ('["a,]", "b,}"]', '["a,]", "b,}"]'),
+        ("[1,]", "[1 ]"),
+        ('{"a": [1,\n],\n}', '{"a": [1 \n] \n}'),
+        ("[1, // last\n]", "[1         \n]"),
+        ("[1 /* a */ , /* b */ ]", "[1                   ]"),
+        # What no reader of comments takes stays as it is, for the JSON reader to refuse.
+        ("[,]", "[,]"),
+        ("[/* a */,]", "[       ,]"),
+        ("[1,,]", "[1,,]"),
+        ('{"a":,}', '{"a":,}'),
+        ("[1] /* open ,]", "[1] /* open ,]"),
+        ('["open // ,]', '["open // ,]'),
+        ('["open\\', '["open\\'),
+        ("[1] / 2", "[1] / 2"),
+    ],
+)
+def test_comments_and_trailing_commas_are_blanked_in_place(text: str, plain: str) -> None:
+    assert audit.without_comments(text) == plain
+
+
+@pytest.mark.parametrize("piece", ["/*", '\\"', '"', ",", ", ", "[", "[ ", "//", "/", "\\"])
+def test_a_long_run_of_one_comment_or_comma_piece_is_read_in_linear_time(piece: str) -> None:
+    # Read again from each piece, a run this long would not end within the suite's time.
+    for form in (f'"{piece * 400_000}', piece * 400_000, piece * 400_000 + "\n"):
+        assert len(audit.without_comments(form)) == len(form)
+
+
 class ReportSchemaReferenceTests(unittest.TestCase):
     """references/report-schema.md shows the report the engine prints; its examples must be that output."""
 
@@ -8825,11 +8890,22 @@ class CopilotHookTests(unittest.TestCase):
         self.assertEqual(("ERROR", "copilot-hook", COPILOT_HOOK_FILE), row[:3])
         self.assertTrue(row[3].startswith("Could not read or parse:"), row)
 
-    def test_a_settings_file_is_held_to_no_version_and_one_with_comments_is_not_checked(self) -> None:
-        # The configuration directory reference: the settings file "supports JSON with comments (JSONC)".
-        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {}\n}'})
+    def test_the_hooks_of_a_settings_file_with_comments_and_trailing_commas_are_checked(self) -> None:
+        # Copilot CLI's configuration directory reference and changelog have its settings files hold both.
+        self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {},\n}'}))
+        text = '{\n  // ours\n  "hooks": {"preToolUse": [{"type": "command"}, /* one */]},\n}'
+        self.assertEqual(
+            [
+                ("ERROR", "Hook on 'preToolUse': a command hook needs 'bash', 'powershell', 'command', or 'exec'"),
+                WHOLE_FIELD,
+            ],
+            [(row[0], row[3]) for row in copilot_hook_rows({COPILOT_SETTINGS_FILE: text})],
+        )
+
+    def test_a_settings_file_is_held_to_no_version_and_one_that_does_not_parse_is_not_checked(self) -> None:
+        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {},,\n}'})
         self.assertEqual(("WARNING", "copilot-hook", COPILOT_SETTINGS_FILE), row[:3])
-        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse as plain JSON:"), row)
+        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse:"), row)
         for version in ({}, {"version": 2}):
             with self.subTest(version=version):
                 self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({**version, "hooks": {}})}))

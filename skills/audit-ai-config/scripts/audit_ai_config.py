@@ -2814,6 +2814,51 @@ MISSING_WRAPPER_ERRORS: dict[str, str] = {
 }
 
 
+# The MCP files read with comments and trailing commas: Copilot CLI's by its command reference, and VS Code's by its
+# JSON page, which says so of its configuration files and names some of them, not this one.
+COMMENTED_MCP_FILES = frozenset({".github/mcp.json", ".vscode/mcp.json"})
+# Said of a .mcp.json only comments or trailing commas keep from being JSON.
+COMMENTED_MCP_JSON = (
+    "; Copilot CLI accepts comments and trailing commas here, but Claude Code's documentation does not say whether it "
+    "does, so write plain JSON"
+)
+JSON_STRING = r'"(?:[^"\\]|\\.)*+"?'
+# A string or a comment, each running to the text's end when it does not close, so neither is looked for inside the
+# other and no character is read twice.
+STRING_OR_COMMENT = re.compile(rf"{JSON_STRING}|(?P<line>//[^\r\n]*)|/\*(?:[^*]|\*(?!/))*+(?P<closed>\*/)?", re.DOTALL)
+# Once the comments are out: a string, a comment that does not close, a comma with no value before it, which stays for
+# the JSON reader to refuse, or a trailing comma.
+STRING_OR_COMMA = re.compile(
+    rf"{JSON_STRING}|/\*.*|[\[{{:,][ \t\r\n]*+,|(?P<trailing>,)(?=[ \t\r\n]*+[\]}}])", re.DOTALL
+)
+NOT_LINE_END = re.compile(r"[^\r\n]")
+
+
+def without_comments(text: str) -> str:
+    """JSON text with each // and /* */ comment and each trailing comma outside a string replaced by spaces, its line
+    ends kept, so an error in what is left names the place in `text`. What does not close stays as it is."""
+
+    def blanked(found: re.Match[str]) -> str:
+        return NOT_LINE_END.sub(" ", found.group()) if found["line"] or found["closed"] else found.group()
+
+    uncommented = STRING_OR_COMMENT.sub(blanked, text)
+    return STRING_OR_COMMA.sub(lambda found: " " if found["trailing"] else found.group(), uncommented)
+
+
+def _mcp_json_value(rel_path: str, text: str) -> Any:
+    """The JSON value of an MCP file, read as its runtimes' documentation says they read it; ValueError otherwise."""
+    if rel_path in COMMENTED_MCP_FILES:
+        return json_reader.loads(without_comments(text))
+    try:
+        return json_reader.loads(text)
+    except ValueError as error:
+        try:
+            json_reader.loads(without_comments(text))
+        except ValueError:
+            raise error from None
+        raise ValueError(f"{error}{COMMENTED_MCP_JSON}") from error
+
+
 def read_mcp_json(root: Path, rel_path: str) -> tuple[dict[str, Any], list[Finding]]:
     """Parse one of MCP_JSON_FILES with full type guards. Returns (servers, findings)."""
     path = root / rel_path
@@ -2822,7 +2867,7 @@ def read_mcp_json(root: Path, rel_path: str) -> tuple[dict[str, Any], list[Findi
     try:
         if not config_at(root, path):
             return {}, findings
-        data = json_reader.loads(read_text(root, path))
+        data = _mcp_json_value(rel_path, read_text(root, path))
     # ValueError covers the decode errors, UnicodeError, an over-long integer, and nesting json_reader refuses
     except (OSError, ValueError) as e:
         findings.append(
@@ -5559,10 +5604,11 @@ def _copilot_settings_hooks(root: Path) -> list[Finding]:
     except (OSError, UnicodeError) as error:
         return [Finding("ERROR", "copilot-hook", COPILOT_SETTINGS, message=f"Could not read: {error}")]
     try:
-        data = json_reader.loads(text)
+        # Copilot CLI's configuration directory reference has its settings file hold comments, and its changelog names
+        # trailing commas in a repository's.
+        data = json_reader.loads(without_comments(text))
     except ValueError as error:
-        # Copilot CLI's configuration directory reference: the settings file "supports JSON with comments (JSONC)".
-        message = f"Its hooks were not checked, since it does not parse as plain JSON: {error}"
+        message = f"Its hooks were not checked, since it does not parse: {error}"
         return [Finding("WARNING", "copilot-hook", COPILOT_SETTINGS, message=message)]
     if not isinstance(data, dict):
         return [Finding("ERROR", "copilot-hook", COPILOT_SETTINGS, message="Top-level value must be an object")]
