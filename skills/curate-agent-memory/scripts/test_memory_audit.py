@@ -3421,6 +3421,10 @@ def git(*arguments: str) -> None:
     subprocess.run(["git", *arguments], check=True, capture_output=True)
 
 
+# Settings text that is JSON but holds no object.
+NO_OBJECTS = ("[]", '"text"', "null")
+
+
 class ResolveTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -3812,7 +3816,7 @@ class ResolveTests(unittest.TestCase):
             self.assertEqual(str(self.home / "chosen"), self.resolve()["memory_dir"])
 
     def test_a_registry_policy_that_is_no_json_object_leaves_the_directory_unresolved(self) -> None:
-        for value, why in (
+        cases: tuple[tuple[str | Exception, str], ...] = (
             ("{", "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: "),
             (
                 registry_policy.NotAPolicyString(
@@ -3820,7 +3824,12 @@ class ResolveTests(unittest.TestCase):
                 ),
                 "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode ",
             ),
-        ):
+            *(
+                (value, "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: its top level is not an object")
+                for value in NO_OBJECTS
+            ),
+        )
+        for value, why in cases:
             with self.subTest(value=value), self.registry(hklm=value):
                 result = self.resolve()
             self.assertIsNone(result["memory_dir"])
@@ -3834,11 +3843,13 @@ class ResolveTests(unittest.TestCase):
         not_a_string = registry_policy.NotAPolicyString(f"{key} value Settings is not a string (registry type 4)")
         derived = self.resolve()
         user = self.home / ".claude" / "settings.json"
-        for value, why in (
+        cases: tuple[tuple[str | Exception, str], ...] = (
             ("{", f"Cannot read {key} Settings: "),
             ("", f"Cannot read {key} Settings: "),
             (not_a_string, f"Cannot read {key} value Settings is not a string (registry type 4)"),
-        ):
+            *((value, f"Cannot read {key} Settings: its top level is not an object;") for value in NO_OBJECTS),
+        )
+        for value, why in cases:
             with self.subTest(value=value), self.registry(hkcu=value):
                 user.unlink(missing_ok=True)
                 result = self.resolve()
@@ -3853,12 +3864,27 @@ class ResolveTests(unittest.TestCase):
                 self.assertEqual(str(self.home / "memory-user"), result["memory_dir"])
                 self.assertIn(note, result["notes"])
 
-    def test_a_user_registry_policy_that_holds_no_object_is_passed_over(self) -> None:
+    def test_a_managed_file_that_holds_no_object_leaves_the_directory_unresolved(self) -> None:
+        # Claude Code refuses to start on a managed settings file whose top level isn't an object
+        # (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped").
+        drop_in = self.managed.parent / "managed-settings.d" / "10-a.json"
+        for file in (self.managed, drop_in):
+            for value in NO_OBJECTS:
+                with self.subTest(file=file.name, value=value):
+                    write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+                    write(file, value)
+                    result = self.resolve()
+                    self.assertIsNone(result["memory_dir"])
+                    self.assertEqual(f"Cannot read {file}: its top level is not an object", result["notes"][-1])
+
+    def test_a_user_or_project_settings_file_that_holds_no_object_sets_nothing(self) -> None:
         derived = self.resolve()["memory_dir"]
         self.assertIsNotNone(derived)
-        for value in ("[]", '"text"', "null"):
-            with self.subTest(value=value), self.registry(hkcu=value):
-                self.assertEqual(derived, self.resolve()["memory_dir"])
+        for file in (self.home / ".claude" / "settings.json", self.repo / ".claude" / "settings.json"):
+            for value in NO_OBJECTS:
+                with self.subTest(file=file, value=value):
+                    write(file, value)
+                    self.assertEqual(derived, self.resolve()["memory_dir"])
 
     def test_a_user_registry_policy_only_the_audits_own_reader_refuses_leaves_the_directory_unresolved(self) -> None:
         # Claude Code may read each of these, so the folder it names may be the one Claude Code uses, not the derived.

@@ -1627,9 +1627,9 @@ class UnreadableSettings(Exception):
 
 
 class MalformedPolicy(UnreadableSettings):
-    """A registry policy that is malformed for any reader, Claude Code's included: no string, or text that is not JSON.
-    One only this audit's reader refuses, such as JSON that repeats a key, is an UnreadableSettings alone, since Claude
-    Code may read it."""
+    """A managed policy that is malformed for any reader, Claude Code's included: a registry value that is no string or
+    not JSON, or a value or a managed file whose JSON is no object. One only this audit's reader refuses, such as JSON
+    that repeats a key, is an UnreadableSettings alone, since Claude Code may read it."""
 
 
 @dataclass(frozen=True)
@@ -1676,21 +1676,31 @@ def managed_files(path: Path) -> list[Path]:
     return [file for file in [path, *drop_ins] if is_present(file)]
 
 
+def policy_object(where: str, value: object) -> dict[str, Any]:
+    """`value`, a managed source's JSON, as the object it must be; another value raises MalformedPolicy naming
+    `where`. Claude Code refuses to start on a managed file or an HKLM value that holds none
+    (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped")."""
+    if not isinstance(value, dict):
+        raise MalformedPolicy(f"Cannot read {where}: its top level is not an object")
+    return value
+
+
 def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
-    """The managed settings files, named as one source, and their settings merged; none where `path` is None."""
+    """The managed settings files, named as one source, and their settings merged; none where `path` is None. Raises
+    UnreadableSettings for a file that holds no JSON object."""
     if path is None:
         return "", {}
     files = managed_files(path)
     settings: dict[str, Any] = {}
     for file in files:
-        read = merged_settings(settings, read_settings(file))
+        read = merged_settings(settings, read_settings(file, managed=True))
         settings = read if isinstance(read, dict) else {}
     return ", ".join(str(file) for file in files), settings
 
 
 def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
     """A registry hive's managed policy, named as a source, and its settings, empty when it holds none. Raises
-    MalformedPolicy for a value that is no string or not JSON, UnreadableSettings for JSON `json_reader` refuses, and
+    MalformedPolicy for a value that holds no JSON object, UnreadableSettings for JSON `json_reader` refuses, and
     OSError naming one that cannot be read."""
     origin = f"{hive}\\{registry_policy.POLICY_KEY} {registry_policy.POLICY_VALUE}"
     try:
@@ -1707,7 +1717,7 @@ def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
         raise MalformedPolicy(f"Cannot read {origin}: {exc}") from exc
     except ValueError as exc:
         raise UnreadableSettings(f"Cannot read {origin}: {exc}") from exc
-    return origin, settings if isinstance(settings, dict) else {}
+    return origin, policy_object(origin, settings)
 
 
 def user_registry_settings() -> tuple[tuple[str, dict[str, Any]], str | None]:
@@ -1779,13 +1789,14 @@ def scope_reader(scope: str, path: Path) -> TreeReader | None:
     return TreeReader(path.parent.parent) if scope in REPOSITORY_SCOPES else None
 
 
-def read_settings(path: Path, reader: TreeReader | None = None) -> dict[str, Any]:
-    """A settings file's top-level object, empty when the file is absent or holds another value. One that holds no
-    readable JSON raises UnreadableSettings, which leaves the directory unresolved; one that cannot be read, or a
-    directory or anything else in the file's place, raises OSError naming it, a FAILED line, since the directory it
-    may choose cannot then be known and must never be read as unset. With `reader`, the repository's, the file is read
-    through it, so one that a link leads out of the repository to is refused so, never followed; without, it is the
-    managed or the user's settings, read where it is (`named_settings_bytes`)."""
+def read_settings(path: Path, reader: TreeReader | None = None, *, managed: bool = False) -> dict[str, Any]:
+    """A settings file's top-level object, empty when the file is absent or holds another value, which in a `managed`
+    file is refused instead (`policy_object`). One that holds no readable JSON raises UnreadableSettings, which leaves
+    the directory unresolved; one that cannot be read, or a directory or anything else in the file's place, raises
+    OSError naming it, a FAILED line, since the directory it may choose cannot then be known and must never be read as
+    unset. With `reader`, the repository's, the file is read through it, so one that a link leads out of the repository
+    to is refused so, never followed; without, it is the managed or the user's settings, read where it is
+    (`named_settings_bytes`)."""
     try:
         if reader is None:
             data = named_settings_bytes(path)
@@ -1801,6 +1812,8 @@ def read_settings(path: Path, reader: TreeReader | None = None) -> dict[str, Any
         settings = json_reader.loads(data.decode("utf-8-sig"))
     except ValueError as exc:
         raise UnreadableSettings(f"Cannot read {path}: {exc}") from exc
+    if managed:
+        return policy_object(str(path), settings)
     return settings if isinstance(settings, dict) else {}
 
 
