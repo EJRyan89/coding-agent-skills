@@ -428,4 +428,49 @@ expect_status 1 "flood from git rev-parse --short"
 [ "$OUTPUT" = "FAILED cannot read the short name of main after the fast-forward: $FLOOD" ] ||
   fail "flood from git rev-parse --short: got: ${OUTPUT:0:900}"
 
+# So is a program whose stderr the update reads together with its output: git archive and tar, which write main's tree
+# out when the clone is on another one, and the switch back to the branch the clone was found on. The files git names
+# where it refuses the fast-forward are the user's to move, so each is listed, however many there are.
+begin_case 'a step floods the output the update reads whole'
+UNWRITTEN="FAILED cannot write main's tree out to read the pin with its deploy.py:"
+new_clone
+checkout_branch_deployer topic
+PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD="archive" run_subject "$CLONE" main
+expect_status 1 "flood from git archive"
+expect_no_stderr "flood from git archive"
+[ "$OUTPUT" = "$UNWRITTEN $FLOOD" ] || fail "flood from git archive: got: ${OUTPUT:0:900}"
+expect_nothing_run "flood from git archive"
+TAR_WRAPPER="$FIXTURE/tar wrapper"
+mkdir -p "$TAR_WRAPPER"
+cat >"$TAR_WRAPPER/tar" <<'EOF'
+#!/usr/bin/env bash
+{ echo "error: said first"; head -c 200000 /dev/zero | tr '\0' y; } >&2
+exit 2
+EOF
+chmod +x "$TAR_WRAPPER/tar"
+PATH="$TAR_WRAPPER:$PATH" run_subject "$CLONE" main
+expect_status 1 "flood from tar"
+expect_no_stderr "flood from tar"
+[ "$OUTPUT" = "$UNWRITTEN $FLOOD" ] || fail "flood from tar: got: ${OUTPUT:0:900}"
+expect_nothing_run "flood from tar"
+new_clone
+git_quiet -C "$CLONE" checkout -b topic
+for NUMBER in $(seq 101 140); do
+  printf 'added\n' >"$SEED/added in the way of the update $NUMBER.txt"
+  printf 'untracked copy\n' >"$CLONE/added in the way of the update $NUMBER.txt"
+done
+git_quiet -C "$SEED" add .
+publish "files an untracked copy is in the way of"
+PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD="switch --quiet topic" run_subject "$CLONE" main
+expect_status 1 "flood from the switch back"
+expect_first_line "NOT_FAST_FORWARD" "flood from the switch back"
+expect_no_stderr "flood from the switch back"
+for NUMBER in $(seq 101 140); do
+  grep -q -F -e "added in the way of the update $NUMBER.txt" <<<"$OUTPUT" ||
+    fail "flood from the switch back: file $NUMBER in the way not listed: ${OUTPUT:0:900}"
+done
+grep -qxF "still on main: cannot switch back to topic: $FLOOD" <<<"$OUTPUT" ||
+  fail "flood from the switch back: got: ${OUTPUT: -900}"
+expect_not_deployed "flood from the switch back"
+
 echo "update.sh refs tests passed"

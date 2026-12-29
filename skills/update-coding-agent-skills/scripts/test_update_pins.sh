@@ -150,6 +150,23 @@ for CHECK in "1||" "0||" "1||ERROR: Could not read the manifest." "0|Deployed co
 done
 unset FAKE_CHECK_STDERR
 
+# A check that says far more than a reason holds is named by the end of what it said, where Python and the deployer state
+# their error, after "...", and a line it names the commit on, in a form the update cannot read, by its start. A pin's
+# ref is a name the user deploys by, so it is never cut.
+begin_case 'check says more than a reason holds'
+MANY=$(head -c 2000 /dev/zero | tr '\0' y)
+FAKE_CHECK_OUTPUT="" FAKE_CHECK_EXIT=1 FAKE_CHECK_STDERR="$MANY last words" run_subject "$CLONE" main
+[ "$OUTPUT" = "FAILED cannot read whether the installation is pinned: deploy.py check exited 1 without naming the deployed commit: ...${MANY:0:489} last words" ] ||
+  fail "check floods its errors: got: ${OUTPUT:0:900}"
+expect_status 1 "check floods its errors"
+FAKE_CHECK_OUTPUT="Deployed commit: $MANY" run_subject "$CLONE" main
+[ "$OUTPUT" = "FAILED cannot read whether the installation is pinned: deploy.py check printed: Deployed commit: ${MANY:0:483}..." ] ||
+  fail "check floods its commit line: got: ${OUTPUT:0:900}"
+expect_status 1 "check floods its commit line"
+FAKE_CHECK_OUTPUT="Deployed commit: $PINNED_COMMIT, pinned with --at $MANY" run_subject "$CLONE" main
+[ "$OUTPUT" = "PINNED $MANY $PINNED_COMMIT" ] || fail "long pin: got: ${OUTPUT:0:900}"
+expect_status 1 "long pin"
+
 # With no deployed commit to read, from a check that names none, the installed version is unknown, which any release
 # on origin/main raises, until --cross-major accepts it.
 begin_case 'no deployed commit'

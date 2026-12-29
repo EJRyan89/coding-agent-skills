@@ -53,7 +53,9 @@
 # listed path or commit, or an error, shows it as ejryan89-skill-core's flat_output.py prints it: each control
 # character, such as ESC, as a space, and each invisible character, such as a right-to-left override, as its escape;
 # where flat_output.py fails, the text is "(text not shown: flat_output.py exited <code>)", or a "(lines not shown:
-# flat_output.py exited <code>)" line in place of the lines, never the text as it came. The deploy output is the
+# flat_output.py exited <code>)" line in place of the lines, never the text as it came. A reason another program gave is
+# cut past 500 characters, "..." standing for the rest; a name and a list of files or commits never are, and nor is
+# Git's error below CHECKOUT_FAILED or NOT_FAST_FORWARD, which lists the files in the way. The deploy output is the
 # deployer's own, which prints through ejryan89-skill-core's choke points, so it passes through as it came, its errors on
 # stderr.
 # A stop leaves the clone on the branch it was found on unless a "still on main:" line says otherwise; an update
@@ -120,35 +122,36 @@ if [ -n "${WSL_DISTRO_NAME:-}" ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; 
   esac
 fi
 
-# Another program's output as the update prints it, through ejryan89-skill-core's flat_output.py (FLAT_OUTPUT below), so
-# each character shows as on every line a skill's Python prints: a control character, such as ESC, which starts a
+# Another program's output as the update prints it, through ejryan89-skill-core's flat_output.py (FLAT_OUTPUT below),
+# so each character shows as on every line a skill's Python prints: a control character, such as ESC, which starts a
 # terminal escape, as a space, and an invisible one, such as U+202E, a right-to-left override, as its escape, such as
-# \u202e. one_line gives a command's output on one line, for a FAILED reason or another status line: its lines joined by
-# single spaces, blank ones left out, as the deployer prints its errors between blank lines. errors_line gives the
-# stderr a failed command left in GIT_ERRORS the same way, cut, with "..." where it was, to the length of one reason: its
-# start, or, given reason-end, its end, for a program that states its error last. shown_lines prints each
-# line of a command's output below a status line, its layout kept. Each fails closed: when flat_output.py fails, it
-# gives, in the text's place, that the text is not shown and the status flat_output.py exited with, never the text as it
-# came.
-one_line() {
+# \u202e. one_line gives what a command printed on one line, for a FAILED reason or another status line: its lines
+# joined by single spaces, blank ones left out, as the deployer prints its errors between blank lines, and cut, with
+# "..." where it was, to the length of one reason: its start, or, given reason-end, its end, for a program that states
+# its error last. errors_line gives the stderr a failed command left in GIT_ERRORS the same way. whole_name gives a
+# name, such as a ref or a folder, on one line and never cut, since the user acts on it; a reason never goes through
+# it. shown_lines prints each line of a command's output below a status line, its layout kept and none left out, since
+# each names a file or a commit of the user's. Each fails closed: when flat_output.py fails, it gives, in the text's
+# place, that the text is not shown and the status flat_output.py exited with, never the text as it came. A reason's
+# reader stops at what a reason is taken from, so the printf that feeds it may meet a closed pipe, which is no failure
+# and prints nothing.
+flat_line() {
   local flat code=0
-  [ -n "$1" ] || return 0
-  flat=$(printf '%s' "$1" | "$PYTHON" -B "$FLAT_OUTPUT" line 2>/dev/null) || code=$?
+  flat=$("$PYTHON" -B "$FLAT_OUTPUT" "$1" 2>/dev/null) || code=$?
   if [ "$code" -ne 0 ]; then
     printf '(text not shown: flat_output.py exited %s)' "$code"
     return 0
   fi
   printf '%s' "$flat"
 }
+one_line() {
+  [ -z "$1" ] || printf '%s' "$1" 2>/dev/null | flat_line "${2:-reason}"
+}
 errors_line() {
-  local flat code=0
-  [ -s "$GIT_ERRORS" ] || return 0
-  flat=$("$PYTHON" -B "$FLAT_OUTPUT" "${1:-reason}" <"$GIT_ERRORS" 2>/dev/null) || code=$?
-  if [ "$code" -ne 0 ]; then
-    printf '(text not shown: flat_output.py exited %s)' "$code"
-    return 0
-  fi
-  printf '%s' "$flat"
+  [ ! -s "$GIT_ERRORS" ] || flat_line "${1:-reason}" <"$GIT_ERRORS"
+}
+whole_name() {
+  [ -z "$1" ] || printf '%s' "$1" | flat_line line
 }
 shown_lines() {
   local shown code=0
@@ -219,9 +222,16 @@ require_file "$FLAT_OUTPUT" "no ejryan89-skill-core flat_output.py deployed besi
 # cannot start, such as Windows' Microsoft Store placeholder, would hide each step's error behind flat_output.py's
 # failure. The update checks first that it starts, once, before its copy runs, and otherwise stops with the
 # interpreter's own words, shown without Python: each byte outside printable ASCII, such as ESC or a byte of U+202E, as
-# a space, and each run of spaces as one, so no control or invisible character reaches the terminal.
+# a space, and each run of spaces as one, so no control or invisible character reaches the terminal, and cut as
+# one_line's reason-end cuts it.
 ascii_line() {
-  printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' ' ' | LC_ALL=C tr -s ' ' | sed -e 's/^ //' -e 's/ $//'
+  local shown
+  shown=$(printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' ' ' | LC_ALL=C tr -s ' ' | sed -e 's/^ //' -e 's/ $//')
+  if [ "${#shown}" -gt 500 ]; then
+    shown=${shown:$((${#shown} - 500))}
+    shown="...${shown# }"
+  fi
+  printf '%s' "$shown"
 }
 if [ "${UPDATE_SKILLS_COPY:-}" != "$0" ]; then
   STARTED_CODE=0
@@ -395,7 +405,7 @@ if ! git_quiet rev-parse --show-prefix; then
   echo "FAILED cannot read where $CLONE is in its clone: ${GIT_REASON:-git answered no}"
   exit 1
 elif [ -n "$GIT_OUT" ]; then
-  echo "FAILED $CLONE is the folder $(one_line "$GIT_OUT") inside a clone, not the clone's top folder"
+  echo "FAILED $CLONE is the folder $(whole_name "$GIT_OUT") inside a clone, not the clone's top folder"
   exit 1
 fi
 
@@ -445,11 +455,11 @@ if [ -n "$DIRTY" ]; then
 fi
 
 # A Python helper's answer: the script the first argument names, run with the rest, with HELPER_OUT its stdout alone,
-# carriage returns removed, and its stderr kept apart in GIT_ERRORS, so what the interpreter writes there on a good run,
-# as under PYTHONVERBOSE, is never read as part of the answer. Its exit status is the helper's. HELPER_REASON is why an
-# answer the caller cannot read was given, for a FAILED line, with any FAILED that starts it left out: what it printed,
-# as one line, followed by the end of its stderr when it exited nonzero, or, when that is empty, that it printed
-# nothing, or that it exited nonzero and printed nothing.
+# carriage returns removed, and its stderr kept apart in GIT_ERRORS, so what the interpreter writes there on a good
+# run, as under PYTHONVERBOSE, is never read as part of the answer. Its exit status is the helper's. HELPER_REASON is
+# why an answer the caller cannot read was given, for a FAILED line, with any FAILED that starts it left out: what it
+# printed, as one_line gives it, followed by the end of its stderr when it exited nonzero, or, when that is empty,
+# that it printed nothing, or that it exited nonzero and printed nothing.
 HELPER_OUT=
 HELPER_REASON=
 helper() {
@@ -629,7 +639,8 @@ if [ -z "$DEPLOYED_LINE" ] && [ -z "$CHECK_OUTPUT" ]; then
   echo "$PIN_UNKNOWN deploy.py check exited $CHECK_CODE and printed nothing"
   exit 1
 elif [ -z "$DEPLOYED_LINE" ]; then
-  echo "$PIN_UNKNOWN deploy.py check exited $CHECK_CODE without naming the deployed commit: $(one_line "$CHECK_OUTPUT")"
+  echo "$PIN_UNKNOWN deploy.py check exited $CHECK_CODE without naming the deployed commit:" \
+    "$(one_line "$CHECK_OUTPUT" reason-end)"
   exit 1
 fi
 DEPLOYED=${DEPLOYED_LINE#Deployed commit: }
@@ -684,7 +695,7 @@ fi
 # replace a user's pin without --unpin, which ends the update with DEPLOY_PINNED below. So does a pin the user made
 # over the update's own after check named it: the deployer decides whose the pin is under its lock.
 if [ "$CHANNEL" = main ] && [ -n "$USER_PIN" ]; then
-  echo "PINNED $(one_line "$PIN_REF") $DEPLOYED"
+  echo "PINNED $(whole_name "$PIN_REF") $DEPLOYED"
   exit 1
 fi
 
@@ -775,7 +786,7 @@ if [ "$CHANNEL" = release ]; then
   # A user's pin at the release's own commit is the deployment the update would make, so it does not stop it; the
   # deployer keeps the pin's ref as the user wrote it, so the next release stops here again.
   if [ -n "$USER_PIN" ] && [ "$DEPLOYED_COMMIT" != "$RELEASE_COMMIT" ]; then
-    echo "PINNED $(one_line "$PIN_REF") $DEPLOYED"
+    echo "PINNED $(whole_name "$PIN_REF") $DEPLOYED"
     exit 1
   fi
 fi
@@ -938,7 +949,7 @@ if ! OUTPUT=$(git -C "$CLONE" merge --ff-only --quiet "$AFTER_COMMIT" 2>&1); the
       OUTPUT=$(git -C "$CLONE" switch --quiet "$FOUND_BRANCH" 2>&1)
     else
       OUTPUT=$(git -C "$CLONE" switch --quiet --detach "$FOUND_ON" 2>&1)
-    fi || echo "still on main: cannot switch back to $(one_line "$FOUND_BRANCH"): $(one_line "$OUTPUT")"
+    fi || echo "still on main: cannot switch back to $(whole_name "$FOUND_BRANCH"): $(one_line "$OUTPUT")"
   fi
   exit 1
 fi
@@ -1009,7 +1020,7 @@ if [ "$CODE" -eq 1 ]; then
     "$PIN_REFUSAL"*" to "*"$PIN_REFUSAL_END")
       # A ref holds no space, so the first " to " ends it.
       REFUSED=${REFUSED#"$PIN_REFUSAL"} && REFUSED=${REFUSED%"$PIN_REFUSAL_END"}
-      echo "DEPLOY_PINNED $(one_line "${REFUSED%% to *}") $(one_line "$(commit_named "${REFUSED#* to }")")"
+      echo "DEPLOY_PINNED $(whole_name "${REFUSED%% to *}") $(whole_name "$(commit_named "${REFUSED#* to }")")"
       exit 1
       ;;
   esac

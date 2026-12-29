@@ -35,8 +35,8 @@ many digits, nesting too deep, at any depth, or a lone surrogate, fails the serv
 without reading the rest. Each config is read by audit_ai_config.py's reader of that file, so the audit and the
 handshake report the same problems for it. One line per config problem, then one per server, each on one line: a name,
 command, type, or reason the repository's configuration or a server supplies is flattened onto it with
-ejryan89-skill-core's flat_text, and a server's own words, its last stderr line, its error, or its protocol version,
-are cut past 500 characters, ending in "...".
+ejryan89-skill-core's flat_text, and a server's own words, its last stderr line, its error, its protocol version, or
+why its response was refused, which names a key it repeats, are cut past 500 characters, ending in "...".
 
     CONFIG_ERROR <file> <reason>        the file could not be read or parsed, so none of its servers was checked,
                                         or its servers are not an object (a table in TOML), or
@@ -250,7 +250,9 @@ class Session:
                 message = json_reader.loads(text)
             except json_reader.JsonRefused as error:
                 if json_reader.answers_request(text, request_id):
-                    raise RuntimeError(f"the server's response to {method} was refused: {error}") from error
+                    raise RuntimeError(
+                        f"the server's response to {method} was refused: {reason_line(str(error))}"
+                    ) from error
                 continue
             except ValueError:  # a line that is not JSON, such as a server's stray output
                 continue

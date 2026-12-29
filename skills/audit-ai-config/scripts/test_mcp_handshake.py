@@ -109,6 +109,10 @@ for line in sys.stdin.buffer:
             reply = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "nope"}}
         elif mode == "longerror":
             reply = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "n" * 1000}}
+        elif mode == "longkey":
+            repeated = '"' + "k" * 1000 + '": 1'
+            print('{"jsonrpc": "2.0", "id": 1, "result": {}, ' + repeated + ", " + repeated + "}", flush=True)
+            continue
         elif mode == "longversion":
             reply = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "v" * 1000}}
         else:
@@ -643,6 +647,7 @@ class HandshakeTests(unittest.TestCase):
         for mode, opening in (
             ("longerror", 'server returned an error: {"code": -32600, "message": "nnn'),
             ("longversion", 'server chose unsupported protocol version "vvv'),
+            ("longkey", "the server's response to initialize was refused: the JSON repeats the key 'kkk"),
         ):
             with self.subTest(mode):
                 self._write(".mcp.json", "mcpServers", {"long": self._stdio(mode)})
