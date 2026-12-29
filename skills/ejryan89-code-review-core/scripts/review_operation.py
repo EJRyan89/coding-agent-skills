@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import re
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
@@ -303,6 +304,13 @@ def _version_name(version: Any) -> str:
     return "no review" if version is None else f"version {version}"
 
 
+def _archive_moved(judged: int | None, held: int | None) -> ReviewOperationError:
+    return ReviewOperationError(
+        f"The archive moved since prepare: the review was judged against {_version_name(judged)}, "
+        f"and the archive now holds {_version_name(held)}; nothing was recorded. Prepare the review again"
+    )
+
+
 def check_archive_base(base: object, current: int | None, ledger: list[LedgerEntry]) -> None:
     """Fail unless the archive still holds the version and ledger a review was judged against.
 
@@ -319,15 +327,24 @@ def check_archive_base(base: object, current: int | None, ledger: list[LedgerEnt
         ) from exc
     version = READ.optional(READ.integer, recorded["version"], "run.base.version", minimum=1)
     if version != current:
-        raise ReviewOperationError(
-            f"The archive moved since prepare: the review was judged against {_version_name(version)}, "
-            f"and the archive now holds {_version_name(current)}; nothing was recorded. Prepare the review again"
-        )
+        raise _archive_moved(version, current)
     if READ.hex_digest(recorded["ledger_sha256"], "run.base.ledger_sha256", 64) != ledger_digest(ledger):
         raise ReviewOperationError(
             f"The ledger of {_version_name(current)} changed since prepare; nothing was recorded. "
             "Prepare the review again"
         )
+
+
+def _head_before_next(
+    root: Path, repository: str, number: int, base: object, latest: int | None
+) -> tuple[int | None, list[LedgerEntry]] | None:
+    """The version and ledger a review was judged against, when the archive's `latest` is the version after them, which
+    may be that review itself, archived by a run stopped before it could say so. None for any other base."""
+    if latest is None or not isinstance(base, dict) or base.get("version") != (latest - 1 or None):
+        return None
+    version, ledger = archive_head(root, repository, number, below=latest)
+    held = {"version": version, "ledger_sha256": ledger_digest(ledger)}
+    return (version, ledger) if held == base else None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -373,7 +390,9 @@ def commit_adapter_result(
 ) -> tuple[Path, Path, ReviewRecord]:
     """Archive a validated reviewer result as the pull request's next review record. `documents` holds, for each
     changed document whose extracted text the reviewers read, each line's place in the document, which a finding on
-    that line records as its `location`."""
+    that line records as its `location`. A review the archive already holds as the version after `base`, with the same
+    content but for the time it was made, is returned as archived and never archived again; another review there is
+    refused as an archive that moved."""
     report = report or ReportInputs()
     coverage = coverage or PlannedCoverage()
     request = read_json(request_path, reviewer_written=True)
@@ -397,7 +416,9 @@ def commit_adapter_result(
             finding["location"] = places[finding["line"] - 1]
     repository = validate_repository_identity(request["repository"])
     number = request["pull_number"]
-    current, ledger = archive_head(archive_root, repository, number)
+    latest, ledger = archive_head(archive_root, repository, number)
+    before = _head_before_next(archive_root, repository, number, base, latest)
+    current, ledger = before or (latest, ledger)
     check_archive_base(base, current, ledger)
     version = 1 if current is None else current + 1
     record_input = request_to_record_input(
@@ -415,9 +436,12 @@ def commit_adapter_result(
     # A re-review judges and extends the archive's latest ledger; an initial review starts a fresh one.
     prior_ledger = ledger if request["mode"] == "re-review" else []
     # A flag sets a finding aside only when it names its review by the hash of the record the archive holds for it,
-    # so only a re-review with flags, whose ledger holds earlier reviews' entries, reads them.
+    # so only a re-review with flags, whose ledger holds earlier reviews' entries, reads them; a flag on this very
+    # review, already archived, was written after it.
     reviews = review_hashes(pull_records(archive_root, repository, number)) if prior_ledger and report.flags else {}
-    record = build_record(
+    reviews.pop(version, None)
+    build = functools.partial(
+        build_record,
         record_input,
         result,
         version=version,
@@ -426,6 +450,11 @@ def commit_adapter_result(
         flags=report.flags,
         reviews=reviews,
     )
+    if before is not None and (archived := latest_record(archive_root, repository, number)) is not None:
+        if payload_hash(build(reviewed_at=archived["review"]["reviewed_at"])) != payload_hash(archived):
+            raise _archive_moved(current, latest)
+        return (*record_paths(pull_directory(archive_root, repository, number), version), archived)
+    record = build()
     if local_mirror_root is not None:
         local_versions = list_versions(pull_directory(local_mirror_root, repository, number))
         local_current = local_versions[-1] if local_versions else None
@@ -433,17 +462,7 @@ def commit_adapter_result(
             pending = latest_record(local_mirror_root, repository, number)
             if pending is None:
                 raise ReviewOperationError("Local mirror reports a version without a valid record")
-            candidate = build_record(
-                record_input,
-                result,
-                version=version,
-                policy=policy,
-                reviewed_at=pending["review"]["reviewed_at"],
-                prior_ledger=prior_ledger,
-                flags=report.flags,
-                reviews=reviews,
-            )
-            if payload_hash(candidate) != payload_hash(pending):
+            if payload_hash(build(reviewed_at=pending["review"]["reviewed_at"])) != payload_hash(pending):
                 raise ReviewOperationError(
                     "Local mirror contains a different pending review; reconcile before retrying"
                 )

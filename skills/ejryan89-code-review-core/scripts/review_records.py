@@ -3165,6 +3165,8 @@ def write_record_pair(
     flags: Iterable[dict[str, Any]] = (),
     unread_source_lines: int | None = None,
 ) -> ReviewRecord:
+    """Write a record's Markdown report, then its JSON record, so a process that ends between the two leaves a report
+    alone, which no reader takes for a review, and never a record without its report."""
     validate_record(record)
     payload_sha = payload_hash(record)
     markdown = render_markdown(

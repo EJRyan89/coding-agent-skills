@@ -1980,6 +1980,55 @@ class AnalyzerTests(InsightFixture):
             "Unknown recommendation: REC-004",
         )
 
+    def test_tools_and_rules_group_as_nuget_and_the_compiler_compare_them(self) -> None:
+        # A long s and the Kelvin sign spell other packages, and the compiler lowers a dotted capital I to an i.
+        other, kelvin = "\u017ftylecop.analyzers", "\u212aestrel.Analyzers"
+        self.commit(
+            "owner/repo",
+            7,
+            [
+                covered("available", "StyleCop.Analyzers", "IDE0005"),
+                covered("available", other, "\u0130DE0005"),
+                covered("available", "stylecop.analyzers", "ide0005"),
+                covered("custom-candidate", "Kestrel.Analyzers", "unbounded-retry-loop"),
+                covered("custom-candidate", kelvin, "unbounded-retry-loop"),
+            ],
+        )
+        json_path, lines = self.report()
+        items = [
+            item
+            for item in json.loads(json_path.read_text(encoding="utf-8"))["recommendations"]
+            if item["kind"] == "analyzer"
+        ]
+        self.assertEqual(
+            [
+                (
+                    "IDE0005",
+                    [
+                        {"coverage": "available", "tool": "StyleCop.Analyzers", "findings": 2},
+                        {"coverage": "available", "tool": other, "findings": 1},
+                    ],
+                ),
+                (
+                    "unbounded-retry-loop",
+                    [{"coverage": "custom-candidate", "tool": "Kestrel.Analyzers", "findings": 1}],
+                ),
+                ("unbounded-retry-loop", [{"coverage": "custom-candidate", "tool": kelvin, "findings": 1}]),
+            ],
+            [(item["rule"], item["tools"]) for item in items],
+            lines,
+        )
+
+        def decide(tool: str, rule: str) -> tuple[int, str, str]:
+            subject = ("--analyzer", "available", tool, rule)
+            return self.run_main(
+                "decide", "--report", str(json_path), items[0]["id"], *subject, "--flags", "none", "accepted"
+            )
+
+        self.assertEqual(1, decide(other, "IDE0005")[0], "another package's name is not the one the line printed")
+        code, _, err = decide("STYLECOP.analyzers", "\u0130DE0005")
+        self.assertEqual(0, code, err)
+
     def test_a_fold_keeps_the_lowest_rec_number_before_an_id_of_another_form(self) -> None:
         def item(identifier: str, tool: str) -> dict[str, Any]:
             return {
