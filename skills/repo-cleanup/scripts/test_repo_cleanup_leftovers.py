@@ -957,3 +957,15 @@ def test_a_git_entry_in_another_case_holds_a_checkout_only_where_its_directory_f
     for folds in (True, False):
         with mock.patch.dict(path_keys._FOLDS_CASE, {str(inner): folds}):
             assert rc.holds_checkout(leftover, []) is folds
+
+
+def test_a_worktree_registered_in_a_spelling_the_file_system_merges_is_never_offered(tmp_path: Path) -> None:
+    # APFS opens the long s as an s, so Git may list a worktree by a spelling that comparing names keeps apart.
+    area = tmp_path.resolve() / "area"
+    (area / "leftover").mkdir(parents=True)
+    (area / "sweep" / "app").mkdir(parents=True)
+    (area / "tasks" / "sweep" / "app").mkdir(parents=True)
+    long_s = "\N{LATIN SMALL LETTER LONG S}"
+    registered = [str(area / f"{long_s}weep"), str(area / f"task{long_s}" / "sweep")]
+    assert rc.holds_checkout(area / "tasks", registered)
+    assert rc.orphan_directories(registered, [str(area)], [str(tmp_path.resolve())]) == [(area / "leftover").as_posix()]

@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import override
 from unittest import mock
@@ -54,6 +55,24 @@ def link_folder(target: Path, link: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
+
+
+@contextlib.contextmanager
+def nul_resolved_as_on_windows() -> Iterator[None]:
+    """`os.path.realpath` as Windows answers a path holding a NUL: given back made absolute, or, when strict, an
+    OSError, where Linux and macOS raise ValueError. Any other path is resolved as the platform resolves it."""
+    real = os.path.realpath
+
+    def realpath(path: str | os.PathLike[str], *, strict: bool = False) -> str:
+        text = os.fspath(path)
+        if "\0" not in text:
+            return real(text, strict=strict)
+        if strict:
+            raise OSError("embedded null character")
+        return os.path.abspath(text)  # noqa: PTH100 - as Windows' realpath does
+
+    with mock.patch.object(os.path, "realpath", realpath):
+        yield
 
 
 @LINKABLE
@@ -278,6 +297,28 @@ class RefusedInTests(unittest.TestCase):
         link = self.root / "link"
         link_folder(self.tree, link)
         self.assertTrue(refused_in(self.tree / "x", link))
+
+    def test_a_path_that_cannot_be_resolved_is_refused_never_raised(self) -> None:
+        # Where such a path leads cannot be told, and a check where inside means refuse never reads that as outside.
+        outside = self.root / "elsewhere"
+        unresolvable = ValueError("lstat: embedded null character in path"), OSError(errno.EIO, "Input/output error")
+        for failure in unresolvable:
+            with self.subTest(failure=failure), mock.patch.object(os.path, "realpath", side_effect=failure):
+                self.assertTrue(refused_in(outside, self.tree))
+                self.assertTrue(overlaps(outside, self.tree))
+        for path in (f"{outside}\0", self.tree / "a\0b"):
+            with self.subTest(path=path):
+                self.assertTrue(refused_in(path, self.tree))
+                self.assertTrue(overlaps(self.tree, path))
+
+    def test_a_nul_is_refused_where_resolving_it_raises_nothing(self) -> None:
+        outside = self.root / "elsewhere"
+        with nul_resolved_as_on_windows():
+            for path, tree in ((f"{outside}\0", self.tree), (outside, f"{self.tree}\0"), (outside, Path("a\0b"))):
+                with self.subTest(path=path, tree=tree):
+                    self.assertTrue(refused_in(path, tree))
+                    self.assertTrue(overlaps(path, tree))
+            self.assertFalse(refused_in(outside, self.tree))
 
     def test_two_trees_overlap_when_either_may_lie_in_the_other(self) -> None:
         inside = self.tree / "a"

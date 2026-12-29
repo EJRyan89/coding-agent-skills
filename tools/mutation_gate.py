@@ -653,6 +653,15 @@ class RecordError(RuntimeError):
     """A selection or a leg's run the join cannot read as the step that wrote it writes it, which stops the join."""
 
 
+class OlderRecordError(RecordError):
+    """A record an earlier release of the gate wrote, which this one does not read. `fault` says so without the step
+    its message ends with, for a run that is itself the step."""
+
+    def __init__(self, fault: str, step: str) -> None:
+        super().__init__(f"{fault}: {step}")
+        self.fault = fault
+
+
 class RecordFieldError(FieldError, RecordError):
     """A record's field of a kind its step does not write."""
 
@@ -2896,9 +2905,10 @@ def read_mutant(module: str, value: object, where: str) -> Mutant:
     """A mutant as mutant_record writes it. One recorded as its module's whole mutated text, as the gate wrote each
     before it recorded a mutant's change, stops the read, naming the step that makes a selection this gate reads."""
     if isinstance(value, dict) and "source" in value:
-        raise RecordError(
+        raise OlderRecordError(
             f"{where} records the mutant as its module's whole text, as an earlier release of the gate wrote it, "
-            "not as its change: run the Mutation workflow again to make mutants this gate reads"
+            "not as its change",
+            "run the Mutation workflow again to make mutants this gate reads",
         )
     found = READ.json_object(
         value, where, required=("line", "before", "after", "start", "end", "replacement", "at_import", "readers")
@@ -3041,9 +3051,9 @@ def read_selected(value: object, where: str) -> Selected:
     """A selection as selection_record writes it, read at `where`. One written before the select step dealt the
     suites' reach, whose legs measured it themselves, stops the read, naming the run that makes one this gate reads."""
     if isinstance(value, dict) and "reach" not in value:
-        raise RecordError(
-            f"{where} records no deal of the suites' reach, as an earlier release of the gate wrote it: run the "
-            "Mutation workflow again to make a selection this gate reads"
+        raise OlderRecordError(
+            f"{where} records no deal of the suites' reach, as an earlier release of the gate wrote it",
+            "run the Mutation workflow again to make a selection this gate reads",
         )
     record = READ.json_object(
         value,
@@ -4053,7 +4063,9 @@ class Gate:
         try:
             verdict = read_verdict(path)
         except RecordError as error:
-            print(f"The earlier verdict cannot be read, so the mutants run: {error}", flush=True)
+            # This run is the one an older record's step asks for, so it prints the fault without the step.
+            fault = error.fault if isinstance(error, OlderRecordError) else error
+            print(f"The earlier verdict cannot be read, so the mutants run: {fault}", flush=True)
             return None
         problem = carry_problem(verdict, selected, tree_files(self.root, self.git), self.root)
         if problem:

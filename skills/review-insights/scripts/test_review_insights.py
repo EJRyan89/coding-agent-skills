@@ -800,10 +800,17 @@ class ReportTests(InsightFixture):
                 "2026-01-31",
             ],
             capture_output=True,
-            env={**os.environ, "PYTHONIOENCODING": "cp1252", "CODE_REVIEW_FLAGS": str(self.flags)},
+            env={
+                **os.environ,
+                "PYTHONIOENCODING": "cp1252",
+                "CODE_REVIEW_FLAGS": str(self.flags),
+                # The child makes its synthesis run in the test's own temporary directory, which goes with the test.
+                **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(self.temporary)),
+            },
             check=False,
         )
         self.assertEqual(0, result.returncode, result.stderr.decode("utf-8", "replace"))
+        self.assertEqual(1, len(list(self.temporary.glob("code-review-run-*"))))
         self.assertEqual(
             [
                 "RECOMMENDATION REC-001 Naming → clarity ✓ findings=1 decision=deferred flags=none",

@@ -142,6 +142,14 @@ def is_read_only(path: Path) -> bool:
     return False
 
 
+def _refuse_read_only(path: Path, *, follow_link: bool) -> None:
+    """Raise ReadOnlyTargetError for a `path` that is_read_only or, unless `follow_link`, that is read-only itself: a
+    replace takes a link's place, so the mode of the file the link leads to is no reason to refuse one."""
+    own = is_occupied(path) and not path.lstat().st_mode & stat.S_IWUSR
+    if own or (follow_link and is_read_only(path)):
+        raise ReadOnlyTargetError(path)
+
+
 def refuse_uncreatable(path: Path) -> None:
     """Raise when the folder `path` lies in takes no new file, as a replace of `path` would find only when it writes
     its copy beside it, so a caller that replaces several files asks this of each before it changes the first.
@@ -169,17 +177,16 @@ def refuse_uncreatable(path: Path) -> None:
             raise UnfinishedCopyError(target=path, copy=probe, failure=removal, removal=removal) from removal
 
 
-def refuse_unwritable(path: Path) -> None:
+def refuse_unwritable(path: Path, *, follow_link: bool = True) -> None:
     """Raise what a replace of `path` would meet only when it writes, so a command whose work ends in that write asks
     this before the work: a read-only file, a folder in the file's place, or a folder that takes no new file, the
     nearest one there where the file's own is still to be made. Each is raised as an OSError naming the path. A link
     at `path` is judged as a replace that takes its place meets it, so for a file the user names or keeps, which may be
-    one, the file replaced_file answers is what to ask about. It makes no folder, and changes nothing but
-    refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can
-    foresee, such as a full disk, is still the replace's to raise."""
+    one, the file replaced_file answers is what to ask about; `follow_link` is what that replace gives replace_bytes.
+    It makes no folder, and changes nothing but refuse_uncreatable's probe, made and removed. Its stated limit is
+    refuse_uncreatable's: a refusal no probe can foresee, such as a full disk, is still the replace's to raise."""
     if is_occupied(path):
-        if is_read_only(path):
-            raise ReadOnlyTargetError(path)
+        _refuse_read_only(path, follow_link=follow_link)
         metadata = path.lstat()
         if is_link_kept_as_folder(path, metadata):
             raise IsADirectoryError(errno.EISDIR, "a link to a folder is in the file's place", str(path))
@@ -218,22 +225,22 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
     """Raise what a replace_tracked of `root / relative` would meet only when its turn came, so a caller that replaces
     several tracked files asks this of each before it changes the first: a link at a folder on the way, a read-only
     file, a folder in the file's place, or a folder that takes no new file, the nearest one there where the file's own
-    is still to be made. Each is raised as an OSError naming the path. A link at the file's own path, to a folder or to
-    nothing included, is no refusal, since the replace takes its place, except that Windows never replaces a link made
-    to a folder, so one is refused there as a folder is. It changes nothing but refuse_uncreatable's probe, made and
-    removed. Its stated limit is refuse_uncreatable's: a refusal no probe can foresee, such as one another process makes
-    after it, is still the replace's to raise."""
+    is still to be made. Each is raised as an OSError naming the path. A link at the file's own path, to a read-only
+    file, to a folder, or to nothing included, is no refusal, since the replace takes its place, except that Windows
+    never replaces a link made to a folder, so one is refused there as a folder is. It changes nothing but
+    refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can
+    foresee, such as one another process makes after it, is still the replace's to raise."""
     refuse_linked_folders(root, relative)
-    refuse_unwritable(root / relative)
+    refuse_unwritable(root / relative, follow_link=False)
 
 
 def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:
     """Replace the tracked file `root / relative` with `content`, text encoded as UTF-8, given TRACKED_FILE_MODE, as
     replace_bytes does, once refuse_linked_folders finds no link at a folder on the way: a link at the file's own
-    path, to a file or to nothing, is replaced and never written through."""
+    path, to a file, read-only or not, or to nothing, is replaced and never written through."""
     refuse_linked_folders(root, relative)
     data = content.encode("utf-8") if isinstance(content, str) else content
-    replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE)
+    replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE, follow_link=False)
 
 
 def replaced_file(path: Path, *, mode: int = 0o600) -> tuple[Path, int]:
@@ -261,11 +268,12 @@ def replace_text(path: Path, content: str, *, mode: int = 0o600) -> None:
     replace_bytes(path, content.encode("utf-8"), mode=mode)
 
 
-def replace_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
+def replace_bytes(path: Path, data: bytes, *, mode: int = 0o600, follow_link: bool = True) -> None:
     """Replace `path` with `data` through a synced copy beside it, given `mode`, making its folder first.
 
-    A read-only `path` raises ReadOnlyTargetError before a copy exists. A replace refused with PermissionError, as
-    Windows refuses one while another process holds `path` open, is tried again after short waits by _replace_waiting.
+    A read-only `path`, or one that is a link to a read-only file unless `follow_link` is false, raises
+    ReadOnlyTargetError before a copy exists. A replace refused with PermissionError, as Windows refuses one while
+    another process holds `path` open, is tried again after short waits by _replace_waiting.
     On any failure, including a folder that cannot be made, `path` is untouched, the copy is removed, and the failure
     is raised as it was. A copy that cannot be removed raises UnfinishedCopyError, which names it.
 
@@ -274,8 +282,7 @@ def replace_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
     """
 
     def refuse(target: Path) -> None:
-        if is_read_only(target):
-            raise ReadOnlyTargetError(target)
+        _refuse_read_only(target, follow_link=follow_link)
 
     _publish(path, data, mode=mode, refuse=refuse, place=_replace_waiting, creates=False)
 

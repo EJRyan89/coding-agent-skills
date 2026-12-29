@@ -45,6 +45,7 @@ from executable_locator import PYTHON
 from review_source import source_commands
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import make_socket, writers_opened
+from test_path_containment import nul_resolved_as_on_windows
 from test_path_keys import case_sensitive_folder, hard_link_pair
 from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
@@ -424,6 +425,18 @@ class WithheldInputTests(GuardFixture):
                 self.assert_denied(self.decide("Read", file_path=str(climbing)), "give the path without '..'")
         # A pattern that climbs out of an allowed folder is refused before its folder is judged, as for any role.
         self.assert_denied(self.decide("Glob", pattern="../*.md", path=str(run / "source")), "without '..'")
+
+    def test_a_path_holding_a_nul_is_denied_whatever_resolving_it_answers(self) -> None:
+        # Resolving a NUL raises on Linux and macOS alone, so the denial cannot rest on that.
+        self.claim("csharp-review")
+        withheld = str(self.run_directory / "closing-issues.json")
+        stepped = str(guard.REFERENCES / "x\0" / ".." / "generic-reviewer.md")
+        for resolving in (contextlib.nullcontext, nul_resolved_as_on_windows):
+            for tool, key, extra in (("Read", "file_path", {}), ("Grep", "path", {"pattern": "x"})):
+                with self.subTest(resolving=resolving.__name__, tool=tool), resolving():
+                    self.assert_denied(self.decide(tool, **{key: withheld}, **extra), "holds one it does not")
+                    for path in (f"{withheld}\0x", f"{withheld}\0", stepped):
+                        self.assert_denied(self.decide(tool, **{key: path}, **extra), "give the path without a NUL")
 
     def test_a_role_with_no_reads_keeps_the_whole_run(self) -> None:
         # Only a withheld role is held to its reads; every other role still reads its own run but the other roles'
