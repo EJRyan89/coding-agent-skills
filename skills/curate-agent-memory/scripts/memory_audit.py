@@ -107,6 +107,8 @@ code span over the entry's file; only then is each of the title's backticks writ
 the hook's too when a backtick in a kept file spelling still pairs with one in the hook.
 It writes only MEMORY.md, or the file of the store a MEMORY.md that is a link leads to, only with
 --write, and never deletes or changes a memory file: a MEMORY.md that is a link to one is refused.
+Just before the write it reads MEMORY.md again, and one that changed since the rebuild read it, as when
+another session saved a memory, is a `FAILED` line and is left as it is, for a second run to rebuild.
 Existing lines keep their place: other lines (headings, notes) stay
 as written, an entry is dropped when its file is gone or it repeats an earlier entry, and
 memories without an entry are appended in file-name order. The title is the existing entry's
@@ -1336,22 +1338,24 @@ def derived_hook(body: str) -> str:
     return one_line(heading.group("text") if heading else "" if EMPTY_ATX_HEADING.fullmatch(first) else first)
 
 
-def index_text(path: Path) -> str:
-    """The index's text as written, its line breaks kept, as read_index reads it, or empty when no index is there."""
-    data = read_index(path)
+def index_text(data: bytes | None) -> str:
+    """The text of the index's bytes, as read_index gives them, its line breaks kept, or empty for no index."""
     return data.decode("utf-8", errors="replace") if data is not None else ""
+
+
+def derived_title(meta: dict[str, str], file: str) -> str:
+    """The title of a memory no index entry titles: its frontmatter name, else its file's stem, as a link's text."""
+    return flat_text((meta.get("name") or Path(file).stem).replace("[", "(").replace("]", ")"))
 
 
 def reindex(memory_dir: Path) -> dict[str, Any]:
     """Rebuild MEMORY.md in memory without writing it; see the module docstring for the rules."""
     index_path = memory_dir / INDEX_NAME
-    current = index_text(index_path)
+    read = read_index(index_path)
+    current = index_text(read)
 
     def frontmatter(file: str) -> tuple[dict[str, str], str]:
         return parse_frontmatter(memory_text(TreeReader(memory_dir), memory_dir / file))
-
-    def derived_title(meta: dict[str, str], file: str) -> str:
-        return flat_text((meta.get("name") or Path(file).stem).replace("[", "(").replace("]", ")"))
 
     lines: list[str] = []
     entries: list[str] = []
@@ -1407,6 +1411,7 @@ def reindex(memory_dir: Path) -> dict[str, Any]:
     size = len(content.encode("utf-8"))
     return {
         "path": index_path,
+        "read": read,
         "content": content,
         "entries": entries,
         "added": added,
@@ -1431,16 +1436,24 @@ def linked_memory(path: Path) -> str | None:
     return next((memory.name for memory in memories if os.path.samestat(index, reader.status(memory))), None)
 
 
-def write_index(path: Path, content: str) -> None:
+class IndexChangedError(Exception):
+    """The index is no longer the one the rebuild read, so writing the rebuilt one would drop what changed."""
+
+
+def write_index(path: Path, content: str, read: bytes | None) -> None:
     """Replace MEMORY.md, or the file of the store a link there leads to, atomically, keeping its permissions, through
     ejryan89-skill-core's `atomic_file`, which stages the new index in a file it creates under a fresh name; nothing
-    else in the store is touched or left behind, even when the write fails."""
+    else in the store is touched or left behind, even when the write fails. Raises IndexChangedError, writing nothing,
+    when the index does not hold `read`, the bytes `content` was rebuilt from, or None for no index. It is compared
+    just before the write rather than locked, since a session that saves a memory takes no lock."""
     reader = TreeReader(path.parent)
     try:
         mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
     target, mode = reader.replaced_file(path, mode=mode)
+    if read_index(path) != read:
+        raise IndexChangedError
     replace_text(target, content, mode=mode)
 
 
@@ -1614,9 +1627,9 @@ class UnreadableSettings(Exception):
 
 
 class MalformedPolicy(UnreadableSettings):
-    """A registry policy that is malformed for any reader, Claude Code's included: no string, or text that is not JSON.
-    One only this audit's reader refuses, such as JSON that repeats a key, is an UnreadableSettings alone, since Claude
-    Code may read it."""
+    """A managed policy that is malformed for any reader, Claude Code's included: a registry value that is no string or
+    not JSON, or a value or a managed file whose JSON is no object. One only this audit's reader refuses, such as JSON
+    that repeats a key, is an UnreadableSettings alone, since Claude Code may read it."""
 
 
 @dataclass(frozen=True)
@@ -1663,21 +1676,33 @@ def managed_files(path: Path) -> list[Path]:
     return [file for file in [path, *drop_ins] if is_present(file)]
 
 
+def policy_object(where: str, value: object) -> dict[str, Any]:
+    """`value`, a managed source's JSON, as the object it must be; another value raises MalformedPolicy naming
+    `where`. Claude Code refuses to start on a managed file or an HKLM value that holds none
+    (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped")."""
+    if not isinstance(value, dict):
+        raise MalformedPolicy(f"Cannot read {where}: its top level is not an object")
+    return value
+
+
 def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
-    """The managed settings files, named as one source, and their settings merged; none where `path` is None."""
+    """The managed settings files, named as one source, and their settings merged; none where `path` is None. Raises
+    UnreadableSettings for a file that holds no JSON object, but a managed-settings.json with no bytes sets nothing, as
+    Claude Code counts it as `{}`; the page says so of that file alone, not of a drop-in file or of whitespace
+    (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped")."""
     if path is None:
         return "", {}
     files = managed_files(path)
     settings: dict[str, Any] = {}
     for file in files:
-        read = merged_settings(settings, read_settings(file))
+        read = merged_settings(settings, read_settings(file, managed=True, may_be_empty=file == path))
         settings = read if isinstance(read, dict) else {}
     return ", ".join(str(file) for file in files), settings
 
 
 def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
     """A registry hive's managed policy, named as a source, and its settings, empty when it holds none. Raises
-    MalformedPolicy for a value that is no string or not JSON, UnreadableSettings for JSON `json_reader` refuses, and
+    MalformedPolicy for a value that holds no JSON object, UnreadableSettings for JSON `json_reader` refuses, and
     OSError naming one that cannot be read."""
     origin = f"{hive}\\{registry_policy.POLICY_KEY} {registry_policy.POLICY_VALUE}"
     try:
@@ -1694,7 +1719,7 @@ def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
         raise MalformedPolicy(f"Cannot read {origin}: {exc}") from exc
     except ValueError as exc:
         raise UnreadableSettings(f"Cannot read {origin}: {exc}") from exc
-    return origin, settings if isinstance(settings, dict) else {}
+    return origin, policy_object(origin, settings)
 
 
 def user_registry_settings() -> tuple[tuple[str, dict[str, Any]], str | None]:
@@ -1766,11 +1791,14 @@ def scope_reader(scope: str, path: Path) -> TreeReader | None:
     return TreeReader(path.parent.parent) if scope in REPOSITORY_SCOPES else None
 
 
-def read_settings(path: Path, reader: TreeReader | None = None) -> dict[str, Any]:
-    """A settings file's top-level object, empty when the file is absent or holds another value. One that holds no
+def read_settings(
+    path: Path, reader: TreeReader | None = None, *, managed: bool = False, may_be_empty: bool = False
+) -> dict[str, Any]:
+    """A settings file's top-level object, empty when the file is absent, when it has no bytes and `may_be_empty`, or
+    when it holds another value, which in a `managed` file is refused instead (`policy_object`). One that holds no
     readable JSON raises UnreadableSettings, which leaves the directory unresolved; one that cannot be read, or a
-    directory or anything else in the file's place, raises OSError naming it, a FAILED line, since the directory it
-    may choose cannot then be known and must never be read as unset. With `reader`, the repository's, the file is read
+    directory or anything else in the file's place, raises OSError naming it, a FAILED line, since the directory it may
+    choose cannot then be known and must never be read as unset. With `reader`, the repository's, the file is read
     through it, so one that a link leads out of the repository to is refused so, never followed; without, it is the
     managed or the user's settings, read where it is (`named_settings_bytes`)."""
     try:
@@ -1784,10 +1812,14 @@ def read_settings(path: Path, reader: TreeReader | None = None) -> dict[str, Any
             data = reader.contents(path)
     except OSError as exc:
         raise OSError(exc.errno, f"cannot read the settings file {path}: {reason(exc)}") from exc
+    if may_be_empty and not data:
+        return {}
     try:
         settings = json_reader.loads(data.decode("utf-8-sig"))
     except ValueError as exc:
         raise UnreadableSettings(f"Cannot read {path}: {exc}") from exc
+    if managed:
+        return policy_object(str(path), settings)
     return settings if isinstance(settings, dict) else {}
 
 
@@ -2164,7 +2196,11 @@ def reindex_lines(memory_dir: Path, write: bool) -> tuple[int, list[str]]:
         return 1, output
     elif write:
         try:
-            write_index(result["path"], result["content"])
+            write_index(result["path"], result["content"], result["read"])
+        except IndexChangedError:
+            why = "it changed after this run read it; run reindex again"
+            output.append(f"FAILED cannot write {result['path'].as_posix()}: {why}")
+            return 1, output
         except OSError as exc:
             output.append(f"FAILED cannot write {result['path'].as_posix()}: {reason(exc)}")
             return 1, output

@@ -649,9 +649,6 @@ READERS = [
         (memory_audit.UnreadableSettings, OSError),
         filename="settings.json",
         accepts={
-            "top_level_list": "a policy holding another value than an object reads as empty",
-            "top_level_string": "a policy holding another value than an object reads as empty",
-            "top_level_null": "a policy holding another value than an object reads as empty",
             "wrong_type:permissions.blockReadsOutsideWorkingDirectories": "only a literal true blocks reads, so a "
             "value of another kind blocks none",
         },
