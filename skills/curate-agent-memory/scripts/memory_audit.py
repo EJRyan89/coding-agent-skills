@@ -1692,7 +1692,7 @@ def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
         settings = json_reader.loads(text)
     except json.JSONDecodeError as exc:
         raise MalformedPolicy(f"Cannot read {origin}: {exc}") from exc
-    except json_reader.JsonRefused as exc:
+    except ValueError as exc:
         raise UnreadableSettings(f"Cannot read {origin}: {exc}") from exc
     return origin, settings if isinstance(settings, dict) else {}
 
