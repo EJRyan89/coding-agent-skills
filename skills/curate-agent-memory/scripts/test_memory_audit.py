@@ -24,6 +24,7 @@ from contextlib import (
     redirect_stdout,
     suppress,
 )
+from functools import partial
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -2382,7 +2383,7 @@ class ReindexTests(unittest.TestCase):
         self.index.unlink()
         self.index.symlink_to(Path("shared") / "index.md")
         with self.assertRaises(file_presence.LinkToNothing):
-            memory_audit.write_index(self.index, "# Memory Index\n")
+            memory_audit.write_index(self.index, "# Memory Index\n", None)
         self.assertEqual((True, False), (self.index.is_symlink(), (self.memory_dir / "shared").exists()))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
@@ -2391,7 +2392,7 @@ class ReindexTests(unittest.TestCase):
         self.index.unlink()
         self.index.symlink_to(self.memory_dir.parent / "outside.md")
         with self.assertRaises(tree_reader.TreeRefused):
-            memory_audit.write_index(self.index, "# Memory Index\n")
+            memory_audit.write_index(self.index, "# Memory Index\n", None)
         self.assertTrue(self.index.is_symlink())
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
@@ -2538,6 +2539,72 @@ class ReindexTests(unittest.TestCase):
         self.assertEqual(b"# Kept index\n", self.index.read_bytes())
         self.assertFalse(self.index.stat().st_mode & stat.S_IWUSR)
         self.assertEqual(["MEMORY.md", "one.md"], sorted(path.name for path in self.memory_dir.iterdir()))
+
+    @contextmanager
+    def changed_while_read(self, change: Callable[[], object]) -> Iterator[None]:
+        """`change` made once, as another session makes it, after the index is read and while the memories are."""
+        read = memory_audit.memory_text
+        changed: list[object] = []
+
+        def reading(reader: tree_reader.TreeReader, path: Path) -> str:
+            if not changed:
+                changed.append(change())
+            return read(reader, path)
+
+        with mock.patch.object(memory_audit, "memory_text", side_effect=reading):
+            yield
+        self.assertEqual(1, len(changed), "the change was never made")
+
+    def test_an_index_another_session_changes_during_the_rebuild_is_refused_and_kept(self) -> None:
+        # Before, the line another session saved while the memories were read was dropped, and the run printed WROTE.
+        write(self.memory_dir / "one.md", memory("one", "Body."))
+        refusal = f"FAILED cannot write {self.index.as_posix()}: it changed after this run read it; run reindex again"
+        saved = "- [Saved](one.md) — a line saved meanwhile\n".encode()
+        # Two bytes that are no UTF-8 decode to one character, so a comparison of the text would miss the last change.
+        for before, after in (
+            (b"# Index\n", b"# Index\n\nA note saved meanwhile\n"),
+            (b"# Index\n", saved),
+            (b"", saved),
+            (b"# Index\n", b""),
+            (b"# Index\n", b"# Index\r\n"),
+            (b"# Index \xff\n", b"# Index \xfe\n"),
+        ):
+            with self.subTest(before=before, after=after):
+                self.index.write_bytes(before)
+                with self.changed_while_read(partial(self.index.write_bytes, after)):
+                    code, lines = memory_audit.reindex_lines(self.memory_dir, True)
+                self.assertEqual((1, refusal), (code, lines[-1]))
+                self.assertFalse([line for line in lines if line.startswith("WROTE")])
+                self.assertEqual(after, self.index.read_bytes())
+                self.assertEqual(["MEMORY.md", "one.md"], sorted(path.name for path in self.memory_dir.iterdir()))
+        self.index.write_bytes(b"# Index\n\nA note saved meanwhile\n")
+        self.assertEqual(f"WROTE {self.index.as_posix()}", self.reindex("--write")[-1])
+        self.assertIn("A note saved meanwhile\n", self.index.read_text(encoding="utf-8"))
+
+    def test_an_index_made_or_removed_during_the_rebuild_is_refused(self) -> None:
+        write(self.memory_dir / "one.md", memory("one", "Body."))
+        refusal = f"FAILED cannot write {self.index.as_posix()}: it changed after this run read it; run reindex again"
+        self.index.write_bytes(b"# Index\n")
+        with self.changed_while_read(self.index.unlink):
+            code, lines = memory_audit.reindex_lines(self.memory_dir, True)
+        self.assertEqual((1, refusal, False), (code, lines[-1], self.index.exists()))
+        with self.changed_while_read(lambda: self.index.write_bytes(b"")):
+            code, lines = memory_audit.reindex_lines(self.memory_dir, True)
+        self.assertEqual((1, refusal, b""), (code, lines[-1], self.index.read_bytes()))
+
+    def test_an_index_written_again_with_the_same_bytes_during_the_rebuild_is_replaced(self) -> None:
+        write(self.memory_dir / "one.md", memory("one", "Body."))
+        self.index.write_bytes(b"# Index\n")
+        with self.changed_while_read(lambda: self.index.write_bytes(b"# Index\n")):
+            code, lines = memory_audit.reindex_lines(self.memory_dir, True)
+        self.assertEqual((0, f"WROTE {self.index.as_posix()}"), (code, lines[-1]))
+
+    def test_a_preview_writes_nothing_and_refuses_nothing_when_the_index_changes(self) -> None:
+        write(self.memory_dir / "one.md", memory("one", "Body."))
+        with self.changed_while_read(lambda: self.index.write_bytes(b"# Saved\n")):
+            code, lines = memory_audit.reindex_lines(self.memory_dir, False)
+        self.assertEqual((0, f"WOULD_WRITE {self.index.as_posix()}"), (code, lines[-1]))
+        self.assertEqual(b"# Saved\n", self.index.read_bytes())
 
     def test_a_write_that_fails_part_way_leaves_the_index_as_it_was(self) -> None:
         write(self.memory_dir / "one.md", memory("one", "Body."))
@@ -5230,7 +5297,7 @@ class ReplacedIndexTests(unittest.TestCase):
     def test_an_index_hidden_for_a_moment_is_read_as_the_index_there(self) -> None:
         expected = (
             memory_audit.index_of(memory_audit.read_index(self.index)),
-            memory_audit.index_text(self.index),
+            memory_audit.index_text(memory_audit.read_index(self.index)),
             memory_audit.reindex(self.memory_dir)["content"],
             memory_audit.audit(self.memory_dir)["index"],
         )
@@ -5242,7 +5309,7 @@ class ReplacedIndexTests(unittest.TestCase):
                     with hidden_for_a_moment(self.index, tries, passing=passing):
                         found = memory_audit.index_of(memory_audit.read_index(self.index))
                     with hidden_for_a_moment(self.index, tries, passing=passing):
-                        text = memory_audit.index_text(self.index)
+                        text = memory_audit.index_text(memory_audit.read_index(self.index))
                     with hidden_for_a_moment(self.index, tries, passing=passing):
                         content = memory_audit.reindex(self.memory_dir)["content"]
                     with hidden_for_a_moment(self.index, tries, passing=passing):
@@ -5260,7 +5327,7 @@ class ReplacedIndexTests(unittest.TestCase):
             self.assertEqual(([], []), memory_audit.index_of(memory_audit.read_index(self.index)))
         self.assertEqual(BACK_OFF, waits)
         with hidden_for_a_moment(self.index, None):
-            self.assertEqual("", memory_audit.index_text(self.index))
+            self.assertEqual("", memory_audit.index_text(memory_audit.read_index(self.index)))
         with hidden_for_a_moment(self.index, None):
             refusal = memory_audit.store_refusal(self.memory_dir)
         self.assertEqual(f"{self.memory_dir} is not a memory directory: it holds no MEMORY.md", refusal)

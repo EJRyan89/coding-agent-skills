@@ -107,6 +107,8 @@ code span over the entry's file; only then is each of the title's backticks writ
 the hook's too when a backtick in a kept file spelling still pairs with one in the hook.
 It writes only MEMORY.md, or the file of the store a MEMORY.md that is a link leads to, only with
 --write, and never deletes or changes a memory file: a MEMORY.md that is a link to one is refused.
+Just before the write it reads MEMORY.md again, and one that changed since the rebuild read it, as when
+another session saved a memory, is a `FAILED` line and is left as it is, for a second run to rebuild.
 Existing lines keep their place: other lines (headings, notes) stay
 as written, an entry is dropped when its file is gone or it repeats an earlier entry, and
 memories without an entry are appended in file-name order. The title is the existing entry's
@@ -1336,22 +1338,24 @@ def derived_hook(body: str) -> str:
     return one_line(heading.group("text") if heading else "" if EMPTY_ATX_HEADING.fullmatch(first) else first)
 
 
-def index_text(path: Path) -> str:
-    """The index's text as written, its line breaks kept, as read_index reads it, or empty when no index is there."""
-    data = read_index(path)
+def index_text(data: bytes | None) -> str:
+    """The text of the index's bytes, as read_index gives them, its line breaks kept, or empty for no index."""
     return data.decode("utf-8", errors="replace") if data is not None else ""
+
+
+def derived_title(meta: dict[str, str], file: str) -> str:
+    """The title of a memory no index entry titles: its frontmatter name, else its file's stem, as a link's text."""
+    return flat_text((meta.get("name") or Path(file).stem).replace("[", "(").replace("]", ")"))
 
 
 def reindex(memory_dir: Path) -> dict[str, Any]:
     """Rebuild MEMORY.md in memory without writing it; see the module docstring for the rules."""
     index_path = memory_dir / INDEX_NAME
-    current = index_text(index_path)
+    read = read_index(index_path)
+    current = index_text(read)
 
     def frontmatter(file: str) -> tuple[dict[str, str], str]:
         return parse_frontmatter(memory_text(TreeReader(memory_dir), memory_dir / file))
-
-    def derived_title(meta: dict[str, str], file: str) -> str:
-        return flat_text((meta.get("name") or Path(file).stem).replace("[", "(").replace("]", ")"))
 
     lines: list[str] = []
     entries: list[str] = []
@@ -1407,6 +1411,7 @@ def reindex(memory_dir: Path) -> dict[str, Any]:
     size = len(content.encode("utf-8"))
     return {
         "path": index_path,
+        "read": read,
         "content": content,
         "entries": entries,
         "added": added,
@@ -1431,16 +1436,24 @@ def linked_memory(path: Path) -> str | None:
     return next((memory.name for memory in memories if os.path.samestat(index, reader.status(memory))), None)
 
 
-def write_index(path: Path, content: str) -> None:
+class IndexChangedError(Exception):
+    """The index is no longer the one the rebuild read, so writing the rebuilt one would drop what changed."""
+
+
+def write_index(path: Path, content: str, read: bytes | None) -> None:
     """Replace MEMORY.md, or the file of the store a link there leads to, atomically, keeping its permissions, through
     ejryan89-skill-core's `atomic_file`, which stages the new index in a file it creates under a fresh name; nothing
-    else in the store is touched or left behind, even when the write fails."""
+    else in the store is touched or left behind, even when the write fails. Raises IndexChangedError, writing nothing,
+    when the index does not hold `read`, the bytes `content` was rebuilt from, or None for no index. It is compared
+    just before the write rather than locked, since a session that saves a memory takes no lock."""
     reader = TreeReader(path.parent)
     try:
         mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
     target, mode = reader.replaced_file(path, mode=mode)
+    if read_index(path) != read:
+        raise IndexChangedError
     replace_text(target, content, mode=mode)
 
 
@@ -2164,7 +2177,11 @@ def reindex_lines(memory_dir: Path, write: bool) -> tuple[int, list[str]]:
         return 1, output
     elif write:
         try:
-            write_index(result["path"], result["content"])
+            write_index(result["path"], result["content"], result["read"])
+        except IndexChangedError:
+            why = "it changed after this run read it; run reindex again"
+            output.append(f"FAILED cannot write {result['path'].as_posix()}: {why}")
+            return 1, output
         except OSError as exc:
             output.append(f"FAILED cannot write {result['path'].as_posix()}: {reason(exc)}")
             return 1, output
