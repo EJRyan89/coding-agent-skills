@@ -315,7 +315,7 @@ def _every_user_review(github: GitHubClient, repository: str, number: int, login
                 comments = github.graphql_nodes(REVIEW_COMMENTS_QUERY, {"id": review["id"]}, ("node", "comments"))
                 review["comments"] = {"pageInfo": {"hasNextPage": False}, "nodes": comments}
                 counts = _counts_as_review(review)
-        except (KeyError, TypeError, IndexError, AttributeError):
+        except (FieldError, KeyError, TypeError, IndexError, AttributeError):
             break
         if counts is not False:
             break
@@ -328,8 +328,9 @@ def _counts_as_review(review: dict[str, Any]) -> bool | None:
     reply to a review thread, and None when every comment read replies to a thread and GitHub holds more."""
     blank = not review["body"].strip()
     comments = review["comments"]
-    starts_thread = any(comment["replyTo"] is None for comment in comments["nodes"])
-    more = comments["pageInfo"]["hasNextPage"]
+    replies = [READ.optional(READ.json_object, node["replyTo"], "comment.replyTo") for node in comments["nodes"]]
+    starts_thread = any(reply is None for reply in replies)
+    more = READ.boolean(comments["pageInfo"]["hasNextPage"], "review.comments.pageInfo.hasNextPage")
     if review["state"] != "COMMENTED" or not blank or starts_thread:
         return True
     return None if more else False
@@ -340,7 +341,7 @@ def _user_review(reviews: dict[str, Any]) -> dict[str, Any] | None:
     None when none does. Fails closed: a review that cannot be told from replies, or reviews earlier than those read
     when none read counts, are refused rather than taken as no review. `collect` never meets either, since
     `complete_connections` reads every review and comment that would tell it first."""
-    earlier = reviews["pageInfo"]["hasPreviousPage"]
+    earlier = READ.boolean(reviews["pageInfo"]["hasPreviousPage"], "reviews.pageInfo.hasPreviousPage")
     nodes: list[dict[str, Any]] = reviews["nodes"]
     for review in nodes[::-1]:
         counts = _counts_as_review(review)
@@ -363,13 +364,13 @@ def _leaves_user_review_untold(reviews: Any) -> bool:
         _user_review(reviews)
     except CollectionError:
         return True
-    except (KeyError, TypeError, IndexError, AttributeError):
+    except (FieldError, KeyError, TypeError, IndexError, AttributeError):
         return False
     return False
 
 
 def _complete_logins(connection: dict[str, Any], key: str, what: str) -> list[str]:
-    if connection["pageInfo"]["hasNextPage"]:
+    if READ.boolean(connection["pageInfo"]["hasNextPage"], f"{what}.pageInfo.hasNextPage"):
         raise CollectionError(f"has more than 100 {what}")
     logins = []
     for node in connection["nodes"]:
@@ -587,7 +588,7 @@ def _has_user_review(github: GitHubClient, repository: str, node: dict[str, Any]
         if _leaves_user_review_untold(reviews):
             reviews = _every_user_review(github, repository, number, login)
         return _user_review(reviews) is not None
-    except CollectionError as exc:
+    except (CollectionError, FieldError) as exc:
         raise CollectionError(f"{repository}#{number} {exc}") from exc
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise CollectionError(f"{repository}#{number} search data has an unexpected shape") from exc

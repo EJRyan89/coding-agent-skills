@@ -2042,6 +2042,30 @@ def test_a_history_that_stops_being_one_during_the_searches_is_kept_and_ends_the
     assert history.read_text(encoding="utf-8") == "notes of the user's\n"
 
 
+@LINKABLE
+def test_a_history_that_becomes_a_link_to_nothing_during_the_searches_ends_the_run_and_the_link_is_kept(
+    tmp_path: Path,
+) -> None:
+    history, away = tmp_path / "activity.csv", tmp_path / "away" / "activity.csv"
+    github, collect = group_github(), report.collect_activity
+    github.failing = {"octo": PER_USER}
+
+    def unmounted(*arguments: Any) -> Activity:
+        if not history.is_symlink():
+            history.symlink_to(away)
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", unmounted):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout) == (
+        1,
+        "FAILED octo: gh: Validation Failed (HTTP 422) [api]\n"
+        f"FAILED History file {history} cannot be written: a link to a file that is not there; bring the file back, "
+        "or remove the link [history]\n",
+    )
+    assert (history.readlink(), files_left(tmp_path)) == (away, ["activity.csv"])
+
+
 def test_a_failure_of_the_token_or_the_machine_stops_the_run_keeping_the_users_saved_before_it(tmp_path: Path) -> None:
     history = tmp_path / "activity.csv"
     github = trio_github()

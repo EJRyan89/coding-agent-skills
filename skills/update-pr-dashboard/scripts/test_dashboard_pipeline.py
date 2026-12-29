@@ -1350,6 +1350,10 @@ class UntrackedReplyTests(TrackerPipelineFixture):
                 shaped(lambda node: node["reviews"]["nodes"][0]["comments"]["nodes"][0].pop("replyTo")),
                 "other/five#5 search data has an unexpected shape",
             ),
+            "a page flag that is null": (
+                shaped(lambda node: node["reviews"]["pageInfo"].update(hasPreviousPage=None)),
+                "other/five#5 reviews.pageInfo.hasPreviousPage must be a boolean, found null",
+            ),
         }
         reviewed = reviewed_node("other/four", 4, user_review("APPROVED", "", review_comments()))
         for name, (node, message) in cases.items():
@@ -2422,16 +2426,18 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
 
     REAL_WAITS: ClassVar[bool] = True
 
-    def rewrite(self, absences: int | None) -> tuple[Any, list[float], int]:
+    def rewrite(self, absences: int | None, *, under_lock: bool = False) -> tuple[Any, list[float], int]:
         """rewrite_config, adding an author name, over a configuration whose read finds its name absent `absences`
-        times, or every time for None. Returns the path or what it raised, the waits, and the absences."""
+        times, or every time for None, from the first read on or, `under_lock`, from the first one the lock is held
+        for. Returns the path or what it raised, the waits, and the absences."""
         real_open = Path.open
         raised: list[OSError] = []
         waits: list[float] = []
-        config = self.config_path
+        config, lock = self.config_path, self.config_path.parent / ".locks" / "config.lock"
 
         def open_(self: Path, *arguments: Any, **keywords: Any) -> Any:
-            if self == config and (absences is None or len(raised) < absences):
+            hidden = self == config and (lock.exists() or not under_lock)
+            if hidden and (absences is None or len(raised) < absences):
                 raised.append(FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self)))
                 raise raised[-1]
             return real_open(self, *arguments, **keywords)
@@ -2456,6 +2462,10 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
         self.assertEqual((self.config_path, [0.01, 0.02], 2), self.rewrite(2))
         self.assertEqual({"bob": "Bob"}, load_config(self.config_path)["dashboard"]["author_names"])
         self.assertEqual(before["repositories"], load_config(self.config_path)["repositories"])
+
+    def test_a_configuration_whose_name_is_absent_once_the_lock_is_held_is_rewritten_after_short_waits(self) -> None:
+        self.assertEqual((self.config_path, [0.01, 0.02], 2), self.rewrite(2, under_lock=True))
+        self.assertEqual({"bob": "Bob"}, load_config(self.config_path)["dashboard"]["author_names"])
 
     def test_a_configuration_absent_throughout_is_unreadable_after_the_back_off_and_nothing_is_written(self) -> None:
         before = self.config_path.read_bytes()
@@ -2910,6 +2920,62 @@ class ActorFieldTests(TrackerPipelineFixture):
                 self.assertRaisesRegex(tp.CollectionError, refused),
             ):
                 tp.tracker_item("example/one", pull_node(1, decidingReviews={"nodes": nodes}), self.archive)
+
+    def test_a_page_flag_that_is_no_boolean_fails_its_repository_never_read_as_the_last_page(self) -> None:
+        cases: dict[str, tuple[Callable[[Any], dict[str, Any]], str]] = {
+            "review requests": (
+                lambda flag: {"reviewRequests": {"pageInfo": {"hasNextPage": flag}, "nodes": []}},
+                "review requests.pageInfo.hasNextPage",
+            ),
+            "reviews": (
+                lambda flag: {"reviews": {"pageInfo": {"hasPreviousPage": flag}, "nodes": []}},
+                "reviews.pageInfo.hasPreviousPage",
+            ),
+            "a review's comments": (
+                lambda flag: {
+                    "reviews": {"nodes": [{**thread_reply(), "comments": self.comments(flag, {"id": "PRRC_1"})}]}
+                },
+                "review.comments.pageInfo.hasNextPage",
+            ),
+        }
+        malformed: tuple[Any, ...] = (None, 0, "", [], {}, 1, "false")
+        for name, (changed, field) in cases.items():
+            for flag in malformed:
+                with self.subTest(name, flag=flag):
+                    self.assert_refused(changed(flag), f"{field} must be a boolean")
+
+    def test_a_malformed_flag_among_every_review_read_fails_its_repository(self) -> None:
+        # The latest review replies to a thread and there are earlier ones, so every review of the user's is read.
+        crowded = {**thread_reply(), "comments": self.comments(None, {"id": "PRRC_1"})}
+        self.github.connection_pages[("example/one", 1, "reviews")] = [connection_page("reviews", [crowded])]
+        node = pull_node(1, reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [thread_reply()]})
+        self.github.pages = {"example/one": [page([node])], "example/two": [page([])]}
+        code, out, err = self.run_main("collect", "--output", str(self.input))
+        self.assertEqual((1, ""), (code, err))
+        problem = "review.comments.pageInfo.hasNextPage must be a boolean, found null"
+        self.assertTrue(out.startswith(f"REPOSITORY_FAILED example/one example/one#1 {problem}"), out)
+
+    def test_a_comment_whose_reply_is_no_object_fails_its_repository_never_read_as_a_reply(self) -> None:
+        malformed: tuple[Any, ...] = (False, 0, "", [], "PRRC_1")
+        for reply in malformed:
+            with self.subTest(reply=reply):
+                review = {**thread_reply(), "comments": self.comments(False, reply)}
+                self.assert_refused({"reviews": {"nodes": [review]}}, "comment.replyTo must be an object")
+
+    @staticmethod
+    def comments(flag: Any, reply: Any) -> dict[str, Any]:
+        return {"pageInfo": {"hasNextPage": flag}, "nodes": [{"replyTo": reply}]}
+
+    def assert_refused(self, changes: dict[str, Any], problem: str) -> None:
+        """A collection of a pull request with `changes` fails its repository, naming the pull request and `problem`,
+        and reads nothing more of it from GitHub."""
+        self.github.calls.clear()
+        self.github.pages = {"example/one": [page([pull_node(1, **changes)])], "example/two": [page([])]}
+        code, out, err = self.run_main("collect", "--output", str(self.input))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"REPOSITORY_FAILED example/one example/one#1 {problem}"), out)
+        self.assertFalse(self.input.exists())
+        self.assertEqual([], [call for call in self.github.calls if any(arg.startswith("number=") for arg in call)])
 
     def test_a_pull_request_number_that_is_true_is_refused_before_anything_is_asked_about_it(self) -> None:
         crowded = {"pageInfo": {"hasNextPage": True}, "nodes": []}
