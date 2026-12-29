@@ -1614,6 +1614,99 @@ class McpTests(unittest.TestCase):
             any(f.check == "mcp" and "Duplicate" in f.message for f in result.findings),
         )
 
+    COMMENTED = '{\n  // "ours"\n  "KEY": {\n    "docs": {"command": "docs" /* here */, },\n  },\n}\n// end'
+
+    def test_an_mcp_file_whose_reader_takes_comments_and_trailing_commas_is_read_with_them(self) -> None:
+        for rel, key in ((".github/mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {rel: self.COMMENTED.replace("KEY", key)})
+                self.assertEqual(({"docs": {"command": "docs"}}, []), audit.read_mcp_json(root, rel))
+                _write_fixture(root, {rel: "{\n  /* one\n     two */\n  // three\n  'x': 1\n}"})
+                servers, (finding,) = audit.read_mcp_json(root, rel)
+                self.assertEqual({}, servers)
+                self.assertEqual("ERROR", finding.severity)
+                # The error stands where the file's own text goes wrong, below the comments.
+                self.assertIn("line 5 column 3", finding.message)
+
+    def test_an_mcp_json_with_comments_says_which_runtime_takes_them(self) -> None:
+        note = (
+            "; Copilot CLI accepts comments and trailing commas here, but Claude Code's documentation does not say "
+            "whether it does, so write plain JSON"
+        )
+        for text, noted in ((self.COMMENTED.replace("KEY", "mcpServers"), True), ('{"mcpServers": {', False)):
+            with self.subTest(noted=noted), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {".mcp.json": text})
+                servers, (finding,) = audit.read_mcp_json(root, ".mcp.json")
+                self.assertEqual({}, servers)
+                self.assertEqual("ERROR", finding.severity)
+                self.assertTrue(finding.message.startswith("Could not read or parse: "), finding.message)
+                self.assertEqual(noted, finding.message.endswith(note), finding.message)
+
+    def test_a_github_server_beside_an_mcp_json_is_one_copilot_cli_never_loads(self) -> None:
+        # The file's presence decides, whatever it declares: Copilot CLI's changelog says a directory's .github/mcp.json
+        # is ignored when the same directory has a .mcp.json.
+        github = {"beta": {"command": "b"}, "alpha": {"command": "a"}, "note": "text"}
+        (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": github}), encoding="utf-8")
+        ignored = "Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json"
+        self.assertEqual([], [f for f in audit.check_mcp(self.root, {}) if f.severity == "ERROR"])
+        for mcp_json in ('{"mcpServers": {"alpha": {"command": "a"}}}', '{"mcpServers": {}}', "{}", "{bad"):
+            with self.subTest(mcp_json=mcp_json):
+                (self.root / ".mcp.json").write_text(mcp_json, encoding="utf-8")
+                rows = [
+                    (f.severity, f.message)
+                    for f in audit.check_mcp(self.root, {})
+                    if f.path == ".github/mcp.json" and f.severity == "ERROR"
+                ]
+                both = "alpha" in mcp_json
+                self.assertEqual(
+                    [
+                        ("ERROR", f"Server '{name}': {ignored}, so it never loads this server; declare it in .mcp.json")
+                        for name in (["beta"] if both else ["alpha", "beta"])
+                    ],
+                    [row for row in rows if ignored in row[1]],
+                )
+                self.assertEqual(both, any("Duplicate server name 'alpha'" in message for _, message in rows), rows)
+
+    def test_an_ignored_github_server_is_told_only_a_move_mcp_json_takes(self) -> None:
+        # Claude Code reads .mcp.json too and does not support a `local` server, and that file cannot enforce a tools
+        # allowlist, so "declare it in .mcp.json" alone would swap this error for another.
+        stdio = 'as type "stdio", since Claude Code, which also reads that file, does not support "local"'
+        dropped = "without its tools allowlist, which that shared file cannot enforce"
+        kept = "or keep the allowlist and have no .mcp.json here"
+        plain = "declare it in .mcp.json"
+        for entry, advice in (
+            ({"command": "a"}, plain),
+            ({"command": "a", "type": "stdio"}, plain),
+            ({"url": "https://example.test/", "type": "http"}, plain),
+            ({"command": "a", "tools": None}, plain),
+            ({"command": "a", "tools": ["*"]}, plain),
+            ({"command": "a", "type": "local"}, f"{plain}, {stdio}"),
+            ({"command": "a", "type": " Local ", "tools": ["*"]}, f"{plain}, {stdio}"),
+            ({"command": "a", "tools": ["read"]}, f"{plain}, {dropped}, {kept}"),
+            ({"command": "a", "tools": []}, f"{plain}, {dropped}, {kept}"),
+            ({"command": "a", "type": "local", "tools": ["read"]}, f"{plain}, {stdio}, and {dropped}, {kept}"),
+        ):
+            with self.subTest(entry=entry):
+                (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": {"s": entry}}), encoding="utf-8")
+                (self.root / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+                messages = [f.message for f in audit.check_mcp(self.root, {}) if "never loads" in f.message]
+                self.assertEqual(
+                    [
+                        "Server 's': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so "
+                        f"it never loads this server; {advice}"
+                    ],
+                    messages,
+                )
+
+    def test_the_layout_names_the_servers_that_cannot_move_to_mcp_json_as_they_are(self) -> None:
+        layout = (Path(audit.__file__).resolve().parents[1] / "references/generated-layout.md").read_text("utf-8")
+        (row,) = [line for line in layout.splitlines() if line.startswith("| Server targeting `copilot_local` but not")]
+        self.assertNotIn("claude", audit.TRANSPORT_COMPATIBILITY["local"])
+        self.assertIn("a `local` server becomes `stdio` first", row)
+        self.assertIn("a server with a `copilot_local.tools` allowlist gives it up", row)
+
     def test_sse_codex_rejected(self) -> None:
         manifest = json.loads(audit.read_text(self.root, self.root / ".github/ai-config-manifest.json"))
         manifest["mcp_servers"] = [{"name": "bad", "transport": "sse", "targets": ["codex"]}]
@@ -5722,6 +5815,41 @@ def test_the_policy_s_surface_table_names_exactly_the_sources_the_audit_reads(
         assert named == (not sourceless), sourceless
 
 
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        ('{"a": 1} // end', '{"a": 1}       '),
+        ('// one\r\n{"a": 1}', '      \r\n{"a": 1}'),
+        ('{/* a\r\n b */"a": 1}', '{    \r\n     "a": 1}'),
+        ('["https://x/*y*/", 1]', '["https://x/*y*/", 1]'),
+        (r'["\"//", "\\"] // "', r'["\"//", "\\"]     '),
+        ('["a,]", "b,}"]', '["a,]", "b,}"]'),
+        ("[1,]", "[1 ]"),
+        ('{"a": [1,\n],\n}', '{"a": [1 \n] \n}'),
+        ("[1, // last\n]", "[1         \n]"),
+        ("[1 /* a */ , /* b */ ]", "[1                   ]"),
+        # What no reader of comments takes stays as it is, for the JSON reader to refuse.
+        ("[,]", "[,]"),
+        ("[/* a */,]", "[       ,]"),
+        ("[1,,]", "[1,,]"),
+        ('{"a":,}', '{"a":,}'),
+        ("[1] /* open ,]", "[1] /* open ,]"),
+        ('["open // ,]', '["open // ,]'),
+        ('["open\\', '["open\\'),
+        ("[1] / 2", "[1] / 2"),
+    ],
+)
+def test_comments_and_trailing_commas_are_blanked_in_place(text: str, plain: str) -> None:
+    assert audit.without_comments(text) == plain
+
+
+@pytest.mark.parametrize("piece", ["/*", '\\"', '"', ",", ", ", "[", "[ ", "//", "/", "\\"])
+def test_a_long_run_of_one_comment_or_comma_piece_is_read_in_linear_time(piece: str) -> None:
+    # Read again from each piece, a run this long would not end within the suite's time.
+    for form in (f'"{piece * 400_000}', piece * 400_000, piece * 400_000 + "\n"):
+        assert len(audit.without_comments(form)) == len(form)
+
+
 class ReportSchemaReferenceTests(unittest.TestCase):
     """references/report-schema.md shows the report the engine prints; its examples must be that output."""
 
@@ -8800,11 +8928,22 @@ class CopilotHookTests(unittest.TestCase):
         self.assertEqual(("ERROR", "copilot-hook", COPILOT_HOOK_FILE), row[:3])
         self.assertTrue(row[3].startswith("Could not read or parse:"), row)
 
-    def test_a_settings_file_is_held_to_no_version_and_one_with_comments_is_not_checked(self) -> None:
-        # The configuration directory reference: the settings file "supports JSON with comments (JSONC)".
-        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {}\n}'})
+    def test_the_hooks_of_a_settings_file_with_comments_and_trailing_commas_are_checked(self) -> None:
+        # Copilot CLI's configuration directory reference and changelog have its settings files hold both.
+        self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {},\n}'}))
+        text = '{\n  // ours\n  "hooks": {"preToolUse": [{"type": "command"}, /* one */]},\n}'
+        self.assertEqual(
+            [
+                ("ERROR", "Hook on 'preToolUse': a command hook needs 'bash', 'powershell', 'command', or 'exec'"),
+                WHOLE_FIELD,
+            ],
+            [(row[0], row[3]) for row in copilot_hook_rows({COPILOT_SETTINGS_FILE: text})],
+        )
+
+    def test_a_settings_file_is_held_to_no_version_and_one_that_does_not_parse_is_not_checked(self) -> None:
+        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {},,\n}'})
         self.assertEqual(("WARNING", "copilot-hook", COPILOT_SETTINGS_FILE), row[:3])
-        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse as plain JSON:"), row)
+        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse:"), row)
         for version in ({}, {"version": 2}):
             with self.subTest(version=version):
                 self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({**version, "hooks": {}})}))

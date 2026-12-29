@@ -2813,6 +2813,51 @@ MISSING_WRAPPER_ERRORS: dict[str, str] = {
 }
 
 
+# The MCP files read with comments and trailing commas: Copilot CLI's by its command reference, and VS Code's by its
+# JSON page, which says so of its configuration files and names some of them, not this one.
+COMMENTED_MCP_FILES = frozenset({".github/mcp.json", ".vscode/mcp.json"})
+# Said of a .mcp.json only comments or trailing commas keep from being JSON.
+COMMENTED_MCP_JSON = (
+    "; Copilot CLI accepts comments and trailing commas here, but Claude Code's documentation does not say whether it "
+    "does, so write plain JSON"
+)
+JSON_STRING = r'"(?:[^"\\]|\\.)*+"?'
+# A string or a comment, each running to the text's end when it does not close, so neither is looked for inside the
+# other and no character is read twice.
+STRING_OR_COMMENT = re.compile(rf"{JSON_STRING}|(?P<line>//[^\r\n]*)|/\*(?:[^*]|\*(?!/))*+(?P<closed>\*/)?", re.DOTALL)
+# Once the comments are out: a string, a comment that does not close, a comma with no value before it, which stays for
+# the JSON reader to refuse, or a trailing comma.
+STRING_OR_COMMA = re.compile(
+    rf"{JSON_STRING}|/\*.*|[\[{{:,][ \t\r\n]*+,|(?P<trailing>,)(?=[ \t\r\n]*+[\]}}])", re.DOTALL
+)
+NOT_LINE_END = re.compile(r"[^\r\n]")
+
+
+def without_comments(text: str) -> str:
+    """JSON text with each // and /* */ comment and each trailing comma outside a string replaced by spaces, its line
+    ends kept, so an error in what is left names the place in `text`. What does not close stays as it is."""
+
+    def blanked(found: re.Match[str]) -> str:
+        return NOT_LINE_END.sub(" ", found.group()) if found["line"] or found["closed"] else found.group()
+
+    uncommented = STRING_OR_COMMENT.sub(blanked, text)
+    return STRING_OR_COMMA.sub(lambda found: " " if found["trailing"] else found.group(), uncommented)
+
+
+def _mcp_json_value(rel_path: str, text: str) -> Any:
+    """The JSON value of an MCP file, read as its runtimes' documentation says they read it; ValueError otherwise."""
+    if rel_path in COMMENTED_MCP_FILES:
+        return json_reader.loads(without_comments(text))
+    try:
+        return json_reader.loads(text)
+    except ValueError as error:
+        try:
+            json_reader.loads(without_comments(text))
+        except ValueError:
+            raise error from None
+        raise ValueError(f"{error}{COMMENTED_MCP_JSON}") from error
+
+
 def read_mcp_json(root: Path, rel_path: str) -> tuple[dict[str, Any], list[Finding]]:
     """Parse one of MCP_JSON_FILES with full type guards. Returns (servers, findings)."""
     path = root / rel_path
@@ -2821,7 +2866,7 @@ def read_mcp_json(root: Path, rel_path: str) -> tuple[dict[str, Any], list[Findi
     try:
         if not config_at(root, path):
             return {}, findings
-        data = json_reader.loads(read_text(root, path))
+        data = _mcp_json_value(rel_path, read_text(root, path))
     # ValueError covers the decode errors, UnicodeError, an over-long integer, and nesting json_reader refuses
     except (OSError, ValueError) as e:
         findings.append(
@@ -2923,21 +2968,45 @@ def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> st
     return None
 
 
-def _check_duplicate_mcp_names(
+def _has_tools_allowlist(server: dict[str, Any]) -> bool:
+    """Whether a server's `tools` names some of its tools rather than all of them."""
+    return server.get("tools") is not None and server.get("tools") != ["*"]
+
+
+def _move_to_mcp_json(server: dict[str, Any]) -> str:
+    """What to do for a .github/mcp.json server that must move to .mcp.json, which Claude Code reads too and which
+    cannot enforce a tools allowlist."""
+    changes = []
+    if declared_type(server) == "local":
+        changes.append('as type "stdio", since Claude Code, which also reads that file, does not support "local"')
+    if _has_tools_allowlist(server):
+        changes.append(
+            "without its tools allowlist, which that shared file cannot enforce, or keep the allowlist and have no "
+            ".mcp.json here"
+        )
+    return ", ".join(["declare it in .mcp.json", ", and ".join(changes)] if changes else ["declare it in .mcp.json"])
+
+
+def _check_ignored_github_mcp(
+    root: Path,
     mcp_servers: dict[str, Any],
     github_mcp_servers: dict[str, Any],
 ) -> list[Finding]:
-    """A .github/mcp.json server that .mcp.json also names is unreachable."""
-    return [
-        Finding(
-            severity="ERROR",
-            check="mcp",
-            path=".github/mcp.json",
-            message=f"Duplicate server name '{dup}' — .mcp.json takes "
-            "precedence, making .github/mcp.json entry unreachable",
-        )
-        for dup in sorted(set(mcp_servers) & set(github_mcp_servers))
+    """Each .github/mcp.json server Copilot CLI never loads because a .mcp.json is there, whatever that file holds."""
+    if not found_file(root, root / ".mcp.json"):
+        return []
+    duplicates = set(mcp_servers) & set(github_mcp_servers)
+    messages = [
+        f"Duplicate server name '{dup}' — .mcp.json takes precedence, making .github/mcp.json entry unreachable"
+        for dup in sorted(duplicates)
     ]
+    messages.extend(
+        f"Server '{name}': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so it never "
+        f"loads this server; {_move_to_mcp_json(github_mcp_servers[name])}"
+        for name in sorted(set(github_mcp_servers) - duplicates)
+        if isinstance(github_mcp_servers[name], dict)
+    )
+    return [Finding("ERROR", "mcp", ".github/mcp.json", message=message) for message in messages]
 
 
 CODEX_CONFIG = ".codex/config.toml"
@@ -3039,7 +3108,7 @@ def _check_copilot_local_tools(manifest: dict[str, Any], mcp_servers: dict[str, 
             message=f"Server '{name}': copilot_local.tools allowlist cannot be enforced in shared .mcp.json",
         )
         for name, server in mcp_servers.items()
-        if isinstance(server, dict) and server.get("tools") is not None and server.get("tools") != ["*"]
+        if isinstance(server, dict) and _has_tools_allowlist(server)
     ]
 
 
@@ -3099,7 +3168,7 @@ def check_mcp(root: Path, manifest: dict[str, Any]) -> list[Finding]:
     mcp_servers, findings = read_mcp_json(root, ".mcp.json")
     github_mcp_servers, github_findings = read_mcp_json(root, ".github/mcp.json")
     findings.extend(github_findings)
-    findings.extend(_check_duplicate_mcp_names(mcp_servers, github_mcp_servers))
+    findings.extend(_check_ignored_github_mcp(root, mcp_servers, github_mcp_servers))
     vscode_servers, vscode_findings = read_mcp_json(root, ".vscode/mcp.json")
     findings.extend(vscode_findings)
     codex_servers, codex_findings = _read_codex_mcp(root)
@@ -5553,10 +5622,11 @@ def _copilot_settings_hooks(root: Path) -> list[Finding]:
     except (OSError, UnicodeError) as error:
         return [Finding("ERROR", "copilot-hook", COPILOT_SETTINGS, message=f"Could not read: {error}")]
     try:
-        data = json_reader.loads(text)
+        # Copilot CLI's configuration directory reference has its settings file hold comments, and its changelog names
+        # trailing commas in a repository's.
+        data = json_reader.loads(without_comments(text))
     except ValueError as error:
-        # Copilot CLI's configuration directory reference: the settings file "supports JSON with comments (JSONC)".
-        message = f"Its hooks were not checked, since it does not parse as plain JSON: {error}"
+        message = f"Its hooks were not checked, since it does not parse: {error}"
         return [Finding("WARNING", "copilot-hook", COPILOT_SETTINGS, message=message)]
     if not isinstance(data, dict):
         return [Finding("ERROR", "copilot-hook", COPILOT_SETTINGS, message="Top-level value must be an object")]

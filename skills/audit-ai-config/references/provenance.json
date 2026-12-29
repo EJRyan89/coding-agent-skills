@@ -238,6 +238,10 @@
       {
         "page": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference",
         "passage": "Copilot CLI's settings.json file supports JSON with comments (JSONC)."
+      },
+      {
+        "page": "https://raw.githubusercontent.com/github/copilot-cli/main/changelog.md",
+        "passage": "Copilot CLI's warnings about repository settings point to the actual syntax error in files with comments or trailing commas."
       }
     ],
     "copilot-skill": [
@@ -368,7 +372,19 @@
         "passage": "Codex reads MCP servers from mcp_servers tables in config.toml: a stdio server by its command, args, and env, and a streamable HTTP server by its url."
       },
       {
-        "decision": "The file shapes and the precedence between .mcp.json and .github/mcp.json are this skill's record in check 6 of references/audit-policy.md, and the transport each target supports in references/generated-layout.md."
+        "page": "https://raw.githubusercontent.com/github/copilot-cli/main/changelog.md",
+        "passage": "Copilot CLI ignores a directory's .github/mcp.json when the same directory has a .mcp.json, rather than merging the two files."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference",
+        "passage": "Copilot CLI's workspace .mcp.json and .github/mcp.json files support comments and trailing commas."
+      },
+      {
+        "page": "https://code.visualstudio.com/docs/languages/json",
+        "passage": "VS Code uses its JSON with Comments mode, which takes // and /* */ comments and accepts trailing commas, for its configuration files such as settings.json, tasks.json, or launch.json."
+      },
+      {
+        "decision": "The file shapes are this skill's record in check 6 of references/audit-policy.md, and the transport each target supports in references/generated-layout.md."
       }
     ],
     "orphan": [

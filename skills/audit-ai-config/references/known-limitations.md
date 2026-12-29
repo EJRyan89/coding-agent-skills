@@ -112,6 +112,7 @@ schema for canonical-source mapping.
 
 - A `.codex/config.toml` server entry that is not a table is a `WARNING`, not an `ERROR`.
 - VS Code and Codex server definitions receive minimal structural validation beyond container type checks.
+- `.vscode/mcp.json` is read with comments and trailing commas, as VS Code's JSON page says of its configuration files; the page names some of them as examples, and this file is not among them.
 - Ancestor-chain `.mcp.json` discovery is not implemented; nested `.mcp.json` files are not validated.
 - Cross-runtime parity does not cover `env_vars`, HTTP headers, or authentication fields.
 
