@@ -537,11 +537,11 @@ def default_branch(services: Services, root: str | Path) -> DefaultBranch:
 
 
 def is_protected(branch: str, path: str, policy: Policy) -> bool:
-    """A branch starting with a protected prefix, or a worktree with a folder anywhere in its path that starts with
-    one, as a release worktree's folder does, in any letter case."""
+    """A branch starting with a protected prefix, or a worktree with a folder anywhere in its path, as git prints it,
+    that starts with one, as a release worktree's folder does, in any letter case."""
     if policy.protecting(branch):
         return True
-    folders = f"/{path.replace(chr(92), '/').removeprefix('/')}/".casefold()
+    folders = f"/{path.removeprefix('/')}/".casefold()
     return any(f"/{prefix.casefold()}" in folders for prefix in policy.protected)
 
 
@@ -1814,13 +1814,14 @@ def offer_detached(services: Services, plan: dict[str, Any]) -> None:
 
 
 def holds_checkout(directory: Path, registered: list[str]) -> bool:
-    """Whether a registered worktree, or a `.git` entry of any repository or worktree, is inside `directory`.
+    """Whether a registered worktree, or a `.git` entry of any repository or worktree, is inside `directory`, the
+    worktree in any spelling a file system may merge.
 
     A `.git` entry is recognized as the directory holding it compares names, so `.GIT` is one where that directory
     folds case. Links are never followed. A directory that cannot be read counts as holding one, so it is never
     reported.
     """
-    if any(strictly_inside(path, str(directory)) for path in registered):
+    if any(refused_in(path, directory) for path in registered):
         return True
     pending = [directory]
     while pending:
@@ -1899,7 +1900,8 @@ def orphan_search(
         for child in children:
             if not is_plain_directory(child) or has_git_entry(child):
                 continue
-            if any(same_path(str(child), path) for path in registered):
+            # The worktree itself, in any spelling a file system may merge, is never searched either.
+            if any(refused_in(path, child) and refused_in(child, path) for path in registered):
                 continue
             if holds_checkout(child, registered):
                 search(child)

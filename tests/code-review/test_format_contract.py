@@ -2099,6 +2099,8 @@ class FormatContractTest(unittest.TestCase):
         super().setUpClass()
         cls.scratch = tempfile.TemporaryDirectory()
         scratch = Path(cls.scratch.name)
+        # The synthesis runs the fixtures stage are made in the temporary directory, so they go with the scratch folder.
+        cls.enterClassContext(mock.patch.object(tempfile, "tempdir", cls.scratch.name))
         records = record_fixtures()
         entrypoint, specialists = manifest_fixtures()
         record = _judge(validate_record)
@@ -2162,6 +2164,9 @@ class FormatContractTest(unittest.TestCase):
     @property
     def tables(self) -> list[Table]:
         return parse_tables(CONTRACT.read_text(encoding="utf-8"))
+
+    def test_the_synthesis_runs_the_fixtures_stage_go_with_the_scratch_folder(self) -> None:
+        self.assertEqual(2, len(list(Path(self.scratch.name).glob("code-review-run-*"))))
 
     def test_fixtures_are_valid(self) -> None:
         for fixtures in self.fixtures.values():

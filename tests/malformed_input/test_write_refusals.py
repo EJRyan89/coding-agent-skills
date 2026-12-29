@@ -401,7 +401,7 @@ def _write_briefs(folder: Path) -> object:
 
 def _remove_briefs(folder: Path) -> object:
     """A briefs folder that cannot itself be removed once its marker is gone, whose marker cannot be put back: the
-    removal ends with the rmdir's reason, and the folder is left empty."""
+    removal ends with both reasons and the step that is left, and the folder is left empty."""
     del folder  # remove_briefs takes only a folder directly in the temporary directory
     directory = Path(tempfile.mkdtemp(prefix=audit_repository.BRIEFS_PREFIX, dir=tempfile.gettempdir()))
     resolved = audit_repository.resolved_path(directory)
@@ -719,7 +719,16 @@ REFUSALS: tuple[Row, ...] = (
         _write_briefs,
         f"AuditError: cannot write the briefs marker <tmp>/briefs/{audit_repository.BRIEFS_MARKER}: {REASON}",
     ),
-    Row("audit_repository.remove_briefs", DUMPS, _remove_briefs, ("AuditError: cannot remove <briefs>: in use", [])),
+    Row(
+        "audit_repository.remove_briefs",
+        DUMPS,
+        _remove_briefs,
+        (
+            f"AuditError: cannot remove <briefs>: in use; its marker {audit_repository.BRIEFS_MARKER} cannot be put "
+            f"back ({REASON}), so remove-briefs no longer knows the folder: delete it yourself",
+            [],
+        ),
+    ),
 )
 
 

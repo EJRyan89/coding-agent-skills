@@ -2608,7 +2608,9 @@ class UnitTests(CleanupTestCase):
         for branch, path, expected in (
             ("release/4.10", "C:/GitHub/Worktrees/example/topic", True),
             ("topic/fix", "C:/GitHub/Worktrees/example/release/4.10", True),
-            ("topic/fix", "C:\\GitHub\\Worktrees\\example\\release\\4.10", True),
+            # Git prints a slash between folders on every platform, so a backslash is a character of a folder's name.
+            ("topic/fix", "/srv/worktrees/notes\\release/topic", False),
+            ("topic/fix", "/srv/worktrees/notes\\release\\topic", False),
             ("topic/fix", "C:/release/example", True),
             ("topic/fix", "/release/example", True),
             ("topic/release-notes", "C:/GitHub/Worktrees/example/topic", False),
@@ -2618,7 +2620,7 @@ class UnitTests(CleanupTestCase):
             ("Release/4.10", "C:/GitHub/Worktrees/example/topic", True),
             ("RELEASE/4.10", "C:/GitHub/Worktrees/example/topic", True),
             ("topic/fix", "C:/GitHub/Worktrees/example/Release/4.10", True),
-            ("topic/fix", "C:\\GitHub\\RELEASE\\example", True),
+            ("topic/fix", "C:/GitHub/RELEASE/example", True),
         ):
             with self.subTest(branch=branch, path=path):
                 self.assertEqual(expected, rc.is_protected(branch, path, cleanup_policy.configured()))

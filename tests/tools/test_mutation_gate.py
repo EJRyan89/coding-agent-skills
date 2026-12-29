@@ -74,6 +74,7 @@ from tools.mutation_gate import (
     LegRun,
     ModuleReport,
     Mutant,
+    OlderRecordError,
     Outcome,
     Reach,
     ReachRunner,
@@ -3789,7 +3790,7 @@ def test_a_selection_recording_a_mutant_as_its_modules_whole_text_is_refused_wit
         record.write_text(json.dumps(as_whole_texts(selection_record(READ_SELECTED))), encoding="utf-8")
         with pytest.raises(RecordError) as refused:
             read_selection(record)
-    assert type(refused.value) is RecordError
+    assert type(refused.value) is OlderRecordError
     assert str(refused.value) == WHOLE_TEXT.format(where="mutants.json.modules[0].mutants[0]")
 
 
@@ -8000,9 +8001,26 @@ class CarryFixtures(unittest.TestCase):
         path.write_text(json.dumps(record), encoding="utf-8")
         selected, printed, _ = self.select()
         self.assertIsNone(selected.carried)
-        where = "verdict.json.selection.modules[0].mutants[0]"
+        # The run that says so makes the selection this gate reads, so it names no run to start.
         self.assertIn(
-            f"The earlier verdict cannot be read, so the mutants run: {WHOLE_TEXT.format(where=where)}\n", printed
+            "The earlier verdict cannot be read, so the mutants run: verdict.json.selection.modules[0].mutants[0] "
+            "records the mutant as its module's whole text, as an earlier release of the gate wrote it, not as its "
+            "change\n",
+            printed,
+        )
+
+    def test_a_verdict_written_before_the_reach_deal_carries_nothing_and_advises_no_rerun(self) -> None:
+        self.judge()
+        path = self.folder / "verdict" / "verdict.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        del record["selection"]["reach"]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        selected, printed, _ = self.select()
+        self.assertIsNone(selected.carried)
+        self.assertIn(
+            "The earlier verdict cannot be read, so the mutants run: verdict.json.selection records no deal of the "
+            "suites' reach, as an earlier release of the gate wrote it\n",
+            printed,
         )
 
     def test_a_selection_with_no_mutant_looks_for_no_verdict(self) -> None:
