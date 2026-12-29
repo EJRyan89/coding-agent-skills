@@ -838,6 +838,26 @@ class DeployAtTests(DeployerTestCase):
                 self.deploy_ok("--all")
                 self.assertIn("Alpha on main", self.skill_text("alpha"))
 
+    def test_an_uninstall_names_the_pin_it_removes_whatever_at_names(self) -> None:
+        # An uninstall records no pin, so it removes the one it finds even where --at names the pinned commit, which a
+        # deployment there would keep; over no pin it replaces none.
+        pin = f"the deployment pinned with --at v1.0.0 to v1.0.0 ({self.release})."
+        for name, at in {
+            "no --at": (),
+            "the pinned commit by its ref": ("--at", "v1.0.0"),
+            "the pinned commit by another ref": ("--at", self.release),
+            "another commit": ("--at", "main"),
+        }.items():
+            for answer, stdin in ((("--uninstall",), ""), ((), "none\n")):
+                with self.subTest(at=name, answer=answer):
+                    self.deploy_ok("--all", "--at", "v1.0.0")
+                    previewed = self.deploy_ok(*answer, *at, "--dry-run", stdin=stdin).output
+                    self.assertIn(f"\nWould replace {pin}\n", previewed)
+                    self.assert_pinned_at_the_release()
+                    self.assertIn(f"\nReplaced {pin}\n", self.deploy_ok(*answer, *at, stdin=stdin).output)
+                    self.assertNotIn("source_ref", self.manifest()["sources"][SOURCE_ID])
+                    self.assertNotIn("Replaced", self.deploy_ok(*answer, *at, stdin=stdin).output)
+
     def test_the_update_skill_reports_the_line_the_deployer_prints_over_a_pin(self) -> None:
         # update-coding-agent-skills started with --unpin deploys main's tip with --unpin and quotes this line.
         skill = REPOSITORY_ROOT / "skills" / "update-coding-agent-skills" / "SKILL.md"
