@@ -1976,8 +1976,8 @@ def _prepare_group(
     preparation raises anything but an interruption fails alone, named with its error, and its type when it is not one
     prepare expects, so one that always raises is reported and dropped rather than met again by every later call. A call
     that ends after the group is prepared but before it is settled removes every run it prepared and never recorded,
-    which no list would name; an interruption while `map_in_order` still prepares the group can leave a prepared run
-    behind."""
+    which no list would name, but for one `_publish_prepared` keeps because the list may name it; an interruption while
+    `map_in_order` still prepares the group can leave a prepared run behind."""
     failed = False
     outcomes = map_in_order(lambda item: _prepare_item(item, options, services), group, catch=(Exception,))
     settled = 0  # how many of the group's outcomes are reported, published, or left to _publish_prepared
