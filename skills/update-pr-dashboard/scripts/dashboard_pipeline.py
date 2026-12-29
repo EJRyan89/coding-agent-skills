@@ -54,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import calendar_date
 import json_writer
+from atomic_file import refuse_unwritable
 from flat_text import flat_text, single_line
 from github_client import GitHubError
 from path_containment import resolved_path
@@ -607,6 +608,7 @@ def collect(
     selected = resolve_repositories(
         config, explicit=repositories, repository_set=repository_set, operation="update-pr-dashboard"
     )
+    refuse_unwritable(output)  # an input this could not write, before GitHub is asked
     login = configured_login(config, services.github)
     archive_root = Path(config["archive_root"])
     flags = load_store(services.flags_path())["flags"]

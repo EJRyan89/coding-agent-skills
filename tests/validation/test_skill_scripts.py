@@ -1414,6 +1414,36 @@ class SkillScriptsFixtures(unittest.TestCase):
                 skill_scripts.temporary_folder_problems(mark_skills(root)),
             )
 
+    def test_a_folder_farther_above_a_held_one_passes_as_its_parent_does_and_one_above_the_unjudged_is_refused(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "skills/example/scripts/farther.py": (
+                        "import tempfile\n"
+                        "from pathlib import Path\n"
+                        "\n"
+                        "\n"
+                        "def farther(held, count):\n"
+                        "    tempfile.mkstemp(dir=held.parents[0])\n"
+                        "    tempfile.mkstemp(dir=held.parents[count])\n"
+                        "    base = Path(tempfile.gettempdir())\n"
+                        "    tempfile.mkstemp(dir=base.parents[0])\n"  # 9
+                    ),
+                },
+            )
+            self.assertEqual(
+                [
+                    "skills/example/scripts/farther.py:9: tempfile.mkstemp is given a dir validation cannot trace to "
+                    "private_folder.temporary_directory() or a folder the script already holds; pass one of those; "
+                    'see "Working files" in docs/adding-a-skill.md'
+                ],
+                skill_scripts.temporary_folder_problems(mark_skills(root)),
+            )
+
     def test_a_dir_or_a_write_traced_to_the_temporary_directory_unjudged_is_refused_and_a_held_folder_passes(
         self,
     ) -> None:

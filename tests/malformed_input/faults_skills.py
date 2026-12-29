@@ -502,6 +502,22 @@ def batch(fixture: Fixture) -> None:
     Path(BATCH.format(**fixture.values())).write_text(json.dumps(value), encoding="utf-8")
 
 
+def configured_over_an_earlier_batch(fixture: Fixture) -> None:
+    """The configuration, a review state, and a batch file an earlier enumerate wrote, which a later one replaces."""
+    configured_over_state(fixture)
+    earlier = fixture.root / "batch"
+    earlier.mkdir()
+    (earlier / "batch.json").write_text("{}", encoding="utf-8")
+
+
+def dashboard_over_an_earlier_input(fixture: Fixture) -> None:
+    """As `dashboard_fixture`, with an input file an earlier collect wrote, which a later one replaces."""
+    dashboard_fixture(fixture)
+    collected = fixture.root / "collected"
+    collected.mkdir()
+    (collected / "input.json").write_text("[]", encoding="utf-8")
+
+
 def batch_with_a_merged_pull(fixture: Fixture) -> None:
     """As `batch`, listing a merged pull request, whose reviews advance looks for in the archive."""
     batch(fixture)
@@ -1378,6 +1394,13 @@ DRIVERS: list[Driver] = [
     ),
     Driver(
         PIPELINE,
+        "enumerate",
+        ("enumerate", "--output", "{root}/batch/batch.json"),
+        prepare=configured_over_an_earlier_batch,
+        asked=("{root}/batch/batch.json", REVIEW_STATE),
+    ),
+    Driver(
+        PIPELINE,
         "prepare",
         ("prepare", "--canary", "--fixture", CANARY_PULL, "--inline", "--host", "claude-code"),
         prepare=canary_pull,
@@ -1663,6 +1686,7 @@ DRIVERS: list[Driver] = [
             "missing": "a history file that does not exist yet holds no rows, as read_history documents",
         },
         handed_to_writer=("{work}/history.csv",),
+        asked=("{work}/history.csv",),
     ),
     Driver(
         CLEANUP,
@@ -1835,6 +1859,13 @@ DRIVERS: list[Driver] = [
             "fault does not answer; collect only reads the store",
         },
         outputs=("{root}/collected",),
+    ),
+    Driver(
+        DASHBOARD,
+        "collect",
+        ("collect", "--output", "{root}/collected/input.json"),
+        prepare=dashboard_over_an_earlier_input,
+        asked=("{root}/collected/input.json",),
     ),
     Driver(
         DASHBOARD,

@@ -3,9 +3,10 @@ held by a command the fault corpus drives under the change faults, or names why 
 as it was.
 
 change_scan.py finds each function that calls a change step. A row of HELD names the commands, as their drivers name
-them, whose drivers list the files the place changes in `changes`, so test_faults_unchangeable.py and
-test_faults_directory.py run each with each changed file but its first read-only, in a read-only folder, or a directory,
-and hold it to refusing before its first change. A row of NOT_HELD says why the place changes no file of the user's
+them, whose drivers list the files the place changes in `changes`, or in `asked` for a file written only once GitHub
+answers, so test_faults_unchangeable.py and test_faults_directory.py run each with each changed file but its first, and
+each asked one, read-only, in a read-only folder, or a directory, and hold it to refusing before its first change and
+before GitHub is asked. A row of NOT_HELD says why the place changes no file of the user's
 that way: a file of the run's own, a throwaway one, a lock, a new file that replaces nothing, or one the harness cannot
 reach, with what holds it instead. A place the scan finds that neither table holds, or a row whose place the scan no
 longer finds, fails, so a script that starts changing files through one of the steps the scan reads is listed in the
@@ -28,6 +29,7 @@ FLAGS = "skills/flag-review-finding/scripts/flag_review_finding.py"
 INSIGHTS = "skills/review-insights/scripts/review_insights.py"
 DASHBOARD = "skills/update-pr-dashboard/scripts/dashboard_pipeline.py"
 CORE = "skills/ejryan89-code-review-core/scripts"
+ACTIVITY = "skills/github-activity-report/scripts/github_activity_report.py"
 
 # Each place, with the commands whose drivers list the files it changes.
 HELD: dict[str, tuple[str, ...]] = {
@@ -43,7 +45,10 @@ HELD: dict[str, tuple[str, ...]] = {
         f"{INSIGHTS} decide",
         f"{INSIGHTS} decide-custom",
     ),
-    "review_state.update_state": (f"{CORE}/review_pipeline.py advance",),
+    "review_state.update_state": (f"{CORE}/review_pipeline.py advance", f"{CORE}/review_pipeline.py enumerate"),
+    "review_batches.enumerate_batch": (f"{CORE}/review_pipeline.py enumerate",),
+    "dashboard_pipeline.collect": (f"{DASHBOARD} collect",),
+    "github_activity_report.compare": (ACTIVITY,),
     "review_insights.write_report": (
         f"{INSIGHTS} report",
         f"{INSIGHTS} decide",
@@ -64,12 +69,6 @@ RUN = "writes the review run's own files, in the run folder prepare makes and th
 LOCK = "makes or removes review_io's lock folder, which every writer under the lock refuses an unchangeable file before"
 STEP = "a change step of code-review-core's over ejryan89-skill-core's atomic_file, held through the places calling it"
 THROWAWAY = "a throwaway file or folder of its own under the temporary directory, removed when it is done"
-AFTER_GITHUB = (
-    "replaces the one file it names only after gh answers, and the harness never lets gh answer: it stops a run that "
-    "starts any program but git, and its gh fault fails every gh command, which the command refuses before the write, "
-    "so no fault run reaches the file; atomic_file refuses a read-only one before a copy exists, and the command's "
-    "suite holds its write; a stated limit"
-)
 ONE_TRACKED = "replaces the one tracked file its command writes, which atomic_file refuses before a copy exists"
 SCAFFOLD = (
     "writes a new skill's files where nothing is, and a write that fails part way removes them and puts the skill "
@@ -85,9 +84,6 @@ NOT_HELD: dict[str, str] = {
     "review_io.ResourceLock._reclaim_stale": LOCK,
     "review_io.ResourceLock._remove_directory": LOCK,
     "review_io._remove_made": LOCK,
-    "review_batches.enumerate_batch": AFTER_GITHUB,
-    "dashboard_pipeline.collect": AFTER_GITHUB,
-    "github_activity_report.compare": AFTER_GITHUB,
     "review_github.write_request": (
         "writes the request review_post.py sends, in a new folder of its own under the temporary directory, "
         "before any GitHub call; nothing a refused command must leave as it was"
@@ -125,6 +121,7 @@ NOT_HELD: dict[str, str] = {
     "review_pipeline._write_roles": RUN,
     "review_pipeline._run_fixture": RUN,
     "review_pipeline._prepare_run": RUN,
+    "review_pipeline._run_enumerate": "removes the new temporary folder it made for a batch it then could not write",
     "review_pipeline._run_prepare": RUN,
     "review_pipeline._archived_review": RUN + ", and the review record pair commit_record creates new",
     "review_pipeline.remove_recorded_run": RUN + ", and the run list naming it",
@@ -257,7 +254,7 @@ def test_each_command_named_as_changing_files_through_a_program_it_starts_is_one
 
 
 def test_every_place_that_changes_a_file_is_held_or_named_not_held_and_every_row_a_place() -> None:
-    changing = {driver.name for driver in faults.DRIVERS if driver.changes}
+    changing = {driver.name for driver in faults.DRIVERS if driver.changes or driver.asked}
     places = {*change_scan.skill_places(), *change_scan.tool_places()}
     assert problems(places, HELD, NOT_HELD, changing) == []
 

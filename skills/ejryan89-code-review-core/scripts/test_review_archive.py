@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +35,7 @@ from review_archive import (
     pull_records,
     record_files,
     record_paths,
+    refuse_unrecordable,
 )
 from review_config import ConfigurationError
 from review_io import PersistenceError, ResourceLock
@@ -67,6 +68,25 @@ from review_archive import commit_record
 review_records.atomic_write_json = lambda *_, **__: os._exit(9)
 record = json.load(sys.stdin)
 commit_record(Path(root), "example/one", 12, record, expected_latest_version=int(version) - 1 or None)
+"""
+# Asks whether a pull request's next review could be recorded and ends its process, with no handler run, as it is about
+# to remove the probe file it made at the place its count names.
+KILLED_AT_A_PROBE = """
+import os, sys
+from pathlib import Path
+root, mirror, kept, *folders = sys.argv[1:]
+sys.path[:0] = folders
+from review_archive import refuse_unrecordable
+left = [int(kept)]
+unlink = Path.unlink
+def removal(path, *args, **kwargs):
+    if path.name.endswith(".tmp"):
+        left[0] -= 1
+        if left[0] == 0:
+            os._exit(9)
+    unlink(path, *args, **kwargs)
+Path.unlink = removal
+refuse_unrecordable(Path(root), "example/one", 12, 1, mirror=Path(mirror))
 """
 # The title of the review it archives, which the report it leaves shows.
 INTERRUPTED = "The interrupted review"
@@ -588,3 +608,161 @@ class ArchiveTests(unittest.TestCase):
                 commit_record(root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None)
             self.assertEqual(str(markdown_path), refused.exception.filename)
             self.assertEqual([markdown_path], list(markdown_path.parent.iterdir()))
+
+
+class UnrecordableTests(unittest.TestCase):
+    """refuse_unrecordable: what would keep a pull request's next review from being recorded, asked before it is
+    reviewed."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.root, self.mirror = self.home / "archive", self.home / "mirror"
+
+    def record(self, version: int) -> ReviewRecord:
+        policy = {"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3}
+        return build_record(valid_request(), valid_adapter_result(), version=version, policy=policy)
+
+    def commit(self, root: Path, *versions: int) -> None:
+        for version in versions:
+            commit_record(root, "example/one", 12, self.record(version), expected_latest_version=version - 1 or None)
+
+    def ask(self, latest: int | None, *, mirror: bool = False) -> None:
+        refuse_unrecordable(self.root, "example/one", 12, latest, mirror=self.mirror if mirror else None)
+
+    def refusal(self, latest: int | None, *, mirror: bool = False) -> str:
+        """The refusal, once it is found to have changed nothing."""
+        before = self.entries()
+        with self.assertRaises(ArchiveError) as raised:
+            self.ask(latest, mirror=mirror)
+        self.assertEqual(before, self.entries())
+        return str(raised.exception)
+
+    def entries(self) -> dict[str, bytes | None]:
+        return {
+            path.relative_to(self.home).as_posix(): path.read_bytes() if path.is_file() else None
+            for path in self.home.rglob("*")
+        }
+
+    def test_an_archive_that_can_hold_the_next_review_passes_and_nothing_is_left(self) -> None:
+        self.ask(None, mirror=True)
+        self.assertEqual({}, self.entries())
+        for root in (self.root, self.mirror):
+            self.commit(root, 1)
+        before = self.entries()
+        self.ask(1, mirror=True)
+        self.assertEqual(before, self.entries())
+
+    def test_a_file_where_the_archive_the_mirror_or_a_lock_folder_belongs_is_refused_naming_the_place(self) -> None:
+        for name, root in (("review archive", self.root), ("local mirror", self.mirror)):
+            for blocked in (root / "example", root / ".locks"):
+                with self.subTest(name=name, blocked=blocked.name):
+                    root.mkdir()
+                    blocked.write_bytes(b"not a folder")
+                    if blocked.name == ".locks":
+                        message = self.refusal(None, mirror=True)
+                        self.assertTrue(
+                            message.startswith(f"The {name} {root} cannot take the next review of "), message
+                        )
+                        self.assertIn("example/one#12", message)
+                    else:  # the versions there are not even readable
+                        with self.assertRaises((ArchiveError, OSError)):
+                            self.ask(None, mirror=True)
+                    blocked.unlink()
+                    root.rmdir()
+
+    def test_a_report_an_interrupted_review_left_with_no_record_is_no_refusal(self) -> None:
+        self.commit(self.root, 1)
+        report = record_paths(pull_directory(self.root, "example/one", 12), 2)[1]
+        report.write_text("left with no record", encoding="utf-8")
+        self.ask(1)
+        self.assertEqual("left with no record", report.read_text(encoding="utf-8"))
+        report.unlink()
+        report.mkdir()
+        self.assertIn(f"not a file: {str(report)!r}", self.refusal(1))
+
+    def test_a_review_recorded_since_the_archive_was_read_is_no_refusal(self) -> None:
+        # finalize's own check of the version is what judges it, with the reason that names both versions.
+        self.commit(self.root, 1, 2)
+        self.ask(1)
+        self.commit(self.mirror, 1, 2)
+        self.ask(1, mirror=True)
+
+    def test_a_review_recorded_while_the_mirror_is_read_is_no_refusal(self) -> None:
+        for root in (self.root, self.mirror):
+            self.commit(root, 1)
+        real = every_version
+        read: list[Path] = []
+
+        def finishing(directory: Path) -> list[int]:
+            read.append(directory)
+            if len(read) == 1:  # the mirror's versions, which another run's review now joins, then the archive's
+                for root in (self.mirror, self.root):
+                    self.commit(root, 2)
+            return real(directory)
+
+        with mock.patch.object(review_archive, "every_version", finishing):
+            self.ask(1, mirror=True)
+        self.assertEqual(pull_directory(self.mirror, "example/one", 12), read[0])
+
+    def test_a_mirror_an_interruption_left_ahead_is_refused_naming_both_versions_and_the_way_out(self) -> None:
+        self.commit(self.mirror, 1)
+        self.assertEqual(
+            f"The local mirror {self.mirror} holds version 1 of example/one#12 and the review archive "
+            f"{self.root} holds no review: finalize the run that wrote the mirror's, or reconcile the two, then "
+            "prepare it again",
+            self.refusal(None, mirror=True),
+        )
+        self.commit(self.root, 1)
+        self.commit(self.mirror, 2)
+        self.assertIn("holds version 2 of example/one#12 and the review archive", self.refusal(1, mirror=True))
+
+    def test_a_mirror_no_interruption_leaves_is_refused_with_the_one_way_out(self) -> None:
+        self.commit(self.root, 1)
+        self.assertEqual(
+            f"The local mirror {self.mirror} holds no review of example/one#12 and the review archive "
+            f"{self.root} holds version 1: reconcile the two, then prepare it again",
+            self.refusal(1, mirror=True),
+        )
+
+    def test_a_probe_a_killed_process_left_is_no_record_no_report_and_no_lock(self) -> None:
+        for root in (self.root, self.mirror):
+            self.commit(root, 1)
+        folders = [str(Path(__file__).resolve().parent), str(Path(file_lock.__file__).resolve().parent)]
+        left = []
+        for probe in range(1, 5):
+            killed = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    KILLED_AT_A_PROBE,
+                    str(self.root),
+                    str(self.mirror),
+                    str(probe),
+                    *folders,
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual((9, ""), (killed.returncode, killed.stderr))
+            left = [name for name in self.entries() if name.endswith(".tmp")]
+            self.assertEqual(probe, len(left), left)
+        pulls = "example/one/pulls/12"
+        self.assertEqual(
+            sorted(f"{root}/{folder}" for root in ("archive", "mirror") for folder in (".locks", pulls)),
+            sorted(Path(name).parent.as_posix() for name in left),
+        )
+        for root in (self.root, self.mirror):
+            directory = pull_directory(root, "example/one", 12)
+            self.assertEqual([1], list_versions(directory))
+            self.assertEqual([directory / "review.json"], record_files(root, "example/one"))
+        self.ask(1, mirror=True)
+        for root in (self.root, self.mirror):
+            self.commit(root, 2)
+            self.assertEqual([1, 2], every_version(pull_directory(root, "example/one", 12)))
