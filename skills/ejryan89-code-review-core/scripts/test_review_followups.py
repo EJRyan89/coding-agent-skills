@@ -1347,22 +1347,29 @@ class CoverageTests(unittest.TestCase):
 
     def test_request_lists_changed_files_the_snapshot_could_not_provide(self) -> None:
         request, _ = self.request()
-        self.assertEqual({"unavailable_sources": ["db/Big.sql"], "unreviewed_files": {}}, request["coverage"])
+        gap = {"unavailable_sources": ["db/Big.sql"], "unavailable_reasons": {"db/Big.sql": "file-size-limit"}}
+        self.assertEqual({**gap, "unreviewed_files": {}}, request["coverage"])
 
     def test_report_names_configured_exclusions_and_other_coverage_gap_causes(self) -> None:
         from review_records import render_markdown, validate_record
 
+        large = "`db/Big.sql` (too large for the source snapshot, so reviewers saw only their diff)"
+        configured = "(excluded by the repository's `snapshot_exclude`, so reviewers saw only their diff)"
         cases = (
-            ((), {"db/Big.sql": "file-size-limit"}),
-            (("db/*.sql",), {"db/Big.sql": "configured"}),
-            (("src/*.cs",), {"db/Big.sql": "file-size-limit", "src/A.cs": "configured"}),
+            ((), {"db/Big.sql": "file-size-limit"}, large),
+            (("db/*.sql",), {"db/Big.sql": "configured"}, f"`db/Big.sql` {configured}"),
+            (
+                ("src/*.cs",),
+                {"db/Big.sql": "file-size-limit", "src/A.cs": "configured"},
+                f"{large}; `src/A.cs` {configured}",
+            ),
         )
-        for exclude, excluded_paths in cases:
+        for exclude, excluded_paths, named in cases:
             with self.subTest(exclude=exclude):
                 request, root = self.request(exclude)
                 snapshot = json.loads((root / "source" / review_runtime.SOURCE_SNAPSHOT_MANIFEST).read_text("utf-8"))
                 self.assertEqual(excluded_paths, snapshot["excluded_paths"])
-                coverage = {"unavailable_sources": sorted(excluded_paths)}
+                coverage = {"unavailable_sources": sorted(excluded_paths), "unavailable_reasons": excluded_paths}
                 self.assertEqual({**coverage, "unreviewed_files": {}}, request["coverage"])
                 record = self.record(request, [])
                 self.assertEqual(coverage, record["review"]["coverage"])
@@ -1372,13 +1379,7 @@ class CoverageTests(unittest.TestCase):
                 report = render_markdown(record, record_payload_hash="0" * 64)
                 self.assertEqual(before, record)
                 self.assertEqual(
-                    [
-                        "> **Not reviewed in full:** these changed files were excluded by the repository's "
-                        "`snapshot_exclude`, were too large, could not be represented safely, or were documents whose "
-                        "text could not be extracted, so reviewers saw only their diff: "
-                        + ", ".join(f"`{path}`" for path in sorted(excluded_paths))
-                        + "."
-                    ],
+                    ["> **Not reviewed in full:** reviewers were not given these changed files whole: " + named + "."],
                     [line for line in report.splitlines() if line.startswith("> **Not reviewed in full:**")],
                 )
 
@@ -1388,7 +1389,8 @@ class CoverageTests(unittest.TestCase):
         request, _ = self.request()
         incomplete = self.record(request, [self.finding("SUGGESTION")])
         self.assertEqual("INCOMPLETE", incomplete["review"]["verdict"])
-        self.assertEqual({"unavailable_sources": ["db/Big.sql"]}, incomplete["review"]["coverage"])
+        gap = {"unavailable_sources": ["db/Big.sql"], "unavailable_reasons": {"db/Big.sql": "file-size-limit"}}
+        self.assertEqual(gap, incomplete["review"]["coverage"])
         validate_record(incomplete)
         self.assertIn("**Not reviewed in full:**", render_markdown(incomplete, record_payload_hash="0" * 64))
         self.assertEqual("CHANGES_REQUESTED", self.record(request, [self.finding("MUST_FIX")])["review"]["verdict"])
@@ -1453,9 +1455,8 @@ class CoverageTests(unittest.TestCase):
         request, _ = self.request()
         both = self.record(request, [], uncovered=["README.md"])
         self.assertEqual("INCOMPLETE", both["review"]["verdict"])
-        self.assertEqual(
-            {"unavailable_sources": ["db/Big.sql"], "uncovered_files": ["README.md"]}, both["review"]["coverage"]
-        )
+        gap = {"unavailable_sources": ["db/Big.sql"], "unavailable_reasons": {"db/Big.sql": "file-size-limit"}}
+        self.assertEqual({**gap, "uncovered_files": ["README.md"]}, both["review"]["coverage"])
         validate_record(both)
         report = render_markdown(both, record_payload_hash="0" * 64)
         self.assertIn("**Not reviewed in full:**", report)

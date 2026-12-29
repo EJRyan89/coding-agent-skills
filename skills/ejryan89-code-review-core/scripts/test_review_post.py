@@ -78,6 +78,8 @@ UNCHANGED_BINARY = {
     "rename to native/Foo.dll\n",
     "mode": "diff --git a/native/Foo.dll b/native/Foo.dll\nold mode 100644\nnew mode 100755\n",
     "files API rename": "diff --git a/lib/a.dll b/native/Foo.dll\nrename from lib/a.dll\nrename to native/Foo.dll\n",
+    # A file whose patch GitHub's files API leaves out, binary or not, has git's header alone.
+    "patch left out": "diff --git a/native/Foo.dll b/native/Foo.dll\n",
 }
 # gh's answer to the diff of a pull request over the diff endpoint's file limit.
 OVER_LIMIT = (

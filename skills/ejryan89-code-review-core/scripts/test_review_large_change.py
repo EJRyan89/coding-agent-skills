@@ -320,15 +320,19 @@ class FilesApiTests(LargeChangeFixture):
             "diff --git a/app/service.py b/app/service.py\n", (self.run_dir / "diff.patch").read_text(encoding="utf-8")
         )
         self.assertEqual(
-            {"unavailable_sources": ["app/service.py"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/service.py"],
+                "unavailable_reasons": {"app/service.py": "patch-left-out"},
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(
             [
                 FILES_NOTE,
+                LINK_NOTE,
                 "Not reviewed in full: 1 changed file whose patch GitHub's files API leaves out, as it does for a diff "
                 'too large to show, recorded as unavailable sources: "app/service.py".',
-                LINK_NOTE,
             ],
             result["notes"],
         )
@@ -364,7 +368,11 @@ class FilesApiTests(LargeChangeFixture):
             list(parse_unified_diff(diff)),
         )
         self.assertEqual(
-            {"unavailable_sources": ["app/copied_and_large.py"], "unreviewed_files": {}},
+            {
+                "unavailable_sources": ["app/copied_and_large.py"],
+                "unavailable_reasons": {"app/copied_and_large.py": "patch-left-out"},
+                "unreviewed_files": {},
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(900, result["patches"]["app/copied_and_large.py"]["lines"])
@@ -453,6 +461,59 @@ class FilesApiTests(LargeChangeFixture):
                     self.assertIsNotNone(review_snapshot._document_block(block(status, path), str(form)))
         self.assertNotIn("Binary files", block("renamed", "docs/new_name.md"))
         self.assertNotIn("Binary files", block("copied", "docs/new_name.md"))
+
+    def test_a_pdf_whose_patch_github_leaves_out_takes_the_binary_line_and_is_still_left_out(self) -> None:
+        # A PDF with no NUL byte is text to GitHub, which counts its changed lines, but no reviewer reads its bytes: the
+        # snapshot extracts it. Whether its text can stand for its patch is known only once it is extracted.
+        entry = {"previous_filename": None, "patch": None, "changes": 900, "additions": 600, "sha": "1" * 40}
+        for status in ("added", "modified", "removed", "changed"):
+            with self.subTest(status=status):
+                text, omitted = review_snapshot.files_diff(
+                    [{**entry, "filename": name, "status": status} for name in ("docs/spec.pdf", "docs/spec.md")]
+                )
+                self.assertEqual({"docs/spec.pdf": 600, "docs/spec.md": 600}, omitted)
+                blocks = parse_unified_diff(text)
+                self.assertIsNotNone(review_snapshot._document_block(blocks["docs/spec.pdf"]["block"], "pdf"))
+                self.assertNotIn("Binary files", blocks["docs/spec.md"]["block"])
+
+    def test_a_document_is_given_whole_only_when_its_text_is_held_on_every_side_of_its_change(self) -> None:
+        path = "docs/spec.pdf"
+        source = self.root / "sides source"
+        held = source / review_runtime.held_path(path, "pdf")
+        held.parent.mkdir(parents=True)
+        index = "index 1234567..89abcde 100644\n"
+        old, new = f"a/{path}", f"b/{path}"
+        with mock.patch.object(review_snapshot, "extract", lambda form, content: content):
+            for form, header, sides, base, head, whole in (
+                ("both sides", index, (old, new), b"[p1 l1] Old\n", "[p1 l1] New\n", True),
+                ("base with no text", index, (old, new), b"", "[p1 l1] New\n", False),
+                ("base too large", index, (old, new), None, "[p1 l1] New\n", False),
+                ("base not named", "", (old, new), b"[p1 l1] Old\n", "[p1 l1] New\n", False),
+                ("head with no text", index, (old, new), b"[p1 l1] Old\n", "", False),
+                ("added", "new file mode 100644\n", ("/dev/null", new), None, "[p1 l1] New\n", True),
+                ("added with no text", "new file mode 100644\n", ("/dev/null", new), None, "", False),
+                ("deleted", f"deleted file mode 100644\n{index}", (old, "/dev/null"), b"[p1 l1] Old\n", None, True),
+                ("deleted, base not named", "deleted file mode 100644\n", (old, "/dev/null"), None, None, False),
+            ):
+                with self.subTest(form=form):
+                    held.write_text(head or "", encoding="utf-8")
+                    block = f"diff --git {old} {new}\n{header}Binary files {sides[0]} and {sides[1]} differ\n"
+                    diff_path = self.root / "sides.patch"
+                    diff_path.write_text(block, encoding="utf-8")
+                    parsed = parse_unified_diff(block)
+                    result = review_snapshot._document_diffs(
+                        diff_path,
+                        parsed,
+                        {SNAPSHOT_EXTRACTED: {} if head is None else {path: "pdf"}},
+                        source,
+                        lambda *_, content=base: content,
+                        [],
+                        patch_fingerprints(parsed),
+                        [path],
+                    )
+                    self.assertEqual({path} if whole else set(), set() if result is None else result.whole)
+                    # A block with no text to show stays as GitHub's listing gave it.
+                    self.assertEqual(not base and not head, diff_path.read_text(encoding="utf-8") == block)
 
     def test_a_copied_file_the_files_api_lists_is_a_new_file_to_the_design_pass_as_an_added_one_is(self) -> None:
         # The checkout's diff detects no copy, so it gives the same file as added, which the design pass selects.
@@ -624,7 +685,7 @@ class FilesApiTests(LargeChangeFixture):
             raise AssertionError("no document is changed")
 
         result = review_snapshot._document_diffs(diff_path, parsed, {"held": held}, self.root, unread, [], given)
-        self.assertEqual(({}, given), result)
+        self.assertEqual(review_snapshot.DocumentDiffs({}, given), result)
         note = review_snapshot.HELD_NOTE.format
         self.assertEqual(
             blocks[0].replace("\n--- ", f"\n{note(held=held['.claude/a.py'])}\n--- ", 1)
@@ -670,7 +731,8 @@ class FilesApiTests(LargeChangeFixture):
         self.assertEqual({"app/service.py": 2, "app\\evil.py": 900}, listed)
         self.assertEqual({"app/service.py": 2}, planned.call_args.kwargs["omitted"])
         self.assertEqual(
-            ["app/service.py", "app\\evil.py"], self.json_file("request.json")["coverage"]["unavailable_sources"]
+            {"app/service.py": "patch-left-out", "app\\evil.py": "unsafe-prompt-path"},
+            self.json_file("request.json")["coverage"]["unavailable_reasons"],
         )
 
     def test_a_change_the_files_api_does_not_list_whole_fails_naming_the_limit_and_the_pull_request(self) -> None:
