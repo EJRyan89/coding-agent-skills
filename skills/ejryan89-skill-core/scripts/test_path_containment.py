@@ -292,6 +292,22 @@ class RefusedInTests(unittest.TestCase):
                 self.assertTrue(refused_in(path, self.tree))
                 self.assertTrue(overlaps(self.tree, path))
 
+    def test_a_nul_is_refused_where_resolving_it_raises_nothing(self) -> None:
+        # Windows' os.path.realpath gives a path holding a NUL back made absolute, where Linux's and macOS's raises.
+        real = os.path.realpath
+
+        def as_on_windows(path: str | os.PathLike[str]) -> str:
+            text = os.fspath(path)
+            return os.path.abspath(text) if "\0" in text else real(text)  # noqa: PTH100 - as Windows' realpath does
+
+        outside = self.root / "elsewhere"
+        with mock.patch.object(os.path, "realpath", as_on_windows):
+            for path, tree in ((f"{outside}\0", self.tree), (outside, f"{self.tree}\0"), (outside, Path("a\0b"))):
+                with self.subTest(path=path, tree=tree):
+                    self.assertTrue(refused_in(path, tree))
+                    self.assertTrue(overlaps(path, tree))
+            self.assertFalse(refused_in(outside, self.tree))
+
     def test_two_trees_overlap_when_either_may_lie_in_the_other(self) -> None:
         inside = self.tree / "a"
         self.assertTrue(overlaps(inside, self.tree))
