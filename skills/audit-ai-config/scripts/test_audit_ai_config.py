@@ -884,6 +884,24 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             sorted(f.message for f in result.findings if "redirects to CLAUDE.md" in f.message),
         )
 
+    def test_the_cloud_agents_choice_between_a_redirect_to_nothing_and_a_gemini_md_is_unknown(self) -> None:
+        self._audit({"AGENTS.md": REDIRECTING_AGENTS, "GEMINI.md": AGENTS_TEXT})
+        for scheme, severity in ((False, "WARNING"), (True, "ERROR")):
+            with self.subTest(scheme=scheme):
+                found = audit.check_instruction_layering(self.root, {"surfaces": ["cloud_agent"]}, scheme=scheme)
+                self.assertEqual(
+                    [
+                        (
+                            severity,
+                            "AGENTS.md",
+                            "Cloud agent: AGENTS.md redirects to CLAUDE.md, which is missing, and GitHub's pages do "
+                            "not say whether it or the GEMINI.md beside it is read — the redirect may be all Cloud "
+                            "agent loads",
+                        )
+                    ],
+                    [(f.severity, f.path, f.message) for f in found if f.message.startswith("Cloud agent")],
+                )
+
     def test_an_override_beside_a_redirect_to_no_claude_md_leaves_the_result_definite(self) -> None:
         files: dict[str, str | bytes] = {"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": AGENTS_TEXT}
         for claude, severity, result_line in ((False, "INFO", "COMPLIANT"), (True, "WARNING", "COMPLIANT")):

@@ -3520,6 +3520,14 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, schem
     copilot_files = _copilot_files(sources)
     if copilot_files and (sources.redirects_to_nothing or no_agent_file):
         return _effective_sources("Cloud agent", copilot_files, sources)
+    if sources.redirects_to_nothing and sources.gemini_md:
+        return Finding(
+            no_source,
+            "layering",
+            "AGENTS.md",
+            message="Cloud agent: AGENTS.md redirects to CLAUDE.md, which is missing, and GitHub's pages do not say "
+            "whether it or the GEMINI.md beside it is read — the redirect may be all Cloud agent loads",
+        )
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
     if not scheme and sources.agents_md and not sources.project_claude_md:
