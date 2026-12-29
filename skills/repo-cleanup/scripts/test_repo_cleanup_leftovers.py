@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import cleanup_policy
+import git_client
 import path_keys
 import repo_cleanup as rc
 from test_repo_cleanup import (
@@ -37,7 +38,10 @@ from test_repo_cleanup import (
     stat_failing_at,
     unlistable,
 )
+from tree_removal import remove_tree
 
+# Why a confirmation keeps a directory that is not as the sweep offered it.
+NO_LONGER_OFFERED = "it no longer holds what the sweep offered; run the sweep again for a new plan"
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
 
@@ -71,6 +75,13 @@ def refusing_deletion(name: str) -> Iterator[None]:
 
     with mock.patch("os.unlink", refusing(os.unlink)), mock.patch("os.rmdir", refusing(os.rmdir)):
         yield
+
+
+def rewrite(file: Path, text: str, *, later: int) -> None:
+    """Write `text` into the file in place, leaving its modification time `later` seconds after what it was."""
+    before = file.stat()
+    file.write_text(text, encoding="utf-8")
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns + later * 10**9))
 
 
 class LeftoverTests(Fixture):
@@ -817,6 +828,339 @@ class LeftoverTests(Fixture):
         self.assertEqual(1, code, lines)
         self.preserved(lines, (stale, "it is not a directory any more"))
         self.assertEqual("text of the user's\n", stale.read_text(encoding="utf-8"))
+
+    def offered_leftover(self, name: str = "stale wt") -> Path:
+        """A directory Git does not track, holding a note and an empty folder, that a sweep has just offered."""
+        stale = self.area / name
+        (stale / "src").mkdir(parents=True)
+        (stale / "notes.txt").write_text("old\n", encoding="utf-8")
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        return stale
+
+    def remove(self, *paths: Path) -> tuple[int, list[str]]:
+        named = [argument for path in paths for argument in ("--path", str(path))]
+        return self.invoke("remove-directory", "--plan", str(self.plan_file), *named)
+
+    def assert_kept_as_changed(self, stale: Path) -> None:
+        """A confirmation keeps the directory, whose contents are not those the sweep offered, and exits 0."""
+        code, lines = self.remove(stale)
+        self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+        self.preserved(lines, (stale, NO_LONGER_OFFERED))
+        self.assertEqual(0, code, lines)
+        self.assertTrue(stale.is_dir())
+
+    def test_a_confirmed_orphan_another_directory_replaced_is_kept(self) -> None:
+        stale = self.offered_leftover()
+        stale.rename(self.root / "moved away")
+        stale.mkdir()
+        (stale / "work.txt").write_text("the user's\n", encoding="utf-8")
+        self.assert_kept_as_changed(stale)
+        self.assertEqual("the user's\n", (stale / "work.txt").read_text(encoding="utf-8"))
+
+    def test_a_confirmed_orphan_deleted_and_made_again_with_the_same_entries_is_kept(self) -> None:
+        stale = self.offered_leftover()
+        shutil.rmtree(stale)
+        (stale / "src").mkdir(parents=True)
+        (stale / "notes.txt").write_text("new\n", encoding="utf-8")
+        self.assert_kept_as_changed(stale)
+        self.assertEqual("new\n", (stale / "notes.txt").read_text(encoding="utf-8"))
+
+    def test_a_confirmed_orphan_whose_contents_changed_since_the_sweep_is_kept(self) -> None:
+        changes: dict[str, Callable[[Path], object]] = {
+            "a file added": lambda stale: (stale / "src" / "added.txt").write_text("new\n", encoding="utf-8"),
+            "a folder added": lambda stale: (stale / "src" / "added").mkdir(),
+            "a file edited at the same size": lambda stale: rewrite(stale / "notes.txt", "new\n", later=1),
+            "a file edited and its time put back": lambda stale: rewrite(stale / "notes.txt", "longer\n", later=0),
+            "a file made read-only": lambda stale: (stale / "notes.txt").chmod(stat.S_IREAD),
+            "a file removed": lambda stale: (stale / "notes.txt").unlink(),
+            "a file renamed": lambda stale: (stale / "notes.txt").rename(stale / "other.txt"),
+            "a file moved into a folder": lambda stale: (stale / "notes.txt").rename(stale / "src" / "notes.txt"),
+            "a link added": lambda stale: link_directory(self.root, stale / "link"),
+        }
+        for index, (name, change) in enumerate(changes.items()):
+            with self.subTest(name):
+                stale = self.offered_leftover(f"stale {index}")
+                change(stale)
+                self.assert_kept_as_changed(stale)
+                remove_tree(stale)
+
+    def test_a_confirmed_orphan_with_a_folder_replaced_by_one_of_the_same_names_is_kept(self) -> None:
+        # Each new folder is made while the old one is there, so no file system gives it the old one's file number.
+        for replaced in ("", "src"):
+            with self.subTest(replaced or "the directory itself"):
+                stale = self.area / "stale wt"
+                (stale / "src").mkdir(parents=True)
+                _, applied = self.clean()
+                self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+                made = self.root / "made"
+                made.mkdir()
+                old = stale / replaced
+                for child in old.iterdir():
+                    child.rename(made / child.name)
+                old.rmdir()
+                made.rename(old)
+                self.assert_kept_as_changed(stale)
+                shutil.rmtree(stale)
+
+    def test_a_ds_store_finder_wrote_since_the_sweep_leaves_the_offer_as_it_was_and_another_does_not(self) -> None:
+        stale = self.offered_leftover()
+        store = stale / "src" / ".DS_Store"
+        store.write_bytes(b"the user's own file of that name")
+        self.assert_kept_as_changed(stale)
+        store.write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        code, lines = self.remove(stale)
+        self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+        self.assertFalse(stale.exists())
+
+    def test_a_directory_not_readable_whole_is_not_offered_and_a_confirmation_of_one_exits_1(self) -> None:
+        stale = self.area / "stale wt"
+        stale.mkdir(parents=True)
+        notes = stale / "notes.txt"
+        notes.write_text("old\n", encoding="utf-8")
+        denied = f"[Errno 13] Permission denied: {str(notes)!r}"
+        with stat_failing_at(notes):
+            _, applied = self.clean()
+        self.assertEqual([], facts(applied, "ORPHAN"), applied)
+        self.preserved(
+            applied, (stale, f"could not read all of it, so a confirmation could not tell whether it changed: {denied}")
+        )
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        with stat_failing_at(notes):
+            code, lines = self.remove(stale)
+        self.assertEqual(1, code, lines)
+        self.preserved(lines, (stale, f"could not tell whether it still holds what the sweep offered: {denied}"))
+        self.assertTrue(notes.is_file())
+
+    def test_a_plan_that_records_no_contents_for_an_orphan_it_offered_deletes_nothing(self) -> None:
+        # As a sweep saved a plan before it recorded them.
+        stale = self.offered_leftover()
+        plan = rc.load_plan(self.plan_file)
+        del plan["orphan_digests"]
+        rc.save_plan(self.plan_file, plan)
+        code, lines = self.remove(stale)
+        self.assertEqual(1, code, lines)
+        why = "this plan does not record what it held when it was offered; run the sweep again for a new plan"
+        self.preserved(lines, (stale, why))
+        self.assertTrue((stale / "notes.txt").is_file())
+
+    def test_an_orphan_a_deletion_removed_part_of_needs_a_new_sweep(self) -> None:
+        # The folder refused holds a file, since a folder goes only once it is empty: rmtree deletes the files beside a
+        # folder before it on macOS and Linux, and after it on Windows.
+        stale = self.area / "stale wt"
+        (stale / "src").mkdir(parents=True)
+        inner = stale / "src" / "inner.txt"
+        inner.write_text("old\n", encoding="utf-8")
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        with refusing_deletion("src"):
+            code, lines = self.remove(stale)
+        self.assertEqual(1, code, lines)
+        self.assertFalse(inner.exists(), "the deletion got as far as the file in the refused folder")
+        self.assertTrue(inner.parent.is_dir())
+        self.assert_kept_as_changed(stale)
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(stale)
+        self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+
+    def test_removing_other_confirmed_directories_leaves_each_offer_as_it_was(self) -> None:
+        # Beside each other in a folder the search entered for its worktree, which the removals then leave empty.
+        group = self.area / "group"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "detached wt"), "main")
+        offered = [group / name for name in ("first", "second", "third")]
+        for leftover in offered:
+            (leftover / "inner").mkdir(parents=True)
+            (leftover / "inner" / "notes.txt").write_text("left\n", encoding="utf-8")
+        _, applied = self.clean()
+        self.assertEqual(3, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(*offered, group / "detached wt")
+        self.assertEqual(0, code, lines)
+        self.assertEqual((3, 1), (len(facts(lines, "DELETED_DIR")), len(facts(lines, "REMOVED"))), lines)
+        self.assertFalse(group.exists())
+
+    def assert_linked_leftovers_deleted(self, store: Path, *worktrees: Path) -> None:
+        """Two directories, each holding a hard link to `store`, as packages linked from one store, are offered and
+        then deleted as confirmed, after `worktrees`. On macOS and Linux, removing one link changes the time the
+        metadata of each other link changed."""
+        offered = [self.area / name for name in ("first", "second")]
+        for leftover in offered:
+            leftover.mkdir(parents=True)
+            os.link(store, leftover / "linked.txt")
+        _, applied = self.clean()
+        self.assertEqual(2, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(*worktrees, *offered)
+        self.assertEqual([], facts(lines, "PRESERVED"), lines)
+        self.assertEqual((0, 2), (code, len(facts(lines, "DELETED_DIR"))), lines)
+        self.assertEqual(len(worktrees), len(facts(lines, "REMOVED")), lines)
+
+    def test_directories_holding_hard_links_to_one_file_are_all_deleted_as_confirmed(self) -> None:
+        store = self.root / "store.txt"
+        store.write_text("linked\n", encoding="utf-8")
+        self.assert_linked_leftovers_deleted(store)
+        self.assertEqual("linked\n", store.read_text(encoding="utf-8"))
+
+    def test_directories_holding_hard_links_to_a_file_of_a_worktree_removed_first_are_deleted(self) -> None:
+        (self.clone / "linked.txt").write_text("linked\n", encoding="utf-8")
+        git(self.clone, "add", "linked.txt")
+        self.commit(self.clone, "a tracked file")
+        git(self.clone, "push", "--quiet", "origin", "main")
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.assert_linked_leftovers_deleted(tree / "linked.txt", tree)
+
+    def test_an_offered_directory_reached_through_a_link_inside_the_area_is_kept(self) -> None:
+        # The link leads to the very folder that was there, so what the directory holds is as offered.
+        group = self.area / "group"
+        tree = group / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        leftover = group / "middle" / "leftover"
+        leftover.mkdir(parents=True)
+        (leftover / "notes.txt").write_text("left\n", encoding="utf-8")
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "middle" / "detached wt"), "main")
+        _, applied = self.clean()
+        self.same(leftover, facts(applied, "ORPHAN")[0][0])
+        code, lines = self.remove(tree, group / "middle" / "detached wt")
+        self.assertEqual((0, 2), (code, len(facts(lines, "REMOVED"))), lines)
+        moved = self.area / "moved"
+        leftover.parent.rename(moved)
+        link_directory(moved, leftover.parent)
+        code, lines = self.remove(leftover)
+        self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+        self.preserved(lines, (leftover, "no longer a directory Git does not track"))
+        self.assertEqual(0, code, lines)
+        self.assertTrue((moved / "leftover" / "notes.txt").is_file())
+
+    def test_leftovers_beside_a_worktree_removed_first_are_deleted_as_confirmed(self) -> None:
+        # Without its worktree the folder is itself a directory Git does not track, the outermost the search finds.
+        group = self.area / "group"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "detached wt"), "main")
+        offered = [group / "first", group / "deeper" / "second"]
+        for leftover in offered:
+            leftover.mkdir(parents=True)
+            (leftover / "notes.txt").write_text("left\n", encoding="utf-8")
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "deeper" / "detached wt"), "main")
+        _, applied = self.clean()
+        self.assertEqual(2, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(group / "detached wt", group / "deeper" / "detached wt", *offered)
+        self.assertEqual([], facts(lines, "PRESERVED"), lines)
+        self.assertEqual((0, 2), (code, len(facts(lines, "DELETED_DIR"))), lines)
+        self.assertFalse(group.exists())
+
+    def cloned_at(self, root: Path) -> Path:
+        """A clone of the remote at `root` whose build and .claude folders Git ignores, each holding a file."""
+        root.parent.mkdir(parents=True, exist_ok=True)
+        git(self.root, "clone", "--quiet", str(self.remote), str(root))
+        (root / ".git" / "info").mkdir(exist_ok=True)
+        (root / ".git" / "info" / "exclude").write_text("/build/\n/.claude/\n", encoding="utf-8")
+        for folder in (root / "build", root / ".claude" / "worktrees" / "leftover"):
+            folder.mkdir(parents=True)
+            (folder / "kept.txt").write_text("kept\n", encoding="utf-8")
+        return root
+
+    def swept(self, target: Path) -> tuple[Path, list[str]]:
+        """The plan and the lines of a sweep of the repository named by its absolute path."""
+        code, lines = self.invoke("sweep", "--repos-root", str(self.repos), str(target))
+        self.assertEqual(0, code, lines)
+        return Path(facts(lines, "PLAN")[0][0]), lines
+
+    def confirm_as_offered(self, plan_file: Path, *paths: Path) -> tuple[int, list[str]]:
+        """Confirm paths on a plan that offered each, as an earlier version saved one, with what each holds now."""
+        plan = rc.load_plan(plan_file)
+        for path in paths:
+            plan["events"].append(["ORPHAN", path.as_posix()])
+            plan.setdefault("orphan_digests", {})[path.as_posix()] = rc.tree_digest(path)
+        rc.save_plan(plan_file, plan)
+        named = [argument for path in paths for argument in ("--path", str(path))]
+        return self.invoke("remove-directory", "--plan", str(plan_file), *named)
+
+    def test_a_repository_in_the_worktree_area_named_after_it_keeps_its_git_directory_and_its_own_folders(self) -> None:
+        shared = self.repos / "Worktrees"
+        link = self.root / "linked" / "through"
+        link.parent.mkdir()
+        cases = {
+            "the area is the root": (self.cloned_at(shared / "tool"), shared / "tool"),
+            "the area holds the root": (self.cloned_at(shared / "held" / "held"), shared / "held" / "held"),
+            "the root is reached through a link": (self.cloned_at(shared / "through"), link),
+        }
+        link_directory(shared / "through", link)
+        (shared / "held" / "beside").mkdir()
+        for name, (root, target) in cases.items():
+            with self.subTest(name):
+                plan_file, lines = self.swept(target)
+                offered = [fields[0] for fields in facts(lines, "ORPHAN")]
+                self.assertEqual([(target / ".claude" / "worktrees" / "leftover").as_posix()], offered, lines)
+                own = [shared / root.relative_to(shared) / folder for folder in (".git", "build")]
+                code, lines = self.confirm_as_offered(plan_file, *own)
+                self.assertEqual(1, code, lines)
+                self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+                why = "the worktree area it lies in is the repository's own folder or holds it"
+                self.preserved(lines, *((folder, why) for folder in own))
+                self.assertTrue((root / "build" / "kept.txt").is_file())
+                self.assertEqual("main", git(root, "branch", "--show-current"))
+                leftover = target / ".claude" / "worktrees" / "leftover"
+                code, lines = self.invoke("remove-directory", "--plan", str(plan_file), "--path", str(leftover))
+                self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+
+    def test_a_git_directory_kept_in_the_worktree_area_is_never_offered_or_deleted_nor_what_holds_or_lies_in_it(
+        self,
+    ) -> None:
+        store = self.area / "stores" / "store"
+        store.parent.mkdir(parents=True)
+        (self.clone / ".git").rename(store)
+        link_directory(store, self.clone / ".git")
+        plan_file, lines = self.swept(self.clone)
+        self.assertEqual([], facts(lines, "ORPHAN"), lines)
+        why = f"it is, holds, or lies in the repository's own Git directory {store.as_posix()}"
+        paths = (store.parent, store, store / "refs")
+        # Git lists the moved directory as the main worktree, so the search passes it by; were it to name one, the
+        # offer still refuses it.
+        named = [path.as_posix() for path in paths]
+        with mock.patch.object(rc, "orphan_search", return_value=(named, [])):
+            _, applied = self.clean()
+        self.assertEqual([], facts(applied, "ORPHAN"), applied)
+        self.preserved(applied, *((path, why) for path in paths))
+        code, lines = self.confirm_as_offered(plan_file, *paths)
+        self.assertEqual(1, code, lines)
+        self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+        self.preserved(lines, *((path, why) for path in paths))
+        self.assertEqual("main", git(self.clone, "branch", "--show-current"))
+
+    def test_a_directory_is_kept_when_git_cannot_say_where_the_repository_s_git_directory_is(self) -> None:
+        stale = self.offered_leftover()
+        plan = rc.load_plan(self.plan_file)
+        services = rc.Services(gh=self.github)
+        failure = git_client.GitError("git rev-parse failed: no answer")
+        answers: dict[str, dict[str, Any]] = {
+            "could not ask Git where the repository's own Git directory is: git rev-parse failed: no answer": {
+                "side_effect": failure
+            },
+            "Git names no Git directory for the repository": {"return_value": None},
+        }
+        for why, answer in answers.items():
+            output = io.StringIO()
+            with (
+                self.subTest(why),
+                mock.patch.object(services.git, "rev_parse_path", **answer),
+                contextlib.redirect_stdout(output),
+            ):
+                self.assertFalse(rc.delete_orphan(services, plan, stale.as_posix()))
+                self.preserved(output.getvalue().splitlines(), (stale, why))
+                self.assertTrue((stale / "notes.txt").is_file())
+
+    def test_an_offered_directory_around_a_deleted_one_no_longer_holds_what_was_offered(self) -> None:
+        outer = self.offered_leftover("outer")
+        inner = outer / "src"
+        plan = rc.load_plan(self.plan_file)
+        plan["events"].append(["ORPHAN", inner.as_posix()])
+        plan["orphan_digests"][inner.as_posix()] = rc.tree_digest(inner)
+        rc.save_plan(self.plan_file, plan)
+        code, lines = self.remove(inner, outer)
+        self.assertEqual(0, code, lines)
+        self.same(inner, facts(lines, "DELETED_DIR")[0][0])
+        self.preserved(lines, (outer, NO_LONGER_OFFERED))
+        self.assertTrue((outer / "notes.txt").is_file())
 
     def test_an_entry_whose_name_does_not_survive_one_line_is_not_offered_and_says_why(self) -> None:
         separator = "\u2028"

@@ -363,6 +363,14 @@ class PlanSealTests(Fixture):
             ),
             "an event of an unknown kind": (setting(["events", 0], ["DELETE_ALL", "x"]), "events[0][0] must be one"),
             "an events list that is an object": (setting(["events"], {}), "events must be an array"),
+            "digests of what was offered that are not an object": (
+                setting(["orphan_digests"], []),
+                "orphan_digests must be an object, found an array",
+            ),
+            "a digest of what was offered that is not one": (
+                setting(["orphan_digests", self.leftover.as_posix()], "ab"),
+                f"orphan_digests[{self.leftover.as_posix()!r}] must be a lowercase hexadecimal digest of 64 characters",
+            ),
             "an unknown field": (
                 setting(["extra"], 1),
                 'plan must be an object of known fields, found unknown field "',
