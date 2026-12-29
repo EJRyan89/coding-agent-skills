@@ -1224,7 +1224,7 @@ class StreamTests(unittest.TestCase):
                 self.assertEqual("", stream.stderr())
 
     def test_stderr_is_the_start_of_what_git_wrote_up_to_its_limit(self) -> None:
-        program = "import sys; sys.stderr.write('fatal: the reason' + chr(10) + 'x' * 200000)"
+        program = "import sys; sys.stderr.buffer.write(b'fatal: the reason' + bytes([10]) + b'x' * 200000)"
         with bounded_process.streaming([sys.executable, "-c", program], idle_timeout=60) as running:
             stream = git_client.GitStream(running)
             self.assertEqual(0, stream.wait())
