@@ -175,6 +175,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(("opus", None), rs.profile_model("db.md", "---\nmodel: opus # strong\n---\nReview.\n"))
         self.assertEqual(("opus", None), rs.profile_model("db.md", "---\nModel: 'sonnet'\nmodel: opus\n---\nReview.\n"))
         self.assertEqual((None, None), rs.profile_model("db.md", "---\nModel: sonnet\n---\nReview.\n"))
+        # A null names no model, so the configuration's reviewer_model reaches the reviewer.
+        self.assertEqual((None, None), rs.profile_model("db.md", "---\nmodel: null\n---\nReview.\n"))
         for text, message in (
             ("---\nmodel: opus\nReview.\n", "frontmatter is not closed"),
             ("---\njust prose\nmodel: Opus\n---\nReview.\n", "frontmatter line 1 is not a 'key: value' line"),

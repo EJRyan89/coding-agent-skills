@@ -30,6 +30,7 @@ CHECK_ACTIONS = ("MISSING", "OUTDATED", "UNUSABLE", "UNTESTED", "FOUND", "OPTION
 LINUX_EMULATION = "Linux does not show whether a Python runs under emulation"
 NEEDED_TO_DEPLOY = "needed to deploy"
 CODEX_SANDBOX_SECTION = '"Windows sandbox mode" in docs/codex-support.md'
+INSTALL_SECTION = '"Installing the tools" in docs/installation.md'
 PYTHON_ALIAS_SECTION = '"Python app execution aliases" in docs/codex-support.md'
 POWERSHELL_ALIAS_SECTION = '"PowerShell app execution alias" in docs/codex-support.md'
 # What check asks for when a tool needed to deploy is missing or unusable, keyed by (missing, unusable): every kind of
@@ -209,7 +210,9 @@ def _python_command_line() -> ReportLine:
     command = platform_support.PYTHON
     program = tool.locate()
     if program is None:
-        return ReportLine(tool.label, "MISSING", f"every skill's scripts run {command}; put Python on PATH")
+        return ReportLine(
+            tool.label, "MISSING", f"every skill's scripts run {command}; put Python on PATH; see {INSTALL_SECTION}"
+        )
     runs = f"runs {platform_support.normalize(program)}"
     aliases = platform_support.HAS_APP_EXECUTION_ALIASES
     if aliases and platform_support.is_app_execution_alias(program):
@@ -222,14 +225,15 @@ def _python_command_line() -> ReportLine:
     # The program just found and judged no alias is the one probed, so no second lookup can find another.
     probe = tools.probe(dataclasses.replace(tool, locate=lambda: program))
     if probe.refusal is not None or probe.version is None:
-        return ReportLine(tool.label, "UNUSABLE", f"{runs}; {probe.refusal}")
+        return ReportLine(tool.label, "UNUSABLE", f"{runs}; {probe.refusal}; see {INSTALL_SECTION}")
     version = f"Python {tools.format_version(probe.version)}"
     if probe.outdated:
         minimum = tools.format_version(tools.MINIMUM_PYTHON)
         return ReportLine(
             tool.label,
             "OUTDATED",
-            f"{runs}, {version}; every skill's scripts run {command}, which needs {minimum} or newer",
+            f"{runs}, {version}; every skill's scripts run {command}, which needs {minimum} or newer; "
+            f"see {INSTALL_SECTION}",
         )
     return ReportLine(tool.label, "FOUND", f"{runs}, {version}" + (", not an app execution alias" if aliases else ""))
 
@@ -259,13 +263,21 @@ def _codex_sandbox_line(codex: str) -> ReportLine:
         return ReportLine(
             label, "FOUND", f"{mode} configured; confirm its sandbox starts a command as {CODEX_SANDBOX_SECTION} shows"
         )
-    found = f"{mode}, so Codex CLI blocks every skill script" if mode is not None else probe.unread
+    if mode is None:
+        # A probe that did not start, failed, or named no mode shows no setting to be missing, so none is asked for.
+        by_hand = " ".join(tools.codex_sandbox_command("codex"))
+        return ReportLine(
+            label,
+            "UNUSABLE",
+            f"{probe.unread}; run '{by_hand}' by hand to see why; see {CODEX_SANDBOX_SECTION}",
+        )
     # prefer_mxc takes effect only where the device offers MXC; elsewhere Codex uses [windows] sandbox, and with no
     # value there it has no Windows sandbox, so the remedy names the two together, as the section's TOML does.
     return ReportLine(
         label,
         "UNUSABLE",
-        f'{found}; set [features] prefer_mxc = true with [windows] sandbox = "elevated" as its fallback in '
+        f"{mode}, so Codex CLI blocks every skill script; "
+        'set [features] prefer_mxc = true with [windows] sandbox = "elevated" as its fallback in '
         f"~/.codex/config.toml; see {CODEX_SANDBOX_SECTION}",
     )
 

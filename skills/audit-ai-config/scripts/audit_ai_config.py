@@ -92,6 +92,7 @@ from frontmatter import (
     LoneCarriageReturnError,
     document_lines,
     is_delimiter,
+    is_null,
     user_only_value,
 )
 from frontmatter import split as split_frontmatter
@@ -1136,8 +1137,6 @@ class Unset(str):
 
 
 UNSET = Unset()
-# YAML's spellings of no value when unquoted, which the frontmatter reader returns as the text they are written as.
-YAML_NULLS = ("~", "null", "Null", "NULL")
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
 # A frontmatter entry's line: its key, a colon, and its value without the spaces and tabs around it. The value is read
@@ -1249,7 +1248,7 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
         if line.strip(BLANKS) and not line.lstrip(BLANKS).startswith("#")
     ]
     written = [text for text in (inline, *(line for _, line in content)) if text]
-    if not written or (len(written) == 1 and _without_comment(written[0].strip(BLANKS)) in YAML_NULLS):
+    if not written or (len(written) == 1 and is_null(written[0])):
         return UNSET, None
     if not content and inline[0] not in "\"'[":
         return inline, None

@@ -199,11 +199,13 @@ def _replaced_pin(context: Context) -> str | None:
     """The deployment made with --at that this one replaces, described, or None when it replaces none.
 
     A deployment pinned to the same commit keeps the pin, and a user's pin its ref (source_ref.recorded_ref); any other
-    moves the installation off it, which update-coding-agent-skills reports from the line this describes.
+    moves the installation off it, and an uninstall removes it whatever --at names, which update-coding-agent-skills
+    reports from the line this describes.
     """
     ref = context.manifest.source_ref(context.source_id)
     commit = context.manifest.source_commit(context.source_id)
-    if ref is None or (context.pin is not None and context.pin.commit == commit):
+    kept = context.pin is not None and context.pin.commit == commit and not context.selection.deselect_all
+    if ref is None or kept:
         return None
     return f"the deployment pinned with --at {ref} to {source_commit.describe(context.paths.source_dir, commit)}"
 
