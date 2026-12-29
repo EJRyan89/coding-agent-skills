@@ -155,6 +155,73 @@ class SequenceTests(unittest.TestCase):
         self.assertFalse(frontmatter.user_only_value(["true"]))
         self.assertEqual("disable-model-invocation", frontmatter.USER_ONLY_KEY)
 
+    # Each way a key's value is written, with the text `value` gives, and whether YAML reads it as null: the core
+    # schema's spellings (https://yaml.org/spec/1.2.2/, "10.3.2. Tag Resolution"), and only where nothing quotes them.
+    NULL_FORMS = (
+        ("key: null", "null", True),
+        ("key: Null", "Null", True),
+        ("key: NULL", "NULL", True),
+        ("key: ~", "~", True),
+        ("key: null  # every tool", "null", True),
+        ("key: ~\t# every tool", "~", True),
+        ("key:\n  null", "null", True),
+        ("key: # every tool\n\n  # and more\n  ~ # yes", "~", True),
+        ("key: null\n\n# a comment", "null", True),
+        ('key: "null"', "null", False),
+        ("key: '~'", "~", False),
+        ("key:\n  'null'", "null", False),
+        ("key: |-\n  null", "null", False),
+        ("key: >-\n  ~", "~", False),
+        ("key: null\n  ~", "null ~", False),
+        ("key: nULL", "nULL", False),
+        ("key: nullable", "nullable", False),
+        ("key: null#", "null#", False),
+        ("key: ~/notes", "~/notes", False),
+        ("key: none", "none", False),
+        ("key: ''", "", False),
+    )
+
+    def test_a_null_is_told_from_the_same_text_quoted(self) -> None:
+        for block, text, null in self.NULL_FORMS:
+            with self.subTest(block=block):
+                document = parse(block)
+                self.assertEqual(text, document.value("key"), "`value` gives the text as written")
+                self.assertEqual(None if null else text, document.value_unless_null("key"))
+                self.assertEqual(None if null else text, document.string_unless_null("key"))
+
+    def test_a_key_that_is_no_null_reads_as_value_and_string_read_it(self) -> None:
+        document = parse("empty:\nlist: [null, 'a']\ntwice: ~\ntwice: ~\nnested:\n  a: b")
+        self.assertIsNone(document.value_unless_null("absent"))
+        self.assertIsNone(document.value_unless_null("empty"))
+        self.assertIsNone(document.string_unless_null("absent"))
+        self.assertEqual(["null", "a"], document.value_unless_null("list"))
+        for read in (document.value_unless_null, document.string_unless_null):
+            with self.assertRaisesRegex(FrontmatterError, "twice appears more than once"):
+                read("twice")
+            with self.assertRaisesRegex(FrontmatterError, "nested: a nested mapping is not supported"):
+                read("nested")
+        with self.assertRaisesRegex(FrontmatterError, "list must be a single value"):
+            document.string_unless_null("list")
+
+    def test_one_written_line_is_judged_without_its_comment(self) -> None:
+        cases = {
+            "~": True,
+            "\t null \t": True,
+            "~ # none": True,
+            "null\t# x": True,
+            " NULL  # a # b": True,
+            "null#": False,
+            "~#x": False,
+            "# null": False,
+            "'null'": False,
+            '"~" # c': False,
+            "null x": False,
+            "": False,
+        }
+        for written, expected in cases.items():
+            with self.subTest(written=written):
+                self.assertIs(expected, frontmatter.is_null(written))
+
     def test_string_refuses_a_sequence(self) -> None:
         with self.assertRaisesRegex(FrontmatterError, "key must be a single value"):
             parse("key: [a]").string("key")

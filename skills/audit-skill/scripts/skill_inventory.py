@@ -3253,9 +3253,9 @@ def tools(path: Path) -> list[str]:
         lines = frontmatter.document_lines(text)
         found = frontmatter.split(lines)
         document = frontmatter.Frontmatter(found[0] if found else [])
-        model = document.string("model")
-        allowed = parse_allowed_tools(document.value("allowed-tools"))
-        entries = allowed_entries(document.value("allowed-tools"))
+        model = document.string_unless_null("model")
+        allowed = parse_allowed_tools(document.value_unless_null("allowed-tools"))
+        entries = allowed_entries(document.value_unless_null("allowed-tools"))
         listed = listing(document)
         invoked = invocation(document)
     except frontmatter.FrontmatterError as exc:
@@ -3307,7 +3307,7 @@ def invocation(document: frontmatter.Frontmatter) -> str:
 
 def listing(document: frontmatter.Frontmatter) -> list[str]:
     """What every session loads for this skill: its description, unless model invocation is disabled."""
-    text = (document.string("description") or "").strip()
+    text = (document.string_unless_null("description") or "").strip()
     model_invocable = not document.user_only()
     lines = [f"DESCRIPTION {len(text)} {-(-len(text) // 4)}", f"INVOCATION {invocation(document)}"]
     if model_invocable and text:
@@ -6180,9 +6180,9 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
     except (OSError, UnicodeError, frontmatter.FrontmatterError) as exc:
         return UnreadableAgent(path, str(exc))
     try:
-        tools_value = document.value("tools")
-        model = document.string("model")
-        effort = document.string("effort")
+        tools_value = document.value_unless_null("tools")
+        model = document.string_unless_null("model")
+        effort = document.string_unless_null("effort")
         omits = (document.string("omitClaudeMd") or "").strip().casefold() == "true"
         hook_lines = document.lines("hooks") or []
     except frontmatter.FrontmatterError as exc:
@@ -6192,8 +6192,8 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
         listed = None if tools_value is None else frontmatter.written_grants(tools_value)
     except frontmatter.FrontmatterError as exc:
         return UnreadableAgent(path, f"tools {exc}")
-    # An agent with no tools key inherits every tool; one whose list is empty starts with none, as Claude Code's errors
-    # page says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
+    # An agent with no tools key, or a null one, inherits every tool; one whose list is empty starts with none, as
+    # Claude Code's errors page says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
     tools = "all" if listed is None else ",".join(listed) or "none"
     model = (model or "none").strip()
     return AgentDefinition(name or path.stem, path, tools, model, effort, omits, agent_hooks(hook_lines))
@@ -6904,7 +6904,8 @@ def own_needs(folder: Path) -> set[str]:
         if found is None:
             raise frontmatter.FrontmatterError("no frontmatter")
         document = frontmatter.Frontmatter(found[0])
-        granted = [entry_text(name, pattern) for name, pattern in allowed_entries(document.value("allowed-tools"))]
+        allowed = allowed_entries(document.value_unless_null("allowed-tools"))
+        granted = [entry_text(name, pattern) for name, pattern in allowed]
         listed = listing(document)
     except frontmatter.FrontmatterError as exc:
         raise InputError(f"cannot read {posix(path)}: {exc}") from exc

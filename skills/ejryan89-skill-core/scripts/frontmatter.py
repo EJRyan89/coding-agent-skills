@@ -2,7 +2,8 @@
 
 Python's standard library has no YAML parser, and the deployer uses only the standard library, so this reads the
 subset of YAML that skill and agent frontmatter uses. Values come back as text, without YAML type resolution, so
-`true` is the string "true". A key's value may be:
+`true` is the string "true", and `null` the string "null" but to `value_unless_null` and `string_unless_null`. A key's
+value may be:
 
 - a plain, double-quoted, or single-quoted scalar, including one continued on indented lines;
 - a literal (`|`) or folded (`>`) block scalar, with clip, strip (`-`), or keep (`+`) chomping, each of its lines
@@ -90,6 +91,8 @@ COMMENT = re.compile(r"(?<![ \t])[ \t]++#.*$")
 # YAML's blanks, a space and a tab: the only characters it takes for indentation, for separation, or around a folded
 # line. Every other character str.strip takes off, such as U+00A0 or U+3000, is text to YAML.
 BLANKS = " \t"
+# YAML's spellings of no value where nothing quotes them, which `value` gives as the text they are written as.
+YAML_NULLS = ("~", "null", "Null", "NULL")
 # A quoted scalar from its opening quote to its closing one, by quote: a backslash escapes the next character in a
 # double-quoted scalar, and `''` is a quote in a single-quoted one.
 QUOTED_SPAN = {'"': re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL), "'": re.compile(r"'(?:[^']|'')*'")}
@@ -270,6 +273,18 @@ class Frontmatter:
         except FrontmatterError as exc:
             raise FrontmatterError(f"{key}: {exc}") from None
 
+    def value_unless_null(self, key: str) -> Value:
+        """The key's value as `value` gives it, but None for YAML's null too, which a runtime reads as it reads a key
+        left out: an agent whose `tools` is null inherits every tool. A quoted null is text, as is a block scalar's."""
+        value = self.value(key)
+        if not isinstance(value, str):
+            return value
+        inline, following = self._raw[key]
+        written = [
+            line for line in (inline, *following) if line.strip(BLANKS) and not line.lstrip(BLANKS).startswith("#")
+        ]
+        return None if len(written) == 1 and is_null(written[0]) else value
+
     def lines(self, key: str) -> list[str] | None:
         """The lines below the key's own, as written, or None when the key is absent: the text of a structured value
         this reader does not interpret, such as an agent's hooks, for a caller that reads only what it needs of it."""
@@ -284,10 +299,21 @@ class Frontmatter:
             raise FrontmatterError(f"{key} must be a single value, not a list")
         return value
 
+    def string_unless_null(self, key: str) -> str | None:
+        """The key's value as `string` gives it, but None for YAML's null too, as `value_unless_null` reads one."""
+        value = self.string(key)
+        return None if self.value_unless_null(key) is None else value
+
     def user_only(self) -> bool:
         """Whether a SKILL.md's frontmatter lets only the user start the skill: its disable-model-invocation is true,
         ignoring case, as the deployer writes it into each runtime adapter."""
         return user_only_value(self.string(USER_ONLY_KEY))
+
+
+def is_null(written: str) -> bool:
+    """Whether a value written on one line, given as written with any comment after it, is YAML's null, which a quoted
+    one is not."""
+    return COMMENT.sub("", written).strip(BLANKS) in YAML_NULLS
 
 
 def non_printable(line: str) -> str | None:
