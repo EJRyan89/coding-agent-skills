@@ -1237,7 +1237,7 @@ class HandshakeTests(unittest.TestCase):
 
     def test_naming_an_entry_that_is_not_a_server_never_says_none_is_declared_beside_one_that_is(self) -> None:
         # Before, the run ended with NO_SERVERS, "none declares a server", while `other` was declared.
-        servers = {"other": self._stdio("ok"), "docs": "text"}
+        servers: dict[str, object] = {"other": self._stdio("ok"), "docs": "text"}
         warning = "CONFIG_WARNING .mcp.json Server 'docs': entry must be an object, got str"
         self._write(".mcp.json", "mcpServers", servers)
         self.assertEqual((0, [warning]), self._run("--server", "docs"))
