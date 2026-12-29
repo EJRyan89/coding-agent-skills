@@ -108,6 +108,11 @@ def test_a_header_names_the_function_before_its_first_parenthesis_or_after_a_sql
         "class Gate constructor(clock: Clock)",
         "class Gate with Clock (",
         "return new class(1) extends Base {",
+        # A type parameter's bound can hold a parenthesis, or an operator written with an angle bracket.
+        "class Foo[T: (int, str)](Base):",
+        "class Box[A <: Animal](a: A)",
+        "class Box[A >: Cat <: Animal](a: A)",
+        "class Gate<T extends (order: Order) => void>(clock: Clock)",
     ],
 )
 def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(header: str) -> None:
@@ -137,10 +142,36 @@ def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(hea
         ("Public Function Map(Of T)(value As T) As T", "Map"),
         ("CREATE PROCEDURE dbo.usp_Find @type int = COALESCE(1, 2)", "usp_Find"),
         ("pub(crate) fn cancel(order: &Order) -> bool {", "cancel"),
+        # A type parameter's bound, or a type argument, can hold a parenthesis or an operator's angle bracket.
+        ("def first[T: (int, str)](items: list[T]) -> T:", "first"),
+        ("def pick[A <: Animal](a: A): A", "pick"),
+        ("def pick[F[_] <: Seq[_], A](all: F[A]): A", "pick"),
+        ("func Map[K interface{ ~int | F() }, V any](m map[K]V) {", "Map"),
+        ("fn apply<F: Fn(i32) -> i32>(call: F) -> i32 {", "apply"),
+        ("public pipe<T extends (order: Order) => void>(call: T) {", "pipe"),
+        ("template <int N, bool B = (N < 3)> int pick(int value)", "pick"),
+        ("template <int N, bool B = (N > 3)> int pick(int value)", "pick"),
+        ("public async Task<(int Id, string Name)> GetAsync(string key)", "GetAsync"),
     ],
 )
 def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: str, name: str) -> None:
     assert review_shared_paths.function_name(header) == name
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "class Foo[T: (int, str), U: (bytes, by",
+        "def first[T: (int, str), U: (bytes, by",
+        "func Map[K interface{ ~int | F() }, V a",
+        "public async Task<Dictionary<string, (int Id, stri",
+        "def first[T: (int, str",
+        # An angle bracket nothing closes may be an operator, which reads the same as a list git cut short.
+        "bool operator<(const Order& other) const",
+    ],
+)
+def test_a_header_cut_inside_a_type_parameter_list_names_no_function(header: str) -> None:
+    assert review_shared_paths.function_name(header) is None
 
 
 @pytest.mark.parametrize(

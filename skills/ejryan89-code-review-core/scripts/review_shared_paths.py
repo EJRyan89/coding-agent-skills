@@ -88,7 +88,7 @@ SQL_ROUTINE = re.compile(
 TYPE_NAME = r"[^\W\d][\w$.]*+(?:::[\w$]++)*+"
 TYPE_HEADER = re.compile(
     rf"\b(?:class|enum|interface|record|struct|trait|type|union)\s+(?:(?:extends|implements)\b|{TYPE_NAME}\s*"
-    r"(?:[(<=@]|:(?!:)|(?:constructor|extends|final|implements|internal|permits|private|protected|public|with)\b))"
+    r"(?:[(=@]|:(?!:)|(?:constructor|extends|final|implements|internal|permits|private|protected|public|with)\b))"
     rf"|\bobject\s+{TYPE_NAME}\s*(?::(?!:)|extends\b)"
     r"|\bdelegate\s+\w"
 )
@@ -96,7 +96,9 @@ TYPE_HEADER = re.compile(
 VISUAL_BASIC_TYPE = re.compile(r"\b(?:Class|Interface|Structure)\s+\w+\s*\(\s*Of\b|\bDelegate\s+(?:Function|Sub)\b")
 # Rust's restricted visibility, whose parentheses come before what the header declares.
 RUST_VISIBILITY = re.compile(r"\Apub\s*\([^()]*\)")
-TYPE_PARAMETERS = re.compile(r"<[^<>\[\]]*>|\[[^<>\[\]]*\]")
+# A bracket, or an arrow, whose `>` closes no list.
+BRACKET = re.compile(r"[-=]>|[()<>\[\]]")
+OPENERS = {")": "(", ">": "<", "]": "["}
 
 
 class Hunk(NamedTuple):
@@ -135,30 +137,45 @@ class SearchError(Exception):
     """A caller search that could not finish."""
 
 
-def without_type_parameters(text: str) -> str:
-    """The text with each closed pair of angle or square brackets and what it holds taken out."""
-    while (shorter := TYPE_PARAMETERS.sub(" ", text)) != text:
-        text = shorter
-    return text
+def split_at_parenthesis(text: str) -> tuple[str, str] | None:
+    """The text on each side of its first parenthesis outside a list in angle or square brackets, with the lists before
+    that parenthesis taken out; None when it has none, such as a header git cut inside a list."""
+    before: list[str] = []
+    start = 0
+    opened: list[str] = []
+    for match in BRACKET.finditer(text):
+        bracket = match.group()
+        if bracket in OPENERS.values():
+            if not opened:
+                before.append(text[start : match.start()])
+                if bracket == "(":
+                    return " ".join(before), text[match.end() :]
+            opened.append(bracket)
+        elif opened and bracket in OPENERS:
+            while bracket != ">" and opened[-1:] == ["<"]:  # an operator, such as Scala's `<:`, which opened no list
+                opened.pop()
+            if opened[-1:] == [OPENERS[bracket]]:
+                opened.pop()
+            if not opened:
+                start = match.end()
+    return None
 
 
 def function_name(header: str) -> str | None:
     """The function a hunk header names: a SQL routine's name after its kind, else the last word before the header's
-    first parenthesis, past its type parameters and a Go method's receiver; None when it names none, such as a type's
-    header, whatever its bases or constructor, or a statement's."""
+    first parenthesis outside a type parameter list, past a Go method's receiver; None when it names none, such as a
+    type's header, whatever its bases or constructor, a statement's, or one git cut inside a type parameter list."""
     if VISUAL_BASIC_TYPE.search(header):
         return None
     routine = SQL_ROUTINE.search(header)
     if routine is not None:
         name = routine.group(2)
     else:
-        before, parenthesis, rest = RUST_VISIBILITY.sub("", header).partition("(")
-        words = WORD.findall(before)
-        if words[-1:] == ["func"] and ")" in rest:  # a Go method, whose receiver comes before its name
-            before, parenthesis, _ = rest.partition(")")[2].partition("(")
-        before = without_type_parameters(before)
-        words = WORD.findall(before)
-        if not parenthesis or not words or TYPE_HEADER.search(before + parenthesis):
+        sides = split_at_parenthesis(RUST_VISIBILITY.sub("", header))
+        if sides is not None and WORD.findall(sides[0])[-1:] == ["func"] and ")" in sides[1]:
+            sides = split_at_parenthesis(sides[1].partition(")")[2])  # a Go method, whose receiver precedes its name
+        words = WORD.findall(sides[0]) if sides is not None else []
+        if sides is None or not words or TYPE_HEADER.search(f"{sides[0]}("):
             return None
         name = words[-1]
     if name.casefold() in NOT_A_NAME or len(name) > MAX_NAME_CHARACTERS:
