@@ -2908,6 +2908,21 @@ class OutputTests(DocumentTestCase):
         code, lines = run_main("build", str(document), "--output", str(self.root / "empty folder"))
         self.assertEqual((0, str(self.root / "empty folder")), (code, facts(lines)["OUTPUT"]))
 
+    def test_an_output_finder_opened_counts_as_empty_and_its_store_stays_out_of_the_fixture(self) -> None:
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        opened = self.root / "opened"
+        opened.mkdir()
+        store = opened / ".DS_Store"
+        store.write_bytes(b"notes")
+        code, lines = run_main("build", str(document), "--output", str(opened))
+        self.assertEqual(1, code, "a file that only has the name is the user's")
+        store.write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        code, lines = run_main("build", str(document), "--output", str(opened))
+        self.assertEqual((0, str(opened)), (code, facts(lines)["OUTPUT"]))
+        self.assertTrue(store.is_file())
+        self.assertEqual([store], list(opened.rglob(".DS_Store")))
+
     @LINKABLE
     def test_an_output_that_is_or_lies_below_a_link_to_nothing_is_refused_and_its_target_never_made(self) -> None:
         document = self.root / "plan.md"
