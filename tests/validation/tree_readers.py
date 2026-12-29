@@ -593,8 +593,8 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "skills/dotnet-format/scripts/dotnet_format_targets.py": {"changed_files": ENTRIES},
     # A fixture pull request's diff of its base commit against its head, as GitHub's diff endpoint gives one.
     "skills/ejryan89-code-review-core/scripts/review_canary.py": {"fixture_change": COMMITTED},
-    # The commits of a range that delete a path, a log's listing of their names given --full-history, --diff-merges, and
-    # --no-follow, options the policy does not read, so it stands for a checkout's bytes.
+    # The commits of a range that delete a path, a log's listing of their names given --full-history, --sparse,
+    # --diff-merges, and --no-follow, options the policy does not read, so it stands for a checkout's bytes.
     "skills/ejryan89-code-review-core/scripts/review_binaries.py": {"checkout_deletions": CHECKOUT},
     # A pull request's modes, read from GitHub's trees endpoint at a commit: the entries.
     "skills/ejryan89-code-review-core/scripts/pr_change.py": {"ChangeDetector._read_modes": ENTRIES},

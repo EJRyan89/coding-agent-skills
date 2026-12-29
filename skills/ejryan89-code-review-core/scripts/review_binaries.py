@@ -237,12 +237,16 @@ def checkout_deletions(
             found = client.output(
                 # log.showSignature would print a signature check's lines before the commit's name. Without the full
                 # history, git follows only the parent a merge took the path from, so it never lists a deletion on
-                # another; and it compares a merge with its parents only when told to.
+                # another; without sparse, it passes over a merge no parent in the range differs from, so it never
+                # lists one that drops a file only the base's side held; and it compares a merge with its parents only
+                # when told to, which also turns on the patch, whose text a converter the user configures would write.
                 [
                     "log",
                     "--no-show-signature",
                     "--full-history",
+                    "--sparse",
                     "--diff-merges=separate",
+                    "--no-patch",
                     "--format=%H",
                     "--diff-filter=D",
                     "--no-renames",

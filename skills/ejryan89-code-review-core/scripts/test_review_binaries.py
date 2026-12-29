@@ -313,6 +313,48 @@ def test_the_checkout_route_names_the_merge_that_took_the_base_s_deletion_in(tmp
     assert answers == {"tool.dll": Deletion("yes", merge)}, "the branch's merge deleted the file it holds again"
 
 
+def test_the_checkout_route_finds_a_merge_that_drops_the_base_s_file_which_the_base_then_deletes(
+    tmp_path: Path,
+) -> None:
+    branched(tmp_path)
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "the branch goes its own way")
+    git(tmp_path, "switch", "-q", "main")
+    add_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "merge", "-q", "--no-ff", "--no-commit", "main")
+    git(tmp_path, "rm", "-q", "-f", "tool.dll")
+    git(tmp_path, "commit", "-q", "-m", "merge the base in without the tool")
+    merge = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "switch", "-q", "main")
+    remove_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge the base in again", "main")
+    add_tool(tmp_path)
+    # No parent inside the range differs from the first merge at the path, so git finds that merge uninteresting.
+    answers = review_binaries.checkout_deletions(tmp_path, "main", "HEAD", ["tool.dll", "never.dll"])
+    assert answers == {"tool.dll": Deletion("yes", merge), "never.dll": Deletion("no", "")}
+
+
+def test_the_checkout_route_runs_no_text_converter_on_a_deleted_file(tmp_path: Path) -> None:
+    base = branched(tmp_path)
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    add_tool(tmp_path)
+    mark = tmp_path / "converted"
+    converter = tmp_path / "convert.py"
+    converter.write_text(f"open({str(mark)!r}, 'w').close()\n", encoding="utf-8")
+    command = f'"{Path(sys.executable).as_posix()}" "{converter.as_posix()}"'
+    git(tmp_path, "config", "diff.tool.textconv", command)
+    (tmp_path / ".git" / "info").mkdir(exist_ok=True)
+    (tmp_path / ".git" / "info" / "attributes").write_text("*.dll diff=tool\n", encoding="utf-8")
+    git(tmp_path, "show", removed)
+    assert mark.is_file(), "a patch of the deletion runs the converter"
+    mark.unlink()
+    answers = review_binaries.checkout_deletions(tmp_path, base, "HEAD", ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", removed)}
+    assert not mark.exists(), "the answer reads no patch"
+
+
 @pytest.mark.parametrize(
     ("setting", "value"),
     [("log.follow", "true"), ("log.diffMerges", "off"), ("log.diffMerges", "remerge"), ("diff.renames", "copies")],
