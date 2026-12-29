@@ -1,4 +1,22 @@
 {
   "start": "b1289a7b82837a0c0e4be048b81f00e8560592cc",
-  "runs": []
+  "runs": [
+    {
+      "date": "2026-12-29",
+      "agent": "codex",
+      "minutes": 8,
+      "outcome": "read",
+      "reported": 7,
+      "confirmed": 6,
+      "missed": 0,
+      "from": {
+        "risky": "b1289a7b82837a0c0e4be048b81f00e8560592cc"
+      },
+      "carried": {},
+      "to": "ff1b4906fbf99ee5813a0767a6a4de5a76bd5a61",
+      "whole": null,
+      "repeat": false,
+      "unread": []
+    }
+  ]
 }
