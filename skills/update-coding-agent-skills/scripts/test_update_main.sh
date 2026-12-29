@@ -198,17 +198,30 @@ expect_main_deployer "branch's deployer, failed"
 # A clone with neither main nor origin/main has no main to read the pin with, so nothing runs, and the stop names the
 # step past it.
 NO_MAIN="FAILED cannot read the pin with main's deploy.py: the clone has neither refs/heads/main nor"
-NO_MAIN+=" refs/remotes/origin/main; run 'git fetch origin' in the clone, whose origin must be the repository it was"
-NO_MAIN+=" cloned from, then retry"
-begin_case "no main to read the pin with"
-new_clone
-checkout_branch_deployer topic
-git_quiet -C "$CLONE" branch -D main
-git_quiet -C "$CLONE" update-ref -d refs/remotes/origin/main
-run_subject "$CLONE" main
-expect_failed "$NO_MAIN" "no main to read the pin with"
-[ "$OUTPUT" = "$NO_MAIN" ] || fail "no main to read the pin with: got: $OUTPUT"
-expect_nothing_run "no main to read the pin with"
+NO_MAIN+=" refs/remotes/origin/main; run 'git fetch origin main:refs/heads/main' in the clone, whose origin must be"
+NO_MAIN+=" the repository it was cloned from, then retry"
+# The step works as printed, and the retry deploys, in a clone whose refspec takes every branch and in a clone of one
+# other branch, whose refspec makes no origin/main and lets no branch track one.
+for branch in "*" topic; do
+  begin_case "no main to read the pin with, refspec for $branch"
+  new_clone
+  checkout_branch_deployer topic
+  git_quiet -C "$CLONE" config --replace-all remote.origin.fetch "+refs/heads/$branch:refs/remotes/origin/$branch"
+  git_quiet -C "$CLONE" branch -D main
+  git_quiet -C "$CLONE" update-ref -d refs/remotes/origin/main
+  run_subject "$CLONE" main
+  expect_failed "$NO_MAIN" "$CASE"
+  [ "$OUTPUT" = "$NO_MAIN" ] || fail "$CASE: got: $OUTPUT"
+  expect_nothing_run "$CASE"
+  STEP=${OUTPUT#*run \'}
+  STEP=${STEP%%\'*}
+  (cd "$CLONE" && bash -c "$STEP" 2>/dev/null) || fail "$CASE: the step failed: $STEP"
+  publish "change behind the step, refspec for $branch"
+  run_subject "$CLONE" main
+  expect_status 0 "$CASE, retried"
+  expect_deployed "$CASE, retried"
+  expect_main_deployer "$CASE, retried"
+done
 # origin/main is looked up exactly too: a tag whose own name is refs/remotes/origin/main, at the branch's commit, which
 # git's lookup rules would find for the absent refs/remotes/origin/main, never stands in for it.
 begin_case "no main, a tag named refs/remotes/origin/main"

@@ -110,9 +110,10 @@ SCANNED_CODE = (
     # this pattern takes every module under tests/ as well.
     "tests/*.py",
 )
-# The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
-# that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
-# which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
+# The rows that add nothing but those suites leave them out of the mutation gate's reach, and of the reach that decides
+# whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree, which no
+# mutant changes. Where such a suite imports or names a mutated module, or a row adds it beside suites that run the
+# changed file, as the check suite beside the toolchain suite, that keeps it there.
 # Limit: a fixture the captured-sample, corpus, runtime-canary, skill-evaluation, trigger, or runtime-prompt suite
 # reads, or a skill's file the runtime-needs or source-tree audit suite runs audit-skill on, a plugin suite builds a
 # plugin from, or the runtime-prompt suite renders a prompt from, is data a suite runs its module on, so a change to it
@@ -405,13 +406,14 @@ def skill_scripts_folder(path: str) -> str | None:
 
 
 def reached_suite_patterns(paths: list[str], *, whole_tree: bool = True) -> set[str]:
-    """The suite patterns CHANGE_REACHES adds for the changed paths, WHOLE_TREE_SUITES left out unless `whole_tree`."""
+    """The suite patterns CHANGE_REACHES adds for the changed paths, its rows that add only WHOLE_TREE_SUITES left out
+    unless `whole_tree`."""
     return {
         suite
         for changed, suites in CHANGE_REACHES
-        if any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in changed)
+        if (whole_tree or not set(suites) <= set(WHOLE_TREE_SUITES))
+        and any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in changed)
         for suite in suites
-        if whole_tree or suite not in WHOLE_TREE_SUITES
     }
 
 
@@ -421,8 +423,7 @@ def changed_suites(
     """The suites a change reaches: a changed suite; a suite that imports a changed module, directly or through
     others; a suite that names a changed file or one of those importers, by path or by an end of its path no other
     path in files ends with; a suite in the scripts/ of a skill one of them sits in; and the suites CHANGE_REACHES
-    adds, the WHOLE_TREE_SUITES among them only when `whole_tree`, though one that another of those ways reaches
-    stays."""
+    adds, as reached_suite_patterns reads it."""
     affected = set(paths) | importers(paths, python_imports(root, files))
     named = suites_naming(sorted(affected), suites, shared_suffixes(files))
     skills = {folder for path in affected if (folder := skill_scripts_folder(path))}

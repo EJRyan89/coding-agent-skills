@@ -11477,6 +11477,16 @@ LINE_SPLIT_FORMS = [
         "def f(path):\n    return path.read_text('utf-8', None, None).split('\\n')\n",
         id="read_text given newline None by position split at LF passes",
     ),
+    # Named unbound on its class, read_text takes the path first, so each other argument sits one slot later.
+    pytest.param(
+        "from pathlib import Path\n\n\ndef f(path):\n"
+        "    return Path.read_text(path, 'utf-8', None, '').split('\\n')  # read\n",
+        id="read_text unbound, keeping every line end by position",
+    ),
+    pytest.param(
+        "from pathlib import Path\n\n\ndef f(path):\n    return Path.read_text(path, 'utf-8', 'strict').split('\\n')\n",
+        id="read_text unbound, given errors and no newline, split at LF passes",
+    ),
     pytest.param(
         "def f(output):\n    return output.decode('utf-8').split('\\n')\n", id="a program's output decoded passes"
     ),
@@ -11530,6 +11540,21 @@ FRONTMATTER_TEXT_FORMS = [
         "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text('utf-8', None, None))"
         "  # read\n",
         id="read_text given newline None by position is refused",
+    ),
+    pytest.param(
+        "import frontmatter\nfrom pathlib import Path\n\n\ndef f(path):\n"
+        "    return frontmatter.parse(Path.read_text(path, 'utf-8', 'strict'))  # read\n",
+        id="read_text unbound, given errors and no newline, is refused",
+    ),
+    pytest.param(
+        "import frontmatter\nfrom pathlib import Path\n\n\ndef f(path):\n"
+        "    text = Path.read_text(path, 'utf-8', 'strict')\n    return frontmatter.parse(text)  # read\n",
+        id="a name bound to read_text unbound, given errors and no newline, is refused",
+    ),
+    pytest.param(
+        "import frontmatter\nfrom pathlib import Path\n\n\ndef f(path):\n"
+        "    return frontmatter.parse(Path.read_text(path, 'utf-8', None, ''))\n",
+        id="read_text unbound, keeping every line end by position, passes",
     ),
     pytest.param(
         "import frontmatter\n\n\ndef f(path, given):\n    return frontmatter.parse(path.read_text(**given))  # read\n",

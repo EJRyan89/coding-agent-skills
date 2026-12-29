@@ -1823,7 +1823,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
         # The plugin suites build this repository's plugins from every shipped skill's files, metadata, and agents, the
         # trigger suite reads each shipped skill's description, the runtime-prompt suite renders its samples from the
         # evaluation fixtures and the reviewers' instructions, and two suites read every skill's scripts for a name.
-        # None names what it reads, so each row is held to the files in those places, listed here.
+        # None names what it reads, so each row is held to the files in those places, listed here. The mutation gate's
+        # reach leaves the suites out, but for the check suite and a file that sets a tool floor, which it runs.
+        floors = {f"skills/ejryan89-skill-core/scripts/{name}.py" for name in ("pdf_tool", "python_floor")}
         plugins = tuple(f"tests/tools/test_plugin_{name}.py" for name in ("build", "canary", "release"))
         trigger = "tests/tools/test_trigger_scenarios.py"
         for suites, patterns in (
@@ -1847,7 +1849,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 with self.subTest(pattern=pattern):
                     self.assertTrue(read)
                     self.assertEqual([], [path for path in read if not set(suites) <= reached_suite_patterns([path])])
-                    self.assertFalse(set(suites) & reached_suite_patterns(read, whole_tree=False))
+                    text_alone = [path for path in read if path not in floors]
+                    self.assertFalse(set(suites) & reached_suite_patterns(text_alone, whole_tree=False))
         # The whole evaluation suite, one of the longest, is left to what imports or names a change.
         self.assertNotIn("tests/tools/test_skill_evals.py", reached_suite_patterns(["skills/a/SKILL.md"]))
         for path in ("docs/guide.md", "tools/new_tool.py", ".claude/skills/a/SKILL.md"):
@@ -1871,6 +1874,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path]))
                 self.assertFalse(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path], whole_tree=False))
+        # A row that adds one beside suites that run the changed file keeps it: the check suite runs the tool floors.
+        for path in ("tests/validation/toolchain.py", "requirements/requirements-dev.in"):
+            with self.subTest(path=path):
+                self.assertIn("tests/deployer/test_check.py", reached_suite_patterns([path], whole_tree=False))
 
     def test_a_change_to_the_root_conftest_or_pytest_s_settings_selects_every_python_suite_and_no_shell_suite(
         self,
