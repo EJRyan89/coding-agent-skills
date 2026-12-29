@@ -2902,7 +2902,8 @@ class ActorFieldTests(TrackerPipelineFixture):
         for node in (pull_node(1, author={}), pull_node(1, author={"login": ""}), pull_node(1, baseRef={})):
             with self.subTest(author=node["author"], base=node["baseRef"]), self.assertRaises(tp.CollectionError):
                 tp.tracker_item("example/one", node, self.archive)
-        for nodes in (None, False, 0, "", {}):
+        absent: tuple[Any, ...] = (None, False, 0, "", {})
+        for nodes in absent:
             refused = r"^example/one#1 decidingReviews\.nodes must be an array"
             with (
                 self.subTest("decidingReviews.nodes", value=nodes),

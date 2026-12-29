@@ -29,6 +29,7 @@ import console
 
 import file_lock
 import github_activity_report as report
+from atomic_file import replace_text
 from bounded_process import Finished
 from github_activity_report import (
     MAX_INTERVAL,
@@ -1916,7 +1917,7 @@ def test_two_runs_that_write_one_history_at_once_both_keep_their_rows(tmp_path: 
     recorded = report.read_history(history)
     history.unlink()
     first, second = ({key: row for key, row in recorded.items() if row.user == user} for user in ("octo", "lisa"))
-    went_on, replace, sleep = threading.Event(), report.replace_text, report.time.sleep
+    went_on, written = threading.Event(), threading.Event()
     refused: list[report.ReportFailure] = []
 
     def run() -> None:
@@ -1933,14 +1934,20 @@ def test_two_runs_that_write_one_history_at_once_both_keep_their_rows(tmp_path: 
         if threading.current_thread() is not other:
             other.start()
             went_on.wait()
-        replace(*arguments, **options)
+        replace_text(*arguments, **options)
 
-    def waited(seconds: float) -> None:
+    def waited(_seconds: float) -> None:
         went_on.set()
-        sleep(seconds)
+        written.wait()
 
-    with mock.patch.object(report, "replace_text", replaced), mock.patch.object(report.time, "sleep", waited):
-        report._record(history, first)
+    with (
+        mock.patch.object(report, "replace_text", replaced),
+        mock.patch("github_activity_report.time.sleep", waited),
+    ):
+        try:
+            report._record(history, first)
+        finally:
+            written.set()
         other.join()
     assert refused == []
     assert history_lines(history) == {key: line for key, line in rows.items() if not key.endswith(",mona")}
