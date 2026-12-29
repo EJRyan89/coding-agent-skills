@@ -355,9 +355,9 @@ class RecordingGitHub(GitHubClient):
         return [], 0
 
     @override
-    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
+    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[dict[str, bool], bool]:
         self.calls.append(("list_pull_commit_ids", repository, number))
-        return set(self.pull_commits[0]), self.pull_commits[1]
+        return dict.fromkeys(self.pull_commits[0], False), self.pull_commits[1]
 
     @override
     def list_path_commit_ids(self, repository: str, head: str, path: str) -> tuple[list[str], bool]:
