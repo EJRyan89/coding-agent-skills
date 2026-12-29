@@ -5,7 +5,9 @@ import io
 import stat
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from harness import DeployerTestCase, forward
@@ -96,6 +98,64 @@ class ConfigureTests(DeployerTestCase):
         self.assertIn("synthetic config write failure", result.output)
         self.assertEqual(before, self.digest())
         self.assertEqual([self.config_file().name], [path.name for path in self.config_file().parent.iterdir()])
+
+    def test_a_config_saved_before_the_last_answer_is_kept_and_the_change_refused(self) -> None:
+        self.make_source_json()
+        self.make_config()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        others = f"_source_id=test/skills\nREPOS_ROOT={forward(elsewhere)}\nUPDATE_CHANNEL=main\n".encode()
+        target = self.config_file()
+        original = target.read_bytes()
+
+        ask = configure._prompt
+
+        def saved_meanwhile(*arguments: Any) -> str | None:
+            target.write_bytes(others)
+            return ask(*arguments)
+
+        for name, before, arguments in (
+            ("a saved one", original, ()),
+            ("a saved one, reset", original, ("--reset",)),
+            ("a first one", None, ()),
+        ):
+            with self.subTest(name):
+                target.unlink()
+                if before is not None:
+                    target.write_bytes(before)
+                stdin = io.StringIO(f"{forward(elsewhere)}\n\n\n\n\n")
+                with mock.patch.object(configure, "_prompt", saved_meanwhile):
+                    result = self.run_command(
+                        partial(configure.run, list(arguments), self.paths, stdin=stdin),
+                        changes_home="the test saves another run's configuration during the prompts",
+                    )
+                self.assertEqual(1, result.code, result.output)
+                self.assertIn(
+                    f"ERROR: The configuration changed while you were answering: {forward(target)}\n"
+                    f"Nothing was saved. Run '{CONFIGURE_COMMAND_LINE}' again to answer from what it holds now.\n",
+                    result.output,
+                )
+                self.assertEqual(others, target.read_bytes())
+
+    def test_reset_writes_over_a_config_that_cannot_be_read(self) -> None:
+        self.make_source_json()
+        self.make_config()
+        target = self.config_file()
+        read_bytes = Path.read_bytes
+
+        def denied(path: Path) -> bytes:
+            if path == target:
+                raise PermissionError(13, "Permission denied", str(target))
+            return read_bytes(path)
+
+        def run() -> int:
+            stdin = io.StringIO(f"{forward(self.repos)}\nmain\n\n\n\n")
+            with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=denied):
+                return configure.run(["--reset"], self.paths, stdin=stdin)
+
+        result = self.run_command(run)
+        self.assertEqual(0, result.code, result.output)
+        self.assertIn("UPDATE_CHANNEL=main\n", target.read_text(encoding="utf-8"))
 
     def test_an_unreadable_existing_config_is_reported_as_a_failed_read_with_its_remedy(self) -> None:
         self.make_source_json()

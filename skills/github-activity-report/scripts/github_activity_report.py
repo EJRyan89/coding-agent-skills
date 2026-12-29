@@ -1206,13 +1206,25 @@ class Request:
     history_path: Path | None
 
 
+def _record(path: Path, counted: History) -> None:
+    """Lay `counted` over the rows the history file at `path` holds now, so a row another run wrote while this one
+    searched is kept, and raise a file that cannot be read or written as a ReportFailure. The file has no lock: two
+    runs that write in the same instant can still lose a row."""
+    history = {**read_history(path), **counted}
+    try:
+        target, mode = replaced_file(path)
+        replace_text(target, render_history(history), mode=mode)
+    except OSError as exc:
+        raise ReportFailure(f"History file {path} cannot be written: {exc}", "history") from exc
+
+
 def compare(client: GitHubSearchClient, request: Request, history: History, now: datetime) -> Comparison:
     """Search each user's activity and merge it into `history`. A user who is not in the request keeps their rows.
 
-    With a history file, each user's rows are written to it as soon as that user's searches succeed, and a user whose
-    searches fail is passed over, keeping the rows they had; UsersFailed names every such user once the others are
-    done, and stops the run at a failure RUN_STOPPING_KINDS names or a write that fails. Without one, the first user
-    who fails ends the run."""
+    With a history file, each user's rows are written to it (`_record`) as soon as that user's searches succeed, and a
+    user whose searches fail is passed over, keeping the rows they had; UsersFailed names every such user once the
+    others are done, and stops the run at a failure RUN_STOPPING_KINDS names or a write that fails. Without one, the
+    first user who fails ends the run."""
     today = now.astimezone(UTC).date()
     org, users, history_path = request.org, request.users, request.history_path
     labels = [month_label(first) for first in months_window(today, request.months)]
@@ -1225,7 +1237,14 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
         try:
             activity = collect_activity(client, org, user, request.months, today, pulled)
         except GitHubError as exc:
-            failure = GitHubError(f"{user}: {exc}", kind=exc.kind)
+            failure = GitHubError(
+                f"{user}: {exc}",
+                kind=exc.kind,
+                retryable=exc.retryable,
+                returncode=exc.returncode,
+                transient=exc.transient,
+                stderr=exc.stderr,
+            )
             if history_path is None:
                 raise failure from exc
             if exc.kind in RUN_STOPPING_KINDS:
@@ -1235,15 +1254,14 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
                 f"The searches for {user} failed; their months are not recorded, and the run goes on.", file=sys.stderr
             )
             continue
-        rows.update(_rows_of(activity, user, pulled, labels[-1], _captured_at(now)))
+        counted = _rows_of(activity, user, pulled, labels[-1], _captured_at(now))
+        rows.update(counted)
         warnings += _cap_warnings(activity.capped, f"for {user}, ")
         if history_path is not None:
             try:
-                target, mode = replaced_file(history_path)
-                replace_text(target, render_history(rows), mode=mode)
-            except OSError as exc:
-                written = ReportFailure(f"History file {history_path} cannot be written: {exc}", "history")
-                raise UsersFailed([*failures, written]) from exc
+                _record(history_path, counted)
+            except ReportFailure as exc:
+                raise UsersFailed([*failures, exc]) from exc
             print(f"Recorded {user}'s months in {history_path}.", file=sys.stderr)
     if failures:
         raise UsersFailed(failures)

@@ -48,7 +48,7 @@ HELD: dict[str, tuple[str, ...]] = {
     "review_state.update_state": (f"{CORE}/review_pipeline.py advance", f"{CORE}/review_pipeline.py enumerate"),
     "review_batches.enumerate_batch": (f"{CORE}/review_pipeline.py enumerate",),
     "dashboard_pipeline.collect": (f"{DASHBOARD} collect",),
-    "github_activity_report.compare": (ACTIVITY,),
+    "github_activity_report._record": (ACTIVITY,),
     "review_insights.write_report": (
         f"{INSIGHTS} report",
         f"{INSIGHTS} decide",

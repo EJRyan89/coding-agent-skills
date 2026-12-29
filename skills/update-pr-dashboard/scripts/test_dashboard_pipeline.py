@@ -33,6 +33,7 @@ import test_review_fixture as review_fixture
 from github_client import CommandResult, GitHubError, GitHubErrorKind
 from path_containment import without_extended_prefix
 from pr_change import ChangeDetector
+from process_identity import ProcessStatus
 from review_archive import commit_record
 from review_config import load_config, write_config
 from review_flags import add_flag
@@ -47,6 +48,7 @@ from review_records import (
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_permission_denial import makes_file_links
 from test_review_archive import unstatable
+from typed_fields import FieldError
 from update_pr_dashboard import TrackerError, normalize_pull_keys, update_dashboard_rows
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
@@ -2436,7 +2438,12 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
         def edit(raw: dict[str, Any], _: dict[str, Any]) -> None:
             raw["dashboard"]["author_names"] = {"bob": "Bob"}
 
-        with mock.patch.object(Path, "open", open_), mock.patch.object(time, "sleep", waits.append):
+        with (
+            mock.patch.object(Path, "open", open_),
+            mock.patch.object(time, "sleep", waits.append),
+            # Taking the lock starts the process probe, whose own wait for its command would be counted here.
+            mock.patch.object(review_io, "process_status", return_value=ProcessStatus(True, None)),
+        ):
             try:
                 result: Any = tp.rewrite_config(edit, config)
             except review_io.PersistenceError as error:
@@ -2455,6 +2462,150 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
         self.assertIsInstance(error, review_io.FileUnreadable)
         self.assertEqual(([0.01, 0.02, 0.04, 0.08, 0.16], 6), (waits, absences))
         self.assertEqual(before, self.config_path.read_bytes())
+
+
+# Another run's change of the configuration: it takes the lock, reads the file, says so, and writes once it is told to.
+OTHER_RUN = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+import review_io
+path = Path(sys.argv[1])
+with review_io.ResourceLock(path.parent / ".locks" / "config.lock", place="the code-review configuration"):
+    value = json.loads(path.read_text(encoding="utf-8"))
+    print("HELD", flush=True)
+    sys.stdin.readline()
+    value["dashboard"]["author_names"] = {"bob": "Bob"}
+    path.write_text(json.dumps(value), encoding="utf-8")
+"""
+
+
+class ConfigurationChangedByAnotherRunTests(TrackerPipelineFixture):
+    """Each command that changes part of the configuration reads and writes it under one lock, so of two runs at once
+    neither writes back what the other changed, and a save that takes no lock, such as an editor's, is refused over."""
+
+    COMMANDS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "override --set": ("override", "--set", "example/one#1=blocked"),
+        "repository --add": ("repository", "--add", "example/three"),
+        "repository --ignore": ("repository", "--ignore", "other/*"),
+    }
+
+    def test_each_change_waits_for_another_run_s_and_both_are_kept(self) -> None:
+        for name, arguments in self.COMMANDS.items():
+            with self.subTest(command=name):
+                self.configure()
+                self.track("example/one#1")
+                scripts = Path(review_io.__file__).parent
+                with subprocess.Popen(
+                    [sys.executable, "-B", "-c", OTHER_RUN, str(self.config_path), str(scripts)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                ) as other:
+                    self.assertEqual("HELD\n", cast(io.TextIOWrapper, other.stdout).readline())
+                    waits: list[float] = []
+
+                    def finish(
+                        seconds: float, other: subprocess.Popen[str] = other, waits: list[float] = waits
+                    ) -> None:
+                        waits.append(seconds)
+                        if len(waits) == 1:
+                            other.communicate("\n")
+
+                    # Without the probe, whose own wait for its command would sleep too, the only sleep is the lock's.
+                    with (
+                        mock.patch.object(review_io, "process_status", return_value=ProcessStatus(True, None)),
+                        mock.patch.object(time, "sleep", finish),
+                    ):
+                        code, out, err = self.run_main(*arguments)
+                    waited = len(waits)
+                    if not waited:
+                        finish(0)
+                self.assertEqual((1, 0, 0, ""), (waited, other.returncode, code, err), out)
+                after = load_config(self.config_path)
+                self.assertEqual({"bob": "Bob"}, after["dashboard"]["author_names"])
+                changed = {
+                    "override --set": after["dashboard"]["status_overrides"] == {"example/one#1": "blocked"},
+                    "repository --add": "example/three" in after["repository_sets"]["tracked"],
+                    "repository --ignore": after["dashboard"]["ignored_repositories"] == ["other/*"],
+                }
+                self.assertTrue(changed[name], after)
+
+    def test_a_change_the_lock_never_reaches_is_refused_and_writes_nothing(self) -> None:
+        before = self.config_path.read_bytes()
+        lock = self.config_path.parent / ".locks" / "config.lock"
+
+        def brief(_: Path) -> review_io.ResourceLock:
+            return review_io.ResourceLock(lock, place="the code-review configuration", timeout_seconds=0.01)
+
+        with review_config.config_lock(self.config_path), mock.patch.object(tp, "config_lock", brief):
+            result = self.run_main("repository", "--add", "example/three")
+        self.assertEqual((1, f"FAILED Timed out waiting for lock {lock}: another review holds it\n", ""), result)
+        self.assertEqual(before, self.config_path.read_bytes())
+
+    def test_an_editor_s_save_before_the_write_is_kept_and_the_change_refused(self) -> None:
+        # An editor takes no lock, so only a second read finds its save.
+        edited = self.config_path.read_text(encoding="utf-8").replace("reviewer", "someone", 1).encode() + b"\n"
+        real, held = review_config.selected_repository_set, self.config_path.parent / ".locks" / "config.lock"
+
+        def saved_meanwhile(*arguments: Any, **keywords: Any) -> str:
+            if held.exists():  # the change itself, not the trial of it before the lock
+                self.config_path.write_bytes(edited)
+            return real(*arguments, **keywords)
+
+        with mock.patch.object(tp, "selected_repository_set", saved_meanwhile):
+            result = self.run_main("repository", "--add", "example/three")
+        self.assertEqual(
+            (
+                1,
+                f"FAILED {self.config_path} changed while this change was being made, so nothing was written; run the "
+                "command again\n",
+                "",
+            ),
+            result,
+        )
+        self.assertEqual(edited, self.config_path.read_bytes())
+
+    @LINKABLE
+    def test_a_link_to_the_configuration_takes_the_lock_of_the_file_it_leads_to(self) -> None:
+        link = self.root / "elsewhere" / "linked.json"
+        link.parent.mkdir()
+        link.symlink_to(self.config_path)
+        self.assertEqual(
+            review_config.config_lock(self.config_path).directory, review_config.config_lock(link).directory
+        )
+
+    def test_a_change_refused_for_what_it_asks_leaves_the_folder_as_it_was(self) -> None:
+        refused = {
+            "an override the tracker does not hold": ("override", "--set", "example/one#1=blocked"),
+            "an override that is not set": ("override", "--clear", "example/one#1"),
+            "a repository already in the set": ("repository", "--add", "example/one"),
+            "a repository not ignored": ("repository", "--unignore", "other/*"),
+        }
+        (self.root / "asked").mkdir()
+        self.config_path = self.config_path.replace(self.root / "asked" / "config.json")
+        before = self.config_path.read_bytes()
+        for name, arguments in refused.items():
+            with self.subTest(name):
+                code, out, _ = self.run_main(*arguments)
+                self.assertEqual((1, "FAILED "), (code, out[:7]), out)
+                self.assertEqual([self.config_path], list(self.config_path.parent.iterdir()))
+                self.assertEqual(before, self.config_path.read_bytes())
+
+    def test_a_configuration_no_change_can_be_made_to_leaves_its_folder_as_it_was(self) -> None:
+        # Each is refused before the lock, whose folder would otherwise be left beside a file nothing was written to.
+        for name, content in (("missing", None), ("not JSON", b"{"), ("not a configuration", b"{}")):
+            with self.subTest(name):
+                folder = self.root / name
+                folder.mkdir()
+                self.config_path = folder / "config.json"
+                if content is not None:
+                    self.config_path.write_bytes(content)
+                before = {path: path.read_bytes() for path in folder.iterdir()}
+                code, out, _ = self.run_main("repository", "--add", "example/three")
+                self.assertEqual((1, "FAILED "), (code, out[:7]), out)
+                self.assertEqual(before, {path: path.read_bytes() for path in folder.iterdir()})
 
 
 class ConfigurationInsideASkillsDirectoryTests(TrackerPipelineFixture):
@@ -2682,46 +2833,61 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual((None, []), self.baseline(self.records(), None, "2026-03-04T00:00:00Z"))
 
 
-class ActorFieldTests(unittest.TestCase):
-    """The logins and profile names a pull-request node gives: one of the wrong kind is skipped or None, never a
-    refusal, since GitHub gives a team or a deleted account no login and many accounts no name."""
+class ActorFieldTests(TrackerPipelineFixture):
+    """The logins and profile names a pull-request node gives: a team, a deleted account, and an account with no name
+    are the absences GitHub answers with, and anything else that is no name fails its repository."""
 
-    # Each actor of the wrong kind, or whose login is of the wrong kind: none can name the configured user.
-    WRONG_ACTORS: tuple[Any, ...] = (
-        {},
-        {"login": None},
-        {"login": ""},
-        {"login": " "},
-        {"login": 5},
-        {"login": True},
-        {"login": ["ada"]},
-        {"login": {"login": "ada"}},
-        None,
-        "ada",
-        ["ada"],
-        7,
-    )
+    def requested(self, *actors: Any) -> list[str]:
+        """The logins of the review requests of `actors`, between two well-formed ones."""
+        nodes = [{"requestedReviewer": actor} for actor in ({"login": "ada"}, *actors, {"login": "grace"})]
+        requests = {"pageInfo": {"hasNextPage": False}, "nodes": nodes}
+        return tp._complete_logins(requests, "requestedReviewer", "review requests")
 
-    def test_a_login_of_the_wrong_kind_is_skipped(self) -> None:
-        for actor in self.WRONG_ACTORS:
-            with self.subTest(actor=actor):
-                requests = {
-                    "pageInfo": {"hasNextPage": False},
-                    "nodes": [
-                        {"requestedReviewer": {"login": "ada"}},
-                        {"requestedReviewer": actor},
-                        {"requestedReviewer": {"login": "grace"}},
-                    ],
-                }
-                self.assertEqual(
-                    ["ada", "grace"], tp._complete_logins(requests, "requestedReviewer", "review requests")
-                )
+    def test_a_team_and_a_deleted_reviewer_are_passed_over(self) -> None:
+        self.assertEqual(["ada", "grace"], self.requested({}, None))
 
-    def test_a_profile_name_of_the_wrong_kind_is_none(self) -> None:
+    def test_a_malformed_reviewer_is_refused_never_passed_over(self) -> None:
+        malformed: tuple[Any, ...] = (
+            *({"login": login} for login in (None, "", " ", 5, True, ["ada"], {"login": "ada"})),
+            *("ada", ["ada"], 7, False),
+        )
+        for actor in malformed:
+            with self.subTest(actor=actor), self.assertRaises(FieldError):
+                self.requested(actor)
+
+    def test_an_absent_or_blank_profile_name_is_none(self) -> None:
         self.assertEqual("Ada Lovelace", tp._profile_name("  Ada Lovelace "))
-        for value in (None, "", "  ", 5, True, 1.5, ["Ada"], {"name": "Ada"}):
+        for value in (None, "", "  "):
             with self.subTest(value=value):
                 self.assertIsNone(tp._profile_name(value))
+
+    def test_a_malformed_profile_name_is_refused_never_read_as_none(self) -> None:
+        for value in (5, True, False, 1.5, ["Ada"], [], {"name": "Ada"}):
+            with self.subTest(value=value), self.assertRaises(FieldError):
+                tp._profile_name(value)
+
+    def test_a_malformed_name_fails_its_repository_naming_the_pull_request(self) -> None:
+        requests = {"pageInfo": {"hasNextPage": False}, "nodes": [{"requestedReviewer": {"login": 5}}]}
+        cases: tuple[tuple[dict[str, Any], str], ...] = (
+            ({"reviewRequests": requests}, "actor.login"),
+            ({"author": {"login": "ada", "name": 5}}, "author.name"),
+        )
+        for changes, field in cases:
+            with self.subTest(field=field):
+                self.github.pages = {"example/one": [page([pull_node(1, **changes)])], "example/two": [page([])]}
+                code, out, err = self.run_main("collect", "--output", str(self.input))
+                self.assertEqual((1, ""), (code, err))
+                self.assertTrue(out.startswith(f"REPOSITORY_FAILED example/one example/one#1 {field} must be "), out)
+                self.assertFalse(self.input.exists())
+
+    def test_a_pull_request_number_that_is_true_is_refused_before_anything_is_asked_about_it(self) -> None:
+        crowded = {"pageInfo": {"hasNextPage": True}, "nodes": []}
+        node = {**pull_node(1, reviewRequests=crowded), "number": True}
+        self.github.pages = {"example/one": [page([node])], "example/two": [page([])]}
+        code, out, err = self.run_main("collect", "--repository", "example/one", "--output", str(self.input))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith("REPOSITORY_FAILED example/one "), out)
+        self.assertEqual([], [call for call in self.github.calls if "number=True" in call or "number=true" in call])
 
 
 class OverrideTests(TrackerPipelineFixture):

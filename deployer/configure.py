@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import TextIO
 
-from atomic_file import replaced_file
+from atomic_file import read_refusals, replaced_file, while_refused
 
 from . import config, fsops, platform_support, source
 from .arguments import CONFIGURE_COMMAND, PROG, parse_command
@@ -47,6 +48,17 @@ def _prompt(key: str, description: str, current: str, stdin: TextIO) -> str | No
     return value if value else current
 
 
+def _saved(path: Path) -> bytes | str | None:
+    """What the configuration at `path` holds, the reason it cannot be read, which --reset writes over, or None where
+    none is saved."""
+    if not config.is_saved(path):
+        return None
+    try:
+        return while_refused(path.read_bytes, read_refusals(replaced=True))
+    except OSError as exc:
+        return str(exc)
+
+
 def run(arguments: list[str], paths: Paths, stdin: TextIO | None = None) -> int:
     """`python deploy.py configure` with these arguments."""
     namespace = parse_command([CONFIGURE_COMMAND, *arguments])
@@ -63,8 +75,9 @@ def execute(namespace: argparse.Namespace, paths: Paths, stdin: TextIO | None = 
         config_file = paths.config_file(source_id)
         existing: dict[str, str] = {}
         dropped: list[str] = []
-        # Checked with --reset too, which would otherwise ask every question and then fail to write over it.
-        if config.is_saved(config_file) and not reset:
+        # Read with --reset too, which would otherwise ask every question and then fail to write over it.
+        saved = _saved(config_file)
+        if saved is not None and not reset:
             existing = config.read(config_file, source_id, dropped)
         config.refuse_link_to_nothing(config_file, "write the configuration")
         print("")
@@ -92,6 +105,12 @@ def execute(namespace: argparse.Namespace, paths: Paths, stdin: TextIO | None = 
             config.validate_directories(config.parse(content, source_id))
         except DeployError as exc:
             raise DeployError(*exc.lines, ANSWER_AGAIN) from exc
+        # Another run, or an editor, may have saved one while this one waited for its answers.
+        if _saved(config_file) != saved:
+            raise DeployError(
+                f"ERROR: The configuration changed while you were answering: {platform_support.normalize(config_file)}",
+                f"Nothing was saved. Run '{PROG} {CONFIGURE_COMMAND}' again to answer from what it holds now.",
+            )
         # The directory is made only for the write, so a run that stops before it leaves a fresh home as it was.
         fsops.make_directories(config_file.parent)
         # A saved configuration that is a link, such as one into a dotfiles folder, stays one.

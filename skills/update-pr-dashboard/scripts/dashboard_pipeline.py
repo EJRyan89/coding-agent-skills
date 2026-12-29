@@ -54,7 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import calendar_date
 import json_writer
-from atomic_file import refuse_unwritable
+from atomic_file import read_refusals, refuse_unwritable, while_refused
 from flat_text import flat_text, single_line
 from github_client import GitHubError
 from path_containment import resolved_path
@@ -65,6 +65,7 @@ from review_config import (
     DASHBOARD_AI_REVIEW_MISSING,
     DEFAULT_CONFIG_NAME,
     ConfigurationError,
+    config_lock,
     default_config_path,
     ignored_repository_match,
     load_config,
@@ -112,7 +113,8 @@ from update_pr_dashboard import (
 
 # Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for the skill.
 WRITES_OUTSIDE_WORKSPACE = (
-    "the code-review configuration, in the home folder, and the dashboard file and its record, where it names them"
+    "the code-review configuration and its lock, in the home folder, and the dashboard file and its record, where it "
+    "names them"
 )
 # One query per page of 50 open pull requests. A pull request with more than 100 review requests has that connection
 # read again, whole, by `CONNECTION_QUERIES`, so no item is tracked from partial data. The user's latest review is read
@@ -275,7 +277,7 @@ def complete_connections(github: GitHubClient, repository: str, node: Any, login
     """The pull-request node with each review-request connection that has another page replaced by every node of it,
     and its reviews by `login` replaced by `_every_user_review` when the latest one leaves the user's review untold,
     each read through `github`; a node of an unexpected shape is returned as it is, for `tracker_item` to refuse."""
-    if not isinstance(node, dict) or not isinstance(node.get("number"), int):
+    if not isinstance(node, dict) or type(node.get("number")) is not int:
         return node
     owner, name = repository.split("/", 1)
     completed = dict(node)
@@ -372,20 +374,18 @@ def _complete_logins(connection: dict[str, Any], key: str, what: str) -> list[st
     logins = []
     for node in connection["nodes"]:
         actor = node[key]
-        # A team review request has no login and can never name the configured user.
-        try:
-            logins.append(READ.string(READ.json_object(actor, "actor").get("login"), "actor.login"))
-        except FieldError:
+        # A team review request, which answers with no field, and a deleted reviewer can never name the configured user.
+        if actor is None or actor == {}:
             continue
+        logins.append(READ.string(READ.json_object(actor, "actor").get("login"), "actor.login"))
     return logins
 
 
 def _profile_name(value: Any) -> str | None:
-    """An author's profile name, trimmed, or None when the author has none."""
-    try:
-        return READ.string(value, "author.name").strip()
-    except FieldError:
+    """An author's profile name, trimmed, or None when the author has none or a blank one."""
+    if value is None:
         return None
+    return READ.string(value, "author.name", empty=True).strip() or None
 
 
 def tracker_item(
@@ -433,7 +433,7 @@ def tracker_item(
             "user_review_id": latest["id"] if latest else None,
             "user_review_decision": deciding["state"] if deciding else None,
         }
-    except CollectionError as exc:
+    except (CollectionError, FieldError) as exc:
         raise CollectionError(f"{repository}#{node.get('number')} {exc}") from exc
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise CollectionError(f"{repository} pull-request data has an unexpected shape") from exc
@@ -822,14 +822,33 @@ def rewrite_config(edit: Callable[[dict[str, Any], dict[str, Any]], None], confi
     is not written either. The write replaces the file the configuration path leads to, through any symbolic link, and
     keeps that file's mode. The read is marked `replaced`, since a concurrent change replaces the configuration, so on
     Windows a read that meets that replace waits out the name hidden for a moment rather than failing. A configuration
-    inside a skills directory is refused, as `review_config.py write` refuses one, before anything is read."""
+    inside a skills directory is refused, as `review_config.py write` refuses one, before anything is read.
+
+    The configuration's lock (`config_lock`) is held from the read `edit` changes to the write, so of two runs at once
+    neither writes back what the other changed. An editor takes no lock: a file that changed since that read is
+    refused, writing nothing, and only a save between the second read and the replace is lost. `edit` runs twice,
+    first on a copy before the lock is taken, since the lock makes a folder beside the configuration, which a refused
+    change leaves as it was."""
     path = config_path or default_config_path()
     refuse_configuration_in_skills_directory(path)
     target, mode = replacement(path, "the configuration change")
-    raw = read_json(path, replaced=True)
-    edit(raw, validate_config(raw))
-    atomic_write_json(target, raw, validator=validate_config, mode=mode)
+    trial = read_json(path, replaced=True)
+    edit(trial, validate_config(trial))
+    validate_config(trial)
+    with config_lock(path):
+        before = _configuration_bytes(path)
+        raw = read_json(path, replaced=True)
+        edit(raw, validate_config(raw))
+        if _configuration_bytes(path) != before:
+            raise ConfigurationError(
+                f"{path} changed while this change was being made, so nothing was written; run the command again"
+            )
+        atomic_write_json(target, raw, validator=validate_config, mode=mode)
     return path
+
+
+def _configuration_bytes(path: Path) -> bytes:
+    return while_refused(path.read_bytes, read_refusals(replaced=True))
 
 
 def change_overrides(
@@ -884,6 +903,7 @@ def add_repositories(
 
     def edit(raw: dict[str, Any], config: dict[str, Any]) -> None:
         nonlocal chosen
+        added.clear()
         chosen = selected_repository_set(config, repository_set=repository_set, operation="update-pr-dashboard")
         if chosen not in config["repository_sets"]:
             raise ConfigurationError(f"Unknown repository set: {chosen}")

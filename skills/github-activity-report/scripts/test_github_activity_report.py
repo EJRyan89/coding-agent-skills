@@ -1843,6 +1843,62 @@ def test_a_group_without_a_history_stops_at_the_first_failed_user() -> None:
     assert not [query for query in github.queries if "author:mona " in query or "author:lisa " in query]
 
 
+def test_a_users_failure_keeps_every_field_of_ghs_own(tmp_path: Path) -> None:
+    original = GitHubError(
+        "gh failed", kind="rate_limit", retryable=True, returncode=4, transient=True, stderr="gh: every line\nit wrote"
+    )
+    for history in (None, tmp_path / "activity.csv"):
+        request = report.Request("acme", ["octo"], 3, "commits", history)
+        with (
+            mock.patch.object(report, "collect_activity", side_effect=original),
+            contextlib.redirect_stderr(io.StringIO()),
+            pytest.raises((GitHubError, report.UsersFailed)) as caught,
+        ):
+            report.compare(GitHubSearchClient(group_github(), Recorder()), request, {}, at(TODAY))
+        failure = caught.value.failures[0] if isinstance(caught.value, report.UsersFailed) else caught.value
+        assert str(failure) == "octo: gh failed"
+        assert {**vars(failure)} == vars(original)
+
+
+def test_rows_another_run_records_during_the_searches_are_kept(tmp_path: Path) -> None:
+    # The run reads the history before its searches, which take minutes, and wrote back what it had read then.
+    history = tmp_path / "activity.csv"
+    github = trio_github()
+    assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    collect, meanwhile = report.collect_activity, list[int]()
+
+    def overlapped(*arguments: Any) -> Activity:
+        if not meanwhile:
+            meanwhile.append(0)
+            other = ["--org", "acme", "--user", "lisa", "--months", "3", "--history", str(history)]
+            meanwhile[0] = run_group(other, github, at(TODAY))[0]
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", overlapped):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, meanwhile) == (0, [0]), stdout
+    assert COMPARISON in stdout
+    assert {key.split(",")[1] for key in history_lines(history)} == {"octo", "mona", "lisa"}
+
+
+def test_a_history_that_stops_being_one_during_the_searches_is_kept_and_ends_the_run(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github = trio_github()
+    assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    collect = report.collect_activity
+
+    def overwritten(*arguments: Any) -> Activity:
+        history.write_text("notes of the user's\n", encoding="utf-8")
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", overwritten):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
+    assert (code, stdout.count("\n")) == (1, 1), stdout
+    assert stdout.startswith(f"FAILED History file {history} does not start with the header "), stdout
+    assert stdout.endswith(" [history]\n")
+    assert history.read_text(encoding="utf-8") == "notes of the user's\n"
+
+
 def test_a_failure_of_the_token_or_the_machine_stops_the_run_keeping_the_users_saved_before_it(tmp_path: Path) -> None:
     history = tmp_path / "activity.csv"
     github = trio_github()

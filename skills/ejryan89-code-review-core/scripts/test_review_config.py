@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, override
@@ -22,15 +23,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import file_presence
 import review_config
 import review_flags
+import review_io
 import review_records
 import review_run
 import skill_roots
 from executable_locator import RelativeEnvironmentPath
 from flat_text import flat_text
 from git_client import GitError, GitResult
+from process_identity import ProcessStatus
 from review_config import (
     ConfigurationError,
     ConfigurationFieldError,
+    config_lock,
     default_manifest_path,
     load_config,
     resolve_repositories,
@@ -118,6 +122,51 @@ class ConfigurationReplacedForAMomentTests(unittest.TestCase):
         ):
             load_config(self.path)
         self.assertEqual(BACK_OFF, waits)
+
+
+class ConfigurationLockTests(unittest.TestCase):
+    """`write_config` replaces the whole file under the lock every change to part of it reads and writes under."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve() / "review config"
+        self.root.mkdir()
+        self.path = self.root / "config.json"
+
+    def test_a_write_waits_for_the_change_that_holds_the_lock_and_then_stands(self) -> None:
+        write_config(valid_config(), self.path)
+        held, waits = config_lock(self.path), list[float]()
+
+        def release(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 1:
+                self.path.write_bytes(b"the change of the run that held the lock")
+                held.__exit__(None, None, None)
+
+        held.__enter__()
+        # Without the probe, whose own wait for its command would sleep too, the only sleep is the lock's.
+        with (
+            mock.patch.object(review_io, "process_status", return_value=ProcessStatus(True, None)),
+            mock.patch.object(time, "sleep", release),
+        ):
+            written = write_config({**valid_config(), "github_login": "later"}, self.path)
+        self.assertEqual(1, len(waits))
+        self.assertEqual("later", written["github_login"])
+        self.assertEqual(written, load_config(self.path))
+
+    def test_a_write_makes_the_folder_of_a_first_configuration(self) -> None:
+        path = self.root / "not made" / "yet" / "config.json"
+        self.assertEqual(write_config(valid_config(), path), load_config(path))
+
+    def test_a_write_refused_over_a_read_only_file_leaves_its_folder_as_it_was(self) -> None:
+        self.path.write_text(json.dumps(valid_config()), encoding="utf-8")
+        self.path.chmod(0o444)
+        self.addCleanup(self.path.chmod, 0o644)
+        with self.assertRaisesRegex(PersistenceError, "^Cannot atomically replace .*read-only"):
+            write_config(valid_config(), self.path)
+        self.assertEqual([self.path], list(self.root.iterdir()))
 
 
 class ConfigCommandTests(unittest.TestCase):
