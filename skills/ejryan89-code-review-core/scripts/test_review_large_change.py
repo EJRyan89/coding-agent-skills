@@ -409,7 +409,7 @@ class FilesApiTests(LargeChangeFixture):
             {path: parsed[path]["added"] for path in ("docs/design.docx", "docs/new_design.docx")},
         )
         self.assertIn("--- a/docs/d.docx\n+++ b/docs/design.docx\n", diff)
-        self.assertIn("[-deleted-]\n--- /dev/null\n+++ b/docs/new_design.docx\n", diff)
+        self.assertIn("embedded objects and files\n--- /dev/null\n+++ b/docs/new_design.docx\n", diff)
         self.assertIn(
             "diff --git a/assets/logo.png b/assets/logo2.png\nrename from assets/logo.png\nrename to assets/logo2.png\n"
             "diff --git",

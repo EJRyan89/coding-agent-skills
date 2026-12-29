@@ -8,7 +8,9 @@ as the parser reaches it; see `ExtractionRefused`.
 Each extracted line starts with its place in the document, `[P<n>]` for the body's n-th block (a paragraph or a
 whole table, every paragraph counted, empty ones included) and `[P<n> R<r>]` for a table's r-th row, so a finding on
 a line points back into the document. Tracked changes stay in the line of the paragraph or row that holds them, as
-`{+inserted+}` and `[-deleted-]`.
+`{+inserted+}` and `[-deleted-]`. A symbol is shown as its character code and font, an equation as its text and its
+structure, and a field that draws either as its code, each in the line that holds it; any of them, or text that is not
+blank, outside every paragraph and table cell refuses the document.
 
 The standard library cannot read a PDF's text, so a `.pdf` is read by `pdftotext`, an optional tool: absent, the
 document is refused with a reason that names it, so the review is incomplete rather than silently partial. It is given
@@ -79,6 +81,46 @@ MATCH_STEPS = 2_000_000
 MAIN_PART = "word/document.xml"
 STYLES_PART = "word/styles.xml"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main "
+MATH = "http://schemas.openxmlformats.org/officeDocument/2006/math "
+# The namespaces Strict Open XML, one of the formats Word saves, gives the same names, each read as its usual one.
+STRICT_NAMESPACES = {
+    "http://purl.oclc.org/ooxml/wordprocessingml/main ": WORD,
+    "http://purl.oclc.org/ooxml/officeDocument/math ": MATH,
+}
+# The root element of each part the reader takes.
+ROOTS = {MAIN_PART: WORD + "document", STYLES_PART: WORD + "styles"}
+RUNS = frozenset({WORD + "r", MATH + "r"})
+TEXTS = frozenset({WORD + "t", WORD + "delText", MATH + "t"})
+INSTRUCTIONS = frozenset({WORD + "instrText", WORD + "delInstrText"})
+SYMBOL_EXTENDED = "http://schemas.microsoft.com/office/word/2015/wordml/symex "
+# Each element that shows a character of a named font, and the namespace of its attributes: the later one is for a
+# character code past four digits, such as an emoji's.
+SYMBOLS = {WORD + "sym": WORD, SYMBOL_EXTENDED + "symEx": SYMBOL_EXTENDED}
+EQUATION = MATH + "oMath"
+# The kinds of field that draw what their code says, which their stored result may not hold.
+DRAWN_FIELDS = frozenset({"SYMBOL", "EQ"})
+# What a field's code starts with: the word that names its kind, or the one character of a code that starts with none,
+# such as a formula's `=`.
+FIELD_NAME = re.compile(r"\s*([A-Za-z]+|\S)")
+SYMBOL_FIELD = re.compile(r"\s*SYMBOL\s+(?:0x([0-9a-f]{1,6})|([0-9]{1,7}))(?!\S)", re.IGNORECASE)
+FIELD_FONT = re.compile(r'\\f\s*(?:"([^"]*)"|([^\s"\\]+))', re.IGNORECASE)
+# Where a symbol font keeps the characters a code of one byte names.
+SYMBOL_FONT_CHARACTERS = 0xF000
+# The elements a tracked formatting change keeps the former properties in, which are not the document's now.
+FORMER_PROPERTIES = frozenset(
+    WORD + name
+    for name in (
+        "numberingChange",
+        "pPrChange",
+        "rPrChange",
+        "sectPrChange",
+        "tblGridChange",
+        "tblPrChange",
+        "tblPrExChange",
+        "tcPrChange",
+        "trPrChange",
+    )
+)
 # Markup compatibility: a fallback repeats its choice's content for older readers, so its text would be read twice.
 FALLBACK = "http://schemas.openxmlformats.org/markup-compatibility/2006 Fallback"
 LABEL = re.compile(r"\[(?:P(\d+)(?: R(\d+))?|p(\d+) l(\d+))\] ")
@@ -100,7 +142,11 @@ EXTRACTED_NOTES = {
     "docx": (
         "extracted: the text of this Word document, one line per paragraph or table row, each starting with its "
         "place in the document: [P<paragraph>] or [P<paragraph> R<table row>]; tracked changes show as {{+inserted+}} "
-        "and [-deleted-]"
+        "and [-deleted-], a symbol as [symbol <code> of font <name>], its character code in that font, an equation "
+        "as [equation ...], its text and its structure by Office Math's element names, and a field that draws either "
+        "as [field <code>], its code; not extracted: headers, footers, footnotes, endnotes, comments, link targets, "
+        "images, charts, diagrams, drawn text outside a text box, the code of any other field, what a field shows but "
+        "stores no result for, such as a button's text or a form field's choice, and embedded objects and files"
     ),
     "pdf": (
         "extracted: the text of this PDF as pdftotext reads it, one line per line of text in the order the PDF draws "
@@ -326,12 +372,28 @@ def _checked(data: bytes, part: str) -> bytes:
     return data
 
 
+def _usual(name: str) -> str:
+    """An element's or attribute's name, a Strict Open XML one as the usual name for the same thing."""
+    namespace, space, local = name.rpartition(" ")
+    return STRICT_NAMESPACES.get(namespace + space, namespace + space) + local
+
+
 def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> None:
     """Parse a part `_checked` passed with expat, whose own handlers refuse a document type and an entity too, and
-    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused first."""
+    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused first, and a root that
+    is not the part's own before any handler is called. The handlers are given Strict names as the usual ones."""
+    opened = False
 
     def refuse(*_: object) -> int:
         raise ExtractionRefused(f"{part} declares a document type or an entity")
+
+    def started(name: str, attributes: dict[str, str]) -> None:
+        nonlocal opened
+        name = _usual(name)
+        if not opened and name != ROOTS[part]:
+            raise ExtractionRefused(f"{part} has a root element this reader does not know")
+        opened = True
+        start(name, {_usual(attribute): value for attribute, value in attributes.items()})
 
     try:
         long_namespace = declares_long_namespace(data)
@@ -346,8 +408,8 @@ def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> Non
     parser.StartDoctypeDeclHandler = refuse
     parser.EntityDeclHandler = refuse
     parser.ExternalEntityRefHandler = refuse
-    parser.StartElementHandler = start
-    parser.EndElementHandler = end
+    parser.StartElementHandler = started
+    parser.EndElementHandler = lambda name: end(_usual(name))
     parser.CharacterDataHandler = text
     parser.buffer_text = True
     try:
@@ -363,8 +425,13 @@ def _heading_styles(data: bytes) -> dict[str, int]:
     outline: dict[str, int] = {}
     based: dict[str, str] = {}
     current: list[str | None] = [None]
+    former = 0  # former properties open around the current element
 
     def start(name: str, attributes: dict[str, str]) -> None:
+        nonlocal former
+        former += name in FORMER_PROPERTIES
+        if former:
+            return
         if name == WORD + "style":
             current[0] = attributes.get(WORD + "styleId") if attributes.get(WORD + "type") == "paragraph" else None
             return
@@ -380,6 +447,8 @@ def _heading_styles(data: bytes) -> dict[str, int]:
             outline[style] = level
 
     def end(name: str) -> None:
+        nonlocal former
+        former -= name in FORMER_PROPERTIES
         if name == WORD + "style":
             current[0] = None
 
@@ -461,6 +530,191 @@ class _Block:
         return text
 
 
+def _outside() -> ExtractionRefused:
+    return ExtractionRefused(f"{MAIN_PART} holds text outside a paragraph or a table cell")
+
+
+def _symbol(code: str, font: str) -> str:
+    return f"[symbol {code} of font {font}]"
+
+
+def _named_characters(code: str) -> frozenset[str]:
+    """What the line would show for each form Word stores the character a `SYMBOL` field's code names in: the
+    character itself, or a symbol of the code's font."""
+    match = SYMBOL_FIELD.match(code)
+    if match is None:
+        return frozenset()
+    number = int(match[1], 16) if match[1] else _number(match[2])
+    if number is None or number > sys.maxunicode:
+        return frozenset()
+    numbers = [number]
+    shown = set()
+    if number < 256:
+        numbers.append(SYMBOL_FONT_CHARACTERS + number)
+        shown.add(bytes([number]).decode("cp1252", "ignore"))
+    font = FIELD_FONT.search(code)
+    for each in numbers:
+        shown.add(chr(each))
+        if font is not None:
+            shown.add(_symbol(f"{each:04X}", font[1] or font[2] or ""))
+    return frozenset(shown)
+
+
+@dataclass
+class _Field:
+    """One open field. Its code is read until a separator, its end, or the end of the paragraph it is in."""
+
+    simple: bool  # a `w:fldSimple`, whose code is an attribute
+    # Each piece of its code: its place in what is held, and whether a tracked change added or removed it.
+    code: list[tuple[int, bool, bool]] = field(default_factory=list)
+    reading: bool = True  # its code is being read
+    passed: bool = False  # its code went on past its paragraph, and is of a kind that is not shown
+    # Where its result starts, and the result that says no more than its code does.
+    result: tuple[list[str], int] | None = None
+    named: frozenset[str] = frozenset()
+
+
+class _Fields:
+    """The fields open around the current element, and what stands in a code still being read, held back from its line
+    until the code says whether the field is one of `DRAWN_FIELDS`."""
+
+    def __init__(self) -> None:
+        self.open: list[_Field] = []
+        self.reading: list[_Field] = []  # the open fields whose code is being read, the innermost last
+        self.passed = 0  # the open fields whose code went on past its paragraph
+        self.held: list[str] = []
+
+    def add(self, block: _Block, text: str) -> None:
+        if self.reading:
+            self.held.append(text)
+        else:
+            block.add(text)
+
+    def parts(self, block: _Block) -> list[str]:
+        """What the next text of the line is added to."""
+        return self.held if self.reading else block.parts
+
+    def begin(self, *, simple: bool = False) -> None:
+        opened = _Field(simple)
+        self.open.append(opened)
+        self.reading.append(opened)
+
+    def instruct(self, text: str, *, inserted: bool, deleted: bool) -> None:
+        """Reads a piece of the innermost code being read."""
+        if self.reading:
+            self.reading[-1].code.append((len(self.held), inserted, deleted))
+            self.held.append(text)
+        elif not self.passed and DRAWN_FIELDS & _field_kinds(text):
+            raise _unread_field()
+
+    def separate(self, block: _Block) -> None:
+        """The innermost field's code ends, and its result starts."""
+        ended = self.open[-1]
+        if ended.passed:
+            ended.passed = False
+            self.passed -= 1
+        elif ended.reading:
+            self.reading.pop()
+            ended.reading = False
+            codes = self._codes(ended)
+            if DRAWN_FIELDS & _field_kinds(*codes):
+                self._show(ended)
+                ended.named = _named_characters(codes.pop()) if len(codes) == 1 else frozenset()
+            else:
+                self._drop(ended)
+            if not self.reading:
+                self._release(block)
+        else:
+            return
+        parts = self.parts(block)
+        ended.result = (parts, len(parts))
+
+    def end(self, block: _Block, *, simple: bool = False) -> None:
+        """The innermost field ends, and its result is dropped when it is only the character its code names."""
+        if not self.open or self.open[-1].simple != simple:
+            return
+        self.separate(block)
+        ended = self.open.pop()
+        parts = self.parts(block)
+        if ended.result is not None and parts is ended.result[0] and len(parts) == ended.result[1] + 1:
+            parts[-1] = "" if parts[-1].strip() in ended.named else parts[-1]
+
+    def leave_paragraph(self, block: _Block | None) -> None:
+        """A paragraph starts or ends inside each code still being read, which only a field that is not shown may have
+        there."""
+        if block is None or not self.reading:
+            return
+        for left in self.reading:
+            kinds = _field_kinds(*self._codes(left))
+            if not kinds or kinds & DRAWN_FIELDS:
+                raise _unread_field()
+            self._drop(left)
+            left.reading, left.passed = False, True
+        self.passed += len(self.reading)
+        self.reading = []
+        self._release(block)
+
+    def _codes(self, read: _Field) -> set[str]:
+        """Each code a field has that is not blank: as it is now, as it was before its tracked changes, and with every
+        piece, since one that was inserted and then deleted is in neither of the two."""
+        codes = (
+            "".join(self.held[place] for place, _, deleted in read.code if not deleted),
+            "".join(self.held[place] for place, inserted, _ in read.code if not inserted),
+            "".join(self.held[place] for place, _, _ in read.code),
+        )
+        return {code for code in codes if code.strip()}
+
+    def _show(self, read: _Field) -> None:
+        """Marks a code off where it stands, with the blank pieces around it dropped."""
+        places = [place for place, _, _ in read.code]
+        filled = [place for place in places if self.held[place].strip()]
+        for place in places:
+            if not filled[0] <= place <= filled[-1]:
+                self.held[place] = ""
+        self.held[filled[0]] = "[field " + self.held[filled[0]].lstrip()
+        self.held[filled[-1]] = self.held[filled[-1]].rstrip() + "]"
+
+    def _drop(self, read: _Field) -> None:
+        for place, _, _ in read.code:
+            self.held[place] = ""
+
+    def _release(self, block: _Block) -> None:
+        held, self.held = self.held, []
+        for text in held:
+            if text:
+                block.add(text)
+
+
+def _field_kinds(*codes: str) -> set[str]:
+    return {match[1].upper() for code in codes if (match := FIELD_NAME.match(code))}
+
+
+def _unread_field() -> ExtractionRefused:
+    return ExtractionRefused(f"{MAIN_PART} holds a field whose code cannot be read whole")
+
+
+def _is_structure(local: str, parent: str) -> bool:
+    """Whether an element of an equation is a part of its structure, such as a fraction or its denominator, and not a
+    run, its text, or a property."""
+    return local not in {"r", "t"} and not local.endswith("Pr") and not parent.endswith("Pr")
+
+
+def _set_property(block: _Block, local: str, parent: str, value: str) -> None:
+    """Sets what a property of the line's own paragraph says of its style, its outline level, or its list level."""
+    if parent == WORD + "pPr":
+        if local == "pStyle":
+            block.style = value
+        elif local == "outlineLvl" and (level := _number(value)) is not None:
+            block.outline = level
+        elif local == "numPr":
+            block.list_level = block.list_level or 0
+    elif parent == WORD + "numPr":
+        if local == "ilvl":
+            block.list_level = _number(value) or 0
+        elif local == "numId" and value == "0":
+            block.list_level = None  # numbering zero takes a paragraph out of a list
+
+
 class _Body:
     """The expat handlers that read `word/document.xml` into labelled lines."""
 
@@ -473,20 +727,51 @@ class _Body:
         self.tables = 0  # tables open around the current element
         self.paragraphs = 0  # paragraphs open around the current element
         self.fallback = 0  # markup-compatibility fallbacks open around it
+        self.former = 0  # former properties open around it
+        self.equations = 0  # equations open around it
+        self.inserted = 0  # tracked insertions open around it, in its line
+        self.deleted = 0  # tracked deletions open around it, in its line
+        self.runs: list[int] = []  # for each run of an equation open around it, the brackets its properties opened
+        self.fields = _Fields()
         self.block: _Block | None = None
 
     def _parent(self) -> str:
         return self.stack[-1] if self.stack else ""
 
+    def _placed(self) -> _Block:
+        """The line that holds what the current element shows, or the document's refusal when no line does, since what
+        it shows would be lost."""
+        if self.block is None or not self.paragraphs or self.former:
+            raise _outside()
+        return self.block
+
+    def _show(self, text: str) -> None:
+        self.fields.add(self._placed(), text)
+
     def start(self, name: str, attributes: dict[str, str]) -> None:
         parent = self._parent()
         self.stack.append(name)
-        if name == FALLBACK:
-            self.fallback += 1
-        if self.fallback or not name.startswith(WORD):
+        self.fallback += name == FALLBACK
+        self.former += name in FORMER_PROPERTIES
+        if self.fallback:
             return
-        local = name[len(WORD) :]
-        if local == "tbl":
+        if name in SYMBOLS:
+            code, font = (attributes.get(SYMBOLS[name] + attribute, "") for attribute in ("char", "font"))
+            self._show(_symbol(code, font))
+        elif name == EQUATION:
+            self._show("[equation ")
+            self.equations += 1
+        elif self.former:
+            return
+        elif name.startswith(MATH):
+            self._start_math(name[len(MATH) :], parent, attributes)
+        elif name.startswith(WORD):
+            self._start_word(name[len(WORD) :], parent, attributes)
+
+    def _start_word(self, local: str, parent: str, attributes: dict[str, str]) -> None:
+        if local in {"fldChar", "fldSimple"}:
+            self._start_field(local, attributes)
+        elif local == "tbl":
             if not self.tables and not self.paragraphs:
                 self.number += 1
                 self.row = 0
@@ -495,6 +780,7 @@ class _Body:
             self.row += 1
             self.block = _Block(f"P{self.number} R{self.row}", cells=[])
         elif local == "p":
+            self.fields.leave_paragraph(self.block)
             if not self.tables and not self.paragraphs:
                 self.number += 1
                 self.block = _Block(f"P{self.number}")
@@ -502,62 +788,107 @@ class _Body:
                 self.block.pending = True
             self.paragraphs += 1
         elif self.block is not None:
-            self._mark(local, parent, attributes)
+            self._mark(self.block, local, parent, attributes.get(WORD + "val", ""))
 
-    def _mark(self, local: str, parent: str, attributes: dict[str, str]) -> None:
+    def _start_field(self, local: str, attributes: dict[str, str]) -> None:
+        kind = attributes.get(WORD + "fldCharType")
+        if local == "fldSimple" or kind == "begin":
+            block = self._placed()
+            self.fields.begin(simple=local == "fldSimple")
+            if local == "fldSimple":
+                self.fields.instruct(attributes.get(WORD + "instr", ""), inserted=False, deleted=False)
+                self.fields.separate(block)
+        elif self.block is not None and kind == "separate" and self.fields.open:
+            self.fields.separate(self.block)
+        elif self.block is not None and kind == "end":
+            self.fields.end(self.block)
+
+    def _start_math(self, local: str, parent: str, attributes: dict[str, str]) -> None:
+        """What an element of an equation adds to its line: a part of the structure opens as its name and a bracket,
+        and a property is its name and its value, such as the sign a sum is drawn with, which no text holds. Of a
+        run's own properties only its alphabet decides the sign, so it opens around the run's text and the others,
+        which decide how the sign looks or is laid out, add nothing."""
+        if not self.equations or self.block is None:
+            return
+        parts = self.fields.parts(self.block)
+        gap = "" if parts and parts[-1].endswith("(") else " "
+        value = attributes.get(MATH + "val")
+        if local == "r":
+            self.runs.append(0)
+        elif parent == MATH + "rPr":
+            if local == "scr" and value not in {None, "roman"} and self.runs:
+                self.runs[-1] += 1
+                self._show(f"{gap}scr={value}(")
+        elif _is_structure(local, parent):
+            self._show(f"{gap}{local}(")
+        elif parent.endswith("Pr") and not local.endswith("Pr"):
+            self._show(f"{gap}{local} " if value is None else f"{gap}{local}={value} ")
+
+    def _end_math(self, local: str) -> None:
+        if not self.equations or self.block is None:
+            return
+        if local == "r":
+            self._show(")" * self.runs.pop())
+        elif _is_structure(local, self._parent()):
+            self._show(")")
+
+    def _mark(self, block: _Block, local: str, parent: str, value: str) -> None:
         """What an element inside the line adds to it: a paragraph property of a top-level paragraph, a tracked
         change's opening marker, or the text a tab, break, or hyphen stands for."""
-        block = self.block
-        if block is None:
-            return
-        value = attributes.get(WORD + "val", "")
-        properties = parent == WORD + "pPr" and self.paragraphs == 1 and not self.tables
-        if properties and local == "pStyle":
-            block.style = value
-        elif properties and local == "outlineLvl" and (level := _number(value)) is not None:
-            block.outline = level
-        elif local == "ilvl" and parent == WORD + "numPr" and self.paragraphs == 1 and not self.tables:
-            block.list_level = _number(value) or 0
-        elif local == "numPr" and parent == WORD + "pPr" and self.paragraphs == 1 and not self.tables:
-            block.list_level = block.list_level or 0
-        elif local == "numId" and parent == WORD + "numPr" and value == "0":
-            block.list_level = None  # numbering zero takes a paragraph out of a list
-        elif parent.endswith("Pr"):
-            return  # a property, such as a change to a run's formatting, adds no text
+        if parent.endswith("Pr"):
+            # A property, such as a change to a run's formatting, adds no text.
+            if self.paragraphs == 1 and not self.tables:
+                _set_property(block, local, parent, value)
         elif local in {"ins", "moveTo"}:
-            block.add("{+")
+            self.inserted += 1
+            self.fields.add(block, "{+")
         elif local in {"del", "moveFrom"}:
-            block.add("[-")
-        elif local in {"tab", "br", "cr"} and parent == WORD + "r":
-            block.add(" ")
-        elif local == "noBreakHyphen" and parent == WORD + "r":
-            block.add("-")
+            self.deleted += 1
+            self.fields.add(block, "[-")
+        elif local in {"tab", "ptab", "br", "cr"} and parent in RUNS:
+            self.fields.add(block, " ")
+        elif local == "noBreakHyphen" and parent in RUNS:
+            self.fields.add(block, "-")
 
     def end(self, name: str) -> None:
         self.stack.pop()
-        if name == FALLBACK:
-            self.fallback -= 1
+        inside = self.fallback or self.former
+        self.fallback -= name == FALLBACK
+        self.former -= name in FORMER_PROPERTIES
+        if inside:
             return
-        if self.fallback or not name.startswith(WORD):
-            return
-        local = name[len(WORD) :]
-        block = self.block
+        if name == EQUATION:
+            self.equations -= 1
+            self._show("]")
+        elif name.startswith(MATH):
+            self._end_math(name[len(MATH) :])
+        elif name.startswith(WORD):
+            self._end_word(name[len(WORD) :], self.block)
+
+    def _end_word(self, local: str, block: _Block | None) -> None:
         if local == "tbl":
             self.tables -= 1
+        elif local == "fldSimple" and block is not None:
+            self.fields.end(block, simple=True)
         elif local == "p":
+            self.fields.leave_paragraph(block)
             self.paragraphs -= 1
             if block is not None and not self.paragraphs and not self.tables:
                 self._emit_paragraph(block)
         elif local == "tc" and block is not None and block.cells is not None and self.tables == 1:
             block.cells.append(block.take_cell())
         elif local == "tr" and block is not None and block.cells is not None and self.tables == 1:
+            if block.take_cell():  # what follows the last cell
+                raise _outside()
             if any(block.cells):
                 self.lines.append((block.label, "| " + " | ".join(block.cells) + " |"))
             self.block = None
         elif block is not None and local in {"ins", "moveTo"} and not self._parent().endswith("Pr"):
-            block.add("+}")
+            self.inserted -= 1
+            self.fields.add(block, "+}")
         elif block is not None and local in {"del", "moveFrom"} and not self._parent().endswith("Pr"):
-            block.add("-]")
+            self.deleted -= 1
+            self.fields.add(block, "-]")
 
     def _emit_paragraph(self, block: _Block) -> None:
         self.block = None
@@ -576,10 +907,16 @@ class _Body:
         self.lines.append((block.label, text))
 
     def text(self, data: str) -> None:
-        if self.fallback or self.block is None or not self.stack:
+        parent = self._parent()
+        if self.fallback or (parent not in TEXTS and parent not in INSTRUCTIONS):
             return
-        if self.stack[-1] in {WORD + "t", WORD + "delText"}:
-            self.block.add(data)
+        if not data.strip() and (self.block is None or not self.paragraphs or self.former):
+            return
+        if parent in TEXTS:
+            self._show(data)
+            return
+        self._placed()
+        self.fields.instruct(data, inserted=self.inserted > 0, deleted=self.deleted > 0)
 
 
 def _flat(text: str) -> str:
