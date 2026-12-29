@@ -1099,13 +1099,10 @@ class GenericReviewerTests(PlanFixture):
         self.assert_plan(plan(roles, CHANGED, reviewer="generic", source_commit=None), result)
         self.assert_written(roles)
 
-    def test_a_trailing_newline_numbers_an_empty_context_line_in_the_last_file(self) -> None:
-        # Pinned as it stands: parse_unified_diff reads the empty string after the final newline as a context line.
+    def test_a_trailing_newline_numbers_no_line_the_last_file_does_not_have(self) -> None:
         self.diff("db/Procs.sql", "README.md", trailing=True)
         self.build(None)
-        self.assertEqual(
-            NUMBERED["db/Procs.sql"] + NUMBERED["README.md"] + "      4 | \n", self.text("generic-review.diff")
-        )
+        self.assertEqual(NUMBERED["db/Procs.sql"] + NUMBERED["README.md"], self.text("generic-review.diff"))
 
 
 class SpecialistTests(PlanFixture):
