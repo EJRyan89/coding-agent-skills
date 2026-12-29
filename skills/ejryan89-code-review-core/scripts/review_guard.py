@@ -775,10 +775,13 @@ def _refuse_stepping_out(path: Path) -> None:
 def _resolve_local(path: Path, given: Path | None = None) -> Path:
     """Resolve a normalized path only once its text shows it local and under `local_roots`. Resolving a network path
     to a host that does not answer blocks for longer than the hook's timeout, and Claude Code lets a call through when
-    its hook times out, so such a path is denied by its text alone. Where the path was `given` with a `..`, which
+    its hook times out, so such a path is denied by its text alone. So is one holding a NUL, which Windows resolves
+    without an error to a path no check below would match. Where the path was `given` with a `..`, which
     `_refuse_stepping_out` allowed only in the folder holding this skill, the given path is resolved too, following
     each link before the `..` after it, and denied unless both name one path as its file system compares them; on
     Windows, which reads every `..` by its text, they always do."""
+    if any("\0" in str(one) for one in (path, given)):
+        raise Denied("give the path without a NUL, which no file name holds")
     if NETWORK_OR_DEVICE.match(str(path)):
         raise Denied(f"give a local path, not a network or device path; {path} is one")
     if not any(within(path, root) for root in local_roots()):

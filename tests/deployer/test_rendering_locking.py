@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
+import apple_double
 import file_lock
 import file_presence
 import process_identity
@@ -467,7 +468,9 @@ class RenderedExecutableTests(DeployerTestCase):
         repository = self.repository_source()
         core = self.root / "ejryan89-skill-core"
         shutil.move(repository / "skills" / "ejryan89-skill-core", core)
-        metadata = {path: path.read_bytes() for path in (repository / "deploy-meta").glob("*.json")}
+        # What macOS writes beside each file on a FAT, exFAT, or SMB volume, which is no skill's metadata.
+        (repository / "deploy-meta" / "._review-prs.json").write_bytes(apple_double.HEADER + bytes(8))
+        metadata = {path: path.read_bytes() for path in file_presence.matching(repository / "deploy-meta", "*.json")}
         # The source then has no core for source.json's renamed to name, so the record leaves its old name out too.
         source_json = (repository / "source.json").read_bytes()
         document = json.loads(source_json)

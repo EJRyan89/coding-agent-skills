@@ -4432,3 +4432,14 @@ def test_the_refusal_of_a_document_the_pull_request_does_not_change_names_each_c
     assert str(raised.value) == (
         'docs/z.md is not a document octo-org/widgets#7 changes; name one of: "docs/a, b.md", docs/c.md'
     )
+
+
+def test_a_document_is_chosen_by_its_exact_path_before_a_backslash_is_read_as_a_separator() -> None:
+    # Git allows a backslash in a name, and Windows users type one between folders.
+    held = review_document.Change("docs\\plan.md", "modified", None)
+    nested = review_document.Change("docs/plan.md", "modified", None)
+    choose = review_document.routed_changes
+    assert choose([nested, held], "octo-org/widgets#7", "docs\\plan.md") == [held]
+    assert choose([held], "octo-org/widgets#7", "docs\\plan.md") == [held]
+    assert choose([nested], "octo-org/widgets#7", "docs\\plan.md") == [nested]
+    assert choose([nested, held], "octo-org/widgets#7", "docs/plan.md") == [nested]

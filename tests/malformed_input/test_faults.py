@@ -80,8 +80,8 @@ from fault_table import (
     Fixture,
     git_environment,
 )
-from module_assignments import sole_assignment
 from test_permission_denial import can_deny_access, makes_file_links
+from validation_support import CallableResolver
 
 # Leaves out a run whose fault refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
@@ -153,32 +153,15 @@ def wrapped_parsers(tree: ast.Module) -> set[str]:
 
 
 def module_strings(tree: ast.Module) -> dict[str, set[str]]:
-    """Each name the module's own scope binds only by assigning it a string literal, as module_assignments'
-    sole_assignment reads an assignment, at the top or in a module-level block, with every literal it is given. A name
-    the module's scope binds in any other way, a definition, an import, or another assignment's target among them, is
-    left out, unread, as exit_constants leaves a module's int constants."""
-    values: dict[str, set[str]] = {}
-    other: set[str] = set()
-    pending: list[ast.AST] = list(tree.body)
-    while pending:
-        node = pending.pop()
-        assigned = sole_assignment(node) if isinstance(node, ast.stmt) else None
-        if assigned and isinstance(assigned[1], ast.Constant) and isinstance(assigned[1].value, str):
-            values.setdefault(assigned[0].id, set()).add(assigned[1].value)
-            continue
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            other.add(node.name)
-            continue
-        if isinstance(node, ast.Lambda):
-            continue
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            other.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
-            other.add(node.id)
-        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
-            other.add(node.name)
-        pending.extend(ast.iter_child_nodes(node))
-    return {name: found for name, found in values.items() if name not in other}
+    """Each name the module's own scope binds only to string literals, as Python scopes names, with every literal it is
+    given. A name the scope binds in any other way, a definition or an import among them, is left out."""
+    bindings = CallableResolver(tree).scopes[id(tree)].bindings
+    found: dict[str, set[str]] = {}
+    for name, values in bindings.items():
+        literals = {value.value for value in values if isinstance(value, ast.Constant) and isinstance(value.value, str)}
+        if literals and all(isinstance(value, ast.Constant) and isinstance(value.value, str) for value in values):
+            found[name] = literals
+    return found
 
 
 def loop_names(target: ast.expr) -> list[tuple[int | None, str]]:
@@ -242,8 +225,18 @@ WRAPPER = "def add(subparsers, name):\n    subparsers.add_parser(name)\n\n\nadd(
         ('try:\n    COMMAND = "list"\nexcept ImportError:\n    pass\n', {"list"}),
         # A binding of another form leaves the name unread, never the literal its assignment gives.
         ('COMMAND = "list"\nCOMMAND += "s"\n', set()),
-        ('COMMAND = "list"\nCOMMAND, OTHER = "show", ""\n', set()),
+        ('COMMAND = "list"\nCOMMAND, OTHER = "show", x\n', {"list", "show"}),
+        ('COMMAND = "list"\nCOMMAND, OTHER = shown()\n', set()),
         ('def COMMAND() -> None:\n    pass\n\n\nCOMMAND = "list"\n', set()),
+        ('COMMAND = "list"\nmatch x:\n    case {**COMMAND}:\n        pass\n', set()),
+        ('COMMAND = "list"\nmatch x:\n    case [*COMMAND]:\n        pass\n', set()),
+        ('COMMAND = "list"\nY = [(COMMAND := y) for y in z]\n', set()),
+        ('COMMAND = "list"\n\n\ndef change() -> None:\n    global COMMAND\n    COMMAND = shown()\n\n\n', set()),
+        # A name another scope binds is another name.
+        ('COMMAND = "list"\nY = [1 for COMMAND in z]\n', {"list"}),
+        ('COMMAND = "list"\nY = {COMMAND: 1 for COMMAND in z}\n', {"list"}),
+        ('COMMAND = "list"\nY = lambda COMMAND: COMMAND\n', {"list"}),
+        ('COMMAND = "list"\n\n\ndef change() -> None:\n    COMMAND = shown()\n\n\n', {"list"}),
     ],
 )
 def test_a_wrapper_s_subcommand_constant_is_read_as_python_binds_it(binding: str, read: set[str]) -> None:
@@ -537,6 +530,15 @@ def test_the_runner_stops_a_program_a_connection_and_a_write_outside_the_tempora
         ("os.spawn", (os.P_WAIT, "/usr/bin/git", ["git", "status"], None), "/usr/bin/git"),
         ("os.startfile", ("C:\\tools\\git.exe", "open"), "C:\\tools\\git.exe"),
         ("os.fork", (), ""),
+        ("os.forkpty", (), ""),
+        ("pty.spawn", (("/usr/bin/git", "status"),), "/usr/bin/git"),
+        ("_posixsubprocess.fork_exec", ((b"/usr/bin/git", b"/bin/git"), [b"git", b"status"], None), "/usr/bin/git"),
+        ("_winapi.CreateProcess", ("C:\\tools\\git.exe", "git status", None), "C:\\tools\\git.exe"),
+        (
+            "_winapi.CreateProcess",
+            (None, '"C:\\Program Files\\Git\\cmd\\git.exe" status', None),
+            "C:\\Program Files\\Git\\cmd\\git.exe",
+        ),
     ],
 )
 def test_the_program_a_start_names_is_read_from_each_start_event_s_own_arguments(
@@ -544,6 +546,23 @@ def test_the_program_a_start_names_is_read_from_each_start_event_s_own_arguments
 ) -> None:
     # Each audit event lays out its arguments its own way: os.spawn's first is the mode, os.system's its command line.
     assert fault_runner.started_program(event, arguments) == program
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pty module and forks no process")
+@pytest.mark.parametrize(
+    ("start", "named"),
+    [
+        ("import pty; pty.spawn(['/usr/bin/true'])", "true"),
+        ("import pty; pty.fork()", "os.forkpty"),
+        ("import os; os.forkpty()", "os.forkpty"),
+        ("import multiprocessing; multiprocessing.get_context('spawn').Process(target=print).start()", "python"),
+    ],
+    ids=["pty.spawn", "pty.fork", "os.forkpty", "multiprocessing's spawn"],
+)
+def test_a_program_started_through_a_terminal_or_multiprocessing_stops_the_run(start: str, named: str) -> None:
+    finished, record = fixture_run(start, STAT_RAISES, "input.txt")
+    assert record["exit"] == fault_runner.STOPPED, finished
+    assert record["stopped"].startswith(f"started a program: {named}"), record
 
 
 def test_the_hook_compares_two_spellings_of_a_path_as_one_and_still_follows_its_links(tmp_path: Path) -> None:

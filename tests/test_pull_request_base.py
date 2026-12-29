@@ -85,8 +85,8 @@ def payload(action: str = "synchronize", **changes: object) -> dict[str, object]
     }
 
 
-def base_change(at: str) -> dict[str, object]:
-    return {"event": "base_ref_changed", "created_at": at}
+def base_change(at: str, event: str = "base_ref_changed") -> dict[str, object]:
+    return {"event": event, "created_at": at}
 
 
 def run(at: str, event: str = "pull_request") -> dict[str, object]:
@@ -166,6 +166,29 @@ def test_a_title_edit_after_a_base_change_fails_while_validation_ran_only_agains
         "2026-01-02T10:00:00Z, before it: push, or close and reopen the pull request, so Validation runs against the "
         "new base."
     ]
+
+
+def test_a_base_github_changes_by_itself_fails_while_validation_ran_only_against_the_old_base() -> None:
+    # GitHub moves a pull request to the next base when its own is merged and deleted, and records no base_ref_changed.
+    # A later base change by hand, or one it could not make, leaves the newest change to be judged.
+    moved = base_change("2026-01-02T11:00:00Z", "automatic_base_change_succeeded")
+    ran = [{"workflow_runs": [run("2026-01-02T10:00:00Z")]}]
+    status, lines = check(payload("edited"), Answers([[base_change("2026-01-02T09:00:00Z"), moved]], ran))
+    assert status == 1
+    assert lines[0].startswith("FAILED The base changed at 2026-01-02T11:00:00Z, and the newest Validation run on ")
+    status, lines = check(payload("edited"), Answers([[moved]], [{"workflow_runs": [run("2026-01-02T12:00:00Z")]}]))
+    assert (status, lines[0].split(",")[0]) == (0, "Pull request base: changed at 2026-01-02T11:00:00Z")
+
+
+def test_a_base_change_github_could_not_make_or_a_push_to_the_base_is_no_base_change() -> None:
+    kept = [
+        base_change("2026-01-02T11:00:00Z", event)
+        for event in ("automatic_base_change_failed", "base_ref_force_pushed", "base_ref_deleted")
+    ]
+    assert check(payload("edited"), Answers([kept])) == (
+        0,
+        ["Pull request base: never changed, so no Validation run was asked about."],
+    )
 
 
 def test_validation_started_after_the_newest_base_change_passes() -> None:
@@ -255,6 +278,12 @@ def test_times_are_compared_as_times_not_as_text() -> None:
             Answers([[{"event": "base_ref_changed"}]]),
             "the timeline's base_ref_changed event's created_at",
             id="a base change with no time",
+        ),
+        pytest.param(
+            payload(),
+            Answers([[{"event": "automatic_base_change_succeeded"}]]),
+            "the timeline's automatic_base_change_succeeded event's created_at",
+            id="a base change GitHub made with no time",
         ),
         pytest.param(
             payload(),

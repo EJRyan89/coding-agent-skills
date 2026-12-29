@@ -5,7 +5,7 @@ Usage: python -B tests/pull_request_base.py
 A base change does not rerun Validation, and the title-and-body check's own event reads only that event, so a title or
 body edit after a retarget would pass it while the only Validation on the head ran against the old base. This program
 reads the pull request's state instead: from the event payload GITHUB_EVENT_PATH names, its number, its head commit,
-and its repository; from the pull request's timeline, through gh, its newest `base_ref_changed` event; and, only when
+and its repository; from the pull request's timeline, through gh, its newest event in BASE_CHANGES; and, only when
 there is one, the newest Validation run, VALIDATE_WORKFLOW, that a pull request event started on the head commit. It
 passes when the base never changed, or when that run was created after the newest change, since a push or a reopening,
 which start Validation against the base of their time, are what run it against the new base. A push or a reopening
@@ -49,8 +49,9 @@ from typed_fields import FieldError, FieldReader
 
 # The workflow whose runs are Validation, the required check beside this one.
 VALIDATE_WORKFLOW = "validate.yml"
-# The timeline event GitHub records when a pull request's base branch changes.
-BASE_CHANGED = "base_ref_changed"
+# The timeline events GitHub records when a pull request's base branch changes: the first when someone edits it, the
+# second when GitHub moves the pull request to the next base, as it does once its own base is merged and deleted.
+BASE_CHANGES = ("base_ref_changed", "automatic_base_change_succeeded")
 # The events that start Validation as they start this check, for which the run may not yet exist when it asks.
 STARTS_VALIDATION = frozenset({"opened", "synchronize", "reopened"})
 # How many times it asks for the run after such an event, and how long it waits between asks.
@@ -124,8 +125,8 @@ def newest_base_change(client: GitHubClient, request: PullRequest) -> tuple[str,
     for page in pages:
         for event in READ.array(page, "the timeline's page"):
             fields = READ.json_object(event, "the timeline's event")
-            if fields.get("event") == BASE_CHANGED:
-                path = f"the timeline's {BASE_CHANGED} event's created_at"
+            if (kind := fields.get("event")) in BASE_CHANGES:
+                path = f"the timeline's {kind} event's created_at"
                 changes.append((str(fields.get("created_at")), moment(fields.get("created_at"), path)))
     return max(changes, key=lambda change: change[1]) if changes else None
 

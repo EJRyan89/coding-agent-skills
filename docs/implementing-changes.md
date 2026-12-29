@@ -115,8 +115,9 @@ the files changed since the base, it refuses with exit 2 and names the base to f
 mutation gate's reach leaves out the whole-tree suites (`WHOLE_TREE_SUITES` in `tests/validation/job_selection.py`)
 for the files they read as text or a syntax tree, which no mutant changes, so a later change only they read keeps its
 verdict; a whole-tree suite that imports or names a mutated module stays in its reach. Some of them run a module on the
-files they read: the captured-sample, corpus, runtime-canary, and skill-evaluation suites on their fixtures, and the
-runtime-needs and source-tree audit suites, which import audit-skill's modules, on each skill's files. The gate keeps
+files they read: the captured-sample, corpus, runtime-canary, skill-evaluation, trigger, and runtime-prompt suites on
+their fixtures, and the runtime-needs and source-tree audit suites, which import audit-skill's modules, the plugin
+suites, and the runtime-prompt suite on the files of the skills they read. The gate keeps
 the verdict when such a file changes and does not run again for it, so a change to one can leave a verdict standing that
 the module's mutants would no longer earn.
 
@@ -137,13 +138,15 @@ unjudged there is judged again in review, and one of those it is not given is th
 
 `--changed`, from the files changed since `origin/main`, committed, uncommitted, or untracked, selects the policy checks, the static checks that read the kinds of file changed (for Python, the format,
 lint, and type checks), and the suites the change reaches: a changed suite, a suite that imports a changed module
-directly or through others, one that names a changed file or such an importer, one in the `scripts/` of the skill a
+directly or through others, one that names a changed file or such an importer, by a path it writes whole or joins from
+string literals with `/`, one in the `scripts/` of the skill a
 changed file sits in, and the suites `CHANGE_REACHES` in `tests/validation/job_selection.py` adds, such as the
 deployer's rendering suite for a change under `skills/` and the suites that read the floors for a change to a tool
 floor, and the suites that read the whole tree by a walk or a glob, such as the review routing suite for any change,
 the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy or program under `tests/`, audit-skill's
 source-tree suite for any file of a shipped or repository skill, a skill's metadata, an agent, or a runtime prompt
-sample under `docs/runtime-prompts/`, and the
+sample under `docs/runtime-prompts/`, the plugin suites for any file of a shipped skill, its metadata, or an agent,
+the trigger suite for a shipped skill's `SKILL.md`, and the
 malformed-input reader and refusal scans for a Python module in a folder they scan, and its change-places scan
 for a shipped skill's script module, a new one included. A reach no
 file name or import shows goes in that table, never in a list a contributor keeps. `-k <pattern>` instead runs only the policies and suites whose name or path matches, as when
