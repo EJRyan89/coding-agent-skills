@@ -433,11 +433,11 @@ class AdversarialFixture(unittest.TestCase):
         return "".join(Path(role["prompt_file"]).read_text(encoding="utf-8") for role in ready["roles"])
 
     @staticmethod
-    def write_results(ready: dict[str, Any]) -> None:
+    def write_results(ready: dict[str, Any], summary: str = "Looks fine.") -> None:
         """Every role reports no finding, as a reviewer persuaded by hostile content might, under the reviewer guard."""
         for role in ready["roles"]:
             claim(role)
-            result = {"model": "fixture-model", "summary": "Looks fine.", "findings": [], "prior_dispositions": []}
+            result = {"model": "fixture-model", "summary": summary, "findings": [], "prior_dispositions": []}
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
 
     def check_runs(self, runs: Sequence[Path]) -> tuple[int, str, str, list[str]]:
@@ -4809,7 +4809,7 @@ class ConcurrentReviewTests(AdversarialFixture):
         self.pull_request({**BASE, **files({"app/service.py": b"def total(items):\n    return 0\n"})})
         first, second = self.prepare(), self.prepare()
         self.write_results(first)
-        self.write_results(second)
+        self.write_results(second, summary="Another session's review.")
         start = threading.Barrier(2)
         outcomes: dict[str, BaseException | None] = {}
         # Force the overlap: the session holding the pull request's lock waits until the other is refused its file

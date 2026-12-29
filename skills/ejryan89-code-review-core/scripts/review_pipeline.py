@@ -64,7 +64,7 @@ import whole_number
 from flat_text import single_line
 from github_client import GitHubError
 from path_containment import overlaps, resolved_path
-from review_archive import archive_head, commit_record, pull_records
+from review_archive import archive_head, commit_record, pull_directory, pull_records
 from review_batches import (
     MAX_PREPARE_PULLS,
     RUN_LIST_FILE,
@@ -155,6 +155,7 @@ from review_records import (
     ledger_summary,
     snapshot_seconds,
     validate_record,
+    validate_record_pair,
 )
 from review_reporting import _print_ready, _print_settings, reviewer_summaries, stats_lines
 from review_reviewer_setup import (
@@ -169,6 +170,7 @@ from review_run import (
     EXPECTED_ERRORS,
     MAX_RETRIES,
     RECORDED_FILE,
+    RUN_FILE,
     SOURCE_REPOSITORY,
     PipelineError,
     RunRole,
@@ -1312,15 +1314,43 @@ def _assembled(
         raise cited_failure("finalize", exc) from exc
 
 
-def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
+def finalize(
+    run: Path,
+    services: Services | None = None,
+    archived: Callable[[dict[str, Any]], None] | None = None,
+    *,
+    report: Path | None = None,
+) -> dict[str, Any]:
     """Commit a validated review. Nothing is archived unless every reviewer result is valid and the archive still
-    holds the version prepare judged the review against."""
+    holds the version prepare judged the review against, or this very review as the next one, which a finalize
+    stopped part way left there. With `report`, the Markdown report such a call recorded, the review is read from
+    there instead and nothing is archived.
+
+    `archived` is called with the result once the review is archived and before its run is marked and removed, so a
+    run that is neither tells that the call ended before `archived` returned. The result's `kept` is a note when the
+    run's folder survives, else None."""
     services = services or Services()
     run = resolved_path(run)
     # A marker it cannot stat is the stat's OSError, never a run not yet recorded, which would archive it twice.
     if file_presence.is_present(run / RECORDED_FILE):
         raise PipelineError(f"{run} is already recorded")
     state = load_run(run)
+    if report is None:
+        json_path, markdown_path, record, canary_root = _archived_review(run, state)
+    else:
+        json_path, markdown_path = report.with_suffix(".json"), report
+        record = validate_record_pair(json_path, markdown_path)
+        below = pull_directory(Path(), record["repository"], record["pull_request"]["number"])
+        canary_root = report.parents[len(below.parts)] if state["canary"] else None
+    result = _finalized(state, json_path, markdown_path, record, canary_root)
+    if archived is not None:
+        archived(result)
+    recorded = {"selector": state["selector"], "json": str(json_path), "markdown": str(markdown_path)}
+    return {**result, "kept": remove_recorded_run(run, recorded, services.sleep)}
+
+
+def _archived_review(run: Path, state: RunState) -> tuple[Path, Path, ReviewRecord, Path | None]:
+    """The record pair a run's review is archived as, its record, and the new root a canary's pair lies under."""
     if run_dispatch(state) == "inline":
         verify_seal(run, state)
     verify_reviewer(state)  # in every dispatch mode, before the adapter result is committed
@@ -1412,13 +1442,14 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         snapshot=state.get("snapshot"),  # absent from runs prepared before snapshots were measured
         documents=state.get("documents"),  # absent from runs prepared before documents were extracted
     )
+    return json_path, markdown_path, record, canary_root
+
+
+def _finalized(
+    state: RunState, json_path: Path, markdown_path: Path, record: ReviewRecord, canary_root: Path | None
+) -> dict[str, Any]:
+    """What finalize reports of an archived review."""
     ledger = ledger_summary(record["ledger"], record["review"]["version"])
-    notes = list(state["notes"])
-    left = remove_recorded_run(
-        run, {"selector": state["selector"], "json": str(json_path), "markdown": str(markdown_path)}, services.sleep
-    )
-    if left is not None:
-        notes.append(left)
     return {
         "selector": state["selector"],
         "json": json_path,
@@ -1438,7 +1469,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         "canary_root": canary_root,
         "hashes": {json_path: _sha256(json_path), markdown_path: _sha256(markdown_path)} if canary_root else {},
         "stats": stats_lines(record["review"]) if canary_root else [],
-        "notes": notes,
+        "notes": list(state["notes"]),
     }
 
 
@@ -1997,9 +2028,11 @@ def _run_wait_reviewers(args: argparse.Namespace, services: Services | None) -> 
 def _run_unfinalized(args: argparse.Namespace, services: Services | None) -> int:
     pending = failed = False
     runs, entries = _run_entries(args, *RUN_STATUSES)
-    for run, _ in entries:
+    for run, entry in entries:
         try:
-            selector = unfinalized_selector(run)
+            # A run the list says is recorded is finalized once its lines were printed, whatever its folder still holds.
+            reported = entry["status"] == "recorded" and not _unreported(entry)
+            selector = None if reported else unfinalized_selector(run)
         except EXPECTED_ERRORS as exc:
             print(single_line(f"FAILED {run} {failure_reason(exc)}"))
             failed = True
@@ -2067,13 +2100,58 @@ def _run_check(args: argparse.Namespace, services: Services | None) -> int:
     return 1 if failed or retry else 0
 
 
+def _print_recorded(result: dict[str, Any]) -> None:
+    """Print a finalized review's lines, flushed, so none is lost with a call that is stopped after it."""
+    for note in result["notes"]:
+        print(single_line(f"NOTE {result['selector']} {note}"))
+    if result["canary_root"]:
+        print(single_line(f"CANARY {result['selector']} {result['canary_root']}"))
+        for path, digest in result["hashes"].items():
+            print(single_line(f"SHA256 {digest} {path}"))
+        for line in result["stats"]:
+            print(single_line(f"STATS {result['selector']} {line}"))
+    print(
+        single_line(
+            f"RECORDED {result['selector']} verdict={result['verdict']} new={result['new']} open={result['open']} "
+            f"unverified={result['unverified']} flagged={result['flagged']} addressed={result['addressed']} "
+            f"diff={result['diff']} {result['markdown']}"
+        ),
+        flush=True,
+    )
+
+
+def _unreported(entry: dict[str, str]) -> bool:
+    """Whether a listed run is recorded and its lines may never have been printed: finalize prints them before it
+    marks and removes the run's folder, so one still there with its run file and no mark was stopped before."""
+    run = Path(entry["run"])
+    return (
+        entry["status"] == "recorded"
+        and "report" in entry
+        and file_presence.is_present(run / RUN_FILE)
+        and not file_presence.is_present(run / RECORDED_FILE)
+    )
+
+
 def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
     failed = False
-    # From a run list, only the runs check accepted.
-    runs, entries = _run_entries(args, "valid")
+    # From a run list, only the runs check accepted, and those an earlier call recorded and was stopped before it
+    # printed.
+    runs, entries = _run_entries(args, "valid", "recorded")
     for run, entry in entries:
+        listed = entry["status"] == "recorded"
+
+        def archived(result: dict[str, Any], entry: dict[str, str] = entry) -> None:
+            # The list first, so a call stopped here never meets the run as one to archive. A list that cannot be
+            # written stops no review: the last write of it reports that.
+            entry.update(status="recorded", report=str(result["markdown"]))
+            with contextlib.suppress(PersistenceError):
+                _save_run_list(args, runs)
+            _print_recorded(result)
+
         try:
-            result = finalize(run, services)
+            if listed and not _unreported(entry):
+                continue
+            result = finalize(run, services, archived, report=Path(entry["report"]) if listed else None)
         except EXPECTED_ERRORS as exc:
             # finalize passes over a marker it cannot write once the pair is archived, so this one stopped it before.
             kept = (
@@ -2082,26 +2160,12 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
                 else ""
             )
             print(single_line(f"FAILED {run} {failure_reason(exc)}{kept}"))
-            entry["status"] = "failed"
+            if entry["status"] != "recorded":
+                entry["status"] = "failed"
             failed = True
             continue
-        entry["status"] = "recorded"
-        entry["report"] = str(result["markdown"])
-        for note in result["notes"]:
-            print(single_line(f"NOTE {result['selector']} {note}"))
-        if result["canary_root"]:
-            print(single_line(f"CANARY {result['selector']} {result['canary_root']}"))
-            for path, digest in result["hashes"].items():
-                print(single_line(f"SHA256 {digest} {path}"))
-            for line in result["stats"]:
-                print(single_line(f"STATS {result['selector']} {line}"))
-        print(
-            single_line(
-                f"RECORDED {result['selector']} verdict={result['verdict']} new={result['new']} open={result['open']} "
-                f"unverified={result['unverified']} flagged={result['flagged']} addressed={result['addressed']} "
-                f"diff={result['diff']} {result['markdown']}"
-            )
-        )
+        if result["kept"] is not None:
+            print(single_line(f"NOTE {result['selector']} {result['kept']}"))
     _save_run_list(args, runs)
     return 1 if failed else 0
 

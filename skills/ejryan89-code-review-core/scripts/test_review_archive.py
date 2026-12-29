@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import io
+import json
 import ntpath
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import file_lock
 import review_archive
-from file_presence import NotADirectory
+from file_presence import NotADirectory, NotAFile
 from review_archive import (
     ArchiveError,
     archive_head,
@@ -31,10 +34,11 @@ from review_archive import (
     pull_directory,
     pull_records,
     record_files,
+    record_paths,
 )
 from review_config import ConfigurationError
 from review_io import PersistenceError, ResourceLock
-from review_records import ReviewRecord, build_record, validate_adapter_result
+from review_records import ReviewRecord, build_record, validate_adapter_result, write_record_pair
 from test_permission_denial import makes_file_links
 from test_review_records import valid_adapter_result, valid_request
 
@@ -50,6 +54,22 @@ SKIP_ALLOWED = {
 # os.path.
 SWALLOWING_PREDICATES = ("exists", "is_file", "is_dir")
 SWALLOWING_OS_PATH_PREDICATES = ("exists", "lexists", "isfile", "isdir")
+
+# Archives the record on stdin and ends its process, with no handler run, once the Markdown report is written and
+# before the JSON record is, as a tool's timeout or a stopped machine does.
+KILLED_BETWEEN_THE_WRITES = """
+import json, os, sys
+from pathlib import Path
+root, version, *folders = sys.argv[1:]
+sys.path[:0] = folders
+import review_records
+from review_archive import commit_record
+review_records.atomic_write_json = lambda *_, **__: os._exit(9)
+record = json.load(sys.stdin)
+commit_record(Path(root), "example/one", 12, record, expected_latest_version=int(version) - 1 or None)
+"""
+# The title of the review it archives, which the report it leaves shows.
+INTERRUPTED = "The interrupted review"
 
 
 class Refusals:
@@ -440,3 +460,131 @@ class ArchiveTests(unittest.TestCase):
                 commit_record(root, "example/one", 12, record, expected_latest_version=None)
             self.assertEqual(str(markdown), raised.exception.filename)
             self.assertEqual([], sorted(path.name for path in folder.iterdir()), "no half of the pair is written")
+
+    def _killed_between_the_writes(self, root: Path, version: int) -> tuple[Path, Path]:
+        """The JSON and Markdown paths of a version whose archiving process ended after it wrote the Markdown alone."""
+        record = self._record("example/one", 12, version)
+        record["pull_request"]["title"] = INTERRUPTED
+        folders = [str(Path(__file__).resolve().parent), str(Path(file_lock.__file__).resolve().parent)]
+        ended = subprocess.run(
+            [sys.executable, "-B", "-c", KILLED_BETWEEN_THE_WRITES, str(root), str(version), *folders],
+            input=json.dumps(record),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual((9, ""), (ended.returncode, ended.stderr))
+        json_path, markdown_path = record_paths(pull_directory(root, "example/one", 12), version)
+        self.assertFalse(json_path.exists(), "the process ended before the record")
+        self.assertIn(INTERRUPTED, markdown_path.read_text(encoding="utf-8"))
+        return json_path, markdown_path
+
+    def test_a_review_killed_between_its_report_and_its_record_leaves_the_next_one_recorded(self) -> None:
+        for version in (1, 2):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                earlier = [
+                    commit_record(
+                        root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None
+                    )
+                    for _ in range(version - 1)
+                ]
+                kept = {path: path.read_bytes() for paths in earlier for path in paths[:2]}
+                pair = self._killed_between_the_writes(root, version)
+                with contextlib.redirect_stderr(io.StringIO()):  # the lock says it reclaims the ended process's
+                    committed = commit_record(
+                        root,
+                        "example/one",
+                        12,
+                        self._record("example/one", 12, version),
+                        expected_latest_version=version - 1 or None,
+                    )
+                self.assertEqual(pair, committed[:2])
+                self.assertEqual(version, len(pull_records(root, "example/one", 12)), "each pair validates")
+                self.assertNotIn(INTERRUPTED, pair[1].read_text(encoding="utf-8"))
+                self.assertEqual(kept, {path: path.read_bytes() for path in kept}, "no other version is touched")
+
+    def test_a_leftover_report_is_replaced_only_under_the_archive_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            markdown = record_paths(pull_directory(root, "example/one", 12), 1)[1]
+            markdown.parent.mkdir(parents=True)
+            markdown.write_text("leftover", encoding="utf-8")
+            held: list[bool] = []
+            original = write_record_pair
+
+            def writing(*args: Any, **kwargs: Any) -> ReviewRecord:
+                self.assertEqual("leftover", markdown.read_text(encoding="utf-8"), "nothing removes it earlier")
+                held.append((root / ".locks" / "example__one#12.lock").is_dir())
+                return original(*args, **kwargs)
+
+            with mock.patch.object(review_archive, "write_record_pair", writing):
+                commit_record(root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None)
+            self.assertEqual([True], held)
+
+    def test_a_report_whose_record_is_there_is_never_replaced_whatever_the_record_holds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            json_path, markdown_path, _ = commit_record(
+                root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None
+            )
+            report = markdown_path.read_bytes()
+            for name, content in (("as archived", json_path.read_bytes()), ("empty", b""), ("torn", b'{"review": ')):
+                with self.subTest(name):
+                    json_path.write_bytes(content)
+                    with self.assertRaisesRegex(ArchiveError, "changed concurrently: expected None, found 1"):
+                        commit_record(
+                            root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None
+                        )
+                    self.assertEqual((content, report), (json_path.read_bytes(), markdown_path.read_bytes()))
+            with self.subTest("a record it cannot stat"), unstatable(json_path), self.assertRaises(PermissionError):
+                commit_record(root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None)
+            json_path.unlink()
+            json_path.mkdir()
+            with self.subTest("a folder in the record's place"), self.assertRaises(NotAFile):
+                commit_record(root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None)
+            self.assertEqual(report, markdown_path.read_bytes())
+
+    @LINKABLE
+    def test_a_report_whose_record_is_a_link_to_nothing_is_kept_and_the_refusal_names_the_link(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            json_path, markdown_path = record_paths(pull_directory(root, "example/one", 12), 1)
+            json_path.parent.mkdir(parents=True)
+            json_path.symlink_to(root / "nowhere.json")
+            markdown_path.write_text("kept", encoding="utf-8")
+            with self.assertRaises(PersistenceError) as refused:
+                commit_record(root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None)
+            self.assertEqual(f"Review destination already exists: {json_path}", str(refused.exception))
+            self.assertEqual("kept", markdown_path.read_text(encoding="utf-8"))
+
+    @LINKABLE
+    def test_a_link_in_the_report_s_place_is_no_unfinished_write_and_is_refused(self) -> None:
+        # The archive writes a regular file, so a link is one somebody else made, whatever it leads to.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            kept = root / "kept.md"
+            kept.write_text("kept", encoding="utf-8")
+            markdown_path = record_paths(pull_directory(root, "example/one", 12), 1)[1]
+            markdown_path.parent.mkdir(parents=True)
+            for target in (kept, root / "nowhere.md"):
+                with self.subTest(target=target.name):
+                    markdown_path.symlink_to(target)
+                    with self.assertRaises(PersistenceError) as refused:
+                        commit_record(
+                            root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None
+                        )
+                    self.assertEqual(f"Review destination already exists: {markdown_path}", str(refused.exception))
+                    self.assertTrue(markdown_path.is_symlink())
+                    markdown_path.unlink()
+            self.assertEqual("kept", kept.read_text(encoding="utf-8"))
+
+    def test_a_folder_in_the_report_s_place_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            markdown_path = record_paths(pull_directory(root, "example/one", 12), 1)[1]
+            markdown_path.mkdir(parents=True)
+            with self.assertRaises(NotAFile) as refused:
+                commit_record(root, "example/one", 12, self._record("example/one", 12, 1), expected_latest_version=None)
+            self.assertEqual(str(markdown_path), refused.exception.filename)
+            self.assertEqual([markdown_path], list(markdown_path.parent.iterdir()))
