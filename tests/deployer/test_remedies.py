@@ -529,8 +529,8 @@ class RefusalStepTests(RemedyTestCase):
             ),
             (
                 lambda: self.make_skill("alpha", "Fence fixture\n\n```bash\necho hi\r```\n\nAfter."),
-                "ERROR: A Bash code fence in alpha/SKILL.md is closed only after a lone carriage return: a reader "
-                "that ends a line at a line feed alone reads it as never closed",
+                "ERROR: A Bash code fence in alpha/SKILL.md is closed only where a lone carriage return ends a line: a "
+                "reader that ends a line at a line feed alone reads it as never closed",
                 "End each line of the source with LF or CRLF, not a lone CR, then retry.",
             ),
         )
