@@ -616,7 +616,7 @@ class _Fields:
         elif ended.reading:
             self.reading.pop()
             ended.reading = False
-            codes = {code for code in self._codes(ended) if code.strip()}
+            codes = self._codes(ended)
             if DRAWN_FIELDS & _field_kinds(*codes):
                 self._show(ended)
                 ended.named = _named_characters(codes.pop()) if len(codes) == 1 else frozenset()
@@ -654,10 +654,15 @@ class _Fields:
         self.reading = []
         self._release(block)
 
-    def _codes(self, read: _Field) -> tuple[str, str]:
-        """A field's code as it is now, and as it was before its tracked changes."""
-        now = "".join(self.held[place] for place, _, deleted in read.code if not deleted)
-        return now, "".join(self.held[place] for place, inserted, _ in read.code if not inserted)
+    def _codes(self, read: _Field) -> set[str]:
+        """Each code a field has that is not blank: as it is now, as it was before its tracked changes, and with every
+        piece, since one that was inserted and then deleted is in neither of the two."""
+        codes = (
+            "".join(self.held[place] for place, _, deleted in read.code if not deleted),
+            "".join(self.held[place] for place, inserted, _ in read.code if not inserted),
+            "".join(self.held[place] for place, _, _ in read.code),
+        )
+        return {code for code in codes if code.strip()}
 
     def _show(self, read: _Field) -> None:
         """Marks a code off where it stands, with the blank pieces around it dropped."""

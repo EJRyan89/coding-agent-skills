@@ -630,6 +630,8 @@ class ExtractionTests(unittest.TestCase):
             (inserted(begin) + inserted(code("SYMBOL 163")) + inserted(end), "{+[field SYMBOL 163]+}"),
             (inserted(begin + code("SYMBOL 163")) + inserted(end), "{+[field SYMBOL 163]+}"),
             (deleted(gone), "[-[field SYMBOL 163]-]"),
+            # One author's insertion that another deleted, which is in neither version of the text.
+            (inserted(deleted(gone)), "{+[-[field SYMBOL 163]-]+}"),
             (
                 field(code(r"EQ \f(1,") + deleted(code("2", "delInstrText")) + inserted(code("3")) + code(")")),
                 r"[field EQ \f(1,[-2-]{+3+})]",
