@@ -1669,6 +1669,44 @@ class McpTests(unittest.TestCase):
                 )
                 self.assertEqual(both, any("Duplicate server name 'alpha'" in message for _, message in rows), rows)
 
+    def test_an_ignored_github_server_is_told_only_a_move_mcp_json_takes(self) -> None:
+        # Claude Code reads .mcp.json too and does not support a `local` server, and that file cannot enforce a tools
+        # allowlist, so "declare it in .mcp.json" alone would swap this error for another.
+        stdio = 'as type "stdio", since Claude Code, which also reads that file, does not support "local"'
+        dropped = "without its tools allowlist, which that shared file cannot enforce"
+        kept = "or keep the allowlist and have no .mcp.json here"
+        plain = "declare it in .mcp.json"
+        for entry, advice in (
+            ({"command": "a"}, plain),
+            ({"command": "a", "type": "stdio"}, plain),
+            ({"url": "https://example.test/", "type": "http"}, plain),
+            ({"command": "a", "tools": None}, plain),
+            ({"command": "a", "tools": ["*"]}, plain),
+            ({"command": "a", "type": "local"}, f"{plain}, {stdio}"),
+            ({"command": "a", "type": " Local ", "tools": ["*"]}, f"{plain}, {stdio}"),
+            ({"command": "a", "tools": ["read"]}, f"{plain}, {dropped}, {kept}"),
+            ({"command": "a", "tools": []}, f"{plain}, {dropped}, {kept}"),
+            ({"command": "a", "type": "local", "tools": ["read"]}, f"{plain}, {stdio}, and {dropped}, {kept}"),
+        ):
+            with self.subTest(entry=entry):
+                (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": {"s": entry}}), encoding="utf-8")
+                (self.root / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+                messages = [f.message for f in audit.check_mcp(self.root, {}) if "never loads" in f.message]
+                self.assertEqual(
+                    [
+                        "Server 's': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so "
+                        f"it never loads this server; {advice}"
+                    ],
+                    messages,
+                )
+
+    def test_the_layout_names_the_servers_that_cannot_move_to_mcp_json_as_they_are(self) -> None:
+        layout = (Path(audit.__file__).resolve().parents[1] / "references/generated-layout.md").read_text("utf-8")
+        (row,) = [line for line in layout.splitlines() if line.startswith("| Server targeting `copilot_local` but not")]
+        self.assertNotIn("claude", audit.TRANSPORT_COMPATIBILITY["local"])
+        self.assertIn("a `local` server becomes `stdio` first", row)
+        self.assertIn("a server with a `copilot_local.tools` allowlist gives it up", row)
+
     def test_sse_codex_rejected(self) -> None:
         manifest = json.loads(audit.read_text(self.root, self.root / ".github/ai-config-manifest.json"))
         manifest["mcp_servers"] = [{"name": "bad", "transport": "sse", "targets": ["codex"]}]

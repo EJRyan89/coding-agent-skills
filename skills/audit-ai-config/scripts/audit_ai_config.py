@@ -2969,6 +2969,25 @@ def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> st
     return None
 
 
+def _has_tools_allowlist(server: dict[str, Any]) -> bool:
+    """Whether a server's `tools` names some of its tools rather than all of them."""
+    return server.get("tools") is not None and server.get("tools") != ["*"]
+
+
+def _move_to_mcp_json(server: dict[str, Any]) -> str:
+    """What to do for a .github/mcp.json server that must move to .mcp.json, which Claude Code reads too and which
+    cannot enforce a tools allowlist."""
+    changes = []
+    if declared_type(server) == "local":
+        changes.append('as type "stdio", since Claude Code, which also reads that file, does not support "local"')
+    if _has_tools_allowlist(server):
+        changes.append(
+            "without its tools allowlist, which that shared file cannot enforce, or keep the allowlist and have no "
+            ".mcp.json here"
+        )
+    return ", ".join(["declare it in .mcp.json", ", and ".join(changes)] if changes else ["declare it in .mcp.json"])
+
+
 def _check_ignored_github_mcp(
     root: Path,
     mcp_servers: dict[str, Any],
@@ -2984,7 +3003,7 @@ def _check_ignored_github_mcp(
     ]
     messages.extend(
         f"Server '{name}': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so it never "
-        "loads this server; declare it in .mcp.json"
+        f"loads this server; {_move_to_mcp_json(github_mcp_servers[name])}"
         for name in sorted(set(github_mcp_servers) - duplicates)
         if isinstance(github_mcp_servers[name], dict)
     )
@@ -3090,7 +3109,7 @@ def _check_copilot_local_tools(manifest: dict[str, Any], mcp_servers: dict[str, 
             message=f"Server '{name}': copilot_local.tools allowlist cannot be enforced in shared .mcp.json",
         )
         for name, server in mcp_servers.items()
-        if isinstance(server, dict) and server.get("tools") is not None and server.get("tools") != ["*"]
+        if isinstance(server, dict) and _has_tools_allowlist(server)
     ]
 
 
