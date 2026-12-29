@@ -22,9 +22,8 @@
 
 ## Scope integrity is conditional
 
-Check 3 of `audit-policy.md` cannot compare a manifest's scope when there is no recognized generator, its assignments
-are dynamic, parsing fails, or its target declarations are incomplete. The report is then `manifest-declared-only`, and
-a structurally valid but narrowed manifest can still suppress checks.
+Where check 3 of `audit-policy.md` reports the scope as `manifest-declared-only`, a structurally valid but narrowed
+manifest can still suppress checks.
 
 The `file-derived` scope of that check is a heuristic: in a conforming repository a `.github` folder stands for
 Copilot's CLI, app, and code review, though a repository on GitHub may not use them.
