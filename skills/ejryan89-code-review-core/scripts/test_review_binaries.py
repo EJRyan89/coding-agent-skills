@@ -535,6 +535,52 @@ def test_the_checkout_route_answers_unknown_when_git_does_not_say_whether_it_is_
     assert len(calls) == 1, "no history is read"
 
 
+def test_the_checkout_route_answers_unknown_for_every_path_when_git_cannot_say_whether_it_is_shallow(
+    tmp_path: Path,
+) -> None:
+    calls: list[list[str]] = []
+
+    def runner(arguments: Sequence[str], timeout: float) -> GitResult:
+        calls.append(list(arguments))
+        return GitResult(128, "", "fatal: not a git repository\n")
+
+    paths = ["native/Bar.dll", "native/Foo.dll"]
+    answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, paths, runner=runner)
+    assert list(answers) == paths
+    assert {deletion.state for deletion in answers.values()} == {"unknown"}
+    assert all("not a git repository" in deletion.detail for deletion in answers.values())
+    assert ["log" in call for call in calls] == [False], "no history is read"
+
+
+def test_the_checkout_route_reads_past_a_replacement_that_hides_the_deletion(tmp_path: Path) -> None:
+    base = branched(tmp_path)
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    add_tool(tmp_path)
+    head = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "replace", "--graft", head, base)
+    assert git(tmp_path, "rev-list", f"{base}..{head}") == head, "git passes over the deletion"
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", removed)}
+
+
+def test_the_checkout_route_reads_past_a_replacement_that_cuts_the_base_s_history(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    git(tmp_path, "switch", "-q", "-c", "topic")
+    add_tool(tmp_path)
+    head = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "later")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "replace", "--graft", base)
+    listed = git(tmp_path, "rev-list", f"{base}..{head}").splitlines()
+    assert removed in listed, "git takes the base's commit for the branch's"
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("no", "")}
+
+
 def test_the_github_route_finds_a_deletion_among_the_pull_request_s_own_commits() -> None:
     pull_commits = ["c1", "c2", "c3"]
     path_commits = {"native/Foo.dll": ["c3", "c2", "c1", "old-base-commit"], "native/Bar.dll": ["c1"]}
