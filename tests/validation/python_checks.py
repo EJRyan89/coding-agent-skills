@@ -2105,9 +2105,10 @@ SWALLOWING_ERRORS = frozenset(
 class _TreeReaders:
     """What a module binds to a tree_reader.TreeReader, through its imports: each name assigned a call of one, annotated
     as one, or a parameter annotated as one, and each attribute name an instance is assigned one or a class annotates
-    as one. A call of a function the module annotates as returning one is a call of one. A stated limit: a receiver
-    bound otherwise, as an element of a container or the result of another module's function, is not read, so a search
-    or a matches on it is passed by; no repository code puts a handler around either on one."""
+    as one. A call, by its own name, of a function the module defines at its top level and annotates as returning one is
+    a call of one. A stated limit: a receiver bound otherwise, as an element of a container or the result of a method,
+    of a function nested in another or in a top-level `if` or `try`, or of another module's function, is not read, so a
+    search or a matches on it is passed by; no repository code puts a handler around either on one."""
 
     aliases: dict[str, str] = field(default_factory=dict)
     makers: frozenset[str] = frozenset()
@@ -2153,7 +2154,8 @@ class _TreeReaders:
         return cls(aliases, made.makers, frozenset(names), frozenset(attributes))
 
     def constructed(self, node: ast.expr | None) -> bool:
-        """Whether an expression is a call of TreeReader, or of a function the module annotates as returning one."""
+        """Whether an expression is a call of TreeReader, or of a function the module defines at its top level and
+        annotates as returning one."""
         if not isinstance(node, ast.Call):
             return False
         named = isinstance(node.func, ast.Name) and node.func.id in self.makers

@@ -8861,6 +8861,35 @@ PRESENCE_PASSED = {
             ("a call of a function annotated as another class", "def made(p) -> Rule:\n    ...\n\n\n", "made(text)"),
         )
     },
+    # A stated limit of _TreeReaders: only a function defined at the module's top level and called by its own name is
+    # read as returning a TreeReader, and no repository code writes another.
+    **{
+        f"an OSError handler around {method} on a call of {maker}, a stated limit": (
+            f"{_READER_IMPORT}{before}def f(self, p, keep):\n{inside}    try:\n"
+            f"        return {called}.{method}(p, keep)\n    except OSError:\n        return []\n"
+        )
+        for method in ("search", "matches")
+        for maker, before, inside, called in (
+            (
+                "a method annotated as returning a TreeReader",
+                "class Finder:\n    def made(self, p) -> TreeReader:\n        return TreeReader(p)\n\n\n",
+                "",
+                "self.made(p)",
+            ),
+            (
+                "a nested function annotated as returning a TreeReader",
+                "",
+                "    def made(p) -> TreeReader:\n        return TreeReader(p)\n\n",
+                "made(p)",
+            ),
+            (
+                "a function a module-level if defines as returning a TreeReader",
+                "if True:\n\n    def made(p) -> TreeReader:\n        return TreeReader(p)\n\n\n",
+                "",
+                "made(p)",
+            ),
+        )
+    },
     # A search on a receiver the module binds to no TreeReader is a pattern's, or one the policy does not read.
     **{
         f"a broad handler around {receiver}'s search": (
@@ -9458,22 +9487,30 @@ def test_presence_policy_refuses_each_empty_answer_form(text: str, refused: bool
 
 
 def reader_judging_methods() -> list[str]:
-    """Each method of tree_reader.TreeReader that judges a path, and so raises TreeRefused for one it refuses."""
+    """Each method of tree_reader.TreeReader that judges a path, itself or through another of its methods, and so raises
+    TreeRefused for one it refuses."""
     source = (REPOSITORY_ROOT / "skills/ejryan89-skill-core/scripts/tree_reader.py").read_text(encoding="utf-8")
     reader = next(
         node for node in ast.parse(source).body if isinstance(node, ast.ClassDef) and node.name == "TreeReader"
     )
-    return [
-        method.name
+    reached = {
+        method.name: {
+            node.attr
+            for node in ast.walk(method)
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self"
+        }
         for method in reader.body
         if isinstance(method, ast.FunctionDef)
-        and (method.name == "judged" or any(ast.unparse(node) == "self.judged" for node in ast.walk(method)))
-    ]
+    }
+    judging = {"judged"}
+    while more := {name for name, names in reached.items() if names & judging} - judging:
+        judging |= more
+    return sorted(judging)
 
 
 def test_presence_policy_reads_every_tree_reader_method_that_judges_a_path() -> None:
     methods = reader_judging_methods()
-    assert {"judged", "contents", "link_text", "matches", "replaced_file"} <= set(methods), methods
+    assert {"judged", "contents", "link_text", "matches", "replaced_file", "text"} <= set(methods), methods
     passed = [
         method
         for method in methods
