@@ -69,7 +69,7 @@ def main(argv: list[str]) -> int:
     )
     options = parser.parse_args(argv)
     if options.form in ("reason", "reason-end"):
-        print(reason(sys.stdin.buffer, end=options.form == "reason-end"))
+        print(flat_text(reason(sys.stdin.buffer, end=options.form == "reason-end")))
         return 0
     text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
     if options.form == "line":
