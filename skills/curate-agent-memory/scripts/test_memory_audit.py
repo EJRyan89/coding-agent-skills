@@ -3818,6 +3818,7 @@ class ResolveTests(unittest.TestCase):
     def test_a_registry_policy_that_is_no_json_object_leaves_the_directory_unresolved(self) -> None:
         cases: tuple[tuple[str | Exception, str], ...] = (
             ("{", "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: "),
+            ("", "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: "),
             (
                 registry_policy.NotAPolicyString(
                     "HKLM\\SOFTWARE\\Policies\\ClaudeCode value Settings is not a string (registry type 4)"
@@ -3876,6 +3877,31 @@ class ResolveTests(unittest.TestCase):
                     result = self.resolve()
                     self.assertIsNone(result["memory_dir"])
                     self.assertEqual(f"Cannot read {file}: its top level is not an object", result["notes"][-1])
+
+    def test_an_empty_managed_settings_file_sets_nothing(self) -> None:
+        # "An empty managed settings file counts as `{}`"
+        # (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped").
+        derived = self.resolve()
+        self.assertIsNotNone(derived["memory_dir"])
+        write(self.managed, "")
+        self.assertEqual(derived, self.resolve())
+        with self.registry(hkcu={"autoMemoryDirectory": "~/memory-hkcu"}):
+            self.assertEqual(str(self.home / "memory-hkcu"), self.resolve()["memory_dir"])
+        drop_in = self.managed.parent / "managed-settings.d" / "10-a.json"
+        write(drop_in, json.dumps({"autoMemoryDirectory": "~/memory-drop-in"}))
+        self.assertEqual(str(self.home / "memory-drop-in"), self.resolve()["memory_dir"])
+
+    def test_an_empty_drop_in_or_a_managed_file_of_whitespace_leaves_the_directory_unresolved(self) -> None:
+        # The page names neither beside the empty managed settings file, so each is still text that is not JSON.
+        drop_in = self.managed.parent / "managed-settings.d" / "10-a.json"
+        for file, text in ((drop_in, ""), (self.managed, " \n"), (self.managed, "\ufeff")):
+            with self.subTest(file=file.name, text=text):
+                write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+                write(file, text)
+                result = self.resolve()
+                self.assertIsNone(result["memory_dir"])
+                self.assertTrue(result["notes"][-1].startswith(f"Cannot read {file}: "), result["notes"][-1])
+                drop_in.unlink(missing_ok=True)
 
     def test_a_user_or_project_settings_file_that_holds_no_object_sets_nothing(self) -> None:
         derived = self.resolve()["memory_dir"]

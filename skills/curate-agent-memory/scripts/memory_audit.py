@@ -1687,13 +1687,15 @@ def policy_object(where: str, value: object) -> dict[str, Any]:
 
 def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
     """The managed settings files, named as one source, and their settings merged; none where `path` is None. Raises
-    UnreadableSettings for a file that holds no JSON object."""
+    UnreadableSettings for a file that holds no JSON object, but a managed-settings.json with no bytes sets nothing, as
+    Claude Code counts it as `{}`; the page says so of that file alone, not of a drop-in file or of whitespace
+    (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped")."""
     if path is None:
         return "", {}
     files = managed_files(path)
     settings: dict[str, Any] = {}
     for file in files:
-        read = merged_settings(settings, read_settings(file, managed=True))
+        read = merged_settings(settings, read_settings(file, managed=True, may_be_empty=file == path))
         settings = read if isinstance(read, dict) else {}
     return ", ".join(str(file) for file in files), settings
 
@@ -1789,14 +1791,16 @@ def scope_reader(scope: str, path: Path) -> TreeReader | None:
     return TreeReader(path.parent.parent) if scope in REPOSITORY_SCOPES else None
 
 
-def read_settings(path: Path, reader: TreeReader | None = None, *, managed: bool = False) -> dict[str, Any]:
-    """A settings file's top-level object, empty when the file is absent or holds another value, which in a `managed`
-    file is refused instead (`policy_object`). One that holds no readable JSON raises UnreadableSettings, which leaves
-    the directory unresolved; one that cannot be read, or a directory or anything else in the file's place, raises
-    OSError naming it, a FAILED line, since the directory it may choose cannot then be known and must never be read as
-    unset. With `reader`, the repository's, the file is read through it, so one that a link leads out of the repository
-    to is refused so, never followed; without, it is the managed or the user's settings, read where it is
-    (`named_settings_bytes`)."""
+def read_settings(
+    path: Path, reader: TreeReader | None = None, *, managed: bool = False, may_be_empty: bool = False
+) -> dict[str, Any]:
+    """A settings file's top-level object, empty when the file is absent, when it has no bytes and `may_be_empty`, or
+    when it holds another value, which in a `managed` file is refused instead (`policy_object`). One that holds no
+    readable JSON raises UnreadableSettings, which leaves the directory unresolved; one that cannot be read, or a
+    directory or anything else in the file's place, raises OSError naming it, a FAILED line, since the directory it may
+    choose cannot then be known and must never be read as unset. With `reader`, the repository's, the file is read
+    through it, so one that a link leads out of the repository to is refused so, never followed; without, it is the
+    managed or the user's settings, read where it is (`named_settings_bytes`)."""
     try:
         if reader is None:
             data = named_settings_bytes(path)
@@ -1808,6 +1812,8 @@ def read_settings(path: Path, reader: TreeReader | None = None, *, managed: bool
             data = reader.contents(path)
     except OSError as exc:
         raise OSError(exc.errno, f"cannot read the settings file {path}: {reason(exc)}") from exc
+    if may_be_empty and not data:
+        return {}
     try:
         settings = json_reader.loads(data.decode("utf-8-sig"))
     except ValueError as exc:
