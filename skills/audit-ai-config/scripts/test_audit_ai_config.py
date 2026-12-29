@@ -338,6 +338,48 @@ AGENTS_TEXT = "# Instructions\n\nRun the tests before a pull request.\n"
 REDIRECT_TO_NOTHING = " — AGENTS.md redirects to CLAUDE.md, which is missing, so it adds none"
 
 
+CODEX_FALLBACK = "project_doc_fallback_filenames"
+CODEX_NESTED = "only a session started in or below the folder of a nested file loads that file"
+
+
+def _nested_expected(at_root: str, severity: str, named: list[str | None]) -> set[tuple[str, str | None, str]]:
+    """The severity, path, and message for Codex, Copilot CLI, and the cloud agent, where the finding names the nested
+    files in `named`, one listing for each, or None for no nested source."""
+    codex, cli, cloud = named
+    applies = "nested files apply only to work in their part of the repository"
+    redirect = "AGENTS.md redirects to CLAUDE.md, which is missing"
+    if at_root == "nothing":
+        no_file = "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md"
+        copilot = "{}: no instruction sources at the root — " + applies + ": {}"
+        return {
+            (severity, None, f"{no_file} at the root — {CODEX_NESTED}: {codex}")
+            if codex
+            else (severity, None, f"{no_file} — no instructions available"),
+            ("INFO", None, copilot.format("Copilot CLI/app", cli))
+            if cli
+            else (severity, None, "Copilot CLI/app: no instruction sources available"),
+            ("INFO", None, copilot.format("Cloud agent", cloud))
+            if cloud
+            else (
+                severity,
+                None,
+                "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
+            ),
+        }
+    gemini = at_root == "redirect and GEMINI.md"
+    unknown = ", and GitHub's pages do not say whether it or the GEMINI.md beside it is read" if gemini else ""
+    all_loaded = f"the redirect {'may be' if gemini else 'is'} all Cloud agent loads"
+    codex_tail = f"{CODEX_NESTED}: {codex}" if codex else "the redirect is all Codex loads"
+    cli_tail = f"{applies}: {cli}" if cli else "the redirect is all Copilot CLI/app loads"
+    return {
+        (severity, "AGENTS.md", f"Codex: {redirect} — {codex_tail}"),
+        ("INFO", None, f"Copilot CLI/app: effective sources: GEMINI.md — {redirect}, so it adds none")
+        if gemini
+        else (severity, "AGENTS.md", f"Copilot CLI/app: {redirect} — {cli_tail}"),
+        (severity, "AGENTS.md", f"Cloud agent: {redirect}{unknown} — {f'{applies}: {cloud}' if cloud else all_loaded}"),
+    }
+
+
 class LayoutsOutsideTheSchemeTests(unittest.TestCase):
     """The generator scheme's classification selects only the scheme's own checks: every agent-support check runs on
     any repository with configuration to read, whatever its layout."""
@@ -745,6 +787,95 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         self.assertEqual([], self._checks(result, "ERROR"))
         self.assertEqual("COMPLIANT", result.result)
 
+    def test_nested_files_alone_are_named_with_where_they_apply(self) -> None:
+        # Each row: what the nested files hold, and the ones the finding names for Codex, Copilot CLI, and the cloud
+        # agent. Each is tried with no root file, with a root redirect to nothing, and with a GEMINI.md beside that.
+        text, blank, redirect = AGENTS_TEXT, " \n\t\n", REDIRECTING_AGENTS
+        agents, override, claude = "api/AGENTS.md", "api/AGENTS.override.md", "api/CLAUDE.md"
+        config, deep = ".codex/config.toml", "api/v1/AGENTS.md"
+        both = f"{agents}, web/AGENTS.md"
+        many = [f"p{number}/AGENTS.md" for number in range(7)]
+        first = ", ".join(many[:5]) + ", and 2 more"
+        rows: list[tuple[dict[str, str | bytes], str | None, str | None, str | None]] = [
+            ({agents: text, "web/AGENTS.md": text}, both, both, both),
+            ({override: text, agents: text}, override, agents, agents),
+            ({override: text}, override, None, None),
+            ({claude: text}, None, claude, None),
+            ({"api/GEMINI.md": text}, None, "api/GEMINI.md", None),
+            ({"api/.github/copilot-instructions.md": text}, None, "api/.github/copilot-instructions.md", None),
+            ({"api/copilot-instructions.md": text}, None, None, None),
+            ({"node_modules/api/AGENTS.md": text}, None, None, None),
+            ({}, None, None, None),
+            (dict.fromkeys(many, text), first, first, first),
+            # The names .codex/config.toml gives Codex, after its own two in each folder.
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text}, "api/TEAM.md", None, None),
+            ({config: f'{CODEX_FALLBACK} = ["CLAUDE.md"]\n', claude: text}, claude, claude, None),
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": text, agents: text}, agents, agents, agents),
+            ({config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "api/TEAM.md": blank}, None, None, None),
+            # Whitespace gives no instructions, and Codex tries no other name after it.
+            ({agents: blank}, None, None, None),
+            ({claude: blank}, None, None, None),
+            ({override: blank, agents: text}, None, agents, agents),
+            # A redirect is a source only while the CLAUDE.md it names is beside it or in a folder above.
+            ({agents: redirect}, None, None, None),
+            ({agents: redirect, "web/CLAUDE.md": text}, None, "web/CLAUDE.md", None),
+            ({agents: redirect, claude: text}, agents, f"{agents}, {claude}", agents),
+            ({agents: redirect, "api/.claude/CLAUDE.md": text}, agents, f"api/.claude/CLAUDE.md, {agents}", agents),
+            ({deep: redirect, claude: text}, deep, f"{claude}, {deep}", deep),
+            # As at the root, a file the audit cannot decode counts as one that holds text.
+            ({agents: b"\xff\xfe"}, agents, agents, agents),
+        ]
+        for files, *named in rows:
+            for at_root in ("nothing", "redirect", "redirect and GEMINI.md"):
+                for scheme, severity in ((False, "WARNING"), (True, "ERROR")):
+                    with self.subTest(files=files, at_root=at_root, scheme=scheme):
+                        self._assert_nested_named(files, at_root, scheme, _nested_expected(at_root, severity, named))
+
+    def _assert_nested_named(
+        self, files: dict[str, str | bytes], at_root: str, scheme: bool, expected: set[tuple[str, str | None, str]]
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _write_fixture(root, files)
+            if at_root != "nothing":
+                _write_fixture(root, {"AGENTS.md": REDIRECTING_AGENTS})
+            if at_root == "redirect and GEMINI.md":
+                _write_fixture(root, {"GEMINI.md": AGENTS_TEXT})
+            scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
+            found = audit.check_instruction_layering(root, scope, scheme=scheme)
+        agents = ("Codex:", "Copilot CLI/app:", "Cloud agent:")
+        self.assertEqual(expected, {(f.severity, f.path, f.message) for f in found if f.message.startswith(agents)})
+
+    def test_an_empty_root_file_codex_skips_names_the_nested_files_too(self) -> None:
+        skipped = "Codex: the root AGENTS.md is empty — Codex chooses it, skips it, and loads no root instructions"
+        for files, tail in (
+            ({"api/AGENTS.md": AGENTS_TEXT}, f"; {CODEX_NESTED}: api/AGENTS.md"),
+            ({"api/AGENTS.md": " \n"}, ""),
+        ):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {"AGENTS.md": " \n", **files})
+                found = audit.check_instruction_layering(root, {"runtimes": ["codex"]}, scheme=False)
+                self.assertEqual(
+                    [("WARNING", "AGENTS.md", skipped + tail)], [(f.severity, f.path, f.message) for f in found]
+                )
+
+    def test_a_nested_file_beside_a_root_one_changes_no_root_finding(self) -> None:
+        scope = {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}
+        for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"):
+            for nested in ("api/AGENTS.md", "api/CLAUDE.md"):
+                with self.subTest(name=name, nested=nested), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    _write_fixture(root, {name: AGENTS_TEXT})
+                    before = audit.check_instruction_layering(root, scope, scheme=False)
+                    _write_fixture(root, {nested: AGENTS_TEXT})
+                    after = audit.check_instruction_layering(root, scope, scheme=False)
+                    if name in ("GEMINI.md", ".github/copilot-instructions.md") and nested == "api/AGENTS.md":
+                        # Codex reads neither at the root, so the nested file is all it can load.
+                        before = [f for f in before if not f.message.startswith("Codex")]
+                        after = [f for f in after if not f.message.startswith("Codex")]
+                    self.assertEqual(before, after)
+
     def test_a_copilot_surface_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
         result = self._audit({".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n"})
         self.assertEqual(
@@ -883,6 +1014,24 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             ],
             sorted(f.message for f in result.findings if "redirects to CLAUDE.md" in f.message),
         )
+
+    def test_the_cloud_agents_choice_between_a_redirect_to_nothing_and_a_gemini_md_is_unknown(self) -> None:
+        self._audit({"AGENTS.md": REDIRECTING_AGENTS, "GEMINI.md": AGENTS_TEXT})
+        for scheme, severity in ((False, "WARNING"), (True, "ERROR")):
+            with self.subTest(scheme=scheme):
+                found = audit.check_instruction_layering(self.root, {"surfaces": ["cloud_agent"]}, scheme=scheme)
+                self.assertEqual(
+                    [
+                        (
+                            severity,
+                            "AGENTS.md",
+                            "Cloud agent: AGENTS.md redirects to CLAUDE.md, which is missing, and GitHub's pages do "
+                            "not say whether it or the GEMINI.md beside it is read — the redirect may be all Cloud "
+                            "agent loads",
+                        )
+                    ],
+                    [(f.severity, f.path, f.message) for f in found if f.message.startswith("Cloud agent")],
+                )
 
     def test_an_override_beside_a_redirect_to_no_claude_md_leaves_the_result_definite(self) -> None:
         files: dict[str, str | bytes] = {"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": AGENTS_TEXT}
@@ -1613,6 +1762,99 @@ class McpTests(unittest.TestCase):
         self.assertTrue(
             any(f.check == "mcp" and "Duplicate" in f.message for f in result.findings),
         )
+
+    COMMENTED = '{\n  // "ours"\n  "KEY": {\n    "docs": {"command": "docs" /* here */, },\n  },\n}\n// end'
+
+    def test_an_mcp_file_whose_reader_takes_comments_and_trailing_commas_is_read_with_them(self) -> None:
+        for rel, key in ((".github/mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {rel: self.COMMENTED.replace("KEY", key)})
+                self.assertEqual(({"docs": {"command": "docs"}}, []), audit.read_mcp_json(root, rel))
+                _write_fixture(root, {rel: "{\n  /* one\n     two */\n  // three\n  'x': 1\n}"})
+                servers, (finding,) = audit.read_mcp_json(root, rel)
+                self.assertEqual({}, servers)
+                self.assertEqual("ERROR", finding.severity)
+                # The error stands where the file's own text goes wrong, below the comments.
+                self.assertIn("line 5 column 3", finding.message)
+
+    def test_an_mcp_json_with_comments_says_which_runtime_takes_them(self) -> None:
+        note = (
+            "; Copilot CLI accepts comments and trailing commas here, but Claude Code's documentation does not say "
+            "whether it does, so write plain JSON"
+        )
+        for text, noted in ((self.COMMENTED.replace("KEY", "mcpServers"), True), ('{"mcpServers": {', False)):
+            with self.subTest(noted=noted), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {".mcp.json": text})
+                servers, (finding,) = audit.read_mcp_json(root, ".mcp.json")
+                self.assertEqual({}, servers)
+                self.assertEqual("ERROR", finding.severity)
+                self.assertTrue(finding.message.startswith("Could not read or parse: "), finding.message)
+                self.assertEqual(noted, finding.message.endswith(note), finding.message)
+
+    def test_a_github_server_beside_an_mcp_json_is_one_copilot_cli_never_loads(self) -> None:
+        # The file's presence decides, whatever it declares: Copilot CLI's changelog says a directory's .github/mcp.json
+        # is ignored when the same directory has a .mcp.json.
+        github = {"beta": {"command": "b"}, "alpha": {"command": "a"}, "note": "text"}
+        (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": github}), encoding="utf-8")
+        ignored = "Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json"
+        self.assertEqual([], [f for f in audit.check_mcp(self.root, {}) if f.severity == "ERROR"])
+        for mcp_json in ('{"mcpServers": {"alpha": {"command": "a"}}}', '{"mcpServers": {}}', "{}", "{bad"):
+            with self.subTest(mcp_json=mcp_json):
+                (self.root / ".mcp.json").write_text(mcp_json, encoding="utf-8")
+                rows = [
+                    (f.severity, f.message)
+                    for f in audit.check_mcp(self.root, {})
+                    if f.path == ".github/mcp.json" and f.severity == "ERROR"
+                ]
+                both = "alpha" in mcp_json
+                self.assertEqual(
+                    [
+                        ("ERROR", f"Server '{name}': {ignored}, so it never loads this server; declare it in .mcp.json")
+                        for name in (["beta"] if both else ["alpha", "beta"])
+                    ],
+                    [row for row in rows if ignored in row[1]],
+                )
+                self.assertEqual(both, any("Duplicate server name 'alpha'" in message for _, message in rows), rows)
+
+    def test_an_ignored_github_server_is_told_only_a_move_mcp_json_takes(self) -> None:
+        # Claude Code reads .mcp.json too and does not support a `local` server, and that file cannot enforce a tools
+        # allowlist, so "declare it in .mcp.json" alone would swap this error for another.
+        stdio = 'as type "stdio", since Claude Code, which also reads that file, does not support "local"'
+        dropped = "without its tools allowlist, which that shared file cannot enforce"
+        kept = "or keep the allowlist and have no .mcp.json here"
+        plain = "declare it in .mcp.json"
+        for entry, advice in (
+            ({"command": "a"}, plain),
+            ({"command": "a", "type": "stdio"}, plain),
+            ({"url": "https://example.test/", "type": "http"}, plain),
+            ({"command": "a", "tools": None}, plain),
+            ({"command": "a", "tools": ["*"]}, plain),
+            ({"command": "a", "type": "local"}, f"{plain}, {stdio}"),
+            ({"command": "a", "type": " Local ", "tools": ["*"]}, f"{plain}, {stdio}"),
+            ({"command": "a", "tools": ["read"]}, f"{plain}, {dropped}, {kept}"),
+            ({"command": "a", "tools": []}, f"{plain}, {dropped}, {kept}"),
+            ({"command": "a", "type": "local", "tools": ["read"]}, f"{plain}, {stdio}, and {dropped}, {kept}"),
+        ):
+            with self.subTest(entry=entry):
+                (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": {"s": entry}}), encoding="utf-8")
+                (self.root / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+                messages = [f.message for f in audit.check_mcp(self.root, {}) if "never loads" in f.message]
+                self.assertEqual(
+                    [
+                        "Server 's': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so "
+                        f"it never loads this server; {advice}"
+                    ],
+                    messages,
+                )
+
+    def test_the_layout_names_the_servers_that_cannot_move_to_mcp_json_as_they_are(self) -> None:
+        layout = (Path(audit.__file__).resolve().parents[1] / "references/generated-layout.md").read_text("utf-8")
+        (row,) = [line for line in layout.splitlines() if line.startswith("| Server targeting `copilot_local` but not")]
+        self.assertNotIn("claude", audit.TRANSPORT_COMPATIBILITY["local"])
+        self.assertIn("a `local` server becomes `stdio` first", row)
+        self.assertIn("a server with a `copilot_local.tools` allowlist gives it up", row)
 
     def test_sse_codex_rejected(self) -> None:
         manifest = json.loads(audit.read_text(self.root, self.root / ".github/ai-config-manifest.json"))
@@ -5694,6 +5936,8 @@ TABLE_SURFACES = {
 # Each instruction file a surface may read, by the words the table names it with.
 TABLE_SOURCES: dict[str, dict[str, str | bytes]] = {
     "`CLAUDE.md`": {"CLAUDE.md": "# Rules\n"},
+    "`.claude/CLAUDE.md`": {".claude/CLAUDE.md": "# Rules\n"},
+    "`CLAUDE.local.md`": {"CLAUDE.local.md": "# Rules\n"},
     "`AGENTS.md`": {"AGENTS.md": PLAIN_AGENTS},
     "`GEMINI.md`": {"GEMINI.md": "# Rules\n"},
     "`REVIEW.md`": {"REVIEW.md": "# Rules\n"},
@@ -5720,6 +5964,41 @@ def test_the_policy_s_surface_table_names_exactly_the_sources_the_audit_reads(
         findings = audit.check_instruction_layering(tmp_path, scope, scheme=True)
         sourceless = [f.message for f in findings if f.check == "layering" and f.severity == "ERROR"]
         assert named == (not sourceless), sourceless
+
+
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        ('{"a": 1} // end', '{"a": 1}       '),
+        ('// one\r\n{"a": 1}', '      \r\n{"a": 1}'),
+        ('{/* a\r\n b */"a": 1}', '{    \r\n     "a": 1}'),
+        ('["https://x/*y*/", 1]', '["https://x/*y*/", 1]'),
+        (r'["\"//", "\\"] // "', r'["\"//", "\\"]     '),
+        ('["a,]", "b,}"]', '["a,]", "b,}"]'),
+        ("[1,]", "[1 ]"),
+        ('{"a": [1,\n],\n}', '{"a": [1 \n] \n}'),
+        ("[1, // last\n]", "[1         \n]"),
+        ("[1 /* a */ , /* b */ ]", "[1                   ]"),
+        # What no reader of comments takes stays as it is, for the JSON reader to refuse.
+        ("[,]", "[,]"),
+        ("[/* a */,]", "[       ,]"),
+        ("[1,,]", "[1,,]"),
+        ('{"a":,}', '{"a":,}'),
+        ("[1] /* open ,]", "[1] /* open ,]"),
+        ('["open // ,]', '["open // ,]'),
+        ('["open\\', '["open\\'),
+        ("[1] / 2", "[1] / 2"),
+    ],
+)
+def test_comments_and_trailing_commas_are_blanked_in_place(text: str, plain: str) -> None:
+    assert audit.without_comments(text) == plain
+
+
+@pytest.mark.parametrize("piece", ["/*", '\\"', '"', ",", ", ", "[", "[ ", "//", "/", "\\"])
+def test_a_long_run_of_one_comment_or_comma_piece_is_read_in_linear_time(piece: str) -> None:
+    # Read again from each piece, a run this long would not end within the suite's time.
+    for form in (f'"{piece * 400_000}', piece * 400_000, piece * 400_000 + "\n"):
+        assert len(audit.without_comments(form)) == len(form)
 
 
 class ReportSchemaReferenceTests(unittest.TestCase):
@@ -6136,9 +6415,9 @@ class ReviewLinesTests(unittest.TestCase):
             ".github/instructions/a.instructions.md": AGENTS_TEXT,
         }
         files[".claude/rules/style.md"] = AGENTS_TEXT
-        # Check 7's table in audit-policy.md: VS Code reads CLAUDE.md, AGENTS.md, Copilot's file, and path-specific
-        # instructions, each behind a setting, and neither GEMINI.md nor Claude Code's rules.
+        # Check 7's table in audit-policy.md: VS Code reads every one of these but GEMINI.md, as its settings allow.
         every = [
+            ".claude/rules/style.md",
             ".github/copilot-instructions.md",
             ".github/instructions/a.instructions.md",
             "AGENTS.md",
@@ -7356,11 +7635,33 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                             "WARNING",
                             "claude-memory",
                             name,
-                            "201 lines, over the 200 lines Claude Code's memory page targets; longer files consume "
-                            "more context and reduce adherence",
+                            "201 lines as Claude Code loads it, over the 200 lines its memory page targets; longer "
+                            "files consume more context and reduce adherence",
                         )
                     ],
                     claude_code_rows({name: "line\n" * 201}),
+                )
+
+    def test_the_target_length_counts_what_claude_code_loads(self) -> None:
+        # The memory page strips a CLAUDE.md's block-level comments and removes a rule's frontmatter before either is
+        # loaded, and says nothing of a comment in a rule, so one there counts. The end of a comment's last line stays.
+        note = "<!--\n" + "note\n" * 50 + "-->\n"
+        body = "line\n" * 200
+        rule = ".claude/rules/api.md"
+        scoped = "---\npaths:\n  - 'src/**'\n---\n"
+        for name, text, lines in (
+            ("CLAUDE.md", f"{note}\n{'line\n' * 198}", None),
+            (".claude/CLAUDE.md", f"{note}{'line\n' * 199}", None),
+            ("CLAUDE.local.md", f"---\nowner: us\n---\n{body}", None),
+            ("CLAUDE.md", f"{note}{body}line\nline\n", 203),
+            ("CLAUDE.md", f"```\n{note}```\n{body}", 254),
+            (rule, f"{scoped}{'line\n' * 199}", None),
+            (rule, f"{note}{body}", 252),
+        ):
+            with self.subTest(name=name, lines=lines):
+                self.assertEqual(
+                    [] if lines is None else [f"{lines} lines as Claude Code loads it"],
+                    [row[3].split(",")[0] for row in claude_code_rows({name: text}) if "lines" in row[3]],
                 )
 
     def test_a_line_is_counted_where_commonmark_ends_one(self) -> None:
@@ -7371,8 +7672,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 self.assertEqual([], claude_code_rows({"CLAUDE.md": f"one{separator}two\n" * 200}))
         self.assertEqual(
             [
-                "201 lines, over the 200 lines Claude Code's memory page targets; longer files consume more "
-                "context and reduce adherence"
+                "201 lines as Claude Code loads it, over the 200 lines its memory page targets; longer files consume "
+                "more context and reduce adherence"
             ],
             [row[3] for row in claude_code_rows({"CLAUDE.md": "line\r" * 201})],
         )
@@ -8800,11 +9101,22 @@ class CopilotHookTests(unittest.TestCase):
         self.assertEqual(("ERROR", "copilot-hook", COPILOT_HOOK_FILE), row[:3])
         self.assertTrue(row[3].startswith("Could not read or parse:"), row)
 
-    def test_a_settings_file_is_held_to_no_version_and_one_with_comments_is_not_checked(self) -> None:
-        # The configuration directory reference: the settings file "supports JSON with comments (JSONC)".
-        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {}\n}'})
+    def test_the_hooks_of_a_settings_file_with_comments_and_trailing_commas_are_checked(self) -> None:
+        # Copilot CLI's configuration directory reference and changelog have its settings files hold both.
+        self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {},\n}'}))
+        text = '{\n  // ours\n  "hooks": {"preToolUse": [{"type": "command"}, /* one */]},\n}'
+        self.assertEqual(
+            [
+                ("ERROR", "Hook on 'preToolUse': a command hook needs 'bash', 'powershell', 'command', or 'exec'"),
+                WHOLE_FIELD,
+            ],
+            [(row[0], row[3]) for row in copilot_hook_rows({COPILOT_SETTINGS_FILE: text})],
+        )
+
+    def test_a_settings_file_is_held_to_no_version_and_one_that_does_not_parse_is_not_checked(self) -> None:
+        (row,) = copilot_hook_rows({COPILOT_SETTINGS_FILE: '{\n  // ours\n  "hooks": {},,\n}'})
         self.assertEqual(("WARNING", "copilot-hook", COPILOT_SETTINGS_FILE), row[:3])
-        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse as plain JSON:"), row)
+        self.assertTrue(row[3].startswith("Its hooks were not checked, since it does not parse:"), row)
         for version in ({}, {"version": 2}):
             with self.subTest(version=version):
                 self.assertEqual([], copilot_hook_rows({COPILOT_SETTINGS_FILE: json.dumps({**version, "hooks": {}})}))
