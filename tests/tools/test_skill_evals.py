@@ -16,6 +16,7 @@ import ntpath
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2883,6 +2884,28 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                             base = directory / "base" / path
                             self.assertFalse(base.is_file() and byte_lines_of(base) == byte_lines_of(head), "unchanged")
                             self.assertLessEqual(max(place.get("lines", [1])), len(byte_lines_of(head)))
+
+    def test_a_lending_condition_that_cannot_read_its_versions_fails_rather_than_closes(self) -> None:
+        # Every copy of the script, in a base or a head, whose exit 1 says the window is closed.
+        copies = sorted(file_presence.matching(REVIEW_PRS, f"*/*/{LENDING_HELD}"))
+        self.assertTrue(copies)
+        self.assertEqual(1, len({copy.read_bytes() for copy in copies}), "every copy is one script")
+        with tempfile.TemporaryDirectory() as temporary:
+            versions = Path(temporary) / "deploy" / "versions.json"
+            versions.parent.mkdir()
+            for title, text in (("nested past the parser's limit", "[" * 200_000), ("no JSON", "{"), ("a list", "[]")):
+                with self.subTest(title):
+                    versions.write_text(text, encoding="utf-8")
+                    ended = subprocess.run(
+                        [sys.executable, "-B", str(copies[0]), "--source-root", temporary],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=60,
+                        check=False,
+                    )
+                    self.assertEqual(2, ended.returncode, ended.stderr)
+                    self.assertTrue(ended.stderr.startswith("cannot read deploy/versions.json: "), ended.stderr)
 
     def test_the_lending_scenarios_share_one_product_and_one_reviewer_setup(self) -> None:
         # Each lending scenario holds the part of one product its change needs, and the same reviewer setup, so a

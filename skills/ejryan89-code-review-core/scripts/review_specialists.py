@@ -547,10 +547,26 @@ def load_materialized_manifest(reviewer_root: Path) -> tuple[dict[str, Any], str
     return manifest, READ.hex_digest(materialization.get("source_commit"), "materialization.source_commit", 40, 64)
 
 
+# What Python writes on stderr as it ends a program with an error: a traceback's first line, or, for a script it cannot
+# compile, which has no traceback, the line naming the file.
+PYTHON_ERROR = re.compile(r'Traceback \(most recent call last\):|^\s*File "', re.MULTILINE)
+ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def evaluate_condition(
-    reviewer_root: Path, script: str, source_root: Path, work: Path, *, diff_file: Path, output: Path
+    reviewer_root: Path,
+    script: str,
+    source_root: Path,
+    work: Path,
+    *,
+    diff_file: Path,
+    output: Path,
+    notes: list[str],
 ) -> bool:
     """Run a condition script: exit 0 holds, 1 does not, and anything else fails the review.
+
+    Python ends a script with exit 1 on an exception it does not catch too. A repository's script that exits 1 and wrote
+    such an error still closes its condition, and `notes` gains a note naming the script and quoting the error.
 
     Its environment names the run's diff, `diff_file`, in CONDITION_DIFF_VARIABLE, and the file it may write, `output`,
     in CONDITION_OUTPUT_VARIABLE; `output`'s folder is made for it. It reads no stdin, at most CONDITION_OUTPUT_BYTES of
@@ -601,6 +617,12 @@ def evaluate_condition(
         if suite and not _stated_close(output):
             raise SpecialistError(
                 f"Condition script closed its route without stating why, as a suite condition must: {script}: {detail}"
+            )
+        if not suite and PYTHON_ERROR.search(ANSI_COLOR.sub("", process.stderr.decode("utf-8", "replace"))):
+            # The script's own output, which may quote what the pull request's author wrote: one JSON string, last.
+            notes.append(
+                f"Condition script {json_writer.dumps(script)} exited 1 after a Python error, which closes its "
+                f"condition as a deliberate exit 1 does, so no specialist it gates runs: {json_writer.dumps(stderr)}"
             )
         return False
     raise SpecialistError(f"Condition script failed: {script}: {detail}")
@@ -2342,11 +2364,13 @@ def _route_files(
     work: Path,
     diff_file: Path,
     title: str,
+    notes: list[str],
 ) -> tuple[dict[str, list[str]], dict[str, tuple[bytes, int]], dict[str, list[str]]]:
     """Each routed specialist's files, running a condition only for specialists that matched files and the pull
     request's `title`, what each open condition wrote, by condition, from `condition_output`, and, for each suite
     condition that ran in a snapshot holding the suite's own copies of what it measures with, or any trace of them,
-    the source paths of those copies that differ from the deployed files, from `suite_copies_differ`.
+    the source paths of those copies that differ from the deployed files, from `suite_copies_differ`. `notes` gains
+    what `evaluate_condition` notes of a condition.
 
     A condition writes its file in a throwaway folder outside `work`, which is read and removed before anything is
     written there, so a condition that fails leaves `work` as empty as it found it."""
@@ -2362,7 +2386,9 @@ def _route_files(
                 raise SpecialistError(f"Condition {name} has no reviewer root to run from")
             output = outputs / f"{name}.txt"
             script = conditions[name]["script"]
-            held = evaluate_condition(reviewer_root, script, source_root, work, diff_file=diff_file, output=output)
+            held = evaluate_condition(
+                reviewer_root, script, source_root, work, diff_file=diff_file, output=output, notes=notes
+            )
             if is_suite_condition(conditions[name]):
                 try:
                     differs = suite_copies_differ(script, source_root)
@@ -2909,6 +2935,7 @@ def build_plan(
     source_root, snapshot = _verified_snapshot(request, snapshot)
     diff = _read_changes(request, work)
     changed, renamed = list(diff), renamed_from(diff)
+    notes: list[str] = []
     routes, outputs, measured = _route_files(
         manifest,
         changed,
@@ -2918,6 +2945,7 @@ def build_plan(
         work,
         Path(request["diff_path"]),
         request["pull_request"]["title"],
+        notes,
     )
     design, outside = design_files(manifest, diff), uncovered(manifest, changed, renamed)
     reviewing = {identity: _to_review(files, review_files) for identity, files in routes.items()}
@@ -2925,7 +2953,6 @@ def build_plan(
     assigned, assigned_comments, unowned, unowned_comments = _assign(
         request, manifest, routes, {**reviewing, GENERIC_SPECIALIST: generic_files}, changed, renamed
     )
-    notes: list[str] = []
     roles = _specialist_roles(
         manifest,
         routes,
