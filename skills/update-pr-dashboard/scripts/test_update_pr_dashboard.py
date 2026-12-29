@@ -1037,6 +1037,87 @@ class DashboardReadRefusedForAMomentTests(unittest.TestCase):
         self.assertEqual(self.DASHBOARD, written)
 
 
+class DashboardSavedDuringTheWriteTests(unittest.TestCase):
+    """A dashboard an editor, which takes no lock, saves while the update writes its section into it."""
+
+    def update(self, saves: Sequence[bytes], *, refused: bool = False) -> tuple[Any, bytes, list[str], int]:
+        """update_dashboard_rows with a tracker record, where an editor saves each of `saves` in turn, one as each new
+        dashboard is staged, or, when `refused`, as Windows refuses the replace because the editor holds the file.
+        Returns the rows or what it raised, the dashboard's bytes, the files left, and how often GitHub was asked."""
+        pending = list(saves)
+        fsync, replace = os.fsync, Path.replace
+        detector = RecordingDetector()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, dashboard = dashboard_files(root, f"Before\n{START_MARKER}\nold\n{END_MARKER}\nAfter\n".encode())
+
+            def staged(descriptor: int) -> None:
+                fsync(descriptor)
+                if pending and not refused and any(root.glob(".dashboard.md.*.tmp")):
+                    dashboard.write_bytes(pending.pop(0))
+
+            def replaced(self: Path, target: Path) -> Path:
+                if pending and refused and Path(target).name == "dashboard.md":
+                    dashboard.write_bytes(pending.pop(0))
+                    raise PermissionError(errno.EACCES, "Permission denied", str(self))
+                return replace(self, target)
+
+            with (
+                mock.patch("atomic_file.os.fsync", staged),
+                mock.patch.object(Path, "replace", replaced),
+                mock.patch.object(time, "sleep"),
+            ):
+                try:
+                    result: Any = update_dashboard_rows(
+                        source, dashboard, "reviewer", detector=detector, record=root / "tracker.json"
+                    )
+                except TrackerError as error:
+                    result = error
+            self.assertEqual([], pending, "the editor made every save")
+            left = sorted(path.name for path in root.iterdir() if path != source)
+            return result, dashboard.read_bytes(), left, len(detector.calls)
+
+    @staticmethod
+    def edited(note: str, *, start: str = START_MARKER) -> bytes:
+        return f"Before\n{start}\nold\n{END_MARKER}\nAfter\n{note}\n".encode()
+
+    def test_a_save_as_the_section_is_written_or_while_the_replace_waits_is_kept_beside_the_new_section(self) -> None:
+        for refused in (False, True):
+            for notes in (["first"], ["first", "second"]):
+                with self.subTest(refused=refused, saves=len(notes)):
+                    rows, written, left, asked = self.update([self.edited(note) for note in notes], refused=refused)
+                    self.assertIsInstance(rows, list)
+                    text = written.decode()
+                    self.assertTrue(text.startswith(f"Before\n{START_MARKER}\n"), text)
+                    self.assertTrue(text.endswith(f"\n{END_MARKER}\nAfter\n{notes[-1]}\n"), text)
+                    self.assertNotIn("\nold\n", text, "the section was written")
+                    self.assertEqual(["dashboard.md", "tracker.json"], left)
+                    self.assertEqual(1, asked, "GitHub is not asked again")
+
+    def test_a_dashboard_saved_at_every_try_is_refused_as_last_saved_with_no_record_written(self) -> None:
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                error, written, left, asked = self.update(
+                    [self.edited(note) for note in ("first", "second", "third")], refused=refused
+                )
+                self.assertIsInstance(error, TrackerError)
+                self.assertRegex(
+                    str(error),
+                    r"^Dashboard .*dashboard\.md changed at each of 3 tries to write its section, so nothing was "
+                    r"written; run the command again$",
+                )
+                self.assertEqual(self.edited("third"), written)
+                self.assertEqual(["dashboard.md"], left)
+                self.assertEqual(1, asked)
+
+    def test_a_save_that_drops_a_marker_as_the_section_is_written_is_kept_and_refused(self) -> None:
+        saved = self.edited("note", start="no marker")
+        error, written, left, _ = self.update([saved])
+        self.assertIsInstance(error, TrackerError)
+        self.assertRegex(str(error), "exactly one marker pair")
+        self.assertEqual((saved, ["dashboard.md"]), (written, left))
+
+
 class DashboardNotAFileTests(unittest.TestCase):
     """A configured dashboard that is not a regular file is refused by its kind before it is opened, since opening a
     FIFO with no writer, or reading it, blocks the run forever."""

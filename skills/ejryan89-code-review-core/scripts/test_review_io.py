@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -751,6 +751,31 @@ class AtomicWriteTests(unittest.TestCase):
                 self.assertIsInstance(raised.exception.__cause__, cause)
             self.assertEqual(b"previous\n", path.read_bytes())
             self.assertEqual(["blocker", "state.json"], sorted(item.name for item in Path(temporary).iterdir()))
+
+    def test_each_writer_runs_a_check_with_the_copy_ready_and_raises_what_it_raises_as_it_was(self) -> None:
+        class Changed(Exception):
+            pass
+
+        writers: dict[str, Callable[[Path, Callable[[], object]], None]] = {
+            "bytes": lambda path, check: review_io.atomic_write_bytes(path, b"next\n", check=check),
+            "text": lambda path, check: review_io.atomic_write_text(path, "next\n", check=check),
+            "json": lambda path, check: review_io.atomic_write_json(path, {"next": 1}, check=check),
+        }
+        for name, write in writers.items():
+            with self.subTest(writer=name), tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "state.json"
+                path.write_bytes(b"previous\n")
+                seen: list[int] = []
+
+                def refuse(folder: Path = path.parent, seen: list[int] = seen) -> None:
+                    seen.append(len(list(folder.iterdir())))
+                    raise Changed
+
+                with self.assertRaises(Changed):
+                    write(path, refuse)
+                self.assertEqual([2], seen, "the copy was ready beside the file")
+                self.assertEqual(b"previous\n", path.read_bytes())
+                self.assertEqual([path], list(path.parent.iterdir()))
 
     def test_a_copy_that_cannot_be_removed_is_named_in_a_persistence_error(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

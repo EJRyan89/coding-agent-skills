@@ -256,14 +256,16 @@ def read_diff(path: Path) -> str:
     return path.read_bytes().decode("utf-8", errors="replace")
 
 
-def atomic_write_text(path: Path, content: str, *, mode: int = 0o600) -> None:
-    """Replace `path` with `content` encoded as UTF-8, as atomic_write_bytes does; content that is not text UTF-8 can
-    encode leaves `path` untouched and is a PersistenceError."""
+def atomic_write_text(
+    path: Path, content: str, *, mode: int = 0o600, check: Callable[[], object] | None = None
+) -> None:
+    """Replace `path` with `content` encoded as UTF-8, as atomic_write_bytes does, `check` included; content that is
+    not text UTF-8 can encode leaves `path` untouched and is a PersistenceError."""
     try:
         data = content.encode("utf-8")
     except UnicodeError as exc:
         raise PersistenceError(f"Cannot atomically replace {path}: {exc}") from exc
-    atomic_write_bytes(path, data, mode=mode)
+    atomic_write_bytes(path, data, mode=mode, check=check)
 
 
 def atomic_write_bytes(
