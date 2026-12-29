@@ -1614,6 +1614,31 @@ class McpTests(unittest.TestCase):
             any(f.check == "mcp" and "Duplicate" in f.message for f in result.findings),
         )
 
+    def test_a_github_server_beside_an_mcp_json_is_one_copilot_cli_never_loads(self) -> None:
+        # The file's presence decides, whatever it declares: Copilot CLI's changelog says a directory's .github/mcp.json
+        # is ignored when the same directory has a .mcp.json.
+        github = {"beta": {"command": "b"}, "alpha": {"command": "a"}, "note": "text"}
+        (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": github}), encoding="utf-8")
+        ignored = "Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json"
+        self.assertEqual([], [f for f in audit.check_mcp(self.root, {}) if f.severity == "ERROR"])
+        for mcp_json in ('{"mcpServers": {"alpha": {"command": "a"}}}', '{"mcpServers": {}}', "{}", "{bad"):
+            with self.subTest(mcp_json=mcp_json):
+                (self.root / ".mcp.json").write_text(mcp_json, encoding="utf-8")
+                rows = [
+                    (f.severity, f.message)
+                    for f in audit.check_mcp(self.root, {})
+                    if f.path == ".github/mcp.json" and f.severity == "ERROR"
+                ]
+                both = "alpha" in mcp_json
+                self.assertEqual(
+                    [
+                        ("ERROR", f"Server '{name}': {ignored}, so it never loads this server; declare it in .mcp.json")
+                        for name in (["beta"] if both else ["alpha", "beta"])
+                    ],
+                    [row for row in rows if ignored in row[1]],
+                )
+                self.assertEqual(both, any("Duplicate server name 'alpha'" in message for _, message in rows), rows)
+
     def test_sse_codex_rejected(self) -> None:
         manifest = json.loads(audit.read_text(self.root, self.root / ".github/ai-config-manifest.json"))
         manifest["mcp_servers"] = [{"name": "bad", "transport": "sse", "targets": ["codex"]}]

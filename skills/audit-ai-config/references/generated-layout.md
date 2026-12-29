@@ -22,7 +22,7 @@ When `copilot_sections` is absent, the projection holds the four default section
 | Any Copilot surface | `.github/copilot-instructions.md` |
 | `codex` runtime | `AGENTS.md` adapter, `.agents/skills/<name>/SKILL.md` shim per `.claude/skills` skill, and `.codex/config.toml` when a server targets `codex` |
 | Server targeting `claude` | `.mcp.json`, which Copilot CLI and the app read too, so a server that also targets `copilot_local` needs no other file |
-| Server targeting `copilot_local` but not `claude` | `.github/mcp.json` |
+| Server targeting `copilot_local` but not `claude` | `.github/mcp.json`, which Copilot CLI ignores while a `.mcp.json` is beside it, so it loads only when no server targets `claude`; otherwise target `claude` too, which puts the server in `.mcp.json` |
 | Server targeting `vscode`, with the `vscode` surface | `.vscode/mcp.json` |
 | `ci_parity` feature | `.github/workflows/ai-config-parity.yml`, a reusable `workflow_call` workflow that runs the generator tests and `--check` |
 | `ci_parity_caller` feature | `.github/workflows/ai-config-parity-pr.yml`, a pull-request workflow that calls the parity workflow |
@@ -61,7 +61,7 @@ Check 7 of `audit-policy.md` gives the instructions each surface reads; this tab
 | VS Code | Yes | `.vscode/mcp.json` | No |
 | JetBrains | Yes | Manual | No |
 | Copilot app | Yes | `.mcp.json`, `.github/mcp.json` | No |
-| CLI | Yes | `.mcp.json`, `.github/mcp.json` | No |
+| CLI | Yes | `.mcp.json`, or `.github/mcp.json` where there is no `.mcp.json` | No |
 | Cloud agent | Yes | No | Yes |
 | Code review | Yes | No | Yes |
 

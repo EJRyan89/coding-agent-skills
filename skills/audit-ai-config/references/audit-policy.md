@@ -80,7 +80,7 @@ In a conforming repository only, where `.agents/skills` holds the scheme's shims
 
 - `.mcp.json` and `.github/mcp.json` need an `mcpServers` object; each server needs `command` or `url`.
 - A `.mcp.json` server Claude Code skips is an `ERROR`: one with a `url` and no `type`, which it reads as stdio, one of `type` `sdk`, which only an SDK host can register, and one with a reserved built-in name (`workspace`, `claude-in-chrome`, `computer-use`, `Claude Preview`, or `Claude Browser`).
-- A server name in both `.mcp.json` and `.github/mcp.json` is an `ERROR`: `.mcp.json` wins, so the other entry is unreachable.
+- Every server in `.github/mcp.json` is an `ERROR` while a `.mcp.json` is beside it, whatever that file holds: Copilot CLI ignores a directory's `.github/mcp.json` when the same directory has a `.mcp.json`, so none of them loads. A name in both files is reported as a duplicate.
 - `.vscode/mcp.json` needs a `servers` object, and a missing one is an `ERROR` (`mcpServers` is the usual mistake); each server needs `command` or `url`. A missing `mcpServers` in the other two files, or an entry that is not an object, is a `WARNING`.
 - `.codex/config.toml` must parse; an HTTP server there must not carry `env` or `env_vars`.
 - Each manifest server's transport must support each of its targets ("Transport compatibility" in `generated-layout.md`).

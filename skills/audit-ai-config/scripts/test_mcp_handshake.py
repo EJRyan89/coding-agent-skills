@@ -783,7 +783,7 @@ class HandshakeTests(unittest.TestCase):
         docs = self._stdio("ok")
         declared = [("deep", ".mcp.json", {"command": sys.executable, "args": deep}), ("docs", ".mcp.json", docs)]
         with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [], set(), False)):
-            groups, problems, _ = mcp_handshake.group_servers(self.root, None)
+            groups, problems, *_ = mcp_handshake.group_servers(self.root, None)
         self.assertEqual([("docs", [".mcp.json"], docs)], groups)
         self.assertEqual([("ERROR", ".mcp.json", f"Server 'deep': {mcp_handshake.TOO_DEEP}")], problems)
         # The reason is the one the usage documents for such a server.
@@ -803,7 +803,7 @@ class HandshakeTests(unittest.TestCase):
         past = {"command": sys.executable, "args": args(limit)}
         declared = [("at", ".mcp.json", at_limit), ("past", ".codex/config.toml", past)]
         with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [], set(), False)):
-            groups, problems, _ = mcp_handshake.group_servers(self.root, None)
+            groups, problems, *_ = mcp_handshake.group_servers(self.root, None)
         self.assertEqual([("at", [".mcp.json"], at_limit)], groups)
         self.assertEqual([("ERROR", ".codex/config.toml", f"Server 'past': {mcp_handshake.TOO_DEEP}")], problems)
 
@@ -1225,6 +1225,17 @@ class HandshakeTests(unittest.TestCase):
                 self.assertEqual((0, [warning, "NO_SERVERS"]), self._run("--server", "docs"))
                 self.assertEqual((1, [warning, "FAILED no MCP server named absent"]), self._run("--server", "absent"))
                 path.unlink()
+
+    def test_naming_an_entry_that_is_not_a_server_never_says_none_is_declared_beside_one_that_is(self) -> None:
+        # Before, the run ended with NO_SERVERS, "none declares a server", while `other` was declared.
+        servers = {"other": self._stdio("ok"), "docs": "text"}
+        warning = "CONFIG_WARNING .mcp.json Server 'docs': entry must be an object, got str"
+        self._write(".mcp.json", "mcpServers", servers)
+        self.assertEqual((0, [warning]), self._run("--server", "docs"))
+        # The one declared may sit in another file.
+        self._write(".mcp.json", "mcpServers", {"docs": "text"})
+        self._write(".vscode/mcp.json", "servers", {"other": self._stdio("ok")})
+        self.assertEqual((0, [warning]), self._run("--server", "docs"))
 
     def test_output_survives_a_console_that_cannot_encode_it(self) -> None:
         # A Windows pipe defaults to a legacy code page, and a server is reported by the name its config gives it.

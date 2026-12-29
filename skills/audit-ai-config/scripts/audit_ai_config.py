@@ -2924,21 +2924,26 @@ def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> st
     return None
 
 
-def _check_duplicate_mcp_names(
+def _check_ignored_github_mcp(
+    root: Path,
     mcp_servers: dict[str, Any],
     github_mcp_servers: dict[str, Any],
 ) -> list[Finding]:
-    """A .github/mcp.json server that .mcp.json also names is unreachable."""
-    return [
-        Finding(
-            severity="ERROR",
-            check="mcp",
-            path=".github/mcp.json",
-            message=f"Duplicate server name '{dup}' — .mcp.json takes "
-            "precedence, making .github/mcp.json entry unreachable",
-        )
-        for dup in sorted(set(mcp_servers) & set(github_mcp_servers))
+    """Each .github/mcp.json server Copilot CLI never loads because a .mcp.json is there, whatever that file holds."""
+    if not found_file(root, root / ".mcp.json"):
+        return []
+    duplicates = set(mcp_servers) & set(github_mcp_servers)
+    messages = [
+        f"Duplicate server name '{dup}' — .mcp.json takes precedence, making .github/mcp.json entry unreachable"
+        for dup in sorted(duplicates)
     ]
+    messages.extend(
+        f"Server '{name}': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so it never "
+        "loads this server; declare it in .mcp.json"
+        for name in sorted(set(github_mcp_servers) - duplicates)
+        if isinstance(github_mcp_servers[name], dict)
+    )
+    return [Finding("ERROR", "mcp", ".github/mcp.json", message=message) for message in messages]
 
 
 CODEX_CONFIG = ".codex/config.toml"
@@ -3100,7 +3105,7 @@ def check_mcp(root: Path, manifest: dict[str, Any]) -> list[Finding]:
     mcp_servers, findings = read_mcp_json(root, ".mcp.json")
     github_mcp_servers, github_findings = read_mcp_json(root, ".github/mcp.json")
     findings.extend(github_findings)
-    findings.extend(_check_duplicate_mcp_names(mcp_servers, github_mcp_servers))
+    findings.extend(_check_ignored_github_mcp(root, mcp_servers, github_mcp_servers))
     vscode_servers, vscode_findings = read_mcp_json(root, ".vscode/mcp.json")
     findings.extend(vscode_findings)
     codex_servers, codex_findings = _read_codex_mcp(root)
