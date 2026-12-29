@@ -53,6 +53,13 @@ from git_client import (
 from path_containment import text_without_extended_prefix
 from tree_reader import TreeReader, TreeRefused
 
+PRESENCE_ALLOWED = {
+    "_unchanged": (
+        "a link whose text cannot be read, such as a reparse point Windows cannot read, stays in the listing as the "
+        "change git named, so its failed read is never taken for an unchanged link or for nothing there"
+    ),
+}
+
 # Turns off the index refresh a working-tree diff otherwise writes back under the index's lock.
 NO_REFRESH = ("-c", "diff.autoRefreshIndex=false")
 # Keeps a command on the throwaway index to that file: no hook in the hooks folder and no file system monitor runs, a

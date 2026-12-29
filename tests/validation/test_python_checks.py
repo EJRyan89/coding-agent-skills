@@ -7836,13 +7836,17 @@ PRESENCE_STAT_CALLS = {
     # tree_reader.TreeReader's methods that judge the path, which raise TreeRefused, an OSError, for one it refuses.
     "a reader's is_link": "reader.is_link(p)",
     "a reader's opens_as": "reader.opens_as(p, 'a')",
+    "a reader's link_text": "reader.link_text(p)",
+    "a reader's replaced_file": "reader.replaced_file(p)",
     "a reader's judged": "reader.judged(p)",
     "a reader's climb": "list(reader.climb(p))",
     # atomic_file's present_when_replaced, file_presence.is_present of a path another process replaces.
     "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p)",
     "an imported present_when_replaced": "present_when_replaced(p)",
-    # Its search, read only on a receiver the module binds to a TreeReader, since a pattern's search shares the name.
+    # Its search and matches, read only on a receiver the module binds to a TreeReader, since a pattern's search and
+    # another class's matches share the names.
     "a TreeReader's search": "TreeReader(p).search(p, fail)",
+    "a TreeReader's matches": "TreeReader(p).matches(p, 'a')",
 }
 PRESENCE_HANDLERS = {
     "OSError": "except OSError:",
@@ -7857,6 +7861,7 @@ PRESENCE_HANDLERS = {
     "a name the module binds to a tuple with OSError": "except ERRORS:",
 }
 _READER_IMPORT = "from tree_reader import TreeReader\n\n\n"
+_READER_MAKER = f"{_READER_IMPORT}def made(p) -> TreeReader:\n    return TreeReader(p)\n\n\n"
 # Each way a module binds a name to a TreeReader: (its imports, the function's parameters after `p, keep`, the
 # statements before the try, and the receiver called).
 READER_RECEIVERS = {
@@ -7864,6 +7869,13 @@ READER_RECEIVERS = {
     "a TreeReader the module reaches by its module": ("import tree_reader\n\n\n", "", "", "tree_reader.TreeReader(p)"),
     "a name assigned a TreeReader": (_READER_IMPORT, "", "    reader = TreeReader(p)\n", "reader"),
     "a name annotated as a TreeReader": (_READER_IMPORT, "", "    reader: TreeReader = make(p)\n", "reader"),
+    "a call of a function annotated as returning a TreeReader": (_READER_MAKER, "", "", "made(p)"),
+    "a name assigned from a function annotated as returning a TreeReader": (
+        _READER_MAKER,
+        "",
+        "    reader = made(p)\n",
+        "reader",
+    ),
     "a parameter annotated as a TreeReader": (_READER_IMPORT, ", reader: TreeReader", "", "reader"),
     "a parameter annotated as a quoted TreeReader": (_READER_IMPORT, ', reader: "TreeReader"', "", "reader"),
     "a parameter annotated as a TreeReader or None": (_READER_IMPORT, ", reader: TreeReader | None", "", "reader"),
@@ -7898,20 +7910,22 @@ PRESENCE_HANDLED = {
         for call, expression in PRESENCE_STAT_CALLS.items()
         for handler, clause in PRESENCE_HANDLERS.items()
     },
-    # A reader's search, on each receiver the module binds to a TreeReader.
+    # A reader's search and matches, on each receiver the module binds to a TreeReader.
     **{
-        f"an OSError handler around search on {receiver}": (
-            f"{header}def f(p, keep{parameters}):\n{before}    try:\n        x = {called}.search(p, keep)\n"
+        f"an OSError handler around {method} on {receiver}": (
+            f"{header}def f(p, keep{parameters}):\n{before}    try:\n        x = {called}.{method}(p, keep)\n"
             "    except OSError:\n        return []\n    return x\n"
         )
+        for method in ("search", "matches")
         for receiver, (header, parameters, before, called) in READER_RECEIVERS.items()
     },
     **{
-        f"an OSError handler around search on {receiver}": (
+        f"an OSError handler around {method} on {receiver}": (
             f"from tree_reader import TreeReader\n\n\nclass Finder:\n{binding}\n"
-            "    def find(self, p, keep):\n        try:\n            x = self.reader.search(p, keep)\n"
+            f"    def find(self, p, keep):\n        try:\n            x = self.reader.{method}(p, keep)\n"
             "        except OSError:\n            return []\n        return x\n"
         )
+        for method in ("search", "matches")
         for receiver, binding in READER_ATTRIBUTES.items()
     },
     # An opener named by its own name rather than as a method, as `from codecs import open as copen` binds it.
@@ -8824,6 +8838,9 @@ PRESENCE_PASSED = {
         for method, called in (
             ("is_link", "reader.is_link(p)"),
             ("opens_as", "reader.opens_as(p, 'a')"),
+            ("link_text", "reader.link_text(p)"),
+            ("matches", "reader.matches(p, 'a')"),
+            ("replaced_file", "reader.replaced_file(p)"),
             ("judged", "reader.judged(p)"),
             ("climb", "list(reader.climb(p))"),
             ("search", "reader.search(p, keep)"),
@@ -8833,6 +8850,17 @@ PRESENCE_PASSED = {
         f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return reader.search(p, keep)\n"
         "    except OSError as error:\n        raise ValueError(f'{p} cannot be searched: {error}') from error\n"
     ),
+    # A matches on a receiver the module binds to no TreeReader is another class's, a function's result included.
+    **{
+        f"a broad handler around matches on {receiver}": (
+            f"{before}def f(rule, text):\n    try:\n        return {called}.matches(text)\n    except Exception:\n"
+            "        return None\n"
+        )
+        for receiver, before, called in (
+            ("a name bound to no TreeReader", "", "rule"),
+            ("a call of a function annotated as another class", "def made(p) -> Rule:\n    ...\n\n\n", "made(text)"),
+        )
+    },
     # A search on a receiver the module binds to no TreeReader is a pattern's, or one the policy does not read.
     **{
         f"a broad handler around {receiver}'s search": (
@@ -9427,6 +9455,39 @@ def test_presence_policy_refuses_each_empty_answer_form(text: str, refused: bool
         path.write_text(text, encoding="utf-8")
         found = python_checks.presence_problems(root, [path])
     assert bool(found) == refused, found
+
+
+def reader_judging_methods() -> list[str]:
+    """Each method of tree_reader.TreeReader that judges a path, and so raises TreeRefused for one it refuses."""
+    source = (REPOSITORY_ROOT / "skills/ejryan89-skill-core/scripts/tree_reader.py").read_text(encoding="utf-8")
+    reader = next(
+        node for node in ast.parse(source).body if isinstance(node, ast.ClassDef) and node.name == "TreeReader"
+    )
+    return [
+        method.name
+        for method in reader.body
+        if isinstance(method, ast.FunctionDef)
+        and (method.name == "judged" or any(ast.unparse(node) == "self.judged" for node in ast.walk(method)))
+    ]
+
+
+def test_presence_policy_reads_every_tree_reader_method_that_judges_a_path() -> None:
+    methods = reader_judging_methods()
+    assert {"judged", "contents", "link_text", "matches", "replaced_file"} <= set(methods), methods
+    passed = [
+        method
+        for method in methods
+        if not list(
+            python_checks._presence_answers(
+                ast.parse(
+                    f"def f(p):\n    try:\n        return TreeReader(p).{method}(p)\n    except OSError:\n"
+                    "        return None\n"
+                ),
+                {"TreeReader": "tree_reader.TreeReader"},
+            )
+        )
+    ]
+    assert passed == [], passed
 
 
 # A chain of names, each reading the one before, under a test the presence policy reads: each name bound two ways, as
