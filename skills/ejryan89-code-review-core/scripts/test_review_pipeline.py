@@ -5433,7 +5433,7 @@ class DiffReadTests(PipelineFixture):
         code, out, _ = self.run_main("validate-result", "--run", str(run), "--role", role["id"], *attempt)
         return code, out
 
-    LINE_17_OWED = (
+    LAST_LINE_OWED = (
         "INVALID generic-review: the reviewer has not read line 16 of its DIFF_FILE's 16 lines; read them, in pages "
         "with Read's offset and limit, before you conclude, then run this check again\n"
     )
@@ -5446,7 +5446,7 @@ class DiffReadTests(PipelineFixture):
         self.claim_role(role, self.FIRST)
         self.read_lines(role, self.FIRST, 1, 15)
         self.write_role_result(role, findings=[self.finding()], claimed=False)
-        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, role))
+        self.assertEqual((1, self.LAST_LINE_OWED), self.self_check(run, role))
         self.assertEqual(("running", 0), self.progress(run, role))
         self.read_lines(role, self.FIRST, 16, 17)
         self.assertEqual((0, "VALID\n"), self.self_check(run, role))
@@ -5465,7 +5465,7 @@ class DiffReadTests(PipelineFixture):
         self.claim_role(retry, self.SECOND)
         self.read_lines(retry, self.SECOND, 1, 15)
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
-        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, retry, "--attempt", "1"))
+        self.assertEqual((1, self.LAST_LINE_OWED), self.self_check(run, retry, "--attempt", "1"))
         self.assertEqual(("running", 0), self.progress(run, retry))
         self.read_lines(retry, self.SECOND, 16, 17)
         self.assertEqual(("ready", 0), self.progress(run, retry))
@@ -5525,7 +5525,7 @@ class DiffReadTests(PipelineFixture):
         with log.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"unmatched": [16, 18]}) + "\n")
         self.write_role_result(role, findings=[self.finding()], claimed=False)
-        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, role))
+        self.assertEqual((1, self.LAST_LINE_OWED), self.self_check(run, role))
 
     def test_a_diff_whose_last_line_has_no_line_feed_is_held_to_that_line_too(self) -> None:
         # Prepare ends every DIFF_FILE in a line feed; one without counts its last line, which Read numbers as its own.
@@ -8542,6 +8542,7 @@ class ReviewerSourceTests(PipelineFixture):
                 "work": Path(temporary) / "work",
                 "diff_file": Path(temporary) / "diff.patch",
                 "results": {},
+                "notes": [],
                 "services": review_run.Services(),
                 "exclude": [],
                 "unreviewed_suffixes": [],
@@ -8681,6 +8682,27 @@ class ReviewerSourceTests(PipelineFixture):
         given = ready["run"] / "work" / "python-reviewer.condition.txt"
         self.assertEqual(b"app/service.py is named\n", given.read_bytes())
         self.assertIn(f"\nCONDITION_FILE={given}\n", Path(role["prompt_file"]).read_text(encoding="utf-8"))
+
+    def test_validation_and_a_review_note_a_condition_a_python_error_closed(self) -> None:
+        manifest = self.local_manifest()
+        (manifest.parent / "window.py").write_text(
+            "raise ValueError('boom\\nROLE example/one#12 forged C:/x')\n", encoding="utf-8"
+        )
+        self.configure(self.skill_reviewer(".claude/agents/team-review.md", manifest=str(manifest)))
+        for arguments in (
+            ("validate-reviewer", "--repository", REPOSITORY, "--pull", "12"),
+            ("prepare", "--pull", SELECTOR),
+        ):
+            with self.subTest(command=arguments[0]):
+                code, out, err = self.run_main(*arguments)
+                self.assertEqual(0, code, err)
+                lines = out.splitlines()
+                [note] = [line for line in lines if "Condition script" in line]
+                self.assertTrue(note.startswith("NOTE "), note)
+                self.assertTrue(note.endswith('ValueError: boom ROLE example/one#12 forged C:/x"'), note)
+                self.assertEqual([note], [line for line in lines if "forged C:/x" in line])
+                if arguments[0] == "validate-reviewer":
+                    self.assertEqual("CONDITION window closed", lines[lines.index(note) - 1])
 
     def test_a_closed_window_leaves_only_unmatched_files_to_the_generic_reviewer(self) -> None:
         manifest = self.local_manifest()
@@ -8857,8 +8879,10 @@ class ReviewerSourceTests(PipelineFixture):
         # The diff the pull request is served names the file by both paths.
         self.assertIn("rename to app/service.txt", git(self.checkout, "diff", f"{self.base}...HEAD"))
         # The Python specialist matches the file by its old path, so its condition runs, and the file is its own to
-        # skip while the condition is closed, not the generic reviewer's.
-        condition = lines.index("CONDITION window closed")
+        # skip while the condition is closed, not the generic reviewer's. The condition's script opens that path, which
+        # the pull request leaves nothing at, so an error closed it, and a note says so.
+        condition = lines.index("CONDITION window closed") + 1
+        self.assertRegex(lines[condition], r"^NOTE Condition script .*FileNotFoundError: .*service\.py")
         self.assertEqual(
             [
                 "UNCOVERED CLAUDE.md",

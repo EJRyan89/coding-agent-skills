@@ -52,7 +52,7 @@ from review_runtime import (
     verify_checkout_remote,
     verify_source_snapshot,
 )
-from review_vocabularies import RUNTIMES
+from review_vocabularies import COVERAGE_GAPS, RUNTIMES
 from test_review_archive import unstatable
 from test_review_records import field_pattern
 from test_review_runtime_validation import directory_link
@@ -742,8 +742,9 @@ class RuntimeContractTests(unittest.TestCase):
             review_runtime.SNAPSHOT_EXCLUSION_REASONS,
         )
         self.assertEqual(
-            {"binary", "configured", "file-size-limit", "name-collision", "unsafe-path", "unextractable"},
-            review_runtime.COVERAGE_GAP_REASONS,
+            {"agent-instruction", "symbolic-link", "non-regular"},
+            review_runtime.SNAPSHOT_EXCLUSION_REASONS - COVERAGE_GAPS.keys(),
+            "only a deliberate exclusion is no gap",
         )
 
     def test_a_changed_binary_of_a_type_the_review_does_not_read_is_unreviewed_and_any_other_binary_a_gap(self) -> None:
@@ -784,6 +785,7 @@ class RuntimeContractTests(unittest.TestCase):
             self.assertEqual(
                 {
                     "unavailable_sources": ["data/blob.bin"],
+                    "unavailable_reasons": {"data/blob.bin": "binary"},
                     "unreviewed_files": {"assets/logo.png": ".png", "dist/Setup.MSI": ".msi"},
                 },
                 coverage,
@@ -808,7 +810,14 @@ class RuntimeContractTests(unittest.TestCase):
             for excluded in ({one: "binary", two: "file-size-limit"}, {one: "file-size-limit", two: "binary"}):
                 with self.subTest(excluded=excluded):
                     coverage = review_runtime.review_coverage(diff, {"excluded_paths": excluded})
-                    self.assertEqual({"unavailable_sources": [one], "unreviewed_files": {}}, coverage)
+                    self.assertEqual(
+                        {
+                            "unavailable_sources": [one],
+                            "unavailable_reasons": {one: "file-size-limit"},
+                            "unreviewed_files": {},
+                        },
+                        coverage,
+                    )
 
     def test_the_shipped_unreviewed_suffixes_and_how_a_name_matches_one(self) -> None:
         self.assertEqual(

@@ -220,6 +220,7 @@ from review_shared_paths import SearchError as SharedPathSearchError
 from review_shared_paths import gather as gather_shared_paths
 from review_snapshot import (
     ChangeRead,
+    DocumentDiffs,
     PullDiff,
     _base_reader,
     _document_diffs,
@@ -228,6 +229,7 @@ from review_snapshot import (
     _snapshot,
     _snapshot_reads,
     _write_diff,
+    settle_left_out,
 )
 from review_source import source_commands
 from review_specialists import (
@@ -246,7 +248,8 @@ from review_specialists import (
     role_summaries,
     write_entrypoint_analyzers,
 )
-from review_vocabularies import guard_runs
+from review_vocabularies import CoverageGapReason, guard_runs
+from snapshot_manifest import held_sources
 
 PRINT_ALLOWED = {
     "_print_workflow_script": "prints the Workflow script, many lines by design, between the markers the "
@@ -399,20 +402,21 @@ def _write_request(
     manifest: dict[str, Any],
     prior: list[CarriedFinding],
     comments: list[Comment],
-    gaps: list[str],
+    gaps: Mapping[str, CoverageGapReason],
     unreviewed_suffixes: tuple[str, ...] = (),
     closing_issues: tuple[list[dict[str, Any]], int] | None = None,
     ci: tuple[dict[str, Any], CiResults] | None = None,
     leads: SharedPathLeads | None = None,
     binaries: Mapping[str, BinaryFacts | None] | None = None,
 ) -> None:
-    """The adapter request, whose unavailable sources include every changed path whose change no reviewer could be
-    given whole, which is then no unreviewed file, and beside it the file of the pull request's description, which is
-    never prompt text, and, when `closing_issues` gives them with how many GitHub links, the file of the closing
-    issues, which is never prompt text either, and, when `ci` gives the file and account `given_ci_results` writes
-    of the head's check runs, the file of them. `leads`, the change's shared-path leads, are written under
-    SHARED_PATH_LEADS when they name a lead or a candidate the run left unchecked. `binaries` holds the facts
-    `_binary_facts` gathered for each unreviewed file, which the coverage holds under BINARY_FACTS when there is any."""
+    """The adapter request, whose unavailable sources include every changed path of `gaps`, whose change no reviewer
+    could be given whole, with its reason there, which is then no unreviewed file, and beside it the file of the pull
+    request's description, which is never prompt text, and, when `closing_issues` gives them with how many GitHub links,
+    the file of the closing issues, which is never prompt text either, and, when `ci` gives the file and account
+    `given_ci_results` writes of the head's check runs, the file of them. `leads`, the change's shared-path leads, are
+    written under SHARED_PATH_LEADS when they name a lead or a candidate the run left unchecked. `binaries` holds the
+    facts `_binary_facts` gathered for each unreviewed file, which the coverage holds under BINARY_FACTS when there is
+    any."""
     body = pull.get("body", "")
     body_path = request_path.parent / PULL_REQUEST_BODY_FILE
     atomic_write_text(body_path, given_body(body))
@@ -447,7 +451,9 @@ def _write_request(
     if ci_named is not None:  # the file prepare wrote just above
         request["pull_request"]["ci"] = {"file": str(ci_named[0]), **ci_named[1]}
     coverage = request["coverage"]
-    coverage["unavailable_sources"] = sorted({*coverage["unavailable_sources"], *gaps})
+    if reasons := {**coverage.get("unavailable_reasons", {}), **_gap_reasons(gaps, manifest)}:
+        coverage["unavailable_sources"] = sorted(reasons)
+        coverage["unavailable_reasons"] = dict(sorted(reasons.items()))
     coverage["unreviewed_files"] = {
         path: suffix for path, suffix in coverage["unreviewed_files"].items() if path not in gaps
     }
@@ -456,6 +462,17 @@ def _write_request(
     if leads is not None and (leads["leads"] or leads["unchecked"]):
         request[SHARED_PATH_LEADS] = leads
     write_adapter_request(request_path, request)
+
+
+def _gap_reasons(gaps: Mapping[str, CoverageGapReason], manifest: dict[str, Any]) -> dict[str, CoverageGapReason]:
+    """`gaps` with each file whose patch GitHub left out told apart by whether the snapshot of `manifest` holds it for
+    a reviewer to read in place of its patch."""
+    return {
+        path: "patch-and-source-left-out"
+        if reason == "patch-left-out" and not held_sources(manifest, [path])
+        else reason
+        for path, reason in gaps.items()
+    }
 
 
 def _shared_path_leads(
@@ -1113,7 +1130,7 @@ def _prepare_run(
                 reads,
                 review.unreviewed_suffixes,
             )
-        documents, patches = _document_diffs(
+        documents, patches, whole = _document_diffs(
             diff_path,
             parsed,
             manifest,
@@ -1121,7 +1138,9 @@ def _prepare_run(
             _base_reader(repository_path, repository, pull, services),
             notes,
             patches,
-        ) or ({}, patches)
+            omitted,
+        ) or DocumentDiffs({}, patches)
+        gaps, omitted = settle_left_out(gaps, omitted, whole, notes)
         lazy = SNAPSHOT_FETCHABLE in manifest
         # The Copilot CLI host starts in a process of its own, so it checks the snapshot against this stamp.
         stamp = (
