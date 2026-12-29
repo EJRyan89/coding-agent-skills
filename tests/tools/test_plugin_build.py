@@ -843,6 +843,20 @@ def test_an_output_that_is_a_file_or_holds_files_is_refused_and_an_absent_one_is
     assert made.is_dir()
 
 
+def test_an_output_finder_opened_counts_as_empty_and_one_holding_another_file_of_that_name_does_not(
+    tmp_path: Path,
+) -> None:
+    opened = tmp_path / "opened"
+    opened.mkdir()
+    store = opened / ".DS_Store"
+    store.write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+    assert plugin_build.output_directory(opened, tmp_path / "source") == opened.resolve()
+    assert store.is_file()
+    store.write_bytes(b"notes")
+    with pytest.raises(plugin_build.BuildError, match="is not an empty directory"):
+        plugin_build.output_directory(opened, tmp_path / "source")
+
+
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="a symbolic link needs a privilege there, and only work on this repository runs this",

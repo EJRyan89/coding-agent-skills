@@ -30,7 +30,7 @@ from harness import (
 )
 from test_permission_denial import makes_file_links
 
-from deployer import config, journal, manifest, names, platform_support, report, source
+from deployer import config, journal, manifest, names, paths, platform_support, report, source
 from deployer.errors import DeployError
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
@@ -1329,6 +1329,19 @@ class CanaryHomeTests(LinkedWorktreeTestCase):
             f"{forward(self.canary)}",
         )
         self.assertEqual([".claude"], [entry.name for entry in self.canary.iterdir()])
+
+    def test_a_directory_finder_opened_counts_as_empty_and_one_holding_another_file_of_that_name_does_not(self) -> None:
+        store = self.canary / ".DS_Store"
+        store.write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        self.assertEqual(self.canary.resolve(), paths.canary_home(str(self.canary)).resolve())
+        self.assertTrue(store.is_file())
+        store.write_bytes(b"notes")
+        self.assert_canary_usage_error(
+            self.make_linked_worktree(),
+            str(self.canary),
+            "--canary-home must be an empty directory or one an earlier --canary-home deployment used: "
+            f"{forward(self.canary)}",
+        )
 
     def test_a_relative_missing_or_file_path_and_a_junction_are_refused(self) -> None:
         linked = self.make_linked_worktree()

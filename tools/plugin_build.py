@@ -360,7 +360,8 @@ def archive_bytes(files: Mapping[str, bytes]) -> bytes:
 
 def output_directory(requested: Path | None, source_dir: Path) -> Path:
     """The folder the plugins are written into: a new one under the temporary directory, or the requested one, which
-    must lie outside the source tree and every skills directory and be absent or empty."""
+    must lie outside the source tree and every skills directory and be absent or empty, as `file_presence.listed` reads
+    it: a store Finder left there stays beside the plugins, in none of them."""
     if requested is None:
         return Path(tempfile.mkdtemp(prefix="coding-agent-skills-plugins-", dir=private_folder.temporary_directory()))
     # Resolving takes a link to nothing on the path to the place it leads to, which the mkdir below would create.
@@ -378,7 +379,7 @@ def output_directory(requested: Path | None, source_dir: Path) -> Path:
         raise BuildError(f"--output {requested} lies inside the skills directory {holder}, which a plugin never enters")
     try:
         empty = not file_presence.is_occupied(target) or (
-            file_presence.is_directory(target, other_is_absent=True) and not any(target.iterdir())
+            file_presence.is_directory(target, other_is_absent=True) and not file_presence.listed(target)
         )
     except OSError as exc:
         raise BuildError(f"--output {requested} cannot be examined: {exc}") from exc
