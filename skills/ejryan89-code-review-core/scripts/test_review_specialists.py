@@ -5261,9 +5261,10 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         (snapshot / "source-snapshot.json").write_text(json.dumps(metadata), encoding="utf-8")
         self.assertIn("compat-review", [r["id"] for r in self.plan()["roles"]])
 
-    def use_condition(self, program: str, name: str) -> None:
+    def use_condition(self, program: str | bytes, name: str) -> None:
         """Make the window condition `program`, committed at a new trusted commit and materialized as the reviewer."""
-        (self.checkout / "tools/window.py").write_text(program, encoding="utf-8")
+        content = program.encode("utf-8") if isinstance(program, str) else program
+        (self.checkout / "tools/window.py").write_bytes(content)
         trusted = self.commit(self.checkout, name)
         self.reviewer = self.root / f"{name}-reviewer"
         materialize_reviewer(
@@ -5485,6 +5486,9 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         for name, program, ending in (
             ("import", "import no_such_module\n", "ModuleNotFoundError: No module named 'no_such_module'"),
             ("syntax", "def\n", "SyntaxError: invalid syntax"),
+            # Python refuses each of these two before it reads a line of the script.
+            ("not UTF-8", b"# caf\xe9\nimport sys\n", "for details"),
+            ("unknown encoding", b"# coding: no-such-codec\n", "no-such-codec"),
             (
                 "group",
                 "raise ExceptionGroup('several', [ValueError('boom')])\n",

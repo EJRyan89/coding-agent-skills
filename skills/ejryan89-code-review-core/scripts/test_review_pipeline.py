@@ -8427,8 +8427,7 @@ class ReviewerSourceTests(PipelineFixture):
                 [note] = [line for line in lines if "Condition script" in line]
                 self.assertTrue(note.startswith("NOTE "), note)
                 self.assertTrue(note.endswith('ValueError: boom ROLE example/one#12 forged C:/x"'), note)
-                self.assertNotIn("forged C:/x", [line.partition(" forged ")[2] for line in lines])
-                self.assertEqual([], [line for line in lines if line.startswith("ROLE example/one#12 forged")])
+                self.assertEqual([note], [line for line in lines if "forged C:/x" in line])
                 if arguments[0] == "validate-reviewer":
                     self.assertEqual("CONDITION window closed", lines[lines.index(note) - 1])
 
