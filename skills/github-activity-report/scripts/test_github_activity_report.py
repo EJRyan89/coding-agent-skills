@@ -44,6 +44,7 @@ from github_activity_report import (
 )
 from github_client import BACKOFF, CommandResult, GitHubError, subprocess_runner
 from markdown_sections import markdown_section
+from path_containment import without_extended_prefix
 from skill_roots import SKILLS_ROOT
 from test_permission_denial import can_deny_access, makes_file_links
 
@@ -2063,7 +2064,7 @@ def test_a_history_that_becomes_a_link_to_nothing_during_the_searches_ends_the_r
         f"FAILED History file {history} cannot be written: a link to a file that is not there; bring the file back, "
         "or remove the link [history]\n",
     )
-    assert (history.readlink(), files_left(tmp_path)) == (away, ["activity.csv"])
+    assert (without_extended_prefix(history.readlink()), files_left(tmp_path)) == (away, ["activity.csv"])
 
 
 def test_a_failure_of_the_token_or_the_machine_stops_the_run_keeping_the_users_saved_before_it(tmp_path: Path) -> None:
