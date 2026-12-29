@@ -130,10 +130,19 @@ def missing_folders(output: Path | None) -> list[Path]:
     return missing
 
 
+def _may_differ(path: Path, content: bytes) -> bool:
+    """Whether the file at `path` no longer holds `content`, True too for one that cannot be read."""
+    try:
+        return path.read_bytes() != content
+    except OSError:
+        return True
+
+
 def build(root: Path, tag: str, output: Path | None) -> list[str]:
     """Write the tag's archives into output and pin each marketplace entry to its release asset."""
     built = archives(root, tag)
     document, entries = read_marketplace(root)
+    marketplace = root / plugin_build.MARKETPLACE
     if {entry.get("name") for entry in entries} != set(built):
         raise ReleaseError(f"the marketplace does not list exactly the plugins {tag} makes: {', '.join(built)}")
     for entry in entries:
@@ -148,6 +157,7 @@ def build(root: Path, tag: str, output: Path | None) -> list[str]:
         json_writer.dumps(document)
     except json_writer.JsonWriteRefused as exc:
         raise ReleaseError(f"{plugin_build.MARKETPLACE.as_posix()} cannot be written: {exc}") from exc
+    unpinned = marketplace.read_bytes()
     try:
         # The folders output_directory makes, rather than the empty one it was given, go again when the build fails:
         # the output and each folder above it that was missing, deepest first.
@@ -168,11 +178,12 @@ def build(root: Path, tag: str, output: Path | None) -> list[str]:
             path.write_bytes(built[name])
             entry["source"] = {"source": "archive", "url": asset_url(repository, tag, name), "sha256": digest}
             lines += [f'ARCHIVE {name} "{path}" {digest}', f"PINNED {name} {tag} {digest}"]
-        json_writer.write(
-            root / plugin_build.MARKETPLACE, document, indent=2, ensure_ascii=False, mode=atomic_file.TRACKED_FILE_MODE
-        )
+        json_writer.write(marketplace, document, indent=2, ensure_ascii=False, mode=atomic_file.TRACKED_FILE_MODE)
     except BaseException:
-        # A marketplace or an archive that cannot be written leaves no archive behind: the output is as it was.
+        # A marketplace or an archive that cannot be written leaves no archive behind: the output is as it was. An
+        # interrupt may land once the marketplace is replaced, whose new pins need the archives.
+        if _may_differ(marketplace, unpinned):
+            raise
         for path in written:
             path.unlink(missing_ok=True)
         for created in made:

@@ -107,8 +107,9 @@ code span over the entry's file; only then is each of the title's backticks writ
 the hook's too when a backtick in a kept file spelling still pairs with one in the hook.
 It writes only MEMORY.md, or the file of the store a MEMORY.md that is a link leads to, only with
 --write, and never deletes or changes a memory file: a MEMORY.md that is a link to one is refused.
-Just before the write it reads MEMORY.md again, and one that changed since the rebuild read it, as when
-another session saved a memory, is a `FAILED` line and is left as it is, for a second run to rebuild.
+Just before it replaces MEMORY.md it reads it again, and one that changed since the rebuild read it, as
+when another session saved a memory, is a `FAILED` line and is left as it is, for a second run to rebuild.
+A session takes no lock, so a line it saves in the moment between that read and the replace is still lost.
 Existing lines keep their place: other lines (headings, notes) stay
 as written, an entry is dropped when its file is gone or it repeats an earlier entry, and
 memories without an entry are appended in file-name order. The title is the existing entry's
@@ -205,6 +206,7 @@ from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
+from name_lists import listed_names
 from path_containment import named_path, refused_in, resolved_path, within, without_extended_prefix
 from path_keys import fold, name_key, name_matches, opens_as, path_key, path_order
 from prose_paths import PATH_CHARACTER
@@ -1445,16 +1447,20 @@ def write_index(path: Path, content: str, read: bytes | None) -> None:
     ejryan89-skill-core's `atomic_file`, which stages the new index in a file it creates under a fresh name; nothing
     else in the store is touched or left behind, even when the write fails. Raises IndexChangedError, writing nothing,
     when the index does not hold `read`, the bytes `content` was rebuilt from, or None for no index. It is compared
-    just before the write rather than locked, since a session that saves a memory takes no lock."""
+    just before each try of the replace rather than locked, since a session that saves a memory takes no lock, so a save
+    between the last comparison and the replace is lost."""
     reader = TreeReader(path.parent)
     try:
         mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
     target, mode = reader.replaced_file(path, mode=mode)
-    if read_index(path) != read:
-        raise IndexChangedError
-    replace_text(target, content, mode=mode)
+
+    def unchanged() -> None:
+        if read_index(path) != read:
+            raise IndexChangedError
+
+    replace_text(target, content, mode=mode, check=unchanged)
 
 
 def bare_name(name: str) -> bool:
@@ -1697,7 +1703,7 @@ def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
     for file in files:
         read = merged_settings(settings, read_settings(file, managed=True, may_be_empty=file == path))
         settings = read if isinstance(read, dict) else {}
-    return ", ".join(str(file) for file in files), settings
+    return listed_names((str(file) for file in files), line=str), settings
 
 
 def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:

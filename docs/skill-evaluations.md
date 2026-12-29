@@ -249,9 +249,16 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   ([Memory](https://code.claude.com/docs/en/memory#exclude-specific-claude-md-files)).
 - **What it prints** is `PASS` or `FAIL` per expectation and model, then a table. The `MODELS` constant in
   `tools/skill_evals_records.py` is the one place the models are named, and `tests/tools/test_skill_evals.py` covers
-  the tool with a stub Claude Code and no model.
+  the tool with a stub Claude Code and no model. Each is a model ID rather than Claude Code's alias of the same name,
+  which a release can move to another generation unnoticed. `tools/runtime_command_lines.py` names an alias that
+  resolves to another ID than the pinned one, without a model, and
+  [Before tagging](releasing.md#before-tagging) says when it is read and what follows. A run needs a Claude Code that
+  knows each pinned ID, so update an older one first.
 - **What is recorded** in the result table is the skill, model, model ID, reviewer effort, route pins, expectations
   passed, runs, results by scenario, session model, Claude Code version, and date. Tokens, cost, and timings are omitted.
+  A row keeps the IDs it was judged on when `MODELS` moves. A paragraph under the table then names the row until the
+  skill runs again: `--write` rewrites it, and the tool's suite fails, giving the paragraph to write, while it does not
+  match the table and `MODELS`.
 
 ## Latest result
 
@@ -346,6 +353,8 @@ session model and the judged one. A skill with no row has not been run since its
 | update-pr-dashboard | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
 | update-pr-dashboard | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 <!-- skill-evals:end -->
+
+**On an older model ID:** each of these rows was judged on, or its session ran on, an ID that `MODELS` in `tools/skill_evals_records.py` no longer names, so it does not show how the current model does: `audit-ai-config` (sonnet, opus); `audit-skill` (sonnet, opus); `curate-agent-memory` (sonnet, opus); `dotnet-dependencies` (sonnet, opus); `dotnet-format` (sonnet, opus); `flag-review-finding` (sonnet, opus); `github-activity-report` (sonnet, opus); `review-document` (haiku, sonnet, opus); `review-insights` (haiku, sonnet, opus); `review-prs` (haiku, sonnet, opus); `review-repository` (haiku, sonnet, opus); `update-pr-dashboard` (sonnet, opus).
 
 ### Notes
 

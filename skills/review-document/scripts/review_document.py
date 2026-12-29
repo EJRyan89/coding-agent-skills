@@ -460,7 +460,9 @@ def tracked_name(relative: str, reader: TreeReader, git: GitClient) -> tuple[str
         elif reason is not None:
             untold.append(reason)
     if len(same) > 1:
-        raise DocumentError(f"{relative} is tracked under several names that differ only in case: {', '.join(same)}")
+        raise DocumentError(
+            f"{relative} is tracked under several names that differ only in case: {listed_names(same, line=str)}"
+        )
     if same:
         return same[0], None
     return relative, untold[0] if untold else None

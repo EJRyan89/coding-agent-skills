@@ -28,6 +28,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from name_lists import listed_names
 from path_keys import path_key
 
 # The command name Python answers to here, which the deployer renders into the skills as their interpreter token and
@@ -223,7 +224,8 @@ def find_only_program(name: str, label: str, install: str) -> str | None:
     if not scripts:
         return None
     raise ShellScriptsOnly(
-        f"{label} on PATH is a shell script, which Windows starts through a shell: {', '.join(scripts)}; {install}",
+        f"{label} on PATH is a shell script, which Windows starts through a shell: "
+        f"{listed_names(scripts, line=str)}; {install}",
         scripts,
     )
 

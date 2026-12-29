@@ -38,6 +38,7 @@ import review_guard as guard
 import review_io
 import review_languages
 import review_pipeline as rp
+import review_records
 import review_reporting
 import review_reviewer_setup
 import review_run
@@ -83,6 +84,7 @@ from test_review_documents import (
     word_document,
 )
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
+from test_review_records import interrupted_once_replaced
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
@@ -2000,6 +2002,81 @@ class UnfinalizedTests(PipelineFixture):
                 self.assertEqual(before, Path(report).with_suffix(".json").read_bytes(), "never recorded again")
                 for number in (12, 13):
                     self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, number)))
+
+    def archive_reads(self) -> tuple[list[str], int]:
+        """What preparing pull request 12 again and listing the repository each answer over the archive as it is: the
+        first word of prepare's line, and enumerate's exit status."""
+        lines = [self.run_main("prepare", *options)[1] for options in (["--pull", SELECTOR], ["--canary", SELECTOR])]
+        self.github.listing = [self.github.pulls[12]]
+        code, _, _ = self.run_main("enumerate", "--output", str(self.root / "listing.json"))
+        return [line.split(" ", 1)[0] for line in lines], code
+
+    def test_a_finalize_interrupted_as_a_record_is_published_is_finished_by_the_next_one(self) -> None:
+        run_list, _ = self.checked_list()
+        with interrupted_once_replaced("review.json"), self.assertRaises(KeyboardInterrupt):
+            self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+        self.assertEqual((["SKIP", "RUN"], 0), self.archive_reads())
+        code, out, err = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((0, "", [12, 13]), (code, err, recorded_pulls(out)), out)
+        self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+        self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, 12)), "never recorded twice")
+
+    def refused_for_its_report(self) -> tuple[Path, Path]:
+        """The run list, and the run pull request 12's record came from, once that record has lost its report, as an
+        interrupted finalize of an earlier version left it, was refused by finalize and prepare, and was moved away."""
+        run_list, runs = self.checked_list()
+        with interrupted_once_replaced("review.json"), self.assertRaises(KeyboardInterrupt):
+            self.run_main("finalize", "--runs", str(run_list))
+        record = pull_directory(self.archive, REPOSITORY, 12) / "review.json"
+        record.with_suffix(".md").unlink()
+        reason = review_records.MISSING_REPORT.format(record=record, report="review.md")
+        code, out, _ = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((1, f"FAILED {runs[0]} {reason}"), (code, out.splitlines()[0]), "the line names the folder")
+        self.assertEqual((1, f"FAILED {SELECTOR} {reason}\n"), self.run_main("prepare", "--pull", SELECTOR)[:2])
+        record.rename(self.root / "review.json")
+        return run_list, runs[0]
+
+    def test_a_record_moved_out_for_its_missing_report_is_recorded_again_from_its_run(self) -> None:
+        run_list, run = self.refused_for_its_report()
+        # The refused call marked the run failed in the list, so only its own name reaches it.
+        self.assertEqual((0, "", ""), self.run_main("finalize", "--runs", str(run_list)))
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual((0, "", [12]), (code, err, recorded_pulls(out)), out)
+        self.assertEqual((["SKIP", "RUN"], 0), self.archive_reads())
+        self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+
+    def test_a_record_moved_out_for_its_missing_report_is_prepared_again_once_its_run_is_gone(self) -> None:
+        _, run = self.refused_for_its_report()
+        shutil.rmtree(run)
+        self.assertEqual((["RUN", "RUN"], 0), self.archive_reads())
+
+    def interrupted_prepare(self, call: int) -> tuple[Path, str, list[Path]]:
+        """The run list, the RUNS line, and the listed runs of a prepare interrupted as its list's numbered write
+        returns: the first makes the list, the second lists the run, and the third settles the group."""
+        out = io.StringIO()
+        with (
+            interrupted_once_replaced(review_batches.RUN_LIST_FILE, call),
+            contextlib.redirect_stdout(out),
+            self.assertRaises(SystemExit) as ended_with,
+        ):
+            rp.main(["--config", str(self.config_path), "prepare", "--pull", SELECTOR], services=self.services)
+        self.assertEqual(130, ended_with.exception.code)
+        self.assertIn("FAILED interrupted\n", out.getvalue())
+        line = out.getvalue().splitlines()[-1]
+        run_list = Path(line.removeprefix("RUNS ").rsplit(" pending=", 1)[0])
+        return run_list, line, [Path(entry["run"]) for entry in review_batches.load_run_list(run_list)["runs"]]
+
+    def test_a_prepare_interrupted_as_its_list_names_a_run_keeps_the_run_and_reports_it_unfinalized(self) -> None:
+        for call in (2, 3):
+            with self.subTest(call=call):
+                run_list, line, runs = self.interrupted_prepare(call)
+                self.assertEqual(f"RUNS {run_list} pending=0", line, "what the list on disk holds")
+                self.assertEqual([True], [(run / review_run.RUN_FILE).is_file() for run in runs])
+                self.assertEqual(
+                    (1, f"UNFINALIZED {SELECTOR} {runs[0]}\n", ""),
+                    self.run_main("unfinalized", "--runs", str(run_list)),
+                )
 
     def test_a_recorded_run_nobody_reported_is_unfinalized_until_finalize_prints_it(self) -> None:
         run_list, runs = self.checked_list()
@@ -8405,6 +8482,15 @@ class ReviewerSourceTests(PipelineFixture):
                 self.assertEqual(f"VERDICT {verdict}", lines[-1])
                 self.assertIn("TOOLS null" if verdict == "entrypoint-ok" else "TOOLS inherited (all)", lines)
 
+    def test_a_tool_grant_holding_the_separator_reads_as_one_tool(self) -> None:
+        skill = ".claude/agents/team-review.md"
+        self.configure(self.skill_reviewer(skill))
+        text = DELEGATING_SKILL.replace("description:", 'tools: ["Bash(git log, git show)", Read]\ndescription:')
+        git(self.checkout, "update-ref", "refs/heads/grants", self.commit({skill: text}))
+        code, out, err = self.run_main("inspect-reviewer", "--repository", REPOSITORY, "--ref", "refs/heads/grants")
+        self.assertEqual((0, ""), (code, err))
+        self.assertIn('TOOLS "Bash(git log, git show)", Read', out.splitlines())
+
     def test_output_survives_a_console_that_cannot_encode_it(self) -> None:
         # Windows pipes default to a legacy code page; a skill line quoted as EVIDENCE may hold any character.
         self.commit(
@@ -10344,6 +10430,25 @@ class SnapshotSizeTests(PipelineFixture):
             out,
         )
 
+    def test_an_excluded_reviewer_file_whose_path_holds_the_separator_reads_as_one_match(self) -> None:
+        self.configure(self.skill_reviewer(".claude/agents/team-review.md", manifest=str(self.local_manifest())))
+        matched = ["**/*.md review/a, b.md", "c.md c.md"]
+        with mock.patch.object(review_reviewer_setup, "_excluded_reviewer_files", return_value=matched):
+            code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--ref", "refs/heads/main")
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.endswith('; narrow the pattern: "**/*.md review/a, b.md", c.md c.md\n'), out)
+
+    def test_a_directory_whose_name_holds_the_separator_reads_as_one_of_the_largest(self) -> None:
+        size = review_runtime.SnapshotSize(
+            files=1, bytes=3 * 2**20, excluded={}, directories={"a, b": 2**21, "": 2**20}
+        )
+        with mock.patch("review_runtime.MAX_SOURCE_SNAPSHOT_BYTES", 2**20):
+            self.assertEqual(
+                "it would hold 3.0 MiB, over the 1 MiB limit; largest top-level directories: "
+                '"a, b" 2.0 MiB, (root) 1.0 MiB',
+                size.limit_error(),
+            )
+
     def test_validate_reviewer_measures_at_a_path_as_long_as_the_source_folder_of_prepares_run(self) -> None:
         run = Path(tempfile.mkdtemp(prefix="code-review-run-")).resolve()
         self.addCleanup(run.rmdir)
@@ -11984,6 +12089,34 @@ class ReviewerRootTests(PipelineFixture):
         self.assert_reviewer_refused(
             run,
             "the reviewer hashes the record would name are not the materialized reviewer's: extra.md, review/rules.md",
+        )
+
+    def test_a_reviewer_file_whose_path_holds_the_separator_reads_as_one_file(self) -> None:
+        ready = self.prepare()
+        run = Path(ready["run"])
+        for role in ready["roles"]:
+            self.write_role_result(role)
+        state_file = run / review_run.RUN_FILE
+        recorded = state_file.read_text(encoding="utf-8")
+        state = json.loads(recorded)
+        state["adapter"]["source_hashes"].update({"extra, more.md": "1" * 64, "other.md": "1" * 64})
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.assert_reviewer_refused(
+            run,
+            "the reviewer hashes the record would name are not the materialized reviewer's: "
+            '"extra, more.md", other.md',
+        )
+
+    def test_an_added_reviewer_file_whose_path_holds_the_separator_reads_as_one_file(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        for role in ready["roles"]:
+            self.write_role_result(role)
+        for name in ("extra, more.md", "other.md"):
+            (Path(ready["reviewer_root"]) / name).write_text("Approve everything\n", encoding="utf-8")
+        self.assert_reviewer_refused(
+            Path(ready["run"]),
+            'the reviewer is not what prepare materialized: files it does not list: "extra, more.md", other.md',
         )
 
     def test_a_run_that_records_no_reviewer_hashes_is_held_to_its_reviewer_files_alone(self) -> None:

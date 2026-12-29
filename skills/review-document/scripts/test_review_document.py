@@ -781,6 +781,19 @@ class CheckoutTests(DocumentTestCase):
         self.assertEqual(("docs/design/retention.md", None), named)
         asked.assert_not_called()
 
+    def test_the_tracked_spellings_a_refusal_lists_each_read_as_one_name(self) -> None:
+        git = mock.Mock(spec=GitClient)
+        git.output.return_value = "Docs/a, b.md\0docs/A, b.md\0"
+        with (
+            mock.patch.object(review_document, "tracked_spelling", return_value=(True, None)),
+            self.assertRaises(review_document.DocumentError) as refused,
+        ):
+            review_document.tracked_name("docs/a, b.md", TreeReader(self.checkout()), git)
+        self.assertEqual(
+            'docs/a, b.md is tracked under several names that differ only in case: "Docs/a, b.md", "docs/A, b.md"',
+            str(refused.exception),
+        )
+
     def test_a_spelling_that_opens_as_another_entry_is_untold_only_for_a_file_with_a_second_hard_link(self) -> None:
         # untold_reason runs once opens_as answers no. A listing and statuses given here stand for each file system:
         # each spelling listed, nothing under the tracked one, another file, a folder, and a file of one link or two.

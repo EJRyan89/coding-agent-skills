@@ -276,6 +276,15 @@ class FinderFileRecoveryTests(RecoveryTestCase):
             "WARNING: Cannot rollback install of alpha: it holds local.pyc, which the deployer's comparison leaves out"
         )
 
+    def test_a_file_the_comparison_leaves_out_whose_name_holds_the_separator_reads_as_one_file(self) -> None:
+        alpha = self.uncommitted()
+        for name in ("a, b.pyc", "c.pyc"):
+            (alpha / name).write_bytes(b"\x00user bytecode")
+        self.assert_stops_keeping_everything(
+            'WARNING: Cannot rollback install of alpha: it holds "a, b.pyc", c.pyc, which the deployer\'s comparison '
+            "leaves out"
+        )
+
     def test_finders_file_in_a_copy_whose_run_never_shipped_one_stops_the_rollback(self) -> None:
         # The journaled hash counts none, so nothing proves this one the run's.
         self.configured()

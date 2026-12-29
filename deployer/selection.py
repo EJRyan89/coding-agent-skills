@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 import whole_number
+from name_lists import listed_names
 
 from . import config, source, tools
 from .arguments import CHECK_COMMAND_LINE, CONFIGURE_COMMAND_LINE, usage_error
@@ -33,7 +34,7 @@ def check_includes(src: source.Source, include: list[str]) -> None:
     roots = set(src.bundles) | set(source.root_names(src))
     unknown = [name for name in dict.fromkeys(include) if name not in roots]
     if unknown:
-        raise usage_error(f"--include names no bundle or skill in this source: {', '.join(unknown)}")
+        raise usage_error(f"--include names no bundle or skill in this source: {listed_names(unknown, line=str)}")
 
 
 def select(context: Context) -> Selection | None:

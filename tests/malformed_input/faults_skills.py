@@ -813,7 +813,9 @@ def offered_orphan(fixture: Fixture) -> None:
     """An applied plan that offered the untracked folder in the repository's worktree area for deletion."""
     root = cleanup_repository(fixture)
     stale = root.joinpath(*repo_cleanup.REPOSITORY_AREA, "stale")
-    repo_cleanup.save_plan(fixture.root / "plans" / "repo.json", cleanup_plan(fixture, [["ORPHAN", str(stale)]]))
+    plan = cleanup_plan(fixture, [["ORPHAN", str(stale)]])
+    plan[repo_cleanup.ORPHAN_DIGESTS] = {str(stale): repo_cleanup.tree_digest(stale)}
+    repo_cleanup.save_plan(fixture.root / "plans" / "repo.json", plan)
 
 
 def swept(fixture: Fixture) -> None:

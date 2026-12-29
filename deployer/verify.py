@@ -16,6 +16,7 @@ import private_folder
 import search_boundary
 from flat_text import flat_text
 from git_client import GitError
+from name_lists import listed_names
 from runtime_support import NAMED_RUNTIMES, RuntimeTable
 
 from . import discovery, manifest, platform_support, tools
@@ -119,7 +120,7 @@ def adapter_line(name: str, copies: list[Listed], expected: Path, refused: tuple
     ours = [copy for copy in copies if _same(copy.directory, expected)]
     others = [copy.directory for copy in copies if copy.enabled and copy not in ours]
     if others:
-        return ReportLine(name, "SHADOWED", f"also {', '.join(others)}")
+        return ReportLine(name, "SHADOWED", f"also {listed_names(others, line=str)}")
     if not ours:
         reasons = [refusal.reason for refusal in refused if _same(refusal.directory, expected)]
         return ReportLine(name, "NOT FOUND", f"could not load it: {'; '.join(reasons)}" if reasons else "")

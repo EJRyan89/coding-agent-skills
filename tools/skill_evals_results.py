@@ -13,10 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from evaluation_results import NOT_RUN, RESULTS_HEADER, cells, results_table, samples_layout, samples_table
 from markdown_literal import markdown_line
+from name_lists import listed_name, listed_names
 from text_lines import LINE_BREAK
 
 from tools.skill_evals_judging import Outcome, counts
-from tools.skill_evals_records import JUDGMENT, REVIEWER_EFFORT, Index, RoutePin
+from tools.skill_evals_records import JUDGMENT, MODELS, REVIEWER_EFFORT, Index, RoutePin, names_model
 from tools.skill_evals_runs import Run, RunKey, run_keys
 from tools.skill_evals_scenarios import TRIGGER, Scenario, ScenarioError
 
@@ -24,6 +25,11 @@ from tools.skill_evals_scenarios import TRIGGER, Scenario, ScenarioError
 NO_REVIEWER = "none"
 # The route pins of a row whose scenarios' manifests pin no route's model or effort.
 NO_PINS = "none"
+# What a row names in place of a model ID: the judged part's when it ran none, and the session's when none is known.
+NO_MODEL_ID = "none"
+UNKNOWN_SESSION = "unknown"
+# How the paragraph under the results table that names the rows on an older model ID starts, which finds it again.
+OLDER_IDS = "**On an older model ID:** "
 
 
 def _cell(text: str) -> str:
@@ -70,7 +76,7 @@ def result_rows(
     for model in models:
         mine = [(key, runs[key]) for key in run_keys(scenarios, [model], runs)]
         reviewers = sorted({name for _, run in mine for name in run.reviewers})
-        session = ", ".join(sorted({name for _, run in mine for name in run.session})) or "unknown"
+        session = listed_names(sorted({name for _, run in mine for name in run.session}), line=str) or UNKNOWN_SESSION
         theirs = [outcome for outcome in outcomes if outcome.model == model]
         unreviewed = {(key[0], key[2]) for key, run in mine if not run.reviewers}
         counted = [
@@ -80,9 +86,9 @@ def result_rows(
         ]
         if reviewers or counted:
             theirs = counted
-            identifier = ", ".join(reviewers) or "none"
+            identifier = listed_names(reviewers, line=str) or NO_MODEL_ID
             detail = ", ".join(
-                f"{scenario.name} {counts(judged, scenario.varies)}" if judged else f"{scenario.name} {NOT_RUN}"
+                f"{listed_name(scenario.name, str)} {counts(judged, scenario.varies) if judged else NOT_RUN}"
                 for scenario in scenarios
                 for judged in [[outcome for outcome in theirs if outcome.scenario == scenario.name]]
             )
@@ -121,17 +127,56 @@ def kept_models(text: str, skill: str, models: Sequence[str], outcomes: Sequence
     return [model for model in models if model in committed and model not in counted]
 
 
+def _on_older_id(row: str) -> bool:
+    """Whether a row of the results table was judged on, or its session ran on, a model ID MODELS does not name."""
+    named = dict(zip(cells(RESULTS_HEADER[0]) or [], cells(row) or [], strict=True))
+    identifiers = {*named["Model ID"].split(", "), *named["Session model"].split(", ")}
+    return any(
+        not any(names_model(identifier, current) for current in MODELS.values())
+        for identifier in identifiers - {NOT_RUN, NO_MODEL_ID, UNKNOWN_SESSION}
+    )
+
+
+def older_ids_paragraph(text: str) -> str | None:
+    """The paragraph naming, by skill, the models whose row of the results table was judged on, or whose session ran
+    on, a model ID MODELS no longer names, or None when no row was. Raise TableError when results_table cannot read
+    its table."""
+    older: dict[str, list[str]] = {}
+    for row in results_table(text)[2]:
+        if _on_older_id(row):
+            older.setdefault(_row_skill(row), []).append(_row_model(row))
+    if not older:
+        return None
+    named = "; ".join(f"`{skill}` ({', '.join(models)})" for skill, models in older.items())
+    return (
+        f"{OLDER_IDS}each of these rows was judged on, or its session ran on, an ID that `MODELS` in "
+        "`tools/skill_evals_records.py` no longer names, so it does not show how the current model does: "
+        f"{named}."
+    )
+
+
+def name_older_ids(text: str) -> str:
+    """The results file with older_ids_paragraph's paragraph under the results table in place of any there, or with
+    none when no row is on an older ID; raise TableError when results_table cannot read its table."""
+    lines = LINE_BREAK.split(text)
+    below = results_table(text)[1] + 1
+    if lines[below : below + 1] == [""] and "".join(lines[below + 1 : below + 2]).startswith(OLDER_IDS):
+        del lines[below : below + 2]
+    paragraph = older_ids_paragraph(text)
+    return "\n".join([*lines[:below], *(["", paragraph] if paragraph else []), *lines[below:]])
+
+
 def replace_results(text: str, skill: str, rows: Sequence[str], keep: Sequence[str] = ()) -> str:
     """The results file with the skill's rows replaced by these, except that each model in keep keeps its committed
-    row in place of its new one, and every other skill's rows kept as written, sorted by skill; raise TableError
-    when results_table cannot read its table."""
+    row in place of its new one, and every other skill's rows kept as written, sorted by skill, and with the rows then
+    on an older model ID named under the table; raise TableError when results_table cannot read its table."""
     lines = LINE_BREAK.split(text)
     begin, end, existing = results_table(text)
     kept = [row for row in existing if _row_skill(row) != skill]
     committed = {_row_model(row): row for row in existing if _row_skill(row) == skill}
     mine = [committed[_row_model(row)] if _row_model(row) in keep else row for row in rows]
     table = sorted([*kept, *mine], key=_row_skill)
-    return "\n".join([*lines[: begin + 1], *RESULTS_HEADER, *table, *lines[end:]])
+    return name_older_ids("\n".join([*lines[: begin + 1], *RESULTS_HEADER, *table, *lines[end:]]))
 
 
 def pick_sample(

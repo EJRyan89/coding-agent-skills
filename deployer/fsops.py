@@ -9,6 +9,7 @@ import errno
 import os
 import tarfile
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import file_lock
@@ -204,7 +205,7 @@ def write_file(path: Path, content: bytes) -> None:
         handle.write(content)
 
 
-def write_atomic(path: Path, content: bytes, *, mode: int = 0o600) -> None:
+def write_atomic(path: Path, content: bytes, *, mode: int = 0o600, check: Callable[[], object] | None = None) -> None:
     """Replace a file through a synced copy beside it, given `mode`, removing the copy if the write or the replace
     fails.
 
@@ -214,7 +215,9 @@ def write_atomic(path: Path, content: bytes, *, mode: int = 0o600) -> None:
 
     The replace is tried again after atomic_file's short waits (`while_refused`) while it is refused with
     PermissionError, as Windows refuses one while another process holds the target open, such as a reader of the
-    manifest; after the last wait it raises that error, and any other error at once.
+    manifest; after the last wait it raises that error, and any other error at once. `check` is called with the copy
+    ready, before every try, and what it raises ends the write as any failure does, but for a PermissionError, which is
+    tried again as a refused replace is.
 
     mkstemp creates the copy under a fresh name and refuses an existing one, so a file left at a temporary name, or
     planted there, is never written through. Its owner-only mode bits set no access control on Windows: the file
@@ -231,7 +234,13 @@ def write_atomic(path: Path, content: bytes, *, mode: int = 0o600) -> None:
             os.fsync(handle.fileno())
         if mode != 0o600:  # the mode mkstemp gave the copy
             temporary.chmod(mode)
-        while_refused(lambda: temporary.replace(path))
+
+        def attempt() -> None:
+            if check is not None:
+                check()
+            temporary.replace(path)
+
+        while_refused(attempt)
     except BaseException:
         if os.path.lexists(temporary):
             temporary.unlink()

@@ -26,6 +26,7 @@ from typing import IO
 import json_reader
 import json_writer
 from bounded_process import KILL_WAIT_SECONDS, ProcessTree, read_back, without_repository_variables
+from name_lists import listed_names
 from process_exit import stated_exit
 from runtime_support import NAMED_RUNTIMES, RUNTIME_NAMES, RUNTIME_TITLES, RuntimeTable
 from text_lines import program_lines
@@ -345,7 +346,7 @@ def parse_copilot(output: str) -> Listing:
 def _shape(entry: object) -> str:
     """What an entry holds, for a refusal: its keys, or its JSON type."""
     if isinstance(entry, dict):
-        return f"an object with {', '.join(sorted(map(str, entry))) or 'no key'}"
+        return f"an object with {listed_names(sorted(map(str, entry)), line=str) or 'no key'}"
     return "a list" if isinstance(entry, list) else type(entry).__name__
 
 

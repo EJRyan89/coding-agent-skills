@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TextIO
 
@@ -59,6 +60,16 @@ def _saved(path: Path) -> bytes | str | None:
         return str(exc)
 
 
+def _refuse_changed(path: Path, saved: bytes | str | None) -> None:
+    """Refuse to save over a configuration that no longer holds `saved`, as `_saved` read it before the first
+    question."""
+    if _saved(path) != saved:
+        raise DeployError(
+            f"ERROR: The configuration changed while you were answering: {platform_support.normalize(path)}",
+            f"Nothing was saved. Run '{PROG} {CONFIGURE_COMMAND}' again to answer from what it holds now.",
+        )
+
+
 def run(arguments: list[str], paths: Paths, stdin: TextIO | None = None) -> int:
     """`python deploy.py configure` with these arguments."""
     namespace = parse_command([CONFIGURE_COMMAND, *arguments])
@@ -105,17 +116,14 @@ def execute(namespace: argparse.Namespace, paths: Paths, stdin: TextIO | None = 
             config.validate_directories(config.parse(content, source_id))
         except DeployError as exc:
             raise DeployError(*exc.lines, ANSWER_AGAIN) from exc
-        # Another run, or an editor, may have saved one while this one waited for its answers.
-        if _saved(config_file) != saved:
-            raise DeployError(
-                f"ERROR: The configuration changed while you were answering: {platform_support.normalize(config_file)}",
-                f"Nothing was saved. Run '{PROG} {CONFIGURE_COMMAND}' again to answer from what it holds now.",
-            )
         # The directory is made only for the write, so a run that stops before it leaves a fresh home as it was.
         fsops.make_directories(config_file.parent)
         # A saved configuration that is a link, such as one into a dotfiles folder, stays one.
         target, mode = replaced_file(config_file)
-        fsops.write_atomic(target, content.encode("utf-8"), mode=mode)
+        # Another run, or an editor, may have saved one while this one waited for its answers, or saves it now.
+        fsops.write_atomic(
+            target, content.encode("utf-8"), mode=mode, check=partial(_refuse_changed, config_file, saved)
+        )
     except KeyboardInterrupt:
         print_error(Cancelled(CANCELLED), debug)
         return 130

@@ -2459,7 +2459,7 @@ def available_lines(name: str, roots: list[tuple[str, Path]]) -> list[str]:
                 listed.add(identity(directory))
                 lines.append(f"AVAILABLE {scope} {shown_name(scope, directory)}")
                 available.setdefault(scope, []).append(shown_name(scope, directory))
-    groups = " / ".join(f"{scope}: {', '.join(names)}" for scope, names in available.items()) or "none"
+    groups = " / ".join(f"{scope}: {listed_names(names, line=str)}" for scope, names in available.items()) or "none"
     return [*lines, f"STOP skill '{name}' not found. Available skills: {groups}"]
 
 

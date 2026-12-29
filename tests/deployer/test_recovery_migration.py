@@ -2331,6 +2331,17 @@ class CheckedRemovalTests(RecoveryTestCase):
             )
         self.assert_nothing_beside(alpha)
 
+    def test_a_name_holding_the_separator_reads_as_one_name_in_the_stop_after_the_rename(self) -> None:
+        alpha, journal_file = self.replaced()
+
+        def write(copy: Path) -> None:
+            (copy / "a, b.pyc").write_bytes(b"\x00bytecode")
+            (copy / "c.pyc").write_bytes(b"\x00bytecode")
+
+        with written_before_the_rename(alpha, write):
+            self.assert_stopped_with(journal_file, HOLDS_LEFT_OUT.format('"a, b.pyc", c.pyc'))
+        self.assert_nothing_beside(alpha)
+
     def test_a_copy_that_changed_and_holds_a_pyc_is_named_as_changed(self) -> None:
         # A change is the stop's reason whatever else the copy holds: what the hash leaves out is read only once the
         # copy matches.

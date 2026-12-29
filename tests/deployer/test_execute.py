@@ -26,6 +26,7 @@ from deployer import config, errors, journal, lock, pipeline, plan, platform_sup
 from deployer.arguments import usage_error
 from deployer.context import Options
 from deployer.errors import RECOVERY_STOPPED, RUN_COMMITTED, RUN_NOT_COMMITTED, Cancelled, DeployError
+from deployer.kinds import SHARED
 from deployer.paths import Paths
 from deployer.pipeline import RECOVERY_CANCELLED
 
@@ -306,6 +307,12 @@ class ExecuteTests(unittest.TestCase):
                     ),
                     self.execute(options, stdin=self.stdin, check_source_forced_items=error),
                 )
+
+    def test_an_installable_item_whose_name_holds_the_separator_is_offered_as_one_name(self) -> None:
+        # source.json's own spelling of a shared asset, which the plan holds to the naming rules only after this check.
+        with self.assertRaises(DeployError) as refused:
+            plan.check_forced_items(["gamma"], {SHARED: ["a, b.md", "c.md"]})
+        self.assertIn('Name one of: "a, b.md", c.md.', str(refused.exception))
 
     def test_unknown_includes_stop_before_claim_recovery_or_selection(self) -> None:
         error = usage_error("--include names no bundle or skill in this source: missing")

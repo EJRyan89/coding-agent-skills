@@ -219,6 +219,20 @@ class ShellScriptTests(LocatorTestCase):
             for name in ("git.cmd", "gh.bat", "copilot.ps1", "/tools/git"):
                 self.assertFalse(executable_locator.shell_script(name), name)
 
+    def test_a_script_whose_path_holds_the_separator_reads_as_one_script(self) -> None:
+        found = ["/a, b/copilot.cmd", "/c/copilot.ps1"]
+        with (
+            mock.patch.object(executable_locator, "find_program", return_value=None),
+            mock.patch.object(executable_locator, "find_executables", return_value=found),
+            self.assertRaises(executable_locator.ShellScriptsOnly) as refused,
+        ):
+            executable_locator.find_only_program("copilot", "Copilot", "install it")
+        self.assertEqual(
+            "Copilot on PATH is a shell script, which Windows starts through a shell: "
+            '"/a, b/copilot.cmd", /c/copilot.ps1; install it',
+            str(refused.exception),
+        )
+
     if WINDOWS:
 
         def scripts(self, folder: Path) -> list[Path]:

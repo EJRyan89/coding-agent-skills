@@ -1911,6 +1911,58 @@ def test_rows_another_run_records_during_the_searches_are_kept(tmp_path: Path) -
     assert {key.split(",")[1] for key in history_lines(history)} == {"octo", "mona", "lisa"}
 
 
+def overlapped_run(history: Path, github: GroupGitHub, now: datetime, later: datetime) -> dict[str, str]:
+    """The rows two runs leave: one of octo and mona at `now`, during whose first search a run of octo alone, at
+    `later`, starts and ends."""
+    collect, meanwhile = report.collect_activity, list[int]()
+
+    def overlapped(*arguments: Any) -> Activity:
+        if not meanwhile:
+            meanwhile.append(-1)
+            other = ["--org", "acme", "--user", "octo", "--months", "3", "--history", str(history)]
+            meanwhile[0] = run_group(other, github, later)[0]
+        return collect(*arguments)
+
+    with mock.patch.object(report, "collect_activity", overlapped):
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, now)
+    assert (code, meanwhile) == (0, [0]), stdout
+    return history_lines(history)
+
+
+LAST_MINUTE = datetime(2026, 5, 31, 23, 59, tzinfo=UTC)
+AFTER_MONTH = datetime(2026, 6, 1, 0, 1, tzinfo=UTC)
+FINISHED_MAY = "2026-05,octo,1,1,0,0,0,false,2026-06-01T00:01:00Z,"
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["a first history", "a month recorded as partial"])
+def test_a_month_another_run_finished_meanwhile_is_not_made_partial_again(tmp_path: Path, recorded: bool) -> None:
+    # The first run starts in the month's last minute and saves after another run, begun once it ended, counted it.
+    history = tmp_path / "activity.csv"
+    github = group_github()
+    if recorded:
+        assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    rows = overlapped_run(history, github, LAST_MINUTE, AFTER_MONTH)
+    assert rows["2026-05,octo"] == FINISHED_MAY
+    assert rows["2026-06,octo"] == "2026-06,octo,0,0,0,0,0,true,2026-06-01T00:01:00Z,"
+    assert rows["2026-05,mona"] == "2026-05,mona,0,0,0,0,0,true,2026-05-31T23:59:00Z,", "no other run counted this one"
+
+
+def test_a_month_recorded_as_finished_before_the_run_began_is_corrected_by_its_partial_count(tmp_path: Path) -> None:
+    # A run while the clock was ahead recorded May as finished; no other run saves meanwhile, so May's own run stands.
+    history = tmp_path / "activity.csv"
+    github = group_github()
+    assert run_group([*GROUP, "--history", str(history)], github, AFTER_MONTH)[0] == 0
+    assert history_lines(history)["2026-05,octo"] == FINISHED_MAY
+    assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    assert history_lines(history)["2026-05,octo"] == "2026-05,octo,1,1,0,0,0,true,2026-05-20T08:00:00Z,"
+
+
+def test_of_two_counts_of_the_current_month_the_one_saved_last_stays(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    rows = overlapped_run(history, group_github(), at(TODAY), at(date(2026, 5, 21)))
+    assert rows["2026-05,octo"] == "2026-05,octo,1,1,0,0,0,true,2026-05-20T08:00:00Z,"
+
+
 def test_two_runs_that_write_one_history_at_once_both_keep_their_rows(tmp_path: Path) -> None:
     # The second run writes between the first one's read of the history and its replace, unless the lock makes it wait.
     history = tmp_path / "activity.csv"
@@ -1923,7 +1975,7 @@ def test_two_runs_that_write_one_history_at_once_both_keep_their_rows(tmp_path: 
 
     def run() -> None:
         try:
-            report._record(history, second)
+            report._record(history, second, {})
         except report.ReportFailure as exc:
             refused.append(exc)
         finally:
@@ -1946,7 +1998,7 @@ def test_two_runs_that_write_one_history_at_once_both_keep_their_rows(tmp_path: 
         mock.patch("github_activity_report.time.sleep", waited),
     ):
         try:
-            report._record(history, first)
+            report._record(history, first, {})
         finally:
             written.set()
         other.join()

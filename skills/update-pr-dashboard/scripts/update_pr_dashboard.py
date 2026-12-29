@@ -8,6 +8,7 @@ import stat
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol, TypedDict
 from urllib.parse import quote
@@ -65,6 +66,8 @@ REQUIRED_FIELDS = {
     "user_review_state",
     "user_review_sha",
 }
+# How often the owned section is spliced into the dashboard before one that keeps changing is refused.
+SPLICE_TRIES = 3
 USER_REVIEW_STATES = {None, "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"}
 ACTIVE_REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "COMMENTED"}
 # The states of the user's latest deciding review: one that decided, or whose decision was dismissed. A later
@@ -140,6 +143,10 @@ PULL_KEY_PATTERN = re.compile(rf"({REPOSITORY})#({PULL_NUMBER})")
 
 class TrackerError(ValueError):
     pass
+
+
+class DashboardChanged(TrackerError):
+    """The dashboard no longer holds what the section being written was spliced into."""
 
 
 class ComparisonFailures(TrackerError):
@@ -1042,6 +1049,32 @@ def _read_dashboard(dashboard: Path) -> str:
         raise TrackerError(str(exc)) from exc
 
 
+def _write_owned_section(dashboard: Path, target: Path, mode: int, owned: str, markers: tuple[str, str]) -> None:
+    """Replace the owned section of the dashboard as it is now, whose file is `target`, keeping every edit outside it.
+
+    An editor takes no lock, so the dashboard is read again just before each try of the replace, and one that changed
+    since it was spliced is spliced again, up to SPLICE_TRIES times in all, before it is refused as it was last saved.
+    Only a save between that last read and the replace itself is lost."""
+    start_marker, end_marker = markers
+    for _ in range(SPLICE_TRIES):
+        current = _read_dashboard(dashboard)
+        spliced = splice(current, owned, start_marker=start_marker, end_marker=end_marker)
+        try:
+            atomic_write_text(target, spliced, mode=mode, check=partial(_refuse_changed, dashboard, current))
+        except DashboardChanged:
+            continue
+        return
+    raise TrackerError(
+        f"Dashboard {dashboard} changed at each of {SPLICE_TRIES} tries to write its section, so nothing was written; "
+        "run the command again"
+    )
+
+
+def _refuse_changed(dashboard: Path, held: str) -> None:
+    if _read_dashboard(dashboard) != held:
+        raise DashboardChanged(f"Dashboard {dashboard} changed while its section was being written")
+
+
 def update_dashboard_rows(
     input_path: Path,
     dashboard: Path,
@@ -1103,11 +1136,9 @@ def update_dashboard_rows(
         end_marker=end_marker,
         config_path=config_path,
     )
-    # The GitHub calls above take seconds; read the dashboard again so edits saved meanwhile outside the owned
-    # section are kept, since the owned section is rendered from the input alone.
-    current = _read_dashboard(dashboard)
-    spliced = splice(current, owned, start_marker=start_marker, end_marker=end_marker)
-    atomic_write_text(dashboard_file, spliced, mode=dashboard_mode)
+    # The GitHub calls above take seconds, and the owned section is rendered from the input alone, so it is spliced
+    # into the dashboard as it is now. A refusal comes before the record is written, so the two still match.
+    _write_owned_section(dashboard, dashboard_file, dashboard_mode, owned, (start_marker, end_marker))
     if record_file is not None:
         held = {
             "schema_version": TRACKER_SCHEMA_VERSION,

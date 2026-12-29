@@ -179,6 +179,11 @@ def test_read_menu_leaves_out_the_sidecar_beside_a_metadata_file_and_reads_any_o
         ({"id": "o/" + "r" * 127}, {}, r"source\.json names a source ID that exceeds 128 characters$"),
         ({"id": "owner/repo"}, {"alpha": []}, "alpha.json is not a JSON object"),
         ({"id": "owner/repo"}, {"alpha": {"skill_deps": ["ghost"]}}, "has no metadata for: ghost"),
+        (
+            {"id": "owner/repo"},
+            {"alpha": {"skill_deps": ["a, b", "ghost"]}},
+            'has no metadata for: "a, b", ghost',
+        ),
         ({"id": "owner/repo", "bundles": {"pair": {"members": ["ghost"]}}}, {}, "has no metadata for: ghost"),
         # A list of names of another kind is not none: the deployer refuses it, so the menu cannot be planned. A null
         # one is none, as the deployer reads it, and read_menu takes it, which the test below shows.

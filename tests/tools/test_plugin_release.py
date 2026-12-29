@@ -264,6 +264,45 @@ def test_build_whose_marketplace_cannot_be_written_leaves_its_output_as_it_found
     ]
 
 
+def test_build_interrupted_once_the_marketplace_pins_the_archives_keeps_them(checkout: Path, tmp_path: Path) -> None:
+    replace = Path.replace
+
+    def interrupted(source: Path, target: Path) -> Path:
+        replace(source, target)
+        raise KeyboardInterrupt
+
+    with mock.patch.object(Path, "replace", interrupted), pytest.raises(KeyboardInterrupt):
+        run(["build", "v1.2.3", "--root", str(checkout), "--output", str(tmp_path / "assets")])
+    archive = tmp_path / "assets" / "fixture-skills.zip"
+    [entry] = marketplace(checkout)["plugins"]
+    assert entry["source"]["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+
+
+def test_build_whose_marketplace_cannot_be_read_back_keeps_the_archives_it_may_pin(
+    checkout: Path, tmp_path: Path
+) -> None:
+    def interrupted(path: Path, *_: Any, **__: Any) -> None:
+        path.unlink()
+        path.mkdir()
+        raise KeyboardInterrupt
+
+    with mock.patch.object(json_writer, "write", interrupted), pytest.raises(KeyboardInterrupt):
+        run(["build", "v1.2.3", "--root", str(checkout), "--output", str(tmp_path / "assets")])
+    assert (tmp_path / "assets" / "fixture-skills.zip").is_file()
+
+
+def test_a_build_of_pins_the_marketplace_already_holds_leaves_no_archive_when_it_fails(
+    checkout: Path, tmp_path: Path
+) -> None:
+    code, lines = run(["build", "v1.2.3", "--root", str(checkout), "--output", str(tmp_path / "first")])
+    assert code == 0, lines
+    with mock.patch.object(json_writer, "write", side_effect=PermissionError(13, "Permission denied")):
+        code, lines = run(["build", "v1.2.3", "--root", str(checkout), "--output", str(tmp_path / "again")])
+    assert code == 1, lines
+    assert not (tmp_path / "again").exists()
+    assert (tmp_path / "first" / "fixture-skills.zip").is_file()
+
+
 def test_build_with_no_output_whose_marketplace_cannot_be_written_leaves_no_folder_in_the_temporary_directory(
     checkout: Path, tmp_path: Path
 ) -> None:

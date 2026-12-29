@@ -728,6 +728,7 @@ def test_a_hook_value_no_json_file_can_hold_is_the_plugins_build_refusal(source:
     [
         ((), "the marketplace lists no plugin, but the source makes fixture-skills"),
         (("fixture-skills", "other"), "lists fixture-skills, other, but the source makes fixture-skills"),
+        (("a, b", "other"), 'lists "a, b", other, but the source makes fixture-skills'),
     ],
 )
 def test_the_marketplace_must_name_exactly_the_plugins_the_source_makes(

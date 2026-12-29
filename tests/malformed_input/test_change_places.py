@@ -58,6 +58,7 @@ HELD: dict[str, tuple[str, ...]] = {
     # The synthesis files staged beside a report, written by write_report before the report itself.
     "review_synthesis.Staged.write": (f"{INSIGHTS} report",),
     "dashboard_pipeline.rewrite_config": (f"{DASHBOARD} override", f"{DASHBOARD} repository"),
+    "update_pr_dashboard._write_owned_section": (f"{DASHBOARD} update",),
     "update_pr_dashboard.update_dashboard_rows": (f"{DASHBOARD} update",),
     "audit_rules.write": ("tools/audit_rules.py",),
     "outside_review_runs.write_record": ("tools/outside_review.py record",),
@@ -149,8 +150,8 @@ NOT_HELD: dict[str, str] = {
     "review_specialists.build_plan": RUN,
     "review_records.write_record_pair": (
         "creates a new record pair, which commit_record refuses where the record's name is taken or the report's holds "
-        "anything but a file, and removes the Markdown it wrote when the JSON write fails; it replaces only a report "
-        "an interrupted write left with no record"
+        "anything but a file, and removes the Markdown it wrote when the JSON write fails and leaves no record; it "
+        "replaces only a report an interrupted write left with no record"
     ),
     "review_documents._pdftotext": THROWAWAY,
     "review_documents._read_part": "opens a member of a zip package to read it, by the member and no mode, which the "

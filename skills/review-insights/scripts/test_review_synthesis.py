@@ -952,6 +952,15 @@ class RecordTests(SynthesisFixture):
         result_path = self.write_result(json_path, self.valid_result(json_path))
         self.assertEqual(0, self.synthesize(json_path, result_path)[0])
 
+    def test_a_category_holding_the_separator_reads_as_one_the_result_leaves_out(self) -> None:
+        self.commit("owner/repo", 8, ["Style, naming", "Correctness"])
+        json_path, _ = self.run_report()
+        kept = [item for item in self.categories(json_path) if item["category"] not in {"Style, naming", "Correctness"}]
+        result = self.write_result(json_path, self.valid_result(json_path, categories=kept))
+        code, out, _ = self.synthesize(json_path, result, "--check")
+        self.assertEqual(1, code)
+        self.assertIn('has no entry for Correctness, "Style, naming"', out)
+
     def test_one_pattern_name_under_two_packages_is_two_custom_rules(self) -> None:
         # A long s spells another package, as NuGet compares ids, so its rule is a line of its own.
         tools = ("StyleCop.Analyzers", "\u017ftylecop.analyzers", "stylecop.analyzers")

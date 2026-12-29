@@ -108,6 +108,7 @@ from markdown_sections import (
     top_level_sections,
 )
 from module_assignments import assigned_names, sole_assignment
+from name_lists import listed_names
 from path_containment import posix_within, resolved_path
 from text_lines import text_lines
 from tree_reader import TreeReader
@@ -981,7 +982,7 @@ def _inventory_skill_directories(root: Path) -> list[Finding]:
         listing = skill_files(root, d)
         skills = [p.parent.name for p in listing.paths]
         if skills:
-            findings.append(_inventory_finding(skill_dir, f"Skills found: {', '.join(sorted(skills))}"))
+            findings.append(_inventory_finding(skill_dir, f"Skills found: {listed_names(sorted(skills), line=str)}"))
         findings.extend(outside_link_findings(root, listing))
         findings.extend(unread_findings(root, listing))
     return findings
@@ -1000,7 +1001,9 @@ def _inventory_agent_directories(root: Path) -> list[Finding]:
             continue
         agents = [p.relative_to(d).as_posix() for p in listing.paths]
         if agents:
-            findings.append(_inventory_finding(agent_dir, f"Custom agent files found: {', '.join(sorted(agents))}"))
+            findings.append(
+                _inventory_finding(agent_dir, f"Custom agent files found: {listed_names(sorted(agents), line=str)}")
+            )
         findings.extend(outside_link_findings(root, listing))
         findings.extend(unread_findings(root, listing))
         findings.extend(skipped_folder_findings(root, listing))
@@ -1017,7 +1020,7 @@ def _inventory_claude_rules(root: Path) -> list[Finding]:
         return [_unreadable_finding(root, base, error)]  # _claude_rules leaves a folder it cannot read to this ERROR
     walk = walk_files(root, base, _is_markdown)
     rules = sorted(path.relative_to(base).as_posix() for path in walk.paths)
-    found = [_inventory_finding(".claude/rules", f"Rules found: {', '.join(rules)}")] if rules else []
+    found = [_inventory_finding(".claude/rules", f"Rules found: {listed_names(rules, line=str)}")] if rules else []
     return [*found, *unread_findings(root, walk), *skipped_folder_findings(root, walk)]
 
 
@@ -1040,7 +1043,7 @@ def _inventory_copilot_folders(root: Path) -> list[Finding]:
             continue
         names = [path.name for path in listing.paths]
         if names:
-            findings.append(_inventory_finding(folder, f"{kind} found: {', '.join(names)}"))
+            findings.append(_inventory_finding(folder, f"{kind} found: {listed_names(names, line=str)}"))
         findings.extend(outside_link_findings(root, listing))
         findings.extend(unread_findings(root, listing))
     return findings
@@ -1059,7 +1062,7 @@ def _inventory_codex_folders(root: Path) -> list[Finding]:
             continue
         names = [path.name for path in listing.paths]
         if names:
-            findings.append(_inventory_finding(folder, f"{kind} found: {', '.join(names)}"))
+            findings.append(_inventory_finding(folder, f"{kind} found: {listed_names(names, line=str)}"))
         findings.extend(unread_findings(root, listing))
     return findings
 
@@ -1996,7 +1999,7 @@ def _claude_agent_tools(tools: FrontmatterValue) -> str:
         return "every tool (inherited)"
     if isinstance(tools, Nested):
         return "unknown, since the value is neither text nor a list of names"
-    granted = tools if isinstance(tools, str) else ", ".join(name for name in tools if name.strip())
+    granted = tools if isinstance(tools, str) else listed_names((name for name in tools if name.strip()), line=str)
     return granted if granted.strip(", ") else "none"
 
 
@@ -3255,8 +3258,7 @@ NAMED_NESTED = 5
 def _nested_listed(root: Path, paths: list[Path]) -> str:
     """The paths a finding names, sorted, and how many more there are; "" for none."""
     names = sorted(path.relative_to(root).as_posix() for path in paths)
-    more = [f"and {len(names) - NAMED_NESTED} more"] if len(names) > NAMED_NESTED else []
-    return ", ".join([*names[:NAMED_NESTED], *more])
+    return listed_names(names, limit=NAMED_NESTED, line=str)
 
 
 def _redirects_to_no_claude_md(root: Path, nested: Path) -> bool:
@@ -4312,8 +4314,8 @@ def _claude_permissions(permissions: Any) -> list[Finding]:
         findings.append(
             finding(
                 "INFO",
-                f"The shared settings set {', '.join(f'permissions.{key}' for key in set_keys)} for everyone who "
-                "opens the repository",
+                f"The shared settings set {listed_names((f'permissions.{key}' for key in set_keys), line=str)} "
+                "for everyone who opens the repository",
             )
         )
     return findings
@@ -5286,7 +5288,10 @@ def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
         return [*problems, Finding("INFO", "claude-memory", rel, message="Rule without paths: loads at launch")]
     globs = values["paths"]
     if isinstance(globs, list) and globs and all(globs):
-        return [*problems, Finding("INFO", "claude-memory", rel, message=f"Rule scoped to {', '.join(globs)}")]
+        return [
+            *problems,
+            Finding("INFO", "claude-memory", rel, message=f"Rule scoped to {listed_names(globs, line=str)}"),
+        ]
     return [
         *problems,
         Finding(

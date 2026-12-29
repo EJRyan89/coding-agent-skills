@@ -1101,12 +1101,17 @@ or removed fails validation until its pattern follows it.
   its own was replaced without being named.
 - **Use:** `deployer.pipeline:_refuse_unpinning`, which decides whose the pin is from the manifest read under the lock,
   through `deployer.source_ref:replaceable_release_pin`, when update-coding-agent-skills passes the option that lets it
-  move only its own pin, rather than the one that replaces any.
-- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`
+  move only its own pin, rather than the one that replaces any; and, for a file another program saves without a lock,
+  the check that `atomic_file:replace_bytes` and `deployer.fsops:write_atomic` take, run before every try of the
+  replace.
+- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceRefusedForAMomentTests::test_a_check_runs_before_every_try_so_a_save_made_during_a_wait_is_kept`
 - **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
   passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
-  program started later refuses a state that the option passed to it lets through.
-- **Examples:** #3375
+  program started later refuses a state that the option passed to it lets through; a file a person or another
+  program also saves, replaced with content built from an earlier read of it, with no comparison, or with one made
+  before the replace rather than in its `check`.
+- **Examples:** #3375, #4924
 
 ### A bound on a file's size holds on the bytes read
 
@@ -1250,8 +1255,10 @@ or removed fails validation until its pattern follows it.
   `skills/curate-agent-memory/scripts/test_memory_audit.py::test_a_skill_file_holding_a_line_break_prints_on_one_line`,
   `skills/ejryan89-skill-core/scripts/test_name_lists.py::ListedNameTests`
 - **Search for:** a name listing whose arguments a function builds from names rather than string literals;
-  `", ".join(` of paths, branches, solutions, or other names in a refusal or a report line, not through
-  `name_lists:listed_names`;
+  `", ".join(`, or `', '.join(` inside an f-string, of paths, branches, solutions, tool grants, categories, or other
+  names in a refusal or a report line, not through `name_lists:listed_names`, whether of a list, of a comprehension,
+  as `", ".join(<item> for ` or `', '.join(<item> for `, or of a map, as `", ".join(map(` or `', '.join(map(`; a name
+  such a join shows beside a detail, as a path and its reason, not through `name_lists:listed_name`;
   `split("|")` or
   `splitlines()` on another program's output, git's included where the policy cannot trace it to the call, such as
   output a method's parameter takes through self, a file another module's process start writes, a log another
@@ -1831,21 +1838,27 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** A command that makes more than one lasting write leaves, wherever its process ends, a state its next run
   finishes or replaces, and it records each finished item of its work as the item finishes, never once after them all.
+  A handler that undoes an earlier write asks the disk whether the later one took place, never the error it caught.
 - **Why:** A process that is killed runs no `except` and no `finally`, so a clean-up there covers a failed write and not
   a stopped one. An archive that wrote a report and then its record refused every later review of a pull request over a
   report whose record was never written, and a run list saved after its loop named as failed a review already archived.
   Saving the list sooner left the same failure between the record and the list, until the next run judged the archived
-  review by its content.
+  review by its content. Python raises an interrupt that arrives during a rename once the rename is done, so a handler
+  that took the error for a failed write deleted the report of a record already archived, and the folder of a run
+  already listed.
 - **Use:** `review_archive:commit_record`, which replaces, under the archive's lock, a report that has no record, and
   `review_pipeline:finalize`, which tells its caller of a review as soon as it is archived, and
-  `review_operation:commit_adapter_result`, which knows a review it already archived by its content.
+  `review_operation:commit_adapter_result`, which knows a review it already archived by its content, and
+  `review_records:write_record_pair`, which takes a report back only while no record is in place.
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_archive.py::ArchiveTests::test_a_review_killed_between_its_report_and_its_record_leaves_the_next_one_recorded`
   and `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::UnfinalizedTests::test_a_finalize_killed_once_it_archived_a_review_is_finished_by_the_next_one`,
-  which end a child process at each such point
+  which end a child process at each such point, and
+  `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::UnfinalizedTests::test_a_finalize_interrupted_as_a_record_is_published_is_finished_by_the_next_one`,
+  which raises the interrupt once the record is in place
 - **Search for:** an `unlink(` in an `except BaseException` that undoes an earlier write; two `atomic_write_text(`,
   `atomic_write_json(`, or `replace_text(` calls in a row, where the next run refuses either name as taken or compares
   one file with the other; a save of a list or a state after a `for` loop whose steps each change something for good.
-- **Examples:** #4860, #4873
+- **Examples:** #4860, #4873, #4922
 
 ### A deletion stopped partway is told from a change
 

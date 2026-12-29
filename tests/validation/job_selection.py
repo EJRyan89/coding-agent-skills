@@ -98,6 +98,7 @@ PLUGIN_SUITES = (
     "tests/tools/test_plugin_release.py",
 )
 TRIGGER_SUITE = "tests/tools/test_trigger_scenarios.py"
+LOADED_MODULE_SUITES = ("tests/test_known_failure_issues.py", "tests/test_pull_request_base.py")
 RUNTIME_PROMPT_SUITE = "tests/tools/test_runtime_prompts.py"
 SCRIPT_NAME_SUITES = ("tests/deployer/test_check.py", "tests/tools/test_reader_outputs.py")
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
@@ -199,6 +200,9 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("*.py",),
         ("tests/malformed_input/test_faults*.py", "tests/validation/test_entry_point_floor.py"),
     ),
+    # Each of these suites starts a program that runs with continuous integration's token in a process of its own, and
+    # pins every module it loads, all of them in these folders.
+    (("skills/ejryan89-skill-core/scripts/*.py", "deployer/*.py", "tests/*.py", "tools/*.py"), LOADED_MODULE_SUITES),
     (("*",), (ROUTING_SUITE,)),
     (
         (

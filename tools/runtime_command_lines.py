@@ -36,6 +36,8 @@ It prints one fact per line:
   HELP_FAILED <runtime> <command> "<reason>"         the help its flags are looked for in could not be read: it
                                                      could not start, did not finish, or exited non-zero; the line
                                                      is still started and judged, with no UNLISTED; exit 1
+  MODEL_DIFFERS claude <alias> <pinned> <resolved>   Claude Code resolves the alias to another model ID than the one
+                                                     the skill evaluations pin under its name; never a failure
   ACCEPTED <runtime> <command>                       it got past its arguments: it ended at sign-in or at the
                                                      unreachable model, still ran at the time limit having started its
                                                      session, or finished with status 0
@@ -43,7 +45,15 @@ It prints one fact per line:
   REMOVED <runtime> <command> <flag> "<message>"     it refused the flag as unknown, removed, or renamed; exit 1
   REFUSED <runtime> <command> "<message>"            it refused its arguments another way, such as a value; exit 1
   FAILED <runtime> <command> "<message>"             it could not start, or ended without reaching its session and
-                                                     without an argument error; exit 1
+                                                     without an argument error, or, for an alias, ended without
+                                                     naming the model it resolves to; exit 1
+
+Claude Code is also started once on each alias of a model that MODELS in tools/skill_evals_records.py pins, as the
+command `model-alias-<alias>`. Its init event names the model the alias resolves to before any request, so the check
+needs no model. An alias moves with a release (https://code.claude.com/docs/en/model-config): on the latest one a
+MODEL_DIFFERS line means the pinned ID has fallen behind, and on an older one it can mean that the runtime has. It
+cannot see an alias that a provider, an organization's settings, or an ANTHROPIC_DEFAULT_*_MODEL variable sends
+elsewhere, nor one that a signed-in session resolves differently, and it sees a move only when it next runs.
 
 A message is the runtime's own, with the throwaway home named <temp>, this checkout <source>, and the profile folder
 <home>. With --summary FILE it also appends a Markdown table of the same facts to FILE, as the workflow does with its
@@ -99,8 +109,9 @@ from review_hosts import (
 
 from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
-from tools import captured_samples, outside_review, plugin_canary, runtime_canary, skill_evals_runs
+from tools import captured_samples, claude_stream, outside_review, plugin_canary, runtime_canary, skill_evals_runs
 from tools.runtime_canary import RUNTIMES, Completed, quote
+from tools.skill_evals_records import MODELS, names_model
 
 DEFAULT_TIMEOUT = 30.0
 # A port nothing listens on, so a runtime that found a credential after all could still reach no model through it.
@@ -201,6 +212,8 @@ class CommandLine:
     environment: dict[str, str] = field(repr=False)
     # What a real run writes to its stdin, which is all it reads there.
     stdin: str = ""
+    # The alias it starts Claude Code's session on, when it is started to show the model that alias resolves to.
+    alias: str | None = None
 
     @property
     def subcommand(self) -> list[str]:
@@ -262,7 +275,8 @@ def signed_out(home: Path, executable: str) -> dict[str, str]:
 def claude_lines(executable: str, root: Path, environment: dict[str, str]) -> list[CommandLine]:
     """The canary's, the skill evaluations', and the plugin canary's Claude Code sessions, then the plugin canary's
     `claude plugin` commands, in the order it starts them, on this checkout's plugins assembled as it assembles them:
-    the plugin with options is the one validated and installed, so its install passes --config."""
+    the plugin with options is the one validated and installed, so its install passes --config. Last is a session on
+    each alias of a model the skill evaluations pin."""
     home = root / "home"
     agents = home / skill_evals_runs.STATE / skill_evals_runs.AGENTS
     agents.parent.mkdir(parents=True, exist_ok=True)
@@ -289,7 +303,18 @@ def claude_lines(executable: str, root: Path, environment: dict[str, str]) -> li
         "plugin-canary-list": plugin_canary.list_command(executable),
         "plugin-canary-details": plugin_canary.details_command(executable, identifier),
     }
-    return [CommandLine("claude", name, arguments, home, environment) for name, arguments in built.items()]
+    aliases = [
+        CommandLine(
+            "claude",
+            f"model-alias-{alias}",
+            skill_evals_runs.request_command(executable, REQUEST, alias),
+            home,
+            environment,
+            alias=alias,
+        )
+        for alias in MODELS
+    ]
+    return [*(CommandLine("claude", name, arguments, home, environment) for name, arguments in built.items()), *aliases]
 
 
 def codex_lines(executable: str, root: Path, environment: dict[str, str]) -> list[CommandLine]:
@@ -411,6 +436,30 @@ def judge(line: CommandLine, completed: Completed, unlisted: Sequence[str], time
     return Fact("FAILED", (*label, own_message(completed)), (2,))
 
 
+def resolved_model(output: str) -> str:
+    """The model ID the session's init event names; raise StreamError when the stream has no such event, the event names
+    none, or the stream cannot be read as far as it."""
+    for event in claude_stream.events(output):
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            model = event.get("model")
+            if isinstance(model, str) and model:
+                return model
+            raise claude_stream.StreamError("its init event names no model")
+    raise claude_stream.StreamError("its stream holds no init event")
+
+
+def alias_facts(line: CommandLine, alias: str, completed: Completed, accepted: Fact) -> list[Fact]:
+    """What an accepted start on an alias shows: MODEL_DIFFERS after `accepted` when the alias resolves to another
+    model ID than MODELS pins, and FAILED alone when the start names no model, since the two cannot be compared."""
+    try:
+        model = resolved_model(completed.stdout)
+    except claude_stream.StreamError as exc:
+        return [Fact("FAILED", (line.runtime, line.name, str(exc)), (2,))]
+    if names_model(model, MODELS[alias]):
+        return [accepted]
+    return [accepted, Fact("MODEL_DIFFERS", (line.runtime, alias, MODELS[alias], model))]
+
+
 def listed(flag: str, help_text: str) -> bool:
     return re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", help_text) is not None
 
@@ -425,7 +474,7 @@ def check(
     samples: Sequence[captured_samples.Sample] = (),
 ) -> Iterator[Fact]:
     """VERSION, SAMPLE_BEHIND for each of `samples` of the runtime older than it, then one fact per command line the
-    repository builds for `runtime`."""
+    repository builds for `runtime`, and MODEL_DIFFERS after one whose alias resolves to another ID than is pinned."""
     version = runtime_canary.read_version(
         executable,
         lambda arguments, cwd, variables, limit: runner(arguments, cwd, variables, limit, ""),
@@ -445,7 +494,12 @@ def check(
         if failure:
             yield Fact("HELP_FAILED", (line.runtime, line.name, failure), (2,))
         unlisted = [] if failure else [flag for flag in line.flags if not listed(flag, help_text)]
-        yield judge(line, runner(line.arguments, line.cwd, line.environment, timeout, line.stdin), unlisted, timeout)
+        completed = runner(line.arguments, line.cwd, line.environment, timeout, line.stdin)
+        fact = judge(line, completed, unlisted, timeout)
+        if line.alias is not None and fact.kind == "ACCEPTED":
+            yield from alias_facts(line, line.alias, completed, fact)
+        else:
+            yield fact
 
 
 def help_failure(shown: Completed, timeout: float) -> str:

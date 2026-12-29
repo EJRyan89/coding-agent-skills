@@ -155,6 +155,8 @@ class RuntimeContractTests(unittest.TestCase):
             # The runtime's own lack is named first, as it is for every other dispatch.
             ("copilot-cli", ["agent-delegation"], "Runtime copilot-cli lacks required capabilities: agent-delegation"),
             ("copilot-cli", ["isolated-added-root"], "Inline review lacks required capabilities: isolated-added-root"),
+            # A manifest may require any name, so one holding the separator reads as one.
+            ("codex", ["a, b", "c"], 'Runtime codex lacks required capabilities: "a, b", c'),
         )
         for runtime, required, message in cases:
             with self.subTest(runtime=runtime, required=required):

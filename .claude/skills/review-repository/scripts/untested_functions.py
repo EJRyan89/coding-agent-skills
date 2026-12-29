@@ -149,6 +149,7 @@ from conditions import (
     unset_variables_line,
 )
 from diff_paths import HUNK_HEADER
+from name_lists import listed_names
 from suite_names import SUITE_NAME_PATTERNS
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
 from whole_number import read
@@ -734,9 +735,7 @@ class Tests:
             path for path in self.files if name.search(self.files[path]) or (module and self.imports(path, module))
         ]
         nearest = _nearest_first(definition, found)
-        shown = ", ".join(nearest[:MAX_RELATED_TESTS]) or "none"
-        rest = len(nearest) - MAX_RELATED_TESTS
-        return f"{shown}, and {rest} more" if rest > 0 else shown
+        return listed_names(nearest, limit=MAX_RELATED_TESTS, line=str) or "none"
 
     def _names_python(self, definition: Definition) -> bool:
         script = definition.path.rpartition("/")[2]
@@ -789,7 +788,7 @@ def unread_part(definition: Definition, unread: dict[str, str]) -> str:
     if not unread:
         return ""
     reasons = ", ".join(sorted(set(unread.values())))
-    shown = ", ".join(_nearest_first(definition, unread)[:MAX_RELATED_TESTS])
+    shown = listed_names(_nearest_first(definition, unread)[:MAX_RELATED_TESTS], line=str)
     return f", suites the snapshot leaves out {len(unread)} ({reasons}), such as {shown}"
 
 

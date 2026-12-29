@@ -715,8 +715,8 @@ class FlagCliTests(unittest.TestCase):
     def test_a_review_whose_markdown_is_missing_fails_both_reads(self) -> None:
         review_fixture.commit_fixture(self.archive)
         (pull_directory(self.archive, "example/one", 12) / "review.md").unlink()
-        # The reason is the operating system's, never a failure's type name, which only an uncaught error prints.
-        missing = r"\[Errno 2\] [^\n]*review\.md'?"
+        # The reason names both files and what to do, never a failure's type name, which only an uncaught error prints.
+        missing = r"Review record [^\n]*review\.json has no report review\.md beside it: [^\n]+"
         self.assert_one_failed_line_and_no_store(self.flag_finding("1", "F001"), missing)
         self.assert_one_failed_line_and_no_store(
             self.store_cli("findings", "--repository", "example/one", "--pull", "12"), missing

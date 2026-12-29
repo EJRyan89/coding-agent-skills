@@ -338,6 +338,13 @@ class LocateTests(TemporaryTestCase):
             lines[1:],
         )
 
+    def test_an_available_skill_whose_folder_holds_the_separator_reads_as_one_skill(self) -> None:
+        write(self.user_skills / "a, b" / "SKILL.md", "x")
+        write(self.user_skills / "c" / "SKILL.md", "x")
+        code, lines, _ = self.locate("missing", "--repo", str(self.repo))
+        self.assertEqual(1, code)
+        self.assertEqual("STOP skill 'missing' not found. Available skills: user: \"a, b\", c", lines[-1])
+
     def test_missing_skill_lists_available_skills_per_scope(self) -> None:
         write(self.user_skills / "Beta" / "SKILL.md", "x")
         write(self.user_skills / "alpha" / "SKILL.md", "x")

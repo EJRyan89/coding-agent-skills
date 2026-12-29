@@ -1255,12 +1255,17 @@ class Request:
     history_path: Path | None
 
 
-def _record(path: Path, counted: History) -> None:
-    """Lay `counted` over the rows the history file at `path` holds now, so a row another run wrote while this one
-    searched is kept, and raise a file that cannot be locked, read, or written as a ReportFailure. The history's lock
-    is held from the read to the write, so of two runs at once neither writes back what the other changed."""
+def _record(path: Path, counted: History, began: History) -> None:
+    """Lay `counted` over the rows the history file at `path` holds now, and raise a file that cannot be locked, read,
+    or written as a ReportFailure. The history's lock is held from the read to the write, so a row another run wrote for
+    a month and user not in `counted` is kept. Of two counts of one user's month the one saved last stands, but a
+    partial count never replaces a finished one saved since this run read `began`. A finished row `began` holds too is
+    replaced, since a run whose clock was ahead may have written it."""
     with _history_lock(path):
-        history = {**read_history(path), **counted}
+        held = read_history(path)
+        finished_since = {key for key, row in held.items() if not row.is_partial and row != began.get(key)}
+        saved = {key: row for key, row in counted.items() if not (row.is_partial and key in finished_since)}
+        history = {**held, **saved}
         try:
             target, mode = replaced_file(path)
             replace_text(target, render_history(history), mode=mode)
@@ -1309,7 +1314,7 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
         warnings += _cap_warnings(activity.capped, f"for {user}, ")
         if history_path is not None:
             try:
-                _record(history_path, counted)
+                _record(history_path, counted, history)
             except ReportFailure as exc:
                 raise UsersFailed([*failures, exc]) from exc
             print(f"Recorded {user}'s months in {history_path}.", file=sys.stderr)
