@@ -576,20 +576,23 @@ def changes(
 # What a review lock adds to the name of its folder to name the file it locks.
 HELD_SUFFIX = review_io.ResourceLock(Path("lock"), place="").file_lock_path.name.removeprefix("lock")
 
+# The file github_activity_report locks beside `history.csv`, the history its driver names in the work folder.
+HISTORY_LOCK = ".history.csv.lock"
+
 
 def less_lock_files(
-    before: dict[str, dict[str, bytes | None]], after: dict[str, dict[str, bytes | None]], home: Path
+    before: dict[str, dict[str, bytes | None]], after: dict[str, dict[str, bytes | None]], home: Path, work: Path
 ) -> dict[str, dict[str, bytes | None]]:
     """`after` less each empty file a lock the run took left, where a release deletes none, as on Windows
-    (`file_lock.DELETES_AT_RELEASE`): one that was not there before, where the deployment lock under `home` or a review
-    lock names the file it locks."""
+    (`file_lock.DELETES_AT_RELEASE`): one that was not there before, where the deployment lock under `home`, a review
+    lock, or the lock of the activity report's history in `work` names the file it locks."""
     if file_lock.DELETES_AT_RELEASE:
         return after
-    deployment = Paths(REPOSITORY, home).lock_file
+    exact = {Paths(REPOSITORY, home).lock_file, work / HISTORY_LOCK}
 
     def left(folder: str, name: str, content: bytes | None) -> bool:
         path = Path(name)
-        named = path == deployment or path.name.endswith(HELD_SUFFIX)
+        named = path in exact or path.name.endswith(HELD_SUFFIX)
         return named and content == b"" and name not in before[folder]
 
     return {
@@ -702,7 +705,7 @@ def check(driver: Driver, fault: str, path: str | None) -> None:
                 problems = read_as_absent(docstring, finished, record)
             else:
                 problems = judged(docstring, fault, target, finished, record, driver.refusal_gap(fault, path))
-                problems += changes(before, less_lock_files(before, after, fixture.home), aside, root)
+                problems += changes(before, less_lock_files(before, after, fixture.home, fixture.work), aside, root)
                 problems += stopped_part_way(finished) if alone else []
             problems += written + named_another_kind(fault, finished)
     assert problems == [], (

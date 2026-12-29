@@ -1641,6 +1641,7 @@ def test_each_outcome_with_its_calls(
         ),
         pytest.param("UNMATCHED", (dict(UPDATED_PULL, number="7"),), {}, [LIST_CALL], id="a number that is text"),
         pytest.param("UNMATCHED", (dict(UPDATED_PULL, number=None),), {}, [LIST_CALL], id="no number"),
+        pytest.param("UNMATCHED", (dict(UPDATED_PULL, number=True),), {}, [LIST_CALL], id="a number that is true"),
         # An exact match is MERGED before any pull request's commits are read.
         pytest.param("MERGED", (UPDATED_PULL, pull("MERGED")), {}, [LIST_CALL], id="beside an exact match"),
         # A proof from the commits comes before an exact CLOSED match.

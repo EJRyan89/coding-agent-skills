@@ -844,29 +844,42 @@ def test_changes_names_a_write_and_leaves_the_faults_own_path_aside() -> None:
 @pytest.mark.parametrize(
     ("name", "old", "new", "left_out"),
     [
-        pytest.param(".claude/deployer/.deploy.lock", None, b"", True, id="the deployment lock's file"),
-        pytest.param("store/.locks/state.lock.held", None, b"", True, id="a review lock's file"),
-        pytest.param("store/.locks/state.lock.held", None, b"text", False, id="a lock's file that holds something"),
-        pytest.param("store/.locks/state.lock.held", b"text", b"", False, id="a lock's file the run emptied"),
-        pytest.param("store/.locks/state.lock.held", b"", None, False, id="a lock's file the run removed"),
-        pytest.param("store/.locks/state.lock", None, b"", False, id="a file in the lock's folder's place"),
-        pytest.param("store/.deploy.lock", None, b"", False, id="the deployment lock's name in another folder"),
-        pytest.param("store/state.json", None, b"", False, id="a file no lock names"),
+        pytest.param("home/.claude/deployer/.deploy.lock", None, b"", True, id="the deployment lock's file"),
+        pytest.param("home/store/.locks/state.lock.held", None, b"", True, id="a review lock's file"),
+        pytest.param(
+            "home/store/.locks/state.lock.held", None, b"text", False, id="a lock's file that holds something"
+        ),
+        pytest.param("home/store/.locks/state.lock.held", b"text", b"", False, id="a lock's file the run emptied"),
+        pytest.param("home/store/.locks/state.lock.held", b"", None, False, id="a lock's file the run removed"),
+        pytest.param("home/store/.locks/state.lock", None, b"", False, id="a file in the lock's folder's place"),
+        pytest.param("home/store/.deploy.lock", None, b"", False, id="the deployment lock's name in another folder"),
+        pytest.param("home/store/state.json", None, b"", False, id="a file no lock names"),
+        pytest.param("work/.history.csv.lock", None, b"", True, id="the history's lock file"),
+        pytest.param("work/.history.csv.lock", None, b"text", False, id="the history's lock file holding something"),
+        pytest.param("work/.history.csv.lock", b"text", b"", False, id="the history's lock file the run emptied"),
+        pytest.param("work/.history.csv.lock", b"", None, False, id="the history's lock file the run removed"),
+        pytest.param(
+            "work/.history.csv.lock", b"", b"", True, id="the history's empty lock file, there before the run"
+        ),
+        pytest.param("work/history.csv", None, b"", False, id="the history itself"),
+        pytest.param("work/.other.csv.lock", None, b"", False, id="another file's name for such a lock"),
+        pytest.param("work/kept/.history.csv.lock", None, b"", False, id="the history's lock name in another folder"),
+        pytest.param("home/.history.csv.lock", None, b"", False, id="the history's lock name in the home"),
     ],
 )
 def test_the_empty_file_a_lock_leaves_where_a_release_deletes_nothing_is_no_change_and_nothing_else_is(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, old: bytes | None, new: bytes | None, left_out: bool
 ) -> None:
-    home = tmp_path / "home"
-    path = (home / name).as_posix()
-    before: dict[str, dict[str, bytes | None]] = {"home": {path: old} if old is not None else {}}
-    after: dict[str, dict[str, bytes | None]] = {"home": {path: new} if new is not None else {}}
+    home, work = tmp_path / "home", tmp_path / "work"
+    path, folder = (tmp_path / name).as_posix(), name.split("/")[0]
+    before: dict[str, dict[str, bytes | None]] = {folder: {path: old} if old is not None else {}}
+    after: dict[str, dict[str, bytes | None]] = {folder: {path: new} if new is not None else {}}
     monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", False)
-    found = changes(before, less_lock_files(before, after, home), None, tmp_path)
-    assert found == ([] if left_out else [f"it changed ['home/{name}'] before it refused"])
+    found = changes(before, less_lock_files(before, after, home, work), None, tmp_path)
+    assert found == ([] if left_out else [f"it changed ['{name}'] before it refused"])
     # Where a release deletes the file, as on Linux and macOS, one left behind is a change like any other.
     monkeypatch.setattr(file_lock, "DELETES_AT_RELEASE", True)
-    assert less_lock_files(before, after, home) == after
+    assert less_lock_files(before, after, home, work) == after
 
 
 @pytest.mark.parametrize("fault", [UNREADABLE, DIRECTORY, MISSING, STAT_RAISES, READ_ONLY])

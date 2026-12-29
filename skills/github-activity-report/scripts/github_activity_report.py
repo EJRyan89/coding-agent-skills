@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 from console import run_main
 
 import argparse
+import contextlib
 import csv
 import io
 import re
@@ -36,6 +37,7 @@ from typing import Any, Generic, TypeVar
 from urllib.parse import quote
 
 import calendar_date
+import file_lock
 import file_presence
 import whole_number
 from atomic_file import refuse_unwritable, replace_text, replaced_file
@@ -101,6 +103,10 @@ CAPPED_METRICS = {heading: (metric,) for metric, (_, heading) in METRICS.items()
 }
 MONTH_LABEL = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 COUNT = re.compile(r"0|[1-9][0-9]*")
+# How long a run waits for another that holds the history's lock, which each holds only to read and replace the file,
+# and how often it looks.
+LOCK_WAIT_SECONDS = 10.0
+LOCK_LOOK_SECONDS = 0.05
 # The longest history field a refusal quotes; a longer one is named by its length.
 QUOTED_FIELD = 40
 PARTIAL = {"true": True, "false": False}
@@ -1014,15 +1020,58 @@ def _quoted(field: str) -> str:
     return repr(field) if len(field) <= QUOTED_FIELD else f"of {len(field)} characters"
 
 
+@contextmanager
+def _history_lock(path: Path) -> Iterator[None]:
+    """Hold the lock of the history at `path` for the block, waiting up to LOCK_WAIT_SECONDS for another run to let it
+    go, or raise a ReportFailure when it is not taken.
+
+    The lock is of the file `.<name>.lock` beside the history, or beside the file a link there leads to. A folder of
+    the user's own would hold it elsewhere, but which folder that is depends on a run's environment and account, so two
+    runs could each take a lock of their own."""
+    try:
+        target = replaced_file(path)[0]
+    except OSError as exc:
+        raise _unwritable(path, exc.strerror or str(exc)) from exc
+    lock = target.with_name(f".{target.name}.lock")
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            descriptor = file_lock.take(lock)
+        except file_lock.FileLockError as exc:
+            if exc.unsupported:
+                # No run can hold a lock the file system does not offer, so the file is no one's.
+                with contextlib.suppress(OSError):
+                    lock.unlink()
+            step = file_lock.refusal_step(exc, "a history", "the history")
+            raise _unwritable(path, f"cannot lock {lock}: {exc.strerror or exc}; {step}") from exc
+        except OSError as exc:
+            raise _unwritable(path, f"cannot open its lock {lock}: {exc.strerror or exc}") from exc
+        if descriptor is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise _unwritable(path, "another run of this report is writing it; rerun once that run has ended")
+        time.sleep(LOCK_LOOK_SECONDS)
+    try:
+        yield
+    finally:
+        file_lock.release(descriptor, lock)
+
+
+def _unwritable(path: Path, reason: str) -> ReportFailure:
+    return ReportFailure(f"History file {path} cannot be written: {reason}", "history")
+
+
 def history_to_extend(path: Path) -> History:
     """read_history's rows of a history the run then writes to, refused before GitHub is asked when the write would be:
-    a link at `path` that leads to nothing, a read-only file, or a folder that takes no new file."""
+    a link at `path` that leads to nothing, a read-only file, a folder that takes no new file, or a lock that cannot
+    be taken."""
     history = read_history(path)
     try:
         refuse_unwritable(replaced_file(path)[0])
     except OSError as exc:
-        raise ReportFailure(f"History file {path} cannot be written: {exc.strerror or exc}", "history") from exc
-    return history
+        raise _unwritable(path, exc.strerror or str(exc)) from exc
+    with _history_lock(path):
+        return history
 
 
 def read_history(path: Path) -> History:
@@ -1206,13 +1255,26 @@ class Request:
     history_path: Path | None
 
 
+def _record(path: Path, counted: History) -> None:
+    """Lay `counted` over the rows the history file at `path` holds now, so a row another run wrote while this one
+    searched is kept, and raise a file that cannot be locked, read, or written as a ReportFailure. The history's lock
+    is held from the read to the write, so of two runs at once neither writes back what the other changed."""
+    with _history_lock(path):
+        history = {**read_history(path), **counted}
+        try:
+            target, mode = replaced_file(path)
+            replace_text(target, render_history(history), mode=mode)
+        except OSError as exc:
+            raise _unwritable(path, str(exc)) from exc
+
+
 def compare(client: GitHubSearchClient, request: Request, history: History, now: datetime) -> Comparison:
     """Search each user's activity and merge it into `history`. A user who is not in the request keeps their rows.
 
-    With a history file, each user's rows are written to it as soon as that user's searches succeed, and a user whose
-    searches fail is passed over, keeping the rows they had; UsersFailed names every such user once the others are
-    done, and stops the run at a failure RUN_STOPPING_KINDS names or a write that fails. Without one, the first user
-    who fails ends the run."""
+    With a history file, each user's rows are written to it (`_record`) as soon as that user's searches succeed, and a
+    user whose searches fail is passed over, keeping the rows they had; UsersFailed names every such user once the
+    others are done, and stops the run at a failure RUN_STOPPING_KINDS names or a write that fails. Without one, the
+    first user who fails ends the run."""
     today = now.astimezone(UTC).date()
     org, users, history_path = request.org, request.users, request.history_path
     labels = [month_label(first) for first in months_window(today, request.months)]
@@ -1225,7 +1287,14 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
         try:
             activity = collect_activity(client, org, user, request.months, today, pulled)
         except GitHubError as exc:
-            failure = GitHubError(f"{user}: {exc}", kind=exc.kind)
+            failure = GitHubError(
+                f"{user}: {exc}",
+                kind=exc.kind,
+                retryable=exc.retryable,
+                returncode=exc.returncode,
+                transient=exc.transient,
+                stderr=exc.stderr,
+            )
             if history_path is None:
                 raise failure from exc
             if exc.kind in RUN_STOPPING_KINDS:
@@ -1235,15 +1304,14 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
                 f"The searches for {user} failed; their months are not recorded, and the run goes on.", file=sys.stderr
             )
             continue
-        rows.update(_rows_of(activity, user, pulled, labels[-1], _captured_at(now)))
+        counted = _rows_of(activity, user, pulled, labels[-1], _captured_at(now))
+        rows.update(counted)
         warnings += _cap_warnings(activity.capped, f"for {user}, ")
         if history_path is not None:
             try:
-                target, mode = replaced_file(history_path)
-                replace_text(target, render_history(rows), mode=mode)
-            except OSError as exc:
-                written = ReportFailure(f"History file {history_path} cannot be written: {exc}", "history")
-                raise UsersFailed([*failures, written]) from exc
+                _record(history_path, counted)
+            except ReportFailure as exc:
+                raise UsersFailed([*failures, exc]) from exc
             print(f"Recorded {user}'s months in {history_path}.", file=sys.stderr)
     if failures:
         raise UsersFailed(failures)
