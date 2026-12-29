@@ -18,6 +18,7 @@ import private_folder
 from agent_skills import CODEX_METADATA as CODEX_METADATA
 from agent_skills import MAX_DESCRIPTION as MAX_DESCRIPTION
 from bash_syntax import awaits_more
+from double_quotes import QUOTE_BREAKS
 from markdown_sections import DATA_FENCES, FENCE_LANGUAGES, TEXT_FENCES, Fence, find_fences, session_commands
 from process_exit import stated_exit
 from suite_names import is_suite_name
@@ -83,9 +84,11 @@ UNKNOWN_FENCE = "unknown"
 # value, since no escaping is known to keep the value literal there.
 ESCAPED_LANGUAGES = frozenset({"shell", "powershell", "python"})
 UNESCAPED_CONTEXTS = frozenset(FENCE_LANGUAGES) - ESCAPED_LANGUAGES
+# PowerShell ends a double-quoted string at each quote of QUOTE_BREAKS, and a single-quoted one at each typographic
+# single quote as at the ASCII one, which Bash, Python, and YAML keep.
 UNSAFE_CHARACTERS = {
     "shell": "\"'$`\\\n\r",
-    "powershell": "\"'$`\n\r",
+    "powershell": "".join(QUOTE_BREAKS) + "'\u2018\u2019\u201a\u201b\n\r",
     "python": "\"'\\\n\r",
     "yaml": "\"'\\#\n\r",
 }
@@ -476,25 +479,42 @@ class ShellUnit:
     is_block: bool
 
 
-def _shell_blocks(logical: str, lines: list[str], *, lf_reading: bool = False) -> list[str]:
-    """The body of each fence among `lines` substituted as shell, in order, each line ending at LF and read as
+def _lone_cr_refusal(logical: str, text: str, opener: int) -> SourceRefusal:
+    """The refusal of the Bash fence that a reader ending a line at LF alone opens at its line `opener` and never
+    closes, where CommonMark's reading leaves no Bash fence open: CommonMark's opens there too and is closed at a line
+    a lone CR ends, or opens no Bash fence there, since a lone CR hid or changed an opener."""
+    lines, breaks = lines_and_breaks(text)
+    starts = [0, *(index for index, end in enumerate(breaks, start=1) if "\n" in end)]
+    if any(fence.opener == starts[opener] and fence_context(fence) == "shell" for fence in find_fences(lines)):
+        return SourceRefusal(
+            f"ERROR: A Bash code fence in {logical} is closed only where a lone carriage return ends a line: a reader "
+            "that ends a line at a line feed alone reads it as never closed",
+            LONE_CR_REMEDY,
+        )
+    return SourceRefusal(
+        f"ERROR: A lone carriage return in {logical} hides or changes the line that opens a code fence: a reader that "
+        "ends a line at a line feed alone reads a Bash code fence there as never closed",
+        LONE_CR_REMEDY,
+    )
+
+
+def _shell_blocks(logical: str, text: str, *, lf_reading: bool = False) -> list[str]:
+    """The body of each fence of `text` substituted as shell, in order, each line ending at LF and read as
     CommonMark gives it to the fence's content, without the indentation of the fence and of the list items that hold
     it, so an indented fence's here-document closes at its delimiter, as it does for a model given the fence. A
     console fence that holds a prompt is a session, whose body is the commands markdown_sections' session_commands
     reads, without their prompts, as audit-skill reads them; its output is no Bash, so it is not checked. A fence left
     unclosed is refused as one the author left open, or, in `lf_reading`, the reading that ends a line at LF alone,
-    which runs after CommonMark's has passed every fence, as one closed only after a lone CR, where a closer added to
-    the source would open a new fence."""
+    which runs after CommonMark's has passed every fence, by what a lone CR did, where a closer added to the source
+    would open a new fence. The LF reading drops a CRLF's CR, as such a reader's copy would, and keeps a lone CR
+    inside its line, which ShellCheck refuses."""
+    lines = [line.removesuffix("\r") for line in text.split("\n")] if lf_reading else text_lines(text)
     blocks: list[str] = []
     for fence in find_fences(lines):
         if fence_context(fence) != "shell":
             continue
         if fence.closer is None and lf_reading:
-            raise SourceRefusal(
-                f"ERROR: A Bash code fence in {logical} is closed only after a lone carriage return: a reader that "
-                "ends a line at a line feed alone reads it as never closed",
-                LONE_CR_REMEDY,
-            )
+            raise _lone_cr_refusal(logical, text, fence.opener)
         if fence.closer is None:
             raise SourceRefusal(
                 f"ERROR: Unclosed Bash code fence in {logical}",
@@ -517,8 +537,9 @@ def _extract_units(staged: Staged, workspace: Path) -> list[ShellUnit]:
         suffix = Path(logical).suffix
         if suffix.casefold() in (".sh", ".bash"):
             # Named by its index, so two names a case-folding file system takes for one, such as `run.sh` and `Run.sh`,
-            # are each checked, never one written over the other; the suffix tells ShellCheck the dialect.
-            name = f"files/{len(units)}{suffix}"
+            # are each checked, never one written over the other; the suffix tells ShellCheck the dialect. One outside
+            # ASCII that folds to a shell suffix, as a long s does, is written as `.sh`, which names no dialect.
+            name = f"files/{len(units)}{suffix if suffix.isascii() else '.sh'}"
             _write(workspace / name, files[logical])
             units.append(ShellUnit(name, logical, False))
     for logical in sorted(files):
@@ -527,13 +548,9 @@ def _extract_units(staged: Staged, workspace: Path) -> list[ShellUnit]:
         text = files[logical].decode("utf-8", "replace")
         # Validate every fence substituted as shell, whichever name its info string uses, as each reading finds it:
         # CommonMark's, and that of a reader that ends a line at LF alone, which may see a fence or a body CommonMark
-        # does not and still runs it as code. The LF reading drops a CRLF's CR, as such a reader's copy would, and
-        # keeps a lone CR inside its line, which ShellCheck refuses. A block it finds that CommonMark's reading also
-        # gives is checked once. A fence CommonMark's reading closes and the LF reading leaves open is closed only
-        # after a lone CR, so the LF reading refuses it by that cause.
-        blocks = _shell_blocks(logical, text_lines(text))
-        lf_lines = [line.removesuffix("\r") for line in text.split("\n")]
-        blocks += [block for block in _shell_blocks(logical, lf_lines, lf_reading=True) if block not in blocks]
+        # does not and still runs it as code. A block the LF reading finds that CommonMark's also gives is checked once.
+        blocks = _shell_blocks(logical, text)
+        blocks += [block for block in _shell_blocks(logical, text, lf_reading=True) if block not in blocks]
         for block_number, body in enumerate(blocks, start=1):
             name = f"blocks/{len(units)}.sh"
             _write(workspace / name, (SHELLCHECK_HEADER + body).encode("utf-8"))
