@@ -1248,6 +1248,38 @@ class ShellPortabilityFixtures(unittest.TestCase):
             all("macOS's /bin/bash 3.2" in problem for problem in self.problems({self.SCRIPT: BASH_4_REFUSED}))
         )
 
+    def test_a_form_in_a_here_document_is_named_at_the_line_of_the_redirection_that_opens_it(self) -> None:
+        for feeds, script, line in (
+            ("a simple command", "cat <<EOF", 2),
+            ("a simple command over two lines", "cat \\\n  <<EOF", 3),
+            ("a while loop", "while read -r x; do :; done <<EOF", 2),
+            ("a while loop over three lines", "while read -r x; do\n  :\ndone <<EOF", 4),
+            ("a for loop", "for x in 1; do cat; done <<EOF", 2),
+            ("a group", "{ cat; } <<EOF", 2),
+            ("a subshell", "( cat ) <<EOF", 2),
+            ("an if", "if true; then\n  cat\nfi <<EOF", 4),
+            ("a case", "case x in\n  x) cat ;;\nesac <<EOF", 4),
+            ("a function's body", "f() {\n  cat\n} <<EOF", 4),
+            ("a loop in a substitution", "y=$(\nwhile read -r x; do :; done <<EOF", 3),
+        ):
+            closing = "\n)" if script.startswith("y=$(") else ""
+            with self.subTest(feeds=feeds):
+                self.assertEqual(
+                    [f"{self.SCRIPT}:{line} uses ${{name^^}}"],
+                    self.forms(f"true\n{script}\n${{name^^}}\nEOF{closing}\n"),
+                )
+
+    def test_a_bash_4_operator_in_a_substitution_is_named_at_its_script_line(self) -> None:
+        for held, script, line in (
+            ("a command substitution", "x=$(make |& tee log)", 3),
+            ("one over two lines", "x=$(\nmake |& tee log\n)", 4),
+            ("one inside another", "x=$(\ny=$(\nmake |& tee log\n)\n)", 5),
+            ("backquotes", "x=`make |& tee log`", 3),
+            ("a here-document", "cat <<EOF\n$(make |& tee log)\nEOF", 4),
+        ):
+            with self.subTest(held=held):
+                self.assertEqual([f"{self.SCRIPT}:{line} uses |&"], self.forms(f"true\ntrue\n{script}\n"))
+
     def test_each_option_only_gnu_s_utilities_read_is_refused_through_a_path_a_wrapper_or_find(self) -> None:
         self.assertEqual(
             [

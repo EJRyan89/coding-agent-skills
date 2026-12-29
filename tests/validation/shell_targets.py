@@ -38,6 +38,7 @@ from bash_syntax import (
     here_documents,
     parse,
     settled_text,
+    source_lines,
 )
 from command_wrappers import UNREAD_PART, UNREAD_PROGRAM, bash_program, find_actions, unwrapped
 from git_subcommands import names_no_program
@@ -1092,29 +1093,29 @@ def _utility_problems(name: str, line: int, words: list[str]) -> list[tuple[int,
 def _bash_4_command_problems(name: str, command: Command) -> list[tuple[int, str]]:
     """The Bash 4 forms a command's words, its here-documents' bodies, and, for a simple command, its builtin
     use, each with its line."""
-    line = command.line if isinstance(command, Simple) else 0
     forms = [
-        (word.line or line, match.group() + "}")
+        (word.line, match.group() + "}")
         for word in expanded_words(command)
         for part in word.parts
         if part.kind == "dynamic"
         for match in BASH_4_EXPANSION.finditer(part.text)
     ]
     forms += [
-        (line, match.group() + "}")
-        for document in here_documents(command)
-        for part in document.expansions
+        (redirect.target.line, match.group() + "}")
+        for redirect in ([] if isinstance(command, FunctionDefinition) else command.redirects)
+        if redirect.here is not None and redirect.target is not None
+        for part in redirect.here.expansions
         for match in BASH_4_EXPANSION.finditer(part.text)
     ]
     if isinstance(command, Simple):
         words = [settled_text(word) for word in builtin_words(command.words[_assignments(command) :])]
         program = words[0] if words else None
         if program in BASH_4_BUILTINS:
-            forms.append((line, program))
+            forms.append((command.line, program))
         if program in DECLARATION_BUILTINS:
             for option in itertools.takewhile(lambda word: word is not None and word[:1] in "-+", words[1:]):
                 if option is not None and BASH_4_DECLARATION_LETTERS & set(option[1:]):
-                    forms.append((line, f"{program} {option}"))
+                    forms.append((command.line, f"{program} {option}"))
     return [_bash_4_problem(name, place, form) for place, form in forms]
 
 
@@ -1135,7 +1136,7 @@ def _token_problems(name: str, text: str) -> list[tuple[int, str]]:
     lexer reads them, so quoted text and a comment hold none, each with its line."""
     problems: list[tuple[int, str]] = []
     previous: Word | Operator | None = None
-    for token in Lexer(text).run():
+    for token in Lexer(text, lines=source_lines(text)).run():
         if isinstance(token, Operator) and token.text in BASH_4_OPERATORS:
             problems.append(_bash_4_problem(name, token.line, token.text))
         if (
@@ -1160,10 +1161,11 @@ def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
 
     Limits, each a form no repository script writes: a Bash 4 feature outside BASH_4_EXPANSION, BASH_4_OPERATORS,
     BASH_4_BUILTINS, and BASH_4_DECLARATION_LETTERS, such as a negative array subscript, `[[ -v NAME ]]`, or `wait -n`,
-    is not read; a form in a here-document is named at the line of the command it feeds; a `${ }` expansion nested in
-    another's default is read as written, even inside quotes Bash removes; a GNU-only option outside GNU_ONLY_OPTIONS
-    is not read, nor a long one abbreviated, as `date --dat=@0`, nor one in a script eval, a trap, or a shell's -c
-    runs, nor one a word only running settles, which is passed."""
+    is not read; an expansion in an array assignment's value, an assigned element's subscript, or an arithmetic
+    expression is not read; a form in a here-document is named at the line of the redirection that opens it; a `${ }`
+    expansion nested in another's default is read as written, even inside quotes Bash removes; a GNU-only option outside
+    GNU_ONLY_OPTIONS is not read, nor a long one abbreviated, as `date --dat=@0`, nor one in a script eval, a trap, or a
+    shell's -c runs, nor one a word only running settles, which is passed."""
     problems: list[str] = []
     scripts = sorted(
         (
