@@ -8385,6 +8385,26 @@ class ReviewerSourceTests(PipelineFixture):
         self.assertIn("REFERENCES .claude/agents/python-reviewer.md", lines)
         self.assertEqual("VERDICT manifest-required", lines[-1])
 
+    def test_a_skill_whose_null_tool_list_grants_every_tool_needs_a_manifest(self) -> None:
+        skill = ".claude/agents/team-review.md"
+        self.configure(self.skill_reviewer(skill))
+        for number, (line, verdict) in enumerate(
+            (
+                ("tools: null", "manifest-required"),
+                ("tools: ~", "manifest-required"),
+                ("tools: 'null'", "entrypoint-ok"),
+            )
+        ):
+            with self.subTest(line=line):
+                branch = f"refs/heads/null-{number}"
+                text = DELEGATING_SKILL.replace("description:", f"{line}\ndescription:")
+                git(self.checkout, "update-ref", branch, self.commit({skill: text}))
+                code, out, err = self.run_main("inspect-reviewer", "--repository", REPOSITORY, "--ref", branch)
+                self.assertEqual((0, ""), (code, err))
+                lines = out.splitlines()
+                self.assertEqual(f"VERDICT {verdict}", lines[-1])
+                self.assertIn("TOOLS null" if verdict == "entrypoint-ok" else "TOOLS inherited (all)", lines)
+
     def test_output_survives_a_console_that_cannot_encode_it(self) -> None:
         # Windows pipes default to a legacy code page; a skill line quoted as EVIDENCE may hold any character.
         self.commit(
