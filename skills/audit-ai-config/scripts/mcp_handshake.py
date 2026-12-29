@@ -46,7 +46,9 @@ configuration or a server supplies is flattened onto it with ejryan89-skill-core
                                         '<name>': its definition nests too deep to compare with the others),
                                         which is never started while the others run
     CONFIG_WARNING <file> <reason>      .mcp.json or .github/mcp.json lacks its servers key, or an entry is
-                                        not an object (a table in TOML) and is not a server; the others run
+                                        not an object (a table in TOML) and is not a server; the others run,
+                                        but for --server naming that entry, where nothing runs and this line is
+                                        the result
     HANDSHAKE_OK <name> source=<files> protocol=<version> tools=<count|none>
     HANDSHAKE_FAILED <name> source=<files> <reason>
     SKIPPED <name> source=<files> transport=<transport>
@@ -178,11 +180,11 @@ def connection(entry: dict[str, Any]) -> dict[str, Any]:
 
 def group_servers(
     root: Path, only: str | None
-) -> tuple[list[tuple[str, list[str], dict[str, Any]]], list[Problem], bool]:
-    """The servers to start, each definition once with every file that declares it, the configuration problems, and
-    whether the name `only` may be declared (always, without one): an entry so named that is refused for its depth or
-    is not a server is named by that problem, and a file whose servers could not be read may hold it, so neither is
-    reported as a name that does not exist."""
+) -> tuple[list[tuple[str, list[str], dict[str, Any]]], list[Problem], bool, bool]:
+    """The servers to start, each definition once with every file that declares it, the configuration problems,
+    whether the name `only` may be declared (always, without one), and whether any file declares a server, of that name
+    or another: an entry so named that is refused for its depth or is not a server is named by that problem, and a file
+    whose servers could not be read may hold it, so neither is reported as a name that does not exist."""
     groups: dict[tuple[str, str], tuple[str, list[str], dict[str, Any]]] = {}
     servers, problems, not_servers, unread = declared_servers(root)
     matched = only is None or unread or only in not_servers
@@ -200,7 +202,7 @@ def group_servers(
             groups[key][1].append(source)
         else:
             groups[key] = (name, [source], entry)
-    return list(groups.values()), problems, matched
+    return list(groups.values()), problems, matched, bool(servers)
 
 
 class Session:
@@ -471,7 +473,7 @@ def main(arguments: list[str] | None = None) -> int:
         print(single_line(f"FAILED {refusal}"))
         return 1
     root = handshake_root(given)
-    groups, problems, matched = group_servers(root, args.server)
+    groups, problems, matched, declared = group_servers(root, args.server)
     refused = refuse_outside(root, groups, problems)
     for severity, source, message in problems:
         print(single_line(f"CONFIG_{severity} {source} {flat_text(message)}"))
@@ -480,7 +482,7 @@ def main(arguments: list[str] | None = None) -> int:
         if not matched:
             print(single_line(f"FAILED no MCP server named {args.server}"))
             return 1
-        if not failed:
+        if not failed and not declared:
             print("NO_SERVERS")
         return 1 if failed else 0
     for index, (name, sources, entry) in enumerate(groups):
