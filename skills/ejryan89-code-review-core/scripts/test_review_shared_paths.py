@@ -113,6 +113,92 @@ def test_a_header_names_the_function_before_its_first_parenthesis_or_after_a_sql
         "class Box[A <: Animal](a: A)",
         "class Box[A >: Cat <: Animal](a: A)",
         "class Gate<T extends (order: Order) => void>(clock: Clock)",
+        # What each language lets stand between a type's keyword, its name, and its body, or before its keyword.
+        # C.
+        "struct node { int (*run)(int); };",
+        "typedef void (*handler_t)(int);",
+        "typedef struct node *(*maker_t)(int);",
+        # C++.
+        "__declspec(dllexport) class Gate {",
+        "template <class T> requires (sizeof(T) > 4) struct Gate {",
+        "template <class T> requires (sizeof(T) > 4) class Gate {",
+        "using Handler = void (*)(int);",
+        "template <class T> requires (sizeof(T) > 4) && (sizeof(T) < 9) struct Gate {",
+        # Objective-C.
+        "@implementation Gate (Private)",
+        # C#.
+        "using Point = (int X, int Y);",
+        "extension<T>(IEnumerable<T> source)",
+        # F#.
+        "type internal Widget(name: string) =",
+        "type private Widget(name: string) =",
+        "type public Widget(name: string) =",
+        # Java.
+        "public class Trigger extends Base {",
+        "public interface Function extends Base {",
+        "public @interface Gate { int value() default 1; }",
+        # Kotlin.
+        "class Gate<T> where T : Clock, T : (Int) -> Unit {",
+        "companion object : Base() {",
+        "fun interface Gate { fun open(id: Int): Boolean }",
+        "typealias Handler = (Order) -> Unit",
+        # Scala.
+        "enum Color derives Eq { case Red(x: Int) }",
+        "object Main { def main(args: Array[String]): Unit = {} }",
+        "extension (order: Order) def total(tax: Int): Int =",
+        # Swift.
+        "struct Gate<T> where T: Clock { init(id: Int) {} }",
+        "enum Gate<T> where T: Clock { case open(Int) }",
+        "extension Array where Element == (Int, Int) {",
+        "public typealias Handler = (Order) -> Void",
+        "indirect enum Tree { case node(Tree) }",
+        # Go.
+        "type Stringer interface{ String() string }",
+        "type (",
+        # PHP.
+        "final class Gate extends Base implements Clock { public function open($id) {} }",
+        "enum Suit: string { public static function pick($id) {} }",
+        # TypeScript.
+        "export interface Gate { open(id: number): void }",
+        "export declare enum Color { Red = pick(1) }",
+        # Dart.
+        "typedef int Compare(int a, int b);",
+        "extension GateX on Gate { int pick(int id) => id; }",
+        # SQL.
+        "CREATE TYPE dbo.OrderIds AS TABLE (Id int)",
+        "CREATE TYPE mood AS ENUM ('open')",
+        "CREATE OR REPLACE TYPE point AS OBJECT (x NUMBER)",
+        # Pascal.
+        "IGate = interface(IBase)",
+        # Ada.
+        "type Color is (Red, Green);",
+        # Fortran.
+        "type, extends(base) :: child",
+        # MATLAB.
+        "classdef (Sealed) Gate < handle",
+        # Solidity.
+        'contract Token is ERC20("Token", "TKN") {',
+        "abstract contract Token is Base(1) {",
+        # Haskell.
+        "data Gate = Open (Maybe Int)",
+        "newtype Gate a = Gate (Maybe a)",
+        "instance Show (Gate a) where",
+        "instance (Show a) => Show (Gate a) where",
+        # OCaml.
+        "type ('a, 'b) gate = Open of ('a * 'b)",
+        # Zig.
+        "pub const Color = enum(u8) {",
+        "const Flags = packed struct(u32) {",
+        # Crystal.
+        "record Point, x : Int32, y : Box(Int32)",
+        # GraphQL.
+        "type Query { order(id: ID!): Order }",
+        # Rust.
+        "pub struct Cache<F> where F: FnMut(u32) -> u32 {",
+        "pub trait Gate<F> where F: FnOnce(u32) -> u32 {",
+        "pub enum Gate<F> where F: FnMut(u32) {",
+        "impl<F> Gate for Cache<F> where F: FnMut(u32) -> u32 {",
+        "unsafe impl<F> Send for Cache<F> where F: FnMut(u32) {",
     ],
 )
 def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(header: str) -> None:
@@ -152,6 +238,35 @@ def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(hea
         ("template <int N, bool B = (N < 3)> int pick(int value)", "pick"),
         ("template <int N, bool B = (N > 3)> int pick(int value)", "pick"),
         ("public async Task<(int Id, string Name)> GetAsync(string key)", "GetAsync"),
+        # A specifier's parentheses, a constraint, or a type's keyword that declares no type.
+        # C.
+        ("struct __attribute__((packed)) node *new_node(int value)", "new_node"),
+        ("static void __attribute__((constructor)) start(void)", "start"),
+        # C++.
+        ("template <class T> requires (sizeof(T) > 4) T convert(T value)", "convert"),
+        ("__declspec(dllexport) int start(int value)", "start"),
+        ("decltype(auto) pick(int value)", "pick"),
+        ("template <> int pick<int>(int value)", "pick"),
+        ("class Gate *make(int value)", "make"),
+        # C#.
+        ("public T Get<T>(string key) where T : Base, new()", "Get"),
+        # Kotlin.
+        ("fun <T> List<T>.pick(id: Int): T where T : Gate {", "pick"),
+        # Swift.
+        ("override class func make(id: Int) -> Gate {", "make"),
+        ("func pick<T>(_ all: [T]) -> T where T: Clock {", "pick"),
+        # Rust.
+        ("fn apply<F>(call: F) where F: Fn(u32) {", "apply"),
+        ('pub(crate) unsafe extern "C" fn apply(id: u32) {', "apply"),
+        ("fn apply<F>(call: F) where F: FnMut(u32) {", "apply"),
+        # SQL.
+        ("CREATE TRIGGER trg_Type ON type AFTER INSERT", "trg_Type"),
+        # Pascal.
+        ("class function TGate.Make(Id: Integer): TGate;", "Make"),
+        ("class procedure TGate.Open(Id: Integer);", "Open"),
+        # Fortran.
+        ("type(node) function make(id)", "make"),
+        ("type (node) function make(id)", "make"),
     ],
 )
 def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: str, name: str) -> None:

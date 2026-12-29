@@ -81,21 +81,35 @@ SQL_ROUTINE = re.compile(
     re.IGNORECASE,
 )
 
-# A type's name, qualified or not, and a type's declaration before its header's first parenthesis, with its type
-# parameters taken out: a type's keyword and the name it declares, then the constructor, the bases, or the value that
-# follow a declared name. A name another word or a `*` follows is the type a function returns, as in C's
-# `struct node *new_node(int value)`. `object` is also a C# type, so it declares one only before its bases.
+# The header of a SQL statement that creates or alters what it names, whose words after that name are no declaration.
+SQL_STATEMENT = re.compile(r"\s*(?:ALTER|CREATE)\b", re.IGNORECASE)
+
+# A type's name, qualified or not, and a type's declaration in what a header holds up to its first parenthesis, with the
+# lists before it taken out. A keyword that only declares a type does so whatever follows it, apart from a method Pascal
+# or Swift declares with `class` and C++'s `class Gate *make(int value)`. C's `struct`, `enum`, and `union` also stand
+# before the type a function returns, as in `struct node *new_node(int value)`, and `object` is also a C# type, so those
+# declare a type only before what can follow its name. Contextual words need a capital, as a variable's type may be one.
 TYPE_NAME = r"[^\W\d][\w$.]*+(?:::[\w$]++)*+"
 TYPE_HEADER = re.compile(
-    rf"\b(?:class|enum|interface|record|struct|trait|type|union)\s+(?:(?:extends|implements)\b|{TYPE_NAME}\s*"
-    r"(?:[(=@]|:(?!:)|(?:constructor|extends|final|implements|internal|permits|private|protected|public|with)\b))"
-    rf"|\bobject\s+{TYPE_NAME}\s*(?::(?!:)|extends\b)"
-    r"|\bdelegate\s+\w"
+    r"(?<![\w@$.-])(?:(?:delegate|interface|record|trait|type|typealias|typedef)\s+\w"
+    rf"|class\s+(?!(?:constructor|destructor|func|function|operator|procedure|var)\b|{TYPE_NAME}\s*[*&])\w"
+    r"|(?:contract|extension|instance|newtype)\s+[A-Z]"
+    rf"|(?:enum|struct|union)\s+{TYPE_NAME}\s*"
+    r"(?:[(={]|:(?!:)|(?:derives|extends|final|implements|private|protected|where|with)\b)"
+    rf"|object\s*:(?!:)|object\s+{TYPE_NAME}\s*(?:\{{|:(?!:)|(?:extends|with)\b)"
+    r"|using\s+\w++\s*=)"
+    r"|@(?:implementation|interface|protocol)\b"
+    r"|=\s*(?:extern\s+|packed\s+)?(?:enum|interface|object|record|struct|union)\s*\("
+    r"|\A(?:data\s+[A-Z]|type\s*,|(?:default\s+|unsafe\s+)*impl\s)"
+    r"|(?i:\bCREATE\s+(?:OR\s+REPLACE\s+)?TYPE\b)"
 )
+# A header that opens with a type's keyword and a parenthesis: Go's group of types, OCaml's type parameters, Haskell's
+# constraint, MATLAB's attributes, or the receiver of C#'s and Scala's extensions.
+OPENING_TYPE = re.compile(r"\A(?:classdef|extension|instance|type)\s+\Z")
 # Visual Basic's generic type, whose type parameters stand in the header's first parentheses, and its delegate.
 VISUAL_BASIC_TYPE = re.compile(r"\b(?:Class|Interface|Structure)\s+\w+\s*\(\s*Of\b|\bDelegate\s+(?:Function|Sub)\b")
-# Rust's restricted visibility, whose parentheses come before what the header declares.
-RUST_VISIBILITY = re.compile(r"\Apub\s*\([^()]*\)")
+# C's and C++'s specifiers whose parentheses hold an argument and come before what the header declares.
+SPECIFIERS = frozenset({"__attribute__", "__declspec", "alignas", "decltype"})
 # A bracket, or an arrow, whose `>` closes no list.
 BRACKET = re.compile(r"[-=]>|[()<>\[\]]")
 OPENERS = {")": "(", ">": "<", "]": "["}
@@ -137,9 +151,21 @@ class SearchError(Exception):
     """A caller search that could not finish."""
 
 
-def split_at_parenthesis(text: str) -> tuple[str, str] | None:
-    """The text on each side of its first parenthesis outside a list in angle or square brackets, with the lists before
-    that parenthesis taken out; None when it has none, such as a header git cut inside a list."""
+def opens_an_argument(text: str, before: str, first: bool) -> bool:
+    """Whether the parenthesis after `before`, the text since the last list, holds a specifier's argument: one of
+    SPECIFIERS, Rust's `pub` where it opens the header, or a C++ template's constraint."""
+    words = WORD.findall(before)
+    if words[-1:] and words[-1] in SPECIFIERS:
+        return True
+    if text.startswith("template"):
+        return words[-1:] == ["requires"] or before.strip() in {"&&", "||"}
+    return first and words == ["pub"]
+
+
+def split_at_parenthesis(text: str) -> tuple[str, str | None]:
+    """The text on each side of its first parenthesis outside a list in angle or square brackets and past a specifier's
+    argument, with those lists and arguments before it taken out; None after when it has none, such as a header git cut
+    inside a list."""
     before: list[str] = []
     start = 0
     opened: list[str] = []
@@ -147,9 +173,12 @@ def split_at_parenthesis(text: str) -> tuple[str, str] | None:
         bracket = match.group()
         if bracket in OPENERS.values():
             if not opened:
-                before.append(text[start : match.start()])
+                part = text[start : match.start()]
                 if bracket == "(":
-                    return " ".join(before), text[match.end() :]
+                    if not opens_an_argument(text, part, not before):
+                        return " ".join([*before, part]), text[match.end() :]
+                    part = part[: part.rfind(WORD.findall(part)[-1])] if WORD.search(part) else ""
+                before.append(part)
             opened.append(bracket)
         elif opened and bracket in OPENERS:
             while bracket != ">" and opened[-1:] == ["<"]:  # an operator, such as Scala's `<:`, which opened no list
@@ -158,24 +187,27 @@ def split_at_parenthesis(text: str) -> tuple[str, str] | None:
                 opened.pop()
             if not opened:
                 start = match.end()
-    return None
+    return " ".join(before if opened else [*before, text[start:]]), None
 
 
 def function_name(header: str) -> str | None:
     """The function a hunk header names: a SQL routine's name after its kind, else the last word before the header's
-    first parenthesis outside a type parameter list, past a Go method's receiver; None when it names none, such as a
-    type's header, whatever its bases or constructor, a statement's, or one git cut inside a type parameter list."""
-    if VISUAL_BASIC_TYPE.search(header):
-        return None
+    first parenthesis outside a type parameter list, past a specifier's argument and a Go method's receiver; None when
+    it names none, such as a type's header, whatever stands between its keyword, its name, and its body, a statement's,
+    or one git cut inside a type parameter list."""
+    before, rest = split_at_parenthesis(header)
     routine = SQL_ROUTINE.search(header)
+    statement = routine is not None and SQL_STATEMENT.match(header) is not None
+    declared = before if rest is None else f"{before}("
+    if VISUAL_BASIC_TYPE.search(header) or (not statement and TYPE_HEADER.search(declared)):
+        return None
     if routine is not None:
         name = routine.group(2)
     else:
-        sides = split_at_parenthesis(RUST_VISIBILITY.sub("", header))
-        if sides is not None and WORD.findall(sides[0])[-1:] == ["func"] and ")" in sides[1]:
-            sides = split_at_parenthesis(sides[1].partition(")")[2])  # a Go method, whose receiver precedes its name
-        words = WORD.findall(sides[0]) if sides is not None else []
-        if sides is None or not words or TYPE_HEADER.search(f"{sides[0]}("):
+        if WORD.findall(before)[-1:] == ["func"] and rest is not None and ")" in rest:
+            before, rest = split_at_parenthesis(rest.partition(")")[2])  # a Go method, whose receiver precedes its name
+        words = WORD.findall(before)
+        if rest is None or not words or OPENING_TYPE.match(before):
             return None
         name = words[-1]
     if name.casefold() in NOT_A_NAME or len(name) > MAX_NAME_CHARACTERS:
