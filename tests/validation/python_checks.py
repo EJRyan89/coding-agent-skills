@@ -2048,13 +2048,13 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
-# listings, and reads, os's, call_tables' plain file openers, file_presence's own readers, and tree_reader.TreeReader's
-# reads and the methods that judge a path, which raise TreeRefused, an OSError, for one it refuses, on any receiver as
-# its presence tests are, and its search on a receiver the module binds to a TreeReader, besides the presence
-# predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
-# reads that path as empty. A stated limit: a call is read only where the try or the suppress makes it, so a method
-# handed on uncalled, as `map(reader.text, ps)`, or looked up by name, as `getattr(reader, "text")(p)`, is not read; no
-# repository code writes either around a handler.
+# listings, and reads, os's, call_tables' plain file openers, file_presence's own readers, and each method of
+# tree_reader.TreeReader that judges a path, which raises TreeRefused, an OSError, for one it refuses, besides the
+# presence predicates: on any receiver, as its presence tests are, except those of READER_BOUND. A read fails for a path
+# it cannot stat as a stat does, so a handler that answers its failure with nothing reads that path as empty. A stated
+# limit: a call is read only where the try or the suppress makes it, so a method handed on uncalled, as
+# `map(reader.text, ps)`, or looked up by name, as `getattr(reader, "text")(p)`, is not read; no repository code writes
+# either around a handler.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2076,11 +2076,23 @@ STATTING_FUNCTIONS = frozenset(
 )
 FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching", "listed"})
 READER_READS = frozenset(
-    {"status", "read_only", "contents", "text", "listing", "is_link", "opens_as", "judged", "climb"}
+    {
+        "status",
+        "read_only",
+        "replaced_file",
+        "contents",
+        "text",
+        "listing",
+        "is_link",
+        "link_text",
+        "opens_as",
+        "judged",
+        "climb",
+    }
 )
-# TreeReader's search, which raises TreeRefused, an OSError, for a top it refuses, is read only on a receiver the module
-# binds to a TreeReader, as `_TreeReaders` reads one, since a compiled pattern's search shares its name.
-READER_SEARCH = "search"
+# The TreeReader methods read only on a receiver the module binds to a TreeReader, as `_TreeReaders` reads one, since a
+# compiled pattern's search and another class's matches share their names.
+READER_BOUND = frozenset({"search", "matches"})
 TREE_READER_CLASS = "tree_reader.TreeReader"
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the
 # subclass a denied stat raises, and the classes above it.
@@ -2093,16 +2105,27 @@ SWALLOWING_ERRORS = frozenset(
 class _TreeReaders:
     """What a module binds to a tree_reader.TreeReader, through its imports: each name assigned a call of one, annotated
     as one, or a parameter annotated as one, and each attribute name an instance is assigned one or a class annotates
-    as one. A stated limit: a receiver bound otherwise, as a function's result or an element of a container, is not
-    read, so a search on it is passed by; no repository code calls search on one."""
+    as one. A call, by its own name, of a function the module defines at its top level and annotates as returning one is
+    a call of one. A stated limit: a receiver bound otherwise, as an element of a container or the result of a method,
+    of a function nested in another or in a top-level `if` or `try`, or of another module's function, is not read, so a
+    search or a matches on it is passed by; no repository code puts a handler around either on one."""
 
     aliases: dict[str, str] = field(default_factory=dict)
+    makers: frozenset[str] = frozenset()
     names: frozenset[str] = frozenset()
     attributes: frozenset[str] = frozenset()
 
     @classmethod
     def of(cls, tree: ast.Module, aliases: dict[str, str]) -> _TreeReaders:
         made = cls(aliases)
+        made = cls(
+            aliases,
+            frozenset(
+                node.name
+                for node in tree.body
+                if isinstance(node, ast.FunctionDef) and node.returns is not None and made.annotated(node.returns)
+            ),
+        )
         names: set[str] = set()
         attributes: set[str] = set()
         for node in ast.walk(tree):
@@ -2128,11 +2151,15 @@ class _TreeReaders:
             and isinstance(statement.target, ast.Name)
             and (made.annotated(statement.annotation) or made.constructed(statement.value))
         }
-        return cls(aliases, frozenset(names), frozenset(attributes))
+        return cls(aliases, made.makers, frozenset(names), frozenset(attributes))
 
     def constructed(self, node: ast.expr | None) -> bool:
-        """Whether an expression is a call of TreeReader."""
-        return isinstance(node, ast.Call) and qualified_name(node.func, self.aliases) == TREE_READER_CLASS
+        """Whether an expression is a call of TreeReader, or of a function the module defines at its top level and
+        annotates as returning one."""
+        if not isinstance(node, ast.Call):
+            return False
+        named = isinstance(node.func, ast.Name) and node.func.id in self.makers
+        return named or qualified_name(node.func, self.aliases) == TREE_READER_CLASS
 
     def annotated(self, annotation: ast.expr) -> bool:
         """Whether an annotation names TreeReader, alone, in a union, or in a subscript, by name or in quotes."""
@@ -2170,7 +2197,7 @@ def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str], readers: _
             method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
             if method in STATTING_METHODS | PRESENCE_PREDICATES | READER_READS:
                 return method
-            if isinstance(node.func, ast.Attribute) and method == READER_SEARCH and readers.holds(node.func.value):
+            if isinstance(node.func, ast.Attribute) and method in READER_BOUND and readers.holds(node.func.value):
                 return method
             if named in STATTING_FUNCTIONS | PRESENCE_FUNCTIONS:
                 return named
