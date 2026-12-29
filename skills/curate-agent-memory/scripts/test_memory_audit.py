@@ -2581,6 +2581,36 @@ class ReindexTests(unittest.TestCase):
         self.assertEqual(f"WROTE {self.index.as_posix()}", self.reindex("--write")[-1])
         self.assertIn("A note saved meanwhile\n", self.index.read_text(encoding="utf-8"))
 
+    def test_an_index_saved_as_the_new_one_is_staged_or_while_its_replace_waits_is_refused_and_kept(self) -> None:
+        # The wait is Windows': a session in the middle of a save holds the index open, which refuses the replace.
+        write(self.memory_dir / "one.md", memory("one", "Body."))
+        refusal = f"FAILED cannot write {self.index.as_posix()}: it changed after this run read it; run reindex again"
+        saved = b"# Index\n\nA note saved meanwhile\n"
+        fsync = os.fsync
+
+        def staged(descriptor: int) -> None:
+            self.index.write_bytes(saved)
+            fsync(descriptor)
+
+        def wait(_seconds: float) -> None:
+            self.index.write_bytes(saved)
+
+        refused = mock.patch.object(Path, "replace", side_effect=PermissionError(13, "the file is being used"))
+        waiting = mock.patch("atomic_file.time.sleep", wait)
+        cases: dict[str, list[AbstractContextManager[object]]] = {
+            "staged": [mock.patch("atomic_file.os.fsync", staged)],
+            "waiting": [refused, waiting],
+        }
+        for name, patches in cases.items():
+            with self.subTest(name), ExitStack() as stack:
+                self.index.write_bytes(b"# Index\n")
+                for patch in patches:
+                    stack.enter_context(patch)
+                code, lines = memory_audit.reindex_lines(self.memory_dir, True)
+                self.assertEqual((1, refusal), (code, lines[-1]))
+                self.assertEqual(saved, self.index.read_bytes())
+                self.assertEqual(["MEMORY.md", "one.md"], sorted(path.name for path in self.memory_dir.iterdir()))
+
     def test_an_index_made_or_removed_during_the_rebuild_is_refused(self) -> None:
         write(self.memory_dir / "one.md", memory("one", "Body."))
         refusal = f"FAILED cannot write {self.index.as_posix()}: it changed after this run read it; run reindex again"

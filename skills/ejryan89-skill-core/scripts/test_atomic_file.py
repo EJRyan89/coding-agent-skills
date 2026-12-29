@@ -765,6 +765,68 @@ class ReplaceRefusedForAMomentTests(unittest.TestCase):
         interrupt = KeyboardInterrupt()
         self.assertEqual((interrupt, [0.01], 1, "previous\n"), self.replace(None, interrupt=interrupt))
 
+    def test_a_check_runs_before_every_try_so_a_save_made_during_a_wait_is_kept(self) -> None:
+        # Holds on every platform, by injected refusals. The refusal is what a session saving the target causes, so the
+        # target it is tried over again may be another than the one the caller compared.
+        class Changed(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "run.json"
+            path.write_text("previous\n", encoding="utf-8")
+            staged: list[int] = []
+
+            def check() -> None:
+                staged.append(len(names_in(temporary)))
+                if path.read_text(encoding="utf-8") != "previous\n":
+                    raise Changed
+
+            def wait(_seconds: float) -> None:
+                path.write_text("saved\n", encoding="utf-8")
+
+            refusing = mock.Mock(side_effect=PermissionError(errno.EACCES, "the file is being used"))
+            with (
+                mock.patch.object(Path, "replace", refusing),
+                mock.patch.object(time, "sleep", wait),
+                self.assertRaises(Changed),
+            ):
+                replace_text(path, "next\n", check=check)
+            self.assertEqual(1, refusing.call_count, "no try follows a check that raised")
+            self.assertEqual([2, 2], staged, "each check runs with the copy already beside the target")
+            self.assertEqual("saved\n", path.read_text(encoding="utf-8"))
+            self.assertEqual(["run.json"], names_in(temporary), "no copy is left")
+
+    def test_a_check_that_passes_is_asked_once_before_each_try_and_lets_the_replace_through(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "run.json"
+            path.write_bytes(b"previous\n")
+            real_replace, order = Path.replace, list[str]()
+
+            def replace(copy: Path, target: Any) -> Path:
+                order.append("replace")
+                if order.count("replace") < 3:
+                    raise PermissionError(errno.EACCES, "the file is being used")
+                return real_replace(copy, target)
+
+            with mock.patch.object(Path, "replace", replace), mock.patch.object(time, "sleep"):
+                replace_bytes(path, b"next\n", check=lambda: order.append("check"))
+            self.assertEqual(["check", "replace"] * 3, order)
+            self.assertEqual(b"next\n", path.read_bytes())
+
+    def test_an_interrupt_once_the_replace_is_made_leaves_the_new_file_and_no_copy(self) -> None:
+        real_replace = Path.replace
+
+        def made_then_interrupted(copy: Path, target: Any) -> None:
+            real_replace(copy, target)
+            raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "run.json"
+            path.write_bytes(b"previous\n")
+            with mock.patch.object(Path, "replace", made_then_interrupted), self.assertRaises(KeyboardInterrupt):
+                replace_bytes(path, b"next\n")
+            self.assertEqual((b"next\n", ["run.json"]), (path.read_bytes(), names_in(temporary)))
+
     def test_a_reader_holding_the_target_open_for_a_moment_keeps_no_replace_from_finishing(self) -> None:
         # A real reader in another process holds the target open through Python's open and lets go at the replace's
         # first wait. Holds on every platform, and says how each answers: Linux and macOS replace a file another

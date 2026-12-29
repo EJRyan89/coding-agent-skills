@@ -1101,12 +1101,17 @@ or removed fails validation until its pattern follows it.
   its own was replaced without being named.
 - **Use:** `deployer.pipeline:_refuse_unpinning`, which decides whose the pin is from the manifest read under the lock,
   through `deployer.source_ref:replaceable_release_pin`, when update-coding-agent-skills passes the option that lets it
-  move only its own pin, rather than the one that replaces any.
-- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`
+  move only its own pin, rather than the one that replaces any; and, for a file another program saves without a lock,
+  the check that `atomic_file:replace_bytes` and `deployer.fsops:write_atomic` take, run before every try of the
+  replace.
+- **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceRefusedForAMomentTests::test_a_check_runs_before_every_try_so_a_save_made_during_a_wait_is_kept`
 - **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
   passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
-  program started later refuses a state that the option passed to it lets through.
-- **Examples:** #3375
+  program started later refuses a state that the option passed to it lets through; a file a person or another
+  program also saves, replaced with content built from an earlier read of it, with no comparison, or with one made
+  before the replace rather than in its `check`.
+- **Examples:** #3375, #4924
 
 ### A bound on a file's size holds on the bytes read
 

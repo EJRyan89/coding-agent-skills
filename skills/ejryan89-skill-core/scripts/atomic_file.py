@@ -3,7 +3,8 @@
 A script that rewrites a plan, a record, or a state file replaces it here, so every script makes the same promise: a
 reader sees the old file or the new one, never part of either, and a write that fails, whatever ends it, an OSError, a
 KeyboardInterrupt, or a defect, leaves the old file in place and no copy beside it, but for one whose removal fails too,
-which `UnfinishedCopyError` reports. The deployer does not replace through it: its writes are journaled, and every one
+which `UnfinishedCopyError` reports. An interrupt that arrives once the rename is made is raised with the new file in
+place. The deployer does not replace through it: its writes are journaled, and every one
 goes through `deployer/fsops.py`, whose `write_atomic` refuses a read-only target with this module's `is_read_only` and
 `ReadOnlyTargetError`.
 
@@ -35,6 +36,11 @@ has, and the link stays. While that file is not there, `replaced_file` refuses t
 
 A command whose work ends in a write asks `refuse_unwritable` of the file before the work, such as before it asks
 GitHub, so a file that cannot be saved costs none of it.
+
+A writer that changes what it read, in a file another program may save without a lock, gives the replace a `check` that
+raises when the file no longer holds what was read. It runs once the copy is ready and again before every try, so a save
+made during a wait is kept too. A save between a check and the try after it is still replaced: only a lock both writers
+take closes that.
 """
 
 from __future__ import annotations
@@ -262,20 +268,31 @@ def replaced_file(path: Path, *, mode: int = 0o600) -> tuple[Path, int]:
     return target, stat.S_IMODE(while_refused(target.stat, read_refusals(replaced=True)).st_mode)
 
 
-def replace_text(path: Path, content: str, *, mode: int = 0o600) -> None:
+def replace_text(path: Path, content: str, *, mode: int = 0o600, check: Callable[[], object] | None = None) -> None:
     """Replace `path` with `content` encoded as UTF-8, as replace_bytes does. Content that UTF-8 cannot encode raises
     its UnicodeEncodeError before a copy exists, and `path` is untouched."""
-    replace_bytes(path, content.encode("utf-8"), mode=mode)
+    replace_bytes(path, content.encode("utf-8"), mode=mode, check=check)
 
 
-def replace_bytes(path: Path, data: bytes, *, mode: int = 0o600, follow_link: bool = True) -> None:
+def replace_bytes(
+    path: Path,
+    data: bytes,
+    *,
+    mode: int = 0o600,
+    follow_link: bool = True,
+    check: Callable[[], object] | None = None,
+) -> None:
     """Replace `path` with `data` through a synced copy beside it, given `mode`, making its folder first.
 
     A read-only `path`, or one that is a link to a read-only file unless `follow_link` is false, raises
     ReadOnlyTargetError before a copy exists. A replace refused with PermissionError, as Windows refuses one while
     another process holds `path` open, is tried again after short waits by _replace_waiting.
     On any failure, including a folder that cannot be made, `path` is untouched, the copy is removed, and the failure
-    is raised as it was. A copy that cannot be removed raises UnfinishedCopyError, which names it.
+    is raised as it was, except that an interrupt that arrives once the replace is made is raised with `data` at `path`.
+    A copy that cannot be removed raises UnfinishedCopyError, which names it.
+
+    `check` is called with the copy ready, before every try of the replace. What it raises ends the replace as any
+    failure does, but for a PermissionError, which is tried again as a refused replace is.
 
     The copy's descriptor is never handed to a stream: this function alone closes it, once, whatever fails. A stream
     that closed it first would free its number for another thread's open, and a second close would close that file.
@@ -284,7 +301,10 @@ def replace_bytes(path: Path, data: bytes, *, mode: int = 0o600, follow_link: bo
     def refuse(target: Path) -> None:
         _refuse_read_only(target, follow_link=follow_link)
 
-    _publish(path, data, mode=mode, refuse=refuse, place=_replace_waiting, creates=False)
+    def place(copy: Path, target: Path) -> None:
+        _replace_waiting(copy, target, check)
+
+    _publish(path, data, mode=mode, refuse=refuse, place=place, creates=False)
 
 
 def create_bytes(path: Path, data: bytes, *, mode: int = 0o600, allow_empty_reservation: bool = False) -> None:
@@ -533,8 +553,9 @@ def refusal_reason_when_replaced(path: Path) -> str | None:
         return MISSING
 
 
-def _replace_waiting(copy: Path, target: Path) -> None:
-    """Replace `target` with `copy`, trying again by while_refused while a try is refused with PermissionError.
+def _replace_waiting(copy: Path, target: Path, check: Callable[[], object] | None = None) -> None:
+    """Replace `target` with `copy`, calling `check` before every try, and trying again by while_refused while a try
+    is refused with PermissionError.
 
     The waits are for a target another process holds open for a moment, as a reader of a small file does: Windows
     refuses to replace a file while a handle holds it open without delete sharing, as Python's `open` holds every file
@@ -542,7 +563,13 @@ def _replace_waiting(copy: Path, target: Path) -> None:
     access control refusal gives, so no finer test tells the two apart, and no other error is tried again. A read-only
     target is refused before a copy exists, so a PermissionError no wait clears, such as a folder its user may not
     write, is raised as it was by the last try."""
-    while_refused(lambda: copy.replace(target))
+
+    def attempt() -> None:
+        if check is not None:
+            check()
+        copy.replace(target)
+
+    while_refused(attempt)
 
 
 def _remove_copy_name(copy: Path) -> None:
