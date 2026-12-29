@@ -31,7 +31,8 @@ REVIEWER_EFFORT = {"haiku": "high", "sonnet": "high", "opus": "high"}
 # The dated suffix a model's messages may carry after its ID.
 DATED = re.compile(r"-[0-9]{8}")
 # What a failure is, decided where the failure is made: a judgment the record shows, a run that recorded no review of
-# its own, or a record that counts for nothing, since it is not the judged model's or no guard held its reviewers.
+# its own, or a record that counts for nothing, since it is not the judged model's, no guard held its reviewers, or the
+# session's output was cut, so whose it is cannot be told.
 JUDGMENT, RUN, RECORD = "judgment", "run", "record"
 # A record a run wrote, which its source has checked: a review record, which ejryan89-code-review-core's record contract
 # holds, read through review, findings, and ledger_entries as that record's shapes, a review-insights report whose
