@@ -38,6 +38,8 @@ from test_repo_cleanup import (
     unlistable,
 )
 
+# Why a confirmation keeps a directory that is not as the sweep offered it.
+NO_LONGER_OFFERED = "it no longer holds what the sweep offered; run the sweep again for a new plan"
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
 
@@ -817,6 +819,174 @@ class LeftoverTests(Fixture):
         self.assertEqual(1, code, lines)
         self.preserved(lines, (stale, "it is not a directory any more"))
         self.assertEqual("text of the user's\n", stale.read_text(encoding="utf-8"))
+
+    def offered_leftover(self, name: str = "stale wt") -> Path:
+        """A directory Git does not track, holding a note and an empty folder, that a sweep has just offered."""
+        stale = self.area / name
+        (stale / "src").mkdir(parents=True)
+        (stale / "notes.txt").write_text("old\n", encoding="utf-8")
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        return stale
+
+    def remove(self, *paths: Path) -> tuple[int, list[str]]:
+        named = [argument for path in paths for argument in ("--path", str(path))]
+        return self.invoke("remove-directory", "--plan", str(self.plan_file), *named)
+
+    def assert_kept_as_changed(self, stale: Path) -> None:
+        """A confirmation keeps the directory, whose contents are not those the sweep offered, and exits 0."""
+        code, lines = self.remove(stale)
+        self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+        self.preserved(lines, (stale, NO_LONGER_OFFERED))
+        self.assertEqual(0, code, lines)
+        self.assertTrue(stale.is_dir())
+
+    def test_a_confirmed_orphan_another_directory_replaced_is_kept(self) -> None:
+        stale = self.offered_leftover()
+        stale.rename(self.root / "moved away")
+        stale.mkdir()
+        (stale / "work.txt").write_text("the user's\n", encoding="utf-8")
+        self.assert_kept_as_changed(stale)
+        self.assertEqual("the user's\n", (stale / "work.txt").read_text(encoding="utf-8"))
+
+    def test_a_confirmed_orphan_deleted_and_made_again_with_the_same_entries_is_kept(self) -> None:
+        stale = self.offered_leftover()
+        shutil.rmtree(stale)
+        (stale / "src").mkdir(parents=True)
+        (stale / "notes.txt").write_text("new\n", encoding="utf-8")
+        self.assert_kept_as_changed(stale)
+        self.assertEqual("new\n", (stale / "notes.txt").read_text(encoding="utf-8"))
+
+    def test_a_confirmed_orphan_whose_contents_changed_since_the_sweep_is_kept(self) -> None:
+        changes: dict[str, Callable[[Path], object]] = {
+            "a file added": lambda stale: (stale / "src" / "added.txt").write_text("new\n", encoding="utf-8"),
+            "a folder added": lambda stale: (stale / "src" / "added").mkdir(),
+            "a file edited": lambda stale: (stale / "notes.txt").write_text("longer than it was\n", encoding="utf-8"),
+            "a file removed": lambda stale: (stale / "notes.txt").unlink(),
+            "a file renamed": lambda stale: (stale / "notes.txt").rename(stale / "other.txt"),
+            "a file moved into a folder": lambda stale: (stale / "notes.txt").rename(stale / "src" / "notes.txt"),
+            "a link added": lambda stale: link_directory(self.root, stale / "link"),
+        }
+        for index, (name, change) in enumerate(changes.items()):
+            with self.subTest(name):
+                stale = self.offered_leftover(f"stale {index}")
+                change(stale)
+                self.assert_kept_as_changed(stale)
+                shutil.rmtree(stale)
+
+    def test_a_confirmed_orphan_with_a_folder_replaced_by_one_of_the_same_names_is_kept(self) -> None:
+        # Each new folder is made while the old one is there, so no file system gives it the old one's file number.
+        for replaced in ("", "src"):
+            with self.subTest(replaced or "the directory itself"):
+                stale = self.area / "stale wt"
+                (stale / "src").mkdir(parents=True)
+                _, applied = self.clean()
+                self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+                made = self.root / "made"
+                made.mkdir()
+                old = stale / replaced
+                for child in old.iterdir():
+                    child.rename(made / child.name)
+                old.rmdir()
+                made.rename(old)
+                self.assert_kept_as_changed(stale)
+                shutil.rmtree(stale)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows records no time a file's own metadata changed")
+    def test_a_confirmed_orphan_with_an_edit_that_kept_the_size_and_put_the_time_back_is_kept(self) -> None:
+        stale = self.offered_leftover()
+        notes = stale / "notes.txt"
+        before = notes.stat()
+        notes.write_text("new\n", encoding="utf-8")
+        os.utime(notes, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = notes.stat()
+        self.assertEqual((before.st_size, before.st_mtime_ns), (after.st_size, after.st_mtime_ns))
+        self.assert_kept_as_changed(stale)
+        self.assertEqual("new\n", notes.read_text(encoding="utf-8"))
+
+    def test_a_ds_store_finder_wrote_since_the_sweep_leaves_the_offer_as_it_was_and_another_does_not(self) -> None:
+        stale = self.offered_leftover()
+        store = stale / "src" / ".DS_Store"
+        store.write_bytes(b"the user's own file of that name")
+        self.assert_kept_as_changed(stale)
+        store.write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        code, lines = self.remove(stale)
+        self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+        self.assertFalse(stale.exists())
+
+    def test_a_directory_not_readable_whole_is_not_offered_and_a_confirmation_of_one_exits_1(self) -> None:
+        stale = self.area / "stale wt"
+        stale.mkdir(parents=True)
+        notes = stale / "notes.txt"
+        notes.write_text("old\n", encoding="utf-8")
+        denied = f"[Errno 13] Permission denied: {str(notes)!r}"
+        with stat_failing_at(notes):
+            _, applied = self.clean()
+        self.assertEqual([], facts(applied, "ORPHAN"), applied)
+        self.preserved(
+            applied, (stale, f"could not read all of it, so a confirmation could not tell whether it changed: {denied}")
+        )
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        with stat_failing_at(notes):
+            code, lines = self.remove(stale)
+        self.assertEqual(1, code, lines)
+        self.preserved(lines, (stale, f"could not tell whether it still holds what the sweep offered: {denied}"))
+        self.assertTrue(notes.is_file())
+
+    def test_a_plan_that_records_no_contents_for_an_orphan_it_offered_deletes_nothing(self) -> None:
+        # As a sweep saved a plan before it recorded them.
+        stale = self.offered_leftover()
+        plan = rc.load_plan(self.plan_file)
+        del plan["orphan_digests"]
+        rc.save_plan(self.plan_file, plan)
+        code, lines = self.remove(stale)
+        self.assertEqual(1, code, lines)
+        why = "this plan does not record what it held when it was offered; run the sweep again for a new plan"
+        self.preserved(lines, (stale, why))
+        self.assertTrue((stale / "notes.txt").is_file())
+
+    def test_an_orphan_a_deletion_removed_part_of_needs_a_new_sweep(self) -> None:
+        stale = self.offered_leftover()
+        with refusing_deletion("src"):
+            code, lines = self.remove(stale)
+        self.assertEqual(1, code, lines)
+        self.assertFalse((stale / "notes.txt").exists(), "the deletion got as far as the note")
+        self.assert_kept_as_changed(stale)
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(stale)
+        self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+
+    def test_removing_other_confirmed_directories_leaves_each_offer_as_it_was(self) -> None:
+        # Beside each other in a folder the search entered for its worktree, which the removals then leave empty.
+        group = self.area / "group"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "detached wt"), "main")
+        offered = [group / name for name in ("first", "second", "third")]
+        for leftover in offered:
+            (leftover / "inner").mkdir(parents=True)
+            (leftover / "inner" / "notes.txt").write_text("left\n", encoding="utf-8")
+        _, applied = self.clean()
+        self.assertEqual(3, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(*offered, group / "detached wt")
+        self.assertEqual(0, code, lines)
+        self.assertEqual((3, 1), (len(facts(lines, "DELETED_DIR")), len(facts(lines, "REMOVED"))), lines)
+        self.assertFalse(group.exists())
+
+    def test_an_offered_directory_around_a_deleted_one_no_longer_holds_what_was_offered(self) -> None:
+        outer = self.offered_leftover("outer")
+        inner = outer / "src"
+        plan = rc.load_plan(self.plan_file)
+        plan["events"].append(["ORPHAN", inner.as_posix()])
+        plan["orphan_digests"][inner.as_posix()] = rc.tree_digest(inner)
+        rc.save_plan(self.plan_file, plan)
+        found = [outer.as_posix(), inner.as_posix()]
+        with mock.patch.object(rc, "orphan_directories", return_value=found):
+            code, lines = self.remove(inner, outer)
+        self.assertEqual(0, code, lines)
+        self.same(inner, facts(lines, "DELETED_DIR")[0][0])
+        self.preserved(lines, (outer, NO_LONGER_OFFERED))
+        self.assertTrue((outer / "notes.txt").is_file())
 
     def test_an_entry_whose_name_does_not_survive_one_line_is_not_offered_and_says_why(self) -> None:
         separator = "\u2028"

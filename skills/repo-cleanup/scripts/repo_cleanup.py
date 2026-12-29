@@ -26,13 +26,15 @@ stays.
 
 Exit status:
   0  every repository was cleaned, or every confirmed deletion ran, was done already by the plan, or was preserved
-     because what it named changed since the plan: it moved, or its commit left the default and remote branches;
-     or report printed its summaries, its MAIN_DIFFERS lines, and its closing count
+     because what it named changed since the plan: it moved, its commit left the default and remote branches, or
+     a directory no longer holds what the sweep offered; or report printed its summaries, its MAIN_DIFFERS lines,
+     and its closing count
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
      line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a confirmed
      worktree removal that did not happen because what the worktree holds kept it, a directory whose deletion
-     failed, that no longer resolves inside its area, or in which Git now tracks a file, or a last line FAILED
-     <reason> when the command could not run at all, report's only failure
+     failed, that no longer resolves inside its area, in which Git now tracks a file, or that cannot be compared
+     with what the sweep offered, or a last line FAILED <reason> when the command could not run at all, report's
+     only failure
   2  a usage error
 """
 
@@ -68,6 +70,7 @@ from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
 from double_quotes import pass_back_refusal
 from flat_text import flat_text, single_line
+from folder_walk import is_ds_store_entry
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
@@ -141,7 +144,9 @@ CONFIRMATION_STOP = "confirmation_stopped"
 STOP_MARKERS = (APPLY_STOP, CONFIRMATION_STOP)
 # The offered branches and paths a confirmation tried and did not carry out, as when Git refused, until one does.
 CONFIRMATION_REFUSED = "confirmation_refused"
-OPTIONAL_PLAN_FIELDS = ("sync", *STOP_MARKERS, CONFIRMATION_REFUSED)
+# The tree_digest of each directory reported ORPHAN, by its path, as it was when the sweep offered it.
+ORPHAN_DIGESTS = "orphan_digests"
+OPTIONAL_PLAN_FIELDS = ("sync", *STOP_MARKERS, CONFIRMATION_REFUSED, ORPHAN_DIGESTS)
 # How many fields after its kind each event a plan records carries, at least and at most.
 EVENT_FIELDS = {
     "DELETED": (1, 1),
@@ -1129,6 +1134,9 @@ def read_plan_fields(plan: object) -> None:
             CONFIRMATION_REFUSED,
             lambda value, path: read_branch_name(fields, value, path),
         )
+    if ORPHAN_DIGESTS in document:
+        for offered, digest in fields.json_object(document[ORPHAN_DIGESTS], ORPHAN_DIGESTS).items():
+            fields.hex_digest(digest, f"{ORPHAN_DIGESTS}[{offered!r}]", hashlib.sha256().digest_size * 2)
 
 
 def read_branch_name(fields: FieldReader, value: object, path: str) -> str:
@@ -1783,9 +1791,55 @@ def offer(services: Services, plan: dict[str, Any], located: dict[str, Worktree]
         if tracked:
             record(plan, "PRESERVED", path, tracked)
         else:
-            offer_line(plan, "ORPHAN", path)
+            offer_orphan(plan, path)
     for path, why in unlisted:
         record(plan, "PRESERVED", path, f"could not list it to look for directories Git no longer tracks: {why}")
+
+
+def offer_orphan(plan: dict[str, Any], path: str) -> None:
+    """Offer a directory Git does not track, recording what it holds, which a confirmation compares; one that cannot
+    be read whole is kept instead, with the reason."""
+    try:
+        digest = tree_digest(Path(path))
+    except OSError as exc:
+        why = f"could not read all of it, so a confirmation could not tell whether it changed: {one_line(exc)}"
+        record(plan, "PRESERVED", path, why)
+        return
+    if offer_line(plan, "ORPHAN", path):
+        plan.setdefault(ORPHAN_DIGESTS, {})[path] = digest
+
+
+def tree_digest(directory: Path) -> str:
+    """The SHA-256 of what a directory holds, judged by each entry's metadata and never its content: a folder by its
+    path and file number, and anything else, a link included, by its path, mode, size, file number, and the times
+    `lstat` gives for its content and its metadata. No link is followed. A `.DS_Store` Finder wrote and a folder's own
+    times are left out, since opening a folder in Finder changes both.
+
+    An edit that keeps a file's size and puts its modification time back shows on macOS and Linux, whose `st_ctime`
+    moves with every write, and not on Windows, where it is the creation time. An entry that cannot be read raises its
+    OSError.
+    """
+    digest = hashlib.sha256(f"{os.lstat(directory).st_ino}\n".encode())
+    pending = [(directory, "")]
+    while pending:
+        folder, inside = pending.pop()
+        with os.scandir(folder) as listing:
+            entries = sorted(listing, key=lambda entry: entry.name)
+        for entry in entries:
+            if is_ds_store_entry(entry):
+                continue
+            # Not entry.stat, which gives no file number on Windows.
+            own = os.lstat(entry.path)
+            path = f"{inside}/{entry.name}"
+            facts: tuple[object, ...] = ("folder", path, own.st_ino)
+            if is_plain_directory(entry.path, own):
+                pending.append((Path(entry.path), path))
+            else:
+                facts = ("entry", path, own.st_mode, own.st_size, own.st_mtime_ns, own.st_ctime_ns, own.st_ino)
+            # repr quotes and escapes each name, so no two trees give the same bytes and a name that is not UTF-8 has
+            # some.
+            digest.update(f"{facts!r}\n".encode())
+    return digest.hexdigest()
 
 
 def prune_parents(plan: dict[str, Any], removed: str) -> None:
@@ -1982,15 +2036,31 @@ def remove_detached(services: Services, plan: dict[str, Any], path: str, sha: st
     return True
 
 
-def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
-    """Delete an offered orphan directory that is still one.
+def changed_since_offer(plan: dict[str, Any], path: str) -> tuple[str, bool] | None:
+    """Why an offered orphan directory is not shown to hold what it held when the sweep offered it, and whether that
+    is because it differs, rather than because the plan or the directory cannot tell; None when it holds the same."""
+    offered = plan.get(ORPHAN_DIGESTS, {}).get(path)
+    if offered is None:
+        return f"this plan does not record what it held when it was offered; {SWEEP_AGAIN}", False
+    try:
+        held = tree_digest(Path(path))
+    except OSError as exc:
+        return f"could not tell whether it still holds what the sweep offered: {one_line(exc)}", False
+    return None if held == offered else (f"it no longer holds what the sweep offered; {SWEEP_AGAIN}", True)
 
-    True when it was deleted, or stays because it is gone or Git tracks it as a worktree or repository again; False
-    when deleting it failed, whether it is still there cannot be told, it no longer resolves inside a worktree area,
-    or a repository holding it tracks files in it. Just before the deletion, and before anything else is asked of it,
-    a directory that still exists must be no link and, resolved through any link, lie inside an area the search may
+
+def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
+    """Delete an offered orphan directory that is still one and still holds what the sweep offered.
+
+    True when it was deleted, or stays because it is gone, Git tracks it as a worktree or repository again, or it no
+    longer holds what the sweep offered, as after a deletion that failed partway; False when deleting it failed,
+    whether it is still there or still holds that cannot be told, it no longer resolves inside a worktree area, or a
+    repository holding it tracks files in it. Just before the deletion, and before anything else is asked of it, a
+    directory that still exists must be no link and, resolved through any link, lie inside an area the search may
     enter, resolved the same way, so the deletion never reaches a directory the search did not; then the search must
-    still find it, and no repository holding it may track a file in it, as tracked_reason asks again.
+    still find it, no repository holding it may track a file in it, as tracked_reason asks again, and last its
+    tree_digest must be the one the sweep recorded. A change made while that digest is read or the deletion runs is
+    not seen.
     """
     areas = plan["orphan_areas"]
     try:
@@ -2017,6 +2087,10 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
     if tracked:
         record(plan, "PRESERVED", path, tracked)
         return False
+    if (changed := changed_since_offer(plan, path)) is not None:
+        why, differs = changed
+        record(plan, "PRESERVED", path, why)
+        return differs
     try:
         remove_tree(Path(path))
     except OSError as exc:
