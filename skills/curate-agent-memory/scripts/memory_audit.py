@@ -169,6 +169,7 @@ import argparse
 import errno
 import fnmatch
 import itertools
+import json
 import os
 import re
 import secrets
@@ -1612,16 +1613,24 @@ class UnreadableSettings(Exception):
     """A settings file that exists but holds no readable JSON."""
 
 
+class MalformedPolicy(UnreadableSettings):
+    """A registry policy that is malformed for any reader, Claude Code's included: no string, or text that is not JSON.
+    One only this audit's reader refuses, such as JSON that repeats a key, is an UnreadableSettings alone, since Claude
+    Code may read it."""
+
+
 @dataclass(frozen=True)
 class ManagedPolicy:
     """What Claude Code's managed sources decide: the source and value of autoMemoryDirectory, when one sets it,
     whether one it reads turns permissions.blockReadsOutsideWorkingDirectories on, and, where none does and one holds a
     `permissions` that is not an object, why whether reads are blocked cannot be known. That reason decides only a
-    directory a repository's settings choose, the one the block applies to, so it is kept here rather than raised."""
+    directory a repository's settings choose, the one the block applies to, so it is kept here rather than raised.
+    `passed_over` is why a malformed HKCU policy was left out, or None."""
 
     directory: tuple[str, object] | None
     blocks: bool
     unknown: str | None = None
+    passed_over: str | None = None
 
 
 def delivers_policy(settings: dict[str, Any]) -> bool:
@@ -1668,21 +1677,37 @@ def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
 
 def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
     """A registry hive's managed policy, named as a source, and its settings, empty when it holds none. Raises
-    UnreadableSettings for a value that holds no JSON object's text, and OSError naming one that cannot be read."""
+    MalformedPolicy for a value that is no string or not JSON, UnreadableSettings for JSON `json_reader` refuses, and
+    OSError naming one that cannot be read."""
     origin = f"{hive}\\{registry_policy.POLICY_KEY} {registry_policy.POLICY_VALUE}"
     try:
         text = registry_policy.policy_text(hive)
     except registry_policy.NotAPolicyString as exc:
-        raise UnreadableSettings(f"Cannot read {exc}") from exc
+        raise MalformedPolicy(f"Cannot read {exc}") from exc
     except OSError as exc:
         raise OSError(exc.errno, f"cannot read the managed policy {origin}: {reason(exc)}") from exc
     if text is None:
         return origin, {}
     try:
         settings = json_reader.loads(text)
+    except json.JSONDecodeError as exc:
+        raise MalformedPolicy(f"Cannot read {origin}: {exc}") from exc
     except ValueError as exc:
         raise UnreadableSettings(f"Cannot read {origin}: {exc}") from exc
     return origin, settings if isinstance(settings, dict) else {}
+
+
+def user_registry_settings() -> tuple[tuple[str, dict[str, Any]], str | None]:
+    """The HKCU registry's managed policy as `registry_settings` gives it, and None; or, for a malformed value, an empty
+    policy and the note naming it. Claude Code starts despite a malformed value in that user-writable key, while one in
+    an admin source stops it (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped"). The
+    page says so of a malformed value without listing its forms, so this takes the ones it lists for HKLM, a value that
+    is no string among them. Raises UnreadableSettings for JSON that `json_reader` alone refuses, whose folder Claude
+    Code may use, and OSError for a value that cannot be read, which the page does not speak of."""
+    try:
+        return registry_settings("HKCU"), None
+    except MalformedPolicy as exc:
+        return ("", {}), f"{exc}; Claude Code starts despite a malformed value there, so this audit passes it over."
 
 
 def managed_policy(files: Path | None) -> ManagedPolicy:
@@ -1694,13 +1719,15 @@ def managed_policy(files: Path | None) -> ManagedPolicy:
     managed source"). Server-managed settings and a macOS configuration profile it cannot read, as SETTINGS_NOTE says.
     The block is read from the sources Claude Code reads its permissions from, which no page names a cross-source key;
     a `permissions` that is not an object is kept as the policy's `unknown`, for `blocking_scope` to raise. Raises
-    UnreadableSettings, or OSError, for a source that cannot be read."""
+    UnreadableSettings for a malformed admin source and for JSON in any source that `json_reader` refuses, and OSError
+    for a source that cannot be read; a malformed HKCU policy is passed over and named in `passed_over`."""
     admin = [*([registry_settings("HKLM")] if MANAGED_FROM_REGISTRY else []), files_policy(files)]
     counted = [(origin, settings) for origin, settings in admin if delivers_policy(settings)]
     steering = next((s for _, s in admin if "managedSourcesBehavior" in s or delivers_policy(s)), {})
+    passed_over: str | None = None
     if steering.get("managedSourcesBehavior") != "merge":
         if not counted and MANAGED_FROM_REGISTRY:
-            hkcu = registry_settings("HKCU")
+            hkcu, passed_over = user_registry_settings()
             counted = [hkcu] if delivers_policy(hkcu[1]) else []
         counted = counted[:1]
     directory = next(
@@ -1713,7 +1740,7 @@ def managed_policy(files: Path | None) -> ManagedPolicy:
             blocks = blocks_reads(origin, settings) or blocks
         except UnreadableSettings as exc:
             unknown = unknown or str(exc)
-    return ManagedPolicy(directory, blocks, None if blocks else unknown)
+    return ManagedPolicy(directory, blocks, None if blocks else unknown, passed_over)
 
 
 def blocks_reads(where: str, settings: dict[str, Any]) -> bool:
@@ -1856,6 +1883,8 @@ def locate(
         policy = managed_policy(managed)
     except UnreadableSettings as exc:
         return unresolved([*notes, str(exc)])
+    if policy.passed_over is not None:
+        notes.append(policy.passed_over)
     # Managed settings outrank every local file, so a folder they choose needs no main checkout found. Git is asked for
     # the main checkout before the settings files only where Claude Code reads the local file at its root, which
     # outranks the user's settings and CLAUDE_CODE_PROJECT_DIR_NAME and so could override either; elsewhere it is asked
