@@ -126,7 +126,7 @@ NOT_HELD: dict[str, str] = {
     "review_pipeline._run_fixture": RUN,
     "review_pipeline._prepare_run": RUN,
     "review_pipeline._run_prepare": RUN,
-    "review_pipeline.finalize": RUN + ", and the review record pair commit_record creates new",
+    "review_pipeline._archived_review": RUN + ", and the review record pair commit_record creates new",
     "review_pipeline.remove_recorded_run": RUN + ", and the run list naming it",
     "review_pipeline._save_run_list": "the list of runs a batch prepared, the pipeline's own hand-off between commands",
     "review_reviewer_setup._pull_changes": RUN,
@@ -149,8 +149,9 @@ NOT_HELD: dict[str, str] = {
     "review_specialists._write_role": RUN,
     "review_specialists.build_plan": RUN,
     "review_records.write_record_pair": (
-        "creates a new record pair, which commit_record refuses where either name is taken, and removes the Markdown "
-        "it wrote when the JSON write fails; it replaces nothing"
+        "creates a new record pair, which commit_record refuses where the record's name is taken or the report's holds "
+        "anything but a file, and removes the Markdown it wrote when the JSON write fails; it replaces only a report "
+        "an interrupted write left with no record"
     ),
     "review_documents._pdftotext": THROWAWAY,
     "review_documents._read_part": "opens a member of a zip package to read it, by the member and no mode, which the "
