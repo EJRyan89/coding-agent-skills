@@ -11126,6 +11126,16 @@ class BatchTests(PipelineFixture):
         self.assertEqual(([], []), (self.github.calls, self.leftovers()))
         self.assertEqual([locks], list(self.state_path.parent.iterdir()))
 
+    def test_a_failed_enumerate_keeps_the_empty_folder_its_output_names(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        (self.state_path.parent / ".locks").write_text("not a folder", encoding="utf-8")
+        folder = self.root / "batches"
+        folder.mkdir()
+        code, out, err = self.run_main("enumerate", "--output", str(folder / "batch.json"))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"FAILED The review state {self.state_path} cannot be written: "), out)
+        self.assertTrue(folder.is_dir(), "the user's folder, not one made for the batch")
+
     def test_enumerate_refuses_a_batch_file_inside_a_skill_tree(self) -> None:
         self.github.listing = [rest_pull(12, self.head, self.base)]
         skills_root = Path(rp.__file__).resolve().parents[2]
