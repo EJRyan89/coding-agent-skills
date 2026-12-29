@@ -22,8 +22,9 @@ from review_records import Finding, LedgerEntry, Review
 
 # The reviewer subagent models a run is judged on, each by its name and the model ID a run sets and must find in its
 # messages. The one place they are named. A run sets the ID, never Claude Code's alias of the same name, since an alias
-# can resolve to another generation of the family, which would then be recorded under this name.
-MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+# can resolve to another generation of the family, which would then be recorded under this name;
+# tools/runtime_command_lines.py names each alias that resolves to another ID.
+MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
 # The effort each model's reviewers run at, set beside the model in the home's reviewer agent and recorded with its
 # results, so a row judges a stated effort rather than whatever effort Claude Code has saved for that model or gives
 # a subagent on a model other than the session's. The one place they are named.

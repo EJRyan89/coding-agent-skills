@@ -34,7 +34,7 @@ from review_hosts import COPILOT_SYNC_SESSION_VERSION
 
 from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
-from tools import captured_samples, outside_review, plugin_canary, runtime_canary
+from tools import captured_samples, outside_review, plugin_canary, runtime_canary, skill_evals_runs
 from tools import runtime_command_lines as lines
 from tools.runtime_canary import Completed
 
@@ -72,6 +72,8 @@ VERSIONS = {
     "copilot": Completed(0, sample_text("copilot/version.txt"), ""),
 }
 Answer = Callable[[list[str]], Completed | None]
+# The model ID each alias the skill evaluations pin resolves to, pinned here apart from their MODELS.
+ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
 # Versions the stub prints where a test ages samples against a version of its own, whatever the captures record.
 FIXED_VERSIONS = {
     "codex": Completed(0, "codex-cli 0.163.0\n", ""),
@@ -84,23 +86,41 @@ def recorded_version(runtime: str) -> str:
     return str(RECORDED[f"{runtime}/version.txt"]["versions"][runtime_support.NAMED_RUNTIMES[runtime]])
 
 
+def started_on(model: object) -> Completed:
+    """Claude Code's captured signed-out start, its init event naming `model`, or no model at all when it is None."""
+    first, *rest = sample_text("claude/signed-out-stream.jsonl").split("\n")
+    event = json.loads(first)
+    del event["model"]
+    named = event if model is None else {**event, "model": model}
+    return Completed(1, "\n".join([json.dumps(named), *rest]), "")
+
+
 def rendered(markdown: str) -> str:
     """Markdown's text as a reader sees it: each character entity markdown_line writes read back as its character."""
     return html.unescape(markdown)
 
 
+def alias_of(arguments: list[str]) -> str | None:
+    """The alias a Claude Code command line starts its session on, or None when it starts it on an ID or names none."""
+    model = arguments[arguments.index("--model") + 1] if "--model" in arguments else None
+    return model if Path(arguments[0]).name == "claude" and model in ALIASES else None
+
+
 class StubRuntimes:
-    """Answers --version and --help, then each command line by `answer`, or as a signed-out runtime does."""
+    """Answers --version and --help, then each command line by `answer`, or as a signed-out runtime does: Claude Code
+    started on an alias names the model `aliases` gives it."""
 
     def __init__(
         self,
         answer: Answer = lambda arguments: None,
         help_text: str | None = None,
         versions: dict[str, Completed] | None = None,
+        aliases: dict[str, str] | None = None,
     ) -> None:
         self.answer = answer
         self.help_text = help_text
         self.versions = VERSIONS if versions is None else versions
+        self.aliases = ALIASES if aliases is None else aliases
         self.started: list[tuple[list[str], str]] = []
 
     def __call__(
@@ -112,7 +132,8 @@ class StubRuntimes:
         if arguments[-1] == "--help":
             return Completed(0, self.help_text if self.help_text is not None else " ".join(self.started_flags()), "")
         self.started.append((arguments, stdin))
-        return self.answer(arguments) or SIGNED_OUT[runtime]
+        alias = alias_of(arguments)
+        return self.answer(arguments) or (started_on(self.aliases[alias]) if alias else SIGNED_OUT[runtime])
 
     def started_flags(self) -> list[str]:
         # Every flag any command line passes, so a help listing holds them all.
@@ -126,6 +147,11 @@ KNOWN_FLAGS: dict[str, list[str]] = {}
 def refusing(refusal: Completed) -> Answer:
     """An answer that refuses every command line with `refusal`."""
     return lambda arguments: refusal
+
+
+def on_alias(alias: str, start: Completed) -> Answer:
+    """An answer that starts Claude Code on `alias` as `start`, and every other command line as signed out."""
+    return lambda arguments: start if alias_of(arguments) == alias else None
 
 
 class RuntimeCommandLinesTestCase(unittest.TestCase):
@@ -521,6 +547,93 @@ class CapturedTests(RuntimeCommandLinesTestCase):
         )
         self.assertEqual(expected, [fact.line for fact in facts if fact.kind == "SAMPLE_BEHIND"])
         self.assertTrue(expected)
+
+
+class ModelAliasTests(RuntimeCommandLinesTestCase):
+    """The model ID each alias the skill evaluations pin resolves to, read from the init event of its own start."""
+
+    def test_an_alias_that_resolves_to_another_id_is_named_and_never_fails(self) -> None:
+        stub = StubRuntimes(aliases={**ALIASES, "sonnet": "claude-sonnet-5-7"})
+        found = self.check(stub, ("claude",))
+        self.assertEqual(
+            ["MODEL_DIFFERS claude sonnet claude-sonnet-5-6 claude-sonnet-5-7"],
+            [line for line in found if line.startswith("MODEL_DIFFERS")],
+        )
+        self.assertIn("ACCEPTED claude model-alias-sonnet", found)
+        self.assertFalse(lines.failed(self.facts))
+        self.assertIn(
+            "| claude | sonnet | MODEL_DIFFERS claude-sonnet-5-6 claude-sonnet-5-7 |",
+            rendered(lines.summary(self.facts)),
+        )
+
+    def test_an_older_runtime_whose_alias_is_the_older_id_differs_too(self) -> None:
+        found = self.check(StubRuntimes(aliases={**ALIASES, "opus": "claude-opus-5-5"}), ("claude",))
+        self.assertIn("MODEL_DIFFERS claude opus claude-opus-5-6 claude-opus-5-5", found)
+
+    def test_each_alias_is_started_once_and_one_on_its_pinned_id_is_not_named(self) -> None:
+        # A dated suffix names the same model, as it does in a run's messages.
+        stub = StubRuntimes(aliases={**ALIASES, "haiku": "claude-haiku-5-5-20261001"})
+        found = self.check(stub, ("claude",))
+        self.assertEqual(
+            ["haiku", "sonnet", "opus"], [alias for words, _ in stub.started if (alias := alias_of(words))]
+        )
+        for alias in ALIASES:
+            self.assertIn(f"ACCEPTED claude model-alias-{alias}", found)
+        self.assertFalse([line for line in found if line.startswith("MODEL_DIFFERS")], found)
+        self.assertFalse(lines.failed(self.facts))
+
+    def test_an_alias_whose_start_names_no_model_fails(self) -> None:
+        # Each start is past its arguments, so the command line alone would be accepted.
+        no_model = "its init event names no model"
+        no_init = "its stream holds no init event"
+        refused = "line 1 of the session's stream is a JSON array, not an event object"
+        signed_out = SIGNED_OUT["claude"].stdout.split("\n", 1)[1]
+        for index, (start, reason) in enumerate(
+            (
+                (started_on(None), no_model),
+                (started_on(""), no_model),
+                (started_on(["claude-sonnet-5-6"]), no_model),
+                (Completed(1, signed_out, ""), no_init),
+                (Completed(1, "", "Not logged in"), no_init),
+                (Completed(0, "", ""), no_init),
+                (Completed(1, f'["init"]\n{signed_out}', ""), refused),
+            )
+        ):
+            with self.subTest(index=index):
+                stub = StubRuntimes(on_alias("sonnet", start))
+                found = self.check(stub, ("claude",), f"run-{index}")
+                self.assertEqual(
+                    [f'FAILED claude model-alias-sonnet "{reason}"'],
+                    [line for line in found if "sonnet" in line],
+                )
+                self.assertTrue(lines.failed(self.facts))
+
+    def test_an_alias_whose_start_never_reaches_the_session_fails(self) -> None:
+        for index, (start, reason) in enumerate(
+            (
+                (Completed(1, "", "Error: something else"), "Error: something else"),
+                (
+                    Completed(-1, "", "", timed_out=True),
+                    "it showed no session start within 5 seconds: it printed nothing",
+                ),
+            )
+        ):
+            with self.subTest(index=index):
+                stub = StubRuntimes(on_alias("opus", start))
+                found = self.check(stub, ("claude",), f"run-{index}")
+                self.assertIn(f'FAILED claude model-alias-opus "{reason}"', found)
+                self.assertTrue(lines.failed(self.facts))
+
+    def test_each_alias_is_started_by_the_builder_of_a_trigger_session(self) -> None:
+        with mock.patch.object(
+            skill_evals_runs, "request_command", side_effect=lambda *words: ["claude", *words[1:]]
+        ) as built:
+            found = lines.command_lines("claude", "claude", self.root / "c", {}, None)
+        self.assertEqual(
+            {f"model-alias-{alias}": ["claude", lines.REQUEST, alias] for alias in ALIASES},
+            {line.name: line.arguments for line in found if line.name.startswith("model-alias-")},
+        )
+        self.assertEqual(4, built.call_count)
 
 
 class FailedTests(RuntimeCommandLinesTestCase):
