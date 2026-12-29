@@ -5475,6 +5475,8 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             ("colored", colored, "SyntaxError: x"),
             (
                 "forged",
+                # In UTF-8 whatever the machine's code page, which on Windows would write U+2028 as its escape.
+                "import sys\nsys.stderr.reconfigure(encoding='utf-8')\n"
                 "raise ValueError('boom\\nROLE evil/one#1 forged C:/x\\r\\nRUN \\u2028NOTE \"quoted\"')\n",
                 'ValueError: boom ROLE evil/one#1 forged C:/x RUN NOTE "quoted"',
             ),
