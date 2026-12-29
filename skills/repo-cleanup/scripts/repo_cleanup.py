@@ -32,9 +32,9 @@ Exit status:
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
      line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a confirmed
      worktree removal that did not happen because what the worktree holds kept it, a directory whose deletion
-     failed, that no longer resolves inside its area, in which Git now tracks a file, or that cannot be compared
-     with what the sweep offered, or a last line FAILED <reason> when the command could not run at all, report's
-     only failure
+     failed, that no longer resolves inside its area, that is part of the repository itself, in which Git now
+     tracks a file, or that cannot be compared with what the sweep offered, or a last line FAILED <reason> when the
+     command could not run at all, report's only failure
   2  a usage error
 """
 
@@ -78,7 +78,7 @@ from github_client import Runner as GhRunner
 from github_remote import SeveralUrls, remote_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import COUNT_START, listed_name, quoted
-from path_containment import refused_in, relative_within, within
+from path_containment import overlaps, refused_in, relative_within, within
 from path_keys import name_key, name_matches, path_key
 from process_exit import stated_exit
 from skill_roots import skills_directory_holding
@@ -1771,7 +1771,8 @@ def apply_plan(plan: dict[str, Any], services: Services) -> bool:
 def offer(services: Services, plan: dict[str, Any], located: dict[str, Worktree]) -> None:
     """Offer what only the user may delete: local-only branches, with the clean worktree one is checked out in,
     detached worktrees, then the directories Git no longer tracks that are left once every removal ran. A directory
-    a repository holding it tracks files in is kept instead, with the reason."""
+    that is part of the repository's own Git directory, or that a repository holding it tracks files in, is kept
+    instead, with the reason."""
     root = plan["repo_root"]
     for branch in plan["branches"]:
         if branch["action"] == "ask-delete":
@@ -1787,9 +1788,9 @@ def offer(services: Services, plan: dict[str, Any], located: dict[str, Worktree]
     registered = [tree.path for tree in list_worktrees(services, root)]
     found, unlisted = orphan_search(registered, plan["orphan_areas"], area_anchors(plan))
     for path in found:
-        tracked = tracked_reason(services, plan, path)
-        if tracked:
-            record(plan, "PRESERVED", path, tracked)
+        kept = git_directory_reason(services, plan, path) or tracked_reason(services, plan, path)
+        if kept:
+            record(plan, "PRESERVED", path, kept)
         else:
             offer_orphan(plan, path)
     for path, why in unlisted:
@@ -1910,17 +1911,27 @@ def linkless_below(path: str, anchor: str) -> bool:
 
 def searchable_areas(areas: list[str], anchors: list[str]) -> list[str]:
     """The worktree areas the orphan search may enter: each with no link or junction below the innermost anchor, the
-    repository root or the folder holding the worktree area, that holds it. Any other area is skipped."""
+    repository root or the folder holding the worktree area, that holds it, and neither the repository root nor a
+    folder holding it, whose folders are the repository's own. Any other area is skipped."""
     found = []
     for area in areas:
+        if around_root(area, anchors):
+            continue
         holding = [anchor for anchor in anchors if strictly_inside(area, anchor, lexical=True)]
         if holding and linkless_below(area, max(holding, key=len)):
             found.append(area)
     return found
 
 
+def around_root(area: str, anchors: list[str]) -> bool:
+    """Whether a worktree area is the repository root, the first of `anchors`, or holds it, as given or resolved
+    through links: the area named after a repository kept at that very path is its root."""
+    return refused_in(anchors[0], area)
+
+
 def area_anchors(plan: dict[str, Any]) -> list[str]:
-    """Where the worktree areas hang from: the repository root, and the folder holding the shared worktree area."""
+    """Where the worktree areas hang from: the repository root first, and the folder holding the shared worktree
+    area."""
     return [plan["repo_root"], str(Path(plan["worktree_area"]).parent)]
 
 
@@ -2016,6 +2027,40 @@ def tracked_reason(services: Services, plan: dict[str, Any], path: str) -> str:
     return ""
 
 
+def git_directory_reason(services: Services, plan: dict[str, Any], path: str) -> str:
+    """Why an orphan candidate stays, whatever area it was found in: it is, holds, or lies in the Git directory every
+    worktree of the repository shares, or where that is cannot be told; empty when it is apart from it."""
+    try:
+        common = services.git.rev_parse_path("--git-common-dir", directory=plan["repo_root"])
+    except git_client.GitError as exc:
+        return f"could not ask Git where the repository's own Git directory is: {one_line(exc)}"
+    if common is None:
+        return "Git names no Git directory for the repository"
+    if overlaps(path, common):
+        return f"it is, holds, or lies in the repository's own Git directory {common.as_posix()}"
+    return ""
+
+
+def misplaced_reason(plan: dict[str, Any], path: str) -> str:
+    """Why an offered orphan directory may not be deleted where it lies: it is a link or, resolved through any link,
+    inside no area the search may enter, resolved the same way; empty when it is a plain directory inside one."""
+    anchors, areas = area_anchors(plan), plan["orphan_areas"]
+    plain = is_plain_directory(Path(path))
+    if plain and any(strictly_inside(path, area) for area in searchable_areas(areas, anchors)):
+        return ""
+    if plain and any(strictly_inside(path, area) and around_root(area, anchors) for area in areas):
+        return "the worktree area it lies in is the repository's own folder or holds it"
+    return "it resolves outside the worktree areas"
+
+
+def still_untracked(services: Services, plan: dict[str, Any], path: str) -> bool:
+    """Whether the search still finds the directory, or finds a folder around it with no link between the two, such as
+    the one that held it beside a worktree this run removed; nothing in a directory found is or holds a worktree."""
+    registered = [tree.path for tree in list_worktrees(services, plan["repo_root"])]
+    found = orphan_directories(registered, plan["orphan_areas"], area_anchors(plan))
+    return any(same_path(path, outermost) or linkless_below(path, outermost) for outermost in found)
+
+
 def remove_detached(services: Services, plan: dict[str, Any], path: str, sha: str) -> bool:
     """Remove an offered detached worktree that has not moved and whose commit is still on the default branch or a
     remote branch.
@@ -2054,15 +2099,11 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
 
     True when it was deleted, or stays because it is gone, Git tracks it as a worktree or repository again, or it no
     longer holds what the sweep offered, as after a deletion that failed partway; False when deleting it failed,
-    whether it is still there or still holds that cannot be told, it no longer resolves inside a worktree area, or a
-    repository holding it tracks files in it. Just before the deletion, and before anything else is asked of it, a
-    directory that still exists must be no link and, resolved through any link, lie inside an area the search may
-    enter, resolved the same way, so the deletion never reaches a directory the search did not; then the search must
-    still find it, no repository holding it may track a file in it, as tracked_reason asks again, and last its
-    tree_digest must be the one the sweep recorded. A change made while that digest is read or the deletion runs is
-    not seen.
+    whether it is still there or still holds that cannot be told, or misplaced_reason, git_directory_reason, or
+    tracked_reason names why it may not be deleted. Where it lies is asked before anything else, so the deletion never
+    reaches a directory the search did not, and what it holds last. A change made while its tree_digest is read or the
+    deletion runs is not seen.
     """
-    areas = plan["orphan_areas"]
     try:
         present = file_presence.is_occupied(Path(path))
         file_presence.is_directory(Path(path))
@@ -2075,16 +2116,13 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
     if not present:
         record(plan, "PRESERVED", path, "no longer a directory Git does not track")
         return True
-    searchable = searchable_areas(areas, area_anchors(plan))
-    if not is_plain_directory(Path(path)) or not any(strictly_inside(path, area) for area in searchable):
-        record(plan, "PRESERVED", path, "it resolves outside the worktree areas")
+    if own := misplaced_reason(plan, path) or git_directory_reason(services, plan, path):
+        record(plan, "PRESERVED", path, own)
         return False
-    registered = [tree.path for tree in list_worktrees(services, plan["repo_root"])]
-    if not any(same_path(path, found) for found in orphan_directories(registered, areas, area_anchors(plan))):
+    if not still_untracked(services, plan, path):
         record(plan, "PRESERVED", path, "no longer a directory Git does not track")
         return True
-    tracked = tracked_reason(services, plan, path)
-    if tracked:
+    if tracked := tracked_reason(services, plan, path):
         record(plan, "PRESERVED", path, tracked)
         return False
     if (changed := changed_since_offer(plan, path)) is not None:

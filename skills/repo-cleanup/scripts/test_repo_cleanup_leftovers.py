@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import cleanup_policy
+import git_client
 import path_keys
 import repo_cleanup as rc
 from test_repo_cleanup import (
@@ -973,6 +974,118 @@ class LeftoverTests(Fixture):
         self.assertEqual((3, 1), (len(facts(lines, "DELETED_DIR")), len(facts(lines, "REMOVED"))), lines)
         self.assertFalse(group.exists())
 
+    def test_leftovers_beside_a_worktree_removed_first_are_deleted_as_confirmed(self) -> None:
+        # Without its worktree the folder is itself a directory Git does not track, the outermost the search finds.
+        group = self.area / "group"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "detached wt"), "main")
+        offered = [group / "first", group / "deeper" / "second"]
+        for leftover in offered:
+            leftover.mkdir(parents=True)
+            (leftover / "notes.txt").write_text("left\n", encoding="utf-8")
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(group / "deeper" / "detached wt"), "main")
+        _, applied = self.clean()
+        self.assertEqual(2, len(facts(applied, "ORPHAN")), applied)
+        code, lines = self.remove(group / "detached wt", group / "deeper" / "detached wt", *offered)
+        self.assertEqual([], facts(lines, "PRESERVED"), lines)
+        self.assertEqual((0, 2), (code, len(facts(lines, "DELETED_DIR"))), lines)
+        self.assertFalse(group.exists())
+
+    def cloned_at(self, root: Path) -> Path:
+        """A clone of the remote at `root` whose build and .claude folders Git ignores, each holding a file."""
+        root.parent.mkdir(parents=True, exist_ok=True)
+        git(self.root, "clone", "--quiet", str(self.remote), str(root))
+        (root / ".git" / "info").mkdir(exist_ok=True)
+        (root / ".git" / "info" / "exclude").write_text("/build/\n/.claude/\n", encoding="utf-8")
+        for folder in (root / "build", root / ".claude" / "worktrees" / "leftover"):
+            folder.mkdir(parents=True)
+            (folder / "kept.txt").write_text("kept\n", encoding="utf-8")
+        return root
+
+    def swept(self, target: Path) -> tuple[Path, list[str]]:
+        """The plan and the lines of a sweep of the repository named by its absolute path."""
+        code, lines = self.invoke("sweep", "--repos-root", str(self.repos), str(target))
+        self.assertEqual(0, code, lines)
+        return Path(facts(lines, "PLAN")[0][0]), lines
+
+    def confirm_as_offered(self, plan_file: Path, *paths: Path) -> tuple[int, list[str]]:
+        """Confirm paths on a plan that offered each, as an earlier version saved one, with what each holds now."""
+        plan = rc.load_plan(plan_file)
+        for path in paths:
+            plan["events"].append(["ORPHAN", path.as_posix()])
+            plan.setdefault("orphan_digests", {})[path.as_posix()] = rc.tree_digest(path)
+        rc.save_plan(plan_file, plan)
+        named = [argument for path in paths for argument in ("--path", str(path))]
+        return self.invoke("remove-directory", "--plan", str(plan_file), *named)
+
+    def test_a_repository_in_the_worktree_area_named_after_it_keeps_its_git_directory_and_its_own_folders(self) -> None:
+        shared = self.repos / "Worktrees"
+        link = self.root / "linked" / "through"
+        link.parent.mkdir()
+        cases = {
+            "the area is the root": (self.cloned_at(shared / "tool"), shared / "tool"),
+            "the area holds the root": (self.cloned_at(shared / "held" / "held"), shared / "held" / "held"),
+            "the root is reached through a link": (self.cloned_at(shared / "through"), link),
+        }
+        link_directory(shared / "through", link)
+        (shared / "held" / "beside").mkdir()
+        for name, (root, target) in cases.items():
+            with self.subTest(name):
+                plan_file, lines = self.swept(target)
+                offered = [fields[0] for fields in facts(lines, "ORPHAN")]
+                self.assertEqual([(target / ".claude" / "worktrees" / "leftover").as_posix()], offered, lines)
+                own = [shared / root.relative_to(shared) / folder for folder in (".git", "build")]
+                code, lines = self.confirm_as_offered(plan_file, *own)
+                self.assertEqual(1, code, lines)
+                self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+                why = "the worktree area it lies in is the repository's own folder or holds it"
+                self.preserved(lines, *((folder, why) for folder in own))
+                self.assertTrue((root / "build" / "kept.txt").is_file())
+                self.assertEqual("main", git(root, "branch", "--show-current"))
+                leftover = target / ".claude" / "worktrees" / "leftover"
+                code, lines = self.invoke("remove-directory", "--plan", str(plan_file), "--path", str(leftover))
+                self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+
+    def test_a_git_directory_kept_in_the_worktree_area_is_never_offered_or_deleted_nor_what_holds_or_lies_in_it(
+        self,
+    ) -> None:
+        store = self.area / "stores" / "store"
+        store.parent.mkdir(parents=True)
+        (self.clone / ".git").rename(store)
+        link_directory(store, self.clone / ".git")
+        plan_file, lines = self.swept(self.clone)
+        self.assertEqual([], facts(lines, "ORPHAN"), lines)
+        why = f"it is, holds, or lies in the repository's own Git directory {store.as_posix()}"
+        paths = (store.parent, store, store / "refs")
+        # Git lists the moved directory as the main worktree, so the search passes it by; were it to name one, the
+        # offer still refuses it.
+        named = [path.as_posix() for path in paths]
+        with mock.patch.object(rc, "orphan_search", return_value=(named, [])):
+            _, applied = self.clean()
+        self.assertEqual([], facts(applied, "ORPHAN"), applied)
+        self.preserved(applied, *((path, why) for path in paths))
+        code, lines = self.confirm_as_offered(plan_file, *paths)
+        self.assertEqual(1, code, lines)
+        self.assertEqual([], facts(lines, "DELETED_DIR"), lines)
+        self.preserved(lines, *((path, why) for path in paths))
+        self.assertEqual("main", git(self.clone, "branch", "--show-current"))
+
+    def test_a_directory_is_kept_when_git_cannot_say_where_the_repository_s_git_directory_is(self) -> None:
+        stale = self.offered_leftover()
+        plan = rc.load_plan(self.plan_file)
+        services = rc.Services(gh=self.github)
+        failure = git_client.GitError("git rev-parse failed: no answer")
+        output = io.StringIO()
+        with (
+            mock.patch.object(services.git, "rev_parse_path", side_effect=failure),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertFalse(rc.delete_orphan(services, plan, stale.as_posix()))
+        self.preserved(
+            output.getvalue().splitlines(),
+            (stale, "could not ask Git where the repository's own Git directory is: git rev-parse failed: no answer"),
+        )
+        self.assertTrue((stale / "notes.txt").is_file())
+
     def test_an_offered_directory_around_a_deleted_one_no_longer_holds_what_was_offered(self) -> None:
         outer = self.offered_leftover("outer")
         inner = outer / "src"
@@ -980,9 +1093,7 @@ class LeftoverTests(Fixture):
         plan["events"].append(["ORPHAN", inner.as_posix()])
         plan["orphan_digests"][inner.as_posix()] = rc.tree_digest(inner)
         rc.save_plan(self.plan_file, plan)
-        found = [outer.as_posix(), inner.as_posix()]
-        with mock.patch.object(rc, "orphan_directories", return_value=found):
-            code, lines = self.remove(inner, outer)
+        code, lines = self.remove(inner, outer)
         self.assertEqual(0, code, lines)
         self.same(inner, facts(lines, "DELETED_DIR")[0][0])
         self.preserved(lines, (outer, NO_LONGER_OFFERED))
