@@ -228,7 +228,7 @@ ascii_line() {
   local shown
   shown=$(printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' ' ' | LC_ALL=C tr -s ' ' | sed -e 's/^ //' -e 's/ $//')
   if [ "${#shown}" -gt 500 ]; then
-    shown=${shown:$((${#shown} - 500))}
+    shown=${shown: -500}
     shown="...${shown# }"
   fi
   printf '%s' "$shown"
