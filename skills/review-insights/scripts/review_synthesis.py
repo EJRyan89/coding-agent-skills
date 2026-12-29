@@ -62,6 +62,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from name_lists import listed_names
 from path_containment import resolved_path
+from review_analyzers import rule_key, tool_key
 from review_config import safe_repository_path
 from review_guard import (
     RUN_FILE,
@@ -874,7 +875,7 @@ def _category_lines(analyzed: Analyzed) -> list[dict[str, Any]]:
 
 
 def custom_rule_key(tool: str, rule: str) -> str:
-    return f"{tool} {rule}".casefold()
+    return f"{tool_key(tool)} {rule_key(rule)}"
 
 
 def _custom_rule_lines(analyzed: Analyzed) -> list[dict[str, Any]]:
