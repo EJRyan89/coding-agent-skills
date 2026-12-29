@@ -218,6 +218,7 @@ from review_shared_paths import SearchError as SharedPathSearchError
 from review_shared_paths import gather as gather_shared_paths
 from review_snapshot import (
     ChangeRead,
+    DocumentDiffs,
     PullDiff,
     _base_reader,
     _document_diffs,
@@ -226,6 +227,7 @@ from review_snapshot import (
     _snapshot,
     _snapshot_reads,
     _write_diff,
+    settle_left_out,
 )
 from review_source import source_commands
 from review_specialists import (
@@ -1119,7 +1121,7 @@ def _prepare_run(
                 reads,
                 review.unreviewed_suffixes,
             )
-        documents, patches = _document_diffs(
+        documents, patches, whole = _document_diffs(
             diff_path,
             parsed,
             manifest,
@@ -1127,7 +1129,9 @@ def _prepare_run(
             _base_reader(repository_path, repository, pull, services),
             notes,
             patches,
-        ) or ({}, patches)
+            omitted,
+        ) or DocumentDiffs({}, patches)
+        gaps, omitted = settle_left_out(gaps, omitted, whole, notes)
         lazy = SNAPSHOT_FETCHABLE in manifest
         # The Copilot CLI host starts in a process of its own, so it checks the snapshot against this stamp.
         stamp = (

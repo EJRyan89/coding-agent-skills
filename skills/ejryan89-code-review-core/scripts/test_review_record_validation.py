@@ -1816,6 +1816,12 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "file",
     ),
     (
+        "coverage reason path",
+        _set((*REVIEW, "coverage"), {"unavailable_sources": ["a"], "unavailable_reasons": {"": "binary"}}),
+        F,
+        _wrong("a key of record.review.coverage.unavailable_reasons", TEXT, ""),
+    ),
+    (
         "coverage uncovered files",
         _set((*REVIEW, "coverage"), {"unavailable_sources": [], "uncovered_files": "a"}),
         F,

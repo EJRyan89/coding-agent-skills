@@ -3314,8 +3314,10 @@ def _check_finding(
     if "analyzer" in finding and (error := _analyzer_error(finding["analyzer"], listed, f"{path}.analyzer", file)):
         raise SpecialistError(f"{name}: finding {index} analyzer {error}")
     on_binary = line == BINARY_ANCHOR_LINE and file in role.get("binaries", ())
-    left_out = line >= 1 and file in role.get("left_out", ())
-    if not (on_binary or left_out) and (file not in role["files"] or str(line) not in added.get(file, {})):
+    is_added = file in role["files"] and str(line) in added.get(file, {})
+    # A left-out document's extracted text is shown as added lines, each its own evidence, as any added line is.
+    left_out = not is_added and line >= 1 and file in role.get("left_out", ())
+    if not (on_binary or left_out or is_added):
         raise SpecialistError(
             f"{name}: finding {index} at line {line} of the path it names is not an added line in its files; "
             "take the path from DIFF_FILE and the line from the number shown on one of its added (+) lines"

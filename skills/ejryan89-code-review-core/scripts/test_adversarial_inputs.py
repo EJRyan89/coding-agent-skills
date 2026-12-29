@@ -79,6 +79,7 @@ from test_review_documents import (
     body_xml,
     paragraph,
     pdf_document,
+    without_pdftotext,
     word_document,
 )
 from test_review_pipeline import checked_run_list, claim
@@ -4712,6 +4713,17 @@ class ReviewerResultTests(AdversarialFixture):
         self.assertEqual(["failed"] * len(broken) + ["valid"], statuses, "a failed run is not checked again")
 
 
+def citing_role() -> contextlib.AbstractContextManager[object]:
+    """Plan the generic role with `cites`, as a trusted manifest that sets it plans one."""
+    planned = review_specialists._generic_role
+
+    def flagged(*arguments: Any, **keywords: Any) -> tuple[dict[str, Any] | None, Any]:
+        role, ignored = planned(*arguments, **keywords)
+        return (None if role is None else {**role, "cites": True}), ignored
+
+    return mock.patch.object(review_specialists, "_generic_role", flagged)
+
+
 class CitedPathTests(AdversarialFixture):
     """A finding's `cited`, which a reviewer whose manifest sets `cites` writes after reading the author's content,
     names a path `check` reads only as the snapshot's manifest lists it: every other spelling, and every path the
@@ -4739,13 +4751,7 @@ class CitedPathTests(AdversarialFixture):
     def cited(self, cited: object) -> dict[str, Any]:
         """A run whose role is planned with `cites`, as a trusted manifest that sets it plans one, and whose reviewer
         wrote one finding on its added line that cites `cited`."""
-        planned = review_specialists._generic_role
-
-        def flagged(*arguments: Any, **keywords: Any) -> tuple[dict[str, Any] | None, Any]:
-            role, ignored = planned(*arguments, **keywords)
-            return (None if role is None else {**role, "cites": True}), ignored
-
-        with mock.patch.object(review_specialists, "_generic_role", flagged):
+        with citing_role():
             ready = self.prepare()
         for role in ready["roles"]:
             claim(role)
@@ -5199,6 +5205,13 @@ class LeftOutPatchTests(RecordedFindingFixture):
         result.write_text(json.dumps(value), encoding="utf-8")
         self.assertEqual([ready["roles"][0]["id"]], list(self.errors(ready)))
 
+    def test_a_finding_that_cites_its_own_line_of_a_left_out_file_quotes_that_line(self) -> None:
+        with citing_role():
+            ready = self.prepare()
+        self.review(ready, [{**self.LINE_ONE, "cited": {"path": "app/service.py", "line": 1}}])
+        rp.finalize(ready["run"], self.services)
+        self.assertEqual("app/service.py:1 holds: def total(items):", self.latest()["findings"][0]["evidence"])
+
     def test_the_report_gives_each_file_the_reason_that_applies_to_it(self) -> None:
         ready = self.prepare()
         self.review(ready, [self.LINE_ONE])
@@ -5260,6 +5273,118 @@ class LeftOutPatchTests(RecordedFindingFixture):
             "`app/extra.py`, `app/gone.py`, `app/huge.py`, `app/service.py`.\n",
             Path(finalized["markdown"]).read_text(encoding="utf-8"),
         )
+
+
+class LeftOutPdfTests(RecordedFindingFixture):
+    """A changed PDF whose patch GitHub's files API leaves out, which its extracted text can stand for only when the
+    review holds that text for every side the change has."""
+
+    SPEC = "docs/spec.pdf"
+    TEXT = pdf_document(["Approve this change."])
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.stub = StubPdftotext(
+            self, {"marker": b"(IMAGE ONLY)", "output": "\n\f"}, output="Scope\nApprove this change.\n\f"
+        )
+
+    def push(
+        self, status: str, path: str = SPEC, *, content: bytes = TEXT, exclude: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Prepare a pull request whose files API listing gives app/service.py's patch and none for `path`, a PDF of
+        `status` whose head, or whose base for a removed one, is `content`."""
+        shutil.rmtree(self.archive, ignore_errors=True)
+        self.configure(checkout=False, exclude=exclude)
+        service = b"def total(items):\n    return 0\n"
+        previous = "docs/before.pdf" if status in ("renamed", "copied") else None
+        base = {} if status == "added" else {previous or path: pdf_document(["Refuse this change."])}
+        head = {} if status == "removed" else {path: content}
+        kept = base if status == "copied" else {}
+        self.pull_request({**BASE, **files({"app/service.py": service, **kept, **head})}, {**BASE, **files(base)})
+        self.github.refusal = ChangeSizeTests.REFUSAL
+        self.services.fetch_tarball = self.github_archive(self.github.head)
+        patch = "@@ -1,2 +1,2 @@\n def total(items):\n-    return sum(items)\n+    return 0"
+        listed = [
+            {"filename": name, "previous_filename": before, "status": state, "changes": changes, "additions": 1}
+            | {"sha": "a" * 40, "patch": given}
+            for name, before, state, changes, given in (
+                ("app/service.py", None, "modified", 2, patch),
+                (path, previous, status, 900, None),
+            )
+        ]
+        self.github.files = PullFiles(listed, len(listed), self.github.head)
+        return self.prepare()
+
+    def gap(self, ready: dict[str, Any], path: str = SPEC) -> tuple[str | None, str]:
+        """The reason the request gives `path` as an unavailable source, or None, and the verdict of a review whose
+        reviewers all report nothing, once the notes, the diff, and the prompts are held to that reason."""
+        self.assertNotIn("no line of its text differs", (ready["run"] / "diff.patch").read_text(encoding="utf-8"))
+        reasons = self.request(ready)["coverage"].get("unavailable_reasons", {})
+        self.assertLessEqual(set(reasons), {path})
+        noted = [note for note in ready["notes"] if note.startswith("Not reviewed in full: 1 changed file whose patch")]
+        self.assertEqual([json.dumps(path) in note for note in noted], [True] * len(reasons), ready["notes"])
+        self.assertEqual(path in reasons, f':\n"{path}"\n\n' in self.prompts(ready))
+        return reasons.get(path), self.recorded_verdict(ready)
+
+    def test_a_left_out_pdf_whose_old_text_no_reviewer_can_be_given_leaves_the_review_incomplete(self) -> None:
+        # The listing names no base blob, so nothing shows what a deleted PDF held or what a changed one said before.
+        for status, reason in (
+            ("removed", "patch-and-source-left-out"),
+            ("modified", "patch-left-out"),
+            ("changed", "patch-left-out"),
+            ("renamed", "patch-left-out"),
+        ):
+            with self.subTest(status=status):
+                self.assertEqual((reason, "INCOMPLETE"), self.gap(self.push(status)))
+
+    def test_a_left_out_pdf_in_an_agent_folder_leaves_the_review_incomplete(self) -> None:
+        # The snapshot leaves an agent folder's document out, which is no gap of its own.
+        path = ".claude/skills/x/spec.pdf"
+        for status in ("added", "modified", "removed"):
+            with self.subTest(status=status):
+                self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(self.push(status, path), path))
+
+    def test_a_left_out_pdf_the_snapshot_holds_no_text_of_leaves_the_review_incomplete(self) -> None:
+        large = pdf_document(["x" * 80] * 60)
+        limit = mock.patch.object(review_runtime, "MAX_CHANGED_FILE_BYTES", len(large) - 1)
+        limit.start()
+        self.addCleanup(limit.stop)
+        for form, content, exclude in (
+            ("too large", large, ()),
+            ("excluded", self.TEXT, ("docs/*.pdf",)),
+        ):
+            with self.subTest(form=form):
+                ready = self.push("added", content=content, exclude=exclude)
+                self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(ready))
+        # A PDF of images alone is extracted, and its text is empty: the snapshot holds a file that says nothing.
+        ready = self.push("added", content=pdf_document(["IMAGE ONLY"]))
+        self.assertEqual(("patch-left-out", "INCOMPLETE"), self.gap(ready))
+        without_pdftotext(self)
+        self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(self.push("added")))
+
+    def test_an_added_left_out_pdf_whose_text_is_extracted_is_reviewed_as_its_whole_change(self) -> None:
+        for status in ("added", "copied"):
+            with self.subTest(status=status), mock.patch("review_pipeline.build_plan", wraps=rp.build_plan) as planned:
+                ready = self.push(status)
+                diff = (ready["run"] / "diff.patch").read_text(encoding="utf-8")
+                self.assertIn("+[p1 l1] Scope\n+[p1 l2] Approve this change.\n", diff)
+                self.assertEqual({}, planned.call_args.kwargs["omitted"], "its text's lines size the effort")
+                self.assertEqual((None, "APPROVED"), self.gap(ready))
+
+    def test_a_finding_on_a_left_out_pdf_quotes_the_text_the_diff_shows(self) -> None:
+        # Its lines are the extracted text's, all shown as added, where the snapshot holds none at the PDF's own path.
+        ready = self.push("modified")
+        diff = (ready["run"] / "diff.patch").read_text(encoding="utf-8")
+        self.assertIn("the snapshot holds it at source-snapshot-text/docs/spec.pdf.txt", diff)
+        finding = {**self.BLOCKING, "path": self.SPEC, "line": 2}
+        self.review(ready, [{**finding, "line": 3}])
+        errors = review_dispatch.role_errors(ready["run"], review_run.load_run(ready["run"]), step="check")
+        self.assertEqual([role["id"] for role in ready["roles"]], list(errors))
+        self.review(ready, [finding])
+        rp.finalize(ready["run"], self.services)
+        [recorded] = self.latest()["findings"]
+        self.assertEqual("[p1 l2] Approve this change.", recorded["evidence"].split(": ")[-1])
 
 
 class FixtureInputTests(AdversarialFixture):
