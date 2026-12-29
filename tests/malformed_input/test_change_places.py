@@ -58,6 +58,7 @@ HELD: dict[str, tuple[str, ...]] = {
     # The synthesis files staged beside a report, written by write_report before the report itself.
     "review_synthesis.Staged.write": (f"{INSIGHTS} report",),
     "dashboard_pipeline.rewrite_config": (f"{DASHBOARD} override", f"{DASHBOARD} repository"),
+    "update_pr_dashboard._write_owned_section": (f"{DASHBOARD} update",),
     "update_pr_dashboard.update_dashboard_rows": (f"{DASHBOARD} update",),
     "audit_rules.write": ("tools/audit_rules.py",),
     "outside_review_runs.write_record": ("tools/outside_review.py record",),
