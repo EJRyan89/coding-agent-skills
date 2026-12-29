@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import override
 from unittest import mock
@@ -54,6 +55,24 @@ def link_folder(target: Path, link: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
+
+
+@contextlib.contextmanager
+def nul_resolved_as_on_windows() -> Iterator[None]:
+    """`os.path.realpath` as Windows answers a path holding a NUL: given back made absolute, or, when strict, an
+    OSError, where Linux and macOS raise ValueError. Any other path is resolved as the platform resolves it."""
+    real = os.path.realpath
+
+    def realpath(path: str | os.PathLike[str], *, strict: bool = False) -> str:
+        text = os.fspath(path)
+        if "\0" not in text:
+            return real(text, strict=strict)
+        if strict:
+            raise OSError("embedded null character")
+        return os.path.abspath(text)  # noqa: PTH100 - as Windows' realpath does
+
+    with mock.patch.object(os.path, "realpath", realpath):
+        yield
 
 
 @LINKABLE
@@ -293,15 +312,8 @@ class RefusedInTests(unittest.TestCase):
                 self.assertTrue(overlaps(self.tree, path))
 
     def test_a_nul_is_refused_where_resolving_it_raises_nothing(self) -> None:
-        # Windows' os.path.realpath gives a path holding a NUL back made absolute, where Linux's and macOS's raises.
-        real = os.path.realpath
-
-        def as_on_windows(path: str | os.PathLike[str]) -> str:
-            text = os.fspath(path)
-            return os.path.abspath(text) if "\0" in text else real(text)  # noqa: PTH100 - as Windows' realpath does
-
         outside = self.root / "elsewhere"
-        with mock.patch.object(os.path, "realpath", as_on_windows):
+        with nul_resolved_as_on_windows():
             for path, tree in ((f"{outside}\0", self.tree), (outside, f"{self.tree}\0"), (outside, Path("a\0b"))):
                 with self.subTest(path=path, tree=tree):
                     self.assertTrue(refused_in(path, tree))
