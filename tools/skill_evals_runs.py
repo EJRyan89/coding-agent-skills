@@ -777,6 +777,12 @@ def find_record(directory: Path, version: int) -> Record:
     return found[0]
 
 
+def recorded_error(completed: Completed) -> str:
+    """A run's error as the results file records it: a fixed phrase for a start that failed, whose reason may name the
+    machine's paths, and the reason itself for a stream that was cut, which names none."""
+    return completed.error if completed.cut else "Claude Code could not start"
+
+
 def run_failure(
     model: str,
     completed: Completed,
@@ -789,6 +795,7 @@ def run_failure(
 ) -> str | None:
     """Why a run counts for nothing, or None when it recorded a review on the model it was given, its reviewers on that
     model or on a model a route of the scenario's manifest pins, which the pipeline starts that route's reviewer on.
+    A run whose stream was cut counts for nothing whatever it recorded, since what was cut may name another model.
     With `recorded`, the reason as the results file records it: why the record is missing, why Claude Code could not
     start, and each denied command, which may name the machine's paths, are each a fixed phrase; `absent` is the
     phrase for a missing record, NO_REVIEW or a synthesis run's NO_SYNTHESIS."""
@@ -797,7 +804,7 @@ def run_failure(
     if missing is not None:
         reasons = [absent if recorded else missing]
         if completed.error:
-            reasons.append("Claude Code could not start" if recorded else completed.error)
+            reasons.append(recorded_error(completed) if recorded else completed.error)
         elif completed.timed_out:
             reasons.append(f"timed out after {timeout:g} seconds")
         elif completed.returncode != 0:
@@ -809,6 +816,8 @@ def run_failure(
                 exited if recorded else f"{exited}: {said}" if said else f"{exited} and printed nothing on stderr"
             )
         return "; ".join([*reasons, *problems])
+    if completed.cut:
+        return completed.error or f"timed out after {timeout:g} seconds"
     if not reviewers:
         return "no reviewer subagent ran, so the record is not the model's"
     pinned = [identifier for identifier in pinned_models(pins) if identifier != MODELS[model]]
@@ -943,7 +952,7 @@ def trigger_failure(model: str, completed: Completed, timeout: float, skill: str
     or None. Its exit code is not read, since the turn limit that stops a session after it starts a skill is the
     evaluation's own. A stream in a shape this does not read raises StreamError."""
     if completed.error:
-        return completed.error, "Claude Code could not start", RUN
+        return completed.error, recorded_error(completed), RUN
     if completed.timed_out:
         return f"timed out after {timeout:g} seconds", f"timed out after {timeout:g} seconds", RUN
     listed, _ = runtime_canary.claude_stream(completed.stdout)

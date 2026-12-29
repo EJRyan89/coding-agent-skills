@@ -64,6 +64,14 @@ if mode == "launcher":
     waiter += "    time.sleep(0.1)\\nelse:\\n    open(sys.argv[1] + '.unreleased', 'w').close()\\n"
     subprocess.Popen([sys.executable, "-c", waiter, sys.argv[2]], cwd=tempfile.gettempdir())
     sys.exit(0)
+if mode == "flood":
+    # A line that never ends, until the client stops reading.
+    while True:
+        sys.stdout.write("x" * 65536)
+        sys.stdout.flush()
+if mode == "stderrflood":
+    sys.stderr.write("noise\\n" * 50000 + "boom: \u20ac" + "y" * 1000 + "\\n")
+    sys.exit(3)
 if mode == "exit":
     print("boom: missing dependency", file=sys.stderr)
     sys.exit(3)
@@ -99,6 +107,14 @@ for line in sys.stdin.buffer:
     if message.get("method") == "initialize":
         if mode == "error":
             reply = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "nope"}}
+        elif mode == "longerror":
+            reply = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "n" * 1000}}
+        elif mode == "longkey":
+            repeated = '"' + "k" * 1000 + '": 1'
+            print('{"jsonrpc": "2.0", "id": 1, "result": {}, ' + repeated + ", " + repeated + "}", flush=True)
+            continue
+        elif mode == "longversion":
+            reply = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "v" * 1000}}
         else:
             capabilities = {} if mode == "notools" else {"tools": {}}
             if mode == "unparseable":
@@ -233,6 +249,13 @@ def test_the_cursor_limit_is_the_one_the_usage_and_the_skill_s_limitations_name(
     assert "a nextCursor over 4096 characters" in " ".join((mcp_handshake.__doc__ or "").split())
     limitations = Path(mcp_handshake.__file__).resolve().parents[1] / "references" / "known-limitations.md"
     assert "`tools/list returned a nextCursor over 4096 characters`" in limitations.read_text(encoding="utf-8")
+
+
+def test_the_line_limit_is_the_one_the_usage_and_the_skill_s_limitations_name() -> None:
+    assert mcp_handshake.MAX_LINE_MIB == 16
+    assert "a line over 16 MiB" in " ".join((mcp_handshake.__doc__ or "").split())
+    limitations = Path(mcp_handshake.__file__).resolve().parents[1] / "references" / "known-limitations.md"
+    assert "`the server wrote a line over 16 MiB`" in limitations.read_text(encoding="utf-8")
 
 
 def test_the_skill_names_each_line_the_handshake_prints_as_it_prints_it() -> None:
@@ -585,6 +608,54 @@ class HandshakeTests(unittest.TestCase):
         self.assertEqual(
             "HANDSHAKE_FAILED missing source=.mcp.json command not found: no-such-mcp-command-for-tests", lines[2]
         )
+
+    def test_a_line_over_the_limit_fails_that_server_and_the_next_still_runs(self) -> None:
+        servers: dict[str, object] = {"flood": self._stdio("flood"), "ok": self._stdio("ok")}
+        self._write(".mcp.json", "mcpServers", servers)
+        with mock.patch.object(mcp_handshake, "MAX_LINE_MIB", 1):
+            code, lines = self._run()
+        self.assertEqual(1, code)
+        self.assertEqual("HANDSHAKE_FAILED flood source=.mcp.json the server wrote a line over 1 MiB", lines[0])
+        self.assertEqual(["HANDSHAKE_OK ok source=.mcp.json protocol=2025-06-18 tools=2"], lines[1:])
+
+    def test_a_line_is_over_the_limit_one_byte_past_it(self) -> None:
+        limit = mcp_handshake.MAX_LINE_MIB * 1024 * 1024
+        reply = b'{"jsonrpc": "2.0", "id": 1, "result": {}}'
+        for length, refused in ((limit, False), (limit + 1, True)):
+            with self.subTest(length=length):
+                line = reply + b" " * (length - len(reply) - 1) + b"\n"
+                running = mock.Mock(spec=bounded_process.Streaming)
+                running.readline.side_effect = io.BytesIO(line).readline
+                session = mcp_handshake.Session(running)
+                if refused:
+                    with self.assertRaisesRegex(RuntimeError, r"^the server wrote a line over 16 MiB$"):
+                        session.response(1, "initialize")
+                else:
+                    self.assertEqual({}, session.response(1, "initialize"))
+
+    def test_a_server_that_floods_stderr_is_quoted_by_the_start_of_its_last_line_and_says_it_is_cut(self) -> None:
+        self._write(".mcp.json", "mcpServers", {"crash": self._stdio("stderrflood")})
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "utf-8"}):
+            code, lines = self._run()
+        self.assertEqual(1, code)
+        said = "boom: \u20ac" + "y" * 1000
+        self.assertEqual(
+            [f"HANDSHAKE_FAILED crash source=.mcp.json server exited before responding: {said[:500]}..."], lines
+        )
+
+    def test_a_long_value_a_server_answers_with_is_cut_and_says_so(self) -> None:
+        for mode, opening in (
+            ("longerror", 'server returned an error: {"code": -32600, "message": "nnn'),
+            ("longversion", 'server chose unsupported protocol version "vvv'),
+            ("longkey", "the server's response to initialize was refused: the JSON repeats the key 'kkk"),
+        ):
+            with self.subTest(mode):
+                self._write(".mcp.json", "mcpServers", {"long": self._stdio(mode)})
+                code, lines = self._run()
+                self.assertEqual((1, 1), (code, len(lines)))
+                self.assertTrue(lines[0].startswith(f"HANDSHAKE_FAILED long source=.mcp.json {opening}"), lines[0])
+                self.assertTrue(lines[0].endswith("..."), lines[0][-40:])
+                self.assertLess(len(lines[0]), 700)
 
     def test_a_server_gone_before_the_first_write_reports_its_exit(self) -> None:
         # Force the race CI hit: the server exits before initialize is written, so the write itself fails.

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import flat_output
+from flat_text import REASON_BYTES
 
 
 def run(form: str, given: bytes) -> tuple[int, str]:
@@ -51,6 +52,48 @@ class LinesTests(unittest.TestCase):
 
     def test_nothing_is_one_empty_line(self) -> None:
         self.assertEqual((0, "\n"), run("lines", b""))
+
+
+class ReasonTests(unittest.TestCase):
+    def test_a_reason_of_ordinary_length_is_what_line_prints(self) -> None:
+        for given in (b"", b" \n\t\n", b"error: \x1b[31mred\x1b[0m\r\n  one\n\ntwo\n", b"a \xff b", b"y" * 500):
+            with self.subTest(given=given[:40]):
+                self.assertEqual(run("line", given), run("reason", given))
+
+    def test_a_longer_reason_is_its_start_and_says_it_was_cut(self) -> None:
+        self.assertEqual((0, "y" * 500 + "...\n"), run("reason", b"y" * 501))
+
+    def test_no_more_than_the_limit_is_read_and_a_cut_there_is_said(self) -> None:
+        for given, reason in (
+            # Whitespace alone up to the limit, so what follows it is not read.
+            (b"error" + b" " * REASON_BYTES + b"lost", "error..."),
+            # A character the limit falls inside is left out rather than shown as a replacement character.
+            (b"error" + b" " * (REASON_BYTES - 6) + "\u20ac".encode(), "error..."),
+        ):
+            stdin = io.BytesIO(given)
+            output = io.StringIO()
+            with (
+                mock.patch.object(sys, "stdin", SimpleNamespace(buffer=stdin)),
+                contextlib.redirect_stdout(output),
+            ):
+                self.assertEqual(0, flat_output.main(["reason"]))
+            self.assertEqual(reason + "\n", output.getvalue())
+            self.assertLessEqual(stdin.tell(), REASON_BYTES + 1)
+
+    def test_the_end_form_keeps_what_a_program_said_last(self) -> None:
+        for given, reason in (
+            (b"", ""),
+            (b"one\n  two\n", "one two"),
+            (b"x" * 600 + b" last\n", "..." + "x" * 495 + " last"),
+            # Far past the limit, in more reads than one, and with a character the limit falls inside.
+            (b"x" * (3 * REASON_BYTES) + b" last\n", "..." + "x" * 495 + " last"),
+            (b"lost" + "\u20ac".encode() + b" " * (REASON_BYTES - 6) + b"last", "...last"),
+        ):
+            with self.subTest(given=given[:20], length=len(given)):
+                self.assertEqual((0, reason + "\n"), run("reason-end", given))
+
+    def test_a_text_of_exactly_the_limit_is_not_cut(self) -> None:
+        self.assertEqual((0, "error \ufffd\n"), run("reason", b"error" + b" " * (REASON_BYTES - 6) + b"\xe2"))
 
 
 class UsageTests(unittest.TestCase):

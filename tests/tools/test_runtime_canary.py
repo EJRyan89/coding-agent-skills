@@ -774,6 +774,38 @@ class RunProcessTests(unittest.TestCase):
         )
         self.assertRegex(completed.error, f"^cannot run {re.escape(forward(missing))}: .+")
 
+    def test_a_stream_over_the_limit_is_kept_up_to_it_and_named_as_the_reason_the_run_shows_nothing(self) -> None:
+        self.assertEqual(64, runtime_canary.OUTPUT_LIMIT_MIB)
+        size = 1024 * 1024 + 1
+        for named, program in (
+            ("stdout", f"import sys; sys.stdout.write('x' * {size}); sys.stderr.write('y' * 5)"),
+            ("stderr", f"import sys; sys.stderr.write('x' * {size}); sys.stdout.write('y' * 5)"),
+        ):
+            with self.subTest(named), mock.patch.object(runtime_canary, "OUTPUT_LIMIT_MIB", 1):
+                completed = RUN_PROCESS([sys.executable, "-c", program], self.root, dict(os.environ), 60)
+                self.assertEqual(f"it wrote over 1 MiB to {named}, and the rest was not read", completed.error)
+                self.assertTrue(completed.cut)
+                self.assertEqual((0, False), (completed.returncode, completed.timed_out))
+                cut, whole = (completed.stdout, completed.stderr)[:: 1 if named == "stdout" else -1]
+                self.assertEqual("yyyyy", whole)
+                self.assertEqual("x" * (size - 1), cut[: size - 1])
+                self.assertEqual("[output cut: 1 bytes past the first 1048576 not kept]", cut[size - 1 :].strip())
+
+    def test_a_stream_of_exactly_the_limit_is_whole(self) -> None:
+        program = "import sys; sys.stdout.write('x' * (1024 * 1024))"
+        with mock.patch.object(runtime_canary, "OUTPUT_LIMIT_MIB", 1):
+            completed = RUN_PROCESS([sys.executable, "-c", program], self.root, dict(os.environ), 60)
+        self.assertEqual(Completed(0, "x" * 1024 * 1024, ""), completed)
+
+    def test_a_run_cut_and_out_of_time_still_reports_the_time_limit(self) -> None:
+        cut = b"x" * (1024 * 1024 + 60)
+        with (
+            mock.patch.object(runtime_canary, "OUTPUT_LIMIT_MIB", 1),
+            mock.patch.object(runtime_canary, "run_bounded", side_effect=subprocess.TimeoutExpired(["x"], 5, cut, b"")),
+        ):
+            completed = RUN_PROCESS(["x"], self.root, {}, 5)
+        self.assertEqual(Completed(-1, cut.decode(), "", timed_out=True, cut=True), completed)
+
     def test_output_reads_back_as_text_with_line_feeds(self) -> None:
         program = "import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\n\\xff'); sys.stderr.write('warn')"
         completed = RUN_PROCESS([sys.executable, "-c", program], self.root, dict(os.environ), 60)

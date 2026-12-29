@@ -9,6 +9,7 @@ parser rather than the seal check.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -378,15 +379,15 @@ class _ServerOutput:
     """An MCP server's stdout as the session reads it, a line at a time, from the case's bytes; an exited server."""
 
     def __init__(self, output: bytes) -> None:
-        self.lines = output.splitlines(keepends=True)
+        self.output = io.BytesIO(output)
 
-    def readline(self) -> bytes:
-        return self.lines.pop(0) if self.lines else b""
+    def readline(self, limit: int | None = None) -> bytes:
+        return self.output.readline(-1 if limit is None else limit)
 
     def wait(self) -> int:
         return 0
 
-    def errors(self) -> bytes:
+    def errors(self, limit: int, *, end: bool = False) -> bytes:
         return b""
 
 

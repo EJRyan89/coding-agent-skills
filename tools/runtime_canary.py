@@ -428,6 +428,8 @@ except Exception:
 # The value a bare --changed-since takes: an object no command line can give, so an empty REF, as an unset variable
 # passes, is refused rather than read as the option given bare.
 LAST_RELEASE = object()
+# The most of each of a runtime's output streams a run keeps, in MiB, far past the event stream of any session here.
+OUTPUT_LIMIT_MIB = 64
 # Commands whose program the commands reader cannot read, by the scope that starts them, and why.
 COMMANDS_ALLOWED = {
     "run_process": "starts the runtime command line its caller builds from a located runtime",
@@ -498,8 +500,11 @@ class Completed:
     stderr: str
     timed_out: bool = False
     # Why the run has no exit status of its own: the program could not start, as when an update moved it away, or
-    # the processes it started could not be held or ended. Empty for a run that ended by itself or timed out.
+    # the processes it started could not be held or ended; or, for a run that ended by itself, which stream was `cut`.
+    # Empty for any other run that ended by itself, and for one that timed out.
     error: str = ""
+    # Whether a stream held more than was read, so what the run did is not all known.
+    cut: bool = False
 
 
 # Runs a program and returns what it did, a failure to start it included, and never raises for the run itself.
@@ -520,7 +525,11 @@ def run_process(
     The run is ejryan89-skill-core's bounded one in a process tree, so its limit and an interrupt end every process it
     started, such as the runtime a launcher script like npm's codex.cmd starts, which a kill of the launcher alone would
     leave running with its model session, and its output goes to files, which nothing waits on such a process to close.
+    At most OUTPUT_LIMIT_MIB of each stream is read back from them, and a run that ended having written more is one
+    whose `error` names the stream; one that timed out is still a timeout, its stream ending with the note of the cut.
     """
+    # A stream that was cut holds the limit and the note run_bounded ends it with, so it alone is longer than the limit.
+    limit = OUTPUT_LIMIT_MIB * 1024 * 1024
     try:
         finished = run_bounded(
             arguments,
@@ -528,13 +537,20 @@ def run_process(
             cwd=cwd,
             env=environment,
             input_bytes=input_bytes,
+            output_limit=limit,
             tree=platform_support.process_tree(),
         )
     except subprocess.TimeoutExpired as exc:
-        return Completed(-1, text(exc.stdout), text(exc.stderr), timed_out=True)
+        cut = any(len(kept or b"") > limit for kept in (exc.stdout, exc.stderr))
+        return Completed(-1, text(exc.stdout), text(exc.stderr), timed_out=True, cut=cut)
     except OSError as exc:
         return Completed(-1, "", "", error=f"cannot run {forward(arguments[0])}: {exc.strerror or exc}")
-    return Completed(finished.returncode, text(finished.stdout), text(finished.stderr))
+    cut_streams = [
+        name for name, kept in (("stdout", finished.stdout), ("stderr", finished.stderr)) if len(kept) > limit
+    ]
+    error = f"it wrote over {OUTPUT_LIMIT_MIB} MiB to {' and '.join(cut_streams)}, and the rest was not read"
+    stdout, stderr = text(finished.stdout), text(finished.stderr)
+    return Completed(finished.returncode, stdout, stderr, error=error if cut_streams else "", cut=bool(cut_streams))
 
 
 def forward(path: str | os.PathLike[str]) -> str:

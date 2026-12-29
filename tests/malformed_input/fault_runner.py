@@ -258,7 +258,7 @@ class FaultedStream:
         self._end()
         return GIT_EXIT
 
-    def errors(self) -> bytes:
+    def errors(self, limit: int, *, end: bool = False) -> bytes:
         return b"" if self.times_out else GIT_FAILURE
 
 

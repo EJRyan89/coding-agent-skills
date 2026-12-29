@@ -170,12 +170,16 @@ expect_not_deployed "release commit unreadable"
 # A release_tags.py that prints nothing is named as one, never with an empty reason, whether it is asked for the release
 # reaching a commit or for the releases naming the update's own pin; one that fails on stderr alone, here an import that
 # fails, is named with its stderr, and one that exits nonzero printing nothing at all is named with its exit status.
+# Python states its error last, so one that says more than a reason holds is named by its end, after "...", and one whose
+# answer is longer than that by the answer's start.
 # Each stops the update before anything is merged or deployed.
 begin_case 'release_tags.py answers nothing'
 for BROKEN in "release|reaching origin/main: release_tags.py printed nothing|" \
   "release|reaching origin/main: release_tags.py exited 3 and printed nothing|raise SystemExit(3)" \
   "main|naming the pinned commit |" \
-  "release|reaching origin/main: Traceback (most recent call last): |import not_a_module_anywhere"; do
+  "release|reaching origin/main: Traceback (most recent call last): |import not_a_module_anywhere" \
+  "release|reaching origin/main: said ...yyy|import sys; print('said'); sys.exit('y' * 200000 + ' last words')" \
+  "release|reaching origin/main: said yyy|print('said ' + 'y' * 200000)"; do
   CHANNEL=${BROKEN%%|*}
   REST=${BROKEN#*|}
   new_clone
@@ -194,6 +198,14 @@ for BROKEN in "release|reaching origin/main: release_tags.py printed nothing|" \
   SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" "$CHANNEL"
   expect_failed "$EXPECTED" "release_tags.py answers nothing on $CHANNEL"
   case "$EXPECTED" in
+    *"said ...yyy")
+      [[ "$OUTPUT" == *"yyy last words" ]] && [ "${#OUTPUT}" -lt 700 ] ||
+        fail "release_tags.py floods stderr: not named by the end of it: ${OUTPUT:0:900}"
+      ;;
+    *": said yyy")
+      [ "$OUTPUT" = "$EXPECTED$(head -c 492 /dev/zero | tr '\0' y)..." ] ||
+        fail "release_tags.py floods its answer: not named by the start of it: ${OUTPUT:0:900}"
+      ;;
     *"Traceback (most recent call last): ")
       [[ "$OUTPUT" == *"ModuleNotFoundError: No module named 'not_a_module_anywhere'" ]] ||
         fail "release_tags.py fails on stderr alone: its stderr is not the reason: $OUTPUT"
@@ -205,14 +217,18 @@ done
 
 # Where the platform has user ids, a private_folder.py that prints nothing is named as one: one that exits 0 named no
 # temporary directory, and one that fails on stderr alone, here an import that fails, leaves that stderr on the
-# update's own stderr, since no temporary file can keep it yet. Either stops the update before anything is run.
+# update's own stderr, since no temporary file can keep it yet. Either stops the update before anything is run. One that
+# prints more than a reason holds is named by the start of it.
 case "${OSTYPE:-}" in
   msys* | cygwin*) ;;
   *)
     begin_case 'private_folder.py answers nothing'
     NAMED_NONE="FAILED private_folder.py named no temporary directory: private_folder.py printed nothing"
     EXITED="FAILED cannot make update.sh's temporary files: private_folder.py exited 1 and printed nothing on stdout"
-    for BROKEN in "$NAMED_NONE|" "$EXITED|import not_a_module_anywhere"; do
+    CUT="$(head -c 500 /dev/zero | tr '\0' y)..."
+    for BROKEN in "$NAMED_NONE|" "$EXITED|import not_a_module_anywhere" \
+      "${NAMED_NONE%private_folder.py printed nothing}$CUT|print('y' * 200000)" \
+      "${EXITED%%private_folder.py exited*}${CUT:7}|import sys; print('FAILED ' + 'y' * 200000); sys.exit(1)"; do
       new_clone
       INSTALLED_SKILLS="$FIXTURE/installed (private_folder $(cksum <<<"$BROKEN" | cut -d' ' -f1))/skills"
       install_update "$INSTALLED_SKILLS"
@@ -220,7 +236,7 @@ case "${OSTYPE:-}" in
       SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" main
       expect_status 1 "private_folder.py answers nothing"
       [ "$OUTPUT" = "${BROKEN%%|*}" ] || fail "private_folder.py answers nothing: got: $OUTPUT"
-      if [ -z "${BROKEN#*|}" ]; then
+      if [[ "${BROKEN#*|}" != *not_a_module_anywhere ]]; then
         expect_no_stderr "private_folder.py answers nothing"
       else
         grep -q -F -e "ModuleNotFoundError: No module named 'not_a_module_anywhere'" "$FIXTURE/stderr" ||
@@ -331,6 +347,17 @@ NOT_STARTED="FAILED $STARTED cannot start: it exited 49: Python was not found; r
 expect_nothing_run "Python cannot start"
 [ -z "$(ls -A "$FIXTURE/python tmp")" ] ||
   fail "Python cannot start: temporary copy left behind: $(ls -A "$FIXTURE/python tmp")"
+# One that says more than a reason holds is named by the end of it, where Python states its error, after "...".
+for NAME in python python3; do
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "{ head -c 200000 /dev/zero | tr '\\0' y; echo ' last words'; } >&2" 'exit 1' >"$NO_PYTHON/$NAME"
+done
+TMPDIR="$FIXTURE/python tmp" PATH="$NO_PYTHON:$PATH" run_subject "$CLONE" main
+expect_status 1 "Python floods its errors"
+expect_no_stderr "Python floods its errors"
+[ "$OUTPUT" = "FAILED $STARTED cannot start: it exited 1: ...$(head -c 489 /dev/zero | tr '\0' y) last words" ] ||
+  fail "Python floods its errors: got: ${OUTPUT:0:900}"
+expect_nothing_run "Python floods its errors"
 
 # WSL's bash cannot open a clone named by a Windows path, which is what a Windows deployment renders, so the update
 # refuses it before any step and names Git Bash; the same path outside WSL is read as any other clone path. WSL reads
