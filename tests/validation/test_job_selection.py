@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 import pytest
@@ -73,6 +74,7 @@ from suite_names import is_suite_name
 from validation_support import REPOSITORY_ROOT, relative, repository_files, write_fixture_tree
 
 from deployer import platform_support
+from tests import test_known_failure_issues, test_pull_request_base
 from tools import release_notes
 from tools.release_notes import ReleaseNotesError
 
@@ -1272,6 +1274,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/validation/test_upgrade_notes.py",
             "tests/malformed_input/test_faults.py",
             "tests/validation/test_entry_point_floor.py",
+            "tests/test_known_failure_issues.py",
+            "tests/test_pull_request_base.py",
             ".claude/skills/review-repository/scripts/test_review_repository.py",
             "tests/ai-config/test_cross_skill_contracts.py",
             "tests/malformed_input/test_malformed_input.py",
@@ -1925,3 +1929,15 @@ class ChangedSelectionFixtures(unittest.TestCase):
             {"tests/deployer/test_rendering_locking.py", "tests/deployer/test_bundles_dependencies.py"}, names
         )
         self.assertNotIn("tests/deployer/test_plan.py", names)
+
+
+@pytest.mark.parametrize("suite", [test_known_failure_issues, test_pull_request_base], ids=lambda suite: suite.__name__)
+def test_a_change_to_a_module_a_program_loads_runs_the_suite_that_pins_what_it_loads(suite: ModuleType) -> None:
+    # Each suite starts its program in a process of its own, so its imports do not show what the program loads.
+    label = relative(Path(suite.__file__ or ""))
+    assert [path for path in suite.LOADED if label not in reached_suite_patterns([path])] == []
+    # The import that both lists missed, in a folder whose every change is wide.
+    files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+    changed = ["skills/ejryan89-skill-core/scripts/executable_locator.py"]
+    direct = pre_push_direct_suites(REPOSITORY_ROOT, changed, regression_suites(), files)
+    assert label in [relative(found) for found in direct]
