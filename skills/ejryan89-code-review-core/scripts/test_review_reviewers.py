@@ -109,6 +109,15 @@ class InspectionTests(unittest.TestCase):
         self.assertIsNone(inspect("---\nname: x\n---\nReview it.\n").tools, "no list inherits every tool")
         self.assertIsNone(inspect("No frontmatter at all.\n").tools)
 
+    def test_a_null_tool_list_is_no_list_so_every_tool_is_inherited(self) -> None:
+        for line in ("tools: null", "tools: ~", "tools: Null # all", "tools:\n  NULL", "allowed-tools: null"):
+            with self.subTest(line=line):
+                found = inspect(f"---\nname: x\n{line}\n---\nStart a subagent per area.\n")
+                self.assertEqual((None, "yes"), (found.tools, found.delegates))
+        # Quoted, it is text: one tool of that name, which grants neither Agent nor Task.
+        found = inspect("---\nname: x\ntools: 'null'\n---\nStart a subagent per area.\n")
+        self.assertEqual((["null"], "no"), (found.tools, found.delegates))
+
     def test_delegation_needs_both_the_tool_and_the_instruction(self) -> None:
         cases = {
             "yes": "---\nname: x\n---\nStart a subagent per area.\n",
@@ -516,7 +525,8 @@ class InspectionTests(unittest.TestCase):
 
     def test_frontmatter_value(self) -> None:
         text = (
-            "---\nname: x\nModel: 'sonnet'\nmodel: opus # strong\neffort: \"high\"\nempty:\nquoted: ''\n---\n"
+            "---\nname: x\nModel: 'sonnet'\nmodel: opus # strong\neffort: \"high\"\nempty:\nquoted: ''\nnone: null\n"
+            "text: 'null'\n---\n"
             "model: haiku\n"
         )
         self.assertEqual("opus", frontmatter_value("db.md", text, "model"), "`Model` is another key; # is a comment")
@@ -525,6 +535,8 @@ class InspectionTests(unittest.TestCase):
         self.assertIsNone(frontmatter_value("db.md", text, "empty"))
         self.assertIsNone(frontmatter_value("db.md", text, "quoted"))
         self.assertIsNone(frontmatter_value("db.md", text, "missing"))
+        self.assertIsNone(frontmatter_value("db.md", text, "none"), "YAML's null is no value")
+        self.assertEqual("null", frontmatter_value("db.md", text, "text"))
         self.assertIsNone(frontmatter_value("db.md", "---\nname: x\n---\nmodel: haiku\n", "model"), "body is not read")
         self.assertIsNone(frontmatter_value("db.md", "model: haiku\n", "model"))
         self.assertIsNone(frontmatter_value("db.md", "", "model"))
