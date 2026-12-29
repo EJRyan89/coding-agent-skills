@@ -1021,7 +1021,8 @@ def prepare_fixture(
 
 def _given_run(run_directory: Path) -> Path:
     """A run directory the caller names, resolved: refused when it is, or lies below, a link to nothing, which resolves
-    to the place the link leads to that making the run would create, and when it is a folder that is not empty."""
+    to the place the link leads to that making the run would create, and when it is a folder that is not empty, as
+    `file_presence.listed` reads it."""
     linked = file_presence.link_to_nothing_on(run_directory)
     if linked is not None:
         raise PipelineError(
@@ -1029,7 +1030,7 @@ def _given_run(run_directory: Path) -> Path:
             "remove the link or name another directory"
         )
     run = resolved_path(run_directory)
-    if file_presence.is_directory(run) and any(run.iterdir()):
+    if file_presence.is_directory(run) and file_presence.listed(run):
         raise PipelineError(f"Run directory must be empty: {run}")
     return run
 

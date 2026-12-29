@@ -186,10 +186,9 @@ CANARY_MARKER_TEXT = (
 def canary_home(value: str) -> Path:
     """The throwaway home a --canary-home deployment uses, refused unless it cannot be anyone's real home.
 
-    It must be a real directory strictly inside the temporary directory, and either empty or already marked by an
-    earlier canary deployment, so a second source can join it. The canonical path is returned, because a short
-    name such as RUNNER~1 would be rejected as a configured value.
-    """
+    It must be a real directory strictly inside the temporary directory, and either empty, as `file_presence.listed`
+    reads it, or already marked by an earlier canary deployment, so a second source can join it. The canonical path is
+    returned, because a short name such as RUNNER~1 would be rejected as a configured value."""
     value = platform_support.normalize_path_input(value)
     if not platform_support.is_absolute(value):
         raise usage_error(f"--canary-home must be an absolute path (got: {value})")
@@ -212,7 +211,7 @@ def canary_home(value: str) -> Path:
             f"(got: {platform_support.normalize(resolved)})"
         )
     try:
-        entries = [entry.name for entry in resolved.iterdir()]
+        entries = [entry.name for entry in file_presence.listed(resolved)]
     except OSError as exc:
         remedy = "Choose an empty directory you can read under the temporary directory, then retry."
         raise os_error(exc, "list --canary-home", remedy) from exc

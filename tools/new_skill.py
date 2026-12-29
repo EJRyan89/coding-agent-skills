@@ -19,10 +19,11 @@ by the audit-skill inventory's rules, which validation applies; and each --tool,
 yet runs. It refuses, changing nothing, when the name is invalid or already a shipped skill, a bundle, or a
 repository skill under .claude/skills, which would make the cost audit's lookup by name ambiguous, when the name or
 description breaks the Agent Skills frontmatter rules, a description over the length a runtime adapter allows
-included, when a tool is not in deployer/tools.py, when a --skill-dep names no skill in the source, when
---allowed-tools holds text frontmatter.written_grants cannot read as grants, which splits it where a skill's
-allowed-tools splits, keeping a pattern's own commas, or when the skill reference cannot be read or lacks a
-generated block; a write that fails partway removes what it wrote.
+included, when the description or argument hint holds what a command does not keep in double quotes, when a tool
+is not in deployer/tools.py, when a --skill-dep names no skill in the source, when --allowed-tools holds text
+frontmatter.written_grants cannot read as grants, which splits it where a skill's allowed-tools splits, keeping
+a pattern's own commas, or when the skill reference cannot be read or lacks a generated block; a write that
+fails partway removes what it wrote.
 
 With --repository it scaffolds one of this repository's own skills instead: .claude/skills/<name>/SKILL.md, with
 no allowed-tools unless given, since a repository skill runs the repository's tools rather than scripts of its own,
@@ -63,6 +64,7 @@ import file_presence
 import frontmatter
 import json_writer
 import runtime_support
+from double_quotes import UNSAFE_ARGUMENT, UNSAFE_TEXT
 from skill_roots import SKILL_CORE, sibling_scripts
 
 from deployer import source as deploy_source
@@ -210,9 +212,15 @@ def metadata(
 
 
 def _one_line(label: str, value: str) -> str:
+    """`value` stripped, refused unless it is one line a command keeps whole in double quotes."""
     value = value.strip()
     if not value or "\n" in value or "\r" in value:
         raise ScaffoldError(f"{label} must be one non-empty line")
+    if UNSAFE_ARGUMENT.search(value):
+        raise ScaffoldError(
+            f"{label} must hold no {UNSAFE_TEXT}, which the shell expands or ends its double quotes at or a line "
+            "cannot carry; restate it without them"
+        )
     return value
 
 
