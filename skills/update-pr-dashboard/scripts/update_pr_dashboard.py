@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-from atomic_file import read_refusals, refuse_uncreatable, replaced_file, while_refused
+from atomic_file import ReadOnlyTargetError, read_refusals, refuse_unwritable, replaced_file, while_refused
 from file_presence import NotAFile, is_present
 from markdown_literal import markdown_line, navigation_url
 from skill_roots import sibling_scripts
@@ -606,18 +606,21 @@ def replacement(path: Path, writer: str = "the update") -> tuple[Path, int]:
     refused. A file with another hard link is refused, since a replacement would leave that name with the old content,
     and so is a read-only file, which ejryan89-skill-core's `atomic_file` would refuse only once GitHub had been
     asked; the refusal names `writer`, the command that would replace it. A folder that takes no new file, which the
-    replace writes its copy in, is refused too (atomic_file's `refuse_uncreatable`), so a caller that asks this of
+    replace writes its copy in, is refused too (atomic_file's `refuse_unwritable`), so a caller that asks this of
     every file before it replaces the first leaves them all as they were."""
-    target, mode = _replacement(path, writer)
+    target, mode = _replacement(path)
     try:
-        refuse_uncreatable(target)
+        refuse_unwritable(target)
+    except ReadOnlyTargetError:
+        raise TrackerError(f"{path} is read-only; make it writable for {writer} to replace it") from None
     except OSError as exc:
         raise TrackerError(f"Cannot replace {path} for {writer}: {exc}") from exc
     return target, mode
 
 
-def _replacement(path: Path, writer: str) -> tuple[Path, int]:
-    """Where the replacement of `path` is written and its mode, or the TrackerError `replacement` names."""
+def _replacement(path: Path) -> tuple[Path, int]:
+    """Where the replacement of `path` is written and its mode, or the TrackerError of a link or a hard link there that
+    `replacement` refuses."""
     try:
         target, _ = replaced_file(path)
         try:
@@ -630,8 +633,6 @@ def _replacement(path: Path, writer: str) -> tuple[Path, int]:
         raise TrackerError(
             f"{path} has another hard link, which a replacement would leave with the old content; give it one name"
         )
-    if not status.st_mode & stat.S_IWUSR:
-        raise TrackerError(f"{path} is read-only; make it writable for {writer} to replace it")
     return target, stat.S_IMODE(status.st_mode)
 
 

@@ -673,7 +673,7 @@ def check(driver: Driver, fault: str, path: str | None) -> None:
                 f"{path} lies outside the fixture and its checkout copy, where no fault may be placed"
             )
             alone = fault in driver.refused_alone
-            named = (*driver.outputs, *driver.changes)
+            named = (*driver.outputs, *driver.changes, *driver.asked)
             watched = [fixture.home, fixture.work, *(Path(each.format(**values)) for each in named)]
             if alone:
                 assert target is not None, f"{driver.name} refuses {fault} alone, which is no file's fault"

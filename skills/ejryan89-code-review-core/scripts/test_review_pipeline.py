@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -11115,6 +11116,49 @@ class BatchTests(PipelineFixture):
         self.assertIn("example/one", json.loads(batch_path.read_text(encoding="utf-8"))["repositories"])
         code, out, _ = self.run_main("advance", "--batch", str(batch_path))
         self.assertEqual(0, code)
+
+    def test_enumerate_refuses_a_batch_it_cannot_write_before_github_is_asked(self) -> None:
+        self.github.listing = [rest_pull(12, self.head, self.base)]
+        held = self.root / "held.json"
+        held.write_text("{}", encoding="utf-8")
+        held.chmod(stat.S_IREAD)
+        self.addCleanup(held.chmod, stat.S_IREAD | stat.S_IWRITE)
+        blocker = self.root / "blocker"
+        blocker.write_text("not a folder", encoding="utf-8")
+        for output, reason in (
+            (held, "the file is read-only; make it writable to replace it"),
+            (self.archive.parent, "a folder is in the file's place"),
+            (blocker / "batch.json", "its folder takes no new file"),
+        ):
+            with self.subTest(output=output.name):
+                before = sorted(self.root.rglob("*"))
+                code, out, err = self.run_main("enumerate", "--output", str(output))
+                self.assertEqual((1, "", 1), (code, err, len(out.splitlines())), out)
+                self.assertTrue(out.startswith("FAILED "), out)
+                self.assertIn(reason, out)
+                self.assertEqual([], self.github.calls)
+                self.assertEqual(before, sorted(self.root.rglob("*")))
+
+    def test_enumerate_refuses_a_state_it_cannot_write_before_github_is_asked_and_leaves_no_folder(self) -> None:
+        self.github.listing = [rest_pull(12, self.head, self.base)]
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        locks = self.state_path.parent / ".locks"
+        locks.write_text("not a folder", encoding="utf-8")
+        code, out, err = self.run_main("enumerate")
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"FAILED The review state {self.state_path} cannot be written: "), out)
+        self.assertEqual(([], []), (self.github.calls, self.leftovers()))
+        self.assertEqual([locks], list(self.state_path.parent.iterdir()))
+
+    def test_a_failed_enumerate_keeps_the_empty_folder_its_output_names(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        (self.state_path.parent / ".locks").write_text("not a folder", encoding="utf-8")
+        folder = self.root / "batches"
+        folder.mkdir()
+        code, out, err = self.run_main("enumerate", "--output", str(folder / "batch.json"))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"FAILED The review state {self.state_path} cannot be written: "), out)
+        self.assertTrue(folder.is_dir(), "the user's folder, not one made for the batch")
 
     def test_enumerate_refuses_a_batch_file_inside_a_skill_tree(self) -> None:
         self.github.listing = [rest_pull(12, self.head, self.base)]

@@ -19,7 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import file_presence
 import review_state
-from review_archive import commit_record, latest_record, list_versions, pull_directory
+from review_archive import (
+    ArchiveError,
+    commit_record,
+    latest_record,
+    list_versions,
+    pull_directory,
+    refuse_unrecordable,
+)
 from review_io import PersistenceError
 from review_operation import (
     MovedPull,
@@ -542,6 +549,16 @@ class ReviewOperationTests(unittest.TestCase):
             with mock.patch("review_operation.list_versions", return_value=observed) as versions:
                 self._assert_mirror_refusal(arguments, "Local mirror reports a version without a valid record")
             versions.assert_called_once_with(directory)
+
+    def test_a_review_stopped_between_the_mirror_and_the_archive_is_still_recorded_by_its_own_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            arguments = self._pending_mirror_commit(Path(temporary))
+            archive, local = arguments["archive_root"], arguments["local_mirror_root"]
+            with self.assertRaisesRegex(ArchiveError, "holds version 1 of example/one#12 .* holds no review: finalize"):
+                refuse_unrecordable(archive, "example/one", 12, None, mirror=local)
+            commit_adapter_result(**arguments)
+            self.assertEqual([1], list_versions(pull_directory(archive, "example/one", 12)))
+            refuse_unrecordable(archive, "example/one", 12, 1, mirror=local)
 
     def test_mirror_refuses_a_different_pending_review(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

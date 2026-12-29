@@ -22,6 +22,7 @@ from review_archive import (
     pull_directory,
     pull_records,
     record_paths,
+    version_name,
 )
 from review_config import validate_repository_identity
 from review_io import FileUnreadable, PersistenceError, read_json, record_present
@@ -300,14 +301,10 @@ def archive_base(current: int | None, ledger: list[LedgerEntry]) -> dict[str, An
     return {"version": current, "ledger_sha256": ledger_digest(ledger)}
 
 
-def _version_name(version: Any) -> str:
-    return "no review" if version is None else f"version {version}"
-
-
 def _archive_moved(judged: int | None, held: int | None) -> ReviewOperationError:
     return ReviewOperationError(
-        f"The archive moved since prepare: the review was judged against {_version_name(judged)}, "
-        f"and the archive now holds {_version_name(held)}; nothing was recorded. Prepare the review again"
+        f"The archive moved since prepare: the review was judged against {version_name(judged)}, "
+        f"and the archive now holds {version_name(held)}; nothing was recorded. Prepare the review again"
     )
 
 
@@ -330,7 +327,7 @@ def check_archive_base(base: object, current: int | None, ledger: list[LedgerEnt
         raise _archive_moved(version, current)
     if READ.hex_digest(recorded["ledger_sha256"], "run.base.ledger_sha256", 64) != ledger_digest(ledger):
         raise ReviewOperationError(
-            f"The ledger of {_version_name(current)} changed since prepare; nothing was recorded. "
+            f"The ledger of {version_name(current)} changed since prepare; nothing was recorded. "
             "Prepare the review again"
         )
 

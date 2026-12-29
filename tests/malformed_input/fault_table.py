@@ -150,7 +150,7 @@ class Driver:
     `<fault> <input>` for one input or changed file alone, with the reason. A driver `from_checkout` runs the entry
     point's copy in the fixture's checkout, for a command that reads the repository it lies in; `outputs` are the files
     and folders it would write, beside the home and the work folder, which a refused run leaves as it found them.
-    `inputs`, `changes`, `folders`, and `outputs` are formatted as the arguments are.
+    `inputs`, `changes`, `asked`, `folders`, and `outputs` are formatted as the arguments are.
     """
 
     entry: str
@@ -176,6 +176,10 @@ class Driver:
     # command that changes a file before it checks a later one is caught, whichever later one it is; an unfaulted run
     # must change every one (test_faults_unchangeable.py).
     changes: tuple[str, ...] = ()
+    # The files the command, or the one that ends its work, writes only once GitHub answers, which no run here lets it
+    # do, so no unfaulted run changes them. Each change fault is placed at every one: the harness stops a run that
+    # starts gh, so a run that ends in a refusal asked about the file before GitHub.
+    asked: tuple[str, ...] = ()
     # The folders the command reads, locks, or removes, such as a store it reads through or a lock's, each with the
     # folders above it that a user may lose with it. A folder no driver names is not faulted, a stated limit.
     folders: tuple[str, ...] = ()
@@ -223,7 +227,7 @@ class Driver:
         ]
         # Each changed file but the first, which a command that checks one file at a time as it goes changes before
         # it meets the fault at any later one; a command that changes one file is faulted at that one.
-        for place in self.changes[1:] or self.changes:
+        for place in (*(self.changes[1:] or self.changes), *self.asked):
             found += [
                 (fault, place)
                 for fault in CHANGE_FAULTS

@@ -42,7 +42,15 @@ from review_io import (
     atomic_write_json,
     read_json,
 )
-from review_state import StateError, StateFieldError, empty_state, load_state, update_state, validate_state
+from review_state import (
+    StateError,
+    StateFieldError,
+    changeable_state,
+    empty_state,
+    load_state,
+    update_state,
+    validate_state,
+)
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import make_socket, writers_opened
 from test_permission_denial import can_deny_access
@@ -278,6 +286,44 @@ class StateAndLockTests(unittest.TestCase):
             with self.assertRaises(FileUnreadable):
                 update_state(path, touch)
             self.assertEqual(["state.json"], sorted(entry.name for entry in folder.iterdir()))
+
+    def test_a_state_whose_folder_or_lock_takes_no_new_file_is_refused_before_the_lock_makes_its_folder(self) -> None:
+        def touch(state: dict[str, Any]) -> dict[str, Any]:
+            return state
+
+        with tempfile.TemporaryDirectory() as temporary:
+            # A file in a folder's place refuses a new file on every platform, as a folder's mode does on POSIX.
+            blocker = Path(temporary) / "coding-agent"
+            blocker.write_bytes(b"not a folder")
+            folder = Path(temporary) / "code-review"
+            folder.mkdir()
+            (folder / ".locks").write_bytes(b"not a folder")
+            for path in (blocker / "code-review" / "state.json", folder / "state.json"):
+                for ask in (changeable_state, lambda state: update_state(state, touch)):
+                    with self.subTest(path=path, ask=ask), self.assertRaises((StateError, FileUnreadable)) as caught:
+                        ask(path)
+                    self.assertIn(str(path), str(caught.exception))
+            self.assertEqual(["code-review", "coding-agent"], sorted(item.name for item in Path(temporary).iterdir()))
+            self.assertEqual([".locks"], [item.name for item in folder.iterdir()])
+
+    @DENIABLE
+    @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    def test_a_state_in_a_folder_that_takes_no_new_file_is_refused_with_its_remedy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "code-review"
+            folder.mkdir()
+            path = folder / "state.json"
+            path.write_text(json.dumps(empty_state()), encoding="utf-8")
+            folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
+            try:
+                with self.assertRaises(StateError) as caught:
+                    changeable_state(path)
+            finally:
+                folder.chmod(stat.S_IRWXU)
+            self.assertTrue(str(caught.exception).startswith(f"The review state {path} cannot be written: "))
+            self.assertIn("its folder takes no new file", str(caught.exception))
+            self.assertTrue(str(caught.exception).endswith("; make its folder writable to record the batch"))
+            self.assertEqual(["state.json"], [item.name for item in folder.iterdir()])
 
     def test_a_watermark_must_begin_with_a_calendar_date(self) -> None:
         def state(value: str) -> dict[str, Any]:

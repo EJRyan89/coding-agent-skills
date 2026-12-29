@@ -1400,6 +1400,33 @@ class ExitContractTests(TrackerPipelineFixture):
                 self.assertIn("usage:", result.stderr)
 
 
+class UnwritableInputTests(TrackerPipelineFixture):
+    def test_collect_refuses_an_input_it_cannot_write_before_github_is_asked(self) -> None:
+        self.serve_default_pages()
+        self.configure(login=None)  # so the first request would be the login's
+        held = self.root / "held.json"
+        held.write_text("[]", encoding="utf-8")
+        held.chmod(stat.S_IREAD)
+        self.addCleanup(held.chmod, stat.S_IREAD | stat.S_IWRITE)
+        folder = self.root / "folder.json"
+        folder.mkdir()
+        blocker = self.root / "blocker"
+        blocker.write_text("not a folder", encoding="utf-8")
+        for output, reason in (
+            (held, "the file is read-only; make it writable to replace it"),
+            (folder, "a folder is in the file's place"),
+            (blocker / "input.json", "its folder takes no new file"),
+        ):
+            with self.subTest(output=output.name):
+                before = sorted(self.root.rglob("*"))
+                code, out, err = self.run_main("collect", "--output", str(output))
+                self.assertEqual((1, "", 1), (code, err, len(out.splitlines())), out)
+                self.assertTrue(out.startswith("FAILED "), out)
+                self.assertIn(reason, out)
+                self.assertEqual([], self.github.calls)
+                self.assertEqual(before, sorted(self.root.rglob("*")))
+
+
 class UpdateTests(TrackerPipelineFixture):
     def collect(self) -> None:
         commit_record(self.archive, "example/one", 2, archived_record(OLD_HEAD), expected_latest_version=None)

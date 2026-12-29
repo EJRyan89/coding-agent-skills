@@ -7,7 +7,8 @@ lists when nothing stops it.
 A shipped skill's command that deletes, renames, or rewrites several files, or one in place, and a repository tool's
 that rewrites several tracked ones, lists them in its driver's `changes`, and the read-only fault is placed at each of
 them but the first, or at the one file of a command that changes one, one at a time, so a command that changes one
-before it checks a later one is caught; a directory in that file's place runs in test_faults_directory.py.
+before it checks a later one is caught; a directory in that file's place runs in test_faults_directory.py. A file a
+command writes only once GitHub answers is listed in `asked` and takes the fault too, but no run shows it changed.
 change_scan.py and test_change_places.py hold every place in a skill's scripts that changes a file, and in a tool that
 changes a tracked one, to a driver here or a reason it needs none. fault_check.py describes a run and how it is judged;
 test_faults.py holds the coverage and the harness's own tests.

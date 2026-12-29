@@ -39,7 +39,7 @@ import review_source
 import review_specialists
 from git_client import GitResult, subprocess_runner
 from github_client import CommandResult
-from review_archive import commit_record, pull_directory
+from review_archive import ArchiveError, commit_record, pull_directory
 from review_config import ConfigurationError, write_config
 from review_flags import add_flag
 from review_github import GitHubClient
@@ -2324,6 +2324,61 @@ class SharedPathLeadTests(PrepareFixture):
         self.prepare()
         self.assertNotIn("shared_path_leads", self.json_file("request.json"))
         self.assertNotIn(review_specialists.SHARED_PATH_RULE, self.text_file("work/generic-review.prompt.md"))
+
+
+class UnrecordableArchiveTests(PrepareFixture):
+    """An archive or mirror that could not take the review, asked once the archive has said the review is needed."""
+
+    def block(self, root: Path) -> Path:
+        """`root` with a file where its lock folder belongs, which finalize would meet once it writes."""
+        root.mkdir(parents=True, exist_ok=True)
+        locks = root / ".locks"
+        if locks.is_dir():
+            shutil.rmtree(locks)
+        locks.write_text("not a folder", encoding="utf-8")
+        return locks
+
+    def assert_refused_before_the_diff(self, name: str, **options: Any) -> None:
+        self.github.calls.clear()
+        self.git.calls.clear()
+        kind, message, printed = self.refused(run_directory=None, **options)
+        self.assertEqual((ArchiveError, ""), (kind, printed))
+        self.assertTrue(message.startswith(f"The {name} cannot take the next review of {SELECTOR}: "), message)
+        self.assertEqual([("get_pull", REPOSITORY, NUMBER)], self.github.calls)
+        self.assertEqual([], self.git.calls)
+        self.assertEqual([], list(self.temporary.iterdir()))
+
+    def test_an_archive_that_cannot_take_the_review_is_refused_before_the_diff(self) -> None:
+        self.block(self.archive)
+        self.assert_refused_before_the_diff("review archive <root>/archive")
+
+    def test_a_mirror_that_cannot_take_the_review_is_refused_before_the_diff(self) -> None:
+        self.configure(local_mirror_root=str(self.root / "mirror"))
+        self.block(self.root / "mirror")
+        self.assert_refused_before_the_diff("local mirror <root>/mirror")
+
+    def test_a_re_review_and_a_forced_review_are_refused_too(self) -> None:
+        self.seed_review(head=self.head)
+        self.block(self.archive)
+        self.assert_refused_before_the_diff("review archive <root>/archive", force=True)
+        self.assert_refused_before_the_diff("review archive <root>/archive", force=True, re_review=True, scope="full")
+
+    def test_a_reviewed_head_is_still_skipped_when_the_archive_takes_no_new_file(self) -> None:
+        self.seed_review(head=self.head)
+        self.configure(local_mirror_root=str(self.root / "mirror"))  # which holds none of the archive's reviews
+        self.block(self.archive)
+        skip = {"status": "skip", "selector": SELECTOR, "reason": "head <head12> is already reviewed"}
+        self.assertEqual((skip, ""), self.prepare())
+
+    def test_a_canary_records_elsewhere_so_the_archive_is_not_asked(self) -> None:
+        locks = self.block(self.archive)
+        result, _ = self.prepare(canary=True)
+        self.assertEqual("ready", result["status"])
+        self.assertEqual([locks], list(self.archive.iterdir()))
+
+    def test_an_archive_that_can_take_the_review_is_left_as_it_was(self) -> None:
+        self.prepare()
+        self.assertFalse(self.archive.exists())
 
 
 class HistoryTests(PrepareFixture):
