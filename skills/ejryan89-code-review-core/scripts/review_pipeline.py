@@ -1756,9 +1756,22 @@ def _run_enumerate(args: argparse.Namespace, services: Services | None) -> int:
     return 1 if failed else 0
 
 
-def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record: Callable[[], None]) -> bool:
+def _run_list_on_disk(path: Path) -> dict[str, Any] | None:
+    """The run list as the disk holds it once a write of it failed or was interrupted, which may have replaced it all
+    the same, or None when it cannot be read."""
+    try:
+        return load_run_list(path)
+    except EXPECTED_ERRORS:
+        return None
+
+
+def _publish_prepared(
+    result: dict[str, Any], failure_label: str | Path, record: Callable[[], None], run_list: Path
+) -> bool:
     """Publish only after marking succeeds; a failed unpublished run has no reviewer work to keep. `record` writes
-    the run to the run list before its lines are printed, so a run printed ready is always one the list holds."""
+    the run to `run_list` before its lines are printed, so a run printed ready is always one the list holds. A run
+    whose record failed or was interrupted is removed only when the list on disk can be read and does not name it: a
+    listed run whose folder is gone would count as reviewed."""
     if result["dispatch"] != "inline":
         try:
             # Other pulls may have taken longer; every reviewer starts from publication, not preparation.
@@ -1780,6 +1793,9 @@ def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record:
     try:
         record()
     except BaseException as exc:
+        held = _run_list_on_disk(run_list)
+        if held is None or str(result["run"]) in {entry["run"] for entry in held["runs"]}:
+            raise
         # A run the list could not record is in no list, so nothing would ever finalize or remove it.
         if not isinstance(exc, Exception):  # an interruption, which stays the error the call ends with
             remove_run(result["run"], ignore_errors=True)
@@ -1924,11 +1940,13 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     failed = True
     try:
         try:
-            failed = _prepare_group(group, runs["options"], services, record)
+            failed = _prepare_group(group, runs["options"], services, record, path)
             runs["pending"] = rest
             write(runs)
             written[0] = len(rest)
         except KeyboardInterrupt:
+            if (held := _run_list_on_disk(path)) is not None:  # a write it interrupted may have replaced the list
+                written[0] = len(held["pending"])
             print(single_line(INTERRUPTED_LINE), flush=True)
             raise SystemExit(INTERRUPTED_EXIT) from None
         except EXPECTED_ERRORS as exc:
@@ -1951,13 +1969,15 @@ def _prepare_group(
     options: dict[str, Any],
     services: Services | None,
     record: Callable[[dict[str, str], dict[str, str]], None],
+    run_list: Path,
 ) -> bool:
-    """Prepare and publish each pull request of `group`, printing its lines, and record each run it publishes through
-    `record` before its lines are printed. Returns whether any failed. A pull request whose preparation raises
-    anything but an interruption fails alone, named with its error, and its type when it is not one prepare expects,
-    so one that always raises is reported and dropped rather than met again by every later call. A call that ends
-    after the group is prepared but before it is settled removes every run it prepared and never recorded, which no
-    list would name; an interruption while `map_in_order` still prepares the group can leave a prepared run behind."""
+    """Prepare and publish each pull request of `group`, printing its lines, and record each run it publishes in
+    `run_list` through `record` before its lines are printed. Returns whether any failed. A pull request whose
+    preparation raises anything but an interruption fails alone, named with its error, and its type when it is not one
+    prepare expects, so one that always raises is reported and dropped rather than met again by every later call. A call
+    that ends after the group is prepared but before it is settled removes every run it prepared and never recorded,
+    which no list would name, but for one `_publish_prepared` keeps because the list may name it; an interruption while
+    `map_in_order` still prepares the group can leave a prepared run behind."""
     failed = False
     outcomes = map_in_order(lambda item: _prepare_item(item, options, services), group, catch=(Exception,))
     settled = 0  # how many of the group's outcomes are reported, published, or left to _publish_prepared
@@ -1976,7 +1996,7 @@ def _prepare_group(
                 # reviewed.
                 if item["kind"] == "fixture":
                     entry["fixture"] = item["target"]
-                if not _publish_prepared(result, item["target"], functools.partial(record, item, entry)):
+                if not _publish_prepared(result, item["target"], functools.partial(record, item, entry), run_list):
                     failed = True
     finally:
         # Best effort while another error ends the call: that error is the one reported.

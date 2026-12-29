@@ -38,6 +38,7 @@ import review_guard as guard
 import review_io
 import review_languages
 import review_pipeline as rp
+import review_records
 import review_reporting
 import review_reviewer_setup
 import review_run
@@ -83,6 +84,7 @@ from test_review_documents import (
     word_document,
 )
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
+from test_review_records import interrupted_once_replaced
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
@@ -2000,6 +2002,81 @@ class UnfinalizedTests(PipelineFixture):
                 self.assertEqual(before, Path(report).with_suffix(".json").read_bytes(), "never recorded again")
                 for number in (12, 13):
                     self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, number)))
+
+    def archive_reads(self) -> tuple[list[str], int]:
+        """What preparing pull request 12 again and listing the repository each answer over the archive as it is: the
+        first word of prepare's line, and enumerate's exit status."""
+        lines = [self.run_main("prepare", *options)[1] for options in (["--pull", SELECTOR], ["--canary", SELECTOR])]
+        self.github.listing = [self.github.pulls[12]]
+        code, _, _ = self.run_main("enumerate", "--output", str(self.root / "listing.json"))
+        return [line.split(" ", 1)[0] for line in lines], code
+
+    def test_a_finalize_interrupted_as_a_record_is_published_is_finished_by_the_next_one(self) -> None:
+        run_list, _ = self.checked_list()
+        with interrupted_once_replaced("review.json"), self.assertRaises(KeyboardInterrupt):
+            self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+        self.assertEqual((["SKIP", "RUN"], 0), self.archive_reads())
+        code, out, err = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((0, "", [12, 13]), (code, err, recorded_pulls(out)), out)
+        self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+        self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, 12)), "never recorded twice")
+
+    def refused_for_its_report(self) -> tuple[Path, Path]:
+        """The run list, and the run pull request 12's record came from, once that record has lost its report, as an
+        interrupted finalize of an earlier version left it, was refused by finalize and prepare, and was moved away."""
+        run_list, runs = self.checked_list()
+        with interrupted_once_replaced("review.json"), self.assertRaises(KeyboardInterrupt):
+            self.run_main("finalize", "--runs", str(run_list))
+        record = pull_directory(self.archive, REPOSITORY, 12) / "review.json"
+        record.with_suffix(".md").unlink()
+        reason = review_records.MISSING_REPORT.format(record=record, report="review.md")
+        code, out, _ = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((1, f"FAILED {runs[0]} {reason}"), (code, out.splitlines()[0]), "the line names the folder")
+        self.assertEqual((1, f"FAILED {SELECTOR} {reason}\n"), self.run_main("prepare", "--pull", SELECTOR)[:2])
+        record.rename(self.root / "review.json")
+        return run_list, runs[0]
+
+    def test_a_record_moved_out_for_its_missing_report_is_recorded_again_from_its_run(self) -> None:
+        run_list, run = self.refused_for_its_report()
+        # The refused call marked the run failed in the list, so only its own name reaches it.
+        self.assertEqual((0, "", ""), self.run_main("finalize", "--runs", str(run_list)))
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual((0, "", [12]), (code, err, recorded_pulls(out)), out)
+        self.assertEqual((["SKIP", "RUN"], 0), self.archive_reads())
+        self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+
+    def test_a_record_moved_out_for_its_missing_report_is_prepared_again_once_its_run_is_gone(self) -> None:
+        _, run = self.refused_for_its_report()
+        shutil.rmtree(run)
+        self.assertEqual((["RUN", "RUN"], 0), self.archive_reads())
+
+    def interrupted_prepare(self, call: int) -> tuple[Path, str, list[Path]]:
+        """The run list, the RUNS line, and the listed runs of a prepare interrupted as its list's numbered write
+        returns: the first makes the list, the second lists the run, and the third settles the group."""
+        out = io.StringIO()
+        with (
+            interrupted_once_replaced(review_batches.RUN_LIST_FILE, call),
+            contextlib.redirect_stdout(out),
+            self.assertRaises(SystemExit) as ended_with,
+        ):
+            rp.main(["--config", str(self.config_path), "prepare", "--pull", SELECTOR], services=self.services)
+        self.assertEqual(130, ended_with.exception.code)
+        self.assertIn("FAILED interrupted\n", out.getvalue())
+        line = out.getvalue().splitlines()[-1]
+        run_list = Path(line.removeprefix("RUNS ").rsplit(" pending=", 1)[0])
+        return run_list, line, [Path(entry["run"]) for entry in review_batches.load_run_list(run_list)["runs"]]
+
+    def test_a_prepare_interrupted_as_its_list_names_a_run_keeps_the_run_and_reports_it_unfinalized(self) -> None:
+        for call in (2, 3):
+            with self.subTest(call=call):
+                run_list, line, runs = self.interrupted_prepare(call)
+                self.assertEqual(f"RUNS {run_list} pending=0", line, "what the list on disk holds")
+                self.assertEqual([True], [(run / review_run.RUN_FILE).is_file() for run in runs])
+                self.assertEqual(
+                    (1, f"UNFINALIZED {SELECTOR} {runs[0]}\n", ""),
+                    self.run_main("unfinalized", "--runs", str(run_list)),
+                )
 
     def test_a_recorded_run_nobody_reported_is_unfinalized_until_finalize_prints_it(self) -> None:
         run_list, runs = self.checked_list()

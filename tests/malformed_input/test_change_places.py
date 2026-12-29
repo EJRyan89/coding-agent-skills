@@ -149,8 +149,8 @@ NOT_HELD: dict[str, str] = {
     "review_specialists.build_plan": RUN,
     "review_records.write_record_pair": (
         "creates a new record pair, which commit_record refuses where the record's name is taken or the report's holds "
-        "anything but a file, and removes the Markdown it wrote when the JSON write fails; it replaces only a report "
-        "an interrupted write left with no record"
+        "anything but a file, and removes the Markdown it wrote when the JSON write fails and leaves no record; it "
+        "replaces only a report an interrupted write left with no record"
     ),
     "review_documents._pdftotext": THROWAWAY,
     "review_documents._read_part": "opens a member of a zip package to read it, by the member and no mode, which the "

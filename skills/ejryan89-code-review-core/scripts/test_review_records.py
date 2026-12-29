@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -9,9 +10,10 @@ import re
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -19,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import review_records
 from review_config import verdict_policy
+from review_io import PersistenceError
 from review_records import (
     READ,
     TITLE_MAXIMUM_LENGTH,
@@ -81,6 +84,23 @@ def written_by_a_reviewer(found: str) -> str:
         return found
     length = len(json.loads(quoted.group(1)))
     return "a string of 1 character" if length == 1 else f"a string of {length} characters"
+
+
+@contextlib.contextmanager
+def interrupted_once_replaced(name: str, call: int = 1) -> Iterator[None]:
+    """Raise KeyboardInterrupt as the numbered replace of a file named `name` returns, once the file is in place, as
+    Python raises a Ctrl+C that arrives during the rename."""
+    replace, calls = Path.replace, [0]
+
+    def replacing(source: Path, target: Path) -> Path:
+        replaced = replace(source, target)
+        calls[0] += Path(target).name == name
+        if Path(target).name == name and calls[0] == call:
+            raise KeyboardInterrupt
+        return replaced
+
+    with mock.patch.object(Path, "replace", replacing):
+        yield
 
 
 def valid_request(repository: str = "example/one", number: int = 12) -> dict[str, Any]:
@@ -771,6 +791,57 @@ class RecordTests(unittest.TestCase):
             with writers_opened(markdown_path) as opened, self.assertRaises(file_presence.NotAFile):
                 validate_record_pair(json_path, markdown_path)
         self.assertEqual([], opened)
+
+    def _built_record(self) -> ReviewRecord:
+        result = validate_adapter_result(
+            valid_adapter_result(),
+            expected_repository="example/one",
+            expected_number=12,
+            expected_head_sha="b" * 40,
+        )
+        policy = {"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3}
+        return build_record(valid_request(), result, version=1, policy=policy, reviewed_at="2026-01-01T00:00:00+00:00")
+
+    def test_an_interrupt_once_the_record_is_in_place_leaves_the_pair_whole(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            json_path, markdown_path = Path(temporary) / "review.json", Path(temporary) / "review.md"
+            with interrupted_once_replaced("review.json"), self.assertRaises(KeyboardInterrupt):
+                write_record_pair(json_path, markdown_path, self._built_record())
+            self.assertEqual(["review.json", "review.md"], sorted(path.name for path in Path(temporary).iterdir()))
+            self.assertEqual("example/one", validate_record_pair(json_path, markdown_path)["repository"])
+
+    def test_a_record_that_is_not_written_takes_its_report_back(self) -> None:
+        for error in (PersistenceError("disk full"), KeyboardInterrupt()):
+            with self.subTest(type(error).__name__), tempfile.TemporaryDirectory() as temporary:
+                json_path, markdown_path = Path(temporary) / "review.json", Path(temporary) / "review.md"
+                with (
+                    mock.patch.object(review_records, "atomic_write_json", side_effect=error),
+                    self.assertRaises(type(error)),
+                ):
+                    write_record_pair(json_path, markdown_path, self._built_record())
+                self.assertEqual([], list(Path(temporary).iterdir()))
+
+    def test_a_report_whose_record_cannot_be_told_from_none_is_kept_and_the_failure_is_the_write_s(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            json_path, markdown_path = Path(temporary) / "review.json", Path(temporary) / "review.md"
+            with (
+                mock.patch.object(review_records, "atomic_write_json", side_effect=KeyboardInterrupt),
+                mock.patch.object(file_presence, "is_occupied", side_effect=PermissionError(13, "denied")),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                write_record_pair(json_path, markdown_path, self._built_record())
+            self.assertTrue(markdown_path.is_file())
+
+    def test_a_record_whose_report_is_missing_is_refused_naming_both_and_the_remedy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            json_path, markdown_path = Path(temporary) / "review.json", Path(temporary) / "review.md"
+            write_record_pair(json_path, markdown_path, self._built_record())
+            markdown_path.unlink()
+            with self.assertRaises(RecordError) as refused:
+                validate_record_pair(json_path, markdown_path)
+        self.assertEqual(
+            review_records.MISSING_REPORT.format(record=json_path, report="review.md"), str(refused.exception)
+        )
 
     def test_a_record_pair_without_artifact_hashes_is_refused(self) -> None:
         # The contract reads a null `artifacts` as absent, and an archived pair without them cannot be verified.

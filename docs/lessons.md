@@ -1831,21 +1831,27 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** A command that makes more than one lasting write leaves, wherever its process ends, a state its next run
   finishes or replaces, and it records each finished item of its work as the item finishes, never once after them all.
+  A handler that undoes an earlier write asks the disk whether the later one took place, never the error it caught.
 - **Why:** A process that is killed runs no `except` and no `finally`, so a clean-up there covers a failed write and not
   a stopped one. An archive that wrote a report and then its record refused every later review of a pull request over a
   report whose record was never written, and a run list saved after its loop named as failed a review already archived.
   Saving the list sooner left the same failure between the record and the list, until the next run judged the archived
-  review by its content.
+  review by its content. Python raises an interrupt that arrives during a rename once the rename is done, so a handler
+  that took the error for a failed write deleted the report of a record already archived, and the folder of a run
+  already listed.
 - **Use:** `review_archive:commit_record`, which replaces, under the archive's lock, a report that has no record, and
   `review_pipeline:finalize`, which tells its caller of a review as soon as it is archived, and
-  `review_operation:commit_adapter_result`, which knows a review it already archived by its content.
+  `review_operation:commit_adapter_result`, which knows a review it already archived by its content, and
+  `review_records:write_record_pair`, which takes a report back only while no record is in place.
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_archive.py::ArchiveTests::test_a_review_killed_between_its_report_and_its_record_leaves_the_next_one_recorded`
   and `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::UnfinalizedTests::test_a_finalize_killed_once_it_archived_a_review_is_finished_by_the_next_one`,
-  which end a child process at each such point
+  which end a child process at each such point, and
+  `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::UnfinalizedTests::test_a_finalize_interrupted_as_a_record_is_published_is_finished_by_the_next_one`,
+  which raises the interrupt once the record is in place
 - **Search for:** an `unlink(` in an `except BaseException` that undoes an earlier write; two `atomic_write_text(`,
   `atomic_write_json(`, or `replace_text(` calls in a row, where the next run refuses either name as taken or compares
   one file with the other; a save of a list or a state after a `for` loop whose steps each change something for good.
-- **Examples:** #4860, #4873
+- **Examples:** #4860, #4873, #4922
 
 ### A deletion stopped partway is told from a change
 

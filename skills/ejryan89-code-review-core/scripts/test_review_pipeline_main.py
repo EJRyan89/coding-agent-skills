@@ -1033,6 +1033,21 @@ class PrepareTests(RunListCase):
             [((Path("run 1"),), {"ignore_errors": True}), ((Path("run 2"),), {"ignore_errors": True})], removed.calls
         )
 
+    def test_a_run_the_list_may_name_is_kept_when_the_list_cannot_be_read_back(self) -> None:
+        # The write that failed or was interrupted may have listed the run, and a list nobody can read cannot say so.
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.stub("load_run_list", effect=raising(review_io.PersistenceError("held")))
+        self.failing_second_write(KeyboardInterrupt())
+        self.assertEqual(f"FAILED interrupted\n{self.runs_line(1)}", self.interrupted("--pull", "example/app#1"))
+        self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
+        code, out, _ = self.run_main("prepare", "--pull", "example/app#1")
+        self.assertEqual(
+            (1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(1, unwritten=True)}"), (code, out)
+        )
+        self.assertEqual([], removed.calls)
+
     def test_an_unrecorded_run_that_cannot_be_removed_is_named_with_the_write_that_failed(self) -> None:
         self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
         self.stub("mark_dispatched")

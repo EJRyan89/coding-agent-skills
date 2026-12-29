@@ -3155,6 +3155,14 @@ def _addressed(dispositions: list[CommentDisposition]) -> str:
     return f"**{addressed}/{len(dispositions)} addressed**"
 
 
+def _may_be_published(json_path: Path) -> bool:
+    """Whether a record may be in place at `json_path`, True too where the disk cannot say."""
+    try:
+        return file_presence.is_occupied(json_path)
+    except OSError:
+        return True
+
+
 def write_record_pair(
     json_path: Path,
     markdown_path: Path,
@@ -3166,7 +3174,8 @@ def write_record_pair(
     unread_source_lines: int | None = None,
 ) -> ReviewRecord:
     """Write a record's Markdown report, then its JSON record, so a process that ends between the two leaves a report
-    alone, which no reader takes for a review, and never a record without its report."""
+    alone, which no reader takes for a review, and never a record without its report. A failed write takes the report
+    back, unless the record is in place all the same, as when an interrupt lands once it is."""
     validate_record(record)
     payload_sha = payload_hash(record)
     markdown = render_markdown(
@@ -3188,7 +3197,8 @@ def write_record_pair(
     try:
         atomic_write_json(json_path, persisted, validator=validate_record)
     except BaseException:
-        markdown_path.unlink(missing_ok=True)
+        if not _may_be_published(json_path):
+            markdown_path.unlink(missing_ok=True)
         raise
     return persisted
 
@@ -3206,13 +3216,23 @@ def artifact_hashes(record: ReviewRecord) -> Artifacts:
     return artifacts
 
 
+# The refusal of a record whose report is not there, with the step to take.
+MISSING_REPORT = (
+    "Review record {record} has no report {report} beside it: restore the report from a backup, or, if this is the "
+    "newest version, move the record out of the folder and run finalize --run on its run folder again, or prepare the "
+    "pull request again when that run is gone"
+)
+
+
 def validate_record_pair(json_path: Path, markdown_path: Path) -> ReviewRecord:
-    """A record pair's validated record, once its Markdown holds the hashes its JSON records. Anything but a regular
-    file in either one's place, such as a FIFO, whose open would wait for a writer, is `file_presence.NotAFile`, an
-    OSError, judged before anything opens it, as read_json judges the JSON side."""
+    """A record pair's validated record, once its Markdown holds the hashes its JSON records. A Markdown that is not
+    there is a RecordError naming both files and the remedy. Anything but a regular file in either one's place, such
+    as a FIFO, whose open would wait for a writer, is `file_presence.NotAFile`, an OSError, judged before anything
+    opens it, as read_json judges the JSON side."""
     record = validate_record(read_json(json_path))
     artifacts = artifact_hashes(record)
-    file_presence.is_present(markdown_path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
+    if not file_presence.is_present(markdown_path):  # NotAFile for a FIFO or a folder, before anything opens it
+        raise RecordError(MISSING_REPORT.format(record=json_path, report=markdown_path.name))
     try:
         markdown = markdown_path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
