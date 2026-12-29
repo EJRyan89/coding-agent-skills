@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
+import file_presence
 from harness import DeployerTestCase
 from json_writer import JsonWriteRefused
 
@@ -36,21 +37,24 @@ class OSErrorTests(DeployerTestCase):
         self.make_config()
 
     def canary_listing_denied(self) -> tuple[str, Callable[..., Any]]:
+        """An empty folder for `--canary-home`, and a `file_presence.listed` that refuses it alone, its error naming the
+        folder as the system does, in the platform's own separators. The harness, which lists the home by `os.walk` to
+        compare it, still reads it."""
         home = Path(tempfile.mkdtemp(prefix="deploy-test-canary.")).resolve()
         self.addCleanup(home.rmdir)
-        real = Path.iterdir
+        real = file_presence.listed
 
-        def iterdir(path: Path) -> Any:
-            if path == home:
-                raise PermissionError(13, "Permission denied", str(path).replace("\\", "/"))
-            return real(path)
+        def listed(folder: Path) -> list[Path]:
+            if folder == home:
+                raise PermissionError(13, "Permission denied", str(folder))
+            return real(folder)
 
-        return str(home), iterdir
+        return str(home), listed
 
     def cases(self) -> list[tuple[str, tuple[str, ...], Any, list[str]]]:
         """Each named point: its command line, the patch that fails there, and the lines it ends with."""
         self.deploy_ok("--all")  # verify needs deployed adapters
-        home, iterdir = self.canary_listing_denied()
+        home, denying = self.canary_listing_denied()
         listed = home.replace("\\", "/")
         return [
             (
@@ -66,7 +70,7 @@ class OSErrorTests(DeployerTestCase):
             (
                 "canary-home listing",
                 ("--canary-home", home, "--all"),
-                mock.patch.object(Path, "iterdir", iterdir),
+                mock.patch.object(file_presence, "listed", denying),
                 [
                     f"ERROR: Could not list --canary-home: {listed}: Permission denied",
                     "Choose an empty directory you can read under the temporary directory, then retry.",
