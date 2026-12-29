@@ -5073,8 +5073,7 @@ def _length_finding(rel: str, loaded: str) -> list[Finding]:
             "claude-memory",
             rel,
             message=f"{lines} lines as Claude Code loads it, over the {CLAUDE_MD_TARGET_LINES} lines its memory page "
-            "targets; "
-            "longer files consume more context and reduce adherence",
+            "targets; longer files consume more context and reduce adherence",
         )
     ]
 
