@@ -4739,6 +4739,55 @@ class AttemptMarkTests(GuardFixture):
         self.tracked_claim(agent=OTHER_AGENT)
         self.assertEqual([self.STOPS], self.entries())
 
+    def test_an_interrupt_once_the_claim_is_in_place_keeps_its_log_so_the_attempt_stays_its_own(self) -> None:
+        def linked(source: Path, target: Path) -> None:
+            REAL_LINK(source, target)
+            if Path(target).parent == self.claims:
+                raise KeyboardInterrupt
+
+        with mock.patch.object(os, "link", linked), self.assertRaises(KeyboardInterrupt):
+            guard.decide(self.claim_event(), stops=True)
+        self.assertTrue((self.claims / f"{AGENT}.json").is_file(), "the claim was made before the interrupt")
+        self.assertEqual([self.STOPS], self.entries())
+        self.assert_denied(guard.decide(self.claim_event(OTHER_AGENT), stops=True), "another reviewer")
+        source = str(self.run_directory / "source" / "app" / "Service.cs")
+        self.assertIsNone(self.decide("Read", file_path=self.prompt()))
+        self.assertIsNone(self.decide("Read", file_path=source))
+
+    def test_an_interrupt_before_the_claim_is_in_place_drops_the_log_whatever_else_holds_its_name(self) -> None:
+        # The agent's claim of another role, which a parallel first read made, is no claim of this attempt.
+        target = self.claims / f"{AGENT}.json"
+        self.claims.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for name, content in (("another role", b'{"run": "elsewhere"}'), ("torn", b"{"), ("nothing", None)):
+            with self.subTest(name):
+                target.unlink(missing_ok=True)
+                if content is not None:
+                    target.write_bytes(content)
+                create = atomic_file.create_bytes
+
+                def interrupted(path: Path, data: bytes, create: Any = create, **kwargs: Any) -> None:
+                    if path.parent == self.claims:
+                        raise KeyboardInterrupt
+                    create(path, data, **kwargs)
+
+                with mock.patch.object(atomic_file, "create_bytes", interrupted), self.assertRaises(KeyboardInterrupt):
+                    guard._claim(AGENT, Path(self.prompt()), stops=True)
+                self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0))
+
+    def test_an_interrupted_claim_that_cannot_be_read_back_keeps_its_log(self) -> None:
+        # What stands at the claim's name may be this claim, so its attempt is never handed to another reviewer.
+        create = atomic_file.create_bytes
+
+        def interrupted(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                path.mkdir()
+                raise KeyboardInterrupt
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", interrupted), self.assertRaises(KeyboardInterrupt):
+            guard._claim(AGENT, Path(self.prompt()), stops=True)
+        self.assertTrue(guard.claimed(self.run_directory, "csharp-review", 0))
+
     def test_a_log_made_whose_copy_was_left_is_removed_when_the_claim_then_fails(self) -> None:
         # The log's create put it in place but could not remove the copy it was written through; the log stands, so a
         # claim that then fails must remove it like any log it reserved.

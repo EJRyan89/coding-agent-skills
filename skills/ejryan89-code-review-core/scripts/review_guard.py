@@ -1128,9 +1128,9 @@ def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
     copy it wrote it through (`UnfinishedCopyError` with `made` set), as where a file system refuses that removal while
     another reader, another guard's prune or this agent's parallel first read, holds the claim open past the create's
     retries, holds as a claim made whole does: it keeps the role's read log and allows the call, and the copy, which no
-    reader takes for a claim, is left for the prune of leftover copies. One whose removal an interrupt ended rather than
-    an OSError still denies the call, keeping the log, since the claim holds and the reviewer's next read is judged
-    against it."""
+    reader takes for a claim, is left for the prune of leftover copies. One an interrupt ended once its claim was in
+    place still denies the call, keeping the log, since the claim holds and the reviewer's next read is judged against
+    it."""
     run = run_root(path)
     role = None if run is None else next((r for r in _roles(run) if _same(path, Path(r["prompt_file"]))), None)
     if run is None or role is None:
@@ -1163,8 +1163,20 @@ def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
         _drop_log(made)
         raise Denied(_unmade(target, exc)) from exc
     except BaseException:
-        _drop_log(made)
+        if not _may_hold(target, claim):
+            _drop_log(made)
         raise
+
+
+def _may_hold(target: Path, claim: str) -> bool:
+    """Whether the claim file `target` holds `claim`, as an interrupted create may have left it: False for none and
+    for another, and True for one that cannot be read, which may be this one."""
+    try:
+        return bool(json_reader.read_file(target) == json_reader.loads(claim))
+    except (FileNotFoundError, ValueError):
+        return False
+    except OSError:
+        return True
 
 
 def _judge_as_claimed(agent: str, path: Path, unclaimed: Denied) -> None:
