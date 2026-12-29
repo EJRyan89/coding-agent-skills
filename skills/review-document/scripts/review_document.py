@@ -1014,7 +1014,9 @@ def routed_changes(changes: list[Change], selector: str, wanted: str | None) -> 
         )
     if wanted is None:
         return routed
-    wanted = wanted.replace("\\", "/")
+    # Git allows a backslash in a name, so one is a separator the user typed only where no document has that name.
+    if all(change.path != wanted for change in routed):
+        wanted = wanted.replace("\\", "/")
     chosen = [change for change in routed if change.path == wanted]
     if not chosen:
         named = listed_names(change.path for change in routed)

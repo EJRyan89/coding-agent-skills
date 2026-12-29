@@ -63,7 +63,7 @@ import private_folder
 import whole_number
 from flat_text import single_line
 from github_client import GitHubError
-from path_containment import overlaps, resolved_path
+from path_containment import overlaps, refused_in, resolved_path
 from review_archive import archive_head, commit_record, pull_directory, pull_records, refuse_unrecordable
 from review_batches import (
     MAX_PREPARE_PULLS,
@@ -176,7 +176,6 @@ from review_run import (
     RunRole,
     RunState,
     Services,
-    _inside,
     _sha256,
     _write_run,
     apply_default_model,
@@ -1066,7 +1065,7 @@ def _prepare_run(
     that is not a read, and nothing it was told outlives it."""
     services = replace(services, git=PrepareGitRunner(services.git))
     repository, number, pull, checkout = review.repository, review.number, review.pull, review.checkout
-    if checkout is not None and _inside(Path.cwd(), checkout):
+    if checkout is not None and refused_in(Path.cwd(), checkout):
         notes.append(
             f"This session runs inside {checkout}, so a Claude Code reviewer starts with the git status of that "
             "working copy, not of the commit it reviews; start review sessions from a directory outside the checkout."

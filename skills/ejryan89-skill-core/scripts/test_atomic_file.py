@@ -358,6 +358,31 @@ class ReplaceTrackedTests(unittest.TestCase):
         self.assertEqual([], list(self.outside.iterdir()))
 
     @LINKABLE
+    def test_a_link_to_a_read_only_file_is_replaced_and_the_file_kept_as_it_was(self) -> None:
+        kept = self.outside / "kept.md"
+        kept.write_text("outside\n", encoding="utf-8")
+        kept.chmod(stat.S_IRUSR)
+        self.addCleanup(kept.chmod, stat.S_IRUSR | stat.S_IWUSR)
+        link = self.root / "notes.md"
+        link.symlink_to(kept)
+        refuse_unreplaceable(self.root, Path("notes.md"))
+        self.assertTrue(link.is_symlink())
+        replace_tracked(self.root, Path("notes.md"), "inside\n")
+        self.assertEqual((False, "inside\n"), (link.is_symlink(), link.read_text(encoding="utf-8")))
+        self.assertEqual("outside\n", kept.read_text(encoding="utf-8"))
+        self.assertFalse(kept.stat().st_mode & stat.S_IWUSR, "the file the link led to keeps its mode")
+
+    def test_a_read_only_tracked_file_is_refused_by_the_replace_and_kept(self) -> None:
+        locked = self.root / "locked.md"
+        locked.write_text("kept\n", encoding="utf-8")
+        locked.chmod(stat.S_IRUSR)
+        self.addCleanup(locked.chmod, stat.S_IRUSR | stat.S_IWUSR)
+        with self.assertRaises(ReadOnlyTargetError) as raised:
+            replace_tracked(self.root, Path("locked.md"), "new\n")
+        self.assertEqual(locked, raised.exception.target)
+        self.assertEqual((["locked.md"], "kept\n"), (names_in(str(self.root)), locked.read_text(encoding="utf-8")))
+
+    @LINKABLE
     def test_a_link_to_a_folder_is_refused_only_where_the_replace_would_refuse_it(self) -> None:
         link = self.root / "to-folder.md"
         link.symlink_to(self.outside, target_is_directory=True)
