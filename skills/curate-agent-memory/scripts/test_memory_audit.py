@@ -3759,6 +3759,84 @@ class ResolveTests(unittest.TestCase):
             self.assertIsNone(result["memory_dir"])
             self.assertTrue(result["notes"][-1].startswith(why), result["notes"][-1])
 
+    def test_a_malformed_user_registry_policy_is_passed_over_with_a_note(self) -> None:
+        # "A malformed value in the user-writable HKCU registry key never blocks launch"
+        # (https://code.claude.com/docs/en/managed-settings, "Find entries Claude Code dropped"), which lists the
+        # malformed forms for HKLM: a value that isn't a string, is empty, or doesn't hold a JSON object.
+        key = "HKCU\\SOFTWARE\\Policies\\ClaudeCode"
+        not_a_string = registry_policy.NotAPolicyString(f"{key} value Settings is not a string (registry type 4)")
+        derived = self.resolve()
+        user = self.home / ".claude" / "settings.json"
+        for value, why in (
+            ("{", f"Cannot read {key} Settings: "),
+            ("", f"Cannot read {key} Settings: "),
+            (not_a_string, f"Cannot read {key} value Settings is not a string (registry type 4)"),
+        ):
+            with self.subTest(value=value), self.registry(hkcu=value):
+                user.unlink(missing_ok=True)
+                result = self.resolve()
+                self.assertIsNotNone(result["memory_dir"])
+                self.assertEqual(derived["memory_dir"], result["memory_dir"])
+                (note,) = (note for note in result["notes"] if "HKCU" in note)
+                self.assertTrue(note.startswith(why), note)
+                passed = "; Claude Code starts despite a malformed value there, so this audit passes it over."
+                self.assertTrue(note.endswith(passed), note)
+                write(user, json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+                result = self.resolve()
+                self.assertEqual(str(self.home / "memory-user"), result["memory_dir"])
+                self.assertIn(note, result["notes"])
+
+    def test_a_user_registry_policy_that_holds_no_object_is_passed_over(self) -> None:
+        derived = self.resolve()["memory_dir"]
+        self.assertIsNotNone(derived)
+        for value in ("[]", '"text"', "null"):
+            with self.subTest(value=value), self.registry(hkcu=value):
+                self.assertEqual(derived, self.resolve()["memory_dir"])
+
+    def test_a_user_registry_policy_only_the_audits_own_reader_refuses_leaves_the_directory_unresolved(self) -> None:
+        # Claude Code may read each of these, so the folder it names may be the one Claude Code uses, not the derived.
+        chosen = '"autoMemoryDirectory": "~/memory-hkcu"'
+        for value, why in (
+            (f'{{{chosen}, "model": "a", "model": "b"}}', "the JSON repeats the key 'model' in one object"),
+            (f'{{{chosen}, "n": 1e400}}', "the JSON holds a number too large for a float"),
+            (f'{{{chosen}, "n": {"9" * 5000}}}', "the JSON holds an integer of more than 4300 digits"),
+            (f'{{{chosen}, "n": {"[" * 2000}{"]" * 2000}}}', "the JSON nests deeper than the parser can read"),
+            (f'{{{chosen}, "n": "\\ud800"}}', "the JSON holds a lone surrogate U+D800, which UTF-8 cannot encode"),
+        ):
+            with self.subTest(why=why), self.registry(hkcu=value):
+                result = self.resolve()
+                self.assertIsNone(result["memory_dir"])
+                self.assertEqual(
+                    f"Cannot read HKCU\\SOFTWARE\\Policies\\ClaudeCode Settings: {why}", result["notes"][-1]
+                )
+
+    def test_a_malformed_admin_source_leaves_the_directory_unresolved_whatever_the_user_registry_holds(self) -> None:
+        hkcu = {"autoMemoryDirectory": "~/memory-hkcu"}
+        with self.registry(hklm="{", hkcu=hkcu):
+            self.assertIsNone(self.resolve()["memory_dir"])
+        write(self.managed, "{")
+        with self.registry(hkcu=hkcu):
+            result = self.resolve()
+        self.assertIsNone(result["memory_dir"])
+        self.assertTrue(result["notes"][-1].startswith(f"Cannot read {self.managed}: "), result["notes"][-1])
+
+    def test_a_malformed_user_registry_policy_is_not_named_where_an_admin_source_counts(self) -> None:
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        with self.registry(hkcu="{"):
+            result = self.resolve()
+        self.assertEqual(str(self.home / "memory-files"), result["memory_dir"])
+        self.assertFalse([note for note in result["notes"] if "HKCU" in note])
+
+    def test_a_user_registry_policy_that_cannot_be_read_fails_naming_it(self) -> None:
+        # The page speaks of a malformed value only, so one this audit is denied may still choose the folder.
+        denied = PermissionError(13, "Access is denied")
+        with self.registry(hkcu=denied), self.assertRaises(PermissionError) as context:
+            self.resolve()
+        self.assertEqual(
+            "cannot read the managed policy HKCU\\SOFTWARE\\Policies\\ClaudeCode Settings: Access is denied",
+            context.exception.strerror,
+        )
+
     def test_a_registry_policy_that_cannot_be_read_fails_naming_it(self) -> None:
         denied = PermissionError(13, "Access is denied")
         with self.registry(hklm=denied), self.assertRaises(PermissionError) as context:
