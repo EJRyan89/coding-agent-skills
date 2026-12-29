@@ -952,6 +952,17 @@ class RecordTests(SynthesisFixture):
         result_path = self.write_result(json_path, self.valid_result(json_path))
         self.assertEqual(0, self.synthesize(json_path, result_path)[0])
 
+    def test_one_pattern_name_under_two_packages_is_two_custom_rules(self) -> None:
+        # A long s spells another package, as NuGet compares ids, so its rule is a line of its own.
+        tools = ("StyleCop.Analyzers", "\u017ftylecop.analyzers", "stylecop.analyzers")
+        self.commit("owner/repo", 8, [covered("custom-candidate", tool, "unbounded-retry-loop") for tool in tools])
+        json_path, _ = self.run_report()
+        lines = [item for item in _lines(json_path.parent / rs.INPUT_NAME) if item["kind"] == "custom-rule"]
+        self.assertEqual(
+            [("StyleCop.Analyzers unbounded-retry-loop", 2), ("\u017ftylecop.analyzers unbounded-retry-loop", 1)],
+            [(item["rule"], item["count"]) for item in lines],
+        )
+
     def test_every_custom_candidate_rule_belongs_to_exactly_one_pattern(self) -> None:
         self.commit(
             "owner/repo",
@@ -987,7 +998,7 @@ class RecordTests(SynthesisFixture):
                 code, out, _ = self.synthesize(json_path, self.write_result(json_path, result), "--check")
                 self.assertEqual(1, code)
                 self.assertIn(message, out)
-        # Rule names match without regard to case, as analyzer subjects do.
+        # A tool and a rule match in any case, as analyzer subjects do.
         spelled = [pattern(*(rule.upper() for rule in rules))]
         result = self.valid_result(json_path, custom_rule_patterns=spelled)
         self.assertEqual(0, self.synthesize(json_path, self.write_result(json_path, result))[0])
