@@ -7104,6 +7104,20 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                             notes=[],
                         )
 
+    def test_a_suite_condition_that_states_its_close_adds_no_note_for_an_error_it_printed(self) -> None:
+        # It stated its close, so the traceback it logged is no sign that an error closed it.
+        self.owner_script(
+            self.closing_script(
+                "import traceback\n"
+                "try:\n    raise ValueError('logged')\nexcept ValueError:\n    traceback.print_exc()\n"
+                "Path(output).write_text('CLOSED nothing to judge\\n', encoding='utf-8')"
+            )
+        )
+        root, _hashes = self.audit_reviewer()
+        plan = self.build(root, "work-stated-close")
+        self.assertNotIn("skill-audit", [role["id"] for role in plan["roles"]])
+        self.assertEqual([], [note for note in plan["notes"] if "Condition script" in note])
+
     def test_a_close_whose_statement_cannot_be_read_fails_naming_the_file(self) -> None:
         # Read as no statement, an unreadable file would fail the review for a reason the condition never had.
         output = self.root / "outputs" / "skill-audit.txt"
