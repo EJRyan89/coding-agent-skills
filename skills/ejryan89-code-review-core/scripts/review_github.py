@@ -605,16 +605,19 @@ class GitHubClient:
         ARGUMENTS.hex_digest(head, "head commit", 40, 64)
         return read_merge_base_commit(self.api_json(f"repos/{repository}/compare/{base}...{head}?per_page=1"))
 
-    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
-        """The pull request's own commits, and whether GitHub listed them all: it lists at most PULL_COMMITS_LISTED,
-        so a list that long may be cut, and a pull request holds at least one commit, so an answer with no page, or
-        with a page that lists none, is not whole either."""
+    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[dict[str, bool], bool]:
+        """The pull request's own commits, each with whether it is a merge, and whether GitHub listed them all: it lists
+        at most PULL_COMMITS_LISTED, so a list that long may be cut, and a pull request holds at least one commit, so an
+        answer with no page, or with a page that lists none, is not whole either."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
         pages = self.api_json(f"repos/{repository}/pulls/{number}/commits?per_page={PULL_PAGE_SIZE}", paginate=True)
         listed = READ.array(pages, "pages", lambda page, path: READ.array(page, path, READ.json_object))
         commits = {
-            READ.hex_digest(commit.get("sha"), f"pages[{index}][{place}].sha", 40, 64)
+            READ.hex_digest(commit.get("sha"), f"pages[{index}][{place}].sha", 40, 64): len(
+                READ.array(commit.get("parents"), f"pages[{index}][{place}].parents", READ.json_object)
+            )
+            > 1
             for index, page in enumerate(listed)
             for place, commit in enumerate(page)
         }
