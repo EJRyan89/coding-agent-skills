@@ -948,11 +948,19 @@ class LeftoverTests(Fixture):
         self.assertTrue((stale / "notes.txt").is_file())
 
     def test_an_orphan_a_deletion_removed_part_of_needs_a_new_sweep(self) -> None:
-        stale = self.offered_leftover()
+        # The folder refused holds a file, since a folder goes only once it is empty: rmtree deletes the files beside a
+        # folder before it on macOS and Linux, and after it on Windows.
+        stale = self.area / "stale wt"
+        (stale / "src").mkdir(parents=True)
+        inner = stale / "src" / "inner.txt"
+        inner.write_text("old\n", encoding="utf-8")
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
         with refusing_deletion("src"):
             code, lines = self.remove(stale)
         self.assertEqual(1, code, lines)
-        self.assertFalse((stale / "notes.txt").exists(), "the deletion got as far as the note")
+        self.assertFalse(inner.exists(), "the deletion got as far as the file in the refused folder")
+        self.assertTrue(inner.parent.is_dir())
         self.assert_kept_as_changed(stale)
         _, applied = self.clean()
         self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
