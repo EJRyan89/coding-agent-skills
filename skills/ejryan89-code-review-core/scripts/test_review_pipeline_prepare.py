@@ -1994,6 +1994,18 @@ class RefusalTests(PrepareFixture):
         self.assertEqual(["earlier.txt"], self.files())
         self.assertEqual([], self.git.calls)
 
+    def test_a_run_directory_finder_opened_counts_as_empty_and_one_holding_another_file_of_that_name_does_not(
+        self,
+    ) -> None:
+        self.run_dir.mkdir()
+        store = self.run_dir / ".DS_Store"
+        store.write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        self.assertEqual(self.run_dir.resolve(), rp._given_run(self.run_dir))
+        self.assertEqual([".DS_Store"], self.files(), "the store stays the system's")
+        store.write_bytes(b"notes")
+        with self.assertRaisesRegex(review_run.PipelineError, "^Run directory must be empty: "):
+            rp._given_run(self.run_dir)
+
     @LINKABLE
     def test_a_run_directory_that_is_a_link_to_nothing_is_refused_and_its_target_never_made(self) -> None:
         target = self.root / "elsewhere"
