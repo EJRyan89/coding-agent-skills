@@ -1415,21 +1415,27 @@ class GitHubDocumentTests(unittest.TestCase):
                     self.assertEqual(0, client.call_count)
 
     def test_the_pull_request_s_commits_are_read_with_whether_github_listed_them_all(self) -> None:
-        commits = [{"sha": f"{index:040x}"} for index in range(3)]
-        client, calls = self._client([commits])
-        self.assertEqual(({f"{index:040x}" for index in range(3)}, True), client.list_pull_commit_ids("Example/One", 7))
+        one = [{"sha": "f" * 40}]
+        # A root commit has no parent, and a merge has more than one.
+        commits = [
+            {"sha": f"{index:040x}", "parents": parents} for index, parents in enumerate(([], one, one * 2, one * 3))
+        ]
+        client, calls = self._client([commits[:2], commits[2:]])
+        self.assertEqual(
+            ({f"{index:040x}": index > 1 for index in range(4)}, True), client.list_pull_commit_ids("Example/One", 7)
+        )
         self.assertEqual(
             [["gh", "api", "--paginate", "--slurp", "repos/example/one/pulls/7/commits?per_page=100"]], calls
         )
         # GitHub lists at most PULL_COMMITS_LISTED commits of a pull request, so a list that long may be cut.
-        listed = [{"sha": f"{index:040x}"} for index in range(review_github.PULL_COMMITS_LISTED)]
+        listed = [{"sha": f"{index:040x}", "parents": one} for index in range(review_github.PULL_COMMITS_LISTED)]
         client, _ = self._client([listed[:100], listed[100:200], listed[200:]])
         self.assertFalse(client.list_pull_commit_ids("example/one", 7)[1])
 
     def test_a_pull_request_s_commit_list_with_no_page_or_an_empty_page_is_never_whole(self) -> None:
         # A pull request holds at least one commit, so an answer listing none, or a page listing none, is not all of
         # them: read as whole, it would answer every binary's earlier deletion no.
-        commit = {"sha": "a" * 40}
+        commit = {"sha": "a" * 40, "parents": []}
         for name, pages in (("no page", []), ("an empty page", [[]]), ("an empty page after one", [[commit], []])):
             with self.subTest(answer=name):
                 client, _ = self._client(pages)
@@ -1496,6 +1502,9 @@ class GitHubDocumentTests(unittest.TestCase):
     def test_the_commit_reads_refuse_malformed_answers(self) -> None:
         for name, arguments, value, message in (
             ("list_pull_commit_ids", ("example/one", 7), [[{"sha": 1}]], "pages[0][0].sha"),
+            ("list_pull_commit_ids", ("example/one", 7), [[{"sha": "a" * 40}]], "pages[0][0].parents"),
+            ("list_pull_commit_ids", ("example/one", 7), [[{"sha": "a" * 40, "parents": 2}]], "pages[0][0].parents"),
+            ("list_pull_commit_ids", ("example/one", 7), [[{"sha": "a" * 40, "parents": [1]}]], "pages[0][0].parents"),
             ("list_path_commit_ids", ("example/one", "a" * 40, "x.dll"), [{}], "commits[0].sha"),
             ("removed_paths", ("example/one", "a" * 40), [{"files": [{"status": "removed"}]}], "filename"),
         ):
