@@ -60,6 +60,11 @@ IGNORABLE_NAME_CATEGORIES = frozenset({"Mn", "Lo"})
 PRESENTATION_SELECTORS = frozenset({"\N{VARIATION SELECTOR-15}", "\N{VARIATION SELECTOR-16}"})
 # The most of a failed command's output a one-line reason keeps; past it, the reason is cut and marked with "...".
 REASON_CHARACTERS = 500
+# The most of a program's output, in bytes, that is read to take such a reason from.
+REASON_BYTES = 64 * 1024
+# What a cut leaves of a UTF-8 character at the start of the bytes after it, and at the end of the bytes before it.
+CUT_CHARACTER_END = re.compile(rb"\A[\x80-\xbf]{1,3}")
+CUT_CHARACTER_START = re.compile(rb"(?:[\xc2-\xdf]|[\xe0-\xef][\x80-\xbf]?|[\xf0-\xf4][\x80-\xbf]{0,2})\Z")
 
 
 def invisible(character: str) -> bool:
@@ -150,3 +155,11 @@ def reason_line(output: str, *, end: bool = False) -> str:
     if end:
         return "..." + reason[-REASON_CHARACTERS:].lstrip()
     return reason[:REASON_CHARACTERS].rstrip() + "..."
+
+
+def whole_characters(kept: bytes, *, end: bool = False) -> bytes:
+    """`kept`, the start of a longer UTF-8 text or, with `end`, its end, without the part of a character the cut left
+    where the two parted."""
+    if end:
+        return CUT_CHARACTER_END.sub(b"", kept)
+    return kept[:-3] + CUT_CHARACTER_START.sub(b"", kept[-3:])

@@ -392,4 +392,40 @@ expect_failed "FAILED cannot read the short name of main after the fast-forward:
   "git rev-parse --short silent"
 expect_not_deployed "git rev-parse --short silent"
 
+# A git that floods its stderr is quoted by the start of what it said, ending in "..." where it is cut, in each line that
+# quotes it. A stand-in for git answers the form FAKE_GIT_FLOOD names with a first line, far more after it than the
+# update reads, and exit 3.
+begin_case 'git floods its stderr where the update reads it'
+cat >"$WRAPPER/git" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" \$FAKE_GIT_FLOOD "* ]]; then
+  { echo "error: said first"; head -c 200000 /dev/zero | tr '\\0' y; } >&2
+  exit 3
+fi
+exec "$(command -v git)" "\$@"
+EOF
+FLOOD="error: said first $(head -c 482 /dev/zero | tr '\0' y)..."
+new_clone
+for QUOTED in "rev-parse --local-env-vars|cannot list git's repository-selecting variables" \
+  "status --porcelain|git status failed" \
+  "show-ref --verify|cannot look up refs/heads/main"; do
+  PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD=${QUOTED%%|*} run_subject "$CLONE" main
+  expect_status 1 "flood from git ${QUOTED%%|*}"
+  expect_no_stderr "flood from git ${QUOTED%%|*}"
+  [ "$OUTPUT" = "FAILED ${QUOTED#*|}: $FLOOD" ] || fail "flood from git ${QUOTED%%|*}: got: ${OUTPUT:0:900}"
+  expect_not_deployed "flood from git ${QUOTED%%|*}"
+done
+BEFORE=$(git -C "$CLONE" rev-parse refs/heads/main)
+publish "change a flooding git log cannot list"
+AFTER=$(git -C "$SEED" rev-parse HEAD)
+PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD="log --oneline --no-decorate" run_subject "$CLONE" main
+expect_status 0 "flood from git log"
+expect_listed "UNLISTED $BEFORE..$AFTER $FLOOD" "flood from git log"
+new_clone
+publish "change whose short name a flooding git cannot give"
+PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD="rev-parse --short" run_subject "$CLONE" main
+expect_status 1 "flood from git rev-parse --short"
+[ "$OUTPUT" = "FAILED cannot read the short name of main after the fast-forward: $FLOOD" ] ||
+  fail "flood from git rev-parse --short: got: ${OUTPUT:0:900}"
+
 echo "update.sh refs tests passed"

@@ -170,12 +170,14 @@ expect_not_deployed "release commit unreadable"
 # A release_tags.py that prints nothing is named as one, never with an empty reason, whether it is asked for the release
 # reaching a commit or for the releases naming the update's own pin; one that fails on stderr alone, here an import that
 # fails, is named with its stderr, and one that exits nonzero printing nothing at all is named with its exit status.
+# Python states its error last, so one that says more than a reason holds is named by its end, after "...".
 # Each stops the update before anything is merged or deployed.
 begin_case 'release_tags.py answers nothing'
 for BROKEN in "release|reaching origin/main: release_tags.py printed nothing|" \
   "release|reaching origin/main: release_tags.py exited 3 and printed nothing|raise SystemExit(3)" \
   "main|naming the pinned commit |" \
-  "release|reaching origin/main: Traceback (most recent call last): |import not_a_module_anywhere"; do
+  "release|reaching origin/main: Traceback (most recent call last): |import not_a_module_anywhere" \
+  "release|reaching origin/main: said ...yyy|import sys; print('said'); sys.exit('y' * 200000 + ' last words')"; do
   CHANNEL=${BROKEN%%|*}
   REST=${BROKEN#*|}
   new_clone
@@ -194,6 +196,10 @@ for BROKEN in "release|reaching origin/main: release_tags.py printed nothing|" \
   SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" "$CHANNEL"
   expect_failed "$EXPECTED" "release_tags.py answers nothing on $CHANNEL"
   case "$EXPECTED" in
+    *"said ...yyy")
+      [[ "$OUTPUT" == *"yyy last words" ]] && [ "${#OUTPUT}" -lt 700 ] ||
+        fail "release_tags.py floods stderr: not named by the end of it: ${OUTPUT:0:900}"
+      ;;
     *"Traceback (most recent call last): ")
       [[ "$OUTPUT" == *"ModuleNotFoundError: No module named 'not_a_module_anywhere'" ]] ||
         fail "release_tags.py fails on stderr alone: its stderr is not the reason: $OUTPUT"

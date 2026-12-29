@@ -88,6 +88,8 @@ from tools.skill_evals_records import RecordError
 from tools.skill_evals_scenarios import Scenario, ScenarioError
 
 REVIEW_PRS = skill_evals_scenarios.SCENARIO_ROOT / "review-prs"
+# The reason runtime_canary.run_process gives for a run whose stream it cut.
+CUT_OUTPUT = "it wrote over 64 MiB to stdout, and the rest was not read"
 # The lending scenarios' condition script, held under its HELD name, and the reviewer setup each one's base holds: the
 # manifest, the files it names, and the version file its condition reads.
 LENDING_HELD = "review/upgrade_window.py.fixture"
@@ -5260,6 +5262,10 @@ class RunPieceTests(unittest.TestCase):
                 "the run recorded no review; Claude Code could not start",
             ),
             (completed(-1, "", "", timed_out=True), "the run recorded no review; timed out after 60 seconds"),
+            (
+                completed(0, "", "", error=CUT_OUTPUT, cut=True),
+                f"the run recorded no review; {CUT_OUTPUT}",
+            ),
         ]
         for run, phrase in cases:
             with self.subTest(phrase=phrase):
@@ -5272,6 +5278,21 @@ class RunPieceTests(unittest.TestCase):
         )
         reviewed = completed(0, f"{assistant('claude-opus-5-5')}\n{assistant('claude-haiku-5-5', subagent=True)}", "")
         self.assertIsNone(skill_evals_runs.run_failure("haiku", reviewed, 60, "review-prs", None, recorded=True))
+        # A cut stream may leave out a reviewer that ran on another model, so the record it wrote is not counted.
+        cut = dataclasses.replace(reviewed, error=CUT_OUTPUT, cut=True)
+        for recorded in (False, True):
+            self.assertEqual(CUT_OUTPUT, skill_evals_runs.run_failure("haiku", cut, 60, "review-prs", None, recorded))
+        late = dataclasses.replace(reviewed, returncode=-1, timed_out=True, cut=True)
+        self.assertEqual(
+            "timed out after 60 seconds", skill_evals_runs.run_failure("haiku", late, 60, "review-prs", None)
+        )
+
+    def test_a_trigger_session_whose_stream_was_cut_is_recorded_as_cut_never_as_one_that_could_not_start(self) -> None:
+        cut = runtime_canary.Completed(0, "", "", error=CUT_OUTPUT, cut=True)
+        self.assertEqual(
+            (CUT_OUTPUT, CUT_OUTPUT, skill_evals_runs.RUN),
+            skill_evals_runs.trigger_failure("haiku", cut, 60, "review-prs"),
+        )
 
 
 # Real sessions of a review's evaluation, captured with their provenance in

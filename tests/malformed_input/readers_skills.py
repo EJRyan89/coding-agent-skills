@@ -386,7 +386,7 @@ class _ServerOutput:
     def wait(self) -> int:
         return 0
 
-    def errors(self) -> bytes:
+    def errors(self, limit: int, *, end: bool = False) -> bytes:
         return b""
 
 

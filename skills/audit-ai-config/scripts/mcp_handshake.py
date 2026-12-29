@@ -24,17 +24,19 @@ then is killed, and up to ten seconds more are allowed for it to be reported gon
 would refuse to start, with a NUL character in its command, args, cwd, or env, or an env name that is empty or holds
 '=', fails that server before it starts, and the servers after it still run. Identical definitions in
 several files are started once. A handshake passes only when the initialize result has the fields
-the MCP schema requires and a protocol version this client supports, and every tools/list page, followed
-through nextCursor, is a valid list of tools; a nextCursor over 4096 characters fails the server rather than
-being sent back. A response is the message whose id is the number the request was sent with, however it is spelled
-(json_reader's is_request_id). A line that is not JSON, and a message that answers no pending request, are passed
-over; a response to initialize or tools/list that ejryan89-skill-core's json_reader refuses, for a repeated key, NaN or
-Infinity, a number too large, an integer of too many digits, nesting too deep, at any depth, or a lone surrogate, fails
-the server at once ('the server's response to <method> was refused: <reason>') rather than being waited out, since
-json_reader's answers_request finds its id without reading the rest. Each config is read by
-audit_ai_config.py's reader of that file, so the audit and the handshake report the same problems for it. One line per
-config problem, then one per server, each on one line: a name, command, type, or reason the repository's
-configuration or a server supplies is flattened onto it with ejryan89-skill-core's flat_text.
+the MCP schema requires and a protocol version this client supports, and every tools/list page, followed through
+nextCursor, is a valid list of tools; a nextCursor over 4096 characters fails the server rather than being sent back,
+and a line over 16 MiB, whatever it holds, fails it rather than being read whole. A response is the message whose id
+is the number the request was sent with, however it is spelled (json_reader's is_request_id). A line that is not JSON,
+and a message that answers no pending request, are passed over; a response to initialize or tools/list that
+ejryan89-skill-core's json_reader refuses, for a repeated key, NaN or Infinity, a number too large, an integer of too
+many digits, nesting too deep, at any depth, or a lone surrogate, fails the server at once ('the server's response to
+<method> was refused: <reason>') rather than being waited out, since json_reader's answers_request finds its id
+without reading the rest. Each config is read by audit_ai_config.py's reader of that file, so the audit and the
+handshake report the same problems for it. One line per config problem, then one per server, each on one line: a name,
+command, type, or reason the repository's configuration or a server supplies is flattened onto it with
+ejryan89-skill-core's flat_text, and a server's own words, its last stderr line, its error, or its protocol version,
+are cut past 500 characters, ending in "...".
 
     CONFIG_ERROR <file> <reason>        the file could not be read or parsed, so none of its servers was checked,
                                         or its servers are not an object (a table in TOML), or
@@ -95,7 +97,7 @@ from audit_ai_config import (
 )
 from bounded_process import Streaming, streaming
 from executable_locator import find_executable
-from flat_text import flat_text, single_line
+from flat_text import REASON_BYTES, flat_text, reason_line, single_line
 from path_containment import resolved_path
 from seconds_option import positive_seconds
 from text_lines import program_lines
@@ -130,6 +132,8 @@ MAX_TOOL_PAGES = 100
 # The longest tools/list nextCursor the handshake sends back; a cursor is an opaque token a server keeps short, and one
 # longer is the server's failure rather than a request the handshake writes whatever its size.
 MAX_CURSOR_CHARACTERS = 4096
+# The longest line of a server's output the handshake reads, in MiB, far past any page of tools a server lists.
+MAX_LINE_MIB = 16
 # Seconds a server gets to exit once its stdin closes, within --timeout, before it is killed.
 EXIT_WAIT_SECONDS = 2.0
 
@@ -231,13 +235,16 @@ class Session:
         """The result of the response to the request `request_id` sent for `method`, passing over a line that is not
         JSON, a message with another id or none, and one json_reader refuses that does not answer this request; a
         response to it json_reader refuses fails at once, naming the refusal, rather than being waited for."""
+        limit = MAX_LINE_MIB * 1024 * 1024
         while True:
             try:
-                line = self.running.readline()
+                line = self.running.readline(limit + 1)
             except subprocess.TimeoutExpired:
                 raise RuntimeError("timed out waiting for a response") from None
             if not line:
                 raise RuntimeError(self.exited() or "server exited before responding")
+            if len(line) > limit:
+                raise RuntimeError(f"the server wrote a line over {MAX_LINE_MIB} MiB")
             text = line.decode("utf-8", "replace")
             try:
                 message = json_reader.loads(text)
@@ -249,14 +256,15 @@ class Session:
                 continue
             if isinstance(message, dict) and json_reader.is_request_id(message.get("id"), request_id):
                 if "error" in message:
-                    raise RuntimeError(f"server returned an error: {json_writer.dumps(message['error'])}")
+                    raise RuntimeError(f"server returned an error: {reason_line(json_writer.dumps(message['error']))}")
                 result = message.get("result")
                 if not isinstance(result, dict):
                     raise RuntimeError("response has no result object")
                 return result
 
     def exited(self) -> str | None:
-        """'server exited before responding[: <last stderr line>]' once the server has exited, else None.
+        """'server exited before responding[: <last stderr line>]' once the server has exited, else None, the line read
+        from the end of its stderr and cut as `reason_line` cuts it.
 
         A server that exits at once can be gone before the first request is written, so the write fails with a
         broken pipe; that is the same failure as exiting before a response, and its stderr says why.
@@ -265,9 +273,10 @@ class Session:
             self.running.wait()
         except subprocess.TimeoutExpired:
             return None
-        lines = [line.strip() for line in program_lines(self.running.errors().decode("utf-8", "replace"))]
+        said = self.running.errors(REASON_BYTES, end=True).decode("utf-8", "replace")
+        lines = [line.strip() for line in program_lines(said)]
         last = next((line for line in reversed(lines) if line), "")
-        detail = f": {last}" if last else ""
+        detail = f": {reason_line(last)}" if last else ""
         return f"server exited before responding{detail}"
 
     def end_requests(self) -> None:
@@ -283,7 +292,7 @@ def initialize_result(result: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if not isinstance(version, str):
         raise RuntimeError("initialize result has no protocolVersion")
     if version not in SUPPORTED_PROTOCOL_VERSIONS:
-        raise RuntimeError(f"server chose unsupported protocol version {json_writer.dumps(version)}")
+        raise RuntimeError(f"server chose unsupported protocol version {reason_line(json_writer.dumps(version))}")
     capabilities = result.get("capabilities")
     if not isinstance(capabilities, dict):
         raise RuntimeError("initialize result has no capabilities object")

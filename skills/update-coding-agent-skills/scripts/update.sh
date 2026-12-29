@@ -124,13 +124,26 @@ fi
 # each character shows as on every line a skill's Python prints: a control character, such as ESC, which starts a
 # terminal escape, as a space, and an invisible one, such as U+202E, a right-to-left override, as its escape, such as
 # \u202e. one_line gives a command's output on one line, for a FAILED reason or another status line: its lines joined by
-# single spaces, blank ones left out, as the deployer prints its errors between blank lines. shown_lines prints each of
-# its lines below a status line, its layout kept. Either fails closed: when flat_output.py fails, it gives, in the text's
-# place, that the text is not shown and the status flat_output.py exited with, never the text as it came.
+# single spaces, blank ones left out, as the deployer prints its errors between blank lines. errors_line gives the
+# stderr a failed command left in GIT_ERRORS the same way, cut, with "..." where it was, to the length of one reason: its
+# start, or, given reason-end, its end, for a program that states its error last. shown_lines prints each
+# line of a command's output below a status line, its layout kept. Each fails closed: when flat_output.py fails, it
+# gives, in the text's place, that the text is not shown and the status flat_output.py exited with, never the text as it
+# came.
 one_line() {
   local flat code=0
   [ -n "$1" ] || return 0
   flat=$(printf '%s' "$1" | "$PYTHON" -B "$FLAT_OUTPUT" line 2>/dev/null) || code=$?
+  if [ "$code" -ne 0 ]; then
+    printf '(text not shown: flat_output.py exited %s)' "$code"
+    return 0
+  fi
+  printf '%s' "$flat"
+}
+errors_line() {
+  local flat code=0
+  [ -s "$GIT_ERRORS" ] || return 0
+  flat=$("$PYTHON" -B "$FLAT_OUTPUT" "${1:-reason}" <"$GIT_ERRORS" 2>/dev/null) || code=$?
   if [ "$code" -ne 0 ]; then
     printf '(text not shown: flat_output.py exited %s)' "$code"
     return 0
@@ -308,7 +321,7 @@ while IFS= read -r NAME; do
 done < <(awk 'BEGIN { for (NAME in ENVIRON) if (toupper(NAME) ~ /^GIT_(TRACE|REDIRECT_STD)/) print NAME }')
 export GIT_TRACE2=0 GIT_TRACE2_PERF=0 GIT_TRACE2_EVENT=0
 if ! LOCAL_ENV_VARS=$(git rev-parse --local-env-vars 2>"$GIT_ERRORS"); then
-  echo "FAILED cannot list git's repository-selecting variables: $(one_line "$(cat -- "$GIT_ERRORS")")"
+  echo "FAILED cannot list git's repository-selecting variables: $(errors_line)"
   exit 1
 fi
 for NAME in $(printf '%s\n' "$LOCAL_ENV_VARS" | awk '
@@ -345,7 +358,7 @@ git_quiet() {
   local code=0
   GIT_OUT=$(git -C "$CLONE" "$@" 2>"$GIT_ERRORS") || code=$?
   GIT_OUT=$(printf '%s' "$GIT_OUT" | tr -d '\r')
-  GIT_REASON=$(one_line "$(cat -- "$GIT_ERRORS")")
+  GIT_REASON=$(errors_line)
   if [ "$code" -eq 0 ]; then
     return 0
   elif [ "$code" -eq 1 ] && [ -z "$GIT_REASON" ]; then
@@ -421,7 +434,7 @@ require_deploy_py() {
 STATUS_CODE=0
 DIRTY=$(git -C "$CLONE" --no-optional-locks status --porcelain --untracked-files=no 2>"$GIT_ERRORS") || STATUS_CODE=$?
 if [ "$STATUS_CODE" -ne 0 ]; then
-  REASON=$(one_line "$(cat -- "$GIT_ERRORS")")
+  REASON=$(errors_line)
   echo "FAILED git status failed: ${REASON:-git status exited $STATUS_CODE and printed nothing}"
   exit 1
 fi
@@ -435,19 +448,19 @@ fi
 # carriage returns removed, and its stderr kept apart in GIT_ERRORS, so what the interpreter writes there on a good run,
 # as under PYTHONVERBOSE, is never read as part of the answer. Its exit status is the helper's. HELPER_REASON is why an
 # answer the caller cannot read was given, for a FAILED line, with any FAILED that starts it left out: what it printed,
-# as one line, followed by its stderr when it exited nonzero, or, when that is empty, that it printed nothing, or that
-# it exited nonzero and printed nothing.
+# as one line, followed by the end of its stderr when it exited nonzero, or, when that is empty, that it printed
+# nothing, or that it exited nonzero and printed nothing.
 HELPER_OUT=
 HELPER_REASON=
 helper() {
-  local code=0
+  local code=0 said
   HELPER_OUT=$("$PYTHON" "$@" </dev/null 2>"$GIT_ERRORS") || code=$?
   HELPER_OUT=$(printf '%s' "$HELPER_OUT" | tr -d '\r')
-  HELPER_REASON=$HELPER_OUT
+  HELPER_REASON=$(one_line "$HELPER_OUT")
   if [ "$code" -ne 0 ]; then
-    HELPER_REASON+=$'\n'$(cat -- "$GIT_ERRORS")
+    said=$(errors_line reason-end)
+    HELPER_REASON+=${HELPER_REASON:+${said:+ }}$said
   fi
-  HELPER_REASON=$(one_line "$HELPER_REASON")
   HELPER_REASON=${HELPER_REASON#FAILED }
   if [ -z "$HELPER_REASON" ] && [ "$code" -ne 0 ]; then
     HELPER_REASON="${1##*/} exited $code and printed nothing"
@@ -492,7 +505,7 @@ log_lines() {
   local listed code=0 reason
   listed=$(git -C "$CLONE" log --oneline --no-decorate --no-show-signature "$1" 2>"$GIT_ERRORS") || code=$?
   if [ "$code" -ne 0 ]; then
-    reason=$(one_line "$(cat -- "$GIT_ERRORS")")
+    reason=$(errors_line)
     echo "UNLISTED $1 ${reason:-git log exited $code and printed nothing}"
     return 1
   fi
@@ -504,7 +517,7 @@ short_name() {
   local named code=0 reason
   named=$(git -C "$CLONE" rev-parse --short "$1" 2>"$GIT_ERRORS") || code=$?
   if [ "$code" -ne 0 ]; then
-    reason=$(one_line "$(cat -- "$GIT_ERRORS")")
+    reason=$(errors_line)
     echo "FAILED cannot read the short name of $2: ${reason:-git rev-parse exited $code and printed nothing}"
     return 1
   fi
