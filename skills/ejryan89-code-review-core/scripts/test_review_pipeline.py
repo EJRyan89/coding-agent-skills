@@ -617,6 +617,35 @@ class FixtureTemplateTests(unittest.TestCase):
             self.assertEqual("", git(copied, "status", "--porcelain"), "copies must not share a working tree")
 
 
+# Runs `finalize` and ends its process, with no handler run and nothing flushed, as a tool's timeout or a stopped
+# machine does: `before` or `after` the numbered call of a function, named as `module.function`.
+KILLED_FINALIZE = """
+import importlib, os, sys
+config, name, when, call, runs, target, *folders = sys.argv[1:]
+sys.path[:0] = folders
+import review_pipeline
+module, function = name.split(".")
+module, calls = importlib.import_module(module), []
+original = getattr(module, function)
+def ending(*arguments, **options):
+    calls.append(name)
+    last = len(calls) == int(call)
+    if last and when == "before":
+        os._exit(9)
+    result = original(*arguments, **options)
+    if last:
+        os._exit(9)
+    return result
+setattr(module, function, ending)
+sys.exit(review_pipeline.main(["--config", config, "finalize", runs, target]))
+"""
+
+
+def recorded_pulls(out: str) -> list[int]:
+    """The number of each pull request a RECORDED line names, in the order printed."""
+    return [int(number) for number in re.findall(rf"^RECORDED {re.escape(REPOSITORY)}#(\d+) verdict=", out, re.M)]
+
+
 class PipelineFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -1878,6 +1907,249 @@ class UnfinalizedTests(PipelineFixture):
             self.run_main("unfinalized", "--run", str(ready["run"])),
         )
 
+    def checked_list(self, *options: str) -> tuple[Path, list[Path]]:
+        """A run list of two pull requests, prepared with `options`, whose runs check accepted, and the two runs."""
+        self.github.pulls[13] = rest_pull(13, self.head, self.base)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = rp.main(
+                [
+                    "--config",
+                    str(self.config_path),
+                    "prepare",
+                    *options,
+                    "--pull",
+                    SELECTOR,
+                    "--pull",
+                    "example/one#13",
+                ],
+                services=self.services,
+            )
+        self.assertEqual(0, code, out.getvalue())
+        run_list = Path(out.getvalue().splitlines()[-1].removeprefix("RUNS ").removesuffix(" pending=0"))
+        runs = [Path(entry["run"]) for entry in review_batches.load_run_list(run_list)["runs"]]
+        for run in runs:
+            self.write_role_result(review_run.load_run(run)["roles"][0], findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--runs", str(run_list))[0])
+        return run_list, runs
+
+    def killed(self, name: str, when: str, call: int, runs: str, target: Path) -> str:
+        """What a finalize printed before its process was ended at the point KILLED_FINALIZE names."""
+        folders = [str(Path(__file__).resolve().parent), str(Path(file_presence.__file__).resolve().parent)]
+        arguments = [str(self.config_path), name, when, str(call), runs, str(target), *folders]
+        ended = subprocess.run(
+            [sys.executable, "-B", "-c", KILLED_FINALIZE, *arguments],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        self.assertEqual((9, ""), (ended.returncode, ended.stderr), ended.stdout)
+        return ended.stdout
+
+    def test_a_finalize_killed_once_it_archived_a_review_is_finished_by_the_next_one(self) -> None:
+        # Each point a process can end at from the first review's record to the second review: what the call printed,
+        # the first review's entry in the list, and the reviews the next call prints.
+        archived, listed, both, second = "valid", "recorded", [12, 13], [13]
+        for name, when, call, printed, status, reported in (
+            ("review_operation.commit_record", "after", 1, [], archived, both),
+            ("review_pipeline._save_run_list", "before", 1, [], archived, both),
+            ("review_pipeline._save_run_list", "after", 1, [], listed, both),
+            ("review_pipeline.remove_recorded_run", "before", 1, [12], listed, both),
+            ("review_pipeline.remove_run", "before", 1, [12], listed, second),
+            ("review_pipeline.remove_run", "after", 1, [12], listed, second),
+            ("review_pipeline.finalize", "before", 2, [12], listed, second),
+        ):
+            with self.subTest(name, when=when):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                run_list, runs = self.checked_list()
+                self.assertEqual(printed, recorded_pulls(self.killed(name, when, call, "--runs", run_list)))
+                report = str(pull_directory(self.archive, REPOSITORY, 12) / "review.md")
+                before = Path(report).with_suffix(".json").read_bytes()
+                entries = review_batches.load_run_list(run_list)["runs"]
+                self.assertEqual(
+                    [(status, report if status == listed else None), ("valid", None)],
+                    [(entry["status"], entry.get("report")) for entry in entries],
+                )
+                # The first review is unfinalized until its lines were printed, so ALL_FINALIZED never hides one.
+                unfinalized = [f"UNFINALIZED example/one#13 {runs[1]}\n"]
+                if reported == both:
+                    unfinalized.insert(0, f"UNFINALIZED {SELECTOR} {runs[0]}\n")
+                self.assertEqual((1, "".join(unfinalized), ""), self.run_main("unfinalized", "--runs", str(run_list)))
+                code, out, err = self.run_main("finalize", "--runs", str(run_list))
+                self.assertEqual((0, ""), (code, err), out)
+                self.assertEqual(reported, recorded_pulls(out), out)
+                self.assertNotIn("FAILED", out)
+                entries = review_batches.load_run_list(run_list)["runs"]
+                self.assertEqual(["recorded", "recorded"], [entry["status"] for entry in entries])
+                self.assertEqual(report, entries[0]["report"])
+                self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+                self.assertEqual((0, "", ""), self.run_main("finalize", "--runs", str(run_list)), "printed once")
+                self.assertEqual(before, Path(report).with_suffix(".json").read_bytes(), "never recorded again")
+                for number in (12, 13):
+                    self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, number)))
+
+    def test_a_recorded_run_nobody_reported_is_unfinalized_until_finalize_prints_it(self) -> None:
+        run_list, runs = self.checked_list()
+        self.assertEqual(
+            [12], recorded_pulls(self.killed("review_pipeline._save_run_list", "after", 2, "--runs", run_list))
+        )
+        entries = review_batches.load_run_list(run_list)["runs"]
+        self.assertEqual(["recorded", "recorded"], [entry["status"] for entry in entries])
+        self.assertEqual(
+            (1, f"UNFINALIZED example/one#13 {runs[1]}\n", ""), self.run_main("unfinalized", "--runs", str(run_list))
+        )
+        code, out, err = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((0, "", [13]), (code, err, recorded_pulls(out)), out)
+        self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+
+    def test_a_reported_run_whose_folder_stays_is_finalized(self) -> None:
+        run_list, runs = self.checked_list()
+        releases = [self.hold(run) for run in runs]
+        try:
+            code, out, err = self.run_main("finalize", "--runs", str(run_list))
+            self.assertEqual((0, "", [12, 13]), (code, err, recorded_pulls(out)), out)
+            self.assertEqual([True, True], [run.exists() for run in runs], "each folder is kept, marked recorded")
+            self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+            # A removal stopped part way can leave a folder with neither the mark nor the run file.
+            for name in (review_run.RECORDED_FILE, review_run.RUN_FILE):
+                (runs[0] / name).unlink(missing_ok=True)
+            self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+        finally:
+            for release in releases:
+                release()
+
+    def test_a_recorded_run_whose_archived_record_is_damaged_fails_and_stays_recorded(self) -> None:
+        run_list, runs = self.checked_list()
+        self.assertEqual("", self.killed("review_pipeline._save_run_list", "after", 1, "--runs", run_list))
+        first = review_batches.load_run_list(run_list)["runs"][0]
+        Path(first["report"]).with_suffix(".json").write_text("{", encoding="utf-8")
+        for reported in ([13], []):  # the other review is recorded, and the damaged one fails each call alike
+            code, out, err = self.run_main("finalize", "--runs", str(run_list))
+            self.assertEqual((1, "", reported), (code, err, recorded_pulls(out)), out)
+            self.assertEqual(1, out.count("FAILED "), out)
+            self.assertIn(f"FAILED {runs[0]} ", out)
+            entries = review_batches.load_run_list(run_list)["runs"]
+            self.assertEqual(first, entries[0], "still recorded, with its report")
+            self.assertEqual("recorded", entries[1]["status"])
+        self.assertEqual(
+            (1, f"UNFINALIZED {SELECTOR} {runs[0]}\n", ""), self.run_main("unfinalized", "--runs", str(run_list))
+        )
+
+    def test_a_finalize_of_one_run_killed_once_it_archived_the_review_is_finished_by_the_next_one(self) -> None:
+        for name, when, printed in (
+            ("review_operation.commit_record", "after", []),
+            ("review_pipeline.remove_recorded_run", "before", [12]),
+        ):
+            with self.subTest(name):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                ready = self.prepare()
+                run = ready["run"]
+                self.write_role_result(ready["roles"][0], findings=[self.finding()])
+                self.assertEqual(0, self.run_main("check", "--run", str(run))[0])
+                self.assertEqual(printed, recorded_pulls(self.killed(name, when, 1, "--run", run)))
+                self.assertEqual(
+                    (1, f"UNFINALIZED {SELECTOR} {run}\n", ""), self.run_main("unfinalized", "--run", str(run))
+                )
+                code, out, err = self.run_main("finalize", "--run", str(run))
+                self.assertEqual((0, "", [12]), (code, err, recorded_pulls(out)), out)
+                self.assertFalse(run.exists())
+                self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--run", str(run)))
+                self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+
+    def test_a_re_review_killed_once_it_was_archived_is_finished_by_the_next_finalize(self) -> None:
+        first = self.prepare()
+        self.write_role_result(first["roles"][0], findings=[self.finding()])
+        rp.finalize(first["run"], self.services)
+        moved = self.commit({"app/service.py": "def total(items):\n    return float(sum(items or []))\n"})
+        self.github.pulls[12] = rest_pull(12, moved, self.base)
+        ready = self.prepare(re_review=True, scope="full")
+        run = ready["run"]
+        self.write_role_result(
+            ready["roles"][0],
+            findings=[{**self.finding(), "title": "Total loses precision", "body": "Large sums round."}],
+            dispositions=[
+                {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "Still returns an int."}
+            ],
+        )
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(0, code, out)
+        self.assertEqual("", self.killed("review_operation.commit_record", "after", 1, "--run", run))
+        # A flag the user writes on the archived review meanwhile is no part of what that review was built from.
+        add_flag(
+            self.flags_path,
+            category="false-positive",
+            body="No caller sums that much.",
+            repository=REPOSITORY,
+            pull_number=12,
+            review_version=2,
+            finding_id="F001",
+            review_sha256=payload_hash(archived_record(self.archive, 12)),
+        )
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual((0, "", [12]), (code, err, recorded_pulls(out)), out)
+        self.assertEqual([1, 2], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+
+    def test_another_review_of_the_next_version_is_never_taken_for_the_run_s_own(self) -> None:
+        ready, other = self.prepare(), self.prepare()
+        self.write_role_result(ready["roles"][0], findings=[self.finding()])
+        self.write_role_result(other["roles"][0], findings=[])
+        rp.finalize(other["run"], self.services)
+        code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"FAILED {ready['run']} The archive moved since prepare: "), out)
+        self.assertTrue(ready["run"].exists())
+
+    def test_a_canary_killed_before_its_lines_were_printed_is_reported_from_what_it_recorded(self) -> None:
+        run_list, _ = self.checked_list("--canary")
+        self.assertEqual("", self.killed("review_pipeline._save_run_list", "after", 1, "--runs", run_list))
+        report = review_batches.load_run_list(run_list)["runs"][0]["report"]
+        code, out, err = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((0, "", [12, 13]), (code, err, recorded_pulls(out)), out)
+        lines = out.splitlines()
+        root = Path(lines[0].removeprefix(f"CANARY {SELECTOR} "))
+        self.assertEqual(Path(report), pull_directory(root, REPOSITORY, 12) / "review.md")
+        self.assertEqual(
+            ["CANARY", "SHA256", "SHA256"], [line.split(" ", 1)[0] for line in lines[:3]], "the lines a canary prints"
+        )
+        self.assertTrue(lines[3].startswith(f"STATS {SELECTOR} "), out)
+        self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+
+    def test_a_review_stopped_between_the_mirror_and_the_archive_waits_for_its_own_run(self) -> None:
+        # The operations document names this as a limit, with finalizing the run again as the remedy.
+        mirror = self.root / "mirror"
+        self.configure(local_mirror_root=str(mirror))
+        ready, other = self.prepare(), self.prepare()
+        self.write_role_result(ready["roles"][0], findings=[self.finding()])
+        self.write_role_result(other["roles"][0], findings=[])
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        self.assertEqual("", self.killed("review_operation.commit_record", "after", 1, "--run", ready["run"]))
+        self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+        code, out, _ = self.run_main("finalize", "--run", str(other["run"]))
+        self.assertEqual(1, code)
+        self.assertIn("Local mirror contains a different pending review; reconcile before retrying", out)
+        code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual((0, "", [12]), (code, err, recorded_pulls(out)), out)
+        for root in (mirror, self.archive):
+            self.assertEqual([1], list_versions(pull_directory(root, REPOSITORY, 12)))
+
+    def test_a_run_list_finalize_cannot_write_fails_the_call_never_the_review_it_recorded(self) -> None:
+        run_list, runs = self.checked_list()
+
+        def refuse_list(path: Path, value: Any, **options: Any) -> None:
+            if path == run_list:
+                raise review_io.TooLargeToRead("the run list is too large")
+            atomic_write_json(path, value, **options)
+
+        with mock.patch.object(rp, "atomic_write_json", refuse_list):
+            code, out, err = self.run_main("finalize", "--runs", str(run_list))
+        self.assertEqual((1, ""), (code, err))
+        self.assertEqual(
+            ["RECORDED", "RECORDED", "FAILED the run list is too large"],
+            [line if line.startswith("FAILED") else line.split(" ", 1)[0] for line in out.splitlines()],
+        )
+        self.assertEqual([False, False], [run.exists() for run in runs])
+
     def test_a_recorded_run_a_held_file_keeps_is_marked_recorded(self) -> None:
         # Antivirus or the exiting Copilot CLI host holding a file left the folder, and unfinalized reported a
         # recorded review as failed.
@@ -1891,7 +2163,7 @@ class UnfinalizedTests(PipelineFixture):
             code, out, err = self.run_main("finalize", "--run", str(run))
             self.assertEqual((0, ""), (code, err))
             directory = pull_directory(self.archive, REPOSITORY, 12)
-            note, recorded = out.splitlines()[-2:]
+            recorded, note = out.splitlines()[-2:]
             self.assertRegex(
                 note,
                 rf"^NOTE {re.escape(SELECTOR)} The recorded run {re.escape(str(run))} could not be removed \(.+\); "
@@ -9397,6 +9669,37 @@ class FixtureCanaryTests(PipelineFixture):
         code, lines = self.fixture_main("finalize", "--run", str(run))
         self.assertEqual(0, code, lines)
         return lines
+
+    def test_a_finalized_fixture_canary_leaves_nothing_unfinalized(self) -> None:
+        out = io.StringIO()
+        fixture = str(self.fixture("planted", FIXTURE_HEAD))
+        with contextlib.redirect_stdout(out):
+            code = rp.main(
+                [
+                    "--config",
+                    str(self.config_path),
+                    "prepare",
+                    "--host",
+                    "claude-code",
+                    "--canary",
+                    "--fixture",
+                    fixture,
+                ],
+                services=self.fixture_services,
+            )
+        self.assertEqual(0, code, out.getvalue())
+        run_list = out.getvalue().splitlines()[-1].removeprefix("RUNS ").removesuffix(" pending=0")
+        run = Path(review_batches.load_run_list(Path(run_list))["runs"][0]["run"])
+        for role in review_run.load_run(run)["roles"]:
+            self.write_role_result(role, findings=[])
+        self.assertEqual(0, self.fixture_main("check", "--runs", run_list)[0])
+        self.assertEqual(
+            (1, [f"UNFINALIZED example/fixture#3 {run}"]), self.fixture_main("unfinalized", "--runs", run_list)
+        )
+        code, lines = self.fixture_main("finalize", "--runs", run_list)
+        self.assertEqual(0, code, lines)
+        self.canary_record(lines)
+        self.assertEqual((0, ["ALL_FINALIZED"]), self.fixture_main("unfinalized", "--runs", run_list))
 
     def test_a_fixture_with_a_planted_defect_runs_through_every_step_with_no_gh_call(self) -> None:
         body = "Totals the items.\n\n## Upgrade note\n\nNone\n"

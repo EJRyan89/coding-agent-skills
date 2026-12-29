@@ -91,6 +91,7 @@ from git_client import GitClient, GitError
 from markdown_literal import markdown_line
 from path_containment import resolved_path, within
 from path_keys import name_key, path_order
+from review_analyzers import rule_key, tool_key
 from review_archive import (
     ArchiveError,
     every_version,
@@ -604,15 +605,15 @@ def subject_key(item: dict[str, Any]) -> tuple[str, ...]:
     """What a recommendation is about, so a regenerated report keeps its ID, decision, and history. An `available` or
     `known` analyzer rule is its rule ID alone, whatever coverage or tool its findings named, so one rule is one
     decision; a custom-candidate is its tool and pattern, since the pattern is a name a reviewer gave it, not a rule
-    ID, and the same name under two tools is two proposals. Analyzer names are matched without regard to case, as
-    reviewers are."""
+    ID, and the same name under two tools is two proposals. A tool and a rule are matched as
+    `review_analyzers` keys them."""
     if item.get("kind", "category") == "category":
         return ("category", item["category"])
     if item["kind"] == "synthesized":
         return ("synthesized", item["title"].casefold())
     if item["coverage"] == "custom-candidate":
-        return ("analyzer", "custom-candidate", item["tool"].casefold(), item["rule"].casefold())
-    return ("analyzer", "rule", item["rule"].casefold())
+        return ("analyzer", "custom-candidate", tool_key(item["tool"]), rule_key(item["rule"]))
+    return ("analyzer", "rule", rule_key(item["rule"]))
 
 
 def printed_subject(item: dict[str, Any]) -> tuple[str, ...]:
@@ -620,7 +621,7 @@ def printed_subject(item: dict[str, Any]) -> tuple[str, ...]:
     coverage, tool, and rule, though its rule alone is what it is about (see subject_key), so a regeneration that moved
     the tool or coverage it is shown under asks for the report again."""
     if item.get("kind") == "analyzer":
-        return ("analyzer", item["coverage"], item["tool"].casefold(), item["rule"].casefold())
+        return ("analyzer", item["coverage"], tool_key(item["tool"]), rule_key(item["rule"]))
     return subject_key(item)
 
 
@@ -766,11 +767,11 @@ class AnalyzerTools:
     many findings named it, and the rule by its first spelling, so a report reads the same when regenerated."""
 
     rule: str
-    # Each coverage and casefolded tool's spelling, how many findings named it, and its place in review order.
+    # Each coverage and tool key's spelling, how many findings named it, and its place in review order.
     counts: dict[tuple[str, str], tuple[str, int, int]] = field(default_factory=dict)
 
     def add(self, analyzer: Analyzer) -> None:
-        key = (analyzer["coverage"], analyzer["tool"].casefold())
+        key = (analyzer["coverage"], tool_key(analyzer["tool"]))
         spelling, count, place = self.counts.get(key, (analyzer["tool"], 0, len(self.counts)))
         self.counts[key] = (spelling, count + 1, place)
 
@@ -1199,11 +1200,11 @@ def _validate_tools(item: dict[str, Any]) -> None:
         )
     )
     if valid:
-        keys = [(row["coverage"], row["tool"].casefold()) for row in rows]
+        keys = [(row["coverage"], tool_key(row["tool"])) for row in rows]
         valid = (
             len(set(keys)) == len(keys)
             and sum(row["findings"] for row in rows) == item["finding_count"]
-            and (item["coverage"], item["tool"].casefold()) in keys
+            and (item["coverage"], tool_key(item["tool"])) in keys
         )
     if not valid:
         raise InsightError(f"{item['id']}.tools must be its findings counted by coverage and tool")

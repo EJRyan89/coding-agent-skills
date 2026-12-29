@@ -144,7 +144,11 @@ NAMED_BY_FILE = {
     ".shellcheckrc": "ShellCheck",
     "shellcheckrc": "ShellCheck",
 }
-SETUP_CFG_TOOLS = {"flake8": "flake8", "mypy": "mypy", "pylint": "pylint", "pylint.messages control": "pylint"}
+# The section each tool looks up in a setup.cfg or tox.ini it reads, exactly as it is spelled: flake8 and mypy that one
+# alone, and pylint, which takes its files from _cfg_or_ini_has_config, each one `pylint.` starts too. mypy reads a
+# tox.ini only when it is given the file with --config-file.
+SETUP_CFG_TOOLS = {"flake8": "flake8", "mypy": "mypy", "pylint": "pylint"}
+PYLINT_SECTION_PREFIX = "pylint."
 ESLINT_PLUGIN = re.compile(r"(?:@[^/]+/)?eslint-plugin(?:-.+)?")
 # Configuration files that name their analyzer and whose settings this inventory does not read.
 CONFIG_FILES = {
@@ -213,7 +217,7 @@ class _Inventory:
         """A tool the repository has, merged with one NuGet's ordinal comparison ignoring case finds the same: the
         inventory's own key for a tool whatever its ecosystem, matched against the tool a reviewer names, so a long-s
         spelling of a package is another tool, as it is another package."""
-        self.tools.setdefault(ordinal_fold(name), (name, set()))[1].add(path)
+        self.tools.setdefault(tool_key(name), (name, set()))[1].add(path)
 
     def rule(self, rule: str) -> None:
         """A rule ID a settings file configures, kept as `configured_rule` keeps it: a key the compiler reads may hold
@@ -221,7 +225,7 @@ class _Inventory:
         kept = configured_rule(rule)
         if kept is None:
             return
-        key = roslyn_lower(kept)
+        key = rule_key(kept)
         if key not in self.rules and len(self.rules) >= MAX_RULES:
             self.rules_truncated = True
             return
@@ -460,17 +464,17 @@ def _ini(found: _Inventory, path: str, text: str) -> None:
     name = PurePosixPath(path).name
     parser = configparser.ConfigParser(strict=False, interpolation=None)
     parser.read_string(text)
-    sections = {section.casefold(): section for section in parser.sections()}
     if name == ".flake8":
         found.tool("flake8", path)
     else:
-        for section, tool in SETUP_CFG_TOOLS.items():
-            if section in sections:
+        for section in parser.sections():
+            tool = "pylint" if section.startswith(PYLINT_SECTION_PREFIX) else SETUP_CFG_TOOLS.get(section)
+            if tool is not None:
                 found.tool(tool, path)
-    if "flake8" in sections:
+    if parser.has_section("flake8"):
         for key in FLAKE8_SELECTIONS:
-            if parser.has_option(sections["flake8"], key):
-                found.setting(path, f"[flake8] {key} = {parser.get(sections['flake8'], key, raw=True)}")
+            if parser.has_option("flake8", key):
+                found.setting(path, f"[flake8] {key} = {parser.get('flake8', key, raw=True)}")
 
 
 def _shellcheckrc(found: _Inventory, path: str, text: str) -> None:
@@ -610,6 +614,17 @@ def reads_settings(path: str) -> bool:
     return _settings_handler(path) is not None
 
 
+def tool_key(tool: str) -> str:
+    """The one form two spellings of an analyzer's name share, whatever the tool's ecosystem: as NuGet compares package
+    ids, so a spelling with a long s names another tool, as it names another package."""
+    return ordinal_fold(tool)
+
+
+def rule_key(rule: str) -> str:
+    """The one form two spellings of an analyzer rule's ID share: as the .NET compiler lowers one."""
+    return roslyn_lower(rule)
+
+
 def tool_names(value: dict[str, Any]) -> list[str]:
     """The tool names an inventory lists."""
     return [entry["tool"] for entry in value["tools"]]
@@ -636,15 +651,15 @@ def rule_owners(rule: str, listed: Iterable[str]) -> list[str]:
     """The listed analyzers that a rule belongs to by a family the platform fixes, each as the platform spells it, never
     as the repository's files do; empty for a rule of any other family, or one whose analyzer is not listed. Names are
     matched without regard to case, as the inventory merges them, as NuGet compares them."""
-    held = {ordinal_fold(name) for name in listed}
-    return sorted(name for name in RULE_FAMILIES.get(rule_family(rule) or "", ()) if ordinal_fold(name) in held)
+    held = {tool_key(name) for name in listed}
+    return sorted(name for name in RULE_FAMILIES.get(rule_family(rule) or "", ()) if tool_key(name) in held)
 
 
 def platform_families(tool: str) -> list[str]:
     """The rule families an analyzer the platform fixes provides, which are the only ones it provides; empty for any
     other tool. The name is matched without regard to case, as the inventory merges names, as NuGet compares them."""
-    key = ordinal_fold(tool)
-    return sorted(family for family, tools in RULE_FAMILIES.items() if key in {ordinal_fold(name) for name in tools})
+    key = tool_key(tool)
+    return sorted(family for family, tools in RULE_FAMILIES.items() if key in {tool_key(name) for name in tools})
 
 
 def in_dotnet_build(path: str) -> bool:
