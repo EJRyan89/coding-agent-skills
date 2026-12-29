@@ -192,6 +192,7 @@ from file_presence import is_present
 from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, output_line
 from link_probe import is_plain_directory
+from name_lists import listed_names
 from path_containment import resolved_path, within
 from process_exit import stated_exit
 from release_tags import last_release
@@ -1910,7 +1911,7 @@ def main(arguments: list[str]) -> int:
     # otherwise the deployment stops the run with the deployer's own reason.
     unknown = [skill for skill in options.skills if skill not in dependencies(sources)]
     if unknown and all(discoverable(source) for source in sources):
-        parser.error(f"unknown skill: {', '.join(unknown)}")
+        parser.error(f"unknown skill: {listed_names(unknown, line=str)}")
     refused = checkout_trust.refusal(checkout_trust.reader(REPOSITORY_ROOT))
     if refused is not None:
         print(f"FAILED {quote(refused)}")

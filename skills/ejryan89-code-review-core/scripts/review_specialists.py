@@ -2607,7 +2607,7 @@ def _generic_role(
         notes.append(
             f"No reviewer reviews {len(ignored)} changed file{'s' if len(ignored) != 1 else ''} that no "
             f"specialist covers, because the reviewer manifest sets uncovered to ignore: "
-            f"{', '.join(ignored)}."
+            f"{listed_names(ignored, line=str)}."
         )
     # Every review needs a role, even when closed conditions or incremental scope leave nothing to review.
     if not routes or reviewed or unowned or unowned_comments or not specialists_planned:
@@ -3338,7 +3338,7 @@ def _check_finding(
     category = RESULT.string(finding["category"], f"{path}.category", empty=True) if "category" in finding else None
     categories = role.get("finding_categories")
     if categories and canonical_category(category, categories) is None:
-        raise SpecialistError(f"{name}: finding {index} category must be one of: {', '.join(categories)}")
+        raise SpecialistError(f"{name}: finding {index} category must be one of: {listed_names(categories, line=str)}")
     if "analyzer" in finding and (error := _analyzer_error(finding["analyzer"], listed, f"{path}.analyzer", file)):
         raise SpecialistError(f"{name}: finding {index} analyzer {error}")
     on_binary = line == BINARY_ANCHOR_LINE and file in role.get("binaries", ())

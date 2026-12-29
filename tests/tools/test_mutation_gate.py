@@ -8872,6 +8872,16 @@ def test_a_reach_folder_that_cannot_be_listed_cannot_rule_out_late_data() -> Non
     )
 
 
+def test_a_left_entry_whose_name_holds_the_separator_reads_as_one_entry() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        for name in ("a, b", "c"):
+            (Path(temporary) / name).write_bytes(b"")
+            os.utime(Path(temporary) / name, (1_000_000_000, 1_000_000_000))
+        listed = mutation_gate.left_entries(Path(temporary))
+    shown = "(modified 2001-09-09T01:46:40Z)"
+    assert listed == f'its entries: "a, b" {shown}, c {shown}'
+
+
 def test_a_scratch_folder_left_behind_names_its_first_ten_entries_in_order_and_counts_the_rest() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)

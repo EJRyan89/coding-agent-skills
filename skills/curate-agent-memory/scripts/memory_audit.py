@@ -205,6 +205,7 @@ from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
 from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
+from name_lists import listed_names
 from path_containment import named_path, refused_in, resolved_path, within, without_extended_prefix
 from path_keys import fold, name_key, name_matches, opens_as, path_key, path_order
 from prose_paths import PATH_CHARACTER
@@ -1697,7 +1698,7 @@ def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
     for file in files:
         read = merged_settings(settings, read_settings(file, managed=True, may_be_empty=file == path))
         settings = read if isinstance(read, dict) else {}
-    return ", ".join(str(file) for file in files), settings
+    return listed_names((str(file) for file in files), line=str), settings
 
 
 def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:

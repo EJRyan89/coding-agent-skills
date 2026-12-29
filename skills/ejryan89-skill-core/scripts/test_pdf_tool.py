@@ -175,6 +175,16 @@ class SelectPdftotextTests(unittest.TestCase):
             pdf_tool.skipped_text(selection.skipped),
         )
 
+    def test_a_skipped_parser_whose_path_holds_the_separator_reads_as_one_parser(self) -> None:
+        skipped = [
+            pdf_tool.Skipped("/opt/a, b/pdftotext", "Xpdf 4.00, older than Xpdf 4.06"),
+            pdf_tool.Skipped("/c/pdftotext", "unknown"),
+        ]
+        self.assertEqual(
+            'skipped "/opt/a, b/pdftotext" (Xpdf 4.00, older than Xpdf 4.06), /c/pdftotext (unknown)',
+            pdf_tool.skipped_text(skipped),
+        )
+
     def test_the_first_supported_parser_is_chosen_without_probing_the_rest(self) -> None:
         selection, probed = self.select([SUPPORTED, GIT_BUNDLED], {SUPPORTED: (XPDF.format(version="4.06"), 99)})
         self.assertEqual(((), [str(Path(SUPPORTED).resolve())]), (selection.skipped, probed))

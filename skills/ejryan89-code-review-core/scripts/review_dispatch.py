@@ -15,6 +15,7 @@ import file_presence
 import json_reader
 import json_writer
 from atomic_file import read_refusals, replace_bytes, while_refused
+from name_lists import listed_names
 from path_containment import resolved_path
 from path_keys import path_key
 from review_config import load_config
@@ -160,7 +161,7 @@ def verify_reviewer(state: RunState) -> None:
     if differing:
         raise PipelineError(
             f"{selector}: the reviewer hashes the record would name are not the materialized reviewer's: "
-            + ", ".join(differing)
+            + listed_names(differing, line=str)
         )
 
 
@@ -178,7 +179,7 @@ def _materialized_hashes(state: RunState) -> dict[str, str]:
     metadata = read_json(root / MATERIALIZATION_FILE, reviewer_written=True)
     added = sorted(_snapshot_files(root) - {*metadata["source_hashes"], MATERIALIZATION_FILE})
     if added:
-        raise SpecialistError(f"files it does not list: {', '.join(added)}")
+        raise SpecialistError(f"files it does not list: {listed_names(added, line=str)}")
     return {**metadata["source_hashes"], **metadata.get("suite_profiles", {}), **metadata.get("suite_conditions", {})}
 
 

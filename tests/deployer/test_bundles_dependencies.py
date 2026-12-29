@@ -518,6 +518,15 @@ class SelectionTests(DeployerTestCase):
         )
         self.assertIn("--include names no bundle or skill in this source: nothing\n", result.output)
 
+    def test_an_include_holding_the_separator_reads_as_one_unknown_name(self) -> None:
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        result = self.deploy_fails(
+            "--all", "--include", "a, b", "--include", "c", code=2, pattern="no bundle or skill in this source"
+        )
+        self.assertIn('--include names no bundle or skill in this source: "a, b", c\n', result.output)
+
     def test_unknown_arguments_are_rejected(self) -> None:
         self.make_source_json()
         self.make_skill("alpha", "Alpha")

@@ -51,6 +51,7 @@ from git_client import (
 from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_file
+from name_lists import listed_name
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
 from process_exit import stated_exit
 from process_identity import long_paths_enabled
@@ -3114,7 +3115,7 @@ class SnapshotSize:
         return (
             f"it would hold {self.bytes / 2**20:.1f} MiB, over the {MAX_SOURCE_SNAPSHOT_BYTES / 2**20:.0f} MiB limit; "
             "largest top-level directories: "
-            + ", ".join(f"{name or '(root)'} {size / 2**20:.1f} MiB" for name, size in largest)
+            + ", ".join(f"{listed_name(name, str) or '(root)'} {size / 2**20:.1f} MiB" for name, size in largest)
         )
 
 

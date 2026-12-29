@@ -16,6 +16,7 @@ from typing import Literal, NotRequired, TypedDict, TypeGuard, assert_never
 
 import file_presence
 import json_writer
+from name_lists import listed_names
 from path_containment import posix_within
 
 from . import fsops, hashing, lock, manifest, platform_support, state_files
@@ -1146,8 +1147,8 @@ def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry
         held = _unproven(io, target, _digests_existing(io, target, entry["staged_hash"]))
         if held:
             io.warn(
-                f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison "
-                "leaves out"
+                f"Cannot rollback install of {item}: it holds {listed_names(held, line=str)}, which the deployer's "
+                "comparison leaves out"
             )
             return False
         return _delete_checked(io, target, checking, deleting, entry)
@@ -1195,7 +1196,8 @@ def _delete_checked(io: RecoveryIO, target: Path, checking: Path, deleting: _Del
         return False
     if held:
         io.warn(
-            f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison leaves out"
+            f"Cannot rollback install of {item}: it holds {listed_names(held, line=str)}, which the deployer's "
+            "comparison leaves out"
         )
     else:
         io.warn(f"Cannot rollback install of {item} (hash mismatch)")

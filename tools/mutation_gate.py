@@ -316,6 +316,7 @@ from job_selection import (
     reached_suites,
     recorded_job_seconds,
 )
+from name_lists import listed_name
 from path_containment import relative_within, resolved_path
 from path_keys import path_order
 from process_exit import stated_exit
@@ -1356,7 +1357,8 @@ def left_entries(folder: Path) -> str:
     try:
         entries = sorted(folder.iterdir(), key=path_order)
         shown = [
-            f"{entry.name} (modified {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(entry.lstat().st_mtime))})"
+            f"{listed_name(entry.name, str)} "
+            f"(modified {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(entry.lstat().st_mtime))})"
             for entry in entries[:SCRATCH_ENTRIES_SHOWN]
         ]
     except OSError as error:

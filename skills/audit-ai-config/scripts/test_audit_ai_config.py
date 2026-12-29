@@ -793,11 +793,12 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         text, blank, redirect = AGENTS_TEXT, " \n\t\n", REDIRECTING_AGENTS
         agents, override, claude = "api/AGENTS.md", "api/AGENTS.override.md", "api/CLAUDE.md"
         config, deep = ".codex/config.toml", "api/v1/AGENTS.md"
-        both = f"{agents}, web/AGENTS.md"
+        both, quoted = f"{agents}, web/AGENTS.md", f'"a, b/AGENTS.md", {agents}'
         many = [f"p{number}/AGENTS.md" for number in range(7)]
         first = ", ".join(many[:5]) + ", and 2 more"
         rows: list[tuple[dict[str, str | bytes], str | None, str | None, str | None]] = [
             ({agents: text, "web/AGENTS.md": text}, both, both, both),
+            ({"a, b/AGENTS.md": text, agents: text}, quoted, quoted, quoted),
             ({override: text, agents: text}, override, agents, agents),
             ({override: text}, override, None, None),
             ({claude: text}, None, claude, None),
@@ -5649,6 +5650,18 @@ INVENTORY_SCENARIOS: dict[str, dict[str, str | bytes]] = {
         ".github/agents/nested/inner.md": "x",
         ".claude/agents/only-a-folder/inner.md": "x",
     },
+    "names_holding_the_separator": {
+        ".claude/skills/a, b/SKILL.md": "x",
+        ".claude/skills/c/SKILL.md": "x",
+        ".github/agents/a, b.md": "x",
+        ".github/agents/c.md": "x",
+        ".claude/rules/a, b.md": "x",
+        ".claude/rules/c.md": "x",
+        ".github/hooks/a, b.json": "{}",
+        ".github/hooks/c.json": "{}",
+        ".codex/agents/a, b.toml": "x",
+        ".codex/agents/c.toml": "x",
+    },
     "agent_directory_is_empty": {".claude/agents": DIRECTORY},
     "agent_directory_is_a_file": {".github/agents": "x"},
     "path_specific_instructions": {
@@ -5774,6 +5787,13 @@ INVENTORY_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "Custom agent files found: Reviewer.md, author.agent.md, nested/inner.md",
         ),
         ("INFO", "inventory", ".claude/agents", "Custom agent files found: only-a-folder/inner.md"),
+    ],
+    "names_holding_the_separator": [
+        ("INFO", "inventory", ".claude/skills", 'Skills found: "a, b", c'),
+        ("INFO", "inventory", ".github/agents", 'Custom agent files found: "a, b.md", c.md'),
+        ("INFO", "inventory", ".claude/rules", 'Rules found: "a, b.md", c.md'),
+        ("INFO", "inventory", ".codex/agents", 'Custom agents found: "a, b.toml", c.toml'),
+        ("INFO", "inventory", ".github/hooks", 'Copilot hook files found: "a, b.json", c.json'),
     ],
     "agent_directory_is_empty": [],
     "agent_directory_is_a_file": [
@@ -8253,6 +8273,13 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ),
         )
 
+    def test_a_glob_holding_a_comma_reads_as_one_of_a_rule_s_paths(self) -> None:
+        rule = '---\npaths:\n  - "src/**/*.{ts, tsx}"\n  - lib/**\n---\n\nUse REST.\n'
+        self.assertEqual(
+            [("INFO", "claude-memory", ".claude/rules/api.md", 'Rule scoped to "src/**/*.{ts, tsx}", lib/**')],
+            claude_code_rows({".claude/rules/api.md": rule}),
+        )
+
     def test_a_rule_whose_frontmatter_line_a_lone_cr_ends_is_not_checked_and_given_no_scope(self) -> None:
         # The memory page states no line-ending rule, and loads a rule whose frontmatter it cannot parse as one with no
         # paths, so whether Claude Code reads the paths here is unknown: no scope is claimed either way, and the
@@ -8933,6 +8960,7 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ('tools: " , "\n', "none"),
             ("tools: Read, Grep\n", "Read, Grep"),
             ("tools: [Read, Grep]\n", "Read, Grep"),
+            ('tools: ["Agent(worker, researcher)", Read]\n', '"Agent(worker, researcher)", Read'),
             ("tools:\n  Read: true\n", "unknown, since the value is neither text nor a list of names"),
         ):
             with self.subTest(written=written):

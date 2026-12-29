@@ -142,6 +142,21 @@ class ConditionTests(unittest.TestCase):
             written.split("\n", 1)[0],
         )
 
+    def test_a_test_whose_path_holds_the_separator_reads_as_one_test(self) -> None:
+        name = "tests/a, b/test_service.py"
+        excluded = json.dumps({"excluded_paths": {"tests/c, d/test_huge.py": "file-size-limit"}})
+        before = {"app/service.py": SERVICE, name: "import service\n", "source-snapshot.json": excluded}
+        after = {**before, "app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0")}
+        code, out, written = self.run_condition(before, after)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(
+            written.split("\n", 1)[0].endswith(
+                f', tests of its file "{name}", suites the snapshot leaves out 1 (file-size-limit), such as '
+                '"tests/c, d/test_huge.py"'
+            ),
+            written,
+        )
+
     def test_a_changed_function_a_test_names_through_its_module_closes_the_route(self) -> None:
         after = {
             "app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0"),

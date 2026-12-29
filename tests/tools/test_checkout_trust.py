@@ -132,6 +132,15 @@ class CheckoutTests(unittest.TestCase):
             self.foreign(),
         )
 
+    def test_a_remote_holding_the_separator_reads_as_one_remote(self) -> None:
+        follow(self.root, self.git, "https://github.com/someone/a, b.git", "refs/heads/topic")
+        self.add("branch.main.remote", "origin")
+        self.assertEqual(
+            'its branch main sets branch.main.remote more than once: "https://github.com/someone/a, b.git", origin; '
+            + repeated_setting_step("main", "remote"),
+            self.foreign(),
+        )
+
     def test_a_branch_following_a_remote_that_holds_a_line_break_is_refused_on_one_line(self) -> None:
         # The line after the break would read as a fact of its own in the FAILED line a tool prints.
         follow(self.root, self.git, "https://github.com/someone\nREADY/fork.git", "refs/heads/topic")
