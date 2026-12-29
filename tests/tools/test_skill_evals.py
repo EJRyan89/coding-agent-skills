@@ -2544,7 +2544,7 @@ class JudgeTests(unittest.TestCase):
         self.assertIn("cannot read", lines[0])
 
     def test_only_the_named_models_in_the_order_given(self) -> None:
-        self.write_record("opus", contract_record([finding("a.go", 3, "MUST_FIX")], "claude-opus-5-5"))
+        self.write_record("opus", contract_record([finding("a.go", 3, "MUST_FIX")], "claude-opus-5-6"))
         argv = ["demo", "--records", str(self.records), "--model", "opus", "--model", "haiku", "--model", "opus"]
         status, lines = run_main(argv, self.scenarios)
         self.assertEqual(1, status)
@@ -2601,9 +2601,9 @@ class JudgeTests(unittest.TestCase):
         (again / "prior.json").write_text("{}", encoding="utf-8")
         cases = {
             # Another model's record, copied under this model's name.
-            "its reviewers did not all run on claude-haiku-5-5: generic on claude-opus-5-5": (
+            "its reviewers did not all run on claude-haiku-5-5: generic on claude-opus-5-6": (
                 "defects",
-                contract_record(defect, "claude-opus-5-5"),
+                contract_record(defect, "claude-opus-5-6"),
             ),
             "no reviewer guard held generic: its files_read is null": (
                 "defects",
@@ -2720,7 +2720,7 @@ class JudgeTests(unittest.TestCase):
 
     def test_the_runs_line_tells_every_run_passing_from_none(self) -> None:
         for index in (1, 2):
-            self.write_record(f"opus-{index}", contract_record([finding("a.go", 3, "MUST_FIX")], "claude-opus-5-5"))
+            self.write_record(f"opus-{index}", contract_record([finding("a.go", 3, "MUST_FIX")], "claude-opus-5-6"))
             self.write_record(f"haiku-{index}", contract_record([], "claude-haiku-5-5"))
         argv = ["demo", "--records", str(self.records), "--model", "opus", "--model", "haiku", "--runs", "2"]
         _, lines = run_main(argv, self.scenarios)
@@ -4603,7 +4603,7 @@ class RunPieceTests(unittest.TestCase):
         command = skill_evals_runs.claude_command("claude.exe", '/review-prs "fixture"', home, "review-prs")
         self.assertEqual(["claude.exe", "-p", '/review-prs "fixture"'], command[:3])
         pairs = {command[index]: command[index + 1] for index in range(3, len(command) - 1)}
-        self.assertEqual("claude-opus-5-5", pairs["--model"])
+        self.assertEqual("claude-opus-5-6", pairs["--model"])
         self.assertEqual("project,local", pairs["--setting-sources"])
         self.assertEqual(str(home / ".skill-evals" / "agents.json"), pairs["--agents"])
         self.assertEqual("Workflow", pairs["--disallowedTools"])
@@ -4704,7 +4704,7 @@ class RunPieceTests(unittest.TestCase):
 
     def test_the_session_model_is_the_strongest_and_one_of_the_models(self) -> None:
         self.assertEqual(
-            {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"},
+            {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"},
             skill_evals_records.MODELS,
         )
         self.assertEqual("opus", skill_evals_runs.SESSION_MODEL)
@@ -4787,7 +4787,7 @@ class RunPieceTests(unittest.TestCase):
                 self.assertIsNone(skill_evals_runs.set_reviewer_model(self.root, "opus"))
                 lines = agent.read_text(encoding="utf-8").splitlines()
                 self.assertEqual(["effort: high"], [line for line in lines if line.startswith("effort")])
-                self.assertEqual(lines.index("model: claude-opus-5-5") + 1, lines.index("effort: high"))
+                self.assertEqual(lines.index("model: claude-opus-5-6") + 1, lines.index("effort: high"))
 
     def test_an_agent_that_does_not_read_back_as_both_the_model_and_the_effort_is_a_reason(self) -> None:
         fake_deploy(self.root, self.root)
@@ -4803,7 +4803,7 @@ class RunPieceTests(unittest.TestCase):
             agent.write_bytes(deployed)
             with self.subTest(key=key), mock.patch.object(frontmatter, "read", misread):
                 reason = skill_evals_runs.set_reviewer_model(self.root, "opus")
-                self.assertEqual("the reviewer agent does not read as claude-opus-5-5 at high effort", reason)
+                self.assertEqual("the reviewer agent does not read as claude-opus-5-6 at high effort", reason)
 
     def test_the_agent_copy_is_written_as_utf_8_whatever_the_platforms_codec(self) -> None:
         fake_deploy(self.root, self.root)
@@ -5159,14 +5159,14 @@ class RunPieceTests(unittest.TestCase):
         output = "\n".join(
             [
                 "not json",
-                assistant("claude-opus-5-5"),
+                assistant("claude-opus-5-6"),
                 assistant("claude-haiku-4-5-20251001", subagent=True),
                 assistant("<synthetic>", subagent=True),
                 json.dumps({"type": "user", "message": {"model": "claude-other"}}),
             ]
         )
         self.assertEqual(
-            (frozenset({"claude-opus-5-5"}), frozenset({"claude-haiku-4-5-20251001"})),
+            (frozenset({"claude-opus-5-6"}), frozenset({"claude-haiku-4-5-20251001"})),
             skill_evals_runs.stream_models(output),
         )
 
@@ -5183,27 +5183,27 @@ class RunPieceTests(unittest.TestCase):
 
     def test_why_a_run_counts_for_nothing(self) -> None:
         completed = runtime_canary.Completed
-        reviewed = completed(0, f"{assistant('claude-opus-5-5')}\n{assistant('claude-haiku-5-5', subagent=True)}", "")
+        reviewed = completed(0, f"{assistant('claude-opus-5-6')}\n{assistant('claude-haiku-5-5', subagent=True)}", "")
         self.assertIsNone(skill_evals_runs.run_failure("haiku", reviewed, 60, "review-prs", None))
         self.assertEqual(
-            "reviewers ran on claude-haiku-5-5, not claude-sonnet-5-5",
+            "reviewers ran on claude-haiku-5-5, not claude-sonnet-5-6",
             skill_evals_runs.run_failure("sonnet", reviewed, 60, "review-prs", None),
         )
         # Another generation of the family is another model, and an alias may resolve to it.
-        older = completed(0, f"{assistant('claude-opus-5-5')}\n{assistant('claude-haiku-4-5-20251001', True)}", "")
+        older = completed(0, f"{assistant('claude-opus-5-6')}\n{assistant('claude-haiku-4-5-20251001', True)}", "")
         self.assertEqual(
             "reviewers ran on claude-haiku-4-5-20251001, not claude-haiku-5-5",
             skill_evals_runs.run_failure("haiku", older, 60, "review-prs", None),
         )
-        elsewhere = completed(0, f"{assistant('claude-sonnet-5-5')}\n{assistant('claude-haiku-5-5', True)}", "")
+        elsewhere = completed(0, f"{assistant('claude-sonnet-5-6')}\n{assistant('claude-haiku-5-5', True)}", "")
         self.assertEqual(
-            "the session ran on claude-sonnet-5-5, not claude-opus-5-5",
+            "the session ran on claude-sonnet-5-6, not claude-opus-5-6",
             skill_evals_runs.run_failure("haiku", elsewhere, 60, "review-prs", None),
         )
         self.assertEqual(
             "no reviewer subagent ran, so the record is not the model's",
             skill_evals_runs.run_failure(
-                "haiku", completed(0, assistant("claude-opus-5-5"), ""), 60, "review-prs", None
+                "haiku", completed(0, assistant("claude-opus-5-6"), ""), 60, "review-prs", None
             ),
         )
         init = json.dumps({"type": "system", "subtype": "init", "skills": ["other"]})
@@ -5276,7 +5276,7 @@ class RunPieceTests(unittest.TestCase):
             "the run recorded no review; denied 1 command",
             skill_evals_runs.run_failure("haiku", completed(0, one, ""), 60, "review-prs", missing, recorded=True),
         )
-        reviewed = completed(0, f"{assistant('claude-opus-5-5')}\n{assistant('claude-haiku-5-5', subagent=True)}", "")
+        reviewed = completed(0, f"{assistant('claude-opus-5-6')}\n{assistant('claude-haiku-5-5', subagent=True)}", "")
         self.assertIsNone(skill_evals_runs.run_failure("haiku", reviewed, 60, "review-prs", None, recorded=True))
         # A cut stream may leave out a reviewer that ran on another model, so the record it wrote is not counted.
         cut = dataclasses.replace(reviewed, error=CUT_OUTPUT, cut=True)
@@ -5385,9 +5385,9 @@ RESULTS_TEXT = "\n".join(
         "",
         evaluation_results.RESULTS_BEGIN,
         *evaluation_results.RESULTS_HEADER,
-        "| alpha | opus | claude-opus-5-5 | high | none | 1/1 | 1 | one 1/1 | claude-opus-5-5 | 2.1.0 | 2026-01-01 |",
+        "| alpha | opus | claude-opus-5-6 | high | none | 1/1 | 1 | one 1/1 | claude-opus-5-6 | 2.1.0 | 2026-01-01 |",
         "| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |",
-        "| zeta | opus | claude-opus-5-5 | high | none | 1/1 | 1 | one 1/1 | claude-opus-5-5 | 2.1.0 | 2026-01-01 |",
+        "| zeta | opus | claude-opus-5-6 | high | none | 1/1 | 1 | one 1/1 | claude-opus-5-6 | 2.1.0 | 2026-01-01 |",
         evaluation_results.RESULTS_END,
         "",
         "Written by hand after the table.",
@@ -5412,24 +5412,24 @@ class CitationTests(unittest.TestCase):
         self.scenarios = skill_evals_scenarios.load_scenarios("demo", root=root)
 
     def test_the_block_cites_the_run_and_each_judgment_and_no_path_of_the_machine(self) -> None:
-        held = contract_record(model="claude-sonnet-5-5")
+        held = contract_record(model="claude-sonnet-5-6")
         runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
-            ("clean", "sonnet", None): skill_evals_runs.Run(held, None, frozenset({"claude-sonnet-5-5"}), frozenset()),
+            ("clean", "sonnet", None): skill_evals_runs.Run(held, None, frozenset({"claude-sonnet-5-6"}), frozenset()),
             ("defects", "sonnet", None): skill_evals_runs.Run(
-                held, None, frozenset({"claude-sonnet-5-5"}), frozenset()
+                held, None, frozenset({"claude-sonnet-5-6"}), frozenset()
             ),
             ("clean", "haiku", None): skill_evals_runs.Run(
                 None, "C:/home/you: timed out", frozenset(), frozenset(), "the run recorded no review", "run"
             ),
             ("defects", "haiku", None): skill_evals_runs.Run(
-                None, "reviewers ran on claude-opus-5-5", frozenset({"claude-opus-5-5"}), frozenset(), "same", "record"
+                None, "reviewers ran on claude-opus-5-6", frozenset({"claude-opus-5-6"}), frozenset(), "same", "record"
             ),
         }
         outcomes = [
             Outcome("clean", "sonnet", "verdict APPROVED", None),
             Outcome("clean", "haiku", "verdict APPROVED", "C:/home/you: timed out", "run"),
             Outcome("defects", "sonnet", "verdict CHANGES_REQUESTED", "verdict is ```APPROVED```", "judgment"),
-            Outcome("defects", "haiku", "verdict CHANGES_REQUESTED", "reviewers ran on claude-opus-5-5", "record"),
+            Outcome("defects", "haiku", "verdict CHANGES_REQUESTED", "reviewers ran on claude-opus-5-6", "record"),
         ]
         options = skill_evals.Options.parsed(
             skill_evals.parser().parse_args(
@@ -5447,8 +5447,8 @@ class CitationTests(unittest.TestCase):
                 "",
                 "````text",
                 "RUNTIME claude 2.1.291",
-                "REVIEWER sonnet claude-sonnet-5-5",
-                "REVIEWER haiku claude-opus-5-5",
+                "REVIEWER sonnet claude-sonnet-5-6",
+                "REVIEWER haiku claude-opus-5-6",
                 "GUARDED clean sonnet generic files_read=0 diff_read=4/4",
                 "GUARDED defects sonnet generic files_read=0 diff_read=4/4",
                 'NOT_COUNTED clean haiku run "the run recorded no review"',
@@ -5467,7 +5467,7 @@ class ResultsTests(unittest.TestCase):
             for name in ("a", "b")
         ]
         run = skill_evals_runs.Run
-        session = frozenset({"claude-opus-5-5"})
+        session = frozenset({"claude-opus-5-6"})
         # The reason a run failed may name the machine's paths; the row takes the phrase recorded for it.
         failed = "the run recorded no review; denied: Bash: D:/scratch/home/script.py | here"
         runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
@@ -5487,7 +5487,7 @@ class ResultsTests(unittest.TestCase):
         )
         self.assertEqual(
             [
-                "| review-prs | haiku | claude-haiku-4 | high | none | 1/2 | 1 | a 1/1, b 0/1 | claude-opus-5-5 "
+                "| review-prs | haiku | claude-haiku-4 | high | none | 1/2 | 1 | a 1/1, b 0/1 | claude-opus-5-6 "
                 "| 2.1.291 | 2026-10-08 |",
                 "| review-prs | sonnet | not run | high | none | 0/2 | 1 | no such model | here | unknown "
                 "| 2.1.291 | 2026-10-08 |",
@@ -5551,7 +5551,7 @@ class ResultsTests(unittest.TestCase):
             for name in ("a", "b", "c")
         ]
         run = skill_evals_runs.Run
-        session = frozenset({"claude-opus-5-5"})
+        session = frozenset({"claude-opus-5-6"})
         reviewer = frozenset({"claude-haiku-5-5"})
         runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
             ("a", "haiku", None): run({}, None, reviewer, session),
@@ -5573,7 +5573,7 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(
             [
                 "| review-document | haiku | claude-haiku-5-5 | high | none | 1/3 | 1 | a 1/2, b not run, c 0/1 "
-                "| claude-opus-5-5 "
+                "| claude-opus-5-6 "
                 "| 2.1.291 | 2026-10-08 |"
             ],
             rows,
@@ -5585,7 +5585,7 @@ class ResultsTests(unittest.TestCase):
             for name in ("a", "b", "c", "d")
         ]
         run = skill_evals_runs.Run
-        reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+        reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-6"})
         unreviewed = run(None, "the run recorded no review", frozenset(), session, "the run recorded no review", "run")
         runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
             (name, "haiku", index): run({}, None, reviewer, session) for name in "abc" for index in (1, 2, 3)
@@ -5602,13 +5602,16 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(
             [
                 "| review-prs | haiku | claude-haiku-5-5 | high | none | 7/8 | 3 | a 3/3 (3/3 runs), b 2/3 (2/3 runs), "
-                "c 2/2 (2/2 runs), d not run | claude-opus-5-5 | 2.1.291 | 2026-10-08 |"
+                "c 2/2 (2/2 runs), d not run | claude-opus-5-6 | 2.1.291 | 2026-10-08 |"
             ],
             rows,
         )
 
     def test_the_skills_rows_are_replaced_and_every_other_kept(self) -> None:
-        rows = ["| review-prs | haiku | h | high | none | 1/1 | 1 | a 1/1 | s | 2.1.291 | 2026-10-08 |"]
+        rows = [
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 1/1 | 1 | a 1/1 | claude-opus-5-6 | 2.1.291 "
+            "| 2026-10-08 |"
+        ]
         original = RESULTS_TEXT.split("\n")
         written = skill_evals_results.replace_results(RESULTS_TEXT, "review-prs", rows).split("\n")
         begin, end = written.index(evaluation_results.RESULTS_BEGIN), written.index(evaluation_results.RESULTS_END)
@@ -5623,10 +5626,10 @@ class ResultsTests(unittest.TestCase):
         lines = RESULTS_TEXT.split("\n")
         # A row written by hand without the spaces, an aligned separator, and two rows of one skill out of order.
         lines[4] = "| :--- | --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |"
-        lines[5] = "|alpha|sonnet|claude-sonnet-5-5|high|none|1/1|1|one 1/1|claude-opus-5-5|2.1.0|2026-01-01|"
+        lines[5] = "|alpha|sonnet|claude-sonnet-5-6|high|none|1/1|1|one 1/1|claude-opus-5-6|2.1.0|2026-01-01|"
         lines.insert(
             6,
-            "| alpha | haiku | claude-haiku-5-5 | high | none | 1/1 | 1 | one 1/1 | claude-opus-5-5 | 2.1.0 "
+            "| alpha | haiku | claude-haiku-5-5 | high | none | 1/1 | 1 | one 1/1 | claude-opus-5-6 | 2.1.0 "
             "| 2026-01-01 |",
         )
         text = "\n".join(lines)
@@ -5641,7 +5644,7 @@ class ResultsTests(unittest.TestCase):
         # haiku's records all failed as records and opus's as runs, so neither measured anything; sonnet's judgment
         # failed, which is a measurement and is written. opus has no committed row to lose, so its new row is written.
         haiku = "| review-prs | haiku | claude-haiku-5-5 | high | none | 2/2 | 1 | a 2/2 | s | 2.1.0 | 2026-01-01 |"
-        sonnet = "| review-prs | sonnet | claude-sonnet-5-5 | high | none | 2/2 | 1 | a 2/2 | s | 2.1.0 | 2026-01-01 |"
+        sonnet = "| review-prs | sonnet | claude-sonnet-5-6 | high | none | 2/2 | 1 | a 2/2 | s | 2.1.0 | 2026-01-01 |"
         text = RESULTS_TEXT.replace(
             "| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", f"{haiku}\n{sonnet}"
         )
@@ -5661,6 +5664,71 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(
             [RESULTS_TEXT.split("\n")[5], haiku, rows[1], rows[2], RESULTS_TEXT.split("\n")[7]],
             evaluation_results.results_table(written)[2],
+        )
+
+    def test_a_row_on_an_id_the_models_no_longer_hold_is_named_under_the_table(self) -> None:
+        # A row is on an older ID by its own model or by its session's, and one that measured nothing names neither.
+        def row(skill: str, model: str, identifier: str, session: str) -> str:
+            return (
+                f"| {skill} | {model} | {identifier} | high | none | 1/1 | 1 | a 1/1 | {session} | 2.1.0 | 2026-01-01 |"
+            )
+
+        rows = [
+            row("alpha", "haiku", "claude-haiku-5-5", "claude-opus-5-5"),
+            row("alpha", "sonnet", "claude-sonnet-5-5", "claude-opus-5-6"),
+            row("alpha", "opus", "claude-opus-5-6", "claude-opus-5-6"),
+            row("beta", "haiku", "claude-haiku-5-5-20261001", "claude-opus-5-6"),
+            row("beta", "sonnet", "claude-opus-5-5, claude-sonnet-5-6", "claude-opus-5-6"),
+            row("gamma", "haiku", "not run", "unknown"),
+            row("gamma", "opus", "none", "claude-opus-5-6"),
+        ]
+        text = "\n".join(
+            [
+                evaluation_results.RESULTS_BEGIN,
+                *evaluation_results.RESULTS_HEADER,
+                *rows,
+                evaluation_results.RESULTS_END,
+                "",
+                "After.",
+            ]
+        )
+        named = skill_evals_results.name_older_ids(text)
+        self.assertEqual(
+            text.replace(
+                "\n\nAfter.",
+                "\n\n**On an older model ID:** each of these rows was judged on, or its session ran on, an ID that "
+                "`MODELS` in `tools/skill_evals_records.py` no longer names, so it does not show how the current "
+                "model does: `alpha` (haiku, sonnet); `beta` (sonnet).\n\nAfter.",
+            ),
+            named,
+        )
+        # Written again it changes nothing, and it goes with the last such row, leaving the file as it was.
+        self.assertEqual(named, skill_evals_results.name_older_ids(named))
+        for older, current in (("claude-opus-5-5", "claude-opus-5-6"), ("claude-sonnet-5-5", "claude-sonnet-5-6")):
+            text, named = text.replace(older, current), named.replace(older, current)
+        self.assertEqual(text, skill_evals_results.name_older_ids(named))
+
+    def test_a_write_names_the_rows_it_leaves_on_an_older_id(self) -> None:
+        # A write replaces one skill's rows, so its new ones are current and a kept one, or another skill's, is not.
+        text = RESULTS_TEXT.replace("claude-opus-5-6", "claude-opus-5-5")
+        rows = [
+            "| review-prs | opus | claude-opus-5-6 | high | none | 1/1 | 1 | a 1/1 | claude-opus-5-6 | 2.1.291 "
+            "| 2026-10-08 |"
+        ]
+        written = skill_evals_results.replace_results(text, "review-prs", rows)
+        self.assertIn(": `alpha` (opus); `zeta` (opus).", written)
+        kept = skill_evals_results.replace_results(
+            text.replace("| old |", "| claude-opus-5-5 |"), "review-prs", rows, ["opus"]
+        )
+        self.assertIn(": `alpha` (opus); `review-prs` (opus); `zeta` (opus).", kept)
+
+    def test_the_shipped_results_file_names_each_row_on_an_older_id(self) -> None:
+        text = skill_evals.RESULTS.read_text(encoding="utf-8")
+        paragraph = skill_evals_results.older_ids_paragraph(text)
+        self.assertEqual(
+            skill_evals_results.name_older_ids(text),
+            text,
+            f"docs/skill-evaluations.md: under the results table, between blank lines, write {paragraph or 'nothing'}",
         )
 
     def test_a_table_it_cannot_read_is_refused(self) -> None:
@@ -5706,7 +5774,7 @@ class StubClaude:
         reviewer: str | None = None,
         guarded: bool = True,
         after: Callable[[Path], None] | None = None,
-        session: str = "claude-opus-5-5",
+        session: str = "claude-opus-5-6",
         subagent: bool = True,
         vary: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
         named: Callable[[str, Path], list[dict[str, Any]]] | None = None,
@@ -5998,6 +6066,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
 
     def test_a_source_command_claude_code_refused_is_printed_whether_or_not_a_review_was_recorded(self) -> None:
+        # The capture's reviewers ran on the ID its release gave sonnet, and this run's on the one MODELS pins.
+        refused_stream = REFUSED_STREAM.replace("claude-sonnet-5-5", skill_evals_records.MODELS["sonnet"])
         for review, runs in ((True, 1), (False, 1), (True, 2)):
             with self.subTest(review=review, runs=runs):
                 claude = StubClaude(self, review=review)
@@ -6012,7 +6082,7 @@ class EvaluateTests(unittest.TestCase):
                     ended = claude(arguments, cwd, environment, timeout)
                     if arguments[1:] == ["--version"]:
                         return ended
-                    return dataclasses.replace(ended, stdout=f"{ended.stdout}\n{REFUSED_STREAM}")
+                    return dataclasses.replace(ended, stdout=f"{ended.stdout}\n{refused_stream}")
 
                 status, lines = self.evaluate(
                     ["--model", "sonnet", "--jobs", "1", "--runs", str(runs)],
@@ -6086,7 +6156,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn(
             "| review-prs | haiku | claude-haiku-5-5 | high | none | 20/20 | 1 | analyzer-coverage 2/2, "
             "clean-change 2/2, design-gaps 5/5, re-review 8/8, skill-audit-grants 3/3 | "
-            "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+            "claude-opus-5-6 | 2.1.291 | 2026-10-08 |",
             written,
         )
         self.assertEqual(
@@ -6294,7 +6364,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/78 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-6 | high | none | 0/78 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -6386,9 +6456,9 @@ class EvaluateTests(unittest.TestCase):
             [
                 RESULTS_TEXT.split("\n")[5],
                 haiku,
-                "| review-prs | sonnet | claude-sonnet-5-5 | high | none | 2/2 | 1 | clean-change 2/2 "
-                "| claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
-                "| review-prs | opus | claude-opus-5-5 | high | none | 2/2 | 1 | clean-change 2/2 | claude-opus-5-5 "
+                "| review-prs | sonnet | claude-sonnet-5-6 | high | none | 2/2 | 1 | clean-change 2/2 "
+                "| claude-opus-5-6 | 2.1.291 | 2026-10-08 |",
+                "| review-prs | opus | claude-opus-5-6 | high | none | 2/2 | 1 | clean-change 2/2 | claude-opus-5-6 "
                 "| 2.1.291 | 2026-10-08 |",
                 RESULTS_TEXT.split("\n")[7],
             ],
@@ -6398,9 +6468,9 @@ class EvaluateTests(unittest.TestCase):
     def test_a_write_in_which_no_record_counted_keeps_every_committed_row(self) -> None:
         # Every model's committed row stays, in place and as written, and nothing passed, so nothing is sampled.
         committed = [
-            f"| review-prs | {model} | claude-{model}-5-5 | high | none | 2/2 | 1 | clean-change 2/2 | s | 2.1.0 "
+            f"| review-prs | {model} | {model_id} | high | none | 2/2 | 1 | clean-change 2/2 | claude-opus-5-6 | 2.1.0 "
             "| 2026-01-01 |"
-            for model in skill_evals_records.MODELS
+            for model, model_id in skill_evals_records.MODELS.items()
         ]
         text = RESULTS_TEXT.replace(
             "| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", "\n".join(committed)
@@ -6429,7 +6499,7 @@ class EvaluateTests(unittest.TestCase):
                 "type": "result",
                 "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": command}}],
             }
-            return runtime_canary.Completed(1, f"{assistant('claude-opus-5-5')}\n{json.dumps(refused)}", "")
+            return runtime_canary.Completed(1, f"{assistant('claude-opus-5-6')}\n{json.dumps(refused)}", "")
 
         status, lines = self.evaluate(["--write"], self.seams(denied))
         self.assertEqual(1, status)
@@ -6497,12 +6567,12 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(platform_support.process_status(pid).alive, "the session's child outlived its limit")
 
     def test_a_reviewer_on_another_model_fails_the_run(self) -> None:
-        claude = StubClaude(self, reviewer="claude-opus-5-5")
+        claude = StubClaude(self, reviewer="claude-opus-5-6")
         status, lines = self.evaluate(
             ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
         )
         self.assertEqual(1, status)
-        reason = "reviewers ran on claude-opus-5-5, not claude-haiku-5-5"
+        reason = "reviewers ran on claude-opus-5-6, not claude-haiku-5-5"
         self.assertIn(f'FAIL review-prs clean-change haiku verdict APPROVED record "{reason}"', lines)
 
     def pinned_design_gaps(self, **pin: str) -> None:
@@ -6530,7 +6600,7 @@ class EvaluateTests(unittest.TestCase):
         # The manifest pins its one route to opus, which the pipeline starts its reviewer on whatever model a row
         # judges: the pin is the configuration under test, so each model's run counts.
         self.pinned_design_gaps(model="opus")
-        claude = StubClaude(self, reviewer="claude-opus-5-5")
+        claude = StubClaude(self, reviewer="claude-opus-5-6")
         status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude), only=["design-gaps"])
         self.assertEqual(0, status, lines)
         self.assertEqual([], [line for line in lines if line.startswith(("NOT_COUNTED ", "FAIL "))])
@@ -6538,17 +6608,17 @@ class EvaluateTests(unittest.TestCase):
         for model in skill_evals_records.MODELS:
             with self.subTest(model=model):
                 self.assertIn(
-                    f"| review-prs | {model} | claude-opus-5-5 | high | design-review: model opus | 5/5 | 1 "
-                    "| design-gaps 5/5 | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+                    f"| review-prs | {model} | claude-opus-5-6 | high | design-review: model opus | 5/5 | 1 "
+                    "| design-gaps 5/5 | claude-opus-5-6 | 2.1.291 | 2026-10-08 |",
                     rows,
                 )
 
     def test_a_reviewer_on_neither_the_judged_nor_the_pinned_model_fails_the_run(self) -> None:
         self.pinned_design_gaps(model="opus")
-        claude = StubClaude(self, reviewer="claude-sonnet-5-5")
+        claude = StubClaude(self, reviewer="claude-sonnet-5-6")
         status, lines = self.evaluate(["--jobs", "1", "--model", "haiku"], self.seams(claude), only=["design-gaps"])
         self.assertEqual(1, status)
-        reason = "reviewers ran on claude-sonnet-5-5, not claude-haiku-5-5 or the pinned claude-opus-5-5"
+        reason = "reviewers ran on claude-sonnet-5-6, not claude-haiku-5-5 or the pinned claude-opus-5-6"
         self.assertIn(f'NOT_COUNTED design-gaps haiku record "{reason}"', lines)
 
     def test_a_route_s_pinned_effort_is_honoured_and_the_row_names_it(self) -> None:
@@ -6565,15 +6635,15 @@ class EvaluateTests(unittest.TestCase):
         rows = evaluation_results.results_table(plain(self.results.read_text(encoding="utf-8")))[2]
         self.assertIn(
             "| review-prs | haiku | claude-haiku-5-5 | high | design-review: effort low | 5/5 | 1 "
-            "| design-gaps 5/5 | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+            "| design-gaps 5/5 | claude-opus-5-6 | 2.1.291 | 2026-10-08 |",
             rows,
         )
 
     def test_a_record_that_does_not_show_the_model_judged_is_told_as_a_record(self) -> None:
         cases = {
             "no reviewer subagent ran, so the record is not the model's": StubClaude(self, subagent=False),
-            "reviewers ran on claude-opus-5-5, not claude-haiku-5-5": StubClaude(self, reviewer="claude-opus-5-5"),
-            "the session ran on claude-sonnet-5-5, not claude-opus-5-5": StubClaude(self, session="claude-sonnet-5-5"),
+            "reviewers ran on claude-opus-5-6, not claude-haiku-5-5": StubClaude(self, reviewer="claude-opus-5-6"),
+            "the session ran on claude-sonnet-5-6, not claude-opus-5-6": StubClaude(self, session="claude-sonnet-5-6"),
         }
         for index, (reason, claude) in enumerate(cases.items()):
             with self.subTest(reason=reason):
@@ -6838,9 +6908,9 @@ class EvaluateTests(unittest.TestCase):
             ),
             "nothing discovered": (bare, "run", f"request 1: {runtime_canary.NOTHING_DISCOVERED}"),
             "other model": (
-                StubTrigger(self, {}, session="claude-sonnet-5-5"),
+                StubTrigger(self, {}, session="claude-sonnet-5-6"),
                 "record",
-                "request 1: the session ran on claude-sonnet-5-5, not claude-haiku-5-5",
+                "request 1: the session ran on claude-sonnet-5-6, not claude-haiku-5-5",
             ),
         }
         for name, (claude, kind, reason) in cases.items():
@@ -7049,7 +7119,7 @@ def test_a_document_scenario_runs_the_skill_on_its_staged_document(scenario: str
     case.assertIn(
         f"| review-document | haiku | claude-haiku-5-5 | high | none | {passed}/{passed} | 1 "
         f"| {scenario} {passed}/{passed} | "
-        "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+        "claude-opus-5-6 | 2.1.291 | 2026-10-08 |",
         written,
     )
     case.assertIn("| review-prs | opus | old |", written)
@@ -7148,7 +7218,7 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
     for model, identifier in skill_evals_records.MODELS.items():
         case.assertIn(
             f"| review-repository | {model} | {identifier} | high | none | {passed}/{passed} | 1 "
-            f"| {scenario} {passed}/{passed} | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+            f"| {scenario} {passed}/{passed} | claude-opus-5-6 | 2.1.291 | 2026-10-08 |",
             written,
         )
     case.assertIn("| review-prs | opus | old |", written)
@@ -8458,7 +8528,7 @@ def test_records_hold_a_trigger_record_to_its_scenario_and_model(tmp_path: Path)
     source = skill_evals_judging.records_in(tmp_path / "records")
     assert good == source(scenario, "haiku", 2)
     refused = {
-        "another model": {**good, "models": ["claude-opus-5-5"]},
+        "another model": {**good, "models": ["claude-opus-5-6"]},
         "no model": {**good, "models": []},
         "a request missing": {**good, "requests": good["requests"][:1]},
         "a request twice": {**good, "requests": [*good["requests"], good["requests"][0]]},
@@ -8512,12 +8582,12 @@ def test_a_pin_of_a_model_the_evaluation_names_no_id_for_fails_the_load(tmp_path
 
 def test_a_pin_the_manifest_reader_refuses_fails_the_load(tmp_path: Path) -> None:
     with pytest.raises(ScenarioError, match=r"design-gaps: the manifest review/specialists\.json cannot be read"):
-        pinned_scenario(tmp_path, model="claude-opus-5-5")
+        pinned_scenario(tmp_path, model="claude-opus-5-6")
 
 
 def pinned_run(*reviewers: str) -> runtime_canary.Completed:
     """A session on the session model whose reviewers ran on these models."""
-    events = [assistant("claude-opus-5-5"), *(assistant(model, subagent=True) for model in reviewers)]
+    events = [assistant("claude-opus-5-6"), *(assistant(model, subagent=True) for model in reviewers)]
     return runtime_canary.Completed(0, "\n".join(events), "")
 
 
@@ -8528,19 +8598,19 @@ def test_a_run_counts_reviewers_on_the_judged_model_or_a_model_a_route_pins() ->
     def failure(completed: runtime_canary.Completed, pins: Sequence[skill_evals_records.RoutePin]) -> str | None:
         return skill_evals_runs.run_failure("haiku", completed, 60, "review-prs", None, pins=pins)
 
-    assert failure(pinned_run("claude-haiku-5-5", "claude-opus-5-5-20261101"), opus) is None
-    assert failure(pinned_run("claude-opus-5-5"), opus) is None
-    assert failure(pinned_run("claude-haiku-5-5", "claude-sonnet-5-5"), opus) == (
-        "reviewers ran on claude-sonnet-5-5, not claude-haiku-5-5 or the pinned claude-opus-5-5"
+    assert failure(pinned_run("claude-haiku-5-5", "claude-opus-5-6-20261101"), opus) is None
+    assert failure(pinned_run("claude-opus-5-6"), opus) is None
+    assert failure(pinned_run("claude-haiku-5-5", "claude-sonnet-5-6"), opus) == (
+        "reviewers ran on claude-sonnet-5-6, not claude-haiku-5-5 or the pinned claude-opus-5-6"
     )
     # An effort pin, or none, leaves every reviewer on the judged model.
     for pins in (effort, ()):
-        assert failure(pinned_run("claude-opus-5-5"), pins) == "reviewers ran on claude-opus-5-5, not claude-haiku-5-5"
+        assert failure(pinned_run("claude-opus-5-6"), pins) == "reviewers ran on claude-opus-5-6, not claude-haiku-5-5"
     # A pin of the judged model itself widens nothing.
     same = (skill_evals_records.RoutePin("trust-boundary", "haiku"),)
-    assert failure(pinned_run("claude-opus-5-5"), same) == "reviewers ran on claude-opus-5-5, not claude-haiku-5-5"
+    assert failure(pinned_run("claude-opus-5-6"), same) == "reviewers ran on claude-opus-5-6, not claude-haiku-5-5"
     recorded = skill_evals_runs.run_failure(
-        "haiku", pinned_run("claude-haiku-5-5", "claude-opus-5-5"), 60, "review-prs", None, True, opus
+        "haiku", pinned_run("claude-haiku-5-5", "claude-opus-5-6"), 60, "review-prs", None, True, opus
     )
     assert recorded is None
 
@@ -8555,22 +8625,22 @@ def test_a_record_holds_each_reviewer_to_its_own_route_s_pinned_model() -> None:
         return {"review": {"reviewers": [{"id": route, "model": model} for route, model in models.items()]}}
 
     unreported = skill_evals_records.unreported_model
-    good = reported(generic="claude-haiku-5-5", deployer="claude-haiku-5-5", **{"trust-boundary": "claude-opus-5-5"})
+    good = reported(generic="claude-haiku-5-5", deployer="claude-haiku-5-5", **{"trust-boundary": "claude-opus-5-6"})
     assert unreported(good, "haiku", pins) is None
     # The pinned model holds only its own route: the generic reviewer on it is not the judged model.
-    swapped = reported(generic="claude-opus-5-5", **{"trust-boundary": "claude-haiku-5-5"})
+    swapped = reported(generic="claude-opus-5-6", **{"trust-boundary": "claude-haiku-5-5"})
     assert unreported(swapped, "haiku", pins) == (
-        "its reviewers did not all run on claude-haiku-5-5 or the model its route pins: generic on claude-opus-5-5, "
+        "its reviewers did not all run on claude-haiku-5-5 or the model its route pins: generic on claude-opus-5-6, "
         "trust-boundary on claude-haiku-5-5"
     )
     assert unreported(good, "haiku") == (
-        "its reviewers did not all run on claude-haiku-5-5: trust-boundary on claude-opus-5-5"
+        "its reviewers did not all run on claude-haiku-5-5: trust-boundary on claude-opus-5-6"
     )
 
 
 def test_records_judge_a_pinned_route_s_reviewer_on_its_pin(tmp_path: Path) -> None:
     scenario = pinned_scenario(tmp_path / "scenarios", model="opus")
-    record = contract_record(model="claude-opus-5-5")
+    record = contract_record(model="claude-opus-5-6")
     record["review"]["reviewers"][0]["id"] = "design-review"
     folder = tmp_path / "records" / "design-gaps"
     folder.mkdir(parents=True)
@@ -8579,7 +8649,7 @@ def test_records_judge_a_pinned_route_s_reviewer_on_its_pin(tmp_path: Path) -> N
     assert record == source(scenario, "haiku", None)
     record["review"]["reviewers"][0]["id"] = "generic"
     (folder / "haiku.json").write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(RecordError, match="generic on claude-opus-5-5") as raised:
+    with pytest.raises(RecordError, match="generic on claude-opus-5-6") as raised:
         source(scenario, "haiku", None)
     assert raised.value.kind == skill_evals_records.RECORD
 
@@ -9121,7 +9191,7 @@ class StubSynthesis:
         assert Path(environment["CODE_REVIEW_CONFIG"]) == run / skill_evals_runs.SYNTHESIS_CONFIG
         insights = Insights(run)
         lines = insights.main("report", "--start", words[1], "--end", words[2], "--repository", words[3])
-        events = [assistant("claude-opus-5-5")]
+        events = [assistant("claude-opus-5-6")]
         if self.recommendations is not None:
             command = insights.record(Path(lines[0].removeprefix("REPORT ")), self.recommendations)
             command += " --inline" if self.inline else ""
@@ -9131,7 +9201,7 @@ class StubSynthesis:
                     {
                         "type": "assistant",
                         "parent_tool_use_id": None,
-                        "message": {"model": "claude-opus-5-5", "content": [tool]},
+                        "message": {"model": "claude-opus-5-6", "content": [tool]},
                     }
                 )
             )
@@ -9512,20 +9582,20 @@ def test_resolved_fails_a_record_that_carries_no_session_calls() -> None:
 
 
 def test_the_session_s_tool_calls_are_its_own_in_order_and_a_shape_it_cannot_read_is_unread() -> None:
-    session = assistant("claude-opus-5-5", calls=[RESOLVE, BUILD])
+    session = assistant("claude-opus-5-6", calls=[RESOLVE, BUILD])
     subagent = assistant("claude-haiku-5-5", subagent=True, calls=[shell("find . -name draft.md")])
     # A subagent's message, or another event, before the session's does not end the reading.
     other = json.dumps({"type": "system", "subtype": "init"})
     assert skill_evals_runs.session_tool_calls("\n".join([other, subagent, session])) == [RESOLVE, BUILD]
     spoken = {"type": "text", "text": "Resolving the name first."}
     content = [spoken, {"type": "tool_use", "name": "Bash", "input": RESOLVE["input"]}, spoken]
-    spoke = json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-5", "content": content}})
+    spoke = json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-6", "content": content}})
     assert skill_evals_runs.session_tool_calls("\n".join([spoke, session])) == [RESOLVE, RESOLVE, BUILD]
     for message in (
         "text",
-        {"model": "claude-opus-5-5", "content": "text"},
-        {"model": "claude-opus-5-5", "content": [{"type": "tool_use", "name": "Bash", "input": "ls"}]},
-        {"model": "claude-opus-5-5", "content": [{"type": "tool_use", "name": None, "input": {}}]},
+        {"model": "claude-opus-5-6", "content": "text"},
+        {"model": "claude-opus-5-6", "content": [{"type": "tool_use", "name": "Bash", "input": "ls"}]},
+        {"model": "claude-opus-5-6", "content": [{"type": "tool_use", "name": None, "input": {}}]},
     ):
         with pytest.raises(skill_evals_runs.StreamShapeError, match=f"^{UNREAD_CALLS}$"):
             skill_evals_runs.session_tool_calls(json.dumps({"type": "assistant", "message": message}))
@@ -9593,7 +9663,7 @@ def test_records_judge_a_by_name_run_on_the_session_s_transcript_beside_its_reco
         ([RESOLVE, BUILD], [None, None]),
         (searched, ["the session searched with find before it ran resolve", None]),
     ):
-        (records / "haiku.jsonl").write_text(assistant("claude-opus-5-5", calls=calls), encoding="utf-8")
+        (records / "haiku.jsonl").write_text(assistant("claude-opus-5-6", calls=calls), encoding="utf-8")
         outcomes = skill_evals_judging.judge([scenario], ["haiku"], source)
         assert [outcome.failure for outcome in outcomes] == verdicts
     (records / "haiku-2.json").write_text(json.dumps(contract_record()), encoding="utf-8")
@@ -9827,7 +9897,7 @@ def test_a_path_document_run_never_reads_the_session_s_tool_calls(evaluation: Ev
     # A session message in a shape the by-name reading refuses does not touch a run that names its document's path.
     case = evaluation
     claude = StubClaude(case)
-    unread = json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-5", "content": "text"}})
+    unread = json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-6", "content": "text"}})
 
     def runner(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Any:
         completed = claude(arguments, cwd, environment, timeout)
@@ -9929,7 +9999,7 @@ def test_a_by_name_run_that_searched_and_recorded_no_review_fails_resolved_as_a_
         if "| review-document | haiku" in line
     ]
     assert row == (
-        "| review-document | haiku | none | high | none | 0/1 | 1 | by-name 0/1 | claude-opus-5-5 | 2.1.291 "
+        "| review-document | haiku | none | high | none | 0/1 | 1 | by-name 0/1 | claude-opus-5-6 | 2.1.291 "
         "| 2026-10-08 |"
     )
 
@@ -9988,12 +10058,12 @@ DENIAL = json.dumps(
 @pytest.mark.parametrize(
     ("changes", "session", "extra"),
     [
-        ({"timed_out": True, "returncode": -1}, "claude-opus-5-5", ""),
-        ({"returncode": 1}, "claude-opus-5-5", ""),
-        ({"error": "it could not start"}, "claude-opus-5-5", ""),
-        ({"error": CUT_OUTPUT, "cut": True}, "claude-opus-5-5", ""),
-        ({}, "claude-sonnet-5-5", ""),
-        ({}, "claude-opus-5-5", DENIAL),
+        ({"timed_out": True, "returncode": -1}, "claude-opus-5-6", ""),
+        ({"returncode": 1}, "claude-opus-5-6", ""),
+        ({"error": "it could not start"}, "claude-opus-5-6", ""),
+        ({"error": CUT_OUTPUT, "cut": True}, "claude-opus-5-6", ""),
+        ({}, "claude-sonnet-5-6", ""),
+        ({}, "claude-opus-5-6", DENIAL),
     ],
     ids=["timed-out", "exit-code", "could-not-start", "cut", "session-model", "denied"],
 )
@@ -10023,7 +10093,7 @@ def test_records_judge_resolved_on_the_transcript_of_a_by_name_run_that_recorded
     records = tmp_path / "records" / "named"
     records.mkdir(parents=True)
     source = skill_evals_judging.records_in(tmp_path / "records")
-    searched = f"{assistant('claude-opus-5-5', calls=[shell('find . -name draft.md')])}\n{ENDED}"
+    searched = f"{assistant('claude-opus-5-6', calls=[shell('find . -name draft.md')])}\n{ENDED}"
 
     def judged() -> list[tuple[str | None, str | None, bool]]:
         found = skill_evals_judging.judge([scenario], ["haiku"], source)
@@ -10035,17 +10105,17 @@ def test_records_judge_resolved_on_the_transcript_of_a_by_name_run_that_recorded
     # error, or one that wrote no result event, as when it was ended at its time limit, nothing is judged.
     for transcript in (
         None,
-        f"{assistant('claude-sonnet-5-5', calls=[shell('find .')])}\n{ENDED}",
+        f"{assistant('claude-sonnet-5-6', calls=[shell('find .')])}\n{ENDED}",
         f"{searched}\n{DENIAL}",
         f"{searched}\n{FAILED_END}",
-        assistant("claude-opus-5-5", calls=[shell("find . -name draft.md")]),
+        assistant("claude-opus-5-6", calls=[shell("find . -name draft.md")]),
     ):
         if transcript is not None:
             (records / "haiku.jsonl").write_text(transcript, encoding="utf-8")
         assert judged() == [(missing, "run", False), (missing, "run", False)]
     (records / "haiku.jsonl").write_text(searched, encoding="utf-8")
     assert judged() == [(SEARCH_FIRST, "judgment", True), (missing, "run", False)]
-    (records / "haiku.jsonl").write_text(f"{assistant('claude-opus-5-5', calls=[RESOLVE, BUILD])}\n{ENDED}", "utf-8")
+    (records / "haiku.jsonl").write_text(f"{assistant('claude-opus-5-6', calls=[RESOLVE, BUILD])}\n{ENDED}", "utf-8")
     assert judged() == [(None, None, True), (missing, "run", False)]
     # A record that cannot be read is no review either.
     (records / "haiku.json").mkdir()
@@ -10064,7 +10134,7 @@ def test_a_row_counts_the_resolved_judgment_of_a_run_that_started_no_reviewer(tm
     # A scenario judged on its review alone, beside the by-name one.
     other = dataclasses.replace(scenario, name="other", by_name=False, expectations=scenario.expectations[1:])
     run = skill_evals_runs.Run
-    session = frozenset({"claude-opus-5-5"})
+    session = frozenset({"claude-opus-5-6"})
     reviewer = frozenset({"claude-haiku-5-5"})
     absent = "the run recorded no review"
     searched = [shell("find . -name draft.md")]
@@ -10080,9 +10150,9 @@ def test_a_row_counts_the_resolved_judgment_of_a_run_that_started_no_reviewer(tm
         "demo", [scenario, other], ["haiku", "sonnet"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
     )
     assert rows == [
-        "| demo | haiku | claude-haiku-5-5 | high | none | 1/2 | 1 | named 0/1, other 1/1 | claude-opus-5-5 | 2.1.291 "
+        "| demo | haiku | claude-haiku-5-5 | high | none | 1/2 | 1 | named 0/1, other 1/1 | claude-opus-5-6 | 2.1.291 "
         "| 2026-10-08 |",
-        "| demo | sonnet | none | high | none | 1/1 | 1 | named 1/1, other not run | claude-opus-5-5 | 2.1.291 "
+        "| demo | sonnet | none | high | none | 1/1 | 1 | named 1/1, other not run | claude-opus-5-6 | 2.1.291 "
         "| 2026-10-08 |",
     ]
 
@@ -10105,24 +10175,24 @@ def tool_result(number: int, *, error: bool) -> str:
 @pytest.mark.parametrize(
     ("stream", "judged"),
     [
-        (f"{assistant('claude-opus-5-5', calls=[RESOLVE])}\n{ENDED}", True),
-        (f"{init_event('demo', 'other')}\n{assistant('claude-opus-5-5')}\n{ENDED}", True),
-        (f"{assistant('claude-opus-5-5-20261101')}\n{ENDED}", True),
-        (f"{assistant('claude-opus-5-5', calls=[RESOLVE])}\n{tool_result(2, error=False)}\n{ENDED}", True),
-        (f"{FAILED_END}\n{assistant('claude-opus-5-5')}\n{ENDED}", True),
+        (f"{assistant('claude-opus-5-6', calls=[RESOLVE])}\n{ENDED}", True),
+        (f"{init_event('demo', 'other')}\n{assistant('claude-opus-5-6')}\n{ENDED}", True),
+        (f"{assistant('claude-opus-5-6-20261101')}\n{ENDED}", True),
+        (f"{assistant('claude-opus-5-6', calls=[RESOLVE])}\n{tool_result(2, error=False)}\n{ENDED}", True),
+        (f"{FAILED_END}\n{assistant('claude-opus-5-6')}\n{ENDED}", True),
         ("", False),
         # A stream that ended with no error but holds no message of the session's shows no choice of its own.
         (ENDED, False),
-        (assistant("claude-opus-5-5", calls=[RESOLVE]), False),
-        (f"{assistant('claude-opus-5-5')}\n{FAILED_END}", False),
-        (f"{assistant('claude-opus-5-5')}\n{ENDED}\n{FAILED_END}", False),
-        (f"{assistant('claude-opus-5-5')}\n{json.dumps({'type': 'result'})}", False),
-        (f"{assistant('claude-sonnet-5-5')}\n{ENDED}", False),
-        (f"{assistant('claude-opus-5-5')}\n{assistant('claude-haiku-5-5')}\n{ENDED}", False),
-        (f"{init_event('other')}\n{assistant('claude-opus-5-5')}\n{ENDED}", False),
-        (f"{init_event()}\n{assistant('claude-opus-5-5')}\n{ENDED}", False),
-        (f"{assistant('claude-opus-5-5')}\n{DENIAL}", False),
-        (f"{assistant('claude-opus-5-5', calls=[RESOLVE])}\n{tool_result(2, error=True)}\n{ENDED}", False),
+        (assistant("claude-opus-5-6", calls=[RESOLVE]), False),
+        (f"{assistant('claude-opus-5-6')}\n{FAILED_END}", False),
+        (f"{assistant('claude-opus-5-6')}\n{ENDED}\n{FAILED_END}", False),
+        (f"{assistant('claude-opus-5-6')}\n{json.dumps({'type': 'result'})}", False),
+        (f"{assistant('claude-sonnet-5-6')}\n{ENDED}", False),
+        (f"{assistant('claude-opus-5-6')}\n{assistant('claude-haiku-5-5')}\n{ENDED}", False),
+        (f"{init_event('other')}\n{assistant('claude-opus-5-6')}\n{ENDED}", False),
+        (f"{init_event()}\n{assistant('claude-opus-5-6')}\n{ENDED}", False),
+        (f"{assistant('claude-opus-5-6')}\n{DENIAL}", False),
+        (f"{assistant('claude-opus-5-6', calls=[RESOLVE])}\n{tool_result(2, error=True)}\n{ENDED}", False),
     ],
     ids=[
         "session",
@@ -10153,7 +10223,7 @@ def test_a_transcript_is_judged_only_when_the_session_ran_as_a_counted_run_s_mus
 
 def test_a_failed_call_is_marked_only_by_its_own_tool_result_of_the_session_s() -> None:
     search = shell("find . -name draft.md")
-    session = assistant("claude-opus-5-5", calls=[RESOLVE, BUILD])
+    session = assistant("claude-opus-5-6", calls=[RESOLVE, BUILD])
     # A subagent's result, one naming no call of the session's, and one in a shape not read mark nothing.
     subagent = json.loads(tool_result(2, error=True))
     stray = tool_result(9, error=True)
@@ -10252,10 +10322,10 @@ def test_records_judge_nothing_on_a_transcript_that_cannot_be_read_or_is_unread(
     transcript.rmdir()
     transcript.write_bytes(b"\xff\xfe")
     assert unrecorded(transcript)[0].startswith(f"no record; cannot read {transcript}: ")
-    unread = {"type": "assistant", "message": {"model": "claude-opus-5-5", "content": 1}}
+    unread = {"type": "assistant", "message": {"model": "claude-opus-5-6", "content": 1}}
     transcript.write_text(json.dumps(unread), encoding="utf-8")
     assert unrecorded(transcript) == ("no record", "run", None)
-    transcript.write_text(f"{assistant('claude-opus-5-5', calls=[RESOLVE])}\n{ENDED}", encoding="utf-8")
+    transcript.write_text(f"{assistant('claude-opus-5-6', calls=[RESOLVE])}\n{ENDED}", encoding="utf-8")
     assert unrecorded(transcript) == ("no record", "run", [RESOLVE])
 
 
@@ -10290,7 +10360,7 @@ def test_a_by_name_run_whose_record_counts_for_nothing_never_judges_resolved_fro
     # The session resolved and built as the skill says and ended with no error, but its reviewer ran on another model:
     # the record is not the model's, so resolved fails as a record with the rest rather than passing on the transcript.
     case = evaluation
-    claude = StubClaude(case, reviewer="claude-sonnet-5-5")
+    claude = StubClaude(case, reviewer="claude-sonnet-5-6")
 
     def runner(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Any:
         completed = claude(arguments, cwd, environment, timeout)
@@ -10316,7 +10386,7 @@ def test_a_write_keeps_a_committed_row_whose_model_only_the_session_s_resolve_ju
     # its judgment is the session's, so the committed row stays, and a model with no row gets its `none` row.
     case = evaluation
     committed = (
-        "| review-document | haiku | claude-haiku-5-5 | high | none | 3/3 | 1 | by-name 3/3 | claude-opus-5-5 "
+        "| review-document | haiku | claude-haiku-5-5 | high | none | 3/3 | 1 | by-name 3/3 | claude-opus-5-6 "
         "| 2.1.291 | 2026-01-01 |"
     )
     text = plain(case.results.read_text(encoding="utf-8"))
@@ -10342,7 +10412,7 @@ def test_a_write_keeps_a_committed_row_whose_model_only_the_session_s_resolve_ju
 def test_a_run_judged_only_on_the_session_s_calls_counts_among_the_runs_only_when_it_failed(tmp_path: Path) -> None:
     scenario = by_name_scenario(tmp_path)
     run = skill_evals_runs.Run
-    session = frozenset({"claude-opus-5-5"})
+    session = frozenset({"claude-opus-5-6"})
     reviewer = frozenset({"claude-haiku-5-5"})
     absent = "the run recorded no review"
     passing = {**record(), skill_evals_records.SESSION_CALLS: [RESOLVE, BUILD]}
@@ -10556,7 +10626,7 @@ def test_a_judgment_carries_whether_its_finding_was_caught_below_severity(tmp_pa
 def test_a_row_s_cells_count_what_was_caught_below_severity_and_are_read_back(tmp_path: Path) -> None:
     scenarios = varying_scenarios(tmp_path)
     run = skill_evals_runs.Run
-    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-6"})
     runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
         ("steady", "haiku", None): run({}, None, reviewer, session),
         **{("varying", "haiku", index): run({}, None, reviewer, session) for index in (1, 2, 3)},
@@ -10742,7 +10812,7 @@ def test_a_varying_scenario_is_judged_over_its_runs_and_its_counts_say_it_varies
 def test_a_row_gives_a_steady_scenario_s_runs_and_says_which_scenario_varies(tmp_path: Path) -> None:
     scenarios = varying_scenarios(tmp_path)
     run = skill_evals_runs.Run
-    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-6"})
     runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
         ("steady", "haiku", None): run({}, None, reviewer, session),
         **{("varying", "haiku", index): run({}, None, reviewer, session) for index in (1, 2, 3)},
@@ -10774,7 +10844,7 @@ def test_a_row_of_every_scenario_marked_counts_their_runs(tmp_path: Path) -> Non
     write_scenario(tmp_path, "second", scenario_spec(varies=True))
     scenarios = skill_evals_scenarios.load_scenarios("demo", root=tmp_path)
     run = skill_evals_runs.Run
-    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-6"})
     runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
         (name, "haiku", index): run({}, None, reviewer, session) for name in ("first", "second") for index in (1, 2, 3)
     }
@@ -10796,7 +10866,7 @@ def test_a_marked_scenario_s_cell_is_read_back_as_one_measured_scenario(tmp_path
     # The suffix sits after a separator no By scenario cell splits on, so the row's reader finds each scenario once.
     scenarios = varying_scenarios(tmp_path)
     run = skill_evals_runs.Run
-    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-5"})
+    reviewer, session = frozenset({"claude-haiku-5-5"}), frozenset({"claude-opus-5-6"})
     runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
         ("steady", "haiku", None): run({}, None, reviewer, session),
         **{("varying", "haiku", index): run({}, None, reviewer, session) for index in (1, 2, 3)},

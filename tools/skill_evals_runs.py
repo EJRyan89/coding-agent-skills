@@ -425,15 +425,22 @@ def claude_command(executable: str, request: str, home: Path, skill: str) -> lis
 
 
 def trigger_command(executable: str, request: str, model: str) -> list[str]:
-    # The request alone, as a user would type it, on the judged model, since the session's model is the one that
-    # decides whether to start a skill; project settings only, so only the home's skills are listed; and a turn limit,
-    # so a session that starts one stops soon after. Nothing is granted, so a command the skill would run is denied.
+    """A trigger scenario's session of the request on the judged model, since the session's model is the one that
+    decides whether to start a skill."""
+    return request_command(executable, request, MODELS[model])
+
+
+def request_command(executable: str, request: str, model: str) -> list[str]:
+    """A session given the request alone on `model`, a model ID or one of Claude Code's aliases."""
+    # The request as a user would type it; project settings only, so only the home's skills are listed; and a turn
+    # limit, so a session that starts one stops soon after. Nothing is granted, so a command the skill would run is
+    # denied.
     return [
         executable,
         "-p",
         request,
         "--model",
-        MODELS[model],
+        model,
         "--output-format",
         "stream-json",
         "--verbose",
