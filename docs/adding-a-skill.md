@@ -46,6 +46,8 @@ A model-invocable skill's description is all the model reads when deciding wheth
 
 `tools/new_skill.py` refuses, and validation fails for, a model-invocable skill whose description has no `Use it when`, `Use when`, `Use it before`, or `Use it after` clause.
 
+Write the description and the argument hint you pass to `tools/new_skill.py` without double quotes, straight or curly, backticks, dollar signs, or backslashes. The command gives each inside double quotes, where the shell runs what stands in backticks and expands what follows a dollar sign before the tool sees it. The tool refuses those that reach it.
+
 A model-invocable shipped skill also has a trigger scenario, whose requests come from that clause in a user's words and whose near misses come from its neighbours' clauses and from a request no skill serves; the `evaluate-skill` run judges whether the description starts the skill on each, and "Validation" says what it holds.
 
 ### Granting tools

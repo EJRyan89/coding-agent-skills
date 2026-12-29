@@ -629,9 +629,10 @@ def prepare_arguments(fixtures: list[Path]) -> str:
 
 def output_directory(output: Path | None) -> Path | None:
     """The explicit output directory, checked before anything is read or written, or None for a new temporary one.
-    One inside a skills directory is refused, since a file left there makes the deployer skip that skill, and so is
-    one that exists and is not empty, so nothing the user keeps there is mixed with the review's files or replaced,
-    and one whose path a quoted argument does not keep, or that cannot be looked at, so it is never taken for new."""
+    One inside a skills directory is refused, since a file left there makes the deployer skip that skill, and so is one
+    that exists and is not empty, as `file_presence.listed` reads it, so nothing the user keeps there is mixed with the
+    review's files or replaced, and one whose path a quoted argument does not keep, or that cannot be looked at, so it
+    is never taken for new."""
     if output is None:
         return None
     # The name as given is judged first: Windows refuses a stat of a name holding `"`, which the walk below would
@@ -649,7 +650,7 @@ def output_directory(output: Path | None) -> Path | None:
     refuse_unquotable(directory)
     try:
         taken = file_presence.is_occupied(directory) and (
-            not file_presence.is_directory(directory, other_is_absent=True) or any(directory.iterdir())
+            not file_presence.is_directory(directory, other_is_absent=True) or file_presence.listed(directory)
         )
     except OSError as exc:
         raise DocumentError(

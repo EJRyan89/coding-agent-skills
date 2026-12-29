@@ -36,7 +36,7 @@ REFERENCE = (
     "<!-- generated:runtime-support -->\n<!-- /generated:runtime-support -->\n"
 )
 FULL = {"claude-code": "full", "codex": "full", "copilot-cli": "full"}
-DESCRIPTION = 'Report "widgets" in a repository with spaces — use it when asked about them.'
+DESCRIPTION = "Report widgets: each one in a repository with spaces — use it when asked about them."
 # The grants a fresh scaffold of widget-report writes, which no step uses yet and validation's grant check refuses.
 OWN_SCRIPT = '{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/widget_report.py" *'
 GRANTS_REMAINING = [
@@ -102,7 +102,7 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
         skill_md = self.root / "skills" / "widget-report" / "SKILL.md"
         self.assertEqual(
             "---\nname: widget-report\n"
-            'description: "Report \\"widgets\\" in a repository with spaces — use it when asked about them."\n'
+            'description: "Report widgets: each one in a repository with spaces — use it when asked about them."\n'
             'argument-hint: "ORG [--months N]"\n'
             'allowed-tools: ["Bash({{PYTHON}} -B \\"${CLAUDE_SKILL_DIR}/scripts/widget_report.py\\" *)", '
             '"PowerShell({{PYTHON}} -B \\"${CLAUDE_SKILL_DIR}/scripts/widget_report.py\\" *)", "Read"]\n'
@@ -252,6 +252,12 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
             ("fresh", {"argument_hint": "A\nB"}, "one non-empty line"),
             ("fresh", {"allowed_tools": [""]}, "at least one tool"),
             ("fresh", {"description": "Fresh."}, "say what it does, then when to use it"),
+            (
+                "fresh",
+                {"description": "Runs `git`. Use it when testing."},
+                "--description must hold no quotes, backticks",
+            ),
+            ("fresh", {"argument_hint": "[$NAME]"}, "--argument-hint must hold no quotes, backticks, dollar signs"),
             ("fresh", {"allowed_tools": ["Bash", "Read"]}, "grants Bash for every command"),
             ("fresh", {"allowed_tools": ["PowerShell(*)"]}, r"grants PowerShell\(\*\) for every command"),
             ("fresh", {"allowed_tools": ["Bash(git status)"]}, r"Bash\(git status\) has no PowerShell twin"),
@@ -363,6 +369,17 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
                 ):
                     new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
                 self.assertEqual(before, self.snapshot())
+
+    def test_text_a_command_does_not_keep_in_double_quotes_is_refused_and_an_apostrophe_is_kept(self) -> None:
+        before = self.snapshot()
+        for character in ('"', "`", "$", "\\", "\t", "\u201c", "\u201d", "\u201e", "\u2028"):
+            with (
+                self.subTest(character=character),
+                self.assertRaisesRegex(new_skill.ScaffoldError, "must hold no quotes"),
+            ):
+                new_skill.scaffold(self.root, "fresh", f"Fresh {character} one. Use it when testing.")
+            self.assertEqual(before, self.snapshot())
+        new_skill.scaffold(self.root, "fresh", "Fresh, the user's own. Use it when testing.")
 
     def test_the_description_limit_and_repository_skill_names_are_refused(self) -> None:
         (self.root / ".claude" / "skills" / "implement-change").mkdir()
@@ -583,7 +600,7 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
         )
         frontmatter = (
             "---\nname: widget-check\n"
-            'description: "Report \\"widgets\\" in a repository with spaces — use it when asked about them."\n'
+            'description: "Report widgets: each one in a repository with spaces — use it when asked about them."\n'
             'argument-hint: "TARGET"\n---\n'
         )
         self.assertEqual(
@@ -632,6 +649,12 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
             ("taken", {}, "already a shipped or repository skill"),
             ("shimmed", {}, ".agents/skills/shimmed already exists"),
             ("fresh", {"description": "Fresh."}, "say what it does, then when to use it"),
+            (
+                "fresh",
+                {"description": "Runs `git`. Use it when testing."},
+                "--description must hold no quotes, backticks",
+            ),
+            ("fresh", {"argument_hint": "[$NAME]"}, "--argument-hint must hold no quotes, backticks, dollar signs"),
             ("fresh", {"allowed_tools": ["Bash"]}, "grants Bash for every command"),
             ("fresh", {"allowed_tools": ["Bash(git status)"]}, r"Bash\(git status\) has no PowerShell twin"),
             (
