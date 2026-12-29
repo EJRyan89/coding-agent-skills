@@ -2027,11 +2027,12 @@ def _run_wait_reviewers(args: argparse.Namespace, services: Services | None) -> 
 
 def _run_unfinalized(args: argparse.Namespace, services: Services | None) -> int:
     pending = failed = False
-    # A run the list says is recorded is, even when finalize was stopped before it marked or removed the run's folder.
-    runs, entries = _run_entries(args, *(status for status in RUN_STATUSES if status != "recorded"))
-    for run, _ in entries:
+    runs, entries = _run_entries(args, *RUN_STATUSES)
+    for run, entry in entries:
         try:
-            selector = unfinalized_selector(run)
+            # A run the list says is recorded is finalized once its lines were printed, whatever its folder still holds.
+            reported = entry["status"] == "recorded" and not _unreported(entry)
+            selector = None if reported else unfinalized_selector(run)
         except EXPECTED_ERRORS as exc:
             print(single_line(f"FAILED {run} {failure_reason(exc)}"))
             failed = True
