@@ -11,15 +11,12 @@ unknown. This suite holds it from three sides:
   port-acceptance.json the same for the rows of the issues the earlier port closed, the rows its reviews asked for, the
   forms where marked v15.0.0 and Claude Code's lexer part, each cut down to what still parts them, a seeded sample of
   generated documents, the documents recorded for the readings before the port, and each line-end form of the import
-  form rows test_audit_ai_config.py holds. Both hold Claude Code's outputs only, never its code: each document was read
-  offline with the lexer of the Claude Code version it names and its loader's front-matter split, which takes a leading
-  byte-order mark off and then the front matter when another `---` stands at the fourth character or later. On every
-  document the reader names every path Claude Code loads as loading or unknown, and loads none it does not. The number
-  of port-acceptance.json's documents is pinned, so an emptied or shortened file fails rather than passing with nothing
-  to read, and both files name the newest Claude Code the README's supported-runtimes table names, so a README that
-  raises it fails until both are read again through that version's lexer. To record them again, read every document
-  through that version's lexer the same way, and write each document's text and the paths its import reader loads, with
-  the version, in each file's shape.
+  form rows test_audit_ai_config.py holds. Both hold what Claude Code's own `/context` lists as loaded with the document
+  as the CLAUDE.md of a project holding a file at every path it could name, never Claude Code's code. On every document
+  the reader names every path Claude Code loads as loading or unknown, and loads none it does not. The number of
+  port-acceptance.json's documents is pinned, so an emptied or shortened file fails rather than passing with nothing to
+  read, and both files name the newest Claude Code the README's supported-runtimes table names, so a README that raises
+  it fails until both are read again with that version.
 - The generated property: any text joined from the pieces of Markdown's blocks and the characters JavaScript and Python
   read apart is read without raising, and each import the reader places is written in the text as it names it.
 
@@ -123,10 +120,17 @@ VERSION = re.compile(r"\b[0-9]+(?:\.[0-9]+)+\b")
 
 def reading_problems(loads: list[str], imports: audit_ai_config.ClaudeImports) -> list[str]:
     """Where a reading parts from what Claude Code loads: a path it loads that the reading names neither as loading nor
-    as unknown, and one the reading names as loading that it does not load."""
-    dropped = [f"drops {path}" for path in loads if path not in imports.loaded and path not in imports.unknown]
-    named = [f"loads {path}, which Claude Code does not" for path in dict.fromkeys(imports.loaded) if path not in loads]
-    return dropped + named
+    as unknown, and one the reading names as loading that it does not load. A trailing slash names the same
+    file, and the marks an unsure path ends in are ones a release may drop."""
+    unsure = {path.rstrip(audit_ai_config.IMPORT_MARKS) for path in imports.unsure}
+    named = {path.rstrip("/") for path in (*imports.loaded, *imports.unknown, *imports.unsure, *unsure)}
+    dropped = [f"drops {path}" for path in loads if path not in named]
+    extra = [
+        f"loads {path}, which Claude Code does not"
+        for path in dict.fromkeys(imports.loaded)
+        if path.rstrip("/") not in loads
+    ]
+    return dropped + extra
 
 
 @pytest.mark.parametrize("name", ["claude-code-loads.json", "port-acceptance.json"])
@@ -160,7 +164,27 @@ def test_the_reading_check_refuses_a_dropped_path_and_one_claude_code_does_not_l
     assert reading_problems(["a.md"], imports([], ["a.md"])) == []
     assert reading_problems([], imports([], ["b.md"], ["b.md"])) == []
     assert reading_problems(["a.md"], imports([], [], ["a.md"])) == ["drops a.md"]
+    assert reading_problems(["a", "b.md"], imports(["a/"], unsure=["b.md),"])) == []
+    assert reading_problems(["a.md"], imports([], never=["a.md"])) == ["drops a.md"]
     assert reading_problems(["a.md"], imports(["a.md", "b.md", "b.md"])) == ["loads b.md, which Claude Code does not"]
+
+
+def test_each_ending_the_reader_names_was_seen_to_load_or_not_to() -> None:
+    """An ending added to either of the reader's lists needs a recorded document that imports a file so named."""
+    loads: set[str] = set()
+    written: set[str] = set()
+    for document in CLAUDE_CODE_LOADS:
+        assert isinstance(document["loads"], list)
+        loads.update(document["loads"])
+        written.update(str(document["text"]).split())
+    for ending in audit_ai_config.IMPORT_LOADED_ENDINGS:
+        assert {f"a{ending}", f"a{ending.upper()}"} <= loads, ending
+        if ending != ".md":
+            assert {f"@a{ending},", f"@a{ending}),"} <= written, ending
+            assert not {f"a{ending},", f"a{ending}),"} & loads, ending
+    for ending in audit_ai_config.IMPORT_NEVER_ENDINGS:
+        assert {f"@a{ending}", f"@a{ending.upper()}"} <= written, ending
+        assert not {f"a{ending}", f"a{ending.upper()}"} & loads, ending
 
 
 def newest_claude_code(readme: str) -> str:

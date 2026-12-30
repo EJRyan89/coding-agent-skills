@@ -4527,12 +4527,40 @@ def _hook_on_failure_problems(
 # <!-- and holds -->, what is left once its comments are taken out. In each text token it scans as RAW_IMPORT does: an
 # import starts where its token starts or after whitespace, and its path runs to the first space a backslash does not
 # escape, to a backslash before anything else, or to its token's end. It drops what follows a #, turns each "\ " into a
-# space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with more after it, or an ASCII letter,
-# digit, ".", "_", or "-". This reader lexes no Markdown: it places an import only in the forms every reading of
-# marked's rules agrees on, and names each other import as unknown (read_claude_imports).
+# space but one at the path's end, and loads the path only when IMPORT_START matches it: ./, ~/, or / with more after
+# it, or an ASCII letter, digit, ".", "_", or "-"; and only as its name's ending lets it (`_import_kind`). This reader
+# lexes no Markdown: it places an import only in the forms every reading of marked's rules agrees on, and names each
+# other import as unknown (read_claude_imports).
 IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
-# A path ending in one of these is read with it, as Claude Code reads it, which the missing-import WARNING says.
+# A character a path ends in that the file's author may have meant as the sentence's, which a WARNING says is read with
+# the path.
 IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
+# What a file's name ends in where Claude Code loads the file, and where it does not, in either case: each one seen in a
+# run on a file so named. Any other ending is unknown.
+_LOADED_ENDINGS = """
+.md .txt .text .json .yaml .yml .toml .xml .csv .html .htm .css .scss .sass .less .js .ts .tsx .jsx .mjs .cjs .mts
+.cts .py .pyi .pyw .rb .erb .rake .go .rs .java .kt .kts .scala .c .cpp .cc .cxx .h .hpp .hxx .cs .swift .sh .bash
+.zsh .fish .ps1 .bat .cmd .env .ini .cfg .conf .config .properties .sql .graphql .gql .proto .vue .svelte .astro .ejs
+.hbs .pug .jade .php .pl .pm .lua .r .dart .ex .exs .erl .hrl .clj .cljs .cljc .edn .hs .lhs .elm .ml .mli .f .f90
+.f95 .for .cmake .make .makefile .gradle .sbt .rst .adoc .asciidoc .org .tex .latex .lock .log .diff .patch
+"""
+_NEVER_ENDINGS = """
+. .png .jpg .jpeg .gif .webp .svg .ico .bmp .tif .tiff .heic .avif .psd .ai .drawio .excalidraw .fig .mmd .puml .pdf
+.doc .docx .xls .xlsx .ppt .pptx .odt .ods .odp .rtf .epub .pages .numbers .key .zip .gz .tgz .tar .bz2 .xz .7z .rar
+.jar .war .whl .nupkg .exe .dll .so .dylib .a .o .bin .dat .db .sqlite .wasm .class .pyc .mp3 .mp4 .wav .mov .avi
+.webm .ogg .ttf .otf .woff .woff2 .eot .markdown .mdx .mdc .mkd .mdown .ipynb .jsonl .ndjson .jsonc .json5 .tsv .tf
+.tfvars .hcl .bicep .nix .zig .jl .m .mm .fs .fsx .vb .csproj .fsproj .vbproj .sln .slnx .props .targets .resx .razor
+.cshtml .xaml .psm1 .psd1 .groovy .bzl .bazel .mk .am .in .ac .m4 .tpl .tmpl .j2 .jinja .mustache .liquid .twig .haml
+.slim .styl .coffee .cr .nim .v .sv .vhd .asm .s .sol .cairo .move .prisma .cue .rego .dhall .ron .plist .xsd .xsl
+.xslt .wsdl .rss .atom .srt .vtt .po .pot .pem .crt .cer .gitignore .dockerignore .editorconfig .gitattributes .npmrc
+.nvmrc .example .sample .template .bak .old .orig .tmp .swp .map .snap .out .err .pid .local .dev .com .name .io
+"""
+IMPORT_LOADED_ENDINGS = frozenset(_LOADED_ENDINGS.split())
+IMPORT_NEVER_ENDINGS = frozenset(_NEVER_ENDINGS.split())
+# The marks a newer Claude Code release drops from the end of a path when .md is before them, and an older one reads
+# with it, and the punctuation that after any other loaded ending is an ending no run has shown to load.
+IMPORT_MARKS = ")]},.;:!?"
+IMPORT_ENDING_MARK = re.compile(r"\)?[!-.:-@\[\]-`{-~]")
 
 # JavaScript's \s, the spaces Claude Code's lexer and import reader read: not Python's, since it holds U+FEFF and not
 # U+001C to U+001F.
@@ -4679,11 +4707,15 @@ COMMENT_BLOCK = re.compile(r"<!--(?:-?>|[\s\S]*?(?:-->|\Z))[^\n]*(?:\n+|\Z)")
 class ClaudeImports:
     """The @path imports a CLAUDE.md file holds, in order, as `read_claude_imports` reads them: those that load; and
     each path an import the reader does not place may load as, with those of them written with no markup, which are
-    still examined for a missing file, in `unknown_checked` too. A path that loads is not named again as unknown."""
+    still examined for a missing file, in `unknown_checked` too; those that never load, by their names' endings; and
+    those placed whose names' endings leave unknown whether they load, as written. A path that loads is not named again
+    as unknown."""
 
     loaded: list[str]
     unknown: list[str] = field(default_factory=list)
     unknown_checked: list[str] = field(default_factory=list)
+    never: list[str] = field(default_factory=list)
+    unsure: list[str] = field(default_factory=list)
 
 
 def claude_imports(text: str) -> list[str]:
@@ -4790,11 +4822,11 @@ class _Block:
 
 @dataclass
 class _ImportReading:
-    """The imports read so far in a CLAUDE.md's `lines`: those that load, in order, and the paths the others may load
-    as, each with whether it was written with no markup."""
+    """The imports read so far in a CLAUDE.md's `lines`: those the reader places, in order, and the paths the others may
+    load as, each with whether it was written with no markup."""
 
     lines: list[str]
-    loaded: list[str] = field(default_factory=list)
+    placed: list[str] = field(default_factory=list)
     unknown: dict[str, bool] = field(default_factory=dict)
     # Where each comment a comment block closes starts and ends in `text`, which Claude Code strips.
     stripped: list[tuple[int, int]] = field(default_factory=list)
@@ -4865,13 +4897,31 @@ class _ImportReading:
         if self.placing:
             for block in blocks:
                 placed, unknown = _block_imports(block)
-                self.loaded.extend(placed)
+                self.placed.extend(placed)
                 self.name([(path, plain) for path, plain in unknown if path not in placed])
         return end
 
     def result(self) -> ClaudeImports:
-        unknown = [path for path in self.unknown if path not in self.loaded]
-        return ClaudeImports(self.loaded, unknown, [path for path in unknown if self.unknown[path]])
+        """Every path named, each sorted by whether a file of its name loads (`_import_kind`). Of a path the reader does
+        not place, a cut at markup that leaves one that never loads names nothing, and one with marks a release may drop
+        is named without them."""
+        by_kind: dict[str, list[str]] = {"loads": [], "never": [], "marked": [], "unsure": []}
+        for path in self.placed:
+            by_kind[_import_kind(path)].append(path)
+        unknown: dict[str, bool] = {}
+        for path, plain in self.unknown.items():
+            kind = _import_kind(path)
+            if kind == "never":
+                by_kind[kind].extend([path] if path[-1] not in MARKUP_CHARACTERS else [])
+                continue
+            named = path.rstrip(IMPORT_MARKS) if kind == "marked" else path
+            if named not in by_kind["loads"]:
+                unknown[named] = unknown.get(named, False) or plain
+        unsure = [path for path in dict.fromkeys(self.placed) if _import_kind(path) in ("marked", "unsure")]
+        never = list(dict.fromkeys(by_kind["never"]))
+        return ClaudeImports(
+            by_kind["loads"], list(unknown), [path for path in unknown if unknown[path]], never, unsure
+        )
 
 
 def _comment_under_read_lines(chunk: list[str]) -> int | None:
@@ -4974,7 +5024,7 @@ def _block_imports(block: _Block) -> tuple[list[str], list[tuple[str, bool]]]:
     it was written with no markup. A block with no inline markup but its code spans (`_code_spans`) is read as marked
     reads it, each run of text between its code spans scanned as Claude Code scans a text token, and its other imports
     load nowhere, but an item's: the paths its raw text gives, which load where the item's text stays a text token,
-    as marked's releases part on for a loose list. In any other block,
+    as marked's releases part on for a loose list, but those that never load, which are code. In any other block,
     an import loads where `_stands_in_text` says it does, and the others may (`_unknown_paths`)."""
     text = "\n".join(block.lines)
     if "@" not in text:
@@ -4992,7 +5042,8 @@ def _block_imports(block: _Block) -> tuple[list[str], list[tuple[str, bool]]]:
         position = end
     if block.kind != "item":
         return placed, []
-    return placed, [(path, True) for match in RAW_IMPORT.finditer(text) if (path := _import_path(match.group(1)))]
+    raw = [path for match in RAW_IMPORT.finditer(text) if (path := _import_path(match.group(1)))]
+    return placed, [(path, True) for path in raw if _import_kind(path) != "never"]
 
 
 def _code_spans(text: str) -> list[tuple[int, int]] | None:
@@ -5112,9 +5163,34 @@ def _inside_word(written: str, index: int) -> bool:
 
 def _import_path(written: str) -> str | None:
     """The path Claude Code loads for what is written after an @ up to where its text token ends: what follows a # is
-    dropped and each escaped space read as a space, or None when it starts as no path Claude Code loads."""
-    path = written.split("#", 1)[0].replace("\\ ", " ")
+    dropped and each escaped space read as a space, those at its end dropped, or None when it starts as no path Claude
+    Code loads."""
+    path = written.split("#", 1)[0].replace("\\ ", " ").rstrip(" ")
     return path if IMPORT_START.match(path) else None
+
+
+def _import_ending(path: str) -> str:
+    """What the name of the file at `path` ends in, as JavaScript's path.extname reads it, in lower case: from its last
+    dot, or nothing when it has none but at its start."""
+    name = path.rstrip("/").rpartition("/")[2]
+    at = name.rfind(".")
+    return name[at:].lower() if at > 0 and name != ".." else ""
+
+
+def _import_kind(path: str) -> str:
+    """Whether Claude Code loads a file at `path` by its name's ending: loads, never, or unsure where no run has shown
+    it, or where releases part; or marked, a path whose .md marks follow that a newer release drops (IMPORT_MARKS)."""
+    ending = _import_ending(path)
+    bare = path.rstrip(IMPORT_MARKS)
+    if bare != path and _import_ending(bare) == ".md":
+        return "marked"
+    if ending in IMPORT_LOADED_ENDINGS or (not ending and bare == path):
+        return "loads"
+    if ending in IMPORT_NEVER_ENDINGS or any(
+        ending[:-size] in IMPORT_LOADED_ENDINGS and IMPORT_ENDING_MARK.fullmatch(ending[-size:]) for size in (1, 2)
+    ):
+        return "never"
+    return "unsure"
 
 
 def _as_written(path: str) -> str:
@@ -5152,8 +5228,15 @@ def _claude_memory(root: Path) -> list[Finding]:
                     "with this file, so they organize it without reducing its context cost",
                 )
             )
+        for name in read.never:
+            message = (
+                f"Import {_as_written(name)} loads nothing: Claude Code never loads a file whose name ends in "
+                f"'{_escaped(_import_ending(name))}'{_punctuation_note(name)}"
+            )
+            findings.append(Finding("WARNING", "claude-memory", rel, message=message))
         findings.extend(_missing_imports(root, rel, imports))
-        findings.extend(_missing_imports(root, rel, read.unknown_checked, unknown=True))
+        findings.extend(_missing_imports(root, rel, read.unsure, _unsure_message))
+        findings.extend(_missing_imports(root, rel, read.unknown_checked, _unknown_message))
     return findings
 
 
@@ -5187,47 +5270,93 @@ def _length_finding(rel: str, loaded: str) -> list[Finding]:
     ]
 
 
-def _missing_imports(root: Path, rel: str, imports: list[str], *, unknown: bool = False) -> list[Finding]:
-    """A relative import that names a path, resolving inside the repository to no file. A name with no folder,
-    extension, or space, such as a handle, is not taken for a path; a space comes only from an escaped one, which
-    only a path holds. An import outside the repository is not read. A path holding a control character or a line
-    separator, such as NUL, which no file name can hold and the probe would raise on, or ESC, is reported as not
-    examined before anything looks for it, its characters escaped. An `unknown` import, which may not load, is said to
-    name no file only if it loads."""
+# What a finding says of an import, given its path and how to ask whether a file is at one, or None for no finding.
+ImportMessage = Callable[[str, Callable[[str], bool]], str | None]
+
+
+def _punctuation_note(name: str) -> str:
+    """What a finding adds for an import ending in punctuation, which Claude Code reads with the path."""
+    if not IMPORT_TRAILING_PUNCTUATION.search(name):
+        return ""
+    mark = name[len(name.rstrip(IMPORT_MARKS)) :] or name[-1]
+    return f"; the '{mark}' is part of the path, so put a space before it"
+
+
+def _loading_message(name: str, there: Callable[[str], bool]) -> str | None:
+    if there(name):
+        return None
+    return f"Import {_as_written(name)} names no file, so nothing loads for it{_punctuation_note(name)}"
+
+
+def _unknown_message(name: str, there: Callable[[str], bool]) -> str | None:
+    """An import that may not load is said to name no file only if it loads."""
+    if there(name):
+        return None
+    return (
+        f"Import {_as_written(name)} stands where the audit does not read the Markdown as Claude Code's lexer may, so "
+        f"whether it loads is unknown; if it does, it names no file{_punctuation_note(name)}"
+    )
+
+
+def _unsure_message(name: str, there: Callable[[str], bool]) -> str | None:
+    """What each release does with an import whose name's ending leaves unknown whether it loads (`_import_kind`)."""
+    written, ending = _as_written(name), _escaped(_import_ending(name))
+    bare = name.rstrip(IMPORT_MARKS)
+    marks = name[len(bare) :]
+    if _import_kind(name) == "marked":
+        if there(bare):
+            return (
+                f"Import {written} ends in '{marks}': newer Claude Code releases drop the mark and load the file, "
+                "older ones load nothing; put a space before the mark"
+            )
+        if there(name):
+            return (
+                f"Import {written} ends in '{marks}': newer Claude Code releases drop the mark and find no file, and "
+                f"older ones never load a file whose name ends in '{ending}', so nothing loads for it"
+            )
+        return f"Import {written} names no file, with or without the '{marks}' it ends with, so nothing loads for it"
+    if not there(name):
+        return _loading_message(name, there)
+    if marks and not ending:
+        return (
+            f"Import {written} ends in '{marks}': older Claude Code releases load the file of that name, newer ones "
+            "load nothing"
+        )
+    return f"Import {written} names a file whose name ends in '{ending}', and whether Claude Code loads one is unknown"
+
+
+def _missing_imports(
+    root: Path, rel: str, imports: list[str], message_of: ImportMessage = _loading_message
+) -> list[Finding]:
+    """What `message_of` says of each import a CLAUDE.md names, given how to ask whether a file is at a path. A name
+    with no folder, extension, or space, such as a handle, is not taken for a path; a space comes only from an escaped
+    one, which only a path holds. An import outside the repository is not read, and counts as there. A path holding a
+    control character or a line separator, such as NUL, which no file name can hold and the probe would raise on, or
+    ESC, is reported as not examined before anything looks for it, its characters escaped."""
+    base = (root / rel).parent
+
+    def there(path: str) -> bool:
+        outside = path.startswith(("~", "/")) or leaves_root(root, base / path)
+        return outside or anything_at(root, base / path)
+
     findings: list[Finding] = []
     for name in imports:
-        if name.startswith(("~", "/")) or not ("/" in name or "." in name or " " in name):
+        if not ("/" in name or "." in name or " " in name):
             continue
-        if LINE_UNSAFE.search(name):
-            message = (
-                f"Import {_as_written(name)} names a path holding a control character or a line separator, so it "
-                "was not examined and whether it loads is unknown"
-            )
-            findings.append(Finding("WARNING", "claude-memory", rel, message=message))
-            continue
-        target = (root / rel).parent / name
-        try:
-            if leaves_root(root, target) or anything_at(root, target):
-                continue
-        except OSError as error:
-            message = (
-                f"Import {_as_written(name)} names a path that could not be examined, so whether it loads is unknown: "
-                f"{error}"
-            )
-            findings.append(Finding("WARNING", "claude-memory", rel, message=message))
-            continue
-        message = (
-            f"Import {_as_written(name)} stands where the audit does not read the Markdown as Claude Code's lexer may, "
-            "so whether it loads is unknown; if it does, it names no file"
-            if unknown
-            else f"Import {_as_written(name)} names no file, so nothing loads for it"
+        message: str | None = (
+            f"Import {_as_written(name)} names a path holding a control character or a line separator, so it was not "
+            "examined and whether it loads is unknown"
         )
-        if IMPORT_TRAILING_PUNCTUATION.search(name):
-            message += (
-                "; Claude Code reads an import to the next space a backslash does not escape, so the "
-                f"'{name[-1]}' it ends with is part of its path"
-            )
-        findings.append(Finding("WARNING", "claude-memory", rel, message=message))
+        if not LINE_UNSAFE.search(name):
+            try:
+                message = message_of(name, there)
+            except OSError as error:
+                message = (
+                    f"Import {_as_written(name)} names a path that could not be examined, so whether it loads is "
+                    f"unknown: {error}"
+                )
+        if message:
+            findings.append(Finding("WARNING", "claude-memory", rel, message=message))
     return findings
 
 

@@ -46,7 +46,7 @@ import contextlib
 import difflib
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -348,7 +348,7 @@ def claude_imports_grid() -> dict[str, str]:
 
 def claude_imports_lines(imports: audit_ai_config.ClaudeImports) -> list[str]:
     """Each list of a reading that names a path, as `<list>: <paths>`."""
-    lists = {"loaded": imports.loaded, "unknown": imports.unknown, "unknown_checked": imports.unknown_checked}
+    lists = asdict(imports)
     return [f"{name}: {as_json(paths)}" for name, paths in lists.items() if paths]
 
 

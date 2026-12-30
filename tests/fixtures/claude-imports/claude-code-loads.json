@@ -1319,15 +1319,11 @@
     },
     {
       "text": "---\n\n- \nRun `cat --- @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "---\n\n-\t\nRun `git log --- @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "---\n\n# T\n<img src=\"logo.png\">\n---\n>@x.md\n",
@@ -1552,15 +1548,11 @@
     },
     {
       "text": "-\n  Run `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "1.\n   Run `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- a\n<span>\n@x.md\n",
@@ -1604,15 +1596,12 @@
     },
     {
       "text": "> - a\n    # h `cat @h.md`\n",
-      "loads": [
-        "h.md`"
-      ]
+      "loads": []
     },
     {
       "text": "-\t@p.md\n>   ~~~\nUse `cat @x.md` here\n",
       "loads": [
-        "p.md",
-        "x.md`"
+        "p.md"
       ]
     },
     {
@@ -1625,9 +1614,7 @@
     },
     {
       "text": "---\na\nb `x --- @y.md` c\n",
-      "loads": [
-        "y.md`"
-      ]
+      "loads": []
     },
     {
       "text": "> Note\n\n*see @docs/a_b_c_d_e_f_g_h_i.md*\n",
@@ -1686,9 +1673,7 @@
     },
     {
       "text": "[see @x.md][r]\n\n> q\n[r]: /u\n",
-      "loads": [
-        "x.md][r]"
-      ]
+      "loads": []
     },
     {
       "text": "Intro @a.md\n\n> q\n\n@b.md\n",
@@ -1706,6 +1691,284 @@
     },
     {
       "text": "",
+      "loads": []
+    },
+    {
+      "text": "@a.md @a.txt @a.text @a.json @a.yaml @a.yml @a.toml @a.xml @a.csv @a.html @a.htm @a.css @a.scss @a.sass @a.less @a.js @a.ts @a.tsx @a.jsx @a.mjs @a.cjs @a.mts @a.cts @a.py @a.pyi @a.pyw @a.rb @a.erb @a.rake @a.go @a.rs @a.java @a.kt @a.kts @a.scala @a.c @a.cpp @a.cc @a.cxx @a.h @a.hpp @a.hxx @a.cs @a.swift @a.sh @a.bash @a.zsh @a.fish @a.ps1 @a.bat @a.cmd @a.env @a.ini @a.cfg @a.conf @a.config @a.properties @a.sql @a.graphql @a.gql @a.proto @a.vue @a.svelte @a.astro @a.ejs @a.hbs @a.pug @a.jade @a.php @a.pl @a.pm @a.lua @a.r @a.dart @a.ex @a.exs @a.erl @a.hrl @a.clj @a.cljs @a.cljc @a.edn @a.hs @a.lhs @a.elm @a.ml @a.mli @a.f @a.f90 @a.f95 @a.for @a.cmake @a.make @a.makefile @a.gradle @a.sbt @a.rst @a.adoc @a.asciidoc @a.org @a.tex @a.latex @a.lock @a.log @a.diff @a.patch\n",
+      "loads": [
+        "a.md",
+        "a.txt",
+        "a.text",
+        "a.json",
+        "a.yaml",
+        "a.yml",
+        "a.toml",
+        "a.xml",
+        "a.csv",
+        "a.html",
+        "a.htm",
+        "a.css",
+        "a.scss",
+        "a.sass",
+        "a.less",
+        "a.js",
+        "a.ts",
+        "a.tsx",
+        "a.jsx",
+        "a.mjs",
+        "a.cjs",
+        "a.mts",
+        "a.cts",
+        "a.py",
+        "a.pyi",
+        "a.pyw",
+        "a.rb",
+        "a.erb",
+        "a.rake",
+        "a.go",
+        "a.rs",
+        "a.java",
+        "a.kt",
+        "a.kts",
+        "a.scala",
+        "a.c",
+        "a.cpp",
+        "a.cc",
+        "a.cxx",
+        "a.h",
+        "a.hpp",
+        "a.hxx",
+        "a.cs",
+        "a.swift",
+        "a.sh",
+        "a.bash",
+        "a.zsh",
+        "a.fish",
+        "a.ps1",
+        "a.bat",
+        "a.cmd",
+        "a.env",
+        "a.ini",
+        "a.cfg",
+        "a.conf",
+        "a.config",
+        "a.properties",
+        "a.sql",
+        "a.graphql",
+        "a.gql",
+        "a.proto",
+        "a.vue",
+        "a.svelte",
+        "a.astro",
+        "a.ejs",
+        "a.hbs",
+        "a.pug",
+        "a.jade",
+        "a.php",
+        "a.pl",
+        "a.pm",
+        "a.lua",
+        "a.r",
+        "a.dart",
+        "a.ex",
+        "a.exs",
+        "a.erl",
+        "a.hrl",
+        "a.clj",
+        "a.cljs",
+        "a.cljc",
+        "a.edn",
+        "a.hs",
+        "a.lhs",
+        "a.elm",
+        "a.ml",
+        "a.mli",
+        "a.f",
+        "a.f90",
+        "a.f95",
+        "a.for",
+        "a.cmake",
+        "a.make",
+        "a.makefile",
+        "a.gradle",
+        "a.sbt",
+        "a.rst",
+        "a.adoc",
+        "a.asciidoc",
+        "a.org",
+        "a.tex",
+        "a.latex",
+        "a.lock",
+        "a.log",
+        "a.diff",
+        "a.patch"
+      ]
+    },
+    {
+      "text": "@a.MD @a.TXT @a.TEXT @a.JSON @a.YAML @a.YML @a.TOML @a.XML @a.CSV @a.HTML @a.HTM @a.CSS @a.SCSS @a.SASS @a.LESS @a.JS @a.TS @a.TSX @a.JSX @a.MJS @a.CJS @a.MTS @a.CTS @a.PY @a.PYI @a.PYW @a.RB @a.ERB @a.RAKE @a.GO @a.RS @a.JAVA @a.KT @a.KTS @a.SCALA @a.C @a.CPP @a.CC @a.CXX @a.H @a.HPP @a.HXX @a.CS @a.SWIFT @a.SH @a.BASH @a.ZSH @a.FISH @a.PS1 @a.BAT @a.CMD @a.ENV @a.INI @a.CFG @a.CONF @a.CONFIG @a.PROPERTIES @a.SQL @a.GRAPHQL @a.GQL @a.PROTO @a.VUE @a.SVELTE @a.ASTRO @a.EJS @a.HBS @a.PUG @a.JADE @a.PHP @a.PL @a.PM @a.LUA @a.R @a.DART @a.EX @a.EXS @a.ERL @a.HRL @a.CLJ @a.CLJS @a.CLJC @a.EDN @a.HS @a.LHS @a.ELM @a.ML @a.MLI @a.F @a.F90 @a.F95 @a.FOR @a.CMAKE @a.MAKE @a.MAKEFILE @a.GRADLE @a.SBT @a.RST @a.ADOC @a.ASCIIDOC @a.ORG @a.TEX @a.LATEX @a.LOCK @a.LOG @a.DIFF @a.PATCH\n",
+      "loads": [
+        "a.MD",
+        "a.TXT",
+        "a.TEXT",
+        "a.JSON",
+        "a.YAML",
+        "a.YML",
+        "a.TOML",
+        "a.XML",
+        "a.CSV",
+        "a.HTML",
+        "a.HTM",
+        "a.CSS",
+        "a.SCSS",
+        "a.SASS",
+        "a.LESS",
+        "a.JS",
+        "a.TS",
+        "a.TSX",
+        "a.JSX",
+        "a.MJS",
+        "a.CJS",
+        "a.MTS",
+        "a.CTS",
+        "a.PY",
+        "a.PYI",
+        "a.PYW",
+        "a.RB",
+        "a.ERB",
+        "a.RAKE",
+        "a.GO",
+        "a.RS",
+        "a.JAVA",
+        "a.KT",
+        "a.KTS",
+        "a.SCALA",
+        "a.C",
+        "a.CPP",
+        "a.CC",
+        "a.CXX",
+        "a.H",
+        "a.HPP",
+        "a.HXX",
+        "a.CS",
+        "a.SWIFT",
+        "a.SH",
+        "a.BASH",
+        "a.ZSH",
+        "a.FISH",
+        "a.PS1",
+        "a.BAT",
+        "a.CMD",
+        "a.ENV",
+        "a.INI",
+        "a.CFG",
+        "a.CONF",
+        "a.CONFIG",
+        "a.PROPERTIES",
+        "a.SQL",
+        "a.GRAPHQL",
+        "a.GQL",
+        "a.PROTO",
+        "a.VUE",
+        "a.SVELTE",
+        "a.ASTRO",
+        "a.EJS",
+        "a.HBS",
+        "a.PUG",
+        "a.JADE",
+        "a.PHP",
+        "a.PL",
+        "a.PM",
+        "a.LUA",
+        "a.R",
+        "a.DART",
+        "a.EX",
+        "a.EXS",
+        "a.ERL",
+        "a.HRL",
+        "a.CLJ",
+        "a.CLJS",
+        "a.CLJC",
+        "a.EDN",
+        "a.HS",
+        "a.LHS",
+        "a.ELM",
+        "a.ML",
+        "a.MLI",
+        "a.F",
+        "a.F90",
+        "a.F95",
+        "a.FOR",
+        "a.CMAKE",
+        "a.MAKE",
+        "a.MAKEFILE",
+        "a.GRADLE",
+        "a.SBT",
+        "a.RST",
+        "a.ADOC",
+        "a.ASCIIDOC",
+        "a.ORG",
+        "a.TEX",
+        "a.LATEX",
+        "a.LOCK",
+        "a.LOG",
+        "a.DIFF",
+        "a.PATCH"
+      ]
+    },
+    {
+      "text": "@a. @a.png @a.jpg @a.jpeg @a.gif @a.webp @a.svg @a.ico @a.bmp @a.tif @a.tiff @a.heic @a.avif @a.psd @a.ai @a.drawio @a.excalidraw @a.fig @a.mmd @a.puml @a.pdf @a.doc @a.docx @a.xls @a.xlsx @a.ppt @a.pptx @a.odt @a.ods @a.odp @a.rtf @a.epub @a.pages @a.numbers @a.key @a.zip @a.gz @a.tgz @a.tar @a.bz2 @a.xz @a.7z @a.rar @a.jar @a.war @a.whl @a.nupkg @a.exe @a.dll @a.so @a.dylib @a.a @a.o @a.bin @a.dat @a.db @a.sqlite @a.wasm @a.class @a.pyc @a.mp3 @a.mp4 @a.wav @a.mov @a.avi @a.webm @a.ogg @a.ttf @a.otf @a.woff @a.woff2 @a.eot @a.markdown @a.mdx @a.mdc @a.mkd @a.mdown @a.ipynb @a.jsonl @a.ndjson @a.jsonc @a.json5 @a.tsv @a.tf @a.tfvars @a.hcl @a.bicep @a.nix @a.zig @a.jl @a.m @a.mm @a.fs @a.fsx @a.vb @a.csproj @a.fsproj @a.vbproj @a.sln @a.slnx @a.props @a.targets @a.resx @a.razor @a.cshtml @a.xaml @a.psm1 @a.psd1 @a.groovy @a.bzl @a.bazel @a.mk @a.am @a.in @a.ac @a.m4 @a.tpl @a.tmpl @a.j2 @a.jinja @a.mustache @a.liquid @a.twig @a.haml @a.slim @a.styl @a.coffee @a.cr @a.nim @a.v @a.sv @a.vhd @a.asm @a.s @a.sol @a.cairo @a.move @a.prisma @a.cue @a.rego @a.dhall @a.ron @a.plist @a.xsd @a.xsl @a.xslt @a.wsdl @a.rss @a.atom @a.srt @a.vtt @a.po @a.pot @a.pem @a.crt @a.cer @a.gitignore @a.dockerignore @a.editorconfig @a.gitattributes @a.npmrc @a.nvmrc @a.example @a.sample @a.template @a.bak @a.old @a.orig @a.tmp @a.swp @a.map @a.snap @a.out @a.err @a.pid @a.local @a.dev @a.com @a.name @a.io\n",
+      "loads": []
+    },
+    {
+      "text": "@a. @a.PNG @a.JPG @a.JPEG @a.GIF @a.WEBP @a.SVG @a.ICO @a.BMP @a.TIF @a.TIFF @a.HEIC @a.AVIF @a.PSD @a.AI @a.DRAWIO @a.EXCALIDRAW @a.FIG @a.MMD @a.PUML @a.PDF @a.DOC @a.DOCX @a.XLS @a.XLSX @a.PPT @a.PPTX @a.ODT @a.ODS @a.ODP @a.RTF @a.EPUB @a.PAGES @a.NUMBERS @a.KEY @a.ZIP @a.GZ @a.TGZ @a.TAR @a.BZ2 @a.XZ @a.7Z @a.RAR @a.JAR @a.WAR @a.WHL @a.NUPKG @a.EXE @a.DLL @a.SO @a.DYLIB @a.A @a.O @a.BIN @a.DAT @a.DB @a.SQLITE @a.WASM @a.CLASS @a.PYC @a.MP3 @a.MP4 @a.WAV @a.MOV @a.AVI @a.WEBM @a.OGG @a.TTF @a.OTF @a.WOFF @a.WOFF2 @a.EOT @a.MARKDOWN @a.MDX @a.MDC @a.MKD @a.MDOWN @a.IPYNB @a.JSONL @a.NDJSON @a.JSONC @a.JSON5 @a.TSV @a.TF @a.TFVARS @a.HCL @a.BICEP @a.NIX @a.ZIG @a.JL @a.M @a.MM @a.FS @a.FSX @a.VB @a.CSPROJ @a.FSPROJ @a.VBPROJ @a.SLN @a.SLNX @a.PROPS @a.TARGETS @a.RESX @a.RAZOR @a.CSHTML @a.XAML @a.PSM1 @a.PSD1 @a.GROOVY @a.BZL @a.BAZEL @a.MK @a.AM @a.IN @a.AC @a.M4 @a.TPL @a.TMPL @a.J2 @a.JINJA @a.MUSTACHE @a.LIQUID @a.TWIG @a.HAML @a.SLIM @a.STYL @a.COFFEE @a.CR @a.NIM @a.V @a.SV @a.VHD @a.ASM @a.S @a.SOL @a.CAIRO @a.MOVE @a.PRISMA @a.CUE @a.REGO @a.DHALL @a.RON @a.PLIST @a.XSD @a.XSL @a.XSLT @a.WSDL @a.RSS @a.ATOM @a.SRT @a.VTT @a.PO @a.POT @a.PEM @a.CRT @a.CER @a.GITIGNORE @a.DOCKERIGNORE @a.EDITORCONFIG @a.GITATTRIBUTES @a.NPMRC @a.NVMRC @a.EXAMPLE @a.SAMPLE @a.TEMPLATE @a.BAK @a.OLD @a.ORIG @a.TMP @a.SWP @a.MAP @a.SNAP @a.OUT @a.ERR @a.PID @a.LOCAL @a.DEV @a.COM @a.NAME @a.IO\n",
+      "loads": []
+    },
+    {
+      "text": "@a.txt, @a.text, @a.json, @a.yaml, @a.yml, @a.toml, @a.xml, @a.csv, @a.html, @a.htm, @a.css, @a.scss, @a.sass, @a.less, @a.js, @a.ts, @a.tsx, @a.jsx, @a.mjs, @a.cjs, @a.mts, @a.cts, @a.py, @a.pyi, @a.pyw, @a.rb, @a.erb, @a.rake, @a.go, @a.rs, @a.java, @a.kt, @a.kts, @a.scala, @a.c, @a.cpp, @a.cc, @a.cxx, @a.h, @a.hpp, @a.hxx, @a.cs, @a.swift, @a.sh, @a.bash, @a.zsh, @a.fish, @a.ps1, @a.bat, @a.cmd, @a.env, @a.ini, @a.cfg, @a.conf, @a.config, @a.properties, @a.sql, @a.graphql, @a.gql, @a.proto, @a.vue, @a.svelte, @a.astro, @a.ejs, @a.hbs, @a.pug, @a.jade, @a.php, @a.pl, @a.pm, @a.lua, @a.r, @a.dart, @a.ex, @a.exs, @a.erl, @a.hrl, @a.clj, @a.cljs, @a.cljc, @a.edn, @a.hs, @a.lhs, @a.elm, @a.ml, @a.mli, @a.f, @a.f90, @a.f95, @a.for, @a.cmake, @a.make, @a.makefile, @a.gradle, @a.sbt, @a.rst, @a.adoc, @a.asciidoc, @a.org, @a.tex, @a.latex, @a.lock, @a.log, @a.diff, @a.patch,\n",
+      "loads": []
+    },
+    {
+      "text": "@a.txt), @a.text), @a.json), @a.yaml), @a.yml), @a.toml), @a.xml), @a.csv), @a.html), @a.htm), @a.css), @a.scss), @a.sass), @a.less), @a.js), @a.ts), @a.tsx), @a.jsx), @a.mjs), @a.cjs), @a.mts), @a.cts), @a.py), @a.pyi), @a.pyw), @a.rb), @a.erb), @a.rake), @a.go), @a.rs), @a.java), @a.kt), @a.kts), @a.scala), @a.c), @a.cpp), @a.cc), @a.cxx), @a.h), @a.hpp), @a.hxx), @a.cs), @a.swift), @a.sh), @a.bash), @a.zsh), @a.fish), @a.ps1), @a.bat), @a.cmd), @a.env), @a.ini), @a.cfg), @a.conf), @a.config), @a.properties), @a.sql), @a.graphql), @a.gql), @a.proto), @a.vue), @a.svelte), @a.astro), @a.ejs), @a.hbs), @a.pug), @a.jade), @a.php), @a.pl), @a.pm), @a.lua), @a.r), @a.dart), @a.ex), @a.exs), @a.erl), @a.hrl), @a.clj), @a.cljs), @a.cljc), @a.edn), @a.hs), @a.lhs), @a.elm), @a.ml), @a.mli), @a.f), @a.f90), @a.f95), @a.for), @a.cmake), @a.make), @a.makefile), @a.gradle), @a.sbt), @a.rst), @a.adoc), @a.asciidoc), @a.org), @a.tex), @a.latex), @a.lock), @a.log), @a.diff), @a.patch),\n",
+      "loads": []
+    },
+    {
+      "text": "@Makefile @.env @.png @c++ @d/.md @v1.2/a @a/b.py/\n",
+      "loads": [
+        "Makefile",
+        ".env",
+        ".png",
+        "c++",
+        "d/.md",
+        "v1.2/a",
+        "a/b.py"
+      ]
+    },
+    {
+      "text": "@a.md, @b.md. @c.md) @d.MD), @e.md... @f.md]; @g.md: @h.md! @i.md? @j.md} @k.md,#s\n",
+      "loads": []
+    },
+    {
+      "text": "@a.md\" @b.md' @c.md> @d.md* @e.md` @f.md_ @g.md*,\n",
+      "loads": []
+    },
+    {
+      "text": "@Makefile, @a) @b), @c. @.env,\n",
+      "loads": [
+        "Makefile,",
+        "a)",
+        "b),",
+        ".env,"
+      ]
+    },
+    {
+      "text": "See @a.md\\  and @b\\ \n",
+      "loads": [
+        "a.md",
+        "b"
+      ]
+    },
+    {
+      "text": "- Use `cat @a.md, @b.png c`\n\nSee *@c.md,*\n\n> @d.md, @e.png\n",
       "loads": []
     }
   ]
