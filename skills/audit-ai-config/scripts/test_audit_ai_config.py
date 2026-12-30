@@ -8242,11 +8242,11 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     self.assertEqual(audit.ClaudeImports(**{"loaded": [], kind: [path]}), reading)
 
     def test_an_import_the_reader_does_not_place_is_named_by_what_loads_whatever_its_markup(self) -> None:
-        # A path that never loads is named once so, a cut at markup that leaves one is dropped, and a mark after .md is
-        # left out of the path, which a newer release loads.
+        # A path that never loads is named so where no markup touches it and is dropped elsewhere, and a mark after .md
+        # is left out of the path, which a newer release loads.
         cases = {
             "> @a.png @a.md, @b.md).\n": audit.ClaudeImports([], ["a.md", "b.md"], ["a.md"], ["a.png"]),
-            "See *@a.png*\n": audit.ClaudeImports([], ["a.png*"], [], ["a.png"]),
+            "See *@a.png*\n": audit.ClaudeImports([], ["a.png*"]),
             "See *@a.md,*\n": audit.ClaudeImports([], ["a.md", "a.md,*"]),
             "@a.md\n\n> @a.md,\n": audit.ClaudeImports(["a.md"]),
         }
@@ -8272,6 +8272,35 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ],
             [row[3] for row in claude_code_rows({"CLAUDE.md": "See @docs/a.json, then\n", "docs/a.json": "x"})],
         )
+
+    def test_a_mark_no_release_drops_is_named_as_part_of_the_path(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": 'See @docs/a.md" now\n', "docs/a.md": "x"})
+        self.assertEqual(
+            [
+                "Import @docs/a.md\" loads nothing: Claude Code never loads a file whose name ends in '.md\"'; "
+                "the '\"' is part of the path, so put a space before it"
+            ],
+            [row[3] for row in rows],
+        )
+
+    def test_no_warning_names_a_path_the_reader_only_guessed(self) -> None:
+        # Where markup, a comment among it, touches the path, where it ends is a guess, so it is only listed as unknown:
+        # a handle in a link's text, code beside other markup, and a folder in each.
+        lines = (
+            "See [@anthropic](https://anthropic.com) and [@bob](https://github.com/bob.png).",
+            "Ask [the team, @bob](https://github.com/bob.png) first",
+            "**Never** commit `@logo.png`",
+            "**Never** commit `@docs`",
+            "See [@docs](https://example.com/docs.pdf)",
+            "See **@docs/**",
+            "[x]: /u\n@logo.png<!-- c -->",
+            "[x]: /u\n@docs/a<!-- c -->.png",
+            "[x]: /u\n@docs<!-- c -->",
+        )
+        for line in lines:
+            with self.subTest(line=line):
+                rows = claude_code_rows({"CLAUDE.md": f"{line}\n", "docs/a.md": "x"})
+                self.assertEqual([("INFO", "limitation")], [row[:2] for row in rows], rows)
 
     def test_an_import_whose_loading_is_unknown_says_so_only_where_a_file_is_there(self) -> None:
         # Commas, since Windows drops a path's trailing dot when it opens one, so a dot reads alike there.

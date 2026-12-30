@@ -4558,7 +4558,7 @@ _NEVER_ENDINGS = """
 IMPORT_LOADED_ENDINGS = frozenset(_LOADED_ENDINGS.split())
 IMPORT_NEVER_ENDINGS = frozenset(_NEVER_ENDINGS.split())
 # The marks a newer Claude Code release drops from the end of a path when .md is before them, and an older one reads
-# with it, and the punctuation that after any other loaded ending is an ending no run has shown to load.
+# with it; and the punctuation, alone or after a ), with which no loaded ending loads, each pairing run.
 IMPORT_MARKS = ")]},.;:!?"
 IMPORT_ENDING_MARK = re.compile(r"\)?[!-.:-@\[\]-`{-~]")
 
@@ -4902,9 +4902,9 @@ class _ImportReading:
         return end
 
     def result(self) -> ClaudeImports:
-        """Every path named, each sorted by whether a file of its name loads (`_import_kind`). Of a path the reader does
-        not place, a cut at markup that leaves one that never loads names nothing, and one with marks a release may drop
-        is named without them."""
+        """Every path named, each sorted by whether a file of its name loads (`_import_kind`). Of the paths the reader
+        does not place, one that never loads is named so only where it was written with no markup, since a cut at markup
+        is one guess at where a path ends, and one with marks a release may drop is named without them."""
         by_kind: dict[str, list[str]] = {"loads": [], "never": [], "marked": [], "unsure": []}
         for path in self.placed:
             by_kind[_import_kind(path)].append(path)
@@ -4912,7 +4912,7 @@ class _ImportReading:
         for path, plain in self.unknown.items():
             kind = _import_kind(path)
             if kind == "never":
-                by_kind[kind].extend([path] if path[-1] not in MARKUP_CHARACTERS else [])
+                by_kind[kind].extend([path] if plain else [])
                 continue
             named = path.rstrip(IMPORT_MARKS) if kind == "marked" else path
             if named not in by_kind["loads"]:
@@ -5092,10 +5092,14 @@ def _without_closed_comments(raw: str) -> str:
 
 
 def _unknown_paths(text: str) -> list[tuple[str, bool]]:
-    """Each path an @ in `text` may load as (`_region_reading`), in order, with whether it holds no markup: read as
-    written, and then without its closed comments, as Claude Code reads an HTML block that opens with one."""
-    readings = (text, _without_closed_comments(text)) if COMMENT_CLOSER in text else (text,)
-    return [pair for reading in readings for paths in _region_reading(reading) for pair in paths]
+    """Each path an @ in `text` may load as (`_region_reading`), in order, with whether it was written with no markup:
+    read as written, and then without its closed comments, as Claude Code reads an HTML block that opens with one, where
+    a path only that reading gives was written with a comment's markup."""
+    named = [pair for paths in _region_reading(text) for pair in paths]
+    if COMMENT_CLOSER in text:
+        uncommented = _region_reading(_without_closed_comments(text))
+        named.extend((path, False) for paths in uncommented for path, _ in paths)
+    return named
 
 
 def _region_reading(text: str) -> list[list[tuple[str, bool]]]:

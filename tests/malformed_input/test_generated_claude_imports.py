@@ -187,6 +187,51 @@ def test_each_ending_the_reader_names_was_seen_to_load_or_not_to() -> None:
         assert not {f"a{ending}", f"a{ending.upper()}"} & loads, ending
 
 
+DEFINITE = re.compile(r"Import (\S+(?:(?<=\\) \S+)*) (?:loads nothing: Claude Code never loads|names a folder, )")
+
+
+# An import as written with no markup: from its @ to a space, the text's end, a #, or a backslash that escapes nothing,
+# where Claude Code ends every path; an _ inside a word is no markup.
+UNMARKED_IMPORT = re.compile(
+    rf"(?=@((?:[^{audit_ai_config.JS_SPACE}#*_\[\]()<>!`\\]|(?<=[^\W_])_(?=[^\W_]))+)"
+    rf"(?:[{audit_ai_config.JS_SPACE}#]|\\(?![ -/:-@\[-`{{-~])|\Z))"
+)
+
+
+def guessed_warnings(root: Path, text: str) -> list[str]:
+    """The paths a WARNING says never load, or are a folder, for `text` as the CLAUDE.md of the folder `root`, that the
+    reader only guessed: neither one it places nor one written with no markup, a mark after .md that a release drops
+    apart."""
+    claude_md = root / "CLAUDE.md"
+    claude_md.write_bytes(text.encode("utf-8", "surrogatepass"))
+    read = audit_ai_config.read_text_or_none(root, claude_md)
+    assert read is not None
+    sure = {*UNMARKED_IMPORT.findall(read), *audit_ai_config._claude_reading(read).placed}
+    sure |= {path.rstrip(audit_ai_config.IMPORT_MARKS) for path in sure}
+    named = [match.group(1) for row in audit_ai_config._claude_memory(root) if (match := DEFINITE.match(row.message))]
+    return [path for path in named if path not in {audit_ai_config._as_written(path) for path in sure}]
+
+
+@pytest.mark.parametrize("name", ["claude-code-loads.json", "port-acceptance.json"])
+@pytest.mark.parametrize("folder", [False, True])
+def test_no_warning_that_an_import_loads_nothing_names_a_guessed_path(
+    name: str, folder: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the audit prints for each recorded document, with a folder at no path and then at every one: a WARNING that
+    an import never loads, or names a folder, rests on no cut at markup, which is one guess at where a path ends."""
+    monkeypatch.setattr(audit_ai_config, "_names_folder", lambda root, rel, name: folder)
+    texts = [str(document["text"]) for document in recorded(name)]
+    assert {text: guessed for text in texts if (guessed := guessed_warnings(tmp_path, text))} == {}
+
+
+def test_the_guess_check_names_a_cut_at_markup_and_no_path_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reading = audit_ai_config.ClaudeImports([], never=["a.png", "b.png"])
+    monkeypatch.setattr(audit_ai_config, "read_claude_imports", lambda text: reading)
+    assert guessed_warnings(tmp_path, "> *@a.png* and @b.png#x now\n") == ["@a.png"]
+
+
 def newest_claude_code(readme: str) -> str:
     """The newest Claude Code version the README's supported-runtimes table names, in whichever column."""
     row = next(line for line in readme.split("\n") if line.startswith("| Claude Code |"))
