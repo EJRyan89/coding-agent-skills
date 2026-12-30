@@ -1,6 +1,7 @@
-"""review_pipeline.main, pinned: for each subcommand, the exact call it makes, the lines it prints, and its exit code;
-which errors become a FAILED line and which escape as a traceback; and the usage errors that exit 2 before any work.
-Every function main calls is replaced by a recording stub, so these tests exercise main alone."""
+"""review_pipeline.main, pinned: for each subcommand stubbed here, the exact call it makes, the lines it prints, and its
+exit code; which errors become a FAILED line and which escape as a traceback; and the usage errors that exit 2 before
+any work. A recording stub replaces the function each such subcommand calls, so these tests exercise main alone;
+next-role has none here, and test_review_pipeline.py holds it."""
 
 from __future__ import annotations
 

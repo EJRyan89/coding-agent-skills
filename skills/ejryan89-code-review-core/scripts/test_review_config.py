@@ -530,13 +530,17 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigurationError, "unknown field"):
             validate_config(config)
 
-    def test_unknown_runtime_and_future_schema_fail(self) -> None:
+    def test_an_unknown_runtime_and_a_future_schema_are_refused(self) -> None:
         config = valid_config()
         config["runtime"] = "mystery"
         with self.assertRaisesRegex(
             ConfigurationFieldError,
             '^config.runtime must be one of "auto", "claude-code", "codex", "copilot-cli", found string "mystery"$',
         ):
+            validate_config(config)
+        config = valid_config()
+        config["schema_version"] = 99
+        with self.assertRaisesRegex(ConfigurationError, "future"):
             validate_config(config)
 
     def test_repository_reviewer_requires_checkout_and_safe_manifest(self) -> None:
@@ -548,10 +552,6 @@ class ConfigurationTests(unittest.TestCase):
         reviewer["manifest_path"] = ".review/adapter.json"
         config["repositories"]["example/one"]["checkout_path"] = None
         with self.assertRaisesRegex(ConfigurationError, "checkout_path"):
-            validate_config(config)
-        config = valid_config()
-        config["schema_version"] = 99
-        with self.assertRaisesRegex(ConfigurationError, "future"):
             validate_config(config)
 
     def test_a_repository_reviewer_is_a_committed_manifest_or_a_skill_with_an_optional_local_manifest(self) -> None:

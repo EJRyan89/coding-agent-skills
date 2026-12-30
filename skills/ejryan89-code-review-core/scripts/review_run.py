@@ -657,7 +657,7 @@ def accepted_result(role: Mapping[str, Any]) -> Path:
 
 
 def sealed_files(run: Path, state: RunState) -> dict[str, str]:
-    """The SHA-256 of each file of an inline run its reviewers must not change, by path relative to the run.
+    """The SHA-256 of each file of a run its reviewers must not change, by path relative to the run.
 
     That is every file prepare wrote but run.json, which the pipeline itself updates; the source snapshot, which its
     own manifest hashes and which is too large to hash again before every role, and a fixture's repository, which a
