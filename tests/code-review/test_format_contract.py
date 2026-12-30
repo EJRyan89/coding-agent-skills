@@ -2227,7 +2227,8 @@ class FormatContractTest(unittest.TestCase):
 
     def test_every_kind_of_input_line_the_code_writes_has_a_table(self) -> None:
         # Read from the code, so a kind no fixture produces is not passed over: every literal `kind` of the modules that
-        # write the input, and each signal's, but a report's recommendations', which their own tables state.
+        # write the input, and each signal's, but a kind of recommendation no fixture's input holds, which the report's
+        # own tables state. A table of an object inside a line is not the line's.
         written = {kind for _, kind in review_signals.SIGNALS.values()}
         for module in (review_insights, review_synthesis, review_guidance):
             for node in ast.walk(ast.parse(inspect.getsource(module))):
@@ -2242,13 +2243,9 @@ class FormatContractTest(unittest.TestCase):
                     }
         self.assertIn("seal", written)
         prefix = "synthesis-input:"
-        documented = {
-            path.removeprefix(prefix).split(".")[0]
-            for table in self.tables
-            for path in table.paths
-            if path.startswith(prefix)
-        }
-        self.assertEqual(set(), written - set(review_insights.KINDS) - documented)
+        recommendations = {kind for kind in review_insights.KINDS if prefix + kind not in self.fixtures}
+        documented = {path.removeprefix(prefix) for table in self.tables for path in table.paths}
+        self.assertEqual(set(), written - recommendations - documented)
 
     def test_adapter_schema_agrees_with_the_adapter_validator(self) -> None:
         schema = json.loads((REFERENCES / "review-adapter.schema.json").read_text(encoding="utf-8"))

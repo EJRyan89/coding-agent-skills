@@ -150,7 +150,7 @@ OVERLONG_INTEGER = b"9" * (sys.get_int_max_str_digits() + 1)  # past the interpr
 
 
 class ScratchGitHub(GitHubClient):
-    """GitHub's three reads for one pull request, the diff computed by git from `server`, as GitHub serves it."""
+    """GitHub's reads for one pull request, the diff computed by git from `server`, as GitHub serves it."""
 
     def __init__(self, server: Path) -> None:
         super().__init__(runner=self._refuse)
