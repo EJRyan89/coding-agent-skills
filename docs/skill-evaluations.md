@@ -293,7 +293,7 @@ and writes the model's new row only when the skill had none. A `resolved` judged
 measures nothing of the model either, so it never makes `--write` replace a committed row. A run with `--write` refuses, before it
 starts, a table between the markers that holds anything but the header, its separator, and rows of its columns. A
 pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites each run
-`change_skill.py gates` owes: the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed.
+`change_skill.py gates` owes: the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill the model may start whose description is new or changed.
 
 "Reviewer effort" is the effort each model's reviewers ran at, which the run sets beside the model in the
 home's reviewer agent from `REVIEWER_EFFORT` in `tools/skill_evals_records.py`; a row recorded before the run

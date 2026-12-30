@@ -33,7 +33,7 @@ cannot load the analyzers current SDKs give such projects; it is the global tool
 a .NET Framework project in the older format, on which the SDK's command can fail. A listed project outside the
 repository by its text, or that a symbolic link or junction on its way, its own name included, leads out of it, judged
 from each name's own metadata and each link's text, is never stat or opened, so it is not shown to be SDK-style and the
-global tool formats its solution; `csharp_layout.py config` reports it as REFUSED. The global tool is not run on an
+global tool formats its solution; `msbuild_packages.py` reports it as REFUSED. The global tool is not run on an
 ASP.NET project's files, which SKIPPED_ASPNET names: the SDK's command formats them, so the skip holds only for the
 global tool. A FILE that SKIPPED_ASPNET or OUTSIDE_SOLUTION names still goes into FILE_LIST, for the layout checker.
 FILE_LIST ends each name with a NUL, the one character no path holds, so every name git lists reads back as written, a
@@ -100,7 +100,7 @@ from dotnet_solution import (
 from double_quotes import pass_back_refusal
 from executable_locator import find_program
 from file_presence import ABSENT, NotAFile, is_present
-from flat_text import fact_line, flat_text
+from flat_text import fact_line, flat_text, reason_line
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, followed_inside
 from git_client import GitClient, GitError, GitResult, nul_fields, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
@@ -366,7 +366,7 @@ def git(services: Services, directory: Path, *arguments: str) -> GitResult:
 def git_paths(services: Services, root: Path, *arguments: str) -> list[str]:
     result = git(services, root, *arguments)
     if result.returncode != 0:
-        reason = flat_text(result.stderr) or f"exit code {stated_exit(result.returncode)}"
+        reason = reason_line(result.stderr) or f"exit code {stated_exit(result.returncode)}"
         raise Failed(f"git {' '.join(arguments)} failed: {reason}")
     try:
         return [name for name in nul_fields(result.stdout, f"git {arguments[0]}") if name]
@@ -451,11 +451,11 @@ def fetch_failure(services: Services, root: Path) -> str | None:
         # run raises no failure git answered, which a FETCH_FAILED line reports with git's stderr below, so no line of
         # git's is read here and the git directory is not asked for.
         if exc.origin_failed(None):
-            return flat_text(str(exc))
+            return reason_line(str(exc))
         raise Failed(f"git could not fetch origin: {flat_text(str(exc))}") from exc
     if result.returncode == 0:
         return None
-    return flat_text(result.stderr) or f"git fetch origin exited with code {stated_exit(result.returncode)}"
+    return reason_line(result.stderr) or f"git fetch origin exited with code {stated_exit(result.returncode)}"
 
 
 def base_ref(services: Services, root: Path, emit: Callable[[str], None]) -> str:
@@ -588,8 +588,8 @@ def formatter_for(root: Path, solution: Path) -> str:
     projects that are all SDK-style files inside `root`; the dotnet-format global tool for any other .sln, one it
     cannot read included, so that only a solution shown to suit the SDK's command gets it. A listed project outside
     `root` by its text (`refusal`), or that a link on its way leads out of it (`linked_out_refusal`), is never stat or
-    opened, so it is not shown to be SDK-style and the solution gets the global tool; `csharp_layout.py config` reports
-    it as REFUSED. A relative root or solution is taken from the working directory, as the formatter takes them."""
+    opened, so it is not shown to be SDK-style and the solution gets the global tool; `msbuild_packages.py` reports it
+    as REFUSED. A relative root or solution is taken from the working directory, as the formatter takes them."""
     if has_suffix(solution.name, ".slnx"):
         return SDK_FORMATTER
     root, solution = lexical_absolute(root), lexical_absolute(solution)

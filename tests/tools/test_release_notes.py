@@ -24,13 +24,14 @@ import git_client
 import hidden_comments
 import markdown_sections
 import text_lines
-from fixture_template import FixtureTemplate, remove_tree, repository_shape
+from fixture_template import FixtureTemplate, repository_shape
 from github_client import CommandResult, GitHubClient
 from markdown_sections import markdown_section
 from test_git_client import signed_commit
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts, whole_line_shapes
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
+from tree_removal import remove_tree
 
 from tools import release_notes
 
@@ -1384,6 +1385,7 @@ class GitOutputTests(unittest.TestCase):
             (128, "fatal: bad revision 'x'\nhint: fetch it\n", "fatal: bad revision 'x' hint: fetch it"),
             (128, "", "exit code 128"),
             (128, " \n", "exit code 128"),
+            (128, "x" * 2000, "x" * 500 + "..."),
             (-15, "", "exit code -15 (status SIGTERM)"),
             (3_221_225_477, "", "exit code 3221225477 (status 0xC0000005)"),
         ):

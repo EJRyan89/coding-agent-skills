@@ -219,7 +219,7 @@ with its base needs no local rerun, since continuous integration runs on the res
 The gates that call a model never run in continuous integration, so they stay with the author: a change to skill
 paths, `allowed-tools`, runtime adapters, or agents runs the `runtime-canary` repository skill, a change to a skill's
 prompt, description, model guidance, or reviewer instructions runs each `evaluate-skill` evaluation `change_skill.py gates` owes,
-the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed, and a change to a
+the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill the model may start whose description is new or changed, and a change to a
 skill under `skills/` or `.claude/skills/` runs `audit-skill` where "Audit the cost" in `.claude/skills/change-skill/SKILL.md`
 owes it. A canary run that started the real profile's
 installed copy of a skill, which no runtime keeps out of a model's reach, tested nothing: the canary prints it

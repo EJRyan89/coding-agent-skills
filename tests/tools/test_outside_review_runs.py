@@ -23,9 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import file_presence
 import json_reader
 import pytest
-from fixture_template import FixtureTemplate, remove_tree
+from fixture_template import FixtureTemplate
 from git_client import GitClient, GitError
 from markdown_sections import markdown_section
+from tree_removal import remove_tree
 
 from tools import outside_review, outside_review_runs
 

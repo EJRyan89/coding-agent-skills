@@ -28,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 import change_skill
-from fixture_template import FixtureTemplate, remove_tree, repository_shape
+from fixture_template import FixtureTemplate, repository_shape
+from tree_removal import remove_tree
 
 # The tools whose sources the gates hold a copy of. This folder's type check runs mypy from the folder, where tools/ is
 # no package.

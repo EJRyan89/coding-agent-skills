@@ -32,9 +32,9 @@ Exit status:
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
      line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a confirmed
      worktree removal that did not happen because what the worktree holds kept it, a directory whose deletion
-     failed, that no longer resolves inside its area, that is part of the repository itself, in which Git now
-     tracks a file, or that cannot be compared with what the sweep offered, or a last line FAILED <reason> when the
-     command could not run at all, report's only failure
+     failed, that is a file now or cannot be examined, that no longer resolves inside its area, that is part of the
+     repository itself, in which Git now tracks a file, or that cannot be compared with what the sweep offered, or a
+     last line FAILED <reason> when the command could not run at all, report's only failure
   2  a usage error
 """
 
@@ -69,7 +69,7 @@ import private_folder
 from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
 from double_quotes import pass_back_refusal
-from flat_text import flat_text, single_line
+from flat_text import flat_text, reason_line, single_line
 from folder_walk import is_ds_store_entry
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
@@ -332,7 +332,8 @@ def emit(kind: str, *fields: Any) -> None:
 
 
 def reason(result: GitResult) -> str:
-    return one_line(result.stderr or result.stdout or "").strip() or f"exit status {stated_exit(result.returncode)}"
+    said = reason_line(replace_undecodable(result.stderr or result.stdout or "")[0])
+    return said or f"exit status {stated_exit(result.returncode)}"
 
 
 # Git ------------------------------------------------------------------------------------------------------------
@@ -2099,10 +2100,10 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
 
     True when it was deleted, or stays because it is gone, Git tracks it as a worktree or repository again, or it no
     longer holds what the sweep offered, as after a deletion that failed partway; False when deleting it failed,
-    whether it is still there or still holds that cannot be told, or misplaced_reason, git_directory_reason, or
-    tracked_reason names why it may not be deleted. Where it lies is asked before anything else, so the deletion never
-    reaches a directory the search did not, and what it holds last. A change made while its tree_digest is read or the
-    deletion runs is not seen.
+    a file is there now, whether it is still there or still holds that cannot be told, or misplaced_reason,
+    git_directory_reason, or tracked_reason names why it may not be deleted. Where it lies is asked before anything is
+    read in it, so the deletion never reaches a directory the search did not, and what it holds last. A change made
+    while its tree_digest is read or the deletion runs is not seen.
     """
     try:
         present = file_presence.is_occupied(Path(path))

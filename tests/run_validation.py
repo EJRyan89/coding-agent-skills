@@ -679,7 +679,7 @@ def main(
         jobs = []
         mode = (
             f"Pull request checks only: {', '.join(check.__name__ for check in PULL_REQUEST_POLICIES)}, since "
-            "--pr-title or --pr-body was given with no -k, --changed, --full, or --shard; no suite runs."
+            "--pr-title or --pr-body was given with no -k, --changed, --pre-push, --full, or --shard; no suite runs."
         )
         print(mode, file=out, flush=True)
     elif patterns:

@@ -28,12 +28,13 @@ import markdown_sections
 import pull_request
 import text_lines
 import whole_number
-from fixture_template import FixtureTemplate, remove_tree, repository_shape
+from fixture_template import FixtureTemplate, repository_shape
 from flat_text import flat_text
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from github_client import CommandResult, GitHubClient
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
+from tree_removal import remove_tree
 from type_check_roots import every_job_reasons, file_type_check_jobs, imported_folders, strict_type_check_areas
 
 REPOSITORY = Path(__file__).resolve().parents[4]

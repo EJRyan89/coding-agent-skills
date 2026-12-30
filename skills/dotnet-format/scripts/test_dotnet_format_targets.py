@@ -26,7 +26,7 @@ import dotnet_solution
 import folder_walk
 import git_client
 import github_client
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, GitResult
 from github_client import CommandResult
 from github_client import Runner as GhRunner
@@ -947,6 +947,16 @@ class ResolveTests(unittest.TestCase):
                 failure = targets.fetch_failure(services, self.repository.root)
                 self.assertEqual(f"git fetch origin exited with code {stated}", failure)
 
+    def test_a_long_reason_git_gives_is_cut(self) -> None:
+        long = "fatal: " + "x" * 2000
+        cut = long[:500] + "..."
+        services = Services()
+        services.git = GitClient(lambda command, timeout: GitResult(128, "", long))
+        self.assertEqual(cut, targets.fetch_failure(services, self.repository.root))
+        with self.assertRaises(targets.Failed) as raised:
+            targets.git_paths(services, self.repository.root, "diff", "--name-only")
+        self.assertEqual(f"git diff --name-only failed: {cut}", str(raised.exception))
+
     def test_a_listing_git_ends_without_a_word_is_named_by_its_exit_code(self) -> None:
         for code, stated in (
             (129, "129"),
@@ -959,7 +969,7 @@ class ResolveTests(unittest.TestCase):
                 targets.git_paths(services, self.repository.root, "diff", "--name-only")
             self.assertEqual(f"git diff --name-only failed: exit code {stated}", str(raised.exception))
 
-    def test_fetch_errors_use_the_shared_flattener_and_keep_output_field_order(self) -> None:
+    def test_fetch_errors_use_the_shared_reason_line_and_keep_output_field_order(self) -> None:
         message = " \tCannot\r\n fetch  café\u00a0設計\u2003branch.\v "
         services = Services()
         real = services.git.runner
@@ -975,14 +985,13 @@ class ResolveTests(unittest.TestCase):
             services.git = GitClient(run)
             with (
                 self.subTest(failure=failure),
-                mock.patch.object(targets, "flat_text", wraps=flat_text) as flatten,
+                mock.patch.object(targets, "reason_line", wraps=reason_line) as shorten,
             ):
                 lines = self.resolve(services=services)
             self.assertEqual(["REPO_ROOT", "FETCH_FAILED", "BASE", "STOP"], [fields[0] for fields in lines])
             self.assertEqual([["Cannot fetch café 設計 branch."]], self.values(lines, "FETCH_FAILED"))
             self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
-            # prints_as_is also flattens the repository root, so only the calls on the message are counted.
-            self.assertEqual(1, flatten.call_args_list.count(mock.call(message)))
+            shorten.assert_called_once_with(message)
 
     def test_repository_errors_use_the_shared_flattener_without_splitting_output_fields(self) -> None:
         message = " \tCannot\r\n read  café\u00a0設計\u2003repository.\v "

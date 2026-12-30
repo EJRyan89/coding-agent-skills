@@ -224,11 +224,12 @@ CAPABILITY_GUIDES = {
 # docs/design.md). Codex's default sandbox gives commands no network until a setting opens it ("Network access" in
 # docs/codex-support.md), and lets them write in the working directory and the temporary folder alone, with the working
 # directory's .git, .agents, .codex, and .aws left out ("Writing outside the workspace" there). Copilot CLI's
-# local sandbox is off by default, so its commands write wherever the user can
+# local sandbox is off by default, though an enterprise's managed settings can require it, so its commands write
+# wherever the user can
 # (https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes,
-# "Local sandboxing"). On Windows,
-# Claude Code's Bash tool is Git Bash, while Codex runs every command through PowerShell ("PowerShell app execution
-# alias" in docs/codex-support.md) and Copilot CLI requires PowerShell there, and in PowerShell bash may be WSL's.
+# "Local sandboxing"). On Windows, Claude Code's Bash tool is Git Bash, while Codex runs every command through
+# PowerShell ("PowerShell app execution alias" in docs/codex-support.md) and Copilot CLI requires PowerShell there, and
+# in PowerShell bash may be WSL's.
 RUNTIME_CAPABILITIES: RuntimeTable[frozenset[str]] = {
     "claude-code": frozenset(
         {

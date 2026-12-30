@@ -1171,7 +1171,7 @@ class LocalPathTests(GuardFixture):
     @contextlib.contextmanager
     def untouched(self, marker: str) -> Any:
         """Fail on any resolve or file test of a path holding `marker`: resolving a path to a host that does not
-        answer blocks past the hook's timeout, and Claude Code lets a call through when its hook times out."""
+        answer blocks past the hook's timeout."""
         touched: list[str] = []
         resolve, is_file = path_containment.resolved_path, Path.is_file
 

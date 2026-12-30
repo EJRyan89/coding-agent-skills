@@ -326,11 +326,11 @@ and prints FINDINGS <path> <count>, or FAILED cannot write the findings file: <r
 copy cannot be written. A report with no finding writes a result with none. Otherwise it writes nothing and
 prints NO_FINDINGS_FILE <reason>, since the lines it measured are no commit's: the folder lies in no checkout, the
 checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. It removes a
-findings file an earlier run left beside the report before it reads anything, so a run that writes none, or fails,
-leaves none, and fails naming the file when it cannot remove it. Each finding
-carries the path of its file in the repository, its line, its severity, its bucket as its category, a body of its
-description and recommendation, and the line it anchors on as its evidence; audit_findings names the placeholder
-repository and pull request number the result carries.
+findings file an earlier run left beside the report before it reads anything, so a run that writes none, or fails
+after that, leaves none; one that fails because the report lies inside a skills directory, or because it cannot remove
+the file, which it names, leaves it. Each finding carries the path of its file in the repository, its line, its
+severity, its bucket as its category, a body of its description and recommendation, and the line it anchors on as its
+evidence; audit_findings names the placeholder repository and pull request number the result carries.
 """
 
 from __future__ import annotations
@@ -2279,8 +2279,7 @@ def listed_entries(folder: Path, pattern: str) -> list[Path]:
 
 def confined_entries(folder: Path) -> list[Path]:
     """The entries of `folder` in path order, listed with `file_presence.listed`, which raises for a folder it cannot
-    list, where glob matches nothing there and the audit would answer as though the folder were empty, and leaves out
-    the AppleDouble sidecars macOS writes beside a file on a FAT, exFAT, or SMB volume."""
+    list, where glob matches nothing there and the audit would answer as though the folder were empty."""
     confine(folder)
     entries = listed(folder)
     confine_listing(folder, [path.name for path in entries])

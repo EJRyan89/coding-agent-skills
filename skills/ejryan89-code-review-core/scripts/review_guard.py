@@ -9,7 +9,7 @@ deny decision for any call outside it:
 - Every path a call names is held, by its text alone and before anything resolves it, to a local absolute path under
   the temporary directory, where prepare makes every run, or this skill's folder. A network or device path, or any
   other path, is denied unresolved, because resolving a path to a host that does not answer can block past the hook's
-  timeout, and Claude Code lets a call through when its hook times out.
+  timeout, which holds the reviewer up until Claude Code denies the call, as the hook's `onFailure: block` has it do.
 - A `..` in a path names the folder above the one before it by its text, while a file system that follows a link
   before the `..` names the folder above the link's target, as `review_source.py`, which resolves the run it is given,
   does; and a tool may read it either way. So a `..` may step back out only of a folder that lies, by its text, in
@@ -774,12 +774,12 @@ def _refuse_stepping_out(path: Path) -> None:
 
 def _resolve_local(path: Path, given: Path | None = None) -> Path:
     """Resolve a normalized path only once its text shows it local and under `local_roots`. Resolving a network path
-    to a host that does not answer blocks for longer than the hook's timeout, and Claude Code lets a call through when
-    its hook times out, so such a path is denied by its text alone. So is one holding a NUL, which Windows resolves
-    without an error to a path no check below would match. Where the path was `given` with a `..`, which
-    `_refuse_stepping_out` allowed only in the folder holding this skill, the given path is resolved too, following
-    each link before the `..` after it, and denied unless both name one path as its file system compares them; on
-    Windows, which reads every `..` by its text, they always do."""
+    to a host that does not answer blocks for longer than the hook's timeout, so such a path is denied by its text
+    alone, with its reason and without the wait. So is one holding a NUL, which Windows resolves without an error to a
+    path no check below would match. Where the path was `given` with a `..`, which `_refuse_stepping_out` allowed only
+    in the folder holding this skill, the given path is resolved too, following each link before the `..` after it, and
+    denied unless both name one path as its file system compares them; on Windows, which reads every `..` by its text,
+    they always do."""
     if any("\0" in str(one) for one in (path, given)):
         raise Denied("give the path without a NUL, which no file name holds")
     if NETWORK_OR_DEVICE.match(str(path)):
