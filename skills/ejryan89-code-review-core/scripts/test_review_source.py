@@ -547,13 +547,14 @@ def probed_short_alias(test: unittest.TestCase, folder: Path, name: str, *, dire
 
 SKIP_ALLOWED = {
     "short_alias": "a volume with 8.3 short-name generation off (fsutil 8dot3name, a Dev Drive) gives no file a short "
-    "name, so no short-name alias exists there to refuse",
+    "name, so no short-name alias exists there to leave out",
 }
 
 
 class SnapshotAliasTests(LazySnapshotFixture):
     """A head path a case-insensitive file system, or Windows's 8.3 short names, would merge with a path the snapshot
-    already holds, its manifest among them, is refused, and nothing it would replace changes."""
+    already holds is left out as a `name-collision`, and nothing it would replace changes; its manifest's name in
+    another case is refused."""
 
     def commit(self, files: dict[str, bytes]) -> str:
         """A commit on the head holding `files` too, each added by its blob, so a name the checkout's file system would
@@ -579,12 +580,6 @@ class SnapshotAliasTests(LazySnapshotFixture):
     def fetch_from(self, source: Path, head: str, relative: str) -> Path | str:
         return fetch_source_file(
             self.checkout, source, relative, repository=REPOSITORY, commit=head, staging=self.run_directory
-        )
-
-    def alias_message(self, alias: str, name: str) -> str:
-        return (
-            f'Source snapshot path "{alias}" is another name, in another case or as a short name, for "{name}", which '
-            "the snapshot already holds"
         )
 
     def forged(self, **fields: Any) -> None:

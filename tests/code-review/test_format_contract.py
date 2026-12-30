@@ -27,8 +27,10 @@ does, except that a field the validator also checks against the request or the o
 
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
+import inspect
 import json
 import re
 import sys
@@ -57,6 +59,7 @@ import review_insights
 import review_languages
 import review_runtime
 import review_shared_paths
+import review_signals
 import review_synthesis
 from review_archive import commit_record, current_ledger, pull_directory, pull_records
 from review_canary import validate_fixture_pull
@@ -1458,7 +1461,9 @@ def insights_fixtures(scratch: Path) -> dict[str, list[Fixture]]:
         mock.patch.object(review_guidance, "FILE_CHARS", 1000),
         mock.patch.object(review_guidance, "TOTAL_CHARS", len(INSIGHTS_GUIDANCE["docs/checklist.md"]) + 1),
     ):
-        december = run.report("2025-12-01", "2025-12-31")
+        # A budget of one pair stops December's overlap search, so its input holds the line that says so.
+        with mock.patch.object(review_guidance, "CANDIDATE_BUDGET", 1):
+            december = run.report("2025-12-01", "2025-12-31")
         december_result = run.synthesize(
             december,
             lambda context, sha: _insights_result(
@@ -2219,6 +2224,31 @@ class FormatContractTest(unittest.TestCase):
         documented = {path.split(".")[0] for table in self.tables for path in table.paths}
         self.assertEqual(set(self.fixtures) - {"adapter-result"}, documented)
         self.assertEqual([], nested_tables_missing(self.tables, self.fixtures))
+
+    def test_every_kind_of_input_line_the_code_writes_has_a_table(self) -> None:
+        # Read from the code, so a kind no fixture produces is not passed over: every literal `kind` of the modules that
+        # write the input, and each signal's, but a report's recommendations', which their own tables state.
+        written = {kind for _, kind in review_signals.SIGNALS.values()}
+        for module in (review_insights, review_synthesis, review_guidance):
+            for node in ast.walk(ast.parse(inspect.getsource(module))):
+                if isinstance(node, ast.Dict):
+                    written |= {
+                        value.value
+                        for key, value in zip(node.keys, node.values, strict=True)
+                        if isinstance(key, ast.Constant)
+                        and key.value == "kind"
+                        and isinstance(value, ast.Constant)
+                        and isinstance(value.value, str)
+                    }
+        self.assertIn("seal", written)
+        prefix = "synthesis-input:"
+        documented = {
+            path.removeprefix(prefix).split(".")[0]
+            for table in self.tables
+            for path in table.paths
+            if path.startswith(prefix)
+        }
+        self.assertEqual(set(), written - set(review_insights.KINDS) - documented)
 
     def test_adapter_schema_agrees_with_the_adapter_validator(self) -> None:
         schema = json.loads((REFERENCES / "review-adapter.schema.json").read_text(encoding="utf-8"))

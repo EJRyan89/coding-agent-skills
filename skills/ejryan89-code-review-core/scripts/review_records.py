@@ -2292,7 +2292,7 @@ def _validate_pull_request(pull: dict[str, Any]) -> None:
 def _validate_coverage(review: dict[str, Any], version: int) -> None:
     """The sources a review could not reach, with the reason for each, the files no reviewer covered, the documents no
     document reviewer read, and, from version 2, the files of a type the review does not read; an INCOMPLETE review
-    names a source."""
+    names a source or, from DIFF_READ_VERSION, a reviewer that did not read all of its diff."""
     # Records written before the reasons, uncovered files, or documents without a reviewer were recorded omit them, and
     # version 1 records have no unreviewed files.
     coverage = READ.json_object(
@@ -2348,7 +2348,7 @@ def _validate_review(review: dict[str, Any], version: int) -> None:
     """The review's own metadata, up to its adapter."""
     review_fields = {"version", "mode", "reviewed_at", "summary", "verdict", "counts", "adapter"}
     # Records written before patches, scopes, dispatch modes, runtimes, or snapshots were recorded omit them, and only a
-    # version 3 record may name the findings flags set aside.
+    # record of version 3 or later may name the findings flags set aside.
     optional = {
         "coverage",
         "reviewers",
