@@ -8322,6 +8322,50 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 rows = claude_code_rows({"CLAUDE.md": f"See {text} x\n", **dict.fromkeys(files, "x")})
                 self.assertEqual([("WARNING", message) for message in messages], [(row[0], row[3]) for row in rows])
 
+    def test_an_import_that_names_a_folder_is_a_warning_and_never_named_as_loading(self) -> None:
+        # Each form an import is read in: placed, of an unknown or a never loading ending, and not placed.
+        folders = ("docs", "docs/", "./docs/sub", "v1.2/", "docs.png", ".", "Design\\ Docs")
+        for path, line in [(path, "See {} now\n") for path in folders] + [("docs/sub", "> See {}\n")]:
+            with self.subTest(path=path, line=line):
+                files = dict.fromkeys(("docs/sub/a.md", "v1.2/a.md", "docs.png/a.md", "Design Docs/README.md"), "x")
+                rows = claude_code_rows({"CLAUDE.md": line.format(f"@{path}"), **files})
+                expected = (
+                    f"Import @{path} names a folder, and Claude Code loads nothing for one; name each file to import"
+                )
+                self.assertEqual([("WARNING", expected)], [(row[0], row[3]) for row in rows if row[1] != "limitation"])
+
+    def test_a_file_named_beside_a_folder_is_the_one_named_as_loading(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": "See @docs and @docs/a.md and @maintainer now\n", "docs/a.md": "x"})
+        self.assertEqual(["INFO", "WARNING"], [row[0] for row in rows])
+        self.assertTrue(rows[0][3].startswith("Imports @docs/a.md, @maintainer; imported files load"), rows)
+
+    def test_a_mark_after_a_folder_named_as_a_markdown_file_is_never_said_to_load(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": "See @docs/guide.md, now\n", "docs/guide.md/a.md": "x"})
+        self.assertEqual(
+            ["Import @docs/guide.md, names no file, with or without the ',' it ends with, so nothing loads for it"],
+            [row[3] for row in rows],
+        )
+
+    def test_a_folder_outside_the_repository_is_not_looked_at(self) -> None:
+        for path in ("~/docs", "/docs", "../"):
+            with self.subTest(path=path):
+                rows = claude_code_rows({"CLAUDE.md": f"See @{path} now\n"})
+                self.assertEqual(["INFO"], [row[0] for row in rows])
+
+    @LINKABLE
+    def test_an_import_of_a_link_to_a_folder_is_a_folder_only_inside_the_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root, outside = Path(temporary) / "root", Path(temporary) / "outside"
+            outside.mkdir()
+            _write_fixture(root, {"CLAUDE.md": "See @links/in and @links/out now\n", "docs/a.md": "x"})
+            (root / "links").mkdir()
+            (root / "links/in").symlink_to(root / "docs", target_is_directory=True)
+            (root / "links/out").symlink_to(outside, target_is_directory=True)
+            messages = [finding.message for finding in audit.check_claude_code(root) if finding.path == "CLAUDE.md"]
+        self.assertEqual(2, len(messages), messages)
+        self.assertTrue(messages[0].startswith("Imports @links/out; "), messages)
+        self.assertTrue(messages[1].startswith("Import @links/in names a folder, "), messages)
+
     def test_an_import_holding_a_control_character_is_not_examined_and_is_named_escaped(self) -> None:
         # NUL raises ValueError from a stat, and ESC would reach the reader's terminal: neither path is probed, and
         # every line names it with its characters escaped, the unknown one's line too.

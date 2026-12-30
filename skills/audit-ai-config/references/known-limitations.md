@@ -183,4 +183,5 @@ changed it, which was not looked for.
 The reading was compared, document by document, with the files one Claude Code version lists as loaded: the version
 the README's supported-runtimes table names, which the recorded fixtures name too. So an older Claude Code the table
 supports was not measured. Each document was read in a project that holds a file at every path it could name, so the
-comparison shows nothing of an import that names a folder, no file, or a path outside the project.
+comparison shows nothing of an import that names a folder, no file, or a path outside the project. That a folder loads
+nothing, whatever files it holds, was shown by a run made by hand.

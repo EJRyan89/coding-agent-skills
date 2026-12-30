@@ -5215,7 +5215,7 @@ def _claude_memory(root: Path) -> list[Finding]:
             continue
         findings.extend(_length_finding(rel, claude_injected_text(text)))
         read = read_claude_imports(text)
-        imports = read.loaded
+        imports = [name for name in read.loaded if not _names_folder(root, rel, name)]
         if read.unknown:
             findings.append(Finding("INFO", "limitation", rel, message=_unknown_imports_message(read.unknown)))
         if imports:
@@ -5233,8 +5233,10 @@ def _claude_memory(root: Path) -> list[Finding]:
                 f"Import {_as_written(name)} loads nothing: Claude Code never loads a file whose name ends in "
                 f"'{_escaped(_import_ending(name))}'{_punctuation_note(name)}"
             )
+            if _names_folder(root, rel, name):
+                message = _folder_message(name)
             findings.append(Finding("WARNING", "claude-memory", rel, message=message))
-        findings.extend(_missing_imports(root, rel, imports))
+        findings.extend(_missing_imports(root, rel, read.loaded))
         findings.extend(_missing_imports(root, rel, read.unsure, _unsure_message))
         findings.extend(_missing_imports(root, rel, read.unknown_checked, _unknown_message))
     return findings
@@ -5280,6 +5282,19 @@ def _punctuation_note(name: str) -> str:
         return ""
     mark = name[len(name.rstrip(IMPORT_MARKS)) :] or name[-1]
     return f"; the '{mark}' is part of the path, so put a space before it"
+
+
+def _names_folder(root: Path, rel: str, name: str) -> bool:
+    """Whether a folder of the repository is at the path of an import `rel` holds: not for one outside it, which is not
+    looked at, nor for one that cannot be examined."""
+    if name.startswith(("~", "/")) or LINE_UNSAFE.search(name):
+        return False
+    path = (root / rel).parent / name
+    return not leaves_root(root, path) and found_folder(root, path)
+
+
+def _folder_message(name: str) -> str:
+    return f"Import {_as_written(name)} names a folder, and Claude Code loads nothing for one; name each file to import"
 
 
 def _loading_message(name: str, there: Callable[[str], bool]) -> str | None:
@@ -5328,20 +5343,22 @@ def _unsure_message(name: str, there: Callable[[str], bool]) -> str | None:
 def _missing_imports(
     root: Path, rel: str, imports: list[str], message_of: ImportMessage = _loading_message
 ) -> list[Finding]:
-    """What `message_of` says of each import a CLAUDE.md names, given how to ask whether a file is at a path. A name
-    with no folder, extension, or space, such as a handle, is not taken for a path; a space comes only from an escaped
-    one, which only a path holds. An import outside the repository is not read, and counts as there. A path holding a
-    control character or a line separator, such as NUL, which no file name can hold and the probe would raise on, or
-    ESC, is reported as not examined before anything looks for it, its characters escaped."""
+    """That an import a CLAUDE.md names is a folder, or what `message_of` says of it, given how to ask whether a file is
+    at a path. A name with no folder, extension, or space, such as a handle, is taken for a path only where a folder is
+    at it; a space comes only from an escaped one, which only a path holds. An import outside the repository is not
+    read, and counts as there. A path holding a control character or a line separator, such as NUL, which no file name
+    can hold and the probe would raise on, or ESC, is reported as not examined before anything looks for it, its
+    characters escaped."""
     base = (root / rel).parent
 
     def there(path: str) -> bool:
         outside = path.startswith(("~", "/")) or leaves_root(root, base / path)
-        return outside or anything_at(root, base / path)
+        return outside or (anything_at(root, base / path) and not _names_folder(root, rel, path))
 
     findings: list[Finding] = []
     for name in imports:
-        if not ("/" in name or "." in name or " " in name):
+        folder = _names_folder(root, rel, name)
+        if not (folder or "/" in name or "." in name or " " in name):
             continue
         message: str | None = (
             f"Import {_as_written(name)} names a path holding a control character or a line separator, so it was not "
@@ -5349,7 +5366,7 @@ def _missing_imports(
         )
         if not LINE_UNSAFE.search(name):
             try:
-                message = message_of(name, there)
+                message = _folder_message(name) if folder else message_of(name, there)
             except OSError as error:
                 message = (
                     f"Import {_as_written(name)} names a path that could not be examined, so whether it loads is "
