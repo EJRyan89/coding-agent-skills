@@ -306,8 +306,8 @@ def pull(head: str, base: str, *, title: str = "Change 12") -> dict[str, Any]:
 
 
 class RecordingGitHub(GitHubClient):
-    """Serves prepare's three reads from literals and records each call. `pulls` is served in order, the last one
-    repeating, so a second read can show a push."""
+    """Serves prepare's reads of a pull request from literals and records each call. `pulls` is served in order, the
+    last one repeating, so a second read can show a push."""
 
     def __init__(self) -> None:
         super().__init__(runner=self._refuse)

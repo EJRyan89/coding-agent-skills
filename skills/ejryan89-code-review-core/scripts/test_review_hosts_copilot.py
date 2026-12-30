@@ -154,10 +154,6 @@ def _chain(*mutations: Mutation) -> Mutation:
     return apply
 
 
-def _same(copilot: Copilot) -> Copilot:
-    return copilot
-
-
 def _timeout(
     output: bytes | str | None, stderr: bytes | str | None, timeout: float = 1800
 ) -> subprocess.TimeoutExpired:

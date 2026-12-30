@@ -1,5 +1,6 @@
-"""validate_config, pinned: every configuration shape it accepts with the exact result it returns, every fault it
-refuses with its exact error, and the order in which it detects faults. The configurations are literal, so a change to
+"""validate_config, pinned: the configuration shapes it accepts with the exact result it returns, the faults it refuses
+with their exact errors, and the order in which it detects faults. The skills-directory and ignored-repository
+refusals are in test_review_config.py. The configurations are literal, so a change to
 which repositories, reviewers, paths, or policies the review pipeline accepts shows up here."""
 
 from __future__ import annotations

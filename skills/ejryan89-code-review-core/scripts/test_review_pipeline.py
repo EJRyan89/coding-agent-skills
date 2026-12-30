@@ -1873,6 +1873,8 @@ class WaitReviewersTests(PipelineFixture):
 
 
 class UnfinalizedTests(PipelineFixture):
+    """A run that never reached finalize is the pull request's failure, so the session never reports success."""
+
     @DENIABLE
     def hold(self, run: Path) -> Callable[[], None]:
         """Keep `run` from being removed until the returned function releases it: on Windows by a file held open in
@@ -1894,8 +1896,6 @@ class UnfinalizedTests(PipelineFixture):
 
         self.addCleanup(release)
         return release
-
-    """A run that never reached finalize is the pull request's failure, so the session never reports success."""
 
     def test_a_prepared_run_is_unfinalized_until_finalize_records_it(self) -> None:
         self.github.pulls[13] = rest_pull(13, self.head, self.base)
