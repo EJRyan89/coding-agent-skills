@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -640,13 +641,16 @@ class CapTests(SignalFixture):
                 finding("SUGGESTION", "src/e.cs", 3, "Bravo"),
             ],
         )
+        # The skill names the line, so the agent tells the user the list was cut.
+        skill = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        [named] = re.findall(r"`(SIGNALS_OMITTED) <kind> <n>`", skill)
         with mock.patch.object(review_signals, "SIGNALS_KEPT", 1):
             json_path, lines = self.signal_lines()
         self.assertEqual(
             [
                 "SEVERITY_DRIFT D1 basis=group repository=owner/repo severities=MUST_FIX:1,SHOULD_FIX:1,SUGGESTION:1 "
                 "Correctness: Alpha",
-                "SIGNALS_OMITTED severity_drift 1",
+                f"{named} severity_drift 1",
             ],
             [line for line in lines if not line.startswith("DRIFT_EXAMPLE")],
         )
