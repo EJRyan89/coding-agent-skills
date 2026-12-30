@@ -8334,6 +8334,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 )
                 self.assertEqual([("WARNING", expected)], [(row[0], row[3]) for row in rows if row[1] != "limitation"])
 
+    def test_an_import_of_a_folder_whose_path_markup_leaves_unknown_is_named_as_unknown_alone(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": "See **@docs/** now\n", "docs/a.md": "x"})
+        self.assertEqual([("INFO", "limitation")], [row[:2] for row in rows])
+
     def test_a_file_named_beside_a_folder_is_the_one_named_as_loading(self) -> None:
         rows = claude_code_rows({"CLAUDE.md": "See @docs and @docs/a.md and @maintainer now\n", "docs/a.md": "x"})
         self.assertEqual(["INFO", "WARNING"], [row[0] for row in rows])

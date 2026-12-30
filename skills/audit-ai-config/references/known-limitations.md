@@ -18,6 +18,7 @@
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
 - CLAUDE.md imports outside the forms the audit reads are named as unknown
+- A CLAUDE.md import loads by what its name ends in, and an ending no run has shown is unknown
 - The CLAUDE.md reading is measured against one Claude Code version
 
 ## Scope integrity is conditional
@@ -163,8 +164,8 @@ after `.md` that a newer release drops are left off. Of a run of `@` with no spa
 and each later one only to the next `@`. So a path cut at a ninth or later markup character other than the last, and
 the path a ninth or later `@` of one unbroken run loads as through a later `@`, are not named.
 
-An import named as unknown is examined for a missing file only when it holds no markup, so that its whole path is the
-only one it may load as; then the missing-file `WARNING` says whether it loads is unknown. A path in code or in an
+An import named as unknown is examined for a missing file or a folder only when it holds no markup, so that its whole
+path is the only one it may load as; then the missing-file `WARNING` says whether it loads is unknown. A path in code or in an
 HTML block is examined too, such as `npm i @types/node` in a fenced code block after a blockquote, or `@docs/b.md`
 on the line after `<pre>`, which may draw that `WARNING` though Claude Code loads nothing for it: it names an unknown,
 never a wrong result.
@@ -173,10 +174,9 @@ never a wrong result.
 
 Claude Code loads an import only when its file's name ends as a text file's does, such as `.md`, `.json`, or `.py`, or
 has no ending, such as `Makefile`. The audit names an ending as one Claude Code never loads only where a run on a file
-so named has shown it, `.png`, `.pdf`, and `.jsonl` among them; an import with any other ending is reported as unknown
-when its file is there. Marks right after `.md`, as in `See @docs/guide.md, then`, are read by release: a newer one
-drops them and loads the file, an older one loads nothing, and the finding says both without naming the release that
-changed it, which was not looked for.
+so named has shown it, `.png`, `.pdf`, and `.jsonl` among them. Marks right after `.md`, as in `See @docs/guide.md,
+then`, are read by release: a newer one drops them and loads the file, an older one loads nothing, and the finding says
+both without naming the release that changed it, which was not looked for.
 
 ## The CLAUDE.md reading is measured against one Claude Code version
 
