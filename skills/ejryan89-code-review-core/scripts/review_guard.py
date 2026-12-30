@@ -704,8 +704,8 @@ def _log_read(tool: str, path: Path, claim: Claim) -> None:
     # The read is already allowed and the log only counts it, so a path the JSON writer refuses, such as one holding
     # a lone surrogate, stays uncounted, as review_source counts it, and never turns the read into a denial. An append
     # cut short leaves part of a line, which joins the next entry appended, and `check` passes over the joined line, so
-    # both reads are left uncounted: the log only counts, and only whether it exists shows the claim, which
-    # `_start_log` creates empty, so a read appends only to a log that is there and never makes one.
+    # both reads are left uncounted: the log only counts, and only whether it exists shows the claim, so a read appends
+    # only to a log that is there and never makes one.
     _append_entry(claim, entry)
 
 

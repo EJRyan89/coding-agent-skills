@@ -29,8 +29,9 @@ Claude Code asks before running it.
   edit    The body of comment --comment, a GraphQL node ID, of the user's pending review of the pull request, set to
           the text of --body-file (UTF-8), with one leading severity label removed. It reads no record, so it adds or
           removes no Cited line: the body is the file's text.
-          Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, BODY <body on one line, as COMMENT
-          shows one>, then DIGEST <sha256>; with --post, then EDITED <node id>.
+          Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, whose line is an outdated comment's
+          original one, or - when GitHub gives neither, BODY <body on one line, as COMMENT shows one>, then
+          DIGEST <sha256>; with --post, then EDITED <node id>.
 
 Before anything is written to GitHub, each command refuses a repository the code-review configuration does not name
 and a pull request that is not open. review also refuses a finding the record or the file does not hold, a record or

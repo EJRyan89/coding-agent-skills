@@ -1,12 +1,12 @@
 """The code-review threat model, one row at a time: what a pull request's author controls, and the fail-closed outcome
 the suite guarantees for it.
 
-Each test builds a small scratch repository with git plumbing, so a path need not be one this file system can create
-and no attribute or line-ending setting touches a byte, and drives the pipeline the way `review-prs` does. Every test
-asserts an exclusion, an `INCOMPLETE` verdict, a denied call, or an error `main` prints as one `FAILED` line, never a
-traceback, or text that stays data: a JSON string in a prompt, or escaped in the report. The "Threat model" section of
-docs/code-review-operations-contract.md names each test, beside the older tests that hold the same row, and validation
-fails when a row names none of these tests, or names one that does not exist.
+A test that needs a repository builds a small scratch one with git plumbing, so a path need not be one this file system
+can create and no attribute or line-ending setting touches a byte, and drives the pipeline the way `review-prs`
+does. Every test asserts an exclusion, an `INCOMPLETE` verdict, a denied call, or an error `main` prints as one `FAILED`
+line, never a traceback, or text that stays data: a JSON string in a prompt, or escaped in the
+report. The "Threat model" section of docs/code-review-operations-contract.md names each test, beside the older tests
+that hold the same row, and validation fails when a row names none of these tests, or names one that does not exist.
 """
 
 from __future__ import annotations
@@ -150,7 +150,7 @@ OVERLONG_INTEGER = b"9" * (sys.get_int_max_str_digits() + 1)  # past the interpr
 
 
 class ScratchGitHub(GitHubClient):
-    """GitHub's three reads for one pull request, the diff computed by git from `server`, as GitHub serves it."""
+    """GitHub's reads for one pull request, the diff computed by git from `server`, as GitHub serves it."""
 
     def __init__(self, server: Path) -> None:
         super().__init__(runner=self._refuse)
