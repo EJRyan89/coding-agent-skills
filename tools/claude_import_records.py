@@ -7,7 +7,7 @@ It reads every document tests/fixtures/claude-imports/claude-code-loads.json and
 CLAUDE.md of a throwaway project holding a file at every path the document could name, where `claude -p /context` runs
 and lists the memory files it loaded, which it does itself, signed out and with no model. Without --write it compares
 what loads with what the files record; with it, it writes both files again, with the executable's version. A document
-in which one path is another's folder is run once with each of the two as the file.
+in which one path is another's folder is run again until each path has been a file.
 
 Each run is signed out as tools/runtime_command_lines.py's runs are, and inside a macOS sandbox that refuses every
 network connection, every write outside the run's own folder, and every read of the user's own Claude Code
@@ -222,10 +222,14 @@ def _add(found: set[str], path: str) -> None:
 
 
 def layouts(paths: set[str]) -> list[list[str]]:
-    """The files to make for `paths`, where one path may be another's folder and so cannot be a file beside it: one
-    layout keeping the longer path of each such pair, and, when there is one, a second keeping the shorter."""
-    made = [_layout(sorted(paths, key=lambda path: (-len(path), path))), _layout(sorted(paths, key=len))]
-    return made if made[0] != made[1] else made[:1]
+    """The files to make for `paths`, where one path may be another's folder and so cannot be a file beside it: as many
+    layouts as leave each path a file in one of them."""
+    left = sorted(paths, key=lambda path: (-len(path), path))
+    made: list[list[str]] = []
+    while left or not made:
+        made.append(_layout([*left, *sorted(paths.difference(left), key=len)]))
+        left = [path for path in left if path not in made[-1]]
+    return made
 
 
 def _layout(paths: list[str]) -> list[str]:

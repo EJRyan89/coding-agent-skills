@@ -52,7 +52,8 @@ def usage(project: Path, names: list[str]) -> str:
 
 
 class StandIn:
-    """Answers the denial probe with `denials`, --version, and /context, each as `context` when it is given."""
+    """Answers the denial probe with `denials`, as its list or as a whole answer, --version, and /context, as `context`
+    when it is given."""
 
     def __init__(self, denials: object = None, context: Callable[[Path], Completed] | None = None) -> None:
         self.denials = DENIED if denials is None else denials
@@ -70,7 +71,8 @@ class StandIn:
         self.commands.append(arguments)
         self.environments.append(environment)
         if records.DENIAL_PROBE in arguments:
-            return Completed(0, json.dumps(self.denials), "")
+            probed = self.denials
+            return probed if isinstance(probed, Completed) else Completed(0, json.dumps(probed), "")
         if "--version" in arguments:
             return Completed(0, "9.8.7 (Claude Code)\n", "")
         return self.context(cwd)
@@ -137,6 +139,15 @@ class RunTests(RecordCase):
             self.path("port-acceptance.json").read_text(encoding="utf-8"),
         )
 
+    def test_what_a_document_loads_is_gathered_from_every_run_it_needs_each_path_once(self) -> None:
+        self.record("port-acceptance.json", [("See @d and @d/a and @d/a/b.md and @c.md\n", [])])
+        runner = StandIn()
+        self.lines(runner, writing=True)
+        documents = json.loads(self.path("port-acceptance.json").read_text(encoding="utf-8"))["documents"]
+        self.assertEqual(["c.md", "d", "d/a", "d/a/b.md"], sorted(documents[0]["loads"]))
+        runs = [command for command in runner.commands if "/context" in command]
+        self.assertEqual(5, len(runs), "the plain import, the other file's document, and three runs of this one")
+
     def test_the_committed_records_are_in_the_shape_it_writes(self) -> None:
         for name in records.FILES:
             text = (runtime_canary.REPOSITORY_ROOT / records.FOLDER / name).read_text(encoding="utf-8")
@@ -149,6 +160,8 @@ class RunTests(RecordCase):
             ([errno.ENOENT, *[errno.EPERM] * 5], "the sandbox did not refuse reading ~/.claude"),
             ([errno.EPERM], "the sandbox could not be tried: [1]"),
             ("no list", 'the sandbox could not be tried: "no list"'),
+            (Completed(1, json.dumps(DENIED), "it broke\n"), "the sandbox could not be tried: it broke"),
+            (Completed(0, "no JSON\n", ""), "the sandbox could not be tried: no JSON"),
         ):
             with self.subTest(denials=denials):
                 runner = StandIn(denials)
@@ -165,6 +178,9 @@ class RunTests(RecordCase):
         def silent(project: Path) -> Completed:
             return Completed(0, json.dumps({"type": "result"}) + "\n", "")
 
+        def shapeless(project: Path) -> Completed:
+            return Completed(0, StandIn.listing(project).stdout + "[1]\n", "")
+
         def elsewhere(project: Path) -> Completed:
             return Completed(0, usage(project.parent, ["home/.claude/CLAUDE.md"]), "")
 
@@ -175,6 +191,7 @@ class RunTests(RecordCase):
             (failing, "Claude Code did not list what it loads: it broke"),
             (ignoring, "a plain import does not load, so no run shows what a document loads"),
             (silent, "Claude Code's /context names no memory_files"),
+            (shapeless, "line 2 of the session's stream is a JSON array, not an event object"),
             (elsewhere, "which is not in its project"),
             (slow, "Claude Code did not list what it loads: it printed nothing"),
         ):
@@ -229,6 +246,7 @@ class RunTests(RecordCase):
             for name in ("HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"):
                 self.assertTrue(environment[name].startswith(folder + os.sep), name)
             self.assertEqual("http://127.0.0.1:9", environment["HTTPS_PROXY"])
+            self.assertEqual({"/usr/bin", "/bin", "/usr/sbin", "/sbin"}, set(environment["PATH"].split(os.pathsep)))
         self.assertEqual(claude_stream.context_command(EXECUTABLE), runner.commands[-1][7:])
 
 
@@ -270,11 +288,25 @@ class CandidateTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(records.RecordError, "reads by itself"):
                 records.candidates(text)
 
-    def test_a_path_that_is_anothers_folder_is_a_file_in_a_second_run(self) -> None:
-        self.assertEqual([["a", "b"]], records.layouts({"a", "b"}))
-        self.assertEqual([["d/a.md"], ["d"]], records.layouts({"d", "d/a.md"}))
+    def test_each_path_is_a_file_in_some_run_whatever_folders_the_others_need(self) -> None:
+        for paths, runs in (
+            ({"a", "b"}, 1),
+            ({"d", "d/a.md"}, 2),
+            ({"d", "d/a", "d/a/b"}, 3),
+            ({"d", "d/a", "d/a/b", "d/a/b/c", "d/a/b/c/e.md", "f"}, 5),
+            ({"d", "d/a", "d/a/b", "d/c", "e", "e/a"}, 3),
+            ({"A.md", "a.md", "D", "d/a"}, 2),
+        ):
+            with self.subTest(paths=paths):
+                made = records.layouts(paths)
+                self.assertEqual(paths, {path for files in made for path in files})
+                self.assertEqual(runs, len(made))
+                for files in made:
+                    names = {path.casefold() for path in files}
+                    self.assertEqual(len(files), len(names))
+                    for name in names:
+                        self.assertFalse({name[: at.start()] for at in re.finditer("/", name)} & names, files)
         self.assertEqual([[]], records.layouts(set()))
-        self.assertEqual(1, len(records.layouts({"A.md", "a.md"})[0]))
 
 
 class MainTests(RecordCase):
