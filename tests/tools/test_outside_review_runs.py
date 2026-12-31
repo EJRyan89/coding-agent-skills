@@ -949,6 +949,26 @@ class AllowanceTests(RecordedRuns):
         self.commit({"deployer/plan.py": lines_of(2500), "tools/worktrees.py": lines_of(2500)})
         self.assertEqual(["HOLD deployer 2500", "DUE infrastructure 2500"], self.due()[-2:])
 
+    def test_of_two_areas_already_read_the_first_takes_the_one_run_the_end_does_not_need(self) -> None:
+        both = {"deployer": self.start, "infrastructure": self.start}
+        self.save(*[{**self.entry(), "from": both}] * 5)
+        self.commit({"deployer/plan.py": lines_of(2500), "tools/worktrees.py": lines_of(2500)})
+        self.assertEqual(["DUE deployer 2500", "HOLD infrastructure 2500"], self.due()[-2:])
+
+    def test_an_allowance_overspent_is_spent_before_the_first_run(self) -> None:
+        self.save(*[self.entry()] * 11)
+        lines = self.due()
+        self.assertIn("RUNS 11 10", lines)
+        self.assertEqual("NOTHING_DUE", lines[-1])
+        self.commit({"tools/worktrees.py": lines_of(2500), GUARD: lines_of(1000)})
+        self.assertEqual(["ALLOWANCE_SPENT 10", "DUE infrastructure 2500", "DUE risky 1000"], self.due()[-3:])
+
+    def test_an_area_already_read_is_held_when_a_repeat_leaves_only_what_the_end_needs(self) -> None:
+        missed = self.entry(reported=1, confirmed=1, missed=1)
+        self.save(*[self.entry()] * 4, missed)
+        self.commit({"deployer/plan.py": lines_of(2500)})
+        self.assertEqual([f"REPEAT deployer {missed['to']}", "HOLD deployer 2500"], self.due()[-2:])
+
     def test_a_run_that_was_no_reading_is_counted_for_its_own_area_and_a_repeat_for_none(self) -> None:
         elsewhere = {**self.entry(outcome="refused"), "from": {"infrastructure": self.start}}
         self.save(elsewhere, self.entry(outcome="refused", repeat=True), self.entry(outcome="refused"))
