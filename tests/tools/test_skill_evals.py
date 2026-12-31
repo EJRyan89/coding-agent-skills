@@ -5952,8 +5952,9 @@ class EvaluateTests(unittest.TestCase):
             ["SAMPLE clean-change sonnet run=1", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
-        # It is read once and written through atomic_file's replace, never by a write_text through the path.
-        self.assertEqual([("read_text", {"encoding": "utf-8"})], calls)
+        # It is read before the first session and again once the runs are judged, and written through atomic_file's
+        # replace, never by a write_text through the path.
+        self.assertEqual([("read_text", {"encoding": "utf-8"})] * 2, calls)
         self.assertIn(
             "| review-prs | clean-change | sonnet | 1 | 2026-10-08 | unread |",
             evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
@@ -6417,6 +6418,51 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse([line for line in lines if line.startswith(("WROTE", "REMOVED"))], lines)
         self.assertTrue(self.homes.is_dir())
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
+
+    def during_a_session(self, change: Callable[[], object]) -> Any:
+        """Claude Code's stand-in, which makes `change` once, while its first session runs."""
+        claude, made = StubClaude(self), list[object]()
+
+        def runner(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Any:
+            if arguments[1:] != ["--version"] and not made:
+                made.append(change())
+            return claude(arguments, cwd, environment, timeout)
+
+        return runner
+
+    def test_what_is_saved_to_the_results_while_the_sessions_run_is_kept(self) -> None:
+        # Another skill's row, the skill's own sample, and text by hand, each saved after the run read the file.
+        beside = "| beta | haiku | claude-haiku-5-5 | high | none | 1/1 | 1 | one 1/1 | s | 2.1.0 | 2026-01-01 |"
+        sampled = "| review-prs | clean-change | haiku | 1 | 2026-01-01 | agrees |"
+        saved = RESULTS_TEXT.replace("| alpha | opus |", f"{beside}\n| alpha | opus |", 1)
+        saved = saved.replace("| alpha | one | opus | 1 |", f"{sampled}\n| alpha | one | opus | 1 |", 1)
+        saved += "\nWritten by hand.\n"
+        runner = self.during_a_session(lambda: self.results.write_text(saved, encoding="utf-8"))
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(runner), only=["clean-change"])
+        self.assertEqual(0, status, lines)
+        written = plain(self.results.read_text(encoding="utf-8"))
+        self.assertIn(beside, evaluation_results.results_table(written)[2])
+        self.assertTrue(written.endswith("\nWritten by hand.\n"), written)
+        self.assertIn("SAMPLE clean-change sonnet", self.output)
+
+    def test_results_that_can_no_longer_be_read_once_the_runs_are_judged_fail_by_name_and_are_kept(self) -> None:
+        for broken, reason in (("No table.\n", "needs one"), ("", "needs one"), (None, "cannot read")):
+            with self.subTest(broken=broken):
+                self.results.write_text(RESULTS_TEXT, encoding="utf-8")
+                shutil.rmtree(self.homes, ignore_errors=True)
+                change = (
+                    self.results.unlink
+                    if broken is None
+                    else functools.partial(self.results.write_text, broken, "utf-8")
+                )
+                runner = self.during_a_session(change)
+                status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(runner), only=["clean-change"])
+                self.assertEqual(1, status)
+                self.assertTrue(lines[-1].startswith("FAILED ") and reason in lines[-1], lines)
+                self.assertIn("CITATION END", self.output)
+                self.assertFalse([line for line in lines if line.startswith(("WROTE", "REMOVED"))], lines)
+                if broken is not None:
+                    self.assertEqual(broken, self.results.read_text(encoding="utf-8"))
 
     def test_a_model_none_of_whose_reviewers_ran_is_recorded_as_not_run(self) -> None:
         status, lines = self.evaluate(["--write"], self.seams(StubClaude(self, review=False, reviewer="<synthetic>")))

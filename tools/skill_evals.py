@@ -418,7 +418,7 @@ are otherwise as they are for one run:
                                                   tables cannot be read, or the home cannot be made, as in a
                                                   temporary directory another account could rename; or, last, in
                                                   place of WROTE, after the run was judged and its home kept, the
-                                                  results file cannot be written
+                                                  results file, read again then, cannot be read or written
 A run then prints, between a `CITATION BEGIN` and a `CITATION END` line, the Markdown a pull request's Validation
 section cites it with: the command, a table with one row per scenario and one column per model, each cell the
 expectations passed of those checked over every run, followed over several runs by `(<passed>/<runs> runs)`, the
@@ -657,25 +657,30 @@ class Seams:
         return self.results_root / self.results_path
 
 
-def preflight(write: bool, seams: Seams) -> tuple[str, str | None]:
-    """Claude Code's path and, with --write, the results file's text; raise ScenarioError before any run when
-    something a run needs is missing or the checkout follows another repository's pull request, and TableError when
-    the results file's tables are not as written."""
-    executable = seams.which("claude")
-    if executable is None:
-        raise ScenarioError("Claude Code (claude) is not installed")
-    refused = checkout_trust.refusal(seams.checkout)
-    if refused is not None:
-        raise ScenarioError(refused)
-    if not write:
-        return executable, None
+def results_text(seams: Seams) -> str:
+    """The results file's text as it is now; raise ScenarioError when it cannot be read, and TableError when its tables
+    are not as written."""
     try:
         text = seams.results.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:  # missing, unreadable, or not UTF-8
         raise ScenarioError(f"cannot read {seams.results}: {exc}") from exc
     results_table(text)
     samples_table(text)
-    return executable, text
+    return text
+
+
+def preflight(write: bool, seams: Seams) -> str:
+    """Claude Code's path; raise ScenarioError before any run when something a run needs is missing or the checkout
+    follows another repository's pull request, and, with --write, what results_text raises."""
+    executable = seams.which("claude")
+    if executable is None:
+        raise ScenarioError("Claude Code (claude) is not installed")
+    refused = checkout_trust.refusal(seams.checkout)
+    if refused is not None:
+        raise ScenarioError(refused)
+    if write:
+        results_text(seams)
+    return executable
 
 
 def reviewed_skills(scenarios: Sequence[Scenario]) -> list[str]:
@@ -690,7 +695,7 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
     # session starts, reads the repository a shell's `GIT_DIR` names rather than the throwaway home.
     base = without_repository_variables(os.environ if seams.environment is None else seams.environment)
     try:
-        executable, results_text = preflight(options.write, seams)
+        executable = preflight(options.write, seams)
     except (ScenarioError, TableError) as exc:
         print(f"FAILED {quote(str(exc))}")
         return 1
@@ -720,12 +725,18 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
         print(line)
     print("CITATION END")
     sample: tuple[str, str, Index] | None = None
-    if results_text is not None:
+    if options.write:
+        # Read again, since the sessions ran for as long as anyone may have saved a change to the file.
+        try:
+            text = results_text(seams)
+        except (ScenarioError, TableError) as exc:
+            print(f"FAILED {quote(str(exc))}")
+            return 1
         rows = result_rows(skill, scenarios, models, outcomes, runs, version, seams.today())
-        kept = kept_models(results_text, skill, models, outcomes)
+        kept = kept_models(text, skill, models, outcomes)
         for model in kept:
             print(f"KEPT {model}")
-        written = replace_results(results_text, skill, rows, kept)
+        written = replace_results(text, skill, rows, kept)
         sample = pick_sample(skill, scenarios, models, outcomes, written)
         if sample is None:
             print("SAMPLE none")

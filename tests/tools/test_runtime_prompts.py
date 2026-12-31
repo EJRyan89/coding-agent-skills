@@ -28,6 +28,7 @@ import atomic_file
 import file_presence
 import review_dispatch
 import review_hosts
+from filling_disk import filling_disk
 from presence_denial import denied as stat_denied
 from review_run import Services
 from test_private_folder import judged_folder_calls, recording_temporary_folders
@@ -426,6 +427,25 @@ class RuntimePromptsTestCase(unittest.TestCase):
         samples[2].chmod(0o644)
         for path in (*samples, extra):
             self.assertEqual("Stale.\n", path.read_text(encoding="utf-8"), path)
+
+    def test_a_change_that_fails_after_others_names_each_sample_already_changed(self) -> None:
+        renderers = {name: renderer({"reviewer": "Review it."}) for name in ("alpha", "beta")}
+        extra = self.root / "docs" / "runtime-prompts" / "gamma" / "old.txt"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("Gone.\n", encoding="utf-8")
+
+        first, second = (f"docs/runtime-prompts/{name}/reviewer.txt" for name in renderers)
+        with filling_disk(), self.assertRaises(runtime_prompts.RenderError) as failed:
+            runtime_prompts.write(self.root, renderers)
+        self.assertEqual(f"cannot write {second}: the disk is full; already changed: {first}", str(failed.exception))
+        refused = mock.patch.object(Path, "rmdir", side_effect=OSError("the folder is in use"))
+        with refused, self.assertRaises(runtime_prompts.RenderError) as failed:
+            runtime_prompts.write(self.root, renderers)
+        self.assertEqual(
+            "cannot remove docs/runtime-prompts/gamma: the folder is in use; already changed: "
+            f"{first}, {second}, docs/runtime-prompts/gamma/old.txt",
+            str(failed.exception),
+        )
 
     def test_an_extra_whose_read_only_question_fails_is_left_to_its_removal(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."})}

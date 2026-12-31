@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import atomic_file
 import catalogue_tests
 import file_presence
+from filling_disk import filling_disk
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
@@ -245,6 +246,30 @@ class ReaderOutputsTest(unittest.TestCase):
                     (self.root / locked).chmod(0o644)
                 for path in paths:
                     self.assertEqual("stale\n", (self.root / path).read_text(encoding="utf-8"), path)
+
+    def test_a_change_that_fails_after_others_names_each_record_already_changed(self) -> None:
+        (self.root / FORMS.with_name("beta.read.json")).write_text("{}", encoding="utf-8")
+        recorded = (entry(), Recorded("beta.read", lambda: {"one": "a\n"}, upper))
+        second, extra = RECORD.with_name("beta.read.txt").as_posix(), RECORD.with_name("gone.read.txt")
+        (self.root / extra).write_text("old\n", encoding="utf-8")
+
+        with filling_disk(), self.assertRaises(OutputError) as failed:
+            reader_outputs.write(self.root, recorded)
+        self.assertEqual(
+            f"cannot write {second}: the disk is full; already changed: {RECORD.as_posix()}", str(failed.exception)
+        )
+        unlink = Path.unlink
+
+        def in_use(path: Path, missing_ok: bool = False) -> None:
+            if path == self.root / extra:
+                raise OSError("the file is in use")
+            unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", in_use), self.assertRaises(OutputError) as failed:
+            reader_outputs.write(self.root, recorded)
+        self.assertEqual(
+            f"cannot remove {extra.as_posix()}: the file is in use; already changed: {second}", str(failed.exception)
+        )
 
     def test_an_extra_record_that_cannot_be_removed_fails(self) -> None:
         reader_outputs.write(self.root, (entry(),))

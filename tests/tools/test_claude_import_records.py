@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
+from filling_disk import filling_disk
 
 from deployer import platform_support
 from tools import claude_import_records as records
@@ -243,6 +244,21 @@ class RunTests(RecordCase):
         failure = PermissionError(errno.EACCES, "no writing here")
         with mock.patch.object(atomic_file, "refuse_unreplaceable", side_effect=[None, failure]):
             self.assertEqual("cannot write the records: [Errno 13] no writing here", self.refusal(StandIn()))
+
+    def test_a_second_write_that_fails_leaves_the_first_named_as_written(self) -> None:
+        self.record("port-acceptance.json", [("See @b.md\n", [])])
+        first, second = (self.path(name).read_bytes() for name in records.FILES)
+        lines = []
+
+        with (
+            filling_disk(),
+            self.assertRaisesRegex(records.RecordError, "^cannot write the records: the disk is full$"),
+        ):
+            for line in records.run(self.root, EXECUTABLE, writing=True, workers=2, runner=StandIn()):
+                lines.append(line)  # noqa: PERF402 - the lines made before the failure are what is checked
+        self.assertEqual(["WROTE claude-code-loads.json"], [line for line in lines if line.startswith("WROTE ")])
+        self.assertNotEqual(first, self.path("claude-code-loads.json").read_bytes())
+        self.assertEqual(second, self.path("port-acceptance.json").read_bytes())
 
     def test_every_program_starts_in_the_sandbox_signed_out(self) -> None:
         runner = StandIn()

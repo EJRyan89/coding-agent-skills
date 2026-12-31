@@ -24,11 +24,12 @@ It prints one fact per line:
   DIFFERS <file> <index> <recorded> <loaded>   a document whose recorded paths are not those that load, each a JSON
                                                array, by its place in the file, from 0
   READ <file> <documents> <differing>          every document of the file was read
-  WROTE <file>                                 --write wrote the file again
+  WROTE <file>                                 --write wrote the file again, printed as soon as it has
 
 Exit status:
   0  every document loads what its file records, or --write wrote both files
-  1  a DIFFERS line without --write, or a last line FAILED <reason>, with neither file written
+  1  a DIFFERS line without --write, or a last line FAILED <reason>, with no file written but one a WROTE line names;
+     run it again, since the two files are recorded from one version
   2  a usage error
 
 It starts Claude Code, so it is a manual step, never part of validation; "Before tagging" in docs/releasing.md says
@@ -364,13 +365,15 @@ def record_text(version: str, read: Sequence[Document]) -> str:
     return json_writer.dumps({"claude_code": version, "documents": entries}, indent=2) + "\n"
 
 
-def write(root: Path, texts: dict[str, str]) -> None:
-    """Write each record, or RecordError, raised before any is written where one cannot be."""
+def write(root: Path, texts: dict[str, str]) -> Iterator[str]:
+    """Write each record, yielding its name once it is written, or RecordError: raised before any is written where one
+    is found that cannot be, and after those already yielded when a write itself fails."""
     try:
         for name in texts:
             atomic_file.refuse_unreplaceable(root, FOLDER / name)
         for name, text in texts.items():
             atomic_file.replace_tracked(root, FOLDER / name, text)
+            yield name
     except OSError as error:
         raise RecordError(f"cannot write the records: {error}") from error
 
@@ -398,8 +401,7 @@ def run(
             yield f"READ {name} {len(read)} {len(differing)}"
             texts[name] = record_text(version, read)
     if writing:
-        write(root, texts)
-        yield from (f"WROTE {name}" for name in texts)
+        yield from (f"WROTE {name}" for name in write(root, texts))
 
 
 def main(argv: list[str] | None = None) -> int:

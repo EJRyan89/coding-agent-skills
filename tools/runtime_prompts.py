@@ -13,7 +13,8 @@ Exit status:
   0  every sample is current, with or without --write
   1  a STALE line for a missing, stale, or extra sample, --write's for one still not current after it wrote, or a last
      line FAILED <reason>
-  2  a usage error, or a FAILED line when a skill's prompts cannot be rendered or a sample cannot be read or written
+  2  a usage error, or a FAILED line when a skill's prompts cannot be rendered or a sample cannot be read or written,
+     which ends by naming each path --write had already changed
 
 A skill whose subagent reads a prompt file a script writes at runtime shows the audit nothing of that prompt in its own
 files. This tool renders the prompts of the roles it samples from the repository's fixtures, the way a fixture canary
@@ -69,7 +70,7 @@ from git_client import GitClient
 
 from tools import audit_areas, skill_evals_runs, skill_evals_scenarios
 from tools.checkout import checkout_root
-from tools.stale_lines import report
+from tools.stale_lines import already_changed, report
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = Path("docs") / "runtime-prompts"
@@ -447,12 +448,13 @@ def _removable(root: Path, expected: Mapping[Path, str]) -> tuple[list[Path], li
 
 
 @contextlib.contextmanager
-def _writing(relative: Path) -> Iterator[None]:
-    """An OSError met while a sample is written, or asked whether it can be, as the RenderError naming it."""
+def _changing(change: str, relative: Path, changed: Sequence[str]) -> Iterator[None]:
+    """An OSError met while a sample is written or removed, or asked whether it can be, as the RenderError naming it
+    and each path already `changed`."""
     try:
         yield
     except OSError as exc:
-        raise RenderError(f"cannot write {relative.as_posix()}: {exc}") from exc
+        raise RenderError(f"cannot {change} {relative.as_posix()}: {exc}{already_changed(changed)}") from exc
 
 
 def write(root: Path, renderers: Renderers | None = None) -> None:
@@ -460,25 +462,27 @@ def write(root: Path, renderers: Renderers | None = None) -> None:
     symbolic link in a sample's place, a link to nothing included, is replaced itself and never followed to create
     or change the file it leads to, and nothing is written or removed through a link at a folder on the way. A sample
     that cannot be replaced, as atomic_file.refuse_unreplaceable reads it, is a RenderError naming it before any is
-    written or removed."""
+    written or removed, and a write or a removal that fails itself is one that names each path changed before it."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     extras, emptied = _removable(root, expected)
+    changed: list[str] = []
     for relative in expected:
-        with _writing(relative):
+        with _changing("write", relative, changed):
             atomic_file.refuse_unreplaceable(root, relative)
     for relative, text in expected.items():
-        with _writing(relative):
+        with _changing("write", relative, changed):
             atomic_file.replace_tracked(root, relative, text)
+        changed.append(relative.as_posix())
     # Each extra file, then each folder left empty, the deepest first.
     for path in [*extras, *reversed(emptied)]:
-        try:
-            atomic_file.refuse_linked_folders(root, path.relative_to(root))
+        relative = path.relative_to(root)
+        with _changing("remove", relative, changed):
+            atomic_file.refuse_linked_folders(root, relative)
             if path in extras:
                 path.unlink()
             else:
                 path.rmdir()
-        except OSError as exc:
-            raise RenderError(f"cannot remove {path.relative_to(root).as_posix()}: {exc}") from exc
+        changed.append(relative.as_posix())
 
 
 def main(argv: list[str] | None = None) -> int:
