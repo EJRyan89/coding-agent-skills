@@ -932,8 +932,7 @@ def _outside_claim_span(name: str, text: str) -> str:
 
 def unknown_workflow_problems(directory: Path, known: Collection[str]) -> list[str]:
     """Every entry of the workflows directory the policy does not know by name, which GitHub may run unguarded, and
-    every known workflow the directory lacks. The AppleDouble sidecars macOS writes beside each workflow on a FAT,
-    exFAT, or SMB volume are no workflow, and `file_presence.listed` leaves them out."""
+    every known workflow the directory lacks. What `file_presence.listed` leaves out is no workflow."""
     entries = (
         {entry.name for entry in file_presence.listed(directory)} if file_presence.is_directory(directory) else set()
     )

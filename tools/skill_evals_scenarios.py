@@ -1106,10 +1106,9 @@ def _raise(error: OSError) -> None:
 
 
 def _files_below(folder: Path) -> list[Path]:
-    """Every entry below `folder` that is not a folder, sorted, or none when nothing is at `folder`, but the AppleDouble
-    sidecars macOS writes beside each file on a FAT, exFAT, or SMB volume, which `file_presence.listed` leaves out of
-    each folder's listing. Raise ScenarioError for a folder it cannot examine or list, or a file in its place: os.walk
-    raises there, where rglob would match nothing."""
+    """Every entry below `folder` that is not a folder, sorted, or none when nothing is at `folder`, but what
+    `file_presence.listed` leaves out. Raise ScenarioError for a folder it cannot examine or list, or a file in its
+    place: os.walk raises there, where rglob would match nothing."""
     found: list[Path] = []
     try:
         if not file_presence.is_directory(folder):

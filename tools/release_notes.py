@@ -115,7 +115,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
 import file_presence
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, GitResult, nul_records, output_lines
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from hidden_comments import without_hidden_comments
@@ -348,7 +348,7 @@ def git_output(root: Path, *arguments: str) -> str:
     run or exits nonzero."""
     completed = git(root, *arguments)
     if completed.returncode != 0:
-        reason = flat_text(completed.stderr) or f"exit code {stated_exit(completed.returncode)}"
+        reason = reason_line(completed.stderr) or f"exit code {stated_exit(completed.returncode)}"
         raise ReleaseNotesError(f"git {' '.join(arguments)} failed: {reason}")
     return completed.stdout
 

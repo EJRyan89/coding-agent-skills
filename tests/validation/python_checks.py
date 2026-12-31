@@ -5574,8 +5574,8 @@ def _untracked_refusal(elements: Sequence[ast.expr]) -> str | None:
     else:
         return None
     return (
-        f"lists a checkout's untracked files with {listing}, which names each AppleDouble sidecar macOS writes on a "
-        "FAT, exFAT, or SMB volume as a file; call git_worktrees.changes or git_worktrees.untracked_files, or "
+        f"lists a checkout's untracked files with {listing}, which names as files the system's own that "
+        "file_presence.listed leaves out; call git_worktrees.changes or git_worktrees.untracked_files, or "
         f"validation_support.untracked_paths in validation, or {UNTRACKED_FILTER} on the names in the same function, "
         f"or state why in {UNTRACKED_ALLOWANCE}"
     )

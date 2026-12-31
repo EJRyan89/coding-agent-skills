@@ -30,12 +30,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 import premerge_review
 import shepherd_pull_requests as shepherd
 import whole_number
-from fixture_template import FixtureTemplate, remove_tree, repository_shape
+from fixture_template import FixtureTemplate, repository_shape
 from git_client import GitClient, GitError, GitResult, subcommand, subprocess_runner
 from git_worktrees import list_worktrees
 from github_client import Backoff, CommandResult, GitHubClient, GitHubError
 from review_records import RecordError
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
+from tree_removal import remove_tree
 
 # Imported by name, since mypy checks this folder from inside it, where the deployer the pool imports does not resolve;
 # the runner, whose report the script reads, likewise.

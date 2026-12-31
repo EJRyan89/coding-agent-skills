@@ -638,8 +638,7 @@ def _discover_agents(paths: Paths) -> dict[str, Path]:
         raise os_error(exc, "read the agents folder") from exc
     _reject_links(root)
     agents: dict[str, Path] = {}
-    # file_presence.listed leaves out the AppleDouble sidecar `._<agent>.md` macOS writes beside each definition on a
-    # FAT, exFAT, or SMB volume, which is no entry of the folder's.
+    # What file_presence.listed leaves out is the system's file, no entry of the folder's.
     for entry in sorted(file_presence.listed(root), key=lambda path: path.name):
         shown = platform_support.normalize(entry)
         # An entry whose stat fails is refused with its reason, never as something other than an agent definition.
@@ -728,13 +727,12 @@ def _is_source_folder(folder: Path, step: str) -> bool:
 def _metadata_files(meta_dir: Path) -> list[Path]:
     """deploy-meta's *.json files, sorted, or none when there is no deploy-meta. It is listed with
     `file_presence.listed`, whose listing error raises, where Path.glob answers a folder it cannot list with no
-    entries, which would drop every skill from the source and remove each deployed one, and which leaves out the
-    AppleDouble sidecar `._<skill>.json` macOS writes beside a metadata file on a FAT, exFAT, or SMB volume. The suffix
-    is matched in any case, and a file whose suffix is spelled otherwise is refused, which one platform would read and
-    the other pass over. An entry that is not a regular file is passed over, and one whose stat fails raises its
-    OSError. A link at deploy-meta, judged before its presence, which follows one, or anywhere in it, judged once its
-    own listing has refused a folder it cannot list, is refused before any entry is read, so is_metadata_file never
-    follows one here, and a file in deploy-meta's place is refused as what the tree holds (`_is_source_folder`)."""
+    entries, which would drop every skill from the source and remove each deployed one. The suffix is matched in any
+    case, and a file whose suffix is spelled otherwise is refused, which one platform would read and the other pass
+    over. An entry that is not a regular file is passed over, and one whose stat fails raises its OSError. A link at
+    deploy-meta, judged before its presence, which follows one, or anywhere in it, judged once its own listing has
+    refused a folder it cannot list, is refused before any entry is read, so is_metadata_file never follows one here,
+    and a file in deploy-meta's place is refused as what the tree holds (`_is_source_folder`)."""
     _refuse_link(meta_dir)
     if not _is_source_folder(meta_dir, METADATA_FOLDER_STEP):
         return []
