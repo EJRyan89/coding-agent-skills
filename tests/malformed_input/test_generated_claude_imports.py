@@ -16,7 +16,7 @@ unknown. This suite holds it from three sides:
   the reader names every path Claude Code loads as loading or unknown, and loads none it does not. The number of
   port-acceptance.json's documents is pinned, so an emptied or shortened file fails rather than passing with nothing to
   read, and both files name the newest Claude Code the README's supported-runtimes table names, so a README that raises
-  it fails until both are read again with that version.
+  it fails until tools/claude_import_records.py writes both again with that version.
 - The generated property: any text joined from the pieces of Markdown's blocks and the characters JavaScript and Python
   read apart is read without raising, and each import the reader places is written in the text as it names it.
 

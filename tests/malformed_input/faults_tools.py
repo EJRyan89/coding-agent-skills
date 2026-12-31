@@ -542,6 +542,12 @@ DRIVERS: list[Driver] = [
     ),
 ]
 NOT_RUN: dict[str, str] = {
+    "tools/claude_import_records.py": (
+        "refuses on every platform but macOS before it reads anything, and there starts sandbox-exec, which the "
+        "harness stops as any program but git and the process probe /bin/ps; "
+        "tests/tools/test_claude_import_records.py drives its records in another shape, its refused writes, "
+        "and the runs that fail"
+    ),
     "tools/deployable_report.py pin": (
         "reads no file and runs no git or gh through the clients: it starts the program --program names for its "
         "--version through platform_support.run_tool, which the harness stops for any program but git and the "

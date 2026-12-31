@@ -81,7 +81,7 @@ import argparse
 import os
 import re
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -254,11 +254,11 @@ def without_gh(search_path: str, executable: str) -> str:
     return os.pathsep.join(kept)
 
 
-def signed_out(home: Path, executable: str) -> dict[str, str]:
+def signed_out(home: Path, executable: str, base: Mapping[str, str] | None = None) -> dict[str, str]:
     """An environment in which no runtime finds a sign-in or reaches a model: the variables a program needs to start,
-    a PATH without GitHub CLI, every home and runtime configuration folder inside `home`, every request through
-    UNREACHABLE_PROXY, and Copilot CLI on the version installed."""
-    environment = platform_support.signed_out_environment(os.environ, home)
+    taken from `base` or this process, a PATH without GitHub CLI, every home and runtime configuration folder inside
+    `home`, every request through UNREACHABLE_PROXY, and Copilot CLI on the version installed."""
+    environment = platform_support.signed_out_environment(os.environ if base is None else base, home)
     environment["PATH"] = without_gh(environment.get("PATH", ""), executable)
     folders = {name: home / folder for name, folder in CONFIGURATION_FOLDERS.items()}
     for folder in folders.values():
@@ -302,6 +302,7 @@ def claude_lines(executable: str, root: Path, environment: dict[str, str]) -> li
         ),
         "plugin-canary-list": plugin_canary.list_command(executable),
         "plugin-canary-details": plugin_canary.details_command(executable, identifier),
+        "import-records": claude_stream.context_command(executable),
     }
     aliases = [
         CommandLine(

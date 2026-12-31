@@ -194,6 +194,11 @@ NOT_HELD: dict[str, str] = {
     "new_skill.scaffold": SCAFFOLD,
     "new_skill._remove_scaffold": SCAFFOLD,
     "new_skill.scaffold_repository": SCAFFOLD,
+    "claude_import_records.write": (
+        "writes both files only after running Claude Code on every document, and the harness stops a run that starts "
+        "any program but git; it asks atomic_file.refuse_unreplaceable of each before the first, which "
+        "test_claude_import_records.py holds"
+    ),
     "record_job_seconds.main": ONE_TRACKED,
     "release_notes.main": ONE_TRACKED,
     "runtime_prompts.write": (
