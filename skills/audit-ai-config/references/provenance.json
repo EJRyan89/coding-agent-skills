@@ -372,6 +372,9 @@
         "passage": "A project's shared MCP servers live in .mcp.json at the repository root, under mcpServers, each with a command for a stdio server or a url and a type of http, sse, or ws for a remote one. Claude Code reads an entry with no type as stdio, so it skips one with a url and no type, and it also skips a type sdk entry and a server with a reserved built-in name."
       },
       {
+        "decision": "The other .mcp.json servers Claude Code skips, which its MCP page does not name, are the ones its own claude mcp list command reports as skipped, as check 6 of references/audit-policy.md records them: a type it does not know, a type without its command or url, and a field it reads for that type, args, env, headers, headersHelper, alwaysLoad, timeout, or oauth, whose value it does not take."
+      },
+      {
         "page": "https://learn.chatgpt.com/docs/config-file/config-reference",
         "passage": "Codex reads MCP servers from mcp_servers tables in config.toml: a stdio server by its command, args, and env, and a streamable HTTP server by its url."
       },

@@ -797,6 +797,22 @@ class HandshakeTests(unittest.TestCase):
             (0, ["SKIPPED events source=.codex/config.toml transport=sse"]), self._run("--server", "events")
         )
 
+    def test_a_server_only_claude_code_skips_is_a_config_error_and_still_started(self) -> None:
+        # Copilot CLI reads .mcp.json too and takes a local server, so the server's answer still counts.
+        self._write(".mcp.json", "mcpServers", {"demo": {**self._stdio("ok"), "type": "local"}})
+        code, lines = self._run()
+        self.assertEqual(1, code, lines)
+        self.assertEqual(2, len(lines), lines)
+        self.assertTrue(
+            lines[0].startswith("CONFIG_ERROR .mcp.json Server 'demo': Claude Code does not know the type 'local'"),
+            lines,
+        )
+        self.assertEqual("HANDSHAKE_OK demo source=.mcp.json protocol=2025-06-18 tools=2", lines[1])
+        # In the file Claude Code does not read, the same server has no problem.
+        (self.root / ".mcp.json").unlink()
+        self._write(".github/mcp.json", "mcpServers", {"demo": {**self._stdio("ok"), "type": "local"}})
+        self.assertEqual((0, ["HANDSHAKE_OK demo source=.github/mcp.json protocol=2025-06-18 tools=2"]), self._run())
+
     def test_a_config_with_comments_is_read_where_its_runtime_takes_them(self) -> None:
         entry = '{\n  // ours\n  "KEY": {"docs": {"type": "http", "url": "https://example.invalid/mcp"},},\n}\n'
         for rel, key in ((".github/mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
@@ -1019,6 +1035,9 @@ class HandshakeTests(unittest.TestCase):
                             "CONFIG_ERROR .mcp.json Server 'a HANDSHAKE_OK fake': must have 'command' (STDIO/local) or "
                             "'url' (HTTP/SSE)",
                             "CONFIG_WARNING .mcp.json Server 'n NO_SERVERS': entry must be an object, got str",
+                            "CONFIG_ERROR .mcp.json Server 'c': Claude Code does not know the type 'x HANDSHAKE_OK "
+                            'typed\' and skips the server; its types are "stdio" for a \'command\' and "http", '
+                            '"sse", and "ws" for a \'url\', matched as written',
                             "SKIPPED a HANDSHAKE_OK fake source=.mcp.json transport=unknown",
                             "HANDSHAKE_FAILED b source=.mcp.json command not found: nope NO_SERVERS",
                             "SKIPPED c source=.mcp.json transport=x handshake_ok typed",
