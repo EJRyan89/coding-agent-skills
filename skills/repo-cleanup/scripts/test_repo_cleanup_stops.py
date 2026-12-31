@@ -19,7 +19,16 @@ import git_client
 import repo_cleanup as rc
 from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
-from test_repo_cleanup import GIT_CONFIG, REMOTE_URL, SweepFixture, build_template, facts, git, refusing_branch_deletion
+from test_repo_cleanup import (
+    GIT_CONFIG,
+    REMOTE_URL,
+    SweepFixture,
+    build_template,
+    deletes_branch,
+    facts,
+    git,
+    refusing_branch_deletion,
+)
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -34,15 +43,15 @@ class StopAndRefusalTests(SweepFixture):
     """A run that stopped or that Git refused is reported as itself, and only an offered branch is deleted."""
 
     def test_a_branch_that_moves_as_git_refuses_its_deletion_is_kept_as_moved(self) -> None:
-        # git branch -d refuses a branch whose tip moved to a commit the default branch lacks; the moved branch is
-        # kept, as a branch that moved before the deletion is, so nothing of the user's is lost.
+        # Git refuses to delete a branch whose tip moved; the moved branch is kept, as a branch that moved before the
+        # deletion is, so nothing of the user's is lost.
         self.finished_branch("done")
 
         def moving(command: Sequence[str], timeout: float) -> GitResult:
-            if "branch" in command and "-d" in command and "done" in command:
+            if deletes_branch(command, "done"):
                 moved = git(self.clone, "commit-tree", "done^{tree}", "-p", "done", "-m", "new work")
                 git(self.clone, "update-ref", "refs/heads/done", moved)
-                return GitResult(1, "", "error: the branch 'done' is not fully merged\n")
+                return GitResult(1, "", "error: cannot lock ref 'refs/heads/done': is at another commit\n")
             return git_client.subprocess_runner(command, timeout)
 
         code, lines = self.sweep(rc.Services(git=GitClient(moving), gh=self.github))
@@ -108,7 +117,7 @@ class StopAndRefusalTests(SweepFixture):
         plan = (self.root / "plans" / "my repo.json").as_posix()
 
         def failing(command: Sequence[str], timeout: float) -> GitResult:
-            if "branch" in command and "-d" in command:
+            if deletes_branch(command, "scratch"):
                 raise GitError("git vanished", kind="execution")
             return git_client.subprocess_runner(command, timeout)
 

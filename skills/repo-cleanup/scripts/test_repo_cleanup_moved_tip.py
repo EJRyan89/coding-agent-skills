@@ -1,0 +1,313 @@
+"""A commit made while a sweep or a confirmation runs is never lost with its branch, and a branch that Git still uses,
+or whose settings outlive it, is handled as git branch -D handles it."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import override
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+import git_client
+import repo_cleanup as rc
+from git_client import GitClient, GitResult
+from test_repo_cleanup import GIT_CONFIG, Fixture, build_template, deletes_branch, facts, git
+
+# The settings conftest.py adds to the global configuration of every home this suite's git runs in.
+git_config = GIT_CONFIG
+
+
+def setUpModule() -> None:
+    build_template()
+
+
+def removes_worktree(command: Sequence[str]) -> bool:
+    return "worktree" in command and "remove" in command
+
+
+def lists_ignored(command: Sequence[str]) -> bool:
+    return any(argument.startswith("--ignored") for argument in command)
+
+
+class MovedTipCase(Fixture):
+    """A repository in which another program commits just before one of the cleanup's own git commands."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.services = rc.Services(gh=self.github)
+
+    def before(self, matches: Callable[[Sequence[str]], bool], act: Callable[[], object]) -> list[int]:
+        """Run `act` once, just before the first git command `matches` names; the list holds an entry once it ran."""
+        ran: list[int] = []
+
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            if not ran and matches(command):
+                ran.append(1)
+                act()
+            return git_client.subprocess_runner(command, timeout)
+
+        self.services = rc.Services(git=GitClient(runner), gh=self.github)
+        return ran
+
+    @override
+    def invoke(self, *arguments: str) -> tuple[int, list[str]]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = rc.main(list(arguments), self.services)
+        return code, output.getvalue().splitlines()
+
+    @override
+    def apply(self) -> tuple[int, list[str]]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            accepted = rc.apply(str(self.plan_file), self.services)
+        return int(not accepted), output.getvalue().splitlines()
+
+    def planned(self, *, skip_checkout: bool = False) -> None:
+        finished, lines = self.sync(skip_checkout)
+        self.assertIsInstance(finished, dict, lines)
+        self.plan()
+
+    def linked(self, name: str) -> Path:
+        tree = self.area / f"{name} wt"
+        git(self.clone, "worktree", "add", "--quiet", str(tree), name)
+        return tree
+
+
+class CommitWhileDeletingTests(MovedTipCase):
+    def assert_kept(self, name: str, before: str, code: int, lines: list[str]) -> None:
+        """The branch holds the commit made meanwhile, and the run says it moved, which is no failure."""
+        tip = self.tip(name)
+        self.assertIsNotNone(tip, lines)
+        self.assertEqual(before, git(self.clone, "rev-parse", f"{tip}^"))
+        self.assertEqual((0, [[name, "moved"]]), (code, facts(lines, "PRESERVED")), lines)
+        self.assertEqual([], facts(lines, "DELETED"))
+
+    def test_a_squash_merged_branch_keeps_a_commit_made_as_it_is_deleted(self) -> None:
+        tip = self.finished_branch("topic", merged=False)
+        self.planned()
+        ran = self.before(lambda command: deletes_branch(command, "topic"), lambda: self.commit_locally("topic"))
+        code, lines = self.apply()
+        self.assertTrue(ran)
+        self.assert_kept("topic", tip, code, lines)
+
+    def test_a_worktree_s_branch_keeps_a_commit_made_as_the_worktree_is_removed(self) -> None:
+        tip = self.finished_branch("topic", merged=False)
+        tree = self.linked("topic")
+        self.planned()
+        ran = self.before(removes_worktree, lambda: self.commit(tree, "late work"))
+        code, lines = self.apply()
+        self.assertTrue(ran)
+        self.assert_kept("topic", tip, code, lines)
+        self.assertEqual(1, len(facts(lines, "REMOVED")))
+
+    def test_a_worktree_that_moves_while_it_is_checked_is_kept_with_its_branch(self) -> None:
+        tip = self.finished_branch("topic", merged=False)
+        tree = self.linked("topic")
+        self.planned()
+        ran = self.before(lists_ignored, lambda: self.commit(tree, "late work"))
+        code, lines = self.apply()
+        self.assertTrue(ran)
+        self.assert_kept("topic", tip, code, lines)
+        self.assertTrue(tree.is_dir(), "a worktree someone is working in stays")
+
+    def test_a_confirmed_branch_keeps_a_commit_made_as_it_is_deleted(self) -> None:
+        git(self.clone, "switch", "--quiet", "-c", "work", "main")
+        tip = self.commit(self.clone, "unpublished work")
+        git(self.clone, "switch", "--quiet", "main")
+        self.planned()
+        self.apply()
+        _, lines = self.confirm("delete-local", "work")
+        self.assertEqual([["work", tip]], facts(lines, "UNMERGED"))
+        ran = self.before(lambda command: deletes_branch(command, "work"), lambda: self.commit_locally("work"))
+        code, lines = self.confirm("force-delete", "work")
+        self.assertTrue(ran)
+        self.assert_kept("work", tip, code, lines)
+
+    def test_a_branch_the_default_branch_holds_keeps_a_commit_made_as_it_is_deleted(self) -> None:
+        # The clone is on another branch, whose HEAD does not hold the merged one.
+        git(self.clone, "switch", "--quiet", "-c", "elsewhere", "main")
+        tip = self.finished_branch("topic")
+        self.planned(skip_checkout=True)
+        ran = self.before(lambda command: deletes_branch(command, "topic"), lambda: self.commit_locally("topic"))
+        code, lines = self.apply()
+        self.assertTrue(ran)
+        self.assert_kept("topic", tip, code, lines)
+
+    def test_a_confirmed_worktree_that_moves_while_it_is_checked_is_kept(self) -> None:
+        git(self.clone, "branch", "scratch", "main")
+        tip = self.tip("scratch") or ""
+        tree = self.linked("scratch")
+        self.planned()
+        self.apply()
+        ran = self.before(lists_ignored, lambda: self.commit(tree, "late work"))
+        code, lines = self.confirm("delete-local", "scratch")
+        self.assertTrue(ran)
+        self.assert_kept("scratch", tip, code, lines)
+        self.assertTrue(tree.is_dir())
+
+    def test_a_detached_worktree_that_moves_while_it_is_checked_is_kept(self) -> None:
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.planned()
+        self.apply()
+        ran = self.before(lists_ignored, lambda: self.commit(tree, "late work"))
+        code, lines = self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", str(tree))
+        self.assertTrue(ran)
+        self.assertEqual((0, ["moved"]), (code, [fields[1] for fields in facts(lines, "PRESERVED")]), lines)
+        self.assertEqual("late work", git(tree, "log", "-1", "--format=%s"))
+
+
+class BranchInUseTests(MovedTipCase):
+    """A branch an operation under way in some worktree returns to is kept, though no worktree has it checked out."""
+
+    def conflicting(self, name: str) -> str:
+        """A finished, unmerged branch whose one change conflicts with one the default branch has."""
+        git(self.clone, "switch", "--quiet", "-c", name, "main")
+        (self.clone / "both.txt").write_text(f"{name}\n", encoding="utf-8")
+        git(self.clone, "add", "both.txt")
+        tip = self.commit(self.clone, f"{name} work")
+        git(self.clone, "push", "--quiet", "-u", "origin", name)
+        git(self.clone, "switch", "--quiet", "main")
+        self.delete_remotely(name)
+        self.github.pull(name, "MERGED", tip)
+        return tip
+
+    def upstream_conflict(self) -> None:
+        (self.other / "both.txt").write_text("upstream\n", encoding="utf-8")
+        git(self.other, "add", "both.txt")
+        self.commit(self.other, "upstream work")
+        git(self.other, "push", "--quiet", "origin", "main")
+        git(self.clone, "fetch", "--quiet", "origin", "main")
+
+    def stopped(self, tree: Path, *arguments: str) -> None:
+        """Run a git command that stops on a conflict."""
+        result = subprocess.run(["git", "-C", str(tree), *arguments], capture_output=True, text=True, encoding="utf-8")
+        self.assertNotEqual(0, result.returncode, result.stdout)
+
+    def assert_in_use(self, name: str, tip: str) -> None:
+        self.planned()
+        code, lines = self.apply()
+        self.assertEqual((1, tip, []), (code, self.tip(name), facts(lines, "DELETED")), lines)
+        ((kept, why),) = facts(lines, "PRESERVED")
+        self.assertEqual(name, kept)
+        self.assertTrue(why.startswith("a worktree may be using it: "), why)
+
+    def test_a_branch_a_paused_rebase_returns_to_is_kept(self) -> None:
+        tip = self.conflicting("topic")
+        self.upstream_conflict()
+        self.stopped(self.linked("topic"), "rebase", "origin/main")
+        self.assert_in_use("topic", tip)
+
+    def test_a_branch_a_paused_rebase_updates_is_kept(self) -> None:
+        tip = self.conflicting("lower")
+        self.upstream_conflict()
+        tree = self.area / "upper wt"
+        git(self.clone, "worktree", "add", "--quiet", "-b", "upper", str(tree), "lower")
+        self.commit(tree, "upper work")
+        self.stopped(tree, "rebase", "--update-refs", "origin/main")
+        self.assert_in_use("lower", tip)
+
+    def test_a_branch_a_bisect_returns_to_is_kept(self) -> None:
+        self.push_branch("topic")
+        tree = self.linked("topic")
+        self.commit(tree, "second")
+        tip = self.commit(tree, "third")
+        git(tree, "push", "--quiet", "origin", "topic")
+        self.delete_remotely("topic")
+        self.github.pull("topic", "MERGED", tip)
+        git(tree, "bisect", "start", "topic", "main")
+        self.assert_in_use("topic", tip)
+
+
+class DeletionTests(MovedTipCase):
+    """What deleting a branch at its tip does besides, on a branch the user chose to delete."""
+
+    def offered(self, *names: str) -> None:
+        for name in names:
+            git(self.clone, "branch", name, "main")
+        self.planned()
+        self.apply()
+
+    def settings(self) -> list[str]:
+        return git(self.clone, "config", "--local", "--name-only", "--list").splitlines()
+
+    def test_the_question_whether_a_branch_is_in_use_follows_no_setting_and_starts_no_hook(self) -> None:
+        self.offered("scratch")
+        for key, value in {
+            "fetch.prune": "true",
+            "fetch.pruneTags": "true",
+            "fetch.recurseSubmodules": "true",
+            "fetch.writeCommitGraph": "true",
+            "remote.origin.tagOpt": "--tags",
+            "protocol.file.allow": "never",
+        }.items():
+            git(self.clone, "config", key, value)
+        git(self.clone, "tag", "mine", "main")
+        head = self.clone / ".git" / "FETCH_HEAD"
+        head.unlink(missing_ok=True)
+        others = git(self.clone, "for-each-ref", "--exclude=refs/heads/scratch")
+        log = self.root / "hook log"
+        hook = self.clone / ".git" / "hooks" / "reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f'#!/bin/sh\n{{ echo "$1"; cat; }} >>"{log.as_posix()}"\n', encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        git(self.clone, "config", "core.hooksPath", hook.parent.as_posix())
+        code, lines = self.confirm("delete-local", "scratch")
+        self.assertEqual((0, [["scratch"]]), (code, facts(lines, "DELETED")), lines)
+        self.assertEqual(others, git(self.clone, "for-each-ref"))
+        self.assertFalse(head.exists())
+        told = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(1, told.count("committed"), "the user's hook hears of the deletion alone")
+        self.assertTrue(told[told.index("committed") + 1].endswith(" refs/heads/scratch"), told)
+
+    def test_a_deleted_branch_s_settings_go_with_it_and_no_other_s(self) -> None:
+        self.offered("topic", "topic.next", "plain", "plain.next")
+        for name in ("topic", "topic.next", "plain.next"):
+            git(self.clone, "config", f"branch.{name}.description", "notes")
+        code, lines = self.confirm("delete-local", "topic", "plain")
+        self.assertEqual((0, [["topic"], ["plain"]]), (code, facts(lines, "DELETED")), lines)
+        self.assertEqual(
+            {"branch.topic.next.description", "branch.plain.next.description"},
+            {key for key in self.settings() if key.endswith(".description")},
+        )
+
+    def test_settings_git_cannot_remove_are_reported_beside_the_deletion(self) -> None:
+        self.offered("topic")
+        git(self.clone, "config", "branch.topic.description", "notes")
+        lock = self.clone / ".git" / "config.lock"
+        lock.touch()
+        code, lines = self.confirm("delete-local", "topic")
+        self.assertEqual((1, [["topic"]]), (code, facts(lines, "DELETED")), lines)
+        ((kept, why),) = facts(lines, "PRESERVED")
+        self.assertEqual("topic", kept)
+        self.assertTrue(why.startswith("deleted, but its settings in Git's configuration stay: "), why)
+        self.assertIsNone(self.tip("topic"))
+        lock.unlink()
+        code, lines = self.confirm("delete-local", "topic")
+        self.assertEqual((0, [["topic"]]), (code, facts(lines, "ALREADY_DELETED")), lines)
+
+    def test_a_symbolic_branch_is_deleted_and_never_the_branch_it_points_at(self) -> None:
+        git(self.clone, "branch", "target", "main")
+        git(self.clone, "symbolic-ref", "refs/heads/alias", "refs/heads/target")
+        self.offered()
+        code, lines = self.confirm("delete-local", "alias")
+        self.assertEqual((0, [["alias"]]), (code, facts(lines, "DELETED")), lines)
+        self.assertEqual((None, git(self.clone, "rev-parse", "main")), (self.tip("alias"), self.tip("target")))
+
+    def test_a_branch_whose_ref_is_locked_is_kept_with_git_s_reason(self) -> None:
+        self.offered("scratch")
+        (self.clone / ".git" / "refs" / "heads" / "scratch.lock").touch()
+        code, lines = self.confirm("delete-local", "scratch")
+        self.assertEqual((1, []), (code, facts(lines, "DELETED")), lines)
+        ((kept, why),) = facts(lines, "PRESERVED")
+        self.assertEqual("scratch", kept)
+        self.assertIn("refs/heads/scratch", why)
+        self.assertIsNotNone(self.tip("scratch"))
