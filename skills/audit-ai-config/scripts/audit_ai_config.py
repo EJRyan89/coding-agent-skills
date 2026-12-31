@@ -5276,8 +5276,10 @@ def _length_finding(rel: str, loaded: str) -> list[Finding]:
     ]
 
 
+# Asks whether a file is at an import's path: None for one that leads outside the repository, which is not examined.
+Presence = Callable[[str], bool | None]
 # What a finding says of an import, given its path and how to ask whether a file is at one, or None for no finding.
-ImportMessage = Callable[[str, Callable[[str], bool]], str | None]
+ImportMessage = Callable[[str, Presence], str | None]
 
 
 def _punctuation_note(name: str) -> str:
@@ -5301,15 +5303,15 @@ def _folder_message(name: str) -> str:
     return f"Import {_as_written(name)} names a folder, and Claude Code loads nothing for one; name each file to import"
 
 
-def _loading_message(name: str, there: Callable[[str], bool]) -> str | None:
-    if there(name):
+def _loading_message(name: str, there: Presence) -> str | None:
+    if there(name) is not False:
         return None
     return f"Import {_as_written(name)} names no file, so nothing loads for it{_punctuation_note(name)}"
 
 
-def _unknown_message(name: str, there: Callable[[str], bool]) -> str | None:
+def _unknown_message(name: str, there: Presence) -> str | None:
     """An import that may not load is said to name no file only if it loads."""
-    if there(name):
+    if there(name) is not False:
         return None
     return (
         f"Import {_as_written(name)} stands where the audit does not read the Markdown as Claude Code's lexer may, so "
@@ -5317,29 +5319,38 @@ def _unknown_message(name: str, there: Callable[[str], bool]) -> str | None:
     )
 
 
-def _unsure_message(name: str, there: Callable[[str], bool]) -> str | None:
+def _unsure_message(name: str, there: Presence) -> str | None:
     """What each release does with an import whose name's ending leaves unknown whether it loads (`_import_kind`)."""
     written, ending = _as_written(name), _escaped(_import_ending(name))
     bare = name.rstrip(IMPORT_MARKS)
     marks = name[len(bare) :]
-    if _import_kind(name) == "marked":
-        if there(bare):
-            return (
-                f"Import {written} ends in '{marks}': newer Claude Code releases drop the mark and load the file, "
-                "older ones load nothing; put a space before the mark"
-            )
-        if there(name):
-            return (
-                f"Import {written} ends in '{marks}': newer Claude Code releases drop the mark and find no file, and "
-                f"older ones never load a file whose name ends in '{ending}', so nothing loads for it"
-            )
+    marked = _import_kind(name) == "marked"
+    found = there(bare if marked else name)
+    outside = "leads outside the repository, so it was not examined"
+    held = "," if found else ", if one is there, and"
+    ends = f"ends in '{marks}'" if found else f"ends in '{marks}' and {outside}"
+    if marked and found is not False:
+        return (
+            f"Import {written} {ends}: newer Claude Code releases drop the mark and load the file{held} "
+            "older ones load nothing; put a space before the mark"
+        )
+    if marked and there(name) is not False:
+        return (
+            f"Import {written} ends in '{marks}': newer Claude Code releases drop the mark and find no file, and older "
+            f"ones never load a file whose name ends in '{ending}', so nothing loads for it"
+        )
+    if marked:
         return f"Import {written} names no file, with or without the '{marks}' it ends with, so nothing loads for it"
-    if not there(name):
+    if found is False:
         return _loading_message(name, there)
     if marks and not ending:
         return (
-            f"Import {written} ends in '{marks}': older Claude Code releases load the file of that name, newer ones "
-            "load nothing"
+            f"Import {written} {ends}: older Claude Code releases load the file of that name{held} "
+            "newer ones load nothing"
+        )
+    if found is None:
+        return (
+            f"Import {written} {outside}, and whether Claude Code loads a file whose name ends in '{ending}' is unknown"
         )
     return f"Import {written} names a file whose name ends in '{ending}', and whether Claude Code loads one is unknown"
 
@@ -5348,16 +5359,16 @@ def _missing_imports(
     root: Path, rel: str, imports: list[str], message_of: ImportMessage = _loading_message
 ) -> list[Finding]:
     """That an import a CLAUDE.md names is a folder, or what `message_of` says of it, given how to ask whether a file is
-    at a path. A name with no folder, extension, or space, such as a handle, is taken for a path only where a folder is
-    at it; a space comes only from an escaped one, which only a path holds. An import outside the repository is not
-    read, and counts as there. A path holding a control character or a line separator, such as NUL, which no file name
-    can hold and the probe would raise on, or ESC, is reported as not examined before anything looks for it, its
-    characters escaped."""
+    at a path (`Presence`). A name with no folder, extension, or space, such as a handle, is taken for a path only where
+    a folder is at it; a space comes only from an escaped one, which only a path holds. A path holding a control
+    character or a line separator, such as NUL, which no file name can hold and the probe would raise on, or ESC, is
+    reported as not examined before anything looks for it, its characters escaped."""
     base = (root / rel).parent
 
-    def there(path: str) -> bool:
-        outside = path.startswith(("~", "/")) or leaves_root(root, base / path)
-        return outside or (anything_at(root, base / path) and not _names_folder(root, rel, path))
+    def there(path: str) -> bool | None:
+        if path.startswith(("~", "/")) or leaves_root(root, base / path):
+            return None
+        return anything_at(root, base / path) and not _names_folder(root, rel, path)
 
     findings: list[Finding] = []
     for name in imports:

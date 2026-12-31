@@ -1970,6 +1970,12 @@
     {
       "text": "- Use `cat @a.md, @b.png c`\n\nSee *@c.md,*\n\n> @d.md, @e.png\n",
       "loads": []
+    },
+    {
+      "text": "[x]: /u\n@docs/a<!-- c -->.md\n",
+      "loads": [
+        "docs/a"
+      ]
     }
   ]
 }

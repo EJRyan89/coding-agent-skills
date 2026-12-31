@@ -940,3 +940,5 @@ unknown: ["a.md", "b"]
 unknown: ["a.md", "c.md", "c.md,*", "d.md"]
 unknown_checked: ["a.md", "d.md"]
 never: ["e.png"]
+== #4818 a path a comment is written in
+unknown: ["docs/a", "docs/a<", "docs/a<!--", "docs/a.md"]

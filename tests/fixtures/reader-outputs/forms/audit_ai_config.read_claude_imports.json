@@ -105,5 +105,6 @@
   "#4818 other punctuation after .md": "@a.md\" @b.md' @c.md> @d.md* @e.md` @f.md_ @g.md*,\n",
   "#4818 marks after a name with no ending": "@Makefile, @a) @b), @c. @.env,\n",
   "#4818 an escaped space at a path's end": "See @a.md\\  and @b\\ \n",
-  "#4818 a mark after an import in code, in emphasis, and in a blockquote": "- Use `cat @a.md, @b.png c`\n\nSee *@c.md,*\n\n> @d.md, @e.png\n"
+  "#4818 a mark after an import in code, in emphasis, and in a blockquote": "- Use `cat @a.md, @b.png c`\n\nSee *@c.md,*\n\n> @d.md, @e.png\n",
+  "#4818 a path a comment is written in": "[x]: /u\n@docs/a<!-- c -->.md\n"
 }
