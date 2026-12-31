@@ -232,17 +232,16 @@ def _checkout_diff(
 def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | None]]:
     """A unified diff of the files GitHub's files API lists, as git writes one, and the files whose patch GitHub left
     out: each that changes lines, as for a diff too large to show, and each document, which GitHub lists with no
-    changed line when it is binary. Each is given with the lines GitHub counts it adding, or None where the listing
-    gives no count. Such a file's block is git's header alone, so it adds no line to the diff, and the count is the
-    only measure of its size.
+    changed line when it is binary, save an empty one the pull request did not change in place. Each is given with the
+    lines GitHub counts it adding, or None where the listing gives no count. Such a file's block adds no line to the
+    diff, and the count is the only measure of its size.
 
     The listing names no file mode, so an added or a deleted file's block names 100644, and no base blob, so a
     block names none. A file with no patch and no changed line is binary, an empty file, a rename, or a mode change:
-    its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty,
-    and for a renamed or a copied document the review extracts, so its text is given or it is named unavailable. The
-    listing does not tell a rename or a copy whose bytes changed from one whose bytes did not, which git gives no
-    binary line, so a document's is written for both, and an unchanged one is extracted too. A left-out document
-    extracted whether or not it is binary takes the binary line too, so `_document_diffs` gives what text it can.
+    its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty.
+    A left-out document takes the binary line whatever its status, so `_document_diffs` gives what text it can, save a
+    Word document that changes lines, which is no binary. The listing does not tell a rename or a copy whose bytes
+    changed from one whose bytes did not, so an unchanged document is left out and extracted too.
     """
     blocks: list[str] = []
     omitted: dict[str, int | None] = {}
