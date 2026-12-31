@@ -915,6 +915,29 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                     files = {**adapter, claude_md: AGENTS_TEXT, name: AGENTS_TEXT}
                     self.assertEqual(("COMPLIANT", []), self._unread(files, denied=name))
 
+    def test_an_unreadable_file_in_another_case_is_reported_once_as_its_folder_spells_it(self) -> None:
+        # Where a folder folds case, Codex opens agents.md by the name AGENTS.md; where it keeps case, the file is one
+        # no runtime opens, so nothing reads it. Each row denies the name Codex opens as well as the one on disk.
+        codex: dict[str, str | bytes] = {".codex/config.toml": f'{CODEX_FALLBACK} = ["TEAM.md"]\n'}
+        rows: tuple[tuple[dict[str, str | bytes], str, str], ...] = (
+            *(
+                (codex, folder, name)
+                for folder in ("", "api/")
+                for name in ("AGENTS.md", "AGENTS.override.md", "TEAM.md")
+            ),
+            *((self.COPILOT_AGENT, "api/", name) for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md")),
+        )
+        for files, folder, name in rows:
+            on_disk = folder + name.lower()
+            with self.subTest(files=list(files), on_disk=on_disk), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                _write_fixture(root, {**files, on_disk: AGENTS_TEXT})
+                folds = opens_in_another_case(root)
+                with open_denied(root / on_disk), open_denied(root / folder / name):
+                    unread = [f for f in audit.audit(root).findings if f.message.startswith(UNREAD)]
+                self.assertEqual([on_disk] if folds else [], [f.path for f in unread])
+                self.assertEqual([], [f.message for f in unread if name in f.message])
+
     def test_the_cloud_agent_reports_a_nested_agents_md_it_cannot_read_only_where_its_finding_uses_it(self) -> None:
         nested = "api/AGENTS.md"
         for root_files, reported in (

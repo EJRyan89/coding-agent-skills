@@ -555,6 +555,16 @@ def opened_name(root: Path, path: Path, names: Collection[str]) -> str | None:
     return next((name for name in sorted(names) if tree_reader(root).opens_as(path, name)), None)
 
 
+def as_spelled(root: Path, path: Path) -> Path:
+    """`path` as its folder spells the entry a runtime opens by that name, such as agents.md for AGENTS.md where the
+    folder folds case, so a finding names a file the repository holds; `path` itself where no entry is found."""
+    try:
+        entries = tree_reader(root).listing(path.parent)
+        return next((entry for entry in entries if tree_reader(root).opens_as(entry, path.name)), path)
+    except OSError:
+        return path
+
+
 def named_files(root: Path, *names: str) -> list[Path]:
     """Every file below the root a runtime opens as one of these names, as `named_walk` finds them; the inventory
     reports each link that leads out of the root."""
@@ -3449,7 +3459,7 @@ def _codex_choice(root: Path, directory: Path, fallbacks: list[str]) -> CodexCho
     behind a link that leads out of the root or one it cannot open, counts as holding text.
     """
     for name in (*CODEX_INSTRUCTION_FILES, *fallbacks):
-        candidate = directory / name
+        candidate = as_spelled(root, directory / name)
         try:
             if not file_at(root, candidate):
                 continue
