@@ -847,6 +847,83 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         agents = ("Codex:", "Copilot CLI/app:", "Cloud agent:")
         self.assertEqual(expected, {(f.severity, f.path, f.message) for f in found if f.message.startswith(agents)})
 
+    # A repository whose files show Copilot CLI and hold no instruction source at the root.
+    COPILOT_AGENT: ClassVar[dict[str, str | bytes]] = {
+        ".github/agents/helper.md": "---\nname: helper\ndescription: Helps with the tests.\n---\n\nHelp.\n"
+    }
+
+    def _unread(self, files: dict[str, str | bytes], denied: str | None = None) -> tuple[str, list[str | None]]:
+        """The audit's result over `files`, and each path the inventory says it could not read, with `denied`, a file
+        of them, refusing every open."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            _write_fixture(root, files)
+            with open_denied(root / denied) if denied else contextlib.nullcontext():
+                result = audit.audit(root)
+        return result.result, [
+            f.path for f in result.findings if f.severity == "ERROR" and f.message.startswith(UNREAD)
+        ]
+
+    def test_a_nested_file_a_copilot_surface_reads_and_cannot_is_an_inventory_error(self) -> None:
+        utf_16 = AGENTS_TEXT.encode("utf-16")
+        for name in (
+            "api/AGENTS.md",
+            "api/CLAUDE.md",
+            "api/GEMINI.md",
+            "api/.claude/CLAUDE.md",
+            "api/.github/copilot-instructions.md",
+        ):
+            with self.subTest(name=name, how="undecodable"):
+                self.assertEqual(("ERRORS", [name]), self._unread({**self.COPILOT_AGENT, name: utf_16}))
+            with self.subTest(name=name, how="denied"):
+                files: dict[str, str | bytes] = {**self.COPILOT_AGENT, name: AGENTS_TEXT}
+                self.assertEqual(("ERRORS", [name]), self._unread(files, denied=name))
+            with self.subTest(name=name, how="readable"):
+                self.assertEqual(("COMPLIANT", []), self._unread({**self.COPILOT_AGENT, name: AGENTS_TEXT}))
+
+    def test_a_nested_file_read_in_place_of_a_root_file_that_gives_nothing_is_an_inventory_error_too(self) -> None:
+        rows: tuple[tuple[dict[str, str | bytes], str], ...] = (
+            ({**self.COPILOT_AGENT, "AGENTS.md": REDIRECTING_AGENTS}, "api/GEMINI.md"),
+            ({"AGENTS.md": REDIRECTING_AGENTS}, "api/AGENTS.override.md"),
+            ({"AGENTS.md": " \n"}, "api/AGENTS.override.md"),
+        )
+        for files, name in rows:
+            with self.subTest(files=files, name=name):
+                self.assertEqual(("ERRORS", [name]), self._unread({**files, name: AGENTS_TEXT}, denied=name))
+                self.assertEqual(("COMPLIANT", []), self._unread({**files, name: AGENTS_TEXT}))
+
+    def test_a_nested_file_no_check_reads_is_no_inventory_error(self) -> None:
+        # Where the root has a source, or no file shows a Copilot surface, no check opens the nested file; nor does
+        # one open a copilot-instructions.md outside a .github folder, which no surface reads.
+        utf_16 = AGENTS_TEXT.encode("utf-16")
+        rows: tuple[dict[str, str | bytes], ...] = (
+            {**self.COPILOT_AGENT, "CLAUDE.md": AGENTS_TEXT, "api/CLAUDE.md": utf_16},
+            {"CLAUDE.md": AGENTS_TEXT, "api/GEMINI.md": utf_16},
+            {**self.COPILOT_AGENT, "api/AGENTS.md": AGENTS_TEXT, "docs/copilot-instructions.md": utf_16},
+        )
+        for files in rows:
+            with self.subTest(files=files):
+                self.assertEqual(("COMPLIANT", []), self._unread(files))
+
+    def test_a_file_codex_chooses_and_the_audit_cannot_read_is_an_inventory_error(self) -> None:
+        fallback: dict[str, str | bytes] = {".codex/config.toml": f'{CODEX_FALLBACK} = ["TEAM.md"]\n'}
+        for name, files in (
+            ("AGENTS.override.md", {}),
+            ("api/AGENTS.override.md", {".codex/config.toml": ""}),
+            ("TEAM.md", fallback),
+            ("api/TEAM.md", fallback),
+            ("api/AGENTS.md", fallback),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(("ERRORS", [name]), self._unread({**files, name: AGENTS_TEXT}, denied=name))
+                self.assertEqual(("COMPLIANT", []), self._unread({**files, name: AGENTS_TEXT}))
+        # Codex reads bytes, so no file is undecodable to it, and it opens no nested file where the root has a source.
+        self.assertEqual(("COMPLIANT", []), self._unread({"AGENTS.override.md": AGENTS_TEXT.encode("utf-16")}))
+        self.assertEqual(
+            ("COMPLIANT", []),
+            self._unread({**fallback, "AGENTS.md": AGENTS_TEXT, "api/TEAM.md": AGENTS_TEXT}, denied="api/TEAM.md"),
+        )
+
     def test_an_empty_root_file_codex_skips_names_the_nested_files_too(self) -> None:
         skipped = "Codex: the root AGENTS.md is empty — Codex chooses it, skips it, and loads no root instructions"
         for files, tail in (
@@ -1706,38 +1783,103 @@ class McpTests(unittest.TestCase):
                 self.assertEqual(["docs"] if "command" in text else [], list(servers))
 
     def test_mcp_json_servers_claude_code_skips_are_errors_and_loaded_ones_pass(self) -> None:
+        # Each shape as `claude mcp list` answered it: named as skipped in its diagnostics, or listed as a server.
         url = "https://mcp.example.com/mcp"
-        skipped = {
-            "remote": {"url": url},
-            "blank-type": {"url": url, "type": " "},
-            "in-process": {"type": "sdk"},
-            "workspace": {"type": "http", "url": url},
-            "Claude Browser": {"command": "browser"},
+        fix = 'add "type": "http" (or "sse" / "ws") to this entry'
+        untyped = f"has a 'url' but no 'type', which Claude Code reads as stdio and skips; {fix}"
+        unknown = (
+            "Claude Code does not know the type '{}' and skips the server; its types are \"stdio\" for a 'command' and "
+            '"http", "sse", and "ws" for a \'url\', matched as written'
+        )
+        not_text = "'type' must be a string, or Claude Code skips the server"
+        reserved = "Claude Code reserves this name for a built-in server and skips it; rename it"
+        arguments = "'args' must be a list of strings, or Claude Code skips the server"
+        strings = "'{}' must map names to strings, or Claude Code skips the server"
+        skipped: dict[str, tuple[dict[str, Any], str]] = {
+            "remote": ({"url": url}, untyped),
+            "in-process": (
+                {"type": "sdk"},
+                "declares type 'sdk', which only an SDK host application can register, so Claude Code skips it",
+            ),
+            "workspace": ({"type": "http", "url": url}, reserved),
+            "Claude Browser": ({"command": "browser"}, reserved),
+            "copilot": ({"type": "local", "command": "node"}, unknown.format("local")),
+            "underscored": ({"type": "streamable_http", "url": url}, unknown.format("streamable_http")),
+            "SSE": ({"type": "SSE", "url": url}, unknown.format("SSE")),
+            "STDIO": ({"type": "STDIO", "command": "node"}, unknown.format("STDIO")),
+            "SDK": ({"type": "SDK", "command": "node"}, unknown.format("SDK")),
+            "padded": ({"type": "http ", "url": url}, unknown.format("http ")),
+            "blank": ({"type": " ", "url": url}, unknown.format(" ")),
+            "empty": ({"type": "", "command": "node"}, unknown.format("")),
+            "null": ({"type": None, "command": "node"}, not_text),
+            "number": ({"type": 1, "command": "node"}, not_text),
+            "list": ({"type": ["stdio"], "command": "node"}, not_text),
+            **{
+                f"{kind} by command": (
+                    {"type": kind, "command": "node"},
+                    f"type '{kind}' needs a 'url', or Claude Code skips the server",
+                )
+                for kind in ("http", "streamable-http", "sse", "ws")
+            },
+            "stdio by url": (
+                {"type": "stdio", "url": url},
+                "type 'stdio' needs a 'command', or Claude Code skips the server",
+            ),
+            "one argument": ({"command": "node", "args": "server.js"}, arguments),
+            "port argument": ({"command": "node", "args": ["--port", 3000]}, arguments),
+            "null args": ({"type": "stdio", "command": "node", "args": None}, arguments),
+            "port": ({"command": "node", "env": {"PORT": 3000}}, strings.format("env")),
+            "null env": ({"command": "node", "env": None}, strings.format("env")),
+            "number header": ({"type": "http", "url": url, "headers": {"X-Team": 7}}, strings.format("headers")),
+            "header list": ({"type": "sse", "url": url, "headers": []}, strings.format("headers")),
         }
-        loaded = {
-            "http": {"type": "http", "url": url},
+        loaded: dict[str, dict[str, Any]] = {
+            "stdio": {"type": "stdio", "command": "node", "args": [], "env": {}},
+            "untyped": {"command": "node", "args": ["server.js"], "env": {"PORT": "3000"}},
+            "http": {"type": "http", "url": url, "headers": {"X-Team": "7"}},
             "alias": {"type": "streamable-http", "url": url},
-            "events": {"type": "SSE", "url": url},
+            "events": {"type": "sse", "url": url},
             "socket": {"type": "ws", "url": url},
             "local": {"command": "server", "url": url},
+            "stdio and url": {"type": "stdio", "command": "server", "url": url},
+            "http and command": {"type": "http", "command": "server", "url": url},
             "Workspace": {"command": "server"},
+            # Claude Code reads no field of the other transport, nor one it does not know.
+            "http, stdio fields": {"type": "http", "url": url, "command": 3, "args": "x", "env": {"PORT": 3000}},
+            "stdio, http fields": {"command": "node", "url": 3, "headers": {"X-Team": 7}},
+            "more fields": {"command": "node", "cwd": "tools", "tools": ["*"], "disabled": True},
         }
-        (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": {**skipped, **loaded}}), encoding="utf-8")
-        fix = 'add "type": "http" (or "sse" / "ws") to this entry'
-        self.assertEqual(
-            [
-                f"Server 'remote': has a 'url' but no 'type', which Claude Code reads as stdio and skips; {fix}",
-                f"Server 'blank-type': has a 'url' but no 'type', which Claude Code reads as stdio and skips; {fix}",
-                "Server 'in-process': declares type 'sdk', which only an SDK host application can register, "
-                "so Claude Code skips it",
-                "Server 'workspace': Claude Code reserves this name for a built-in server and skips it; rename it",
-                "Server 'Claude Browser': Claude Code reserves this name for a built-in server and skips it; rename it",
-            ],
-            [f.message for f in audit.check_mcp(self.root, {}) if f.severity == "ERROR"],
-        )
+        for name, (entry, problem) in skipped.items():
+            with self.subTest(name=name):
+                self.assertEqual([("ERROR", f"Server '{name}': {problem}")], self._mcp_json_findings({name: entry}))
+        for name, entry in loaded.items():
+            with self.subTest(name=name):
+                self.assertEqual([], self._mcp_json_findings({name: entry}))
+
+    def _mcp_json_findings(self, servers: dict[str, Any]) -> list[tuple[str, str]]:
+        (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+        return [(f.severity, f.message) for f in audit.read_mcp_json(self.root, ".mcp.json")[1]]
+
+    def test_a_repository_whose_mcp_json_server_claude_code_does_not_know_is_not_compliant(self) -> None:
+        entry = {"type": "local", "command": "node", "args": ["server.js"]}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _write_fixture(root, {"CLAUDE.md": AGENTS_TEXT, ".mcp.json": json.dumps({"mcpServers": {"demo": entry}})})
+            result = audit.audit(root)
+        self.assertEqual("ERRORS", result.result)
+        [error] = [f for f in result.findings if f.severity == "ERROR"]
+        self.assertEqual(("mcp", ".mcp.json"), (error.check, error.path))
+        self.assertIn('"stdio"', error.message)
 
     def test_only_mcp_json_is_held_to_what_claude_code_skips(self) -> None:
-        servers = json.dumps({"remote": {"url": "https://mcp.example.com/mcp"}, "workspace": {"type": "sdk"}})
+        servers = json.dumps(
+            {
+                "remote": {"url": "https://mcp.example.com/mcp"},
+                "workspace": {"type": "sdk"},
+                "copilot": {"type": "local", "command": "node", "env": {"PORT": 3000}},
+                "events": {"type": "SSE", "url": "https://mcp.example.com/mcp", "headers": {"X-Team": 7}},
+            }
+        )
         for rel, wrapper in ((".github/mcp.json", "mcpServers"), (".vscode/mcp.json", "servers")):
             with self.subTest(rel=rel):
                 path = self.root / rel
@@ -10433,6 +10575,20 @@ SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
 
 
 @contextlib.contextmanager
+def open_denied(target: Path) -> Iterator[None]:
+    """`target` is there and can be examined, and every open of it fails, as for a file with no read permission."""
+    real = Path.open
+
+    def opened(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == target:
+            raise _denied_error(target)
+        return real(path, *args, **kwargs)
+
+    with mock.patch.object(Path, "open", opened):
+        yield
+
+
+@contextlib.contextmanager
 def listing_denied(target: Path) -> Iterator[None]:
     """`target`, a folder, cannot be listed: os.scandir and os.listdir, and so Path.iterdir and every walk, raise the
     error a file system gives, and Path.glob and Path.rglob match nothing in it, as Python 3.15's do where iterdir
@@ -11041,12 +11197,21 @@ class UnexaminedPathTests(unittest.TestCase):
 
     def test_codex_chooses_an_instruction_file_it_cannot_examine_as_holding_text_and_passes_a_folder_by(self) -> None:
         (self.root / "AGENTS.md").write_text("  \n", encoding="utf-8")
-        self.assertEqual(("AGENTS.md", False), audit._codex_choice(self.root, self.root, []))
+        self.assertEqual(audit.CodexChoice("AGENTS.md", holds_text=False), self._codex_choice())
         with stat_denied(self.root / "AGENTS.md"):
-            self.assertEqual(("AGENTS.md", True), audit._codex_choice(self.root, self.root, []))
+            choice = self._codex_choice()
+        self.assertEqual(("AGENTS.md", True), (choice.name, choice.holds_text))
+        [unread] = choice.unread
+        self.assertEqual(("ERROR", "inventory", "AGENTS.md"), (unread.severity, unread.check, unread.path))
+        self.assertTrue(unread.message.startswith(UNREAD), unread.message)
         (self.root / "AGENTS.md").unlink()
         (self.root / "AGENTS.md").mkdir()
-        self.assertEqual(("CLAUDE.md", True), audit._codex_choice(self.root, self.root, ["CLAUDE.md"]))
+        self.assertEqual(audit.CodexChoice("CLAUDE.md", holds_text=True), self._codex_choice("CLAUDE.md"))
+
+    def _codex_choice(self, *fallbacks: str) -> audit.CodexChoice:
+        choice = audit._codex_choice(self.root, self.root, list(fallbacks))
+        assert choice is not None
+        return choice
 
 
 class PresenceAnswerTests(unittest.TestCase):
