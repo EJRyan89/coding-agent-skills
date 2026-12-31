@@ -1103,6 +1103,88 @@ class LeftoverTests(Fixture):
                 code, lines = self.invoke("remove-directory", "--plan", str(plan_file), "--path", str(leftover))
                 self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
 
+    def test_a_checkout_at_a_worktree_area_itself_is_never_searched_and_nothing_in_it_is_deleted(self) -> None:
+        own = self.clone / ".claude" / "worktrees"
+        why = "the worktree area it lies in is itself a repository or a worktree"
+        remote = str(self.remote)
+
+        def unlinked(area: Path) -> None:
+            git(self.clone, "worktree", "add", "--quiet", "--detach", str(area))
+            git(self.clone, "worktree", "lock", str(area))
+            (area / ".git").unlink()
+
+        cases: dict[str, tuple[Path, str, Callable[[Path], object]]] = {
+            "a clone": (self.area, ".git", lambda area: git(self.root, "clone", "--quiet", remote, str(area))),
+            "a clone at the repository's own area": (
+                own,
+                ".git",
+                lambda area: git(self.root, "clone", "--quiet", remote, str(area)),
+            ),
+            "a linked worktree": (
+                self.area,
+                "scratch",
+                lambda area: git(self.clone, "worktree", "add", "--quiet", "-b", "at-area", str(area)),
+            ),
+            "a linked worktree whose .git is gone": (self.area, "scratch", unlinked),
+            "a bare clone": (
+                self.area,
+                "objects",
+                lambda area: git(self.root, "clone", "--quiet", "--bare", remote, str(area)),
+            ),
+        }
+        exclude = self.clone / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("/.claude/\n", encoding="utf-8")
+        for name, (area, inside, make) in cases.items():
+            with self.subTest(name):
+                make(area)
+                (area / "scratch").mkdir()
+                (area / "scratch" / "kept.txt").write_text("kept\n", encoding="utf-8")
+                plan_file, lines = self.swept(self.clone)
+                self.assertEqual([], facts(lines, "ORPHAN"), lines)
+                code, lines = self.confirm_as_offered(plan_file, area / inside)
+                self.assertEqual(1, code, lines)
+                self.preserved(lines, (area / inside, why))
+                self.assertTrue((area / inside).exists())
+                if make is unlinked:
+                    git(self.clone, "worktree", "unlock", str(area))
+                remove_tree(area)
+                git(self.clone, "worktree", "prune")
+
+    def test_a_bare_repository_in_a_worktree_area_is_never_offered_while_a_leftover_beside_it_is(self) -> None:
+        store, leftover = self.area / "stores" / "store.git", self.area / "stores" / "leftover"
+        git(self.root, "clone", "--quiet", "--bare", str(self.remote), str(store))
+        # Two of the three names Git's own directory holds make no repository.
+        (leftover / "objects").mkdir(parents=True)
+        (leftover / "refs").mkdir()
+        plan_file, lines = self.swept(self.clone)
+        self.assertEqual([[leftover.as_posix()]], facts(lines, "ORPHAN"), lines)
+        why = "no longer a directory Git does not track"
+        code, lines = self.confirm_as_offered(plan_file, store, store.parent)
+        self.assertEqual(0, code, lines)
+        self.preserved(lines, (store, why), (store.parent, why))
+        self.assertTrue((store / "HEAD").is_file())
+        code, lines = self.invoke("remove-directory", "--plan", str(plan_file), "--path", str(leftover))
+        self.assertEqual((0, 1), (code, len(facts(lines, "DELETED_DIR"))), lines)
+
+    def test_an_area_whose_git_entry_cannot_be_told_about_is_named_and_nothing_in_it_is_deleted(self) -> None:
+        stale = self.area / "stale wt"
+        stale.mkdir(parents=True)
+        _, applied = self.clean()
+        self.assertEqual(1, len(facts(applied, "ORPHAN")), applied)
+        entry = self.area / ".git"
+        denied = f"[Errno 13] Permission denied: {str(entry)!r}"
+        with stat_failing_at(entry):
+            code, lines = self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", str(stale))
+            self.assertEqual(1, code, lines)
+            why = f"could not tell whether the worktree area it lies in is itself a repository: {denied}"
+            self.preserved(lines, (stale, why))
+            _, applied = self.clean()
+        self.assertEqual([], facts(applied, "ORPHAN"), applied)
+        why = f"could not list it to look for directories Git no longer tracks: {denied}"
+        self.preserved(applied, (self.area, why))
+        self.assertTrue(stale.is_dir())
+
     def test_a_git_directory_kept_in_the_worktree_area_is_never_offered_or_deleted_nor_what_holds_or_lies_in_it(
         self,
     ) -> None:

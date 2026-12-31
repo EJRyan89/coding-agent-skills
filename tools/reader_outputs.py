@@ -11,7 +11,8 @@ Exit status:
   0  every record is current, with or without --write
   1  a STALE line for a missing, stale, or extra record
   2  a usage error, or a FAILED <reason> line when a reader raises outside its contract, a forms file cannot be read
-     or names no recorded reader, a record would pass RECORD_CAP, or a record cannot be read or written
+     or names no recorded reader, a record would pass RECORD_CAP, or a record cannot be read or written, which ends
+     by naming each record --write had already changed
 
 The malformed-input harness under tests/malformed_input/ holds each reader to its refusals on malformed input; nothing
 there holds what a reader returns on good input, so a fix tested on its own case can move what the reader returns on
@@ -45,7 +46,7 @@ import ast
 import contextlib
 import difflib
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -66,7 +67,7 @@ import remote_url
 from text_lines import text_lines
 
 from tools.checkout import checkout_root
-from tools.stale_lines import report
+from tools.stale_lines import already_changed, report
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 # Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
@@ -615,18 +616,20 @@ def problems(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[s
 
 
 @contextlib.contextmanager
-def _changing(change: str, relative: Path) -> Iterator[None]:
-    """An OSError met while a record is written or removed, or asked whether it can be, as the OutputError naming it."""
+def _changing(change: str, relative: Path, changed: Sequence[str]) -> Iterator[None]:
+    """An OSError met while a record is written or removed, or asked whether it can be, as the OutputError naming it
+    and each record already `changed`."""
     try:
         yield
     except OSError as error:
-        raise OutputError(f"cannot {change} {relative.as_posix()}: {error}") from error
+        raise OutputError(f"cannot {change} {relative.as_posix()}: {error}{already_changed(changed)}") from error
 
 
 def write(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[str]:
     """Write each record that differs from its reader's output again and remove the extra ones; each written record's
     moves. A record that cannot be written or removed, one with a link at a folder on the way included, raises
-    OutputError naming it before any is, as atomic_file.refuse_unreplaceable reads it."""
+    OutputError naming it before any is, as atomic_file.refuse_unreplaceable reads it, and a write or a removal that
+    fails itself raises one that names each record changed before it."""
     recorded = RECORDED if recorded is None else recorded
     expected = expected_records(root, recorded)
     stale: dict[Path, str] = {}
@@ -638,15 +641,18 @@ def write(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[str]
     extras = [
         RECORDS / path.name for path in _listed(root / RECORDS, RECORD_SUFFIX) if RECORDS / path.name not in expected
     ]
+    changed: list[str] = []
     for relative in [*stale, *extras]:
-        with _changing("write" if relative in stale else "remove", relative):
+        with _changing("write" if relative in stale else "remove", relative, changed):
             atomic_file.refuse_unreplaceable(root, relative)
     for relative in stale:
-        with _changing("write", relative):
+        with _changing("write", relative, changed):
             atomic_file.replace_tracked(root, relative, expected[relative])
+        changed.append(relative.as_posix())
     for relative in extras:
-        with _changing("remove", relative):
+        with _changing("remove", relative, changed):
             (root / relative).unlink()
+        changed.append(relative.as_posix())
     return list(stale.values())
 
 

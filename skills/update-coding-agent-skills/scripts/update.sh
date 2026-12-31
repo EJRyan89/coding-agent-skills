@@ -929,11 +929,12 @@ fi
 # Main is switched to with switch, which takes a branch alone, so with no local main a ref such as
 # refs/remotes/main/HEAD, which checkout would resolve main through, never leaves HEAD detached. With no local main,
 # which the exact lookup above found, main is created at origin/main, named in full now that it is known to exist, and
-# tracking it, as checkout's guess would have made it.
+# tracking it, as checkout's guess would have made it. Each switch and the merge take --no-overwrite-ignore: git replaces
+# an ignored file by default, and the DIRTY stop above names none.
 if [ "$HAS_MAIN" -eq 0 ]; then
-  OUTPUT=$(git -C "$CLONE" switch --quiet main 2>&1)
+  OUTPUT=$(git -C "$CLONE" switch --quiet --no-overwrite-ignore main 2>&1)
 else
-  OUTPUT=$(git -C "$CLONE" switch --quiet --create main --track "$ORIGIN_MAIN" 2>&1)
+  OUTPUT=$(git -C "$CLONE" switch --quiet --no-overwrite-ignore --create main --track "$ORIGIN_MAIN" 2>&1)
 fi || {
   echo "CHECKOUT_FAILED"
   shown_lines "$OUTPUT"
@@ -941,15 +942,15 @@ fi || {
 }
 # A branch is switched back to with switch, which takes a branch alone, so a tag of the same name cannot be picked; a
 # detached HEAD is returned to its commit. Git's error is printed only when a step fails, as the step's reason.
-if ! OUTPUT=$(git -C "$CLONE" merge --ff-only --quiet "$AFTER_COMMIT" 2>&1); then
+if ! OUTPUT=$(git -C "$CLONE" merge --ff-only --quiet --no-overwrite-ignore "$AFTER_COMMIT" 2>&1); then
   echo "NOT_FAST_FORWARD"
   shown_lines "$OUTPUT"
   FOUND_BRANCH=${FOUND_ON#refs/heads/}
   if [ "$FOUND_ON" != "$MAIN" ]; then
     if [ "$FOUND_BRANCH" != "$FOUND_ON" ]; then
-      OUTPUT=$(git -C "$CLONE" switch --quiet "$FOUND_BRANCH" 2>&1)
+      OUTPUT=$(git -C "$CLONE" switch --quiet --no-overwrite-ignore "$FOUND_BRANCH" 2>&1)
     else
-      OUTPUT=$(git -C "$CLONE" switch --quiet --detach "$FOUND_ON" 2>&1)
+      OUTPUT=$(git -C "$CLONE" switch --quiet --no-overwrite-ignore --detach "$FOUND_ON" 2>&1)
     fi || echo "still on main: cannot switch back to $(whole_name "$FOUND_BRANCH"): $(one_line "$OUTPUT")"
   fi
   exit 1

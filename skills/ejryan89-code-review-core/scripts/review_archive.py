@@ -16,7 +16,13 @@ from atomic_file import refuse_unwritable
 from link_probe import is_link_or_junction
 from path_keys import path_order
 from review_config import repository_folders
-from review_io import PersistenceError, ResourceLock, require_folder_above
+from review_io import (
+    InsideSkillsDirectory,
+    PersistenceError,
+    ResourceLock,
+    refuse_inside_skills_directory,
+    require_folder_above,
+)
 from review_records import (
     LedgerEntry,
     ReviewRecord,
@@ -38,8 +44,9 @@ class ArchiveFieldError(FieldError, ArchiveError):
 
 
 READ = FieldReader(ArchiveFieldError)
-# What a refused archive lock tells the user to keep on a local disk.
-ARCHIVE_LOCK_PLACE = "the review archive"
+# What a refused archive lock tells the user to keep on a local disk, and one, or a record, that leads into a skills
+# directory outside it.
+ARCHIVE_PLACE = "the review archive"
 
 
 def pulls_directory(root: Path, repository: str) -> Path:
@@ -164,9 +171,11 @@ def ledger_digest(ledger: list[LedgerEntry]) -> str:
 
 
 def _refuse_taken(json_path: Path, markdown_path: Path) -> None:
-    """Refuse a version's paths when something the archive did not leave there unfinished holds either: anything in the
-    record's place, or anything but a regular file in the report's. A pair's report is written before its record, so
-    a regular file alone in the report's place is a write that ended between the two, which the next write replaces."""
+    """Refuse a version's paths when a link below the archive leads them into a skills directory, or when something the
+    archive did not leave there unfinished holds either: anything in the record's place, or anything but a regular file
+    in the report's. A pair's report is written before its record, so a regular file alone in the report's place is a
+    write that ended between the two, which the next write replaces."""
+    refuse_inside_skills_directory(json_path, ARCHIVE_PLACE)
     if file_presence.is_occupied(json_path):
         raise PersistenceError(f"Review destination already exists: {json_path}")
     if file_presence.is_occupied(markdown_path) and (
@@ -179,7 +188,7 @@ def _archive_lock(root: Path, repository: str, pull_number: int) -> ResourceLock
     """The lock a write of a pull request's records holds, named from the folders the records live in, so every
     spelling of one identity takes one lock."""
     lock_key = "__".join(repository_folders(repository)) + f"#{pull_number}.lock"
-    return ResourceLock(root / ".locks" / lock_key, place=ARCHIVE_LOCK_PLACE)
+    return ResourceLock(root / ".locks" / lock_key, place=ARCHIVE_PLACE)
 
 
 def version_name(version: Any) -> str:
@@ -190,8 +199,9 @@ def refuse_unrecordable(
     root: Path, repository: str, pull_number: int, latest: int | None, *, mirror: Path | None = None
 ) -> None:
     """Refuse, before a pull request is reviewed, what would keep the review after `latest`, the archive's version as
-    the caller read it, from being recorded: a taken or read-only place, a folder that takes no new file, or a lock
-    that cannot be made, in the archive or in its `mirror`, or a mirror at another version than the archive's.
+    the caller read it, from being recorded: a taken or read-only place, one that leads into a skills directory, a
+    folder that takes no new file, or a lock that cannot be made, in the archive or in its `mirror`, or a mirror at
+    another version than the archive's.
 
     An ArchiveError names the archive or mirror and the reason. It writes nothing but refuse_unwritable's probes, made
     and removed. A report left with no record is no refusal, since commit_record replaces it, and neither is a review
@@ -219,6 +229,8 @@ def refuse_unrecordable(
                 _refuse_taken(json_path, markdown_path)
                 for path in (markdown_path, _archive_lock(place, repository, pull_number).file_lock_path):
                     refuse_unwritable(path)
+            except InsideSkillsDirectory as exc:  # whose own words end with the step to take
+                raise ArchiveError(f"The {name} {place} cannot take the next review of {selector}: {exc}") from exc
             except (OSError, PersistenceError) as exc:
                 raise ArchiveError(
                     f"The {name} {place} cannot take the next review of {selector}: {exc}; make it writable, or name "

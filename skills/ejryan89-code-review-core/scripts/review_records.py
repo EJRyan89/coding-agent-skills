@@ -3246,3 +3246,11 @@ def validate_record_pair(json_path: Path, markdown_path: Path) -> ReviewRecord:
     if expected_marker not in markdown:
         raise RecordError("Review Markdown does not reference the JSON payload hash")
     return record
+
+
+def another_review(json_path: Path, record: ReviewRecord, record_sha256: str) -> str | None:
+    """Why `record`, read at `json_path`, is not the review recorded there, whose `payload_hash` was `record_sha256`,
+    for a refusal that goes on with the step to take, or None when it is."""
+    if payload_hash(record) == record_sha256:
+        return None
+    return f"The archive moved since this review was recorded: {json_path} holds another review"

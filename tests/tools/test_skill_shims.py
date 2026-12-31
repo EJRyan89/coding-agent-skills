@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from filling_disk import filling_disk
 from markdown_sections import document_headings
 from presence_denial import denied as stat_denied
 from test_path_keys import comparing_paths_as_windows
@@ -195,6 +196,16 @@ class SkillShimsTestCase(unittest.TestCase):
         self.assertEqual((2, ""), (code, output))
         self.assertRegex(errors.getvalue(), r"^FAILED .*the file is read-only.*widget-check")
         self.assertEqual("Stale.\n", first.read_text(encoding="utf-8"), "no shim is written")
+
+    def test_a_write_that_fails_after_another_names_the_shim_already_written(self) -> None:
+        self.write(".claude/skills/alpha/SKILL.md", SKILL.replace("widget-check", "alpha"))
+
+        errors = io.StringIO()
+        with filling_disk(), contextlib.redirect_stderr(errors):
+            result = self.run_main("--write")
+        self.assertEqual((2, "WROTE .agents/skills/alpha/SKILL.md\n"), result)
+        self.assertEqual("FAILED the disk is full\n", errors.getvalue())
+        self.assertFalse((self.root / SHIM_PATH).exists())
 
     def test_a_stray_shim_is_reported_and_kept(self) -> None:
         self.write(SHIM_PATH.as_posix(), SHIM)
@@ -455,7 +466,7 @@ class SkillShimsTestCase(unittest.TestCase):
 
     def test_write_can_be_limited_to_named_skills(self) -> None:
         self.write(".claude/skills/other/SKILL.md", "---\nname: other\n---\n")
-        self.assertEqual([SHIM_PATH], skill_shims.write(self.root, ["widget-check"]))
+        self.assertEqual([SHIM_PATH], list(skill_shims.write(self.root, ["widget-check"])))
         self.assertFalse((self.root / ".agents/skills/other/SKILL.md").exists())
 
     def test_a_root_outside_a_checkout_is_refused_and_no_adapter_is_rewritten(self) -> None:
