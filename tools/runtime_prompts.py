@@ -3,8 +3,8 @@
 Usage:
   python tools/runtime_prompts.py           report every missing, stale, or extra sample, each on a STALE <sample>
                                             line
-  python tools/runtime_prompts.py --write   render every sample again, remove the extra ones, then report each sample
-                                            still not current on a STALE <sample> line
+  python tools/runtime_prompts.py --write   write each sample that is not current, remove the extra ones, then report
+                                            each sample still not current on a STALE <sample> line
 
 Either prints a FAILED line naming the skill or the path when a skill's prompts cannot be rendered, whatever its
 renderer raised, or a sample cannot be read or written; that is never reported as a stale sample.
@@ -67,6 +67,7 @@ import review_run
 import review_synthesis
 from executable_locator import PYTHON
 from git_client import GitClient
+from link_probe import is_plain_file
 
 from tools import audit_areas, skill_evals_runs, skill_evals_scenarios
 from tools.checkout import checkout_root
@@ -458,18 +459,24 @@ def _changing(change: str, relative: Path, changed: Sequence[str]) -> Iterator[N
 
 
 def write(root: Path, renderers: Renderers | None = None) -> None:
-    """Render every sample again and remove the extra ones. Each sample is replaced through a copy beside it, so a
-    symbolic link in a sample's place, a link to nothing included, is replaced itself and never followed to create
-    or change the file it leads to, and nothing is written or removed through a link at a folder on the way. A sample
-    that cannot be replaced, as atomic_file.refuse_unreplaceable reads it, is a RenderError naming it before any is
-    written or removed, and a write or a removal that fails itself is one that names each path changed before it."""
+    """Render every sample, write each that is not a plain file holding what renders, and remove the extra ones. A
+    sample is replaced through a copy beside it, so a symbolic link in a sample's place, a link to nothing included, is
+    replaced itself and never followed to create or change the file it leads to, and nothing is written or removed
+    through a link at a folder on the way. A sample that cannot be replaced, as atomic_file.refuse_unreplaceable reads
+    it, is a RenderError naming it before any is written or removed, and a write or a removal that fails itself is one
+    that names each path changed before it."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     extras, emptied = _removable(root, expected)
+    stale = {
+        relative: text
+        for relative, text in expected.items()
+        if not is_plain_file(root / relative) or _sample(root, relative) != text
+    }
     changed: list[str] = []
-    for relative in expected:
+    for relative in stale:
         with _changing("write", relative, changed):
             atomic_file.refuse_unreplaceable(root, relative)
-    for relative, text in expected.items():
+    for relative, text in stale.items():
         with _changing("write", relative, changed):
             atomic_file.replace_tracked(root, relative, text)
         changed.append(relative.as_posix())
@@ -487,7 +494,9 @@ def write(root: Path, renderers: Renderers | None = None) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--write", action="store_true", help="render every sample again and remove the extra ones")
+    parser.add_argument(
+        "--write", action="store_true", help="write each sample that is not current and remove the extra ones"
+    )
     parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     try:

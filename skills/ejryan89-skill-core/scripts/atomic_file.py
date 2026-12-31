@@ -240,13 +240,16 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
     refuse_unwritable(root / relative, follow_link=False)
 
 
-def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:
+def replace_tracked(
+    root: Path, relative: PurePath, content: str | bytes, *, check: Callable[[], object] | None = None
+) -> None:
     """Replace the tracked file `root / relative` with `content`, text encoded as UTF-8, given TRACKED_FILE_MODE, as
     replace_bytes does, once refuse_linked_folders finds no link at a folder on the way: a link at the file's own
-    path, to a file, read-only or not, or to nothing, is replaced and never written through."""
+    path, to a file, read-only or not, or to nothing, is replaced and never written through. `check` is replace_bytes'
+    own."""
     refuse_linked_folders(root, relative)
     data = content.encode("utf-8") if isinstance(content, str) else content
-    replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE, follow_link=False)
+    replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE, follow_link=False, check=check)
 
 
 def replaced_file(path: Path, *, mode: int = 0o600) -> tuple[Path, int]:

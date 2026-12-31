@@ -163,7 +163,9 @@ class RuntimePromptsTestCase(unittest.TestCase):
         with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as raised:
             runtime_prompts.main(["--help"])
         self.assertEqual(0, raised.exception.code)
-        self.assertIn("render every sample again and remove the extra ones", " ".join(output.getvalue().split()))
+        self.assertIn(
+            "write each sample that is not current and remove the extra ones", " ".join(output.getvalue().split())
+        )
         self.assertNotIn("--root", output.getvalue())
 
     def test_a_root_that_is_not_a_checkout_is_refused_before_write_removes_anything(self) -> None:
@@ -443,9 +445,41 @@ class RuntimePromptsTestCase(unittest.TestCase):
             runtime_prompts.write(self.root, renderers)
         self.assertEqual(
             "cannot remove docs/runtime-prompts/gamma: the folder is in use; already changed: "
-            f"{first}, {second}, docs/runtime-prompts/gamma/old.txt",
+            f"{second}, docs/runtime-prompts/gamma/old.txt",
             str(failed.exception),
         )
+
+    def test_a_sample_that_is_current_is_not_written_or_named_as_changed(self) -> None:
+        renderers = {name: renderer({"reviewer": "Review it."}) for name in ("alpha", "beta")}
+        runtime_prompts.write(self.root, renderers)
+        stale = Path("docs", "runtime-prompts", "beta", "reviewer.txt")
+        (self.root / stale).write_text("Stale.\n", encoding="utf-8")
+        extra = self.root / "docs" / "runtime-prompts" / "gamma" / "old.txt"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("Gone.\n", encoding="utf-8")
+        replaced = mock.patch.object(atomic_file, "replace_tracked", wraps=atomic_file.replace_tracked)
+        refused = mock.patch.object(Path, "rmdir", side_effect=OSError("the folder is in use"))
+        with replaced as replace, refused, self.assertRaises(runtime_prompts.RenderError) as failed:
+            runtime_prompts.write(self.root, renderers)
+        self.assertEqual(
+            "cannot remove docs/runtime-prompts/gamma: the folder is in use; already changed: "
+            f"{stale.as_posix()}, docs/runtime-prompts/gamma/old.txt",
+            str(failed.exception),
+        )
+        self.assertEqual([stale], [call.args[1] for call in replace.call_args_list])
+
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
+    def test_a_link_to_a_current_sample_is_replaced_by_the_sample(self) -> None:
+        renderers = {"alpha": renderer({"reviewer": "Review it."})}
+        runtime_prompts.write(self.root, renderers)
+        sample = self.root / "docs" / "runtime-prompts" / "alpha" / "reviewer.txt"
+        sample.rename(self.root / "elsewhere.txt")
+        sample.symlink_to(self.root / "elsewhere.txt")
+        runtime_prompts.write(self.root, renderers)
+        self.assertFalse(sample.is_symlink())
+        self.assertEqual([], runtime_prompts.problems(self.root, renderers))
 
     def test_an_extra_whose_read_only_question_fails_is_left_to_its_removal(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."})}

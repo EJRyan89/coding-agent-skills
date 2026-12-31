@@ -271,6 +271,26 @@ class ReaderOutputsTest(unittest.TestCase):
             f"cannot remove {extra.as_posix()}: the file is in use; already changed: {second}", str(failed.exception)
         )
 
+    def test_a_removal_that_fails_after_another_names_the_record_already_removed(self) -> None:
+        reader_outputs.write(self.root, (entry(),))
+        first, second = (RECORD.with_name(f"{name}.read.txt") for name in ("gone", "lost"))
+        for extra in (first, second):
+            (self.root / extra).write_text("old\n", encoding="utf-8")
+        unlink = Path.unlink
+
+        def in_use(path: Path, missing_ok: bool = False) -> None:
+            if path == self.root / second:
+                raise OSError("the file is in use")
+            unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", in_use), self.assertRaises(OutputError) as failed:
+            reader_outputs.write(self.root, (entry(),))
+        self.assertEqual(
+            f"cannot remove {second.as_posix()}: the file is in use; already changed: {first.as_posix()}",
+            str(failed.exception),
+        )
+        self.assertEqual((False, True), ((self.root / first).exists(), (self.root / second).exists()))
+
     def test_an_extra_record_that_cannot_be_removed_fails(self) -> None:
         reader_outputs.write(self.root, (entry(),))
         (self.root / RECORD.with_name("gone.read.txt")).write_text("old\n", encoding="utf-8")

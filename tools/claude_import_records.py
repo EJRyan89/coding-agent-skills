@@ -28,8 +28,9 @@ It prints one fact per line:
 
 Exit status:
   0  every document loads what its file records, or --write wrote both files
-  1  a DIFFERS line without --write, or a last line FAILED <reason>, with no file written but one a WROTE line names;
-     run it again, since the two files are recorded from one version
+  1  a DIFFERS line without --write, or a last line FAILED <reason>, as when a file's documents changed while Claude
+     Code ran, with no file written but one a WROTE line names; run it again, since the two files are recorded from one
+     version
   2  a usage error
 
 It starts Claude Code, so it is a manual step, never part of validation; "Before tagging" in docs/releasing.md says
@@ -55,6 +56,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -365,14 +367,26 @@ def record_text(version: str, read: Sequence[Document]) -> str:
     return json_writer.dumps({"claude_code": version, "documents": entries}, indent=2) + "\n"
 
 
-def write(root: Path, texts: dict[str, str]) -> Iterator[str]:
+def refuse_changed(root: Path, name: str, recorded: Sequence[Document]) -> None:
+    """Raise RecordError when the record no longer holds the documents `recorded`, which Claude Code was run on."""
+    if documents(root, name) != recorded:
+        raise RecordError(
+            f"the documents of {(FOLDER / name).as_posix()} changed after this read them, so the file is left as it "
+            "is; run it again"
+        )
+
+
+def write(root: Path, texts: dict[str, str], recorded: dict[str, list[Document]]) -> Iterator[str]:
     """Write each record, yielding its name once it is written, or RecordError: raised before any is written where one
-    is found that cannot be, and after those already yielded when a write itself fails."""
+    is found that cannot be or no longer holds the documents `recorded` for it, and after those already yielded when a
+    write itself fails or finds its record changed."""
     try:
         for name in texts:
             atomic_file.refuse_unreplaceable(root, FOLDER / name)
+            refuse_changed(root, name, recorded[name])
         for name, text in texts.items():
-            atomic_file.replace_tracked(root, FOLDER / name, text)
+            unchanged = partial(refuse_changed, root, name, recorded[name])
+            atomic_file.replace_tracked(root, FOLDER / name, text, check=unchanged)
             yield name
     except OSError as error:
         raise RecordError(f"cannot write the records: {error}") from error
@@ -401,7 +415,7 @@ def run(
             yield f"READ {name} {len(read)} {len(differing)}"
             texts[name] = record_text(version, read)
     if writing:
-        yield from (f"WROTE {name}" for name in write(root, texts))
+        yield from (f"WROTE {name}" for name in write(root, texts, recorded))
 
 
 def main(argv: list[str] | None = None) -> int:

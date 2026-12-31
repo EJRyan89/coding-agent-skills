@@ -260,6 +260,48 @@ class RunTests(RecordCase):
         self.assertNotEqual(first, self.path("claude-code-loads.json").read_bytes())
         self.assertEqual(second, self.path("port-acceptance.json").read_bytes())
 
+    def test_a_record_whose_documents_changed_while_claude_code_ran_is_kept_and_neither_is_written(self) -> None:
+        both = {name: self.path(name).read_text(encoding="utf-8") for name in records.FILES}
+        for name in records.FILES:
+            for saved in ([("See @b.md\n", ["b.md"])], [("See @a.md\n", ["a.md"]), ("See @b.md\n", ["b.md"])]):
+                with self.subTest(name=name, saved=saved):
+                    for each, text in both.items():
+                        self.path(each).write_text(text, encoding="utf-8")
+
+                    def saving(project: Path, name: str = name, saved: Any = saved) -> Completed:
+                        self.record(name, saved)
+                        return StandIn.listing(project)
+
+                    with self.assertRaises(records.RecordError) as raised:
+                        self.lines(StandIn(context=saving), writing=True)
+                    self.assertEqual(
+                        f"the documents of {(records.FOLDER / name).as_posix()} changed after this read them, so the "
+                        "file is left as it is; run it again",
+                        str(raised.exception),
+                    )
+                    changed = self.path(name).read_text(encoding="utf-8")
+                    self.assertEqual(saved, [(one["text"], one["loads"]) for one in json.loads(changed)["documents"]])
+                    other = next(each for each in records.FILES if each != name)
+                    self.assertEqual(both[other], self.path(other).read_text(encoding="utf-8"))
+
+    def test_a_record_saved_as_it_is_written_is_kept(self) -> None:
+        replace, second = atomic_file.replace_bytes, self.path("port-acceptance.json")
+
+        def saving(target: Path, *args: Any, **kwargs: Any) -> None:
+            if target == second:
+                self.record(second.name, [("See @b.md\n", ["b.md"])])
+            replace(target, *args, **kwargs)
+
+        lines = []
+        with (
+            mock.patch.object(atomic_file, "replace_bytes", saving),
+            self.assertRaisesRegex(records.RecordError, "port-acceptance.json changed after this read them"),
+        ):
+            for line in records.run(self.root, EXECUTABLE, writing=True, workers=2, runner=StandIn()):
+                lines.append(line)  # noqa: PERF402 - the lines made before the failure are what is checked
+        self.assertEqual(["WROTE claude-code-loads.json"], [line for line in lines if line.startswith("WROTE ")])
+        self.assertIn("@b.md", second.read_text(encoding="utf-8"))
+
     def test_every_program_starts_in_the_sandbox_signed_out(self) -> None:
         runner = StandIn()
         self.lines(runner)

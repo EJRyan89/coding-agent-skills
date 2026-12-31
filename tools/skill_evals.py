@@ -657,6 +657,10 @@ class Seams:
         return self.results_root / self.results_path
 
 
+class ResultsChangedError(Exception):
+    """Something else saved or removed the results file after it was read for the change this makes to it."""
+
+
 def results_text(seams: Seams) -> str:
     """The results file's text as it is now; raise ScenarioError when it cannot be read, and TableError when its tables
     are not as written."""
@@ -743,7 +747,7 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
         else:
             written = replace_sample(written, skill, sample, seams.today())
             print(f"SAMPLE {sample[0]} {sample[1]}{run_token(sample[2])}")
-        if not write_results(seams, written):
+        if not write_results(seams, text, written):
             return 1
         print(f"WROTE {runtime_canary.forward(seams.results)}")
     if not failed and sample is None:
@@ -811,7 +815,8 @@ def record_reading(skill: str, reading: str, seams: Seams) -> int:
     """Mark the skill's sampled transcript in the results file with the reader's reading."""
     results = seams.results
     try:
-        text = read_sample(results.read_text(encoding="utf-8"), skill, reading)
+        read = results.read_text(encoding="utf-8")
+        text = read_sample(read, skill, reading)
     except (
         OSError,
         UnicodeDecodeError,
@@ -821,17 +826,33 @@ def record_reading(skill: str, reading: str, seams: Seams) -> int:
     ) as exc:  # a results file missing, not UTF-8, or not as read
         print(f"FAILED {quote(str(exc))}")
         return 1
-    if not write_results(seams, text):
+    if not write_results(seams, read, text):
         return 1
     print(f"WROTE {runtime_canary.forward(results)}")
     return 0
 
 
-def write_results(seams: Seams, text: str) -> bool:
-    """Write the results file, or print FAILED naming why it cannot be written and return False. It is written in the
-    place of a link at its path, never through it, and a link at a folder on the way refuses the write."""
+def write_results(seams: Seams, read: str, text: str) -> bool:
+    """Replace the results file, which held `read` when `text` was made from it, or print FAILED naming why it is not
+    written and return False: it cannot be, or it no longer holds `read`, as just before each try of the replace. It is
+    written in the place of a link at its path, never through it, and a link at a folder on the way refuses the write.
+    """
+
+    def unchanged() -> None:
+        try:
+            held = seams.results.read_text(encoding="utf-8")
+        except (FileNotFoundError, UnicodeDecodeError):
+            held = None
+        if held != read:
+            raise ResultsChangedError(
+                f"{seams.results} changed after this read it, so it is left as it is; run this again to write to it"
+            )
+
     try:
-        atomic_file.replace_tracked(seams.results_root, seams.results_path, text)
+        atomic_file.replace_tracked(seams.results_root, seams.results_path, text, check=unchanged)
+    except ResultsChangedError as exc:
+        print(f"FAILED {quote(str(exc))}")
+        return False
     except OSError as exc:
         print(f"FAILED {quote(f'the results file cannot be written: {exc}')}")
         return False
