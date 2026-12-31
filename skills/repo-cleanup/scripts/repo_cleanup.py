@@ -55,11 +55,12 @@ import json
 import os
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+import bounded_process
 import cleanup_policy
 import file_presence
 import git_client
@@ -293,12 +294,20 @@ class GitUnavailable(Exception):
     """Git itself could not run: report it and skip the repository."""
 
 
+def file_transport_runner(command: Sequence[str], timeout: float) -> GitResult:
+    """Run git with its file transport allowed, and no other, whatever the user's settings or environment allow."""
+    # GIT_ALLOW_PROTOCOL outranks every protocol setting, so an exported one is answered only by setting it.
+    environment = {**bounded_process.non_interactive_environment(), "GIT_ALLOW_PROTOCOL": "file"}
+    return git_client.subprocess_runner(command, timeout, env=environment)
+
+
 @dataclass
 class Services:
-    """External effects, replaceable in tests."""
+    """External effects, replaceable in tests. `file_git` runs git with its file transport allowed."""
 
     git: GitClient = dataclasses.field(default_factory=GitClient)
     gh: GhRunner = subprocess_runner
+    file_git: GitClient = dataclasses.field(default_factory=lambda: GitClient(file_transport_runner))
 
 
 # Output ---------------------------------------------------------------------------------------------------------
@@ -1300,11 +1309,11 @@ def delete_branch(services: Services, plan: dict[str, Any], name: str, sha: str)
     # git branch -D deletes whatever the branch holds by then, and update-ref, which compares, does not ask whether a
     # worktree uses the branch, as one whose rebase or bisect is under way does with no checkout of it. Git answers that
     # for a fetch into a branch, so a dry run of one, from the repository itself, asks. A failure for any other reason
-    # keeps the branch too. The options keep the user's settings and hooks out of the answer.
+    # keeps the branch too. The options and file_git keep the user's settings and hooks out of the answer.
     result = git(
-        services,
+        dataclasses.replace(services, git=services.file_git),
         root,
-        *("-c", f"core.hooksPath={git_client.NO_HOOKS}", "-c", "protocol.file.allow=always"),
+        *("-c", f"core.hooksPath={git_client.NO_HOOKS}"),
         *("fetch", "--dry-run", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance"),
         *("--no-write-commit-graph", "--no-write-fetch-head", ".", f"{ref}:{ref}"),
     )

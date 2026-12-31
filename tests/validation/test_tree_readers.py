@@ -628,6 +628,11 @@ class TreeReaderFixtures(TreeReaderCase):
                 "git.output(['config', '--file', mode, '--add', 'a.b', 'c'])",
                 None,
             ),
+            "the config section the repository removes": (
+                "py",
+                "git.output(['config', '--local', '--remove-section', section])",
+                None,
+            ),
             "the config the repository lists": ("py", "git.output(['config', '--get', '--list'])", None),
             # Stated limits: a fast-import's stdin commands and a format's atoms are not read.
             "a fast-import's stdin commands": ("py", "git.output(['fast-import', '--quiet', '--cat-blob-fd=1'])", None),

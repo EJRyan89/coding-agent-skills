@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -165,6 +167,43 @@ class CommitWhileDeletingTests(MovedTipCase):
         self.assertEqual("late work", git(tree, "log", "-1", "--format=%s"))
 
 
+class BranchMovedTests(MovedTipCase):
+    """A worktree given another branch, or none, at the commit it was judged at is no longer the one judged."""
+
+    def assert_stays(self, tree: Path, name: str, code: int, lines: list[str]) -> None:
+        self.assertEqual((0, [[name, "moved"]]), (code, facts(lines, "PRESERVED")), lines)
+        self.assertEqual(([], []), (facts(lines, "REMOVED"), facts(lines, "DELETED")), lines)
+        self.assertTrue(tree.is_dir(), "a worktree someone is working in stays")
+
+    def assert_kept_after(self, *moved: str) -> None:
+        """`git switch` with these arguments, run while the worktree is checked, keeps it and its branch."""
+        tip = self.finished_branch("topic", merged=False)
+        tree = self.linked("topic")
+        self.planned()
+        ran = self.before(lists_ignored, lambda: git(tree, "switch", "--quiet", *moved))
+        code, lines = self.apply()
+        self.assertTrue(ran)
+        self.assert_stays(tree, "topic", code, lines)
+        self.assertEqual((tip, tip), (self.tip("topic"), git(tree, "rev-parse", "HEAD")))
+
+    def test_a_branch_s_worktree_switched_to_another_at_the_same_commit_is_kept(self) -> None:
+        self.assert_kept_after("-c", "other")
+
+    def test_a_branch_s_worktree_detached_at_the_same_commit_is_kept(self) -> None:
+        self.assert_kept_after("--detach")
+
+    def test_a_detached_worktree_given_a_branch_at_the_same_commit_is_kept(self) -> None:
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.planned()
+        _, lines = self.apply()
+        ((offered, _),) = facts(lines, "CONFIRM_DETACHED")
+        git(tree, "switch", "--quiet", "-c", "started")
+        code, lines = self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", offered)
+        self.assert_stays(tree, offered, code, lines)
+        self.assertEqual("started", git(tree, "branch", "--show-current"))
+
+
 class BranchInUseTests(MovedTipCase):
     """A branch an operation under way in some worktree returns to is kept, though no worktree has it checked out."""
 
@@ -267,6 +306,13 @@ class DeletionTests(MovedTipCase):
         told = log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(1, told.count("committed"), "the user's hook hears of the deletion alone")
         self.assertTrue(told[told.index("committed") + 1].endswith(" refs/heads/scratch"), told)
+
+    def test_a_list_of_allowed_protocols_in_the_environment_keeps_no_branch(self) -> None:
+        self.offered("scratch", "spare")
+        for name, allowed in {"scratch": "https:ssh", "spare": ""}.items():
+            with self.subTest(allowed=allowed), mock.patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": allowed}):
+                code, lines = self.confirm("delete-local", name)
+                self.assertEqual((0, [[name]]), (code, facts(lines, "DELETED")), lines)
 
     def test_a_deleted_branch_s_settings_go_with_it_and_no_other_s(self) -> None:
         self.offered("topic", "topic.next", "plain", "plain.next")
