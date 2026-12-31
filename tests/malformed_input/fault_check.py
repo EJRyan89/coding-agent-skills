@@ -67,6 +67,7 @@ from skill_roots import sibling_scripts
 from validation_support import parse_python, repository_files
 
 from deployer.paths import Paths
+from tools import audit_areas
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
@@ -579,16 +580,21 @@ HELD_SUFFIX = review_io.ResourceLock(Path("lock"), place="").file_lock_path.name
 # The file github_activity_report locks beside `history.csv`, the history its driver names in the work folder.
 HISTORY_LOCK = ".history.csv.lock"
 
+# The file outside_review.py's record locks, in the Git directory of the linked worktree its driver makes in the work
+# folder.
+RECORDS_LOCK = Path("hub", ".git", "worktrees", "linked", audit_areas.load().RECORD_LOCK)
+
 
 def less_lock_files(
     before: dict[str, dict[str, bytes | None]], after: dict[str, dict[str, bytes | None]], home: Path, work: Path
 ) -> dict[str, dict[str, bytes | None]]:
     """`after` less each empty file a lock the run took left, where a release deletes none, as on Windows
     (`file_lock.DELETES_AT_RELEASE`): one that was not there before, where the deployment lock under `home`, a review
-    lock, or the lock of the activity report's history in `work` names the file it locks."""
+    lock, the lock of the activity report's history in `work`, or the lock of the records the linked worktree in `work`
+    tracks, in that worktree's own Git directory, names the file it locks."""
     if file_lock.DELETES_AT_RELEASE:
         return after
-    exact = {Paths(REPOSITORY, home).lock_file, work / HISTORY_LOCK}
+    exact = {Paths(REPOSITORY, home).lock_file, work / HISTORY_LOCK, work / RECORDS_LOCK}
 
     def left(folder: str, name: str, content: bytes | None) -> bool:
         path = Path(name)
