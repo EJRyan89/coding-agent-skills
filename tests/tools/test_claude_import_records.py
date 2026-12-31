@@ -242,6 +242,20 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual({"d", "d/a"}, records.candidates("@./d/a"))
         self.assertEqual(set(), records.candidates("no import, mail me @ home"))
 
+    def test_a_path_written_around_a_comment_is_offered_without_it(self) -> None:
+        # Claude Code takes the comments out of an HTML block that opens with one, and leaves one its block does not
+        # close; a comment past the path's end is none of it.
+        cases = {
+            "@d/a<!-- c -->.md": {"d/a.md", "d/a<!--"},
+            "<!-- x -->@<!-- c -->a.md": {"a.md"},
+            "@a<!-- c -->b<!--\nd -->.md": {"ab", "ab<!--", "ab.md"},
+            "`<!--` @a<!-- c -->.md": {"a.md"},
+        }
+        for text, paths in cases.items():
+            with self.subTest(text=text):
+                self.assertLessEqual(paths, records.candidates(text))
+        self.assertEqual({"a"}, records.candidates("@a <!-- c -->b"))
+
     def test_a_name_no_disk_holds_is_left_out(self) -> None:
         self.assertEqual(255, max(map(len, records.candidates("@" + "a" * 300))))
 

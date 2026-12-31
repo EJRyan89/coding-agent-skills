@@ -66,6 +66,11 @@ import private_folder
 import versions
 import whole_number
 from flat_text import flat_text
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
+
+from audit_ai_config import CLOSED_COMMENT
 
 from deployer import platform_support
 from tools import claude_stream, runtime_canary
@@ -176,14 +181,25 @@ def documents(root: Path, name: str) -> list[Document]:
     return found
 
 
+def runs(text: str) -> Iterator[str]:
+    """Each run of text a path may fill at the start of `text`: as written, and then with the comments that open in it
+    taken out one by one, as Claude Code takes out those the HTML block around an import closes."""
+    while True:
+        match = RUN.match(text)
+        run = match.group() if match else ""
+        yield run
+        comment = CLOSED_COMMENT.search(text)
+        if comment is None or comment.start() >= len(run):
+            return
+        text = text[: comment.start()] + text[comment.end() :]
+
+
 def candidates(text: str) -> set[str]:
-    """Every path in the project any reading of the document's imports could name: what follows each @, cut at each
-    character, as written and with its escapes read. RecordError when one lies outside the project, which no run
+    """Every path in the project any reading of the document's imports could name: what follows each @ (`runs`), cut at
+    each character, as written and with its escapes read. RecordError when one lies outside the project, which no run
     shows, or is a file Claude Code reads by itself."""
     found: set[str] = set()
-    for at in re.finditer("@", text):
-        match = RUN.match(text, at.end())
-        run = match.group() if match else ""
+    for run in (run for at in re.finditer("@", text) for run in runs(text[at.end() :])):
         for end in range(1, len(run) + 1):
             written = run[:end]
             for spelled in (written, written.replace("\\ ", " "), ESCAPED.sub(r"\1", written)):
