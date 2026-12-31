@@ -2873,3 +2873,13 @@ def test_a_long_reason_git_gives_is_cut_and_a_byte_that_is_not_utf_8_is_shown_as
     assert rc.reason(GitResult(1, "", "error: " + "x" * 2000)) == "error: " + "x" * 493 + "..."
     assert rc.reason(GitResult(1, "", "error: caf\udce9\nhint: rename it\n")) == "error: caf\ufffd hint: rename it"
     assert rc.reason(GitResult(1, "", " \n")) == "exit status 1"
+
+
+def test_the_reason_origin_head_was_not_refreshed_is_the_first_line_git_gives_cut_when_long() -> None:
+    for said, expected in (
+        ("\nerror: " + "x" * 2000 + "\nfatal: second\n", "error: " + "x" * 493 + "..."),
+        ("fatal: no origin\nfatal: second\n", "fatal: no origin"),
+        (" \n", "exit status 1"),
+    ):
+        services = rc.Services(git=answering({"set-head": GitResult(1, "", said)}))
+        assert rc.refresh_origin_head(services, "r") == (None, expected)

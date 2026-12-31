@@ -331,9 +331,11 @@ def emit(kind: str, *fields: Any) -> None:
         captured.append(line)  # a sweep worker: printed with its repository once every repository is done
 
 
-def reason(result: GitResult) -> str:
-    said = reason_line(replace_undecodable(result.stderr or result.stdout or "")[0])
-    return said or f"exit status {stated_exit(result.returncode)}"
+def reason(result: GitResult, said: str | None = None) -> str:
+    """Why git failed, on one bounded line: `said`, the part of its text a caller picked, or all of it, or its exit
+    status when that is blank."""
+    text = (result.stderr or result.stdout or "") if said is None else said
+    return reason_line(replace_undecodable(text)[0]) or f"exit status {stated_exit(result.returncode)}"
 
 
 # Git ------------------------------------------------------------------------------------------------------------
@@ -493,7 +495,7 @@ def refresh_origin_head(services: Services, root: str | Path) -> tuple[str | Non
     result = git(services, root, "remote", "set-head", "origin", "--auto")
     if result.returncode != 0:
         first = next((line for line in git_client.output_lines(result.stderr or result.stdout) if line.strip()), "")
-        return None, one_line(first).strip() or f"exit status {stated_exit(result.returncode)}"
+        return None, reason(result, first)
     name = origin_head(services, root)
     if name is None or not origin_has(services, root, name):
         return None, "origin/HEAD still names no branch origin has"
