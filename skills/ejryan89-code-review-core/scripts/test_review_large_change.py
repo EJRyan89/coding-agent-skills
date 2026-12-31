@@ -380,9 +380,10 @@ class FilesApiTests(LargeChangeFixture):
     def test_a_renamed_or_copied_document_github_gives_no_patch_for_is_extracted_or_its_base_named(self) -> None:
         # GitHub lists a binary rename or copy with no patch and no changed line, whether or not its bytes changed.
         # A document's block takes git's binary line, so its text is given: a rename's base, which the listing names
-        # no blob for, is named as not extracted, as a modified document's is; a copy is an added document, as the
-        # checkout's diff, detecting no copy, gives it. A renamed binary of a type the review does not read is still
-        # named unreviewed, which the snapshot finds by its bytes, not by the diff's binary line.
+        # no blob for, is named as not extracted and leaves the rename a gap, as a modified document's does; a copy is
+        # an added document, as the checkout's diff, detecting no copy, gives it, and its text is its whole change. A
+        # renamed binary of a type the review does not read is still named unreviewed, which the snapshot finds by its
+        # bytes, not by the diff's binary line.
         moved = {"changes": 0, "additions": 0, "sha": "8" * 40}
         self.over.pages = [
             [
@@ -422,7 +423,8 @@ class FilesApiTests(LargeChangeFixture):
         self.assertNotIn('new_design.docx" could not be extracted', "\n".join(result["notes"]))
         self.assertEqual(
             {
-                "unavailable_sources": [],
+                "unavailable_sources": ["docs/design.docx"],
+                "unavailable_reasons": {"docs/design.docx": "patch-left-out"},
                 "unreviewed_files": {"assets/logo2.png": ".png"},
                 "binary_facts": {
                     "assets/logo2.png": {
@@ -475,6 +477,27 @@ class FilesApiTests(LargeChangeFixture):
                 blocks = parse_unified_diff(text)
                 self.assertIsNotNone(review_snapshot._document_block(blocks["docs/spec.pdf"]["block"], "pdf"))
                 self.assertNotIn("Binary files", blocks["docs/spec.md"]["block"])
+
+    def test_a_document_listed_with_no_patch_and_no_changed_line_is_left_out_unless_it_is_an_empty_file(self) -> None:
+        # GitHub lists a binary with no changed line, whether or not its bytes changed. A head blob of an empty file
+        # says a document changed in place lost its text, and any other listed so never had any.
+        empty = min(review_snapshot.EMPTY_BLOBS, key=len)
+        lost = ("modified", "changed")
+        for name in ("docs/spec.pdf", "docs/spec.docx", "docs/image.png"):
+            for status in ("added", "modified", "removed", "renamed", "copied", "changed", "unchanged"):
+                for blob in ("1" * 40, empty):
+                    previous = f"docs/before{Path(name).suffix}" if status in ("renamed", "copied") else None
+                    entry = {"filename": name, "previous_filename": previous, "status": status, "sha": blob}
+                    text, omitted = review_snapshot.files_diff([{**entry, "patch": None, "changes": 0, "additions": 0}])
+                    left_out = not name.endswith(".png") and (
+                        status in lost if blob == empty else status != "unchanged"
+                    )
+                    with self.subTest(name=name, status=status, empty=blob == empty):
+                        self.assertEqual({name: 0 if status == "removed" else None} if left_out else {}, omitted)
+                        if left_out:
+                            block = parse_unified_diff(text)[name]["block"]
+                            form = str(document_format(name))
+                            self.assertIsNotNone(review_snapshot._document_block(block, form))
 
     def test_a_document_is_given_whole_only_when_its_text_is_held_on_every_side_of_its_change(self) -> None:
         path = "docs/spec.pdf"

@@ -230,18 +230,18 @@ def _checkout_diff(
 
 
 def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | None]]:
-    """A unified diff of the files GitHub's files API lists, as git writes one, and the files that change lines but
-    whose patch GitHub left out, as it does for a diff too large to show, each with the lines GitHub counts it adding,
-    or None where the listing gives no count. Such a file's block is git's header alone, so it adds no line to the
+    """A unified diff of the files GitHub's files API lists, as git writes one, and the files whose patch GitHub left
+    out: each that changes lines, as for a diff too large to show, and each document, which GitHub lists with no
+    changed line when it is binary, save an empty one the pull request did not change in place. Each is given with the
+    lines GitHub counts it adding, or None where the listing gives no count. Such a file's block adds no line to the
     diff, and the count is the only measure of its size.
 
     The listing names no file mode, so an added or a deleted file's block names 100644, and no base blob, so a
     block names none. A file with no patch and no changed line is binary, an empty file, a rename, or a mode change:
-    its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty,
-    and for a renamed or a copied document the review extracts, so its text is given or it is named unavailable. The
-    listing does not tell a rename or a copy whose bytes changed from one whose bytes did not, which git gives no
-    binary line, so a document's is written for both, and an unchanged one is extracted too. A left-out document
-    extracted whether or not it is binary takes the binary line too, so `_document_diffs` gives what text it can.
+    its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty.
+    A left-out document takes the binary line whatever its status, so `_document_diffs` gives what text it can, save a
+    Word document that changes lines, which is no binary. The listing does not tell a rename or a copy whose bytes
+    changed from one whose bytes did not, so an unchanged document is left out and extracted too.
     """
     blocks: list[str] = []
     omitted: dict[str, int | None] = {}
@@ -261,22 +261,24 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
                 [f"--- {header_text(before)}", f"+++ {header_text(after)}", *patch.removesuffix("\n").split("\n")]
             )
         elif _takes_binary_line(entry):
-            lines.append(f"Binary files {_binary_side(before)} and {_binary_side(after)} differ")
+            lines.append(_binary_line(before, after))
         if entry["changes"] and not patch:
             omitted[new] = entry["additions"]
+        elif not patch and document_format(new) is not None and _takes_binary_line(entry):
+            omitted[new] = 0 if status == "removed" else None
         blocks.append("\n".join(lines) + "\n")
     return "".join(blocks), omitted
 
 
 def _takes_binary_line(entry: Mapping[str, Any]) -> bool:
     """Whether `files_diff` gives a file listed with no patch git's binary line."""
-    form = document_format(entry["filename"])
+    form, status = document_format(entry["filename"]), entry["status"]
     if entry["changes"]:
         return form in EXTRACTED_WHEN_TEXT
-    return entry["sha"] not in EMPTY_BLOBS and (
-        entry["status"] in ("added", "removed", "modified")
-        or (entry["status"] in ("renamed", "copied") and form is not None)
-    )
+    if entry["sha"] in EMPTY_BLOBS:
+        # The new side is empty, so a document changed in place lost whatever text it held.
+        return form is not None and status in ("modified", "changed")
+    return status in ("added", "removed", "modified") or (form is not None and status != "unchanged")
 
 
 def describe_fallback(fallback: DiffFallback) -> str:
@@ -287,8 +289,10 @@ def describe_fallback(fallback: DiffFallback) -> str:
     )
 
 
-def _binary_side(value: str | None) -> str:
-    return "/dev/null" if value is None else quote(value)
+def _binary_line(before: str | None, after: str | None) -> str:
+    """Git's line for a binary file's change, from its old and new sides with their `a/` and `b/`, or None for none."""
+    old, new = ("/dev/null" if side is None else quote(side) for side in (before, after))
+    return f"Binary files {old} and {new} differ"
 
 
 def _fetch_diff(
@@ -322,7 +326,7 @@ def _write_diff(
 ) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, CoverageGapReason], dict[str, dict[str, Any]]]:
     """Write a pull request's diff to `diff_path`. Returns the parsed diff, its changed paths, the changed paths whose
     change no reviewer can be given whole, each with its reason: those whose path a reviewer cannot be given, noted,
-    and those whose patch GitHub's files API left out, which `settle_left_out` notes; and their patch fingerprints, a
+    and those whose patch GitHub's files API left out, which `settle_gaps` notes; and their patch fingerprints, a
     left-out file's from what GitHub lists of it."""
     atomic_write_text(diff_path, diff.text)
     if diff.fallback is not None:
@@ -351,14 +355,16 @@ def _write_diff(
     return parsed, changed, gaps, patches
 
 
-def settle_left_out(
+def settle_gaps(
     gaps: Mapping[str, CoverageGapReason],
     omitted: Mapping[str, int | None],
     whole: Collection[str],
+    unread: Collection[str],
     notes: list[str],
 ) -> tuple[dict[str, CoverageGapReason], dict[str, int | None]]:
     """`gaps` and `omitted`, as `ChangeRead` holds them, without the left-out files of `whole`, the documents whose
-    extracted text the diff gives on every side of their change; each file still left out is noted."""
+    extracted text the diff gives on every side of their change, and with `unread`, the documents whose removed text
+    nothing shows; each file still left out is noted."""
     left_out = {path: count for path, count in omitted.items() if path not in whole}
     if left_out:
         notes.append(
@@ -367,7 +373,8 @@ def settle_left_out(
             + ", ".join(json_writer.dumps(path) for path in left_out)
             + "."
         )
-    return {path: reason for path, reason in gaps.items() if path not in omitted or path in left_out}, left_out
+    settled = {path: reason for path, reason in gaps.items() if path not in omitted or path in left_out}
+    return {**settled, **dict.fromkeys(unread, "unextractable")}, left_out
 
 
 def _snapshot(
@@ -639,12 +646,14 @@ def _extracted_base(form: str, old: str | None, blob: str | None, read_base: Bas
 
 class DocumentDiffs(NamedTuple):
     """What `_document_diffs` gives: for each document the snapshot holds, each line's place in the document, which a
-    finding on that line records; the diff's patch fingerprints; and the documents whose diff gives their text on every
-    side the change has, so that a reviewer needs no patch of them."""
+    finding on that line records; the diff's patch fingerprints; the documents whose diff gives their text on every
+    side the change has, so that a reviewer needs no patch of them; and the documents whose base could not be extracted
+    and whose head has no text, so that nothing shows what the change removed."""
 
     places: dict[str, list[str]]
     patches: dict[str, dict[str, Any]]
     whole: frozenset[str] = frozenset()
+    unread: frozenset[str] = frozenset()
 
 
 def _document_diffs(
@@ -660,9 +669,10 @@ def _document_diffs(
     """Give each changed document the snapshot holds as extracted text, or the pull request deletes, a diff of its
     base and head text in place of its binary block in `diff_path`, and each changed code file the snapshot holds
     elsewhere, as its manifest's `held` records, the HELD_NOTE line naming where after its block's header. A document
-    of `left_out`, the files whose patch GitHub's files API left out, keeps its binary block when neither side gives
-    any text, so that its block never says no line of its text differs. Returns `patches`, the diff's patch
-    fingerprints, with each rewritten document's taken from its new block; None when it changes nothing.
+    whose base could not be extracted, or one of `left_out`, the files whose patch GitHub's files API left out, gets
+    git's binary line alone when neither side gives any text, so that its block never says no line of its text differs.
+    Returns `patches`, the diff's patch fingerprints, with each rewritten document's taken from its new block; None when
+    it changes nothing.
     Every other file keeps the fingerprint `patches` gives it, a file whose patch GitHub's files API left out included,
     which its block alone could not give, and a held file's note among them, so a review records the same change as one
     before the note was written.
@@ -674,6 +684,7 @@ def _document_diffs(
     rendered: dict[str, str] = {}
     places: dict[str, list[str]] = {}
     whole: set[str] = set()
+    unread: set[str] = set()
     for path, entry in parsed.items():
         form = document_format(path)
         binary = None if form is None else _document_block(entry["block"], form)
@@ -697,6 +708,12 @@ def _document_diffs(
             whole.add(path)
         if path in left_out and not base and not head:
             continue
+        if refused is not None and not head:
+            # A PDF with no NUL byte is text to git, whose block would show its syntax.
+            sides = (None if old is None else f"a/{old}", None if new is None else f"b/{new}")
+            unread.add(path)
+            rendered[path] = "\n".join([*binary[0], _binary_line(*sides)]) + "\n"
+            continue
         rendered[path] = document_diff(binary[0], old, new, base, head, base_refused=refused, form=form, held=held)
     noted = {path: held_files[path] for path in parsed if path in held_files and path not in rendered}
     if not rendered and not noted:
@@ -712,7 +729,8 @@ def _document_diffs(
         pieces.append(rendered.get(files[0], block) if len(files) == 1 else block)
     atomic_write_text(diff_path, "".join(pieces))
     fingerprints = patch_fingerprints(parse_unified_diff("".join(pieces)))
-    return DocumentDiffs(places, {**patches, **{path: fingerprints[path] for path in rendered}}, frozenset(whole))
+    patches = {**patches, **{path: fingerprints[path] for path in rendered}}
+    return DocumentDiffs(places, patches, frozenset(whole), frozenset(unread))
 
 
 def _noted_block(block: str, note: str) -> str:
