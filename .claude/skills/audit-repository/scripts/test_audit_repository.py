@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import errno
 import io
 import json
 import os
@@ -26,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 
 import audit_repository as audit
+import file_lock
 import json_writer
 from fixture_template import FixtureTemplate, repository_shape
 from git_client import GitClient, GitError, GitResult, subprocess_runner
@@ -304,6 +306,31 @@ class Fixture(AuditTestCase):
 
     def commit(self, message: str) -> None:
         commit(self.root, message)
+
+    def record_two_at_once(self, command: str, record: str) -> None:
+        """Check that `command` recording a tag refuses a second run started just before its write, whose retry then
+        keeps the first run's tag beside its own."""
+        linked = self.linked_worktree()
+        git(self.root, "tag", "v0.3.0", "v0.2.0")
+        write_json = audit.write_json
+        beside: list[tuple[int, list[str]]] = []
+
+        def interrupted(top: Path, relative: str, document: object) -> None:
+            if not beside:
+                beside.append((0, []))
+                beside[0] = self.run_main(command, "--record", "v0.3.0", repository=linked)
+            write_json(top, relative, document)
+
+        with mock.patch.object(audit, "write_json", interrupted):
+            self.assertEqual(0, self.run_main(command, "--record", "v0.2.0", repository=linked)[0])
+        top = git(linked, "rev-parse", "--show-toplevel")
+        reason = f"FAILED another run is writing a record of {top}; run this again once it has ended"
+        self.assertEqual([(1, [reason])], beside)
+        self.assertEqual(0, self.run_main(command, "--record", "v0.3.0", repository=linked)[0])
+        written = (linked / record).read_text(encoding="utf-8")
+        self.assertIn('"v0.2.0"', written)
+        self.assertIn('"v0.3.0"', written)
+        self.assertEqual(f"M {record}", git(linked, "status", "--porcelain"))
 
     def linked_worktree(self) -> Path:
         """A worktree of the fixture repository at its HEAD, where the rotation record may be written."""
@@ -776,6 +803,23 @@ class RotationTests(Fixture):
         self.assertIn("from a worktree", lines[-1])
         self.assertEqual(before, (self.root / RECORD).read_bytes())
         self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_tag_recorded_while_another_is_being_written_is_refused_and_neither_is_lost(self) -> None:
+        self.record_two_at_once("rotation", RECORD)
+
+    def test_a_lock_the_file_system_refuses_leaves_the_record_and_says_what_to_do(self) -> None:
+        linked = self.linked_worktree()
+        before = (linked / RECORD).read_bytes()
+        for error, step in (
+            (file_lock.FileLockError(errno.ENOTSUP, "no locks here"), "keep the checkout on a local disk"),
+            (PermissionError(errno.EACCES, "the folder is closed"), ""),
+        ):
+            with self.subTest(error=error), mock.patch.object(file_lock, "take", side_effect=error):
+                code, lines = self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+                self.assertEqual(1, code)
+                self.assertRegex(lines[-1], rf"^FAILED cannot lock .*/records\.lock: {error.strerror}")
+                self.assertTrue(lines[-1].endswith(step), lines)
+        self.assertEqual(before, (linked / RECORD).read_bytes())
 
     def test_a_record_is_committed_text_two_space_indented_with_text_past_ascii_kept(self) -> None:
         # The guidance and rotation records are committed files a diff reads, so their bytes are fixed.
@@ -1810,6 +1854,9 @@ class GuidanceTests(Fixture):
         self.assertEqual(guidance_text(expected), (linked / GUIDANCE).read_bytes().decode("utf-8"))
         _, lines = self.run_main("guidance", repository=linked)
         self.assertIn("SUBJECT alpha 2 v0.2.0", lines)
+
+    def test_a_tag_recorded_while_another_is_being_written_is_refused_and_neither_is_lost(self) -> None:
+        self.record_two_at_once("guidance", GUIDANCE)
 
     def test_a_link_at_the_guidance_record_s_folder_fails_the_record_and_nothing_is_written_through_it(self) -> None:
         linked = self.linked_worktree()

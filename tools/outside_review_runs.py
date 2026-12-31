@@ -187,6 +187,10 @@ class Listed:
     lines: int
 
 
+def is_code(path: str) -> bool:
+    return PurePosixPath(path).suffix.casefold() in CODE_SUFFIXES
+
+
 # --- the record -----------------------------------------------------------------------------------
 
 
@@ -361,8 +365,7 @@ class Checkout:
             for entry in self.added(base):
                 lines, _, path = entry.split("\t", 2)
                 # A binary file's count is a dash.
-                code = PurePosixPath(path).suffix.casefold() in CODE_SUFFIXES
-                added[path] = (whole_number.parse(lines) or 0) if code else 0
+                added[path] = (whole_number.parse(lines) or 0) if is_code(path) else 0
             self._changes[base] = {
                 change.path: Listed(change.path, change.status, base, added.get(change.path, 0))
                 for change in audit.changes(self.git, self.root, base, self.head)
@@ -398,13 +401,22 @@ def used(runs: Iterable[Run]) -> int:
     return sum(run.agent == ALLOWED_AGENT for run in runs)
 
 
+Range = tuple[frozenset[tuple[str, str]], str]
+
+
+def range_of(run: Run) -> Range:
+    """What one repeat reads again: each area with the commit its range starts at, and the commit all of them end at.
+    Two runs of one area up to one commit from two starts are two ranges, each with a repeat of its own."""
+    return frozenset(run.started.items()), run.to
+
+
 def repeat_left(record: Record, run: Run) -> list[str] | None:
     """The files the latest repeat of `run`'s range recorded after `run` left unread, or None when there is none."""
     left = None
     for other in record.runs:
         if other is run:
             left = None
-        elif other.repeat and other.outcome == READ and (other.started, other.to) == (run.started, run.to):
+        elif other.repeat and other.outcome == READ and range_of(other) == range_of(run):
             left = other.unread
     return left
 
@@ -457,14 +469,38 @@ def joined(sizes: dict[str, int]) -> list[list[str]]:
     return runs
 
 
+def held_or_due(sizes: dict[str, int], read: set[str], left: int) -> list[str]:
+    """A DUE line for each area of `sizes` in its order, or HOLD for one of `read`, those this release has read, once
+    the runs named beside it leave no more than END_RUNS of the `left` the allowance still covers. The areas not in
+    `read` come first, whatever is left."""
+    left -= sum(area not in read for area in sizes)
+    lines = []
+    for area, size in sizes.items():
+        held = area in read and left <= END_RUNS
+        left -= area in read and not held
+        lines.append(f"{'HOLD' if held else 'DUE'} {area} {size}")
+    return lines
+
+
+def marked(wanted: list[str], left: int) -> list[str]:
+    """`wanted` with ALLOWANCE_SPENT before the first run past the `left` the allowance still covers, if any is; a
+    HOLD line is no run."""
+    runs = [number for number, line in enumerate(wanted) if not line.startswith("HOLD ")]
+    if len(runs) <= left:
+        return wanted
+    first = runs[left]
+    return [*wanted[:first], f"ALLOWANCE_SPENT {ALLOWANCE}", *wanted[first:]]
+
+
 def due(git: GitClient, root: Path, *, end: bool) -> list[str]:
     checkout, record = Checkout(git, root), read_record(root / RECORD)
     current = this_release(checkout, record)
     spent = used(current)
+    left_over = max(ALLOWANCE - spent, 0)
     lines = [f'RECORD "{RECORD}"', f"HEAD {checkout.head}", f"RUNS {spent} {ALLOWANCE}"]
     sizes: dict[str, int] = {}
     listed: dict[str, list[Listed]] = {}
-    wanted: list[str] = []
+    reached: dict[str, int] = {}
     for area in AREA_NAMES:
         base, left = bases(record, area)
         files = checkout.unread(area, base, left)
@@ -477,22 +513,22 @@ def due(git: GitClient, root: Path, *, end: bool) -> list[str]:
             for (outcome, agent), count in unsuccessful(record, area).items()
         ]
         if sizes[area] >= threshold:
-            again = area != RISKY_AREA and any(run.outcome == READ and area in run.started for run in current)
-            held = again and ALLOWANCE - spent <= END_RUNS
-            wanted.append(f"{'HOLD' if held else 'DUE'} {area} {sizes[area]}")
+            reached[area] = sizes[area]
     # One repeat covers every run of its range.
-    wanted = [*dict.fromkeys(f"REPEAT {' '.join(run.started)} {run.to}" for run in repeats(record)), *wanted]
+    again = {range_of(run): f"REPEAT {' '.join(run.started)} {run.to}" for run in repeats(record)}
+    wanted = [*again.values()]
     if end:
         ordinary = {area: size for area, size in sizes.items() if area != RISKY_AREA and listed[area]}
-        wanted = [line for line in wanted if line.startswith("REPEAT ")]
-        # Documents alone are worth no run: they wait for one that reads code.
-        ends = [(sum(ordinary[area] for area in run), run) for run in joined(ordinary)]
-        wanted += [f"END {size} {' '.join(run)}" for size, run in ends if size]
+        # Documents alone are worth no run: they wait for one that reads code. A run whose code was only removed adds
+        # no line and is still one.
+        ends = [run for run in joined(ordinary) if any(is_code(file.path) for area in run for file in listed[area])]
+        wanted += [f"END {sum(ordinary[area] for area in run)} {' '.join(run)}" for run in ends]
         if not any(run.whole and run.outcome == READ for run in current):
             wanted.append(f"WHOLE {next_whole(checkout, record)[0]}")
-    if wanted and spent >= ALLOWANCE:
-        lines.append(f"ALLOWANCE_SPENT {ALLOWANCE}")
-    return lines + (wanted or ["NOTHING_DUE"])
+    else:
+        read = {area for run in current if run.outcome == READ for area in run.started if area != RISKY_AREA}
+        wanted += held_or_due(reached, read, left_over - len(wanted))
+    return lines + (marked(wanted, left_over) or ["NOTHING_DUE"])
 
 
 def unread_line(area: str, path: str) -> str:
@@ -647,7 +683,7 @@ def repeat_scope(checkout: Checkout, record: Record) -> Scope:
     run = waiting[0]
     if checkout.head != run.to:
         raise ReviewError(f"a repeat reads what the first run read, so check the clone out at {run.to}")
-    same = [other for other in waiting if (other.started, other.to) == (run.started, run.to)]
+    same = [other for other in waiting if range_of(other) == range_of(run)]
     chosen = {file.path: file for other in same for file in repeat_files(checkout, record, other)}
     files = [chosen[path] for path in sorted(chosen)]
     carried = {path: ref for other in same for path, ref in other.carried.items() if path in chosen}
@@ -826,7 +862,7 @@ def record_run(git: GitClient, root: Path, clone: Path, result: Result, today: C
             f"{top.as_posix()} is the main checkout; record the run in a worktree, through a pull request"
         )
     given = read_run(clone / FOLDER / RUN_FILE)
-    checkout, record = Checkout(git, top), read_record(top / RECORD)
+    checkout = Checkout(git, top)
     if not checkout.contains(given.to, checkout.head):
         raise ReviewError(f"HEAD does not hold {given.to}, which the run read; record it where that commit is merged")
     outcome, (reported, confirmed, missed), unread = judged(result, given.files)
@@ -845,10 +881,14 @@ def record_run(git: GitClient, root: Path, clone: Path, result: Result, today: C
         repeat=given.repeat,
         unread=unread,
     )
-    written = Record(record.start, [*record.runs, run])
-    write_record(top, written)
     lines = [f"RECORDED {outcome} {' '.join(run.subject())} {run.agent}"]
     for name in unread:
         area = next((area for area in run.started if holds(area, name)), given.whole or "")
         lines.append(unread_line(area, name))
-    return [*lines, f"RUNS {used(this_release(checkout, written))} {ALLOWANCE}"]
+    with audit.record_lock(git, top):
+        record = read_record(top / RECORD)
+        written = Record(record.start, [*record.runs, run])
+        # Every line is made before the write, so a run that prints FAILED has recorded nothing.
+        lines.append(f"RUNS {used(this_release(checkout, written))} {ALLOWANCE}")
+        write_record(top, written)
+    return lines

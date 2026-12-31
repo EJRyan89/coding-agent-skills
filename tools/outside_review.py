@@ -8,7 +8,8 @@ read-only passes Codex and Copilot CLI make over a throwaway clone, as "Outside 
               (--whole), or for the repeat due (--repeat). --part risky, then a second run, splits an area an agent
               refused
     record    append the run a clone's prompt was given to the record, docs/outside-reviews.json, judging from the
-              report whether it was a reading; refused in the main checkout, so it lands through a pull request
+              report whether it was a reading; refused in the main checkout, so it lands through a pull request, and
+              while another run writes a record of the same worktree. A run that prints FAILED has recorded nothing
 
 It starts no agent and no model: the maintainer, or the session governing the work, starts each line with the prompt on
 its standard input. tools/outside_review_runs.py holds what the three commands do and the numbers they judge by.
@@ -22,11 +23,13 @@ It prints one fact per line:
     UNREAD <area> "<path>"                  due, record: a file an earlier run, or this one, did not read
     NOT_READ <area> <outcome> <agent> <n>   due: how many runs since the area was last read were no reading
     ALLOWANCE_SPENT <allowance>             due: ask the maintainer before any run named below it
-    REPEAT <area>... <commit>               due: a run whose files to read again, with the clone at that commit
+    REPEAT <area>... <commit>               due: a run whose files to read again, with the clone at that commit; two
+                                            alike are two runs, whose readings started at different commits
     DUE <area> <lines>                      due: an area at its threshold
-    HOLD <area> <lines>                     due: one already read in this release, held since what is left of the
-                                            allowance is kept for the end of the release
-    END <lines> <area>...                   due --end: areas to read in one run
+    HOLD <area> <lines>                     due: one already read in this release, held since what the runs named
+                                            beside it leave of the allowance is kept for the end of the release
+    END <lines> <area>...                   due --end: areas to read in one run, with the code lines added to them,
+                                            0 when code was only removed
     WHOLE <part>                            due --end, prompt: the risky part to read whole
     NOTHING_DUE                             due: alone in place of the lines above
     RANGE <area> <from>                     prompt: the commit the area is read from

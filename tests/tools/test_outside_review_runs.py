@@ -685,6 +685,22 @@ class RecordTests(RunsTestCase):
         self.keep()
         self.assertEqual("NOTHING_DUE", self.due()[-1])
 
+    def test_two_readings_of_an_area_up_to_one_commit_from_two_starts_are_two_repeats(self) -> None:
+        head = self.commit({GUARD: "guard = 1\n", REVIEW: "review, changed\n"})
+        clone, _ = self.prompt("code-review", "--part", "risky")
+        self.read(clone, {GUARD: "read"}, found=(1, 1, 1))
+        clone, _ = self.prompt("code-review", "--part", "rest", commit=head)
+        self.read(clone, {REVIEW: "read"}, found=(1, 1, 1))
+        self.keep()
+        due = f"REPEAT code-review {head}"
+        self.assertEqual([due, due], [line for line in self.due() if line.startswith("REPEAT ")])
+        for path, left in ((GUARD, [due]), (REVIEW, [])):
+            clone, _ = self.prompt("--repeat", commit=head)
+            self.assertIn(f'"{path}"', self.prompt_of(clone))
+            self.read(clone, {path: "read"})
+            self.keep()
+            self.assertEqual(left, [line for line in self.due() if line.startswith("REPEAT ")])
+
     def test_what_a_repeat_left_unread_stays_due_as_a_repeat_of_its_own(self) -> None:
         head = self.commit({GUARD: "guard = 1\n", STATE: "state = 1\n"})
         clone, _ = self.prompt("risky")
@@ -724,6 +740,37 @@ class RecordTests(RunsTestCase):
                 self.assertEqual(1, code)
                 self.assertIn(reason, lines[-1])
         self.assertEqual(before, (self.root / RECORD).read_bytes())
+
+    def test_a_run_recorded_while_another_is_being_written_is_refused_and_neither_is_lost(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n", "tools/worktrees.py": "tool = 1\n"})
+        first, second = self.prompt("deployer")[0], self.prompt("infrastructure")[0]
+        write_record = outside_review_runs.write_record
+        beside: list[tuple[int, list[str]]] = []
+
+        def interrupted(root: Path, record: outside_review_runs.Record) -> None:
+            if not beside:
+                beside.append((0, []))
+                beside[0] = self.record(second, "--outcome", "failed")
+            write_record(root, record)
+
+        with mock.patch.object(outside_review_runs, "write_record", interrupted):
+            self.assertEqual(0, self.record(first, "--outcome", "failed")[0])
+        reason = f"another run is writing a record of {self.root.as_posix()}; run this again once it has ended"
+        self.assertEqual([(1, [f"FAILED {reason}"])], beside)
+        self.assertEqual(
+            (0, ["RECORDED failed infrastructure codex", "RUNS 2 10"]), self.record(second, "--outcome", "failed")
+        )
+        self.assertEqual([{"deployer": self.start}, {"infrastructure": self.start}], [r["from"] for r in self.runs()])
+        self.assertEqual(f"M {RECORD}", git(self.root, "status", "--porcelain"))
+
+    def test_a_run_whose_release_git_cannot_name_is_not_recorded_so_a_retry_counts_it_once(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        with mock.patch.object(outside_review_runs, "last_release", side_effect=GitError("the tags broke")):
+            refused = self.record(clone, "--outcome", "failed")
+        self.assertEqual((1, ["FAILED git for-each-ref: the tags broke"]), refused)
+        self.assertEqual([], self.runs())
+        self.assertEqual("RUNS 1 10", self.record(clone, "--outcome", "failed")[1][-1])
 
     def test_a_run_that_read_a_commit_the_checkout_does_not_hold_is_not_recorded(self) -> None:
         head = self.commit({"deployer/plan.py": "plan = 2\n"})
@@ -856,7 +903,7 @@ class AllowanceTests(RecordedRuns):
             self.assertEqual((1, ["FAILED git for-each-ref: the tags broke"]), self.run_main("due"))
 
     def test_an_area_already_read_in_this_release_is_held_once_the_rest_is_kept_for_the_end(self) -> None:
-        for used, printed in ((5, "DUE"), (6, "HOLD")):
+        for used, printed in ((3, "DUE"), (4, "HOLD")):
             with self.subTest(used=used):
                 self.save(*[self.entry()] * used)
                 self.commit(
@@ -878,6 +925,49 @@ class AllowanceTests(RecordedRuns):
         self.commit({"tools/worktrees.py": lines_of(2500)})
         lines = self.due()
         self.assertLess(lines.index("ALLOWANCE_SPENT 10"), lines.index("DUE infrastructure 2500"))
+
+    def test_the_allowance_is_marked_after_as_many_runs_as_it_has_left(self) -> None:
+        self.commit({"tools/worktrees.py": lines_of(2500), GUARD: lines_of(1000)})
+        both = ["DUE infrastructure 2500", "DUE risky 1000"]
+        for used, printed in ((8, both), (9, [both[0], "ALLOWANCE_SPENT 10", both[1]])):
+            with self.subTest(used=used):
+                self.save(*[self.entry()] * used)
+                lines = self.due()
+                self.assertEqual(printed, lines[-len(printed) :])
+                self.assertEqual(used == 9, "ALLOWANCE_SPENT 10" in lines)
+
+    def test_a_held_area_is_no_run_past_the_allowance(self) -> None:
+        self.save(*[self.entry()] * 10)
+        self.commit({"deployer/plan.py": lines_of(2500)})
+        lines = self.due()
+        self.assertEqual("HOLD deployer 2500", lines[-1])
+        self.assertNotIn("ALLOWANCE_SPENT 10", lines)
+
+    def test_an_area_already_read_is_held_when_the_runs_due_before_it_leave_only_what_the_end_needs(self) -> None:
+        # Five of ten used leaves one run beside the four kept, which the area not read yet takes.
+        self.save(*[self.entry()] * 5)
+        self.commit({"deployer/plan.py": lines_of(2500), "tools/worktrees.py": lines_of(2500)})
+        self.assertEqual(["HOLD deployer 2500", "DUE infrastructure 2500"], self.due()[-2:])
+
+    def test_of_two_areas_already_read_the_first_takes_the_one_run_the_end_does_not_need(self) -> None:
+        both = {"deployer": self.start, "infrastructure": self.start}
+        self.save(*[{**self.entry(), "from": both}] * 5)
+        self.commit({"deployer/plan.py": lines_of(2500), "tools/worktrees.py": lines_of(2500)})
+        self.assertEqual(["DUE deployer 2500", "HOLD infrastructure 2500"], self.due()[-2:])
+
+    def test_an_allowance_overspent_is_spent_before_the_first_run(self) -> None:
+        self.save(*[self.entry()] * 11)
+        lines = self.due()
+        self.assertIn("RUNS 11 10", lines)
+        self.assertEqual("NOTHING_DUE", lines[-1])
+        self.commit({"tools/worktrees.py": lines_of(2500), GUARD: lines_of(1000)})
+        self.assertEqual(["ALLOWANCE_SPENT 10", "DUE infrastructure 2500", "DUE risky 1000"], self.due()[-3:])
+
+    def test_an_area_already_read_is_held_when_a_repeat_leaves_only_what_the_end_needs(self) -> None:
+        missed = self.entry(reported=1, confirmed=1, missed=1)
+        self.save(*[self.entry()] * 4, missed)
+        self.commit({"deployer/plan.py": lines_of(2500)})
+        self.assertEqual([f"REPEAT deployer {missed['to']}", "HOLD deployer 2500"], self.due()[-2:])
 
     def test_a_run_that_was_no_reading_is_counted_for_its_own_area_and_a_repeat_for_none(self) -> None:
         elsewhere = {**self.entry(outcome="refused"), "from": {"infrastructure": self.start}}
@@ -928,6 +1018,27 @@ class EndTests(RecordedRuns):
         self.assertFalse([line for line in self.due("--end") if line.startswith("END ")])
         self.commit({"deployer/plan.py": lines_of(10)})
         self.assertIn("END 10 deployer infrastructure", self.due("--end"))
+
+    def test_the_end_reads_code_that_was_only_removed_beside_an_area_with_no_room(self) -> None:
+        self.commit({"deployer/plan.py": "", "docs/guide.md": "guide\n"})
+        self.assertIn("END 0 deployer infrastructure", self.due("--end"))
+        self.commit({"tools/worktrees.py": lines_of(2501)})
+        lines = self.due("--end")
+        self.assertIn("END 2501 infrastructure", lines)
+        self.assertIn("END 0 deployer", lines)
+
+    def test_the_end_marks_the_allowance_before_the_first_run_past_it(self) -> None:
+        self.save(*[self.entry()] * 9)
+        self.commit({"deployer/plan.py": lines_of(2500), "tools/worktrees.py": lines_of(2501)})
+        self.assertEqual(
+            [
+                "END 2501 infrastructure",
+                "ALLOWANCE_SPENT 10",
+                "END 2500 deployer",
+                f"WHOLE {next(iter(outside_review_runs.WHOLE_PARTS))}",
+            ],
+            self.due("--end")[-4:],
+        )
 
     def test_the_part_read_whole_is_the_one_read_least_recently_and_one_is_read_a_release(self) -> None:
         first, second = list(outside_review_runs.WHOLE_PARTS)[:2]

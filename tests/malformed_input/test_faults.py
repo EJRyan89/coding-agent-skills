@@ -865,6 +865,26 @@ def test_changes_names_a_write_and_leaves_the_faults_own_path_aside() -> None:
         pytest.param("work/.other.csv.lock", None, b"", False, id="another file's name for such a lock"),
         pytest.param("work/kept/.history.csv.lock", None, b"", False, id="the history's lock name in another folder"),
         pytest.param("home/.history.csv.lock", None, b"", False, id="the history's lock name in the home"),
+        pytest.param("work/hub/.git/worktrees/linked/records.lock", None, b"", True, id="the records' lock file"),
+        pytest.param(
+            "work/hub/.git/worktrees/linked/records.lock",
+            None,
+            b"text",
+            False,
+            id="the records' lock file holding something",
+        ),
+        pytest.param(
+            "work/hub/.git/worktrees/linked/records.lock",
+            b"text",
+            b"",
+            False,
+            id="the records' lock file the run emptied",
+        ),
+        pytest.param(
+            "work/hub/.git/worktrees/linked/records.lock", b"", None, False, id="the records' lock file the run removed"
+        ),
+        pytest.param("work/hub/.git/records.lock", None, b"", False, id="the records' lock name in the hub's own"),
+        pytest.param("work/linked/records.lock", None, b"", False, id="the records' lock name in the checkout"),
     ],
 )
 def test_the_empty_file_a_lock_leaves_where_a_release_deletes_nothing_is_no_change_and_nothing_else_is(
