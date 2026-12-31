@@ -1,5 +1,6 @@
 """Claude Code's `--output-format stream-json` output, read as the events it holds: the one reader of that stream for
-tools/runtime_canary.py, tools/plugin_canary.py, and tools/skill_evals_runs.py.
+tools/runtime_canary.py, tools/plugin_canary.py, tools/skill_evals_runs.py, and tools/claude_import_records.py, whose
+command line `context_command` builds.
 
 Claude Code writes one JSON object to a line, so the stream is split on a newline alone, as ejryan89-skill-core's
 `text_lines.program_lines` splits a program's output: never on the other characters str.splitlines() breaks on, such
@@ -54,3 +55,18 @@ def events(output: str) -> Iterator[dict[str, Any]]:
                 f"line {number} of the session's stream is a JSON {json_kind(event)}, not an event object"
             )
         yield event
+
+
+def context_command(executable: str) -> list[str]:
+    """The Claude Code command line that lists the memory files a session in its folder loads, which it answers
+    itself, signed out and with no model."""
+    return [
+        executable,
+        "-p",
+        "/context",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+    ]

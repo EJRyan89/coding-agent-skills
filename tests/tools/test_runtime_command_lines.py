@@ -34,7 +34,7 @@ from review_hosts import COPILOT_SYNC_SESSION_VERSION
 
 from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
-from tools import captured_samples, outside_review, plugin_canary, runtime_canary, skill_evals_runs
+from tools import captured_samples, claude_stream, outside_review, plugin_canary, runtime_canary, skill_evals_runs
 from tools import runtime_command_lines as lines
 from tools.runtime_canary import Completed
 
@@ -686,6 +686,10 @@ class BuilderTests(RuntimeCommandLinesTestCase):
             found = lines.command_lines("claude", "claude", self.root / "c", {}, None)
         self.assertEqual(sentinel, next(line for line in found if line.name == "runtime-canary").arguments)
         built.assert_called_once()
+        with mock.patch.object(claude_stream, "context_command", return_value=sentinel) as built:
+            found = lines.command_lines("claude", "claude", self.root / "d", {}, None)
+        self.assertEqual(sentinel, next(line for line in found if line.name == "import-records").arguments)
+        built.assert_called_once_with("claude")
 
     def test_copilot_lines_follow_the_version_the_runtime_prints(self) -> None:
         before = lines.command_lines("copilot", "copilot", self.root / "before", {}, (1, 0, 102))

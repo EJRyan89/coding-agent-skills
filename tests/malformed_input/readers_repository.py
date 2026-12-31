@@ -31,6 +31,7 @@ from deployer.errors import DeployError
 from tools import (
     branch_protection,
     captured_samples,
+    claude_import_records,
     claude_stream,
     context_probe,
     deployable_report,
@@ -412,6 +413,10 @@ COVERAGE_REPORT = json.dumps(
 ).encode()
 # main's protection as gh api answers it.
 PROTECTION = json.dumps({"required_status_checks": {"strict": True, "contexts": ["Validation"]}}).encode()
+
+
+def _import_documents(path: Path) -> object:
+    return claude_import_records.documents(path.parents[3], path.name)
 
 
 def _provenance(path: Path) -> object:
@@ -986,6 +991,15 @@ READERS = [
         filename="pull.json",
         open_fields="the record goes on to the review pipeline with its manifest path and a thread set, and the "
         "pipeline's own reader of a pull request record, held in its table, reads every other field by kind",
+    ),
+    Reader(
+        "tools.claude_import_records.documents",
+        "json",
+        b'{"claude_code": "1.2.3", "documents": [{"text": "See @a.md\\n", "loads": ["a.md"]}]}',
+        _import_documents,
+        (claude_import_records.RecordError,),
+        filename="tests/fixtures/claude-imports/claude-code-loads.json",
+        open_fields="the version is written again from the executable's own answer, never read from the file",
     ),
     Reader(
         "tools.context_probe.hook_counts",
