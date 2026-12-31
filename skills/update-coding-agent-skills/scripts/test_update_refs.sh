@@ -461,7 +461,7 @@ for NUMBER in $(seq 101 140); do
 done
 git_quiet -C "$SEED" add .
 publish "files an untracked copy is in the way of"
-PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD="switch --quiet topic" run_subject "$CLONE" main
+PATH="$WRAPPER:$PATH" FAKE_GIT_FLOOD="switch --quiet --no-overwrite-ignore topic" run_subject "$CLONE" main
 expect_status 1 "flood from the switch back"
 expect_first_line "NOT_FAST_FORWARD" "flood from the switch back"
 expect_no_stderr "flood from the switch back"

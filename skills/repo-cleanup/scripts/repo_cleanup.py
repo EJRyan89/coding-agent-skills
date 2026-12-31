@@ -190,6 +190,8 @@ KEPT_STATES = {"OPEN": "pr-open", "UNMATCHED": "pr-unmatched", "UNKNOWN": "pr-un
 WORKTREE_AREA = "Worktrees"
 # Every fetched branch of every remote, as `reachable` reads a ref ending in `/`.
 REMOTE_REFS = "refs/remotes/"
+# The names a folder that is itself a Git directory, a bare repository's, holds together, by which Git knows one.
+GIT_DIRECTORY_NAMES = ("HEAD", "objects", "refs")
 # What a refusal of a plan's state tells the agent to do: the command that makes and applies plans.
 SWEEP_AGAIN = "run the sweep again for a new plan"
 # What a refusal of the seals folder asks of the user.
@@ -573,7 +575,7 @@ def fast_forward(services: Services, root: str, branch: str, old: str, new: str,
     """Fast-forward only; returns an empty string on success, otherwise the reason.
 
     Never in a worktree with changes: Git refuses only when a changed file conflicts, so the base would move under
-    someone's uncommitted work.
+    someone's uncommitted work. Nor over an ignored file, which is no change and which Git replaces unless told not to.
     """
     if worktree is None:
         result = git(services, root, "update-ref", "-m", "repo-cleanup: fast-forward", f"refs/heads/{branch}", new, old)
@@ -587,7 +589,7 @@ def fast_forward(services: Services, root: str, branch: str, old: str, new: str,
         held = uncommitted(services, worktree)
         if held:
             return held
-        result = git(services, worktree, "merge", "--ff-only", "--quiet", new)
+        result = git(services, worktree, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", new)
     return "" if result.returncode == 0 else reason(result)
 
 
@@ -688,7 +690,7 @@ def sync(root: str, skip_checkout: bool, services: Services) -> dict[str, Any] |
         checkout = "current"
         emit("CHECKOUT", checkout)
     else:
-        switched = git(services, root, "switch", "--quiet", default.name)
+        switched = git(services, root, "switch", "--quiet", "--no-overwrite-ignore", default.name)
         checkout = "switched" if switched.returncode == 0 else "failed"
         emit("CHECKOUT", checkout, *([] if switched.returncode == 0 else [reason(switched)]))
     git_output(services, root, "worktree", "prune")
@@ -775,7 +777,10 @@ def evaluate_worktree(
     try:
         changed = dirty_count(services, tree.path)
     except CleanupError as exc:
-        entry["detail"] = str(exc)
+        # judge_detached's reason is reported whatever it is; a branch's worktree is reported only when held.
+        entry.update(
+            {"detail": str(exc)} if tree.branch is None else {"action": "held", "detail": f"cannot be read: {exc}"}
+        )
         return entry
     held = "" if changed else held_state(services, tree.path)
     if tree.branch is None:
@@ -1872,8 +1877,8 @@ def offer_detached(services: Services, plan: dict[str, Any]) -> None:
 
 
 def holds_checkout(directory: Path, registered: list[str]) -> bool:
-    """Whether a registered worktree, or a `.git` entry of any repository or worktree, is inside `directory`, the
-    worktree in any spelling a file system may merge.
+    """Whether a registered worktree, a `.git` entry of any repository or worktree, or a bare repository, `directory`
+    itself included, is inside `directory`, the worktree in any spelling a file system may merge.
 
     A `.git` entry is recognized as the directory holding it compares names, so `.GIT` is one where that directory
     folds case. Links are never followed. A directory that cannot be read counts as holding one, so it is never
@@ -1883,16 +1888,32 @@ def holds_checkout(directory: Path, registered: list[str]) -> bool:
         return True
     pending = [directory]
     while pending:
+        folder = pending.pop()
         try:
-            children = list(pending.pop().iterdir())
+            children = list(folder.iterdir())
         except OSError:
             return True
-        for child in children:
-            if name_key(child.name, child.parent) == ".git":
-                return True
-            if is_plain_directory(child):
-                pending.append(child)
+        if any(name_key(child.name, folder) == ".git" for child in children) or is_git_directory(children, folder):
+            return True
+        pending += [child for child in children if is_plain_directory(child)]
     return False
+
+
+def is_git_directory(children: list[Path], folder: Path) -> bool:
+    """Whether `folder`, whose entries are `children`, is itself a Git directory, as a bare repository is. A folder that
+    is none but holds all of GIT_DIRECTORY_NAMES counts as one, so it is kept."""
+    names = {name_key(child.name, folder) for child in children}
+    return {name_key(name, folder) for name in GIT_DIRECTORY_NAMES} <= names
+
+
+def is_checkout(directory: Path, registered: list[str]) -> bool:
+    """Whether `directory` is itself a registered worktree, in any spelling a file system may merge, holds a `.git`
+    entry, or is a bare repository. One that cannot be told raises its OSError."""
+    if any(refused_in(path, directory) and refused_in(directory, path) for path in registered):
+        return True
+    if file_presence.is_occupied(directory / ".git"):
+        return True
+    return is_git_directory(list(directory.iterdir()), directory)
 
 
 def linkless_below(path: str, anchor: str) -> bool:
@@ -1952,7 +1973,9 @@ def orphan_search(
     Such a directory is no registered worktree, has no `.git` entry, and holds no worktree or repository, as a
     worktree whose removal Git finished but Windows could not complete leaves behind. A directory that holds a
     worktree is searched instead, and a link is neither followed nor reported: one inside an area, and one on the
-    way to it from `anchors`, which skips the area (searchable_areas). A directory whose `.git` entry cannot be told
+    way to it from `anchors`, which skips the area (searchable_areas). An area that is itself a repository or a
+    worktree (is_checkout) is skipped too, since every folder in it is that checkout's own, and a bare repository inside
+    an area is never searched. A directory whose `.git` entry cannot be told
     about is never reported, as holds_checkout never reports one it cannot read, and a directory the search cannot
     list is named with the reason, so the report never reads it as holding no leftover.
     """
@@ -1964,6 +1987,8 @@ def orphan_search(
             children = sorted(directory.iterdir(), key=lambda path: path.name.casefold())
         except OSError as exc:
             unlisted.append((directory.as_posix(), one_line(exc)))
+            return
+        if is_git_directory(children, directory):
             return
         for child in children:
             if not is_plain_directory(child) or has_git_entry(child):
@@ -1977,7 +2002,13 @@ def orphan_search(
                 found.append(child.as_posix())
 
     for area in searchable_areas(areas, anchors):
-        search(Path(area))
+        try:
+            own = is_checkout(Path(area), registered)
+        except OSError as exc:
+            unlisted.append((Path(area).as_posix(), one_line(exc)))
+            continue
+        if not own:
+            search(Path(area))
     return found, unlisted
 
 
@@ -2044,12 +2075,20 @@ def git_directory_reason(services: Services, plan: dict[str, Any], path: str) ->
     return ""
 
 
-def misplaced_reason(plan: dict[str, Any], path: str) -> str:
+def misplaced_reason(services: Services, plan: dict[str, Any], path: str) -> str:
     """Why an offered orphan directory may not be deleted where it lies: it is a link or, resolved through any link,
-    inside no area the search may enter, resolved the same way; empty when it is a plain directory inside one."""
+    inside no area the search enters, resolved the same way, or whether it enters one cannot be told; empty when it is
+    a plain directory inside one."""
     anchors, areas = area_anchors(plan), plan["orphan_areas"]
     plain = is_plain_directory(Path(path))
-    if plain and any(strictly_inside(path, area) for area in searchable_areas(areas, anchors)):
+    holding = [area for area in searchable_areas(areas, anchors) if plain and strictly_inside(path, area)]
+    if holding:
+        registered = [tree.path for tree in list_worktrees(services, plan["repo_root"])]
+        try:
+            if all(is_checkout(Path(area), registered) for area in holding):
+                return "the worktree area it lies in is itself a repository or a worktree"
+        except OSError as exc:
+            return f"could not tell whether the worktree area it lies in is itself a repository: {one_line(exc)}"
         return ""
     if plain and any(strictly_inside(path, area) and around_root(area, anchors) for area in areas):
         return "the worktree area it lies in is the repository's own folder or holds it"
@@ -2119,7 +2158,7 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
     if not present:
         record(plan, "PRESERVED", path, "no longer a directory Git does not track")
         return True
-    if own := misplaced_reason(plan, path) or git_directory_reason(services, plan, path):
+    if own := misplaced_reason(services, plan, path) or git_directory_reason(services, plan, path):
         record(plan, "PRESERVED", path, own)
         return False
     if not still_untracked(services, plan, path):
