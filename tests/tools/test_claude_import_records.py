@@ -11,6 +11,7 @@ import errno
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -84,9 +85,17 @@ class RecordCase(unittest.TestCase):
         held = tempfile.TemporaryDirectory()
         self.addCleanup(held.cleanup)
         self.root = Path(held.name).resolve()
+        # A run's PATH is cut by where GitHub CLI and Node.js are, which is this machine's own affair: neither is found.
+        self.programs: dict[tuple[str, str], str] = {}
+        looked = mock.patch.object(platform_support, "find_on_path", side_effect=self.found)
+        looked.start()
+        self.addCleanup(looked.stop)
         (self.root / records.FOLDER).mkdir(parents=True)
         self.record("claude-code-loads.json", [("See @a.md\n", ["a.md"])])
         self.record("port-acceptance.json", [("No import\n", []), ("See @c.png\n", ["c.png"])])
+
+    def found(self, name: str, search_path: str) -> str | None:
+        return self.programs.get((name, search_path))
 
     def record(self, name: str, held: list[tuple[str, list[str]]]) -> None:
         documents = [{"text": text, "loads": loads} for text, loads in held]
@@ -246,8 +255,25 @@ class RunTests(RecordCase):
             for name in ("HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"):
                 self.assertTrue(environment[name].startswith(folder + os.sep), name)
             self.assertEqual("http://127.0.0.1:9", environment["HTTPS_PROXY"])
-            self.assertEqual({"/usr/bin", "/bin", "/usr/sbin", "/sbin"}, set(environment["PATH"].split(os.pathsep)))
         self.assertEqual(claude_stream.context_command(EXECUTABLE), runner.commands[-1][7:])
+
+    def test_no_folder_of_this_process_path_reaches_a_run(self) -> None:
+        """A run searches the system's folders alone, less one that holds GitHub CLI."""
+        for programs in ({}, {("gh", "/usr/bin"): "/usr/bin/gh"}):
+            self.programs = programs
+            runner = StandIn()
+            with (
+                self.subTest(programs=programs),
+                mock.patch.dict(os.environ, {"PATH": str(self.root / "own")}),
+                mock.patch.object(sys, "executable", "/opt/python"),
+            ):
+                self.lines(runner)
+                self.assertGreater(len(runner.environments), 4)
+                for environment in runner.environments:
+                    self.assertNotIn(str(self.root), environment["PATH"])
+                    self.assertLessEqual(
+                        set(environment["PATH"].split(":")), {"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+                    )
 
 
 class CandidateTests(unittest.TestCase):
@@ -357,8 +383,12 @@ class SandboxTests(RecordCase):
         for folder in (".claude", "Library/Keychains"):
             (home / folder).mkdir(parents=True)
         (home / ".claude.json").write_text("{}", encoding="utf-8")
+        program = self.root / "stand_in.py"
+        program.write_text(STAND_IN, encoding="utf-8")
+        # Started through sh, since a script's first line cannot name an interpreter whose path holds a space.
+        started = shlex.join([sys.executable, "-IS", str(program)])
         executable = self.root / "claude"
-        executable.write_text(f"#!{sys.executable} -IS\n{STAND_IN}", encoding="utf-8")
+        executable.write_text(f'#!/bin/sh\nexec {started} "$@"\n', encoding="utf-8")
         executable.chmod(0o700)
         with mock.patch.object(platform_support, "home_directory", return_value=home):
             lines = list(records.run(self.root, str(executable), writing=False, workers=2))
