@@ -8,7 +8,8 @@ the readers, confirms what they find, and files it.
                    naming in each the open issues the next milestone carries, for the rotation audit after tagging;
                    with --record TAG, append that area to the record for TAG instead, which is refused in the main
                    checkout, so it lands through a worktree's pull request: it writes a copy beside the record and
-                   replaces the record with it, so a write that fails leaves the record as it was
+                   replaces the record with it, so a write that fails leaves the record as it was, and it is refused
+                   while another run writes a record of the same checkout, as guidance --record is
     guidance       write one brief per runtime the deployer supports and for Python, naming the pages of its published
                    guidance the guidance record lists, the files of this repository that state facts about it, and
                    the questions a reader answers for each page, and for a runtime the changelog the
@@ -108,9 +109,10 @@ from console import run_main
 
 import argparse
 import ast
+import contextlib
 import re
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
@@ -118,6 +120,7 @@ from typing import TYPE_CHECKING, Any
 
 import atomic_file
 import calendar_date
+import file_lock
 import file_presence
 import guidance_record
 import json_reader
@@ -157,6 +160,10 @@ TRACKED_WRITES_ALLOWED = {
 
 # The rotation record, relative to the top of the repository it describes.
 RECORD_PATH = ".claude/skills/audit-repository/references/rotation.json"
+# The lock file record_lock takes in a checkout's own Git directory, where no status or commit sees it.
+RECORD_LOCK = "records.lock"
+# What each command records with --record, as its refusal of the main checkout names it.
+RECORDED = {"rotation": "the rotation area", "guidance": "the guidance audit"}
 # The most files one reader is given; a larger area is split between readers by directory.
 MAX_FILES_PER_READER = 60
 # Every briefs directory starts with this, directly in the temporary directory; remove-briefs deletes no other.
@@ -612,6 +619,43 @@ def checkout_top(git: GitClient, repository: Path) -> tuple[Path, bool]:
         raise AuditError(f"git rev-parse printed {len(output)} lines where it prints the top and the common directory")
     top, common = Path(output[0]), Path(output[1])
     return top, path_key(common, resolve=True) == path_key(top / ".git", resolve=True)
+
+
+@contextlib.contextmanager
+def record_lock(git: GitClient, top: Path) -> Iterator[None]:
+    """Hold the one lock of the records the checkout at `top` tracks for the block, which reads a record and replaces
+    it, or raise AuditError at once while another run holds it, so no run replaces a record another is changing."""
+    path = Path(output_line(git_output(git, top, ["rev-parse", "--absolute-git-dir"]))) / RECORD_LOCK
+    try:
+        descriptor = file_lock.take(path)
+    except file_lock.FileLockError as exc:
+        step = file_lock.refusal_step(exc, "a record", "the checkout")
+        raise AuditError(f"cannot lock {path.as_posix()}: {exc.strerror or exc}; {step}") from exc
+    except OSError as exc:
+        raise AuditError(f"cannot lock {path.as_posix()}: {exc.strerror or exc}") from exc
+    if descriptor is None:
+        raise AuditError(f"another run is writing a record of {top.as_posix()}; run this again once it has ended")
+    try:
+        yield
+    finally:
+        file_lock.release(descriptor, path)
+
+
+@contextlib.contextmanager
+def recording(git: GitClient, repository: Path, command: str, record: str | None) -> Iterator[None]:
+    """Hold record_lock while `command` runs with --record, once the checkout is found to be no main checkout, whose
+    record is never written; without --record, hold nothing."""
+    if record is None:
+        yield
+        return
+    top, main_checkout = checkout_top(git, repository)
+    if main_checkout:
+        raise AuditError(
+            f"{top.as_posix()} is the main checkout; record {RECORDED[command]} from a worktree, such as one "
+            "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
+        )
+    with record_lock(git, top):
+        yield
 
 
 def nul_fields(listing: str, command: str, width: int = 2) -> list[str]:
@@ -1721,7 +1765,7 @@ def rotation(
     git: GitClient, github: GitHubClient, repository: Path, record: str | None, today: Callable[[], date]
 ) -> list[str]:
     head = commit_of(git, repository, "HEAD")
-    top, main_checkout = checkout_top(git, repository)
+    top, _ = checkout_top(git, repository)
     path = top / RECORD_PATH
     entries = read_record(path)
     reads = last_reads(entries)
@@ -1735,11 +1779,6 @@ def rotation(
     area = next_area(entries)
     lines.append(f"NEXT {area.name}")
     if record is not None:
-        if main_checkout:
-            raise AuditError(
-                f"{top.as_posix()} is the main checkout; record the rotation area from a worktree, such as one "
-                "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
-            )
         return [*lines, append_entry(git, repository, top, entries, Entry(today().isoformat(), record, area.name))]
     files = [file for file in tracked_files(git, repository, head) if area_of(file) is area]
     if not files:
@@ -1768,7 +1807,7 @@ def guidance(
     git: GitClient, github: GitHubClient, repository: Path, record: str | None, today: Callable[[], date]
 ) -> list[str]:
     head = commit_of(git, repository, "HEAD")
-    top, main_checkout = checkout_top(git, repository)
+    top, _ = checkout_top(git, repository)
     runtimes = supported_runtimes(top)
     titles = {**runtimes, PYTHON_SUBJECT: PYTHON_TITLE}
     path = top / GUIDANCE_PATH
@@ -1792,11 +1831,6 @@ def guidance(
     by_subject = {subject: [page for page in pages if page.subject == subject] for subject in titles}
     lines += [f"SUBJECT {subject} {len(found)} {oldest_read(found)}" for subject, found in by_subject.items()]
     if record is not None:
-        if main_checkout:
-            raise AuditError(
-                f"{top.as_posix()} is the main checkout; record the guidance audit from a worktree, such as one "
-                "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
-            )
         return [*lines, record_reads(git, repository, top, record_read, record)]
     released = released_tag(git, repository, head)
     milestones = open_milestones_after(github, released)
@@ -2000,9 +2034,11 @@ def main(
             if options.command == "release":
                 lines = release(client, gh, options.repository, options.since, today)
             elif options.command == "rotation":
-                lines = rotation(client, gh, options.repository, options.record, today)
+                with recording(client, options.repository, options.command, options.record):
+                    lines = rotation(client, gh, options.repository, options.record, today)
             elif options.command == "guidance":
-                lines = guidance(client, gh, options.repository, options.record, today)
+                with recording(client, options.repository, options.command, options.record):
+                    lines = guidance(client, gh, options.repository, options.record, today)
             elif options.command == "twins":
                 lines = twins(client, gh, options.repository, options.since, today)
             else:
