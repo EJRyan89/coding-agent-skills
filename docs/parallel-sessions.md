@@ -64,9 +64,8 @@ the following:
   merges, or when its merge commit made the branch's whole change. A clean worktree whose pull request closed
   without a merge is removed too, but its branch is kept and asked about.
 - **Deletes their branches, squash merges included.** `git branch -d` refuses a squash-merged branch, so
-  `repo-cleanup` uses `-D` for a branch whose pull request merged by one of the proofs above, and when `-d` refuses
-  only because `HEAD` lacks a branch `main` holds. A branch not checked out in a worktree is deleted by the same
-  rules.
+  `repo-cleanup` proves a branch merged itself, by one of the proofs above or because `main` holds it, and deletes it
+  only while it is at the commit it proved. A branch not checked out in a worktree is deleted by the same rules.
 - **Removes leftover folders.** Empty parent folders of a removed tree go, but `.claude` itself always stays,
   because it holds `settings.json`.
 

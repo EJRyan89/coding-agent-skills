@@ -261,13 +261,20 @@ def plan_lines(plan: dict[str, Any], path: Path) -> list[str]:
     return ["\t".join(str(field) if str(field).strip() else "-" for field in line) for line in lines]
 
 
+def deletes_branch(command: Sequence[str], name: str) -> bool:
+    """Whether a git command deletes this branch, by its name or by its ref."""
+    return ("branch" in command and "-D" in command and command[-1] == name) or (
+        "update-ref" in command and "-d" in command and f"refs/heads/{name}" in command
+    )
+
+
 def refusing_branch_deletion(*names: str) -> GitClient:
-    """Git that refuses every `git branch` command ending in one of these branches, as a locked ref makes it, and
-    runs every other command."""
+    """Git that refuses to delete any of these branches, as a locked ref makes it, and runs every other command."""
 
     def refusing(command: Sequence[str], timeout: float) -> GitResult:
-        if "branch" in command and command[-1] in names:
-            return GitResult(1, "", f"error: cannot lock ref 'refs/heads/{command[-1]}'")
+        for name in names:
+            if deletes_branch(command, name):
+                return GitResult(1, "", f"error: cannot lock ref 'refs/heads/{name}'")
         return git_client.subprocess_runner(command, timeout)
 
     return GitClient(refusing)
@@ -1319,7 +1326,7 @@ class PlanApplyTests(Fixture):
         self.assertEqual(linked, git(worktree, "rev-parse", "HEAD"))
 
     def test_a_gone_branch_is_judged_against_the_default_branch_when_head_is_elsewhere(self) -> None:
-        # git branch -d judges a branch whose upstream is gone against HEAD, which --skip-checkout leaves on a topic.
+        # --skip-checkout leaves HEAD on a topic, which holds one branch and lacks the other: neither decides.
         abandoned = self.finished_branch("abandoned", merged=False, state="CLOSED")
         self.finished_branch("merged-elsewhere", state=None)
         git(self.clone, "switch", "--quiet", "-c", "stacked", "abandoned")
@@ -2154,7 +2161,7 @@ class WorktreeTestCase(CleanupTestCase):
 
 
 class RemoveWorktreeTests(WorktreeTestCase):
-    """git worktree remove, then git branch -d, as apply runs them for a stale worktree."""
+    """git worktree remove, then the deletion of its branch, as apply runs them for a stale worktree."""
 
     def test_a_merged_worktree_and_its_branch_are_removed(self) -> None:
         self.add("merged")

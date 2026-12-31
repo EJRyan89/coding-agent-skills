@@ -511,7 +511,7 @@ NON_READER_OPTIONS = {
     "add": frozenset({"-A", "--force"}),
     "checkout": frozenset({"-q", "--detach"}),
     "commit": frozenset({"-m", "--message", "-am", "-q", "--quiet", "--no-verify"}),
-    "config": frozenset({"--add", "--file", "--get", "--get-all", "--list", "--local", "-z"}),
+    "config": frozenset({"--add", "--file", "--get", "--get-all", "--list", "--local", "--remove-section", "-z"}),
     "ls-files": frozenset({"--cached", "--exclude-standard", "--full-name", "--others", "-s", "-v", "-z"}),
     "restore": frozenset(),
     "rev-list": frozenset(
