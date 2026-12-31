@@ -32,9 +32,10 @@ Exit status:
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
      line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a confirmed
      worktree removal that did not happen because what the worktree holds kept it, a directory whose deletion
-     failed, that is a file now or cannot be examined, that no longer resolves inside its area, that is part of the
-     repository itself, in which Git now tracks a file, or that cannot be compared with what the sweep offered, or a
-     last line FAILED <reason> when the command could not run at all, report's only failure
+     failed, that is a file now or cannot be examined, that no longer resolves inside its area, whose area is itself
+     a repository or a worktree or cannot be told to be neither, that is part of the repository itself, in which Git
+     now tracks a file, or that cannot be compared with what the sweep offered, or a last line FAILED <reason> when
+     the command could not run at all, report's only failure
   2  a usage error
 """
 

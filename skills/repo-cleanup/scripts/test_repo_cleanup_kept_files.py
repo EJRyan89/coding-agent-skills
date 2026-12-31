@@ -113,6 +113,9 @@ class UnreadableWorktreeTests(SweepFixture):
         git(self.clone, "worktree", "add", "--quiet", str(tree), "topic")
         return tree
 
+    def corrupt_index(self, tree: Path) -> None:
+        Path(git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")).write_bytes(b"not an index")
+
     def test_a_locked_worktree_whose_folder_is_away_is_named_with_git_s_reason(self) -> None:
         tree = self.linked()
         git(self.clone, "worktree", "lock", str(tree))
@@ -122,6 +125,19 @@ class UnreadableWorktreeTests(SweepFixture):
     def test_a_worktree_with_a_corrupt_index_and_an_edit_is_named_with_git_s_reason(self) -> None:
         tree = self.linked()
         (tree / "draft.txt").write_text("draft\n", encoding="utf-8")
-        Path(git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")).write_bytes(b"not an index")
+        self.corrupt_index(tree)
         self.swept_with_reason(tree, "index")
         self.assertTrue((tree / "draft.txt").is_file())
+
+    def test_a_detached_worktree_with_a_corrupt_index_is_named_among_the_detached_ones(self) -> None:
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.corrupt_index(tree)
+        code, lines = self.sweep()
+        self.assertEqual((0, [[self.clone.as_posix(), "cleaned"]]), (code, facts(lines, "REPO")), lines)
+        rows = self.summary(lines).splitlines()
+        (row,) = [line for line in rows if "Detached (kept)" in line]
+        self.assertIn(f"1 — {tree.as_posix()} (git status failed in ", row)
+        self.assertIn("index", row)
+        self.assertEqual(["0"], [line.split()[-1] for line in rows if "Dirty worktrees skipped" in line], rows)
+        self.assertEqual([], facts(lines, "CONFIRM_DETACHED"))
