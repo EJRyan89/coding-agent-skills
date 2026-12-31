@@ -2125,6 +2125,86 @@ class UnfinalizedTests(PipelineFixture):
             (1, f"UNFINALIZED {SELECTOR} {runs[0]}\n", ""), self.run_main("unfinalized", "--runs", str(run_list))
         )
 
+    def recorded_unreported(self) -> tuple[Path, Path, Path]:
+        """The run list, the first run, and its archived record, once a finalize was killed after it listed that
+        review as recorded and before it printed or marked it."""
+        run_list, runs = self.checked_list()
+        self.assertEqual("", self.killed("review_pipeline._save_run_list", "after", 1, "--runs", run_list))
+        return run_list, runs[0], pull_directory(self.archive, REPOSITORY, 12) / "review.json"
+
+    def replace_pair(self, record_path: Path, number: int) -> None:
+        """Put another valid review of the pull request `number` in the archived pair's place."""
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        del record["artifacts"]
+        record["review"]["reviewed_at"] = "2026-01-01T00:00:00Z"
+        record["pull_request"]["number"] = number
+        for path in (record_path, record_path.with_suffix(".md")):
+            path.unlink()
+        review_records.write_record_pair(record_path, record_path.with_suffix(".md"), record)
+
+    def refused_as_another_review(self, run_list: Path, run: Path, record: Path) -> None:
+        """Each finalize of the list refuses the pair in the recorded one's place alike, and changes nothing of it."""
+        listed = review_batches.load_run_list(run_list)["runs"][0]
+        pair = [path.read_bytes() for path in (record, record.with_suffix(".md"))]
+        for reported in ([13], []):  # the other review is recorded by the first call
+            code, out, err = self.run_main("finalize", "--runs", str(run_list))
+            self.assertEqual((1, "", reported), (code, err, recorded_pulls(out)), out)
+            self.assertEqual(
+                f"FAILED {run} The archive moved since this review was recorded: {record} holds another review. "
+                "Restore the recorded review and its report there and finalize again, or move both files out of the "
+                f"archive and run finalize --run {run}",
+                out.splitlines()[0],
+            )
+            self.assertTrue((run / review_run.RUN_FILE).is_file())
+            self.assertEqual(listed, review_batches.load_run_list(run_list)["runs"][0])
+            self.assertEqual(pair, [path.read_bytes() for path in (record, record.with_suffix(".md"))])
+            self.assertEqual(
+                (1, f"UNFINALIZED {SELECTOR} {run}\n", ""), self.run_main("unfinalized", "--runs", str(run_list))
+            )
+
+    def test_another_valid_review_in_a_recorded_one_s_place_is_refused_until_either_step_is_taken(self) -> None:
+        for number, step in ((12, "restore"), (12, "move"), (99, "restore"), (99, "move")):
+            with self.subTest(number=number, step=step):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                run_list, run, record = self.recorded_unreported()
+                pair = {path: path.read_bytes() for path in (record, record.with_suffix(".md"))}
+                self.replace_pair(record, number)
+                self.refused_as_another_review(run_list, run, record)
+                for path, content in pair.items():
+                    if step == "restore":
+                        path.write_bytes(content)
+                    else:
+                        path.unlink()
+                arguments = ("--runs", str(run_list)) if step == "restore" else ("--run", str(run))
+                code, out, err = self.run_main("finalize", *arguments)
+                self.assertEqual((0, "", [12]), (code, err, recorded_pulls(out)), out)
+                self.assertEqual([1], list_versions(record.parent))
+                self.assertEqual((0, "ALL_FINALIZED\n", ""), self.run_main("unfinalized", "--runs", str(run_list)))
+
+    def test_a_recorded_run_listed_with_no_hash_is_judged_by_its_content(self) -> None:
+        # As a list written before the hash was kept holds it, and the suite was updated before the retry.
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                run_list, run, record = self.recorded_unreported()
+                runs = json.loads(run_list.read_text(encoding="utf-8"))
+                runs["runs"][0].pop("record_sha256", None)
+                run_list.write_text(json.dumps(runs), encoding="utf-8")
+                if replaced:
+                    changed = json.loads(record.read_text(encoding="utf-8"))
+                    del changed["artifacts"]
+                    changed["review"]["summary"] = "Another review's summary."
+                    for path in (record, record.with_suffix(".md")):
+                        path.unlink()
+                    review_records.write_record_pair(record, record.with_suffix(".md"), changed)
+                before = record.read_bytes()
+                code, out, err = self.run_main("finalize", "--runs", str(run_list))
+                self.assertEqual((int(replaced), ""), (code, err), out)
+                self.assertEqual([13] if replaced else [12, 13], recorded_pulls(out), out)
+                self.assertEqual(replaced, f"FAILED {run} The archive moved since prepare: " in out, out)
+                self.assertEqual(replaced, run.exists())
+                self.assertEqual((before, [1]), (record.read_bytes(), list_versions(record.parent)))
+
     def test_a_finalize_of_one_run_killed_once_it_archived_the_review_is_finished_by_the_next_one(self) -> None:
         for name, when, printed in (
             ("review_operation.commit_record", "after", []),

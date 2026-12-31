@@ -135,9 +135,9 @@ def finalizing(outcomes: dict[Any, Any]) -> Callable[..., Any]:
     """A `finalize` effect that answers as by_first_argument does, telling its caller of each review it archived."""
     answer = by_first_argument(outcomes)
 
-    def effect(run: Path, services: Any, archived: Callable[[dict[str, Any]], None], *, report: Path | None) -> Any:
+    def effect(run: Path, services: Any, archived: Callable[[dict[str, Any]], None], *, recorded: Any) -> Any:
         result = answer(run)
-        archived(result)
+        archived({"record_sha256": "0" * 64, **result})
         return {"kept": None, **result}
 
     return effect
@@ -491,7 +491,7 @@ class RunListCase(MainCase):
         self, runs: list[tuple[str, str]], pending: list[dict[str, str]] | None = None, *, named: bool = False
     ) -> None:
         """A run list naming each (run, status) pair as a run of example/app#<its place in the list>; `named` gives
-        each the fixture and the report a run list prepare and finalize write may name."""
+        each the fixture, the report, and the record's hash a run list prepare and finalize write may name."""
         options: dict[str, Any] = dict.fromkeys(review_batches.RUN_LIST_OPTIONS)
         options.update(inline=False, force=False, canary=False)
         value = review_batches.new_run_list(pending or [], options)
@@ -500,7 +500,11 @@ class RunListCase(MainCase):
                 "run": run,
                 "selector": f"example/app#{index}",
                 "status": status,
-                **({"fixture": f"fixture {index}", "report": f"review {index}.md"} if named else {}),
+                **(
+                    {"fixture": f"fixture {index}", "report": f"review {index}.md", "record_sha256": str(index) * 64}
+                    if named
+                    else {}
+                ),
             }
             for index, (run, status) in enumerate(runs, 1)
         ]
@@ -1696,7 +1700,7 @@ class RunListTests(MainCase):
             self.run_main("finalize", "--run", "run a", "--run", "run b", "--run", "run c"),
         )
         self.assertEqual(
-            [((Path(f"run {name}"), SERVICES), {"report": None}) for name in "abc"],
+            [((Path(f"run {name}"), SERVICES), {"recorded": None}) for name in "abc"],
             [(call[0][:2], call[1]) for call in stub.calls],
         )
 
@@ -1889,9 +1893,9 @@ class RunListCommandTests(RunListCase):
         # The run it recorded names its report; no other run names one.
         self.assertEqual(["review.md", None, None, None], [entry.get("report") for entry in self.listed()["runs"]])
 
-    def test_every_command_reads_a_run_list_with_or_without_each_runs_fixture_and_report(self) -> None:
-        """A run list written before prepare and finalize named a run's fixture and report reads as one that names
-        them: every command that takes one works on the same runs and prints the same lines."""
+    def test_every_command_reads_a_run_list_with_or_without_each_runs_optional_fields(self) -> None:
+        """A run list written before prepare and finalize named a run's fixture, report, and record hash reads as one
+        that names them: every command that takes one works on the same runs and prints the same lines."""
         valid: dict[str, Any] = {"selector": "example/app#1", "retry": [], "errors": {}, "failed": {}, "running": {}}
         recorded: dict[str, Any] = {
             "selector": "example/app#1",
@@ -1928,11 +1932,14 @@ class RunListCommandTests(RunListCase):
             # The fields each list held stay, and the run finalize recorded and the run prepare added name theirs.
             self.assertEqual(
                 [
-                    ("fixture 1" if named else None, "review 1.md"),
-                    ("fixture 2" if named else None, "review 2.md" if named else None),
-                    ("fixture 3", None),
+                    ("fixture 1" if named else None, "review 1.md", "0" * 64),
+                    ("fixture 2", "review 2.md", "2" * 64) if named else (None, None, None),
+                    ("fixture 3", None, None),
                 ],
-                [(entry.get("fixture"), entry.get("report")) for entry in self.listed()["runs"]],
+                [
+                    tuple(entry.get(field) for field in ("fixture", "report", "record_sha256"))
+                    for entry in self.listed()["runs"]
+                ],
             )
         self.assertEqual(outcomes[False], outcomes[True])
         self.assertEqual(
@@ -1945,11 +1952,14 @@ class RunListCommandTests(RunListCase):
             [outcomes[True][index][1] for index in (2, 3, 4)],
         )
 
-    def test_a_listed_runs_fixture_and_report_are_single_line_strings_and_no_other_field_is_taken(self) -> None:
+    def test_a_listed_runs_optional_fields_are_each_held_to_their_form_and_no_other_field_is_taken(self) -> None:
         for field, value, reason in (
             ("fixture", 3, "run list.runs[0].fixture must be"),
             ("report", None, "run list.runs[0].report must be"),
             ("report", "a\nb", "run list.runs[0].report must be"),
+            ("record_sha256", None, "run list.runs[0].record_sha256 must be"),
+            ("record_sha256", "a" * 63, "run list.runs[0].record_sha256 must be"),
+            ("record_sha256", "A" * 64, "run list.runs[0].record_sha256 must be"),
             ("prompt", "x", "run list.runs[0] must be an object of known fields"),
         ):
             with self.subTest(field=field, value=value):
