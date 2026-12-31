@@ -1835,6 +1835,7 @@ class McpTests(unittest.TestCase):
             "'oauth.authServerMetadataUrl' must start with https://, in lower case, or Claude Code skips the server"
         )
         not_whole: tuple[Any, ...] = ("5", 0, -1, 0.5, True, None, [5], {}, 2**53, 1e300)
+        not_objects: tuple[Any, ...] = ("x", False, None, [])
         whole_numbers: tuple[Any, ...] = (1, 1000.0, 70000, 2**53 - 1)
         no_https = (
             "HTTPS://a.example/x",
@@ -1900,7 +1901,7 @@ class McpTests(unittest.TestCase):
                 f"timeout by {kind}": ({"type": kind, "url": url, "timeout": "5"}, whole.format("timeout"))
                 for kind in ("http", "streamable-http", "sse", "ws")
             },
-            **{f"oauth {value!r}": (remote(value), no_object) for value in ("x", False, None, [])},
+            **{f"oauth {value!r}": (remote(value), no_object) for value in not_objects},
             **{
                 f"oauth by {kind}": (remote({"callbackPort": "8080"}, kind), whole.format("oauth.callbackPort"))
                 for kind in ("streamable-http", "sse")
