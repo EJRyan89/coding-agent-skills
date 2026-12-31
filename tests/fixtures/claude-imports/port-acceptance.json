@@ -1,5 +1,5 @@
 {
-  "claude_code": "2.1.332",
+  "claude_code": "2.1.358",
   "documents": [
     {
       "text": "- a\n> q `cat @x.md`\n",
@@ -358,9 +358,7 @@
     },
     {
       "text": "[a](   \u0085@y)z)\n",
-      "loads": [
-        "y)z)"
-      ]
+      "loads": []
     },
     {
       "text": ">b\n<n>\n@d",
@@ -8697,6 +8695,7 @@
       "loads": [
         "x_y_z_2_w_v_u_t_s_r.md",
         "p",
+        "snake_3_case.md",
         "2024_notes/4.md"
       ]
     },
@@ -8843,7 +8842,8 @@
     {
       "text": " > *    ==\r    @snake_1_case.md\n   \t123456789.    2. \n <span>\n       * \t1.  text\n   see @2024_notes/2.md.",
       "loads": [
-        "snake_1_case.md"
+        "snake_1_case.md",
+        "2024_notes/2.md"
       ]
     },
     {
@@ -8977,6 +8977,7 @@
       "text": "**@a__b__1.md**\n  \tUse `cat @snake_2_case.md now`\n\t\t10. a\n   2)\t <script>\n     ~~~~\n    see @docs/a_b_c_d_e_f_g_h_i_3.md.\n\t_see @docs/a_b_c_d_e_f_g_h_i_4.md_\n",
       "loads": [
         "a__b__1.md",
+        "docs/a_b_c_d_e_f_g_h_i_3.md",
         "docs/a_b_c_d_e_f_g_h_i_4.md"
       ]
     },
@@ -9034,7 +9035,9 @@
     },
     {
       "text": "\tm\nsee @p1.md.\n ****\n   \t>   *\t    >\t\n",
-      "loads": []
+      "loads": [
+        "p1.md"
+      ]
     },
     {
       "text": "-  \t[a]: @p1.md\n \t## h ##\n = = \t\n + ****\t\n(@docs/a_b_c_d_e_f_g_h_i_2.md)\n\t\t  0.  \t    >>Item\n",
@@ -9186,6 +9189,7 @@
     {
       "text": "\t \n b\n\t###### x\n\ufeff\n     > >     >===\n   1) see @snake_1_case.md.\n `a` @a__b__2.md\n",
       "loads": [
+        "snake_1_case.md",
         "a__b__2.md"
       ]
     },
@@ -9472,7 +9476,8 @@
     {
       "text": "  \t10.  -- -\n*see @p\\_1.md*\n    see @snake_2_case.md.\n",
       "loads": [
-        "p"
+        "p",
+        "snake_2_case.md"
       ]
     },
     {
@@ -9635,7 +9640,8 @@
     {
       "text": "   + # h @p\\_1.md\n>  >\t-     *\t*\t* \n   \t>\t<b>x</b> @snake_2_case.md\n0.       *\n   1.    see @snake_3_case.md.\n\t  _\t_\t_\n",
       "loads": [
-        "p"
+        "p",
+        "snake_3_case.md"
       ]
     },
     {
@@ -9672,7 +9678,9 @@
     },
     {
       "text": "   >>=  \n\t  see @a__b__1.md.\n0.\t#\n",
-      "loads": []
+      "loads": [
+        "a__b__1.md"
+      ]
     },
     {
       "text": "\t   1)         0.\t _see @snake_1_case.md_\n  Run @snake_2_case.md `x`",
@@ -9882,6 +9890,7 @@
     {
       "text": " \t>  >~~~\n\t\ta @snake_1_case.md  \nsee @deep/a_1/b_2/c_3/d_4/e_5.md.\n\t # h @snake_3_case.md \n   \tItem\n  1) \tsee @a__b__4.md.\n\t **@p5.md**\n",
       "loads": [
+        "deep/a_1/b_2/c_3/d_4/e_5.md",
         "snake_3_case.md",
         "p5.md"
       ]
@@ -9930,6 +9939,7 @@
     {
       "text": "> -   see @a__b__1.md.\n> ```\n    *see @p\\_2.md*\n+  Run @x_y_z_3_w_v_u_t_s_r.md `x`\n_ _ _\t\n \n1) #\th\n",
       "loads": [
+        "a__b__1.md",
         "x_y_z_3_w_v_u_t_s_r.md"
       ]
     },
@@ -10061,7 +10071,9 @@
     },
     {
       "text": "-\n    see @docs/a_b_c_d_e_f_g_h_i_1.md.\n 2)     *\t*\t*\n\n1.\t````\n  2)\t\n           \u0085\t \n",
-      "loads": []
+      "loads": [
+        "docs/a_b_c_d_e_f_g_h_i_1.md"
+      ]
     },
     {
       "text": "<!-- @dir-1/file_1.v2.md -->\n [@2024_notes/2.md]",
@@ -10204,6 +10216,7 @@
     {
       "text": "0.   \u3000\r\n   \t   </script>\r\n   **@2024_notes/1.md**\r\n\t    see @p2.md.\r\n \t\t+ \t \t\r\n @dir-3/file_3.v2.md\\\r\n=\r\n  a @snake_4_case.md\u00a0\r\n",
       "loads": [
+        "p2.md",
         "2024_notes/1.md",
         "dir-3/file_3.v2.md",
         "snake_4_case.md"
@@ -10245,7 +10258,9 @@
       "text": "2) *see @p1.md*\n  1) see @dir-2/file_2.v2.md.\n\t\ta @deep/a_1/b_2/c_3/d_4/e_5.md\n\t see @a__b__4.md.\t\n       * * *\n",
       "loads": [
         "p1.md",
-        "deep/a_1/b_2/c_3/d_4/e_5.md"
+        "dir-2/file_2.v2.md",
+        "deep/a_1/b_2/c_3/d_4/e_5.md",
+        "a__b__4.md"
       ]
     },
     {
@@ -10352,7 +10367,8 @@
     {
       "text": "text\n\t<!DOCTYPE html>\n <b/>\n- @a__b__1.md\n-     <script>\n\t\tRun @a__b__2.md `x`\n<hr>\n<a href=\"x\">\n- @x_y_z_3_w_v_u_t_s_r.md\n *\ttext\n\nsee @x_y_z_4_w_v_u_t_s_r.md.\n    #\th\n  \t\t\n",
       "loads": [
-        "a__b__1.md"
+        "a__b__1.md",
+        "x_y_z_4_w_v_u_t_s_r.md"
       ]
     },
     {
@@ -10405,6 +10421,7 @@
     {
       "text": "  -   \ufeff\n- see @x_y_z_1_w_v_u_t_s_r.md.\n`a` @snake_2_case.md\n~~~ x`y\n\t_\t_\t_\nx y\n2)   ==\t\n   \t - - -\t\n\t     Run @2024_notes/3.md `x`\n\t  x y\n   \t      2) --- \t \n  *see @dir-4/file_4.v2.md* x\n  <!-- @x_y_z_5_w_v_u_t_s_r.md -->\n",
       "loads": [
+        "x_y_z_1_w_v_u_t_s_r.md",
         "snake_2_case.md"
       ]
     },
@@ -10474,7 +10491,8 @@
     {
       "text": "> 2.   **@p1.md**\n> #\n\t \n1.    ---\n         #\n\t\tsee @docs/a_b_c_d_e_f_g_h_i_2.md.\n####### h\n \t\t~~~ x`y",
       "loads": [
-        "p1.md"
+        "p1.md",
+        "docs/a_b_c_d_e_f_g_h_i_2.md"
       ]
     },
     {
@@ -10496,7 +10514,9 @@
     },
     {
       "text": "  2.   == \n \t\n+ [@x_y_z_1_w_v_u_t_s_r.md]\n\t# h\n\t***\n see @p2.md.\n",
-      "loads": []
+      "loads": [
+        "p2.md"
+      ]
     },
     {
       "text": "- - -\n> -    # h @p1.md \t\n",
@@ -10667,7 +10687,8 @@
       "text": " **@docs/a_b_c_d_e_f_g_h_i_1.md**\n Item\n[a]: @x_y_z_2_w_v_u_t_s_r.md\n>  1. see @dir-3/file_3.v2.md.\n> -->\n>  \n",
       "loads": [
         "docs/a_b_c_d_e_f_g_h_i_1.md",
-        "x_y_z_2_w_v_u_t_s_r.md"
+        "x_y_z_2_w_v_u_t_s_r.md",
+        "dir-3/file_3.v2.md"
       ]
     },
     {
@@ -10679,7 +10700,9 @@
     },
     {
       "text": "(@a__b__1.md)\n+ see @dir-2/file_2.v2.md.\n?>\nm\n\t\n",
-      "loads": []
+      "loads": [
+        "dir-2/file_2.v2.md"
+      ]
     },
     {
       "text": " * **@2024_notes/1.md**\n       @dir-2/file_2.v2.md\\\n \n      Run @x_y_z_3_w_v_u_t_s_r.md `x`\n-    <!-- @snake_4_case.md -->\n      #\th\n\t\t\t</b >\n\n",
@@ -10803,6 +10826,7 @@
     {
       "text": "2) see @x_y_z_1_w_v_u_t_s_r.md.\r @p\\_2.md*\r= =\t\r Item\r",
       "loads": [
+        "x_y_z_1_w_v_u_t_s_r.md",
         "p"
       ]
     },
@@ -10899,6 +10923,7 @@
     {
       "text": " see @2024_notes/1.md.\r\n*see @deep/a_1/b_2/c_3/d_4/e_5.md*\r\n  2)    ==\t",
       "loads": [
+        "2024_notes/1.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
@@ -11021,7 +11046,9 @@
     },
     {
       "text": " 2.   ## h ##\n  see @p1.md.\n###### x\n",
-      "loads": []
+      "loads": [
+        "p1.md"
+      ]
     },
     {
       "text": "   1)  \n\n       Use `cat @p1.md now`\n       > *see @p2.md*\n\n +     @p\\_3.md\n          - *see @p4.md* x\n\t\t\t<x-y>\n   1. \n~~~\n",
@@ -11099,7 +11126,9 @@
     },
     {
       "text": "see @deep/a_1/b_2/c_3/d_4/e_5.md.\n* see @deep/a_1/b_2/c_3/d_4/e_5.md.\n  \n",
-      "loads": []
+      "loads": [
+        "deep/a_1/b_2/c_3/d_4/e_5.md"
+      ]
     },
     {
       "text": "  x @a__b__1.md  \r\n  Run @x_y_z_2_w_v_u_t_s_r.md `x`\r\n--",
@@ -11129,7 +11158,9 @@
     },
     {
       "text": "\u0085\n***\n   *     x y\n         =-\t\n  see @x_y_z_1_w_v_u_t_s_r.md.",
-      "loads": []
+      "loads": [
+        "x_y_z_1_w_v_u_t_s_r.md"
+      ]
     },
     {
       "text": "\nb\n   <x-y>\n <x-y>\n@p1.md\n",
@@ -11169,6 +11200,7 @@
       "text": ">-  ----\t\u00a0\n>Use `cat @p1.md now`\n- \n>see @x_y_z_2_w_v_u_t_s_r.md.\n># h @p3.md\n",
       "loads": [
         "p1.md",
+        "x_y_z_2_w_v_u_t_s_r.md",
         "p3.md"
       ]
     },
@@ -11300,7 +11332,9 @@
     },
     {
       "text": " see @p1.md.\n*\t#h\n    b\n\n > + \t<img src=l.png>\n",
-      "loads": []
+      "loads": [
+        "p1.md"
+      ]
     },
     {
       "text": "+     - *see @p\\_1.md*\n\u00a0\n\n",
@@ -11357,7 +11391,9 @@
     },
     {
       "text": "+\t===\t\n see @dir-1/file_1.v2.md.\n(@x_y_z_2_w_v_u_t_s_r.md)\n  2)     -\t-\t- \n# h\n\t\n",
-      "loads": []
+      "loads": [
+        "dir-1/file_1.v2.md"
+      ]
     },
     {
       "text": "*     <img src=l.png>\r   <x-y>\r   <a href=\"x\">\r- @a__b__1.md\r1)\t\r a @dir-2/file_2.v2.md\r(@docs/a_b_c_d_e_f_g_h_i_3.md)\r\t<span>x</span> @2024_notes/4.md\r   <div\t>\r",
@@ -11398,6 +11434,7 @@
     {
       "text": "1.\t\n- - - \n****\n   +\tsee @dir-1/file_1.v2.md.\n **@p\\_2.md** \nRun @dir-3/file_3.v2.md `x`\n",
       "loads": [
+        "dir-1/file_1.v2.md",
         "dir-3/file_3.v2.md",
         "p"
       ]
@@ -11511,7 +11548,8 @@
     {
       "text": "  # h @dir-1/file_1.v2.md\nsee @deep/a_1/b_2/c_3/d_4/e_5.md.\n >   -\n > Use `cat @snake_3_case.md now`\n >    *     ~~~ x`y\n>* <span\t>\n",
       "loads": [
-        "dir-1/file_1.v2.md"
+        "dir-1/file_1.v2.md",
+        "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
     {

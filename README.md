@@ -29,7 +29,7 @@ Install the runtimes you use. None of them is needed to deploy, so you can use t
 
 | Runtime | Maintainer's machines | Fresh Windows runner | Start a skill with |
 |---|---|---|---|
-| Claude Code | 2.1.332 | 2.1.332 | `/<skill>` |
+| Claude Code | 2.1.358 | 2.1.358 | `/<skill>` |
 | Codex CLI | 0.169.0 | 0.179.0 | `$<skill>` |
 | GitHub Copilot CLI | 1.0.129 | 1.0.129 | `/<skill>` |
 
