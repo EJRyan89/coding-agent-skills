@@ -26,9 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 import local_checks
 from bounded_process import Finished
-from fixture_template import remove_tree
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from markdown_sections import markdown_section
+from tree_removal import remove_tree
 
 # The one Git Bash lookup. This folder's type check runs mypy from the folder, where the deployer is no package.
 from deployer import platform_support  # type: ignore[import-not-found]  # checked from this folder: no deployer
@@ -520,7 +520,7 @@ class LocalChecksTests(ClonedRepository):
         for words in (
             "On macOS and Linux, put that environment first on `PATH` before you start Claude Code, Codex, or Copilot",
             "`source ~/.venvs/coding-agent-skills/bin/activate`",
-            "put `<hub>/.venv/bin` first on `PATH`",
+            "One environment serves the hub and every worktree",
             "refuses an interpreter that lacks them",
             "put the environment first on `PATH` before you start a runtime in the checkout",
         ):

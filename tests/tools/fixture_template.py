@@ -1,4 +1,4 @@
-"""Git fixtures built once per process and copied for each test, and the one removal of a fixture's folder.
+"""Git fixtures built once per process and copied for each test.
 
 Building a fixture repository starts a git process for each init, commit, tag, clone, and push, which costs seconds a
 test on Windows, where copying the built folder costs a fraction of one. So a suite declares each fixture once, as a
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import stat
 import subprocess
 import tempfile
 import threading
@@ -31,17 +30,6 @@ STATUS_READ_ALLOWED = {
         "give, between a fresh build and a copy no other process reads"
     ),
 }
-
-
-def remove_tree(path: Path) -> None:
-    """Remove a folder and everything in it, git's read-only object files included, which Windows will not delete
-    until they are made writable."""
-
-    def writable(function: Callable[..., object], target: str, *_: object) -> None:
-        Path(target).chmod(stat.S_IREAD | stat.S_IWRITE)
-        function(target)
-
-    shutil.rmtree(path, onexc=writable)
 
 
 def path_forms(root: PurePath) -> list[str]:

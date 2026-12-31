@@ -237,9 +237,9 @@ def own_needs(root: Path, name: str) -> set[str]:
     whose Bash, PowerShell, or Python scripts, or a script of a sibling's its grants run, runs a git subcommand that may
     reach a remote, needs network access, as one that may write the repository, or a module such a script runs with that
     states a write outside the workspace, needs that write. The scripts are
-    listed with `file_presence.listed`, so an AppleDouble sidecar macOS writes beside one on a FAT, exFAT, or SMB volume
-    is never read as a script. Raises UnreadGrants, naming the SKILL.md, for one whose frontmatter or grants cannot
-    be read. Limit: a backticked name of a hooked agent inside a code block is read as naming it.
+    listed with `file_presence.listed`, so what it leaves out is never read as a script. Raises UnreadGrants, naming the
+    SKILL.md, for one whose frontmatter or grants cannot be read. Limit: a backticked name of a hooked agent inside a
+    code block is read as naming it.
     """
     import runtime_support
 

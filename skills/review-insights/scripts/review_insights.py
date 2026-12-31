@@ -1646,7 +1646,7 @@ def synthesize(
             except synthesis_stage.ClaimError as exc:
                 raise InsightError(f"Cannot record the synthesis: {exc}") from exc
         try:
-            # The agent writes the result, so a refusal of it quotes none of its text.
+            # The agent writes the result, so a refusal of its JSON quotes none of its text; check_result's may.
             value = read_json(result_path, reviewer_written=True)
             result = synthesis_stage.check_result(value, context, synthesis["input_sha256"])
         except PersistenceError as exc:

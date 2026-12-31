@@ -452,8 +452,7 @@ def list_directory(root: Path, directory: Path, pattern: str | None = None) -> L
     """The entries of `directory`, or those `pattern` matches as the directory compares names, sorted, never listing or
     naming one through a link that leads out of the root, which goes in `outside`, the directory's own link when it lies
     behind one; raises OSError when the directory cannot be listed. It lists with `file_presence.listed`, which raises
-    there, where glob matches nothing, and leaves out the AppleDouble sidecars macOS writes beside a file on a FAT,
-    exFAT, or SMB volume."""
+    there, where glob matches nothing."""
     listing = Listing()
     if leaves_root(root, directory):
         listing.outside.append(outside_link(root, directory) or directory)

@@ -1870,8 +1870,8 @@ def continued_lines(text: str, marks: str = SHELL_CONTINUATIONS) -> list[tuple[i
 
 def repository_files(root: Path) -> list[Path]:
     """The regular files among `repository_paths`, a link followed to one included: tracked files plus untracked ones
-    Git does not ignore, which is what a commit could include, but the untracked AppleDouble sidecars macOS writes
-    beside each file on a FAT, exFAT, or SMB volume. A tracked file is always listed, a sidecar committed by mistake
+    Git does not ignore, which is what a commit could include, but the untracked files
+    `file_presence.untracked_sidecars` finds. A tracked file is always listed, one of those committed by mistake
     included, so every policy still reads what the commit holds.
 
     Raises ReleaseNotesError naming the command when git cannot run or cannot list them.

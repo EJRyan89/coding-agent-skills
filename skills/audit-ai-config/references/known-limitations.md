@@ -117,7 +117,7 @@ schema for canonical-source mapping.
 
 ## Git repository check reads only `.git`
 
-The CLI checks that something is at `.git` in the root, `--root` or each folder its search reaches, through that folder's tree reader (not equivalent to `git rev-parse --show-toplevel`). Only a folder with no `.git` passes the search to the folder above. Each `.git` is judged the same way: a `.git` that is a link to nothing is refused as no Git repository, since nothing can be read through it, while a `.git` that is a link leading out of the repository is refused as one the audit does not follow, naming it, and a root whose `.git` cannot be examined is refused naming the reason.
+The CLI checks that something is at `.git` in the root, `--root` or each folder its search reaches, through that folder's tree reader (not equivalent to `git rev-parse --show-toplevel`). Only a folder with no `.git` passes the search to the folder above. Each `.git` is judged the same way: a `.git` that is a link to nothing counts as no `.git`, since nothing can be read through it, so `--root` is refused as no Git repository and the search passes to the folder above, while a `.git` that is a link leading out of the repository is refused as one the audit does not follow, naming it, and a root whose `.git` cannot be examined is refused naming the reason.
 
 ## Behavioral checks are heuristics
 

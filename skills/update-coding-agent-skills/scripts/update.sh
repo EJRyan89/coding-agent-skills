@@ -50,14 +50,15 @@
 # commit the clone holds and the clone has no local main, is one UNLISTED <range> <reason> line in its place, after any
 # status line, never an empty list.
 # Each line above that holds text the update takes from git or from a step's own output, a reason, a ref, a branch, a
-# listed path or commit, or an error, shows it as ejryan89-skill-core's flat_output.py prints it: each control
-# character, such as ESC, as a space, and each invisible character, such as a right-to-left override, as its escape;
-# where flat_output.py fails, the text is "(text not shown: flat_output.py exited <code>)", or a "(lines not shown:
+# listed path or commit, or an error, but the reason a Python that cannot start gave, which ascii_line shows, since
+# flat_output.py needs Python too, shows it as ejryan89-skill-core's flat_output.py prints it: each control character,
+# such as ESC, as a space, and each invisible character, such as a right-to-left override, as its escape; where
+# flat_output.py fails, the text is "(text not shown: flat_output.py exited <code>)", or a "(lines not shown:
 # flat_output.py exited <code>)" line in place of the lines, never the text as it came. A reason another program gave is
 # cut past 500 characters, "..." standing for the rest; a name and a list of files or commits never are, and nor is
 # Git's error below CHECKOUT_FAILED or NOT_FAST_FORWARD, which lists the files in the way. The deploy output is the
-# deployer's own, which prints through ejryan89-skill-core's choke points, so it passes through as it came, its errors on
-# stderr.
+# deployer's own, which prints through ejryan89-skill-core's choke points, so it passes through as it came, its errors
+# on stderr.
 # A stop leaves the clone on the branch it was found on unless a "still on main:" line says otherwise; an update
 # switches it to main and leaves it there.
 # Exit: 0 deployed; 1 any other status line, or FAILED; 2 usage (the wrong arguments, on stderr).

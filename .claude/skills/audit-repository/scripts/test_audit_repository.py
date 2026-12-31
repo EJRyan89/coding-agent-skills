@@ -27,11 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 
 import audit_repository as audit
 import json_writer
-from fixture_template import FixtureTemplate, remove_tree, repository_shape
+from fixture_template import FixtureTemplate, repository_shape
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from github_client import Backoff, CommandResult, GitHubClient
 from guidance_record import PYTHON_SUBJECT, Page
 from markdown_sections import markdown_section
+from tree_removal import remove_tree
 
 SCRIPT = Path(__file__).resolve().parent / "audit_repository.py"
 REPOSITORY = Path(__file__).resolve().parents[4]
