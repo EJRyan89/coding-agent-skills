@@ -58,7 +58,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import asdict, dataclass, field, replace
 from itertools import accumulate, islice, pairwise
-from typing import Any, TypeGuard
+from typing import Any, NamedTuple, TypeGuard
 from urllib.parse import urlsplit
 
 import check_provenance
@@ -553,6 +553,16 @@ def opened_name(root: Path, path: Path, names: Collection[str]) -> str | None:
     """Which of `names` a runtime opening it in `path`'s folder reaches `path` by, as the folder's file system gives
     the entry (`path_keys.opens_as`), or None when it is none of them."""
     return next((name for name in sorted(names) if tree_reader(root).opens_as(path, name)), None)
+
+
+def as_spelled(root: Path, path: Path) -> Path:
+    """`path` as its folder spells the entry a runtime opens by that name, such as agents.md for AGENTS.md where the
+    folder folds case, so a finding names a file the repository holds; `path` itself where no entry is found."""
+    try:
+        entries = tree_reader(root).listing(path.parent)
+        return next((entry for entry in entries if tree_reader(root).opens_as(entry, path.name)), path)
+    except OSError:
+        return path
 
 
 def named_files(root: Path, *names: str) -> list[Path]:
@@ -2945,28 +2955,109 @@ def declared_type(entry: dict[str, Any]) -> str | None:
     return None
 
 
+# The server types Claude Code takes in .mcp.json, compared as written, with the field each needs, as `claude mcp list`
+# answers: it skips a server of any other type, or without that field.
+CLAUDE_CODE_SERVER_TYPES = {"stdio": "command", "http": "url", "streamable-http": "url", "sse": "url", "ws": "url"}
+REMOTE_SERVER_TYPES = frozenset(CLAUDE_CODE_SERVER_TYPES) - {"stdio"}
+OAUTH_SERVER_TYPES = REMOTE_SERVER_TYPES - {"ws"}
+# The largest whole number a .mcp.json field takes, JavaScript's Number.MAX_SAFE_INTEGER.
+LARGEST_WHOLE_NUMBER = 2**53 - 1
+WHOLE_NUMBER = f"be a whole number from 1 to {LARGEST_WHOLE_NUMBER}"
+
+
+def _is_strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_string_map(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(item, str) for item in value.values())
+
+
+def _is_whole_number(value: Any) -> bool:
+    """Whether a value is a JSON number that is whole, 1000.0 as well as 1000, above 0, and none too large."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return value == int(value) and 0 < value <= LARGEST_WHOLE_NUMBER
+
+
+def _is_https(value: Any) -> bool:
+    """Whether a string opens with https:// once cleaned as Claude Code cleans it, of the space around it and each tab
+    and line break in it. Whether it is a URL is not judged."""
+    return isinstance(value, str) and re.sub(r"[\t\n\r]", "", value).strip(JS_SPACE_CHARACTERS).startswith("https://")
+
+
+class ServerField(NamedTuple):
+    """A field of a .mcp.json server for whose value Claude Code skips it: the types it reads the field for, passing
+    over it for any other, what the value must do, and whether a value does."""
+
+    types: Collection[str]
+    must: str
+    accepts: Callable[[Any], bool]
+
+
+# Each as `claude mcp list` answers for that type of server, a member of `oauth` by its dotted name, after `oauth`.
+CLAUDE_CODE_SERVER_FIELDS = {
+    "args": ServerField({"stdio"}, "be a list of strings", _is_strings),
+    "env": ServerField({"stdio"}, "map names to strings", _is_string_map),
+    "headers": ServerField(REMOTE_SERVER_TYPES, "map names to strings", _is_string_map),
+    "headersHelper": ServerField(REMOTE_SERVER_TYPES, "be a string", lambda value: isinstance(value, str)),
+    "alwaysLoad": ServerField(CLAUDE_CODE_SERVER_TYPES, "be true or false", lambda value: isinstance(value, bool)),
+    "timeout": ServerField(CLAUDE_CODE_SERVER_TYPES, WHOLE_NUMBER, _is_whole_number),
+    "oauth": ServerField(OAUTH_SERVER_TYPES, "be an object", lambda value: isinstance(value, dict)),
+    "oauth.clientId": ServerField(OAUTH_SERVER_TYPES, "be a string", lambda value: isinstance(value, str)),
+    "oauth.callbackPort": ServerField(OAUTH_SERVER_TYPES, WHOLE_NUMBER, _is_whole_number),
+    "oauth.scopes": ServerField(
+        OAUTH_SERVER_TYPES, "be a string that is not empty", lambda value: isinstance(value, str) and value != ""
+    ),
+    "oauth.authServerMetadataUrl": ServerField(OAUTH_SERVER_TYPES, "start with https://, in lower case", _is_https),
+}
+
+
 def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> str | None:
     """Why a server entry never loads, or None. Every file needs a command or a url; in .mcp.json, which Claude Code
-    reads, also each shape its MCP page says it skips."""
-    kind = declared_type(entry)
-    if claude_code and kind == "sdk":
+    reads, also a shape it skips."""
+    if claude_code and entry.get("type") == "sdk":
         return (
             f"Server '{name}': declares type 'sdk', which only an SDK host application can register, "
             "so Claude Code skips it"
         )
-    has_command = isinstance(entry.get("command"), str) and entry["command"].strip()
-    has_url = isinstance(entry.get("url"), str) and entry["url"].strip()
-    if not has_command and not has_url:
+    has = {field: isinstance(entry.get(field), str) and bool(entry[field].strip()) for field in ("command", "url")}
+    if not any(has.values()):
         return f"Server '{name}': must have 'command' (STDIO/local) or 'url' (HTTP/SSE)"
     if not claude_code:
         return None
-    if kind is None and not has_command:
+    if "type" not in entry and not has["command"]:
         return (
             f"Server '{name}': has a 'url' but no 'type', which Claude Code reads as stdio and skips; "
             'add "type": "http" (or "sse" / "ws") to this entry'
         )
+    if (problem := _skipped_shape(entry, has)) is not None:
+        return f"Server '{name}': {problem}"
     if name in CLAUDE_CODE_RESERVED_SERVER_NAMES:
         return f"Server '{name}': Claude Code reserves this name for a built-in server and skips it; rename it"
+    return None
+
+
+def _skipped_shape(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
+    """What about a server's type, or about the fields Claude Code reads for that type, has it skip the server."""
+    kind = entry.get("type", "stdio")
+    if not isinstance(kind, str):
+        return "'type' must be a string, or Claude Code skips the server"
+    if kind not in CLAUDE_CODE_SERVER_TYPES:
+        return (
+            f"Claude Code does not know the type '{kind}' and skips the server; its types are \"stdio\" for a "
+            '\'command\' and "http", "sse", and "ws" for a \'url\', matched as written'
+        )
+    named_by = CLAUDE_CODE_SERVER_TYPES[kind]
+    if not has[named_by]:
+        return f"type '{kind}' needs a '{named_by}', or Claude Code skips the server"
+    for key, rule in CLAUDE_CODE_SERVER_FIELDS.items():
+        if kind not in rule.types:
+            continue
+        parent, _, member = key.rpartition(".")
+        fields = entry.get(parent, {}) if parent else entry
+        if member in fields and not rule.accepts(fields[member]):
+            return f"'{key}' must {rule.must}, or Claude Code skips the server"
     return None
 
 
@@ -3274,16 +3365,25 @@ def _redirects_to_no_claude_md(root: Path, nested: Path) -> bool:
     return not any(found_file(root, folder / rel) for folder in folders for rel in ("CLAUDE.md", ".claude/CLAUDE.md"))
 
 
-def _copilot_nested(root: Path, *names: str) -> list[Path]:
-    """The nested files of these names that give a Copilot surface instructions: neither one of whitespace alone nor a
-    redirect to nothing."""
+# The nested files Copilot CLI discovers, but path-specific instructions; the last only in a .github folder.
+COPILOT_NESTED_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "copilot-instructions.md")
+
+
+def _copilot_nested(root: Path, names: Collection[str], unread: list[Finding]) -> list[Path]:
+    """The nested files of these names, some of COPILOT_NESTED_FILES, that give a Copilot surface instructions: neither
+    one of whitespace alone nor a redirect to nothing. One that cannot be read counts as a source, and its inventory
+    ERROR is added to `unread`."""
     sources = []
     for nested in named_files(root, *names):
         if nested.parent == root or _redirects_to_no_claude_md(root, nested):
             continue
-        with contextlib.suppress(OSError, UnicodeError):
+        if nested.name.casefold() == "copilot-instructions.md" and nested.parent.name != ".github":
+            continue
+        try:
             if not read_text(root, nested).strip():
                 continue
+        except (OSError, UnicodeError) as error:
+            unread.append(_unreadable_finding(root, nested, error))
         sources.append(nested)
     return sources
 
@@ -3342,25 +3442,34 @@ def _codex_fallback_filenames(root: Path) -> list[str]:
     ]
 
 
-def _codex_choice(root: Path, directory: Path, fallbacks: list[str]) -> tuple[str, bool] | None:
-    """The file Codex chooses in `directory`, and whether it holds text, or None when it chooses none.
+class CodexChoice(NamedTuple):
+    """The instruction file Codex chooses in a folder, whether it holds text, and the inventory ERROR for one the audit
+    cannot read, but for one behind a link that leads out of the root, whose link the inventory names."""
+
+    name: str
+    holds_text: bool
+    unread: tuple[Finding, ...] = ()
+
+
+def _codex_choice(root: Path, directory: Path, fallbacks: list[str]) -> CodexChoice | None:
+    """The file Codex chooses in `directory`, or None when it chooses none.
 
     Codex takes the first of its instruction files and fallbacks that exists and skips it, without trying the next,
     when it holds only whitespace; it reads bytes, so no file is undecodable to it. A file this audit must not read, one
     behind a link that leads out of the root or one it cannot open, counts as holding text.
     """
     for name in (*CODEX_INSTRUCTION_FILES, *fallbacks):
-        candidate = directory / name
+        candidate = as_spelled(root, directory / name)
         try:
             if not file_at(root, candidate):
                 continue
-            return name, bool(read_bytes(root, candidate).decode("utf-8", "replace").strip())
-        except NotAFile as error:
-            if error.errno == errno.EISDIR:
+            return CodexChoice(name, bool(read_bytes(root, candidate).decode("utf-8", "replace").strip()))
+        except OutsideLinkError:
+            return CodexChoice(name, holds_text=True)
+        except OSError as error:
+            if isinstance(error, NotAFile) and error.errno == errno.EISDIR:
                 continue  # a folder by the name holds no instructions, so the next name is tried
-            return name, True
-        except OSError:
-            return name, True
+            return CodexChoice(name, holds_text=True, unread=(_unreadable_finding(root, candidate, error),))
     return None
 
 
@@ -3381,10 +3490,11 @@ def _layering_codex(
     """The root file Codex loads, whether CLAUDE.md reaches it through that file, and whether Codex reads it whole;
     with none, a finding of severity `no_source`."""
     choice = _codex_choice(root, root, _codex_fallback_filenames(root))
-    findings = _codex_root_selection(root, sources, choice, no_source, scheme=scheme)
-    if choice is not None and choice[1]:
-        findings.extend(_codex_size(root, choice[0]))
-    return findings
+    unread = list(choice.unread) if choice is not None else []
+    findings = _codex_root_selection(root, sources, choice, no_source, unread, scheme=scheme)
+    if choice is not None and choice.holds_text:
+        findings.extend(_codex_size(root, choice.name))
+    return [*findings, *unread]
 
 
 def _codex_size(root: Path, name: str) -> list[Finding]:
@@ -3439,24 +3549,35 @@ def _effective_sources(agent: str, names: list[str], sources: InstructionSources
     return Finding("INFO", "layering", message=message)
 
 
-def _codex_nested_clause(root: Path) -> str:
+def _codex_nested_clause(root: Path, unread: list[Finding]) -> str:
     """Which sessions load the nested files Codex takes instructions from, naming them, or "" for none: in each folder
-    the file it chooses, where that holds text and is no redirect to nothing."""
+    the file it chooses, where that holds text and is no redirect to nothing. The ERROR for each the audit cannot read
+    is added to `unread`."""
     fallbacks = _codex_fallback_filenames(root)
     folders = {path.parent for path in named_files(root, *CODEX_INSTRUCTION_FILES, *fallbacks)} - {root}
     nested = []
     for folder in folders:
         choice = _codex_choice(root, folder, fallbacks)
-        if choice is not None and choice[1] and not _redirects_to_no_claude_md(root, folder / choice[0]):
-            nested.append(folder / choice[0])
+        if choice is None:
+            continue
+        unread.extend(choice.unread)
+        if choice.holds_text and not _redirects_to_no_claude_md(root, folder / choice.name):
+            nested.append(folder / choice.name)
     listed = _nested_listed(root, nested)
     return listed and f"only a session started in or below the folder of a nested file loads that file: {listed}"
 
 
 def _codex_root_selection(
-    root: Path, sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
+    root: Path,
+    sources: InstructionSources,
+    choice: CodexChoice | None,
+    no_source: str,
+    unread: list[Finding],
+    *,
+    scheme: bool,
 ) -> list[Finding]:
-    """The root file Codex chooses, and whether CLAUDE.md reaches it through that file.
+    """The root file Codex chooses, and whether CLAUDE.md reaches it through that file, with the ERROR for each nested
+    file read in its place that the audit cannot read added to `unread`.
 
     A root AGENTS.override.md beside the project CLAUDE.md masks it, an ERROR where the generator scheme governs the
     repository. Outside the scheme, by the maintainer's decision, it is a WARNING where a root AGENTS.md redirects to
@@ -3469,14 +3590,14 @@ def _codex_root_selection(
                 f"Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in {CODEX_FALLBACK_SETTING}"
                 " — Codex loads CLAUDE.md only when a user's own configuration names it",
             )
-        if nested := _codex_nested_clause(root):
+        if nested := _codex_nested_clause(root, unread):
             return _codex_layering_finding(
                 no_source, f"Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — {nested}"
             )
         return _codex_layering_finding(
             no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
         )
-    name, holds_text = choice
+    name, holds_text = choice.name, choice.holds_text
     if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         if not scheme:
             return _codex_layering_finding(
@@ -3508,7 +3629,7 @@ def _codex_root_selection(
         )
     if not holds_text:
         # A root file Codex chooses and skips leaves it no root instructions: a missing source.
-        nested = _codex_nested_clause(root)
+        nested = _codex_nested_clause(root, unread)
         return _codex_layering_finding(
             no_source,
             f"Codex: the root {name} is empty — Codex chooses it, skips it, and loads no root instructions"
@@ -3516,7 +3637,9 @@ def _codex_root_selection(
             name,
         )
     if name == "AGENTS.md" and sources.agents_redirects:
-        return _redirect_finding("Codex", sources, no_source, _codex_nested_clause(root))
+        # Beside the project CLAUDE.md the redirect is the adapter, whose finding names no nested file, so none is read.
+        nested = "" if sources.project_claude_md else _codex_nested_clause(root, unread)
+        return _redirect_finding("Codex", sources, no_source, nested)
     if not scheme and not sources.project_claude_md:
         # Outside the generator scheme, without a project CLAUDE.md there is none for the file Codex chooses to leave
         # unloaded: it is the source. The scheme requires its CLAUDE.md, so there these findings stand.
@@ -3604,12 +3727,10 @@ def _copilot_cli_sources(sources: InstructionSources) -> list[str]:
     ]
 
 
-def _copilot_cli_nested_clause(root: Path) -> str:
+def _copilot_cli_nested_clause(root: Path, unread: list[Finding]) -> str:
     """The clause for the nested files Copilot CLI discovers on the path of a file it works on, but path-specific
-    instructions."""
-    agent_files = _copilot_nested(root, "AGENTS.md", "CLAUDE.md", "GEMINI.md")
-    copilot_files = _copilot_nested(root, "copilot-instructions.md")
-    return _copilot_nested_clause(root, agent_files + [path for path in copilot_files if path.parent.name == ".github"])
+    instructions, with each it cannot read added to `unread`."""
+    return _copilot_nested_clause(root, _copilot_nested(root, COPILOT_NESTED_FILES, unread))
 
 
 def _layering_copilot_cli(root: Path, sources: InstructionSources, no_source: str) -> list[Finding]:
@@ -3618,11 +3739,12 @@ def _layering_copilot_cli(root: Path, sources: InstructionSources, no_source: st
     repository does not hold is no source of its own; when the root holds no other, it is a finding of severity
     `no_source`, as for Codex."""
     effective = _copilot_cli_sources(sources)
+    unread: list[Finding] = []
     if sources.redirects_to_nothing and not effective:
-        first = _redirect_finding("Copilot CLI/app", sources, no_source, _copilot_cli_nested_clause(root))[0]
+        first = _redirect_finding("Copilot CLI/app", sources, no_source, _copilot_cli_nested_clause(root, unread))[0]
     elif effective:
         first = _effective_sources("Copilot CLI/app", effective, sources)
-    elif nested := _copilot_cli_nested_clause(root):
+    elif nested := _copilot_cli_nested_clause(root, unread):
         first = _only_nested_finding("Copilot CLI/app", nested)
     else:
         first = Finding(
@@ -3636,6 +3758,7 @@ def _layering_copilot_cli(root: Path, sources: InstructionSources, no_source: st
             message="Copilot CLI/app folder trust status cannot be determined "
             "statically — .mcp.json silently skipped in untrusted directories",
         ),
+        *unread,
     ]
 
 
@@ -3664,14 +3787,19 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
     ]
 
 
-def _cloud_agent_selection(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
+def _cloud_agent_selection(
+    root: Path, sources: InstructionSources, no_source: str, unread: list[Finding], *, scheme: bool
+) -> Finding:
     """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
-    Copilot's own it reads beside one."""
+    Copilot's own it reads beside one, with the ERROR for each nested file it names and cannot read added to
+    `unread`."""
     no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
     copilot_files = _copilot_files(sources)
     if copilot_files and (sources.redirects_to_nothing or no_agent_file):
         return _effective_sources("Cloud agent", copilot_files, sources)
-    nested = _copilot_nested_clause(root, _copilot_nested(root, "AGENTS.md"))
+    nested = ""
+    if sources.redirects_to_nothing or no_agent_file:
+        nested = _copilot_nested_clause(root, _copilot_nested(root, ("AGENTS.md",), unread))
     if sources.redirects_to_nothing and sources.gemini_md:
         return Finding(
             no_source,
@@ -3715,7 +3843,9 @@ def _cloud_agent_selection(root: Path, sources: InstructionSources, no_source: s
 def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> list[Finding]:
     """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter, which is one
     only while the CLAUDE.md it redirects to is there: a redirect to a missing one is no source to supersede."""
-    findings = [_cloud_agent_selection(root, sources, no_source, scheme=scheme)]
+    unread: list[Finding] = []
+    selection = _cloud_agent_selection(root, sources, no_source, unread, scheme=scheme)
+    findings = [selection, *unread]
     if sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         findings.extend(
             Finding(
@@ -3778,9 +3908,9 @@ def _codex_sources(root: Path, sources: InstructionSources) -> list[str]:
     """The root file Codex loads, as its layering finding chooses it, and the CLAUDE.md it redirects to when it is an
     AGENTS.md that only redirects; none when Codex chooses no file or skips the one it chooses as empty."""
     choice = _codex_choice(root, root, _codex_fallback_filenames(root))
-    if choice is None or not choice[1]:
+    if choice is None or not choice.holds_text:
         return []
-    name = choice[0]
+    name = choice.name
     return [name, *(_claude_md_files(sources) if name == "AGENTS.md" and sources.agents_redirects else [])]
 
 
