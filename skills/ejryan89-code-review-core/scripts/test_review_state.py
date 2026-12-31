@@ -55,7 +55,7 @@ from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import make_socket, writers_opened
 from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
-from test_review_io import made_once_found_missing
+from test_review_io import assert_locks_folder_judged, made_once_found_missing
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -126,6 +126,22 @@ class StateReplacedForAMomentTests(unittest.TestCase):
                 with hidden_for_a_moment(self.path, tries) as waits:
                     self.assertEqual(self.REPOSITORIES, load_state(self.path)["repositories"])
                 self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_state_s_check_and_update_judge_where_a_linked_locks_folder_leads(self) -> None:
+        # The check, which a batch asks before its work, takes no lock: it only probes the folder one would go in.
+        def refusal(step: Callable[[], object]) -> str:
+            try:
+                step()
+                update_state(self.path, lambda state: state)
+            except PersistenceError as error:
+                return str(error)
+            return ""
+
+        self.path = self.path.resolve()
+        atomic_write_json(self.path, empty_state())
+        for name, step in (("check", lambda: changeable_state(self.path)), ("update", lambda: None)):
+            with self.subTest(name):
+                assert_locks_folder_judged(self, self.path.parent, functools.partial(refusal, step))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_an_update_of_a_linked_state_is_written_where_the_link_leads_and_the_link_kept(self) -> None:
