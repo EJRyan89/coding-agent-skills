@@ -26,7 +26,8 @@ Exit status:
   0  every shim is current, with or without --write
   1  a STALE line for a missing, stale, or stray shim file, --write's for a stray it reports rather than removes, or
      a last line FAILED <reason>
-  2  a usage error, or a FAILED line when a file cannot be read or written
+  2  a usage error, or a FAILED line when a file cannot be read or written, after a WROTE line for each file already
+     written
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from console import run_main
 
 import argparse
 import os
+from collections.abc import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -240,10 +242,10 @@ def problems(root: Path) -> list[str]:
     return found
 
 
-def write(root: Path, names: list[str] | None = None) -> list[Path]:
-    """Write each missing or stale shim file, of the named skills or of every skill, and return the paths written.
-    Each is written through atomic_file.replace_tracked, once atomic_file.refuse_unreplaceable has passed every one, so
-    a shim that cannot be written raises OSError with none written."""
+def write(root: Path, names: list[str] | None = None) -> Iterator[Path]:
+    """Write each missing or stale shim file, of the named skills or of every skill, yielding its path once it is
+    written, so nothing is written until the caller iterates. A shim atomic_file.refuse_unreplaceable finds cannot be
+    written raises OSError with none written, and a write that fails itself raises it after the paths yielded."""
     stale: dict[Path, str] = {}
     for name, files in sorted(_expected(root).items()):
         if not isinstance(files, dict) or (names is not None and name not in names):
@@ -258,7 +260,7 @@ def write(root: Path, names: list[str] | None = None) -> list[Path]:
     for shim, text in stale.items():
         # A link at the shim's path, to a file or to nothing, is replaced, never written through.
         atomic_file.replace_tracked(root, shim, text)
-    return list(stale)
+        yield shim
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -267,13 +269,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, metavar="DIR", help=ROOT_HELP)
     arguments = parser.parse_args(argv)
     try:
-        written = write(arguments.root) if arguments.write else []
+        for path in write(arguments.root) if arguments.write else ():
+            print(f"WROTE {path.as_posix()}")
         found = problems(arguments.root)
     except (OSError, ShimError) as exc:
         print(f"FAILED {exc}", file=sys.stderr)
         return 2
-    for path in written:
-        print(f"WROTE {path.as_posix()}")
     return report(found)
 
 

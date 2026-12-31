@@ -28,6 +28,7 @@ import atomic_file
 import file_presence
 import review_dispatch
 import review_hosts
+from filling_disk import filling_disk
 from presence_denial import denied as stat_denied
 from review_run import Services
 from test_private_folder import judged_folder_calls, recording_temporary_folders
@@ -162,7 +163,9 @@ class RuntimePromptsTestCase(unittest.TestCase):
         with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as raised:
             runtime_prompts.main(["--help"])
         self.assertEqual(0, raised.exception.code)
-        self.assertIn("render every sample again and remove the extra ones", " ".join(output.getvalue().split()))
+        self.assertIn(
+            "write each sample that is not current and remove the extra ones", " ".join(output.getvalue().split())
+        )
         self.assertNotIn("--root", output.getvalue())
 
     def test_a_root_that_is_not_a_checkout_is_refused_before_write_removes_anything(self) -> None:
@@ -426,6 +429,57 @@ class RuntimePromptsTestCase(unittest.TestCase):
         samples[2].chmod(0o644)
         for path in (*samples, extra):
             self.assertEqual("Stale.\n", path.read_text(encoding="utf-8"), path)
+
+    def test_a_change_that_fails_after_others_names_each_sample_already_changed(self) -> None:
+        renderers = {name: renderer({"reviewer": "Review it."}) for name in ("alpha", "beta")}
+        extra = self.root / "docs" / "runtime-prompts" / "gamma" / "old.txt"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("Gone.\n", encoding="utf-8")
+
+        first, second = (f"docs/runtime-prompts/{name}/reviewer.txt" for name in renderers)
+        with filling_disk(), self.assertRaises(runtime_prompts.RenderError) as failed:
+            runtime_prompts.write(self.root, renderers)
+        self.assertEqual(f"cannot write {second}: the disk is full; already changed: {first}", str(failed.exception))
+        refused = mock.patch.object(Path, "rmdir", side_effect=OSError("the folder is in use"))
+        with refused, self.assertRaises(runtime_prompts.RenderError) as failed:
+            runtime_prompts.write(self.root, renderers)
+        self.assertEqual(
+            "cannot remove docs/runtime-prompts/gamma: the folder is in use; already changed: "
+            f"{second}, docs/runtime-prompts/gamma/old.txt",
+            str(failed.exception),
+        )
+
+    def test_a_sample_that_is_current_is_not_written_or_named_as_changed(self) -> None:
+        renderers = {name: renderer({"reviewer": "Review it."}) for name in ("alpha", "beta")}
+        runtime_prompts.write(self.root, renderers)
+        stale = Path("docs", "runtime-prompts", "beta", "reviewer.txt")
+        (self.root / stale).write_text("Stale.\n", encoding="utf-8")
+        extra = self.root / "docs" / "runtime-prompts" / "gamma" / "old.txt"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("Gone.\n", encoding="utf-8")
+        replaced = mock.patch.object(atomic_file, "replace_tracked", wraps=atomic_file.replace_tracked)
+        refused = mock.patch.object(Path, "rmdir", side_effect=OSError("the folder is in use"))
+        with replaced as replace, refused, self.assertRaises(runtime_prompts.RenderError) as failed:
+            runtime_prompts.write(self.root, renderers)
+        self.assertEqual(
+            "cannot remove docs/runtime-prompts/gamma: the folder is in use; already changed: "
+            f"{stale.as_posix()}, docs/runtime-prompts/gamma/old.txt",
+            str(failed.exception),
+        )
+        self.assertEqual([stale], [call.args[1] for call in replace.call_args_list])
+
+    @unittest.skipIf(
+        sys.platform == "win32", "a symbolic link needs a privilege there, and only work on this repository runs this"
+    )
+    def test_a_link_to_a_current_sample_is_replaced_by_the_sample(self) -> None:
+        renderers = {"alpha": renderer({"reviewer": "Review it."})}
+        runtime_prompts.write(self.root, renderers)
+        sample = self.root / "docs" / "runtime-prompts" / "alpha" / "reviewer.txt"
+        sample.rename(self.root / "elsewhere.txt")
+        sample.symlink_to(self.root / "elsewhere.txt")
+        runtime_prompts.write(self.root, renderers)
+        self.assertFalse(sample.is_symlink())
+        self.assertEqual([], runtime_prompts.problems(self.root, renderers))
 
     def test_an_extra_whose_read_only_question_fails_is_left_to_its_removal(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."})}

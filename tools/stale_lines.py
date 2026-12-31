@@ -21,3 +21,8 @@ def report(found: Sequence[str]) -> int:
     for problem in found:
         print(f"{STALE} {problem}")
     return 1 if found else 0
+
+
+def already_changed(changed: Sequence[str]) -> str:
+    """What the reason of a write or a removal that failed ends with: each file changed before it, or nothing."""
+    return f"; already changed: {', '.join(changed)}" if changed else ""
