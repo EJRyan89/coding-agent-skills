@@ -39,6 +39,7 @@ from review_io import FileUnreadable, PersistenceError, ResourceLock
 from test_atomic_file import BACK_OFF, NO_WAITS, hidden_for_a_moment, without_waits
 from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+from test_review_io import assert_locks_folder_judged
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -280,6 +281,27 @@ class FlagTests(unittest.TestCase):
                         self.assertEqual(held.read_bytes(), store.read_bytes())
                         self.assertEqual(["flags.json"], sorted(item.name for item in store.parent.iterdir()))
                     held.unlink()
+
+    def test_each_change_judges_where_a_linked_locks_folder_leads(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary).resolve() / "flags.json"
+            flag = add_flag(path, category="Guideline", body="Consider a repository rule.")["id"]
+            changes: dict[str, Callable[[], object]] = {
+                "add": lambda: add_flag(path, category="Guideline", body="Another."),
+                "edit": lambda: edit_flag(path, flag, body="Edited."),
+                "resolve": lambda: resolve_flag(path, flag, "Accepted"),
+            }
+
+            def refusal(change: Callable[[], object]) -> str:
+                try:
+                    change()
+                except PersistenceError as error:
+                    return str(error)
+                return ""
+
+            for name, change in changes.items():
+                with self.subTest(change=name):
+                    assert_locks_folder_judged(self, path.parent, functools.partial(refusal, change))
 
     def test_a_flag_store_lock_the_file_system_refuses_names_the_flag_store(self) -> None:
         # Pinned against a literal: each change the store takes its lock for names the store to keep on a local disk.
