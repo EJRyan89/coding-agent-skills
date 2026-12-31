@@ -10690,12 +10690,14 @@ SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
 
 @contextlib.contextmanager
 def open_denied(target: Path) -> Iterator[None]:
-    """`target` is there and can be examined, and every open of it fails, as for a file with no read permission."""
+    """`target` is there and can be examined, and every open of it fails, as for a file with no read permission, with an
+    error that names the path as the open was given it, as the system's does: on Windows a path equals `target` in any
+    case."""
     real = Path.open
 
     def opened(path: Path, *args: Any, **kwargs: Any) -> Any:
         if path == target:
-            raise _denied_error(target)
+            raise _denied_error(path)
         return real(path, *args, **kwargs)
 
     with mock.patch.object(Path, "open", opened):
