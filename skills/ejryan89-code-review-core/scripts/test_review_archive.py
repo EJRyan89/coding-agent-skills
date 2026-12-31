@@ -9,6 +9,7 @@ import json
 import ntpath
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,9 @@ from review_archive import (
 from review_config import ConfigurationError
 from review_io import PersistenceError, ResourceLock
 from review_records import ReviewRecord, build_record, validate_adapter_result, write_record_pair
+from test_atomic_file import link_folder
 from test_permission_denial import makes_file_links
+from test_review_io import assert_locks_folder_judged, deployed_skill
 from test_review_records import valid_adapter_result, valid_request
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
@@ -672,6 +675,67 @@ class UnrecordableTests(unittest.TestCase):
                             self.ask(None, mirror=True)
                     blocked.unlink()
                     root.rmdir()
+
+    def test_a_linked_locks_folder_of_the_archive_or_the_mirror_is_judged_by_the_check_and_the_write(self) -> None:
+        for name, root in (("review archive", self.root), ("local mirror", self.mirror)):
+            root.mkdir()
+
+            def ask(name: str = name, root: Path = root) -> str:
+                try:
+                    self.ask(None, mirror=True)
+                except ArchiveError as error:
+                    self.assertTrue(str(error).startswith(f"The {name} {root} cannot take the next review of "), error)
+                    self.assertTrue(str(error).endswith(" outside every skills directory"), error)
+                    return str(error)
+                # The check takes no lock, so take the one it judged.
+                with review_archive._archive_lock(root, "example/one", 12):
+                    return ""
+
+            def commit(root: Path = root) -> str:
+                try:
+                    commit_record(root, "example/one", 12, self.record(1), expected_latest_version=None)
+                except PersistenceError as error:
+                    return str(error)
+                return ""
+
+            for step, change in (("check", ask), ("write", commit)):
+                with self.subTest(name, step=step):
+                    assert_locks_folder_judged(self, root, change)
+            shutil.rmtree(root)  # the check judges no lock once the archive holds the version it would write
+
+    def test_a_folder_of_the_archive_or_the_mirror_that_leads_into_a_skill_is_refused_and_one_elsewhere_used(
+        self,
+    ) -> None:
+        for name, root in (("review archive", self.root), ("local mirror", self.mirror)):
+            root.mkdir()
+            json_path = record_paths(pull_directory(root, "example/one", 12), 1)[0]
+            for linked in (root / "example", root / "example" / "one", json_path.parent):
+                linked.parent.mkdir(parents=True, exist_ok=True)
+                with self.subTest(name, linked=linked.name):
+                    with deployed_skill() as (deployed, skill):
+                        link_folder(skill, linked)
+                        reason = (
+                            f"{json_path} is inside the skills directory {deployed}, where a file left makes the "
+                            "deployer see that skill as modified; remove the link that leads there, or keep the review "
+                            "archive outside every skills directory"
+                        )
+                        self.assertEqual(
+                            f"The {name} {root} cannot take the next review of example/one#12: {reason}",
+                            self.refusal(None, mirror=True),
+                        )
+                        with self.assertRaises(PersistenceError) as raised:
+                            self.commit(root, 1)
+                        self.assertEqual(reason, str(raised.exception))
+                        linked.unlink()
+                    elsewhere = self.home / "synced"
+                    elsewhere.mkdir()
+                    link_folder(elsewhere, linked)
+                    self.ask(None, mirror=True)
+                    self.commit(root, 1)
+                    self.assertTrue((elsewhere / json_path.relative_to(linked)).is_file())
+                    linked.unlink()
+                    shutil.rmtree(elsewhere)
+            shutil.rmtree(root)
 
     def test_a_report_an_interrupted_review_left_with_no_record_is_no_refusal(self) -> None:
         self.commit(self.root, 1)

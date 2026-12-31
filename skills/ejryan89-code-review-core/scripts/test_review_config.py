@@ -46,7 +46,7 @@ from review_state import default_state_path
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import writers_opened
 from test_review_config_validation import ABSOLUTE_PATH, CONTAINER_CASES, UNPRINTABLE_PATH, _config, native
-from test_review_io import UNPARSEABLE_JSON
+from test_review_io import UNPARSEABLE_JSON, assert_locks_folder_judged
 from test_review_record_validation import ROOT_ADAPTER
 from test_review_record_validation import _record as record_fixture
 from test_review_records import field_pattern
@@ -424,6 +424,18 @@ class ConfigCommandTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("is inside the skills directory", printed)
         self.assertEqual((True, False), (output.is_symlink(), root.exists()))
+
+    def test_write_judges_where_a_linked_locks_folder_leads(self) -> None:
+        candidate = self.write_json("candidate.json", valid_config())
+        output = self.root.resolve() / "checkout" / "config.json"
+        output.parent.mkdir()
+
+        def write() -> str:
+            code, printed, _ = self.run_main("write", str(candidate), "--output", str(output))
+            self.assertEqual("FAILED " if code else f"WROTE {output}\n", printed[:7] if code else printed)
+            return printed if code else ""
+
+        assert_locks_folder_judged(self, output.parent, write)
 
     def test_write_defaults_to_the_configured_path(self) -> None:
         candidate = self.write_json("candidate.json", valid_config())
