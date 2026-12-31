@@ -66,6 +66,7 @@ from github_client import GitHubError
 from path_containment import overlaps, refused_in, resolved_path
 from review_archive import archive_head, commit_record, pull_directory, pull_records, refuse_unrecordable
 from review_batches import (
+    LISTED_RUN_HASH,
     MAX_PREPARE_PULLS,
     RUN_LIST_FILE,
     RUN_LIST_PREFIX,
@@ -148,11 +149,13 @@ from review_records import (
     MeasuredWith,
     ReviewRecord,
     Scope,
+    another_review,
     carried_findings,
     describe_scope,
     diff_state,
     ledger_history,
     ledger_summary,
+    payload_hash,
     snapshot_seconds,
     validate_record,
     validate_record_pair,
@@ -1340,17 +1343,37 @@ def _assembled(
         raise cited_failure("finalize", exc) from exc
 
 
+class RecordedReview(NamedTuple):
+    """The review a finalize recorded and may never have reported: its Markdown report, and its record's
+    `payload_hash`."""
+
+    report: Path
+    record_sha256: str
+
+
+def _recorded_pair(run: Path, recorded: RecordedReview) -> tuple[Path, Path, ReviewRecord]:
+    """The record pair of a review an earlier finalize archived, refused when another review holds its place."""
+    json_path, markdown_path = recorded.report.with_suffix(".json"), recorded.report
+    record = validate_record_pair(json_path, markdown_path)
+    if (moved := another_review(json_path, record, recorded.record_sha256)) is not None:
+        raise PipelineError(
+            f"{moved}. Restore the recorded review and its report there and finalize again, or move both files out of "
+            f"the archive and run finalize --run {run}"
+        )
+    return json_path, markdown_path, record
+
+
 def finalize(
     run: Path,
     services: Services | None = None,
     archived: Callable[[dict[str, Any]], None] | None = None,
     *,
-    report: Path | None = None,
+    recorded: RecordedReview | None = None,
 ) -> dict[str, Any]:
     """Commit a validated review. Nothing is archived unless every reviewer result is valid and the archive still
     holds the version prepare judged the review against, or this very review as the next one, which a finalize
-    stopped part way left there. With `report`, the Markdown report such a call recorded, the review is read from
-    there instead and nothing is archived.
+    stopped part way left there. With `recorded`, the review such a call recorded, that review is read from the
+    archive instead and nothing is archived; another review in its place is refused and the run's folder kept.
 
     `archived` is called with the result once the review is archived and before its run is marked and removed, so a
     run that is neither tells that the call ended before `archived` returned. The result's `kept` is a note when the
@@ -1361,18 +1384,17 @@ def finalize(
     if file_presence.is_present(run / RECORDED_FILE):
         raise PipelineError(f"{run} is already recorded")
     state = load_run(run)
-    if report is None:
+    if recorded is None:
         json_path, markdown_path, record, canary_root = _archived_review(run, state)
     else:
-        json_path, markdown_path = report.with_suffix(".json"), report
-        record = validate_record_pair(json_path, markdown_path)
+        json_path, markdown_path, record = _recorded_pair(run, recorded)
         below = pull_directory(Path(), record["repository"], record["pull_request"]["number"])
-        canary_root = report.parents[len(below.parts)] if state["canary"] else None
+        canary_root = markdown_path.parents[len(below.parts)] if state["canary"] else None
     result = _finalized(state, json_path, markdown_path, record, canary_root)
     if archived is not None:
         archived(result)
-    recorded = {"selector": state["selector"], "json": str(json_path), "markdown": str(markdown_path)}
-    return {**result, "kept": remove_recorded_run(run, recorded, services.sleep)}
+    marker = {"selector": state["selector"], "json": str(json_path), "markdown": str(markdown_path)}
+    return {**result, "kept": remove_recorded_run(run, marker, services.sleep)}
 
 
 def _archived_review(run: Path, state: RunState) -> tuple[Path, Path, ReviewRecord, Path | None]:
@@ -1480,6 +1502,7 @@ def _finalized(
         "selector": state["selector"],
         "json": json_path,
         "markdown": markdown_path,
+        "record_sha256": payload_hash(record),
         "verdict": record["review"]["verdict"],
         # The findings this review raised, and the ledger's open, unverified, and addressed entries after it, as its
         # report's verdict row counts them: an incremental re-review seeks new findings only in the files that changed,
@@ -2184,26 +2207,35 @@ def _unreported(entry: dict[str, str]) -> bool:
     )
 
 
+def _recorded_review(entry: dict[str, str]) -> RecordedReview | None:
+    """The review a listed run was recorded as, or None for a run not recorded yet and for one whose list was written
+    before the hash was kept: finalize then archives the review again, which finds the same one in place or refuses."""
+    if entry["status"] != "recorded" or LISTED_RUN_HASH not in entry:
+        return None
+    return RecordedReview(Path(entry["report"]), entry[LISTED_RUN_HASH])
+
+
 def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
     failed = False
     # From a run list, only the runs check accepted, and those an earlier call recorded and was stopped before it
     # printed.
     runs, entries = _run_entries(args, "valid", "recorded")
     for run, entry in entries:
-        listed = entry["status"] == "recorded"
 
         def archived(result: dict[str, Any], entry: dict[str, str] = entry) -> None:
             # The list first, so a call stopped here never meets the run as one to archive. A list that cannot be
             # written stops no review: the last write of it reports that.
-            entry.update(status="recorded", report=str(result["markdown"]))
+            entry.update(
+                {"status": "recorded", "report": str(result["markdown"]), LISTED_RUN_HASH: result["record_sha256"]}
+            )
             with contextlib.suppress(PersistenceError):
                 _save_run_list(args, runs)
             _print_recorded(result)
 
         try:
-            if listed and not _unreported(entry):
+            if entry["status"] == "recorded" and not _unreported(entry):
                 continue
-            result = finalize(run, services, archived, report=Path(entry["report"]) if listed else None)
+            result = finalize(run, services, archived, recorded=_recorded_review(entry))
         except EXPECTED_ERRORS as exc:
             # finalize passes over a marker it cannot write once the pair is archived, so this one stopped it before.
             kept = (

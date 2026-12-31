@@ -843,6 +843,20 @@ class HubTest(FixtureTestCase):
         self.assertGreater(len(line), len(f'HUB "{self.hub.as_posix()}" not fast-forwarded: '))
         self.assertEqual(local, git("rev-parse", "HEAD", directory=self.hub))
 
+    def test_the_fast_forward_never_replaces_a_file_the_hub_ignores_and_names_it(self) -> None:
+        before = git("rev-parse", "HEAD", directory=self.hub)
+        self.advance_origin()
+        exclude = self.hub / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("/next.md\n", encoding="utf-8")
+        (self.hub / "next.md").write_text("the user's own\n", encoding="utf-8")
+        status, lines = self.tick(StubGh())
+        self.assertEqual("the user's own\n", (self.hub / "next.md").read_text(encoding="utf-8"))
+        self.assertEqual((1, before), (status, git("rev-parse", "HEAD", directory=self.hub)))
+        line = self.line(lines, "HUB ")
+        self.assertTrue(line.startswith(f'HUB "{self.hub.as_posix()}" not fast-forwarded: '), line)
+        self.assertIn("next.md", line)
+
     def test_a_clean_hub_on_main_differs_in_nothing_whether_behind_or_not(self) -> None:
         self.advance_origin()
         for dry_run in (True, False):

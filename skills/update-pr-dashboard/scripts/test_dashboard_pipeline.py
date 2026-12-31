@@ -49,6 +49,7 @@ from review_records import (
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_permission_denial import makes_file_links
 from test_review_archive import unstatable
+from test_review_io import assert_locks_folder_judged
 from typed_fields import FieldError
 from update_pr_dashboard import TrackerError, normalize_pull_keys, update_dashboard_rows
 
@@ -2633,6 +2634,26 @@ class ConfigurationChangedByAnotherRunTests(TrackerPipelineFixture):
                 code, out, _ = self.run_main("repository", "--add", "example/three")
                 self.assertEqual((1, "FAILED "), (code, out[:7]), out)
                 self.assertEqual(before, {path: path.read_bytes() for path in folder.iterdir()})
+
+
+class LinkedLocksFolderTests(TrackerPipelineFixture):
+    def test_each_command_that_changes_the_configuration_judges_where_a_linked_locks_folder_leads(self) -> None:
+        tp.tracker_record_path(self.config_path).write_text(
+            json.dumps({"schema_version": 1, "pulls": ["example/one#1"]}), encoding="utf-8"
+        )
+        for arguments in (
+            ("override", "--set", "example/one#1=blocked"),
+            ("repository", "--add", "example/three"),
+            ("repository", "--ignore", "other/*"),
+        ):
+
+            def run(arguments: tuple[str, ...] = arguments) -> str:
+                code, out, err = self.run_main(*arguments)
+                self.assertEqual("", err)
+                return out if code else ""
+
+            with self.subTest(command=" ".join(arguments)):
+                assert_locks_folder_judged(self, self.config_path.parent, run)
 
 
 class ConfigurationInsideASkillsDirectoryTests(TrackerPipelineFixture):

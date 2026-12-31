@@ -34,6 +34,7 @@ from atomic_file import (
     replaced_file,
     while_refused,
 )
+from executable_locator import RelativeEnvironmentPath
 from flat_text import prints_as_is
 from link_probe import is_link_or_junction
 from process_identity import ProcessStatus, process_status, read_pid
@@ -89,11 +90,31 @@ class TooLargeToRead(PersistenceError):
     """A value whose JSON file would hold more than the step that reads it back reads, so it was not written."""
 
 
+class InsideSkillsDirectory(PersistenceError):
+    """A path a review file or lock would be written at that leads into a skills directory."""
+
+
 class PersistenceFieldError(FieldError, PersistenceError):
     """A lock owner record field of the wrong kind."""
 
 
 READ = FieldReader(PersistenceFieldError)
+
+
+def refuse_inside_skills_directory(path: Path, place: str) -> None:
+    """Refuse a `path` built below a folder or beside a file already judged, such as a lock's, when it leads into a
+    skills directory all the same, as through a link in between: a file left there makes the deployer see that skill as
+    modified and stop updating it. `place` names what the user keeps there. Asked before anything makes or probes a
+    folder on the way."""
+    try:
+        root = skills_directory_holding(path)
+    except RelativeEnvironmentPath as exc:
+        raise PersistenceError(f"{path} cannot be checked against the skills directories: {exc}") from exc
+    if root is not None:
+        raise InsideSkillsDirectory(
+            f"{path} is inside the skills directory {root}, where a file left makes the deployer see that skill as "
+            f"modified; remove the link that leads there, or keep {place} outside every skills directory"
+        )
 
 
 def working_path(explicit: Path | None, prefix: str, name: str) -> Path:
@@ -421,6 +442,9 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
 
     `place` names what the caller's user keeps on a local disk when the file system refuses the lock: the folder the
     lock directory sits in, by the name the user knows it by, so the refusal's step points at the folder refused.
+
+    A lock that leads into a skills directory, as through a linked `.locks` folder, is refused as it is made rather
+    than as it is taken (`refuse_inside_skills_directory`), since a caller may probe its folder before it takes it.
     """
 
     def __init__(
@@ -432,6 +456,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         owner_grace_seconds: float = OWNER_GRACE_SECONDS,
         probe: Callable[[int], ProcessStatus] | None = None,
     ) -> None:
+        refuse_inside_skills_directory(directory, place)
         self.directory = directory
         self.place = place
         self.probe = probe or process_status

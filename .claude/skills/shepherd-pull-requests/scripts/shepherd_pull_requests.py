@@ -449,7 +449,8 @@ def fast_forward(git: GitClient, hub: Path, dry_run: bool) -> str:
     if shown.returncode != 0:
         reason = reason_line(shown.stderr) or f"git show-ref exited {stated_exit(shown.returncode)}"
         return f"not fast-forwarded: could not read {tracking} ({reason})"
-    merged = git.run(["merge", "--ff-only", output_line(shown.stdout)], directory=hub)
+    # An ignored file is no uncommitted change, and git replaces one unless told not to.
+    merged = git.run(["merge", "--ff-only", "--no-overwrite-ignore", output_line(shown.stdout)], directory=hub)
     if merged.returncode != 0:
         reason = reason_line(merged.stderr) or f"git merge --ff-only exited {stated_exit(merged.returncode)}"
         return f"not fast-forwarded: {reason}"

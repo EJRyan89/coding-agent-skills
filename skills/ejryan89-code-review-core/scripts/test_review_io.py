@@ -23,21 +23,24 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_lock
 import file_presence
 import review_io
 import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
+from executable_locator import RelativeEnvironmentPath
 from file_presence import NotADirectory
 from json_reader import JsonRefused
 from review_io import (
     PersistenceError,
+    ResourceLock,
     map_in_order,
     read_json,
     record_present,
     working_path,
 )
 from review_json import CONTENT_ERRORS, content_reason, parse_json
-from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_atomic_file import BACK_OFF, hidden_for_a_moment, link_folder
 from test_file_lock import writers_opened
 from test_file_presence import link_directory_to_nothing
 
@@ -563,6 +566,103 @@ class ParallelCallTests(unittest.TestCase):
         caller = threading.get_ident()
         self.assertEqual([(caller, None)], map_in_order(lambda item: threading.get_ident(), ["only"]))
         self.assertEqual([(caller, None)] * 2, map_in_order(lambda item: threading.get_ident(), "ab", workers=1))
+
+
+@contextlib.contextmanager
+def deployed_skill() -> Iterator[tuple[Path, Path]]:
+    """The skills directory the deployer owns while the context holds, and a skill deployed in it, both throwaway. When
+    the context ends, the skill holds what it held, and no temporary file, such as a probe, was made in it meanwhile.
+    The other suites import it."""
+    made: list[Path] = []
+    real = tempfile.mkstemp
+
+    def mkstemp(*args: Any, **kwargs: Any) -> Any:
+        descriptor, name = real(*args, **kwargs)
+        made.append(Path(name).parent.resolve())
+        return descriptor, name
+
+    with tempfile.TemporaryDirectory() as temporary:
+        deployed = Path(temporary).resolve() / "deployed skills"
+        skill = deployed / "review-prs"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_bytes(b"deployed\n")
+        with (
+            mock.patch.object(skill_roots, "deployed_skill_roots", return_value=(deployed,)),
+            mock.patch.object(tempfile, "mkstemp", mkstemp),
+        ):
+            yield deployed, skill
+        held = {path.relative_to(skill).as_posix(): path.is_file() for path in skill.rglob("*")}
+        if held != {"SKILL.md": True} or any(folder.is_relative_to(skill) for folder in made):
+            raise AssertionError(
+                f"something was written in the skill: it holds {sorted(held)}, and files went in {made}"
+            )
+
+
+def assert_locks_folder_judged(case: unittest.TestCase, folder: Path, change: Callable[[], str]) -> None:
+    """Hold a command whose lock lies in `folder`'s `.locks` to where that leads when it is a link: into a deployed
+    skill it is refused with nothing written there, and anywhere else it takes its lock there and is done. `change` runs
+    the command and returns its refusal, or nothing once it is done. The other suites import it for each lock they
+    take."""
+    locks = folder / ".locks"
+    if locks.is_dir():
+        shutil.rmtree(locks)
+    before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    with deployed_skill() as (deployed, skill):
+        link_folder(skill, locks)
+        refusal = change()
+        locks.unlink()
+    case.assertIn(f"{locks}{os.sep}", refusal)
+    case.assertIn(f" is inside the skills directory {deployed}, ", refusal)
+    case.assertIn("; remove the link that leads there, or keep ", refusal)
+    case.assertEqual(before, {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()})
+    taken: list[Path] = []
+    real = file_lock.take
+
+    def take(path: Path, *args: Any) -> int | None:
+        taken.append(path.parent.resolve())
+        return real(path, *args)
+
+    with tempfile.TemporaryDirectory() as temporary, mock.patch.object(file_lock, "take", take):
+        elsewhere = Path(temporary).resolve() / "synced locks"
+        elsewhere.mkdir()
+        link_folder(elsewhere, locks)
+        case.assertEqual("", change())
+        locks.unlink()
+    case.assertIn(elsewhere, taken)
+
+
+class LockInsideASkillsDirectoryTests(unittest.TestCase):
+    """A lock is refused as it is named, so no caller probes its folder, makes it, or takes the lock first."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def refusal(self, lock: Path) -> str:
+        with self.assertRaises(PersistenceError) as raised:
+            ResourceLock(lock, place="the locked folder")
+        return str(raised.exception)
+
+    def test_a_lock_in_a_skill_by_its_path_or_through_a_link_is_refused_naming_the_step(self) -> None:
+        with deployed_skill() as (deployed, skill):
+            link_folder(skill, self.root / ".locks")
+            for folder in (skill, skill / "not there yet", self.root / ".locks", self.root / ".locks" / "deeper"):
+                lock = folder / "resource.lock"
+                with self.subTest(folder=folder.name):
+                    self.assertEqual(
+                        f"{lock} is inside the skills directory {deployed}, where a file left makes the deployer see "
+                        "that skill as modified; remove the link that leads there, or keep the locked folder outside "
+                        "every skills directory",
+                        self.refusal(lock),
+                    )
+
+    def test_a_lock_no_skills_directory_can_be_found_to_judge_is_refused(self) -> None:
+        unfound = RelativeEnvironmentPath("HOME", "home")
+        lock = self.root / "resource.lock"
+        with mock.patch.object(skill_roots, "deployed_skill_roots", side_effect=unfound):
+            self.assertEqual(f"{lock} cannot be checked against the skills directories: {unfound}", self.refusal(lock))
 
 
 class WorkingPathTests(unittest.TestCase):

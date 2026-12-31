@@ -43,10 +43,11 @@ from review_config import write_config
 from review_flags import FlagError, add_flag, load_store, resolve_flag
 from review_io import PersistenceError, ResourceLock
 from review_records import LedgerEntry, ReviewRecord, build_record, carried_findings, validate_adapter_result
-from test_atomic_file import hidden_for_a_moment, without_waits
+from test_atomic_file import hidden_for_a_moment, link_folder, without_waits
 from test_file_presence import link_directory_to_nothing
 from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+from test_review_io import assert_locks_folder_judged, deployed_skill
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -2775,6 +2776,39 @@ class RecordingTests(InsightFixture):
                         f"{report} is inside the skills directory {deployed}; pass the insights.json a report printed",
                     )
                     self.assertEqual(before, {path.name: path.read_bytes() for path in report.parent.iterdir()})
+
+    def test_a_report_whose_folder_leads_into_a_skill_is_refused_before_its_folder_is_probed(self) -> None:
+        self.commit("owner/repo", 7, ["Correctness"])
+        json_path, _ = self.report()
+        shutil.rmtree(json_path.parent)
+        with deployed_skill() as (deployed, skill):
+            link_folder(skill, json_path.parent)
+            self.assertFailed(
+                self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31"),
+                f"{json_path} is inside the skills directory {deployed}",
+            )
+            json_path.parent.unlink()
+
+    def test_each_command_judges_where_a_linked_locks_folder_of_the_report_or_the_flag_store_leads(self) -> None:
+        self.commit("owner/repo", 7, ["Correctness", covered("custom-candidate", "Roslyn", "missing-cancellation")])
+        flag = self.flag("guideline")
+        json_path, _ = self.report()
+        custom = ("decide-custom", "--report", str(json_path), *self.custom_rules(json_path), "--flags", "none")
+        subject = ("decide", "--report", str(json_path), "REC-001", "--category", "Correctness", "--flags", flag)
+        for folder, arguments in (
+            (json_path.parent, ("report", "--start", "2026-01-01", "--end", "2026-01-31")),
+            (json_path.parent, (*subject, "deferred")),
+            (json_path.parent, (*custom, "deferred")),
+            (self.flags.parent, (*subject, "accepted")),
+        ):
+
+            def run(arguments: tuple[str, ...] = arguments) -> str:
+                code, out, err = self.run_main(*arguments)
+                self.assertEqual("", err)
+                return out if code else ""
+
+            with self.subTest(command=arguments[0], decision=arguments[-1]):
+                assert_locks_folder_judged(self, folder, run)
 
     def test_an_accepted_decision_refuses_a_flag_store_inside_a_skills_directory_before_anything_is_written(
         self,

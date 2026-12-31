@@ -2636,6 +2636,59 @@ class PullRequestTests(PipelineTestCase):
                 self.assertEqual((1, expected), run_main("report", "--runs", given))
         self.assertFalse((self.output / "2" / "report.md").exists())
 
+    def test_another_review_of_the_same_document_in_the_recorded_ones_place_is_not_reported(self) -> None:
+        # Two reviews of one fixture name the same document, so only the hash the run list keeps tells them apart.
+        self.build_pull(self.stub())
+        fixtures = [self.output / str(index) / "fixture" for index in (1, 2)]
+        runs, listed = self.prepare_runs(*fixtures)
+        (again,), later = self.prepare_runs(fixtures[0])
+        for run in (*runs, again):
+            self.answer(run, [])
+        # The second review of the first document says something else, so its record is another one.
+        [role] = review_run.load_run(again)["roles"]
+        result = json.loads(Path(role["result_file"]).read_text(encoding="utf-8"))
+        Path(role["result_file"]).write_text(json.dumps({**result, "summary": "Another."}), encoding="utf-8")
+        for run_list in (listed, later):
+            self.pipeline("check", "--runs", run_list)
+        first, second = self.finalized(listed)
+        (other,) = self.finalized(later)
+        kept = {suffix: first.with_suffix(suffix).read_bytes() for suffix in (".json", ".md")}
+        for suffix in kept:
+            first.with_suffix(suffix).write_bytes(other.with_suffix(suffix).read_bytes())
+        entry = json.loads(Path(listed).read_text(encoding="utf-8"))["runs"][0]
+        record = first.with_suffix(".json")
+
+        code, lines = run_main("report", "--runs", listed)
+        copies = [fixture.parent / "report.md" for fixture in fixtures]
+        reported = [f"REPORT {copies[1]}", f"RECORD {second.with_suffix('.json')}"]
+        reason = (
+            f"The archive moved since this review was recorded: {record} holds another review. Restore the recorded "
+            "review and its report there and run report again"
+        )
+        self.assertEqual((1, [f"UNREPORTED {entry['selector']} {entry['run']} {reason}", *reported]), (code, lines))
+        self.assertFalse(copies[0].exists(), "the other review is copied nowhere")
+
+        with self.subTest("the step it names"):
+            for suffix, content in kept.items():
+                first.with_suffix(suffix).write_bytes(content)
+            self.assertEqual(
+                (0, [f"REPORT {copies[0]}", f"RECORD {record}", *reported]), run_main("report", "--runs", listed)
+            )
+            self.assertEqual(kept[".md"], copies[0].read_bytes())
+        with self.subTest("a run list that keeps no hash"):
+            copies[0].unlink()
+            for suffix in kept:
+                first.with_suffix(suffix).write_bytes(other.with_suffix(suffix).read_bytes())
+
+            def without_hash(listed_runs: list[dict[str, Any]]) -> None:
+                for listed_run in listed_runs:
+                    del listed_run["record_sha256"]
+
+            self.assertEqual(
+                (0, [f"REPORT {copies[0]}", f"RECORD {record}", *reported]),
+                run_main("report", "--runs", self.edited_run_list(listed, without_hash)),
+            )
+
     def test_a_run_whose_copy_cannot_be_made_is_named_alone_and_the_others_are_still_reported(self) -> None:
         self.build_pull(self.stub())
         fixtures = [self.output / str(index) / "fixture" for index in (1, 2, 3)]

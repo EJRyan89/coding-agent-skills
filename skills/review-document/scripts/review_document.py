@@ -163,13 +163,13 @@ from link_probe import is_plain_file
 from name_lists import listed_names
 from path_containment import resolved_path, within
 from path_keys import name_key
-from review_batches import load_run_list
+from review_batches import LISTED_RUN_HASH, load_run_list
 from review_config import LOCAL_OWNER, ConfigurationError, refuse_pi
 from review_documents import ExtractionRefused, document_format, extract, reviewed_by_design, unlabeled
 from review_github import GitHubClient, NotOneFile
 from review_io import PersistenceError, working_path
 from review_operation import parse_pull_selector
-from review_records import RecordError, artifact_hashes, sha256_text, validate_record_pair
+from review_records import RecordError, another_review, artifact_hashes, sha256_text, validate_record_pair
 from review_run import PipelineError
 from review_runtime import (
     DEFAULT_DOCUMENT_STAGE,
@@ -1150,11 +1150,12 @@ def _is_file(path: Path, refusal: str) -> bool:
         raise DocumentError(refusal) from exc
 
 
-def report(fixture: Path, recorded: Path) -> list[str]:
+def report(fixture: Path, recorded: Path, record_sha256: str | None = None) -> list[str]:
     """Copy the recorded report beside the fixture, whole or not at all and never over a file already there, once
     its record names the review of the fixture's document and the two read as a pair, and name the record JSON
     finalize wrote beside it. A report or record changed since finalize wrote them is refused with the pair's reason,
-    and the bytes copied are held to the digest the pair was read with, so a change made meanwhile is refused too."""
+    and the bytes copied are held to the digest the pair was read with, so a change made meanwhile is refused too.
+    With `record_sha256`, the hash finalize kept of the record, another review of the same document is refused."""
     fixture = resolved_path(fixture)
     # A file it cannot stat is the stat's OSError, which names it, never one that is not there.
     built = f"{fixture} is not a fixture review-document built"
@@ -1171,9 +1172,13 @@ def report(fixture: Path, recorded: Path) -> list[str]:
     refuse_other_review(fixture, recorded, record)
     try:
         # The pair as every reader of it reads it: a record of the review schema whose digests the Markdown holds.
-        digest = artifact_hashes(validate_record_pair(record, recorded))["markdown_sha256"]
+        review = validate_record_pair(record, recorded)
+        digest = artifact_hashes(review)["markdown_sha256"]
+        moved = None if record_sha256 is None else another_review(record, review, record_sha256)
     except (RecordError, ConfigurationError, PersistenceError, json_writer.JsonWriteRefused) as exc:
         raise DocumentError(f"{finalized}: {exc}") from exc
+    if moved is not None:
+        raise DocumentError(f"{moved}. Restore the recorded review and its report there and run report again")
     target = directory / REPORT_NAME
     content = recorded.read_bytes()
     if not holds_digest(content, digest):
@@ -1249,7 +1254,7 @@ def listed_report(entry: dict[str, str]) -> list[str]:
             f"the run list names no {missing} for it, as one written before it named them does; run report with "
             "--fixture and --report"
         )
-    return report(Path(fixture), Path(recorded))
+    return report(Path(fixture), Path(recorded), entry.get(LISTED_RUN_HASH))
 
 
 def report_runs(run_list: Path) -> list[str]:

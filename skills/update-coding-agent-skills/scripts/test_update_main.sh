@@ -578,7 +578,7 @@ mkdir -p "$WRAPPER"
 cat >"$WRAPPER/git" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" switch --quiet topic "*) echo "error: switch refused by the test" >&2; exit 1 ;;
+  *" switch --quiet --no-overwrite-ignore topic "*) echo "error: switch refused by the test" >&2; exit 1 ;;
 esac
 exec "$(command -v git)" "\$@"
 EOF
@@ -605,6 +605,78 @@ expect_no_stderr "checkout failed"
 [ "$(git -C "$CLONE" branch --show-current)" = "topic" ] || fail "checkout failed: branch switched"
 [ "$(cat "$CLONE/notes.txt")" = "untracked copy" ] || fail "checkout failed: untracked file overwritten"
 expect_not_deployed "checkout failed"
+
+# An ignored file is the user's and no status names it, so neither the switch to main nor the fast-forward replaces one.
+begin_case 'ignored file at the switch'
+new_clone
+git_quiet -C "$CLONE" checkout -b topic
+git_quiet -C "$CLONE" rm --quiet --cached notes.txt
+git_quiet -C "$CLONE" commit -m "stop tracking notes"
+printf '/notes.txt\n' >>"$CLONE/.git/info/exclude"
+printf 'ignored copy\n' >"$CLONE/notes.txt"
+run_subject "$CLONE" main
+expect_status 1 "ignored file at the switch"
+expect_first_line "CHECKOUT_FAILED" "ignored file at the switch"
+grep -q "notes.txt" <<<"$OUTPUT" || fail "ignored file at the switch: the file is not named: $OUTPUT"
+[ "$(git -C "$CLONE" branch --show-current)" = "topic" ] || fail "ignored file at the switch: branch switched"
+[ "$(cat "$CLONE/notes.txt")" = "ignored copy" ] || fail "ignored file at the switch: file overwritten"
+expect_not_deployed "ignored file at the switch"
+
+begin_case 'ignored file at the creation of main'
+git_quiet -C "$CLONE" branch -D main
+run_subject "$CLONE" main
+expect_status 1 "ignored file at the creation of main"
+expect_first_line "CHECKOUT_FAILED" "ignored file at the creation of main"
+[ -z "$(git -C "$CLONE" branch --list main)" ] || fail "ignored file at the creation of main: main was created"
+[ "$(cat "$CLONE/notes.txt")" = "ignored copy" ] || fail "ignored file at the creation of main: file overwritten"
+expect_not_deployed "ignored file at the creation of main"
+
+begin_case 'ignored file at the fast-forward'
+new_clone
+BEFORE=$(git -C "$CLONE" rev-parse main)
+printf 'added\n' >"$SEED/ignored-here.txt"
+git_quiet -C "$SEED" add ignored-here.txt
+git_quiet -C "$SEED" commit -m "add a file a clone ignores"
+git_quiet -C "$SEED" push origin main
+printf '/ignored-here.txt\n' >>"$CLONE/.git/info/exclude"
+printf 'ignored copy\n' >"$CLONE/ignored-here.txt"
+run_subject "$CLONE" main
+expect_status 1 "ignored file at the fast-forward"
+expect_first_line "NOT_FAST_FORWARD" "ignored file at the fast-forward"
+grep -q "ignored-here.txt" <<<"$OUTPUT" || fail "ignored file at the fast-forward: the file is not named: $OUTPUT"
+[ "$(git -C "$CLONE" rev-parse main)" = "$BEFORE" ] || fail "ignored file at the fast-forward: main moved"
+[ "$(cat "$CLONE/ignored-here.txt")" = "ignored copy" ] || fail "ignored file at the fast-forward: file overwritten"
+expect_not_deployed "ignored file at the fast-forward"
+
+# Nor does the switch back replace one a program writes while the clone is on main. The wrapper writes it as it refuses
+# the fast-forward.
+for BACK in branch detached; do
+  begin_case "ignored file at the switch back, $BACK"
+  new_clone
+  git_quiet -C "$CLONE" checkout -b topic
+  printf 'tracked\n' >"$CLONE/on-topic.txt"
+  git_quiet -C "$CLONE" add on-topic.txt
+  git_quiet -C "$CLONE" commit -m "track a file on topic"
+  [ "$BACK" = branch ] || git_quiet -C "$CLONE" checkout --detach
+  printf '/on-topic.txt\n' >>"$CLONE/.git/info/exclude"
+  WRAPPER="$FIXTURE/git ignored back $BACK"
+  mkdir -p "$WRAPPER"
+  cat >"$WRAPPER/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" merge --ff-only "*) printf 'ignored copy\n' >"$CLONE/on-topic.txt"; echo "error: refused by the test" >&2; exit 1 ;;
+esac
+exec "$(command -v git)" "\$@"
+EOF
+  chmod +x "$WRAPPER/git"
+  PATH="$WRAPPER:$PATH" run_subject "$CLONE" main
+  expect_status 1 "ignored file at the switch back, $BACK"
+  expect_first_line "NOT_FAST_FORWARD" "ignored file at the switch back, $BACK"
+  grep -q "^still on main: .*on-topic.txt" <<<"$OUTPUT" ||
+    fail "ignored file at the switch back, $BACK: the file is not named: $OUTPUT"
+  [ "$(cat "$CLONE/on-topic.txt")" = "ignored copy" ] || fail "ignored file at the switch back, $BACK: file overwritten"
+  expect_not_deployed "ignored file at the switch back, $BACK"
+done
 
 # An unreachable origin is reported without deploying.
 begin_case 'fetch failed'
@@ -721,11 +793,11 @@ mkdir -p "$UNSAFE_SHIM"
 cat >"$UNSAFE_SHIM/git" <<'EOF'
 #!/usr/bin/env bash
 case "$UNSAFE_STEP $* " in
-  "status "*" status --porcelain "* | "switch "*" switch --quiet main "* | "merge "*" merge --ff-only "*)
+  "status "*" status --porcelain "* | "switch "*" switch --quiet --no-overwrite-ignore main "* | "merge "*" merge --ff-only "*)
     printf 'error: \033[31mred\033[0m\n\342\200\256right to left\n' >&2
     exit 1
     ;;
-  "back "*" merge --ff-only "* | "back "*" switch --quiet topic"*)
+  "back "*" merge --ff-only "* | "back "*" switch --quiet --no-overwrite-ignore topic"*)
     printf 'error: \033[31mred\033[0m\n\342\200\256right to left\n' >&2
     exit 1
     ;;
