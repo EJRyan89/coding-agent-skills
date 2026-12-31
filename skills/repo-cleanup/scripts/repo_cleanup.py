@@ -4,8 +4,8 @@
                   needs the agent: decisions, failures, and summaries; plans go to a new temporary directory by
                   default, or with --record to the directory an earlier sweep printed and recorded its repositories
                   in
-    delete-local  delete local-only branches the user chose to delete (git branch -d), with the clean worktree a
-                  branch offered with its path is checked out in
+    delete-local  delete local-only branches the user chose to delete, with the clean worktree a branch offered with
+                  its path is checked out in
     force-delete  force-delete branches reported UNMERGED, after the user confirmed
     remove-directory
                   remove detached worktrees reported CONFIRM_DETACHED and delete directories reported ORPHAN, after
@@ -30,12 +30,13 @@ Exit status:
      a directory no longer holds what the sweep offered; or report printed its summaries, its MAIN_DIFFERS lines,
      and its closing count
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
-     line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a confirmed
-     worktree removal that did not happen because what the worktree holds kept it, a directory whose deletion
-     failed, that is a file now or cannot be examined, that no longer resolves inside its area, whose area is itself
-     a repository or a worktree or cannot be told to be neither, that is part of the repository itself, in which Git
-     now tracks a file, or that cannot be compared with what the sweep offered, or a last line FAILED <reason> when
-     the command could not run at all, report's only failure
+     line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a deleted
+     branch's settings Git could not remove, a confirmed worktree removal that did not happen because what the
+     worktree holds kept it, a directory whose deletion failed, that is a file now or cannot be examined, that no
+     longer resolves inside its area, whose area is itself a repository or a worktree or cannot be told to be
+     neither, that is part of the repository itself, in which Git now tracks a file, or that cannot be compared with
+     what the sweep offered, or a last line FAILED <reason> when the command could not run at all, report's only
+     failure
   2  a usage error
 """
 
@@ -54,11 +55,12 @@ import json
 import os
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+import bounded_process
 import cleanup_policy
 import file_presence
 import git_client
@@ -258,12 +260,9 @@ GIT_STATUS_ALLOWED = {
         "reports git's reason to the user: a failed fetch is a FETCH_FAILED line, and a failed switch a CHECKOUT "
         "failed line, each naming git's stderr"
     ),
-    "delete_merged": (
-        "fails closed: a branch -d git refuses is retried as -D only while the branch has not moved, and a moved "
-        "branch is kept"
-    ),
-    "force_delete": (
-        "reports git's reason to the user: a branch -D git refuses keeps the branch, PRESERVED with git's stderr"
+    "delete_branch": (
+        "fails closed: a branch git will not say is unused, or whose deletion at its proven commit git refuses, is "
+        "kept, PRESERVED as moved when its tip is another and with git's stderr otherwise"
     ),
     "remove_checkout": "reports git's reason to the user: a worktree git will not remove is kept, with git's stderr",
     "tracked_reason": "fails closed: a listing git cannot give keeps the folder, naming git's reason",
@@ -295,12 +294,20 @@ class GitUnavailable(Exception):
     """Git itself could not run: report it and skip the repository."""
 
 
+def file_transport_runner(command: Sequence[str], timeout: float) -> GitResult:
+    """Run git with its file transport allowed, and no other, whatever the user's settings or environment allow."""
+    # GIT_ALLOW_PROTOCOL outranks every protocol setting, so an exported one is answered only by setting it.
+    environment = {**bounded_process.non_interactive_environment(), "GIT_ALLOW_PROTOCOL": "file"}
+    return git_client.subprocess_runner(command, timeout, env=environment)
+
+
 @dataclass
 class Services:
-    """External effects, replaceable in tests."""
+    """External effects, replaceable in tests. `file_git` runs git with its file transport allowed."""
 
     git: GitClient = dataclasses.field(default_factory=GitClient)
     gh: GhRunner = subprocess_runner
+    file_git: GitClient = dataclasses.field(default_factory=lambda: GitClient(file_transport_runner))
 
 
 # Output ---------------------------------------------------------------------------------------------------------
@@ -1285,35 +1292,56 @@ def in_default(services: Services, plan: dict[str, Any], sha: str) -> bool:
 
 
 def delete_merged(services: Services, plan: dict[str, Any], name: str, sha: str, pr: str) -> bool:
-    """Delete an unchanged branch the default branch contains, and hand any other to unmerged.
-
-    git branch -d judges a branch against its upstream, or against HEAD when that is gone or unset, and HEAD is not
-    the default branch after --skip-checkout or a failed switch. So the default branch decides, and -D deletes a
-    branch -d refused only because HEAD lacks it. False when Git refused the deletion. A branch that is no longer at
-    `sha` once -d refused it moved under the deletion, and -d refuses a branch whose new commits the default branch
-    lacks: it is kept and reported moved, as a branch that moved before the deletion is, since nothing was deleted
-    and what it holds now is not what the plan proved merged.
-    """
+    """Delete an unchanged branch the default branch contains, and hand any other to unmerged. False when Git refused
+    the deletion."""
     if not in_default(services, plan, sha):
         return unmerged(services, plan, name, sha, pr)
-    result = git(services, plan["repo_root"], "branch", "-d", name)
-    if result.returncode == 0:
-        record(plan, "DELETED", name)
-    elif branch_tip(services, plan["repo_root"], name) == sha:
-        return force_delete(services, plan, name)
-    else:
-        record(plan, "PRESERVED", name, "moved")
+    return delete_branch(services, plan, name, sha)
+
+
+def delete_branch(services: Services, plan: dict[str, Any], name: str, sha: str) -> bool:
+    """Delete a branch only while it is at `sha`, the commit its deletion was judged at, with its settings.
+
+    One at another commit by then is kept and reported moved, so a commit made meanwhile keeps its branch. False when
+    Git refused the deletion, or deleted the branch and could not remove its settings.
+    """
+    root, ref = plan["repo_root"], f"refs/heads/{name}"
+    # git branch -D deletes whatever the branch holds by then, and update-ref, which compares, does not ask whether a
+    # worktree uses the branch, as one whose rebase or bisect is under way does with no checkout of it. Git answers that
+    # for a fetch into a branch, so a dry run of one, from the repository itself, asks. A failure for any other reason
+    # keeps the branch too. The options and file_git keep the user's settings and hooks out of the answer.
+    result = git(
+        dataclasses.replace(services, git=services.file_git),
+        root,
+        *("-c", f"core.hooksPath={git_client.NO_HOOKS}"),
+        *("fetch", "--dry-run", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance"),
+        *("--no-write-commit-graph", "--no-write-fetch-head", ".", f"{ref}:{ref}"),
+    )
+    refused = "" if result.returncode == 0 else f"a worktree may be using it: {reason(result)}"
+    if not refused:
+        # --no-deref, since a symbolic branch is deleted itself, never the branch it points at.
+        result = git(services, root, "update-ref", "--no-deref", "-d", ref, sha)
+        refused = "" if result.returncode == 0 else reason(result)
+    if refused:
+        moved = branch_tip(services, root, name) != sha
+        record(plan, "PRESERVED", name, "moved" if moved else refused)
+        return moved
+    record(plan, "DELETED", name)
+    try:
+        remove_settings(services, root, name)
+    except CleanupError as exc:
+        record(plan, "PRESERVED", name, f"deleted, but its settings in Git's configuration stay: {exc}")
+        return False
     return True
 
 
-def force_delete(services: Services, plan: dict[str, Any], name: str) -> bool:
-    """git branch -D; False when Git refused it."""
-    result = git(services, plan["repo_root"], "branch", "-D", name)
-    if result.returncode == 0:
-        record(plan, "DELETED", name)
-        return True
-    record(plan, "PRESERVED", name, reason(result))
-    return False
+def remove_settings(services: Services, root: str, name: str) -> None:
+    """Remove a deleted branch's section of the repository's own configuration, as git branch -D does, so a later
+    branch of that name does not take its upstream."""
+    section = f"branch.{name}"
+    entries = git_output(services, root, "config", "--local", "-z", "--list").split("\0")
+    if any(entry.partition("\n")[0].rpartition(".")[0] == section for entry in entries):
+        git_output(services, root, "config", "--local", "--remove-section", section)
 
 
 def unmerged(services: Services, plan: dict[str, Any], name: str, sha: str, pr: str) -> bool:
@@ -1326,7 +1354,7 @@ def unmerged(services: Services, plan: dict[str, Any], name: str, sha: str, pr: 
     if pr != "MERGED":
         offer_line(plan, "UNMERGED", name, sha)
         return True
-    return force_delete(services, plan, name)
+    return delete_branch(services, plan, name, sha)
 
 
 def unchanged(
@@ -1649,16 +1677,18 @@ def registered(services: Services, plan: dict[str, Any], path: str) -> bool:
         return True
 
 
-def remove_checkout(services: Services, plan: dict[str, Any], path: str, name: str, label: str) -> str:
+def remove_checkout(services: Services, plan: dict[str, Any], path: str, sha: str, branch: str | None = None) -> str:
     """git worktree remove, which refuses a locked worktree or one with changes: "removed", "kept" when what it holds
-    keeps it, or "refused" when Git refused or did not finish.
+    keeps it, "moved" when it is no longer at `sha` on `branch`, or detached there when that is None, or "refused" when
+    Git refused or did not finish.
 
     A worktree is kept, asked just before the removal, when it holds what held_state names, which Git would discard
     without asking, or ignored files, which Git would delete with it, unless every one is regenerable, which the
-    REMOVED fact names after `label`. A PRESERVED fact names `name` with the reason it stayed. Git deletes the
-    worktree's record even when it cannot delete the folder, as when a process holds it on Windows; the reason then
-    says so, and the folder is left to the ORPHAN offer.
+    REMOVED fact names. A PRESERVED fact names the branch, or a detached worktree's path, with the reason it stayed.
+    Git deletes the worktree's record even when it cannot delete the folder, as when a process holds it on Windows; the
+    reason then says so, and the folder is left to the ORPHAN offer.
     """
+    name = path if branch is None else branch
     held = held_state(services, path)
     if held:
         record(plan, "PRESERVED", name, f"worktree {path} {held}")
@@ -1667,6 +1697,10 @@ def remove_checkout(services: Services, plan: dict[str, Any], path: str, name: s
     if kept:
         record(plan, "PRESERVED", name, kept)
         return "kept"
+    # The last thing asked: a commit made on a detached HEAD after this answer goes with the worktree.
+    if not still_at(services, plan, path, sha, branch):
+        record(plan, "PRESERVED", name, "moved")
+        return "moved"
     removed = git(services, plan["repo_root"], *SHOW_UNTRACKED, "worktree", "remove", path)
     if removed.returncode != 0:
         if registered(services, plan, path):
@@ -1680,17 +1714,18 @@ def remove_checkout(services: Services, plan: dict[str, Any], path: str, name: s
                 "offers what is left there as a directory Git no longer tracks",
             )
         return "refused"
-    record(plan, "REMOVED", path, label, *([disposed] if disposed else []))
+    record(plan, "REMOVED", path, "detached" if branch is None else branch, *([disposed] if disposed else []))
     return "removed"
 
 
 @dataclass(frozen=True)
 class Removal:
-    """What remove_worktree did: whether the worktree is gone, and whether Git refused its removal or the deletion
-    of its branch after it."""
+    """What remove_worktree did: whether the worktree is gone, whether Git refused its removal or the deletion of its
+    branch after it, and whether it stays because it moved."""
 
     removed: bool
     refused: bool
+    moved: bool = False
 
 
 def remove_worktree(
@@ -1700,9 +1735,9 @@ def remove_worktree(
 
     With `ask`, the branch is kept and offered for the user's confirmation instead.
     """
-    outcome = remove_checkout(services, plan, entry["path"], entry["branch"], entry["branch"])
+    outcome = remove_checkout(services, plan, entry["path"], sha, entry["branch"])
     if outcome != "removed":
-        return Removal(removed=False, refused=outcome == "refused")
+        return Removal(removed=False, refused=outcome == "refused", moved=outcome == "moved")
     if ask:
         offer_line(plan, "CONFIRM_LOCAL", entry["branch"])
         return Removal(removed=True, refused=False)
@@ -1859,19 +1894,19 @@ def prune_parents(plan: dict[str, Any], removed: str) -> None:
         record(plan, "PRUNED_DIR", directory)
 
 
-def detached_at(services: Services, plan: dict[str, Any], path: str, sha: str) -> Worktree | None:
-    """The linked worktree at `path` when it is still detached at `sha`, else None."""
+def still_at(services: Services, plan: dict[str, Any], path: str, sha: str, branch: str | None = None) -> bool:
+    """Whether the linked worktree at `path` is still at `sha`, on `branch` or, when that is None, detached."""
     for tree in list_worktrees(services, plan["repo_root"]):
         if not tree.main and same_path(tree.path, path):
-            return tree if tree.branch is None and tree.head == sha else None
-    return None
+            return tree.branch == branch and tree.head == sha
+    return False
 
 
 def offer_detached(services: Services, plan: dict[str, Any]) -> None:
     """Offer each detached worktree the plan found clean and reachable, when it has not moved since."""
     for entry in plan["worktrees"]:
         if entry["branch"] is None and entry["action"] == "ask":
-            if detached_at(services, plan, entry["path"], entry["sha"]):
+            if still_at(services, plan, entry["path"], entry["sha"]):
                 offer_line(plan, "CONFIRM_DETACHED", entry["path"], entry["sha"])
             else:
                 record(plan, "PRESERVED", entry["path"], "moved")
@@ -2111,14 +2146,17 @@ def remove_detached(services: Services, plan: dict[str, Any], path: str, sha: st
     True when it was removed, or stays because it moved or its commit is no longer on such a branch; False when Git
     refused or did not finish the removal, or what the worktree holds kept it.
     """
-    if detached_at(services, plan, path, sha) is None:
+    if not still_at(services, plan, path, sha):
         record(plan, "PRESERVED", path, "moved")
         return True
     default = plan["default"]["name"]
     if not reachable(services, plan["repo_root"], sha, default_refs(default)[0], REMOTE_REFS):
         record(plan, "PRESERVED", path, f"its commit {sha[:12]} is no longer on {default} or a remote branch")
         return True
-    if remove_checkout(services, plan, path, path, "detached") != "removed":
+    outcome = remove_checkout(services, plan, path, sha)
+    if outcome == "moved":
+        return True
+    if outcome != "removed":
         return False
     prune_parents(plan, path)
     return True
@@ -2267,13 +2305,13 @@ def confirm(plan_path: str, names: list[str], services: Services, force: bool) -
             elif not unchanged(services, plan, name, eligible[name], located, worktrees.get(name)):
                 pass  # it moved: nothing is left to do, as its PRESERVED fact says
             elif force:
-                finished = force_delete(services, plan, name)
+                finished = delete_branch(services, plan, name, eligible[name])
             elif name in worktrees:
                 entry = {"path": worktrees[name], "branch": name}
                 outcome = remove_worktree(services, plan, entry, eligible[name], states[name])
                 if outcome.removed:
                     prune_parents(plan, worktrees[name])
-                finished = outcome.removed and not outcome.refused
+                finished = outcome.moved or (outcome.removed and not outcome.refused)
             else:
                 finished = delete_merged(services, plan, name, eligible[name], states[name])
             settle(plan, name, finished)
