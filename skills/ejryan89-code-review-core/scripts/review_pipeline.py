@@ -231,7 +231,7 @@ from review_snapshot import (
     _snapshot,
     _snapshot_reads,
     _write_diff,
-    settle_left_out,
+    settle_gaps,
 )
 from review_source import source_commands
 from review_specialists import (
@@ -1133,7 +1133,7 @@ def _prepare_run(
                 reads,
                 review.unreviewed_suffixes,
             )
-        documents, patches, whole = _document_diffs(
+        documents, patches, whole, unread = _document_diffs(
             diff_path,
             parsed,
             manifest,
@@ -1143,7 +1143,7 @@ def _prepare_run(
             patches,
             omitted,
         ) or DocumentDiffs({}, patches)
-        gaps, omitted = settle_left_out(gaps, omitted, whole, notes)
+        gaps, omitted = settle_gaps(gaps, omitted, whole, unread, notes)
         lazy = SNAPSHOT_FETCHABLE in manifest
         # The Copilot CLI host starts in a process of its own, so it checks the snapshot against this stamp.
         stamp = (

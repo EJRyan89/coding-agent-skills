@@ -29,7 +29,7 @@ import threading
 import unittest
 from collections.abc import Callable, Sequence
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, Any, ClassVar, NamedTuple, cast, override
 from unittest import mock
 from xml.parsers import expat
@@ -69,6 +69,7 @@ from review_github import GitHubClient, PullFiles, pending_review_payload
 from review_operation import reviewed_head
 from review_records import Comment, ReviewRecord, payload_hash, render_markdown
 from review_runtime import materialize_source_snapshot, verify_github_tarball
+from review_specialists import parse_unified_diff, patch_fingerprints
 from skill_roots import sibling_scripts
 from test_path_containment import link_folder
 from test_pattern_shapes import whole_line_shapes
@@ -78,6 +79,7 @@ from test_review_documents import (
     StubPdftotext,
     body_xml,
     paragraph,
+    path_without_pdftotext,
     pdf_document,
     without_pdftotext,
     word_document,
@@ -5396,12 +5398,17 @@ class LeftOutPatchTests(RecordedFindingFixture):
         )
 
 
-class LeftOutPdfTests(RecordedFindingFixture):
-    """A changed PDF whose patch GitHub's files API leaves out, which its extracted text can stand for only when the
-    review holds that text for every side the change has."""
+class LeftOutDocumentTests(RecordedFindingFixture):
+    """A changed PDF or Word document GitHub's files API lists with no patch, as it lists each that is binary with no
+    changed line, which its extracted text can stand for only when the review holds that text for every side the change
+    has."""
 
     SPEC = "docs/spec.pdf"
+    WORD = "docs/spec.docx"
     TEXT = pdf_document(["Approve this change."])
+    OLD = pdf_document(["Refuse this change."])
+    WORDS = word_document(paragraph("Scope"), paragraph("Approve this change."))
+    OLD_WORDS = word_document(paragraph("Refuse this change."))
 
     @override
     def setUp(self) -> None:
@@ -5411,27 +5418,34 @@ class LeftOutPdfTests(RecordedFindingFixture):
         )
 
     def push(
-        self, status: str, path: str = SPEC, *, content: bytes = TEXT, exclude: Sequence[str] = ()
+        self,
+        status: str,
+        path: str = SPEC,
+        *,
+        content: bytes | None = None,
+        exclude: Sequence[str] = (),
+        counts: tuple[int, int] = (0, 0),
     ) -> dict[str, Any]:
-        """Prepare a pull request whose files API listing gives app/service.py's patch and none for `path`, a PDF of
-        `status` whose head, or whose base for a removed one, is `content`."""
+        """Prepare a pull request whose files API listing gives app/service.py's patch and none for `path`, a document
+        of `status` whose head is `content`, listed with `counts` changed and added lines."""
         shutil.rmtree(self.archive, ignore_errors=True)
         self.configure(checkout=False, exclude=exclude)
         service = b"def total(items):\n    return 0\n"
-        previous = "docs/before.pdf" if status in ("renamed", "copied") else None
-        base = {} if status == "added" else {previous or path: pdf_document(["Refuse this change."])}
-        head = {} if status == "removed" else {path: content}
+        word = path.endswith(".docx")
+        previous = f"docs/before{PurePosixPath(path).suffix}" if status in ("renamed", "copied") else None
+        base = {} if status == "added" else {previous or path: self.OLD_WORDS if word else self.OLD}
+        head = {} if status == "removed" else {path: content or (self.WORDS if word else self.TEXT)}
         kept = base if status == "copied" else {}
         self.pull_request({**BASE, **files({"app/service.py": service, **kept, **head})}, {**BASE, **files(base)})
         self.github.refusal = ChangeSizeTests.REFUSAL
         self.services.fetch_tarball = self.github_archive(self.github.head)
         patch = "@@ -1,2 +1,2 @@\n def total(items):\n-    return sum(items)\n+    return 0"
         listed = [
-            {"filename": name, "previous_filename": before, "status": state, "changes": changes, "additions": 1}
+            {"filename": name, "previous_filename": before, "status": state, "changes": changes, "additions": additions}
             | {"sha": "a" * 40, "patch": given}
-            for name, before, state, changes, given in (
-                ("app/service.py", None, "modified", 2, patch),
-                (path, previous, status, 900, None),
+            for name, before, state, (changes, additions), given in (
+                ("app/service.py", None, "modified", (2, 1), patch),
+                (path, previous, status, counts, None),
             )
         ]
         self.github.files = PullFiles(listed, len(listed), self.github.head)
@@ -5448,25 +5462,27 @@ class LeftOutPdfTests(RecordedFindingFixture):
         self.assertEqual(path in reasons, f':\n"{path}"\n\n' in self.prompts(ready))
         return reasons.get(path), self.recorded_verdict(ready)
 
-    def test_a_left_out_pdf_whose_old_text_no_reviewer_can_be_given_leaves_the_review_incomplete(self) -> None:
-        # The listing names no base blob, so nothing shows what a deleted PDF held or what a changed one said before.
+    def test_a_left_out_document_whose_old_text_no_reviewer_can_be_given_leaves_the_review_incomplete(self) -> None:
+        # The listing names no base blob, so nothing shows what a deleted document held or what a changed one said
+        # before. A PDF that is text to GitHub is listed with a count when its patch is too large to show.
         for status, reason in (
             ("removed", "patch-and-source-left-out"),
             ("modified", "patch-left-out"),
             ("changed", "patch-left-out"),
             ("renamed", "patch-left-out"),
         ):
-            with self.subTest(status=status):
-                self.assertEqual((reason, "INCOMPLETE"), self.gap(self.push(status)))
+            for path, counts in ((self.SPEC, (0, 0)), (self.WORD, (0, 0)), (self.SPEC, (900, 600))):
+                with self.subTest(status=status, path=path, counts=counts):
+                    self.assertEqual((reason, "INCOMPLETE"), self.gap(self.push(status, path, counts=counts), path))
 
-    def test_a_left_out_pdf_in_an_agent_folder_leaves_the_review_incomplete(self) -> None:
+    def test_a_left_out_document_in_an_agent_folder_leaves_the_review_incomplete(self) -> None:
         # The snapshot leaves an agent folder's document out, which is no gap of its own.
         path = ".claude/skills/x/spec.pdf"
         for status in ("added", "modified", "removed"):
             with self.subTest(status=status):
                 self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(self.push(status, path), path))
 
-    def test_a_left_out_pdf_the_snapshot_holds_no_text_of_leaves_the_review_incomplete(self) -> None:
+    def test_a_left_out_document_the_snapshot_holds_no_text_of_leaves_the_review_incomplete(self) -> None:
         large = pdf_document(["x" * 80] * 60)
         limit = mock.patch.object(review_runtime, "MAX_CHANGED_FILE_BYTES", len(large) - 1)
         limit.start()
@@ -5484,17 +5500,20 @@ class LeftOutPdfTests(RecordedFindingFixture):
         without_pdftotext(self)
         self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(self.push("added")))
 
-    def test_an_added_left_out_pdf_whose_text_is_extracted_is_reviewed_as_its_whole_change(self) -> None:
+    def test_an_added_left_out_document_whose_text_is_extracted_is_reviewed_as_its_whole_change(self) -> None:
         for status in ("added", "copied"):
-            with (
-                self.subTest(status=status),
-                mock.patch("review_pipeline.build_plan", wraps=review_specialists.build_plan) as planned,
+            for path, text in (
+                (self.SPEC, "+[p1 l1] Scope\n+[p1 l2] Approve this change.\n"),
+                (self.WORD, "+[P1] Scope\n+[P2] Approve this change.\n"),
             ):
-                ready = self.push(status)
-                diff = (ready["run"] / "diff.patch").read_text(encoding="utf-8")
-                self.assertIn("+[p1 l1] Scope\n+[p1 l2] Approve this change.\n", diff)
-                self.assertEqual({}, planned.call_args.kwargs["omitted"], "its text's lines size the effort")
-                self.assertEqual((None, "APPROVED"), self.gap(ready))
+                with (
+                    self.subTest(status=status, path=path),
+                    mock.patch("review_pipeline.build_plan", wraps=review_specialists.build_plan) as planned,
+                ):
+                    ready = self.push(status, path)
+                    self.assertIn(text, (ready["run"] / "diff.patch").read_text(encoding="utf-8"))
+                    self.assertEqual({}, planned.call_args.kwargs["omitted"], "its text's lines size the effort")
+                    self.assertEqual((None, "APPROVED"), self.gap(ready, path))
 
     def test_a_finding_on_a_left_out_pdf_quotes_the_text_the_diff_shows(self) -> None:
         # Its lines are the extracted text's, all shown as added, where the snapshot holds none at the PDF's own path.
@@ -5509,6 +5528,147 @@ class LeftOutPdfTests(RecordedFindingFixture):
         rp.finalize(ready["run"], self.services)
         [recorded] = self.latest()["findings"]
         self.assertEqual("[p1 l2] Approve this change.", recorded["evidence"].split(": ")[-1])
+
+
+class UnreadableBaseTests(RecordedFindingFixture):
+    """A changed document whose old text cannot be read, off the files API route, where the diff names its base blob."""
+
+    PDF = "docs/spec.pdf"
+    WORD = "docs/spec.docx"
+    DAMAGED = b"PK\x00\x00 no package"
+    OLD_PDF = pdf_document(["Refuse this change."])
+    OLD_WORDS = word_document(paragraph("Refuse this change."))
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.stub = StubPdftotext(self, {"marker": b"(LOCKED)", "status": 3}, output="Refuse this change.\n\f")
+
+    def push(self, path: str, base: bytes, head: bytes | None, *, checkout: bool, total: int = 0) -> None:
+        """A pull request that changes app/service.py, and `path` from `base` to `head`, or deletes it."""
+        self.configure(checkout=checkout)
+        service = files({"app/service.py": f"def total(items):\n    return {total}\n".encode()})
+        given = {} if head is None else files({path: head})
+        self.pull_request({**BASE, **service, **given}, {**BASE, **files({path: base})})
+        self.services.fetch_tarball = self.github_archive(self.github.head)
+
+    def block(self, ready: dict[str, Any], path: str) -> str:
+        parsed = parse_unified_diff((ready["run"] / "diff.patch").read_text(encoding="utf-8"))
+        return str(parsed[path]["block"])
+
+    def assert_named_unread(self, path: str, ready: dict[str, Any]) -> None:
+        """The diff claims nothing of `path`'s text, and the request, the prompt, the record, the report, and the
+        verdict of a review whose reviewers all report nothing say no reviewer could read it."""
+        block = self.block(ready, path)
+        self.assertIn("\nBinary files ", block)
+        self.assertNotIn("extracted", block)
+        self.assertTrue(any(json.dumps(path) in note and "could not be" in note for note in ready["notes"]))
+        self.assertEqual({path: "unextractable"}, self.request(ready)["coverage"]["unavailable_reasons"])
+        self.assertIn(f':\n"{path}"\n\n', self.prompts(ready))
+        self.write_results(ready)
+        finalized = rp.finalize(ready["run"], self.services)
+        review = self.latest()["review"]
+        self.assertEqual(("INCOMPLETE", [path]), (review["verdict"], review["coverage"]["unavailable_sources"]))
+        report = Path(finalized["markdown"]).read_text(encoding="utf-8")
+        [note] = [line for line in report.splitlines() if line.startswith("> **Not reviewed in full:**")]
+        self.assertIn(f"`{path}` (documents whose text could not be extracted", note)
+
+    def test_a_deleted_document_that_cannot_be_read_is_named_and_leaves_the_review_incomplete(self) -> None:
+        def too_large() -> Any:
+            return mock.patch.object(review_snapshot, "MAX_CHANGED_FILE_BYTES", 8)
+
+        def unsent() -> Any:
+            failure = GitHubError("HTTP 502: Bad Gateway")
+            return mock.patch.object(self.github, "get_file_blob", side_effect=failure)
+
+        def no_tool() -> Any:
+            return mock.patch.dict(os.environ, {"PATH": path_without_pdftotext()})
+
+        for reason, path, base, patched, routes in (
+            ("no pdftotext", self.PDF, self.OLD_PDF, no_tool, (True, False)),
+            ("password-protected PDF", self.PDF, pdf_document(["LOCKED"]), contextlib.nullcontext, (True, False)),
+            ("PDF over the size limit", self.PDF, self.OLD_PDF, too_large, (True, False)),
+            ("damaged Word document", self.WORD, self.DAMAGED, contextlib.nullcontext, (True, False)),
+            ("Word document over the size limit", self.WORD, self.OLD_WORDS, too_large, (True, False)),
+            ("Word document GitHub does not send", self.WORD, self.OLD_WORDS, unsent, (False,)),
+        ):
+            for checkout in routes:
+                with self.subTest(reason, checkout=checkout), patched():
+                    shutil.rmtree(self.archive, ignore_errors=True)
+                    self.push(path, base, None, checkout=checkout)
+                    self.assert_named_unread(path, self.prepare())
+
+    def test_a_document_emptied_of_text_whose_old_text_cannot_be_read_is_named_too(self) -> None:
+        for checkout in (True, False):
+            with self.subTest(checkout=checkout):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                self.push(self.WORD, self.DAMAGED, word_document(), checkout=checkout)
+                self.assert_named_unread(self.WORD, self.prepare())
+
+    def test_a_document_with_text_to_show_on_either_side_is_no_gap(self) -> None:
+        new = word_document(paragraph("Approve this change."))
+        for form, path, base, head, shown in (
+            ("deleted PDF", self.PDF, self.OLD_PDF, None, "\n-[p1 l1] Refuse this change."),
+            ("deleted Word document", self.WORD, self.OLD_WORDS, None, "\n-[P1] Refuse this change."),
+            ("changed, its base unreadable", self.WORD, self.DAMAGED, new, "\n+[P1] Approve this change."),
+        ):
+            for checkout in (True, False):
+                with self.subTest(form, checkout=checkout):
+                    shutil.rmtree(self.archive, ignore_errors=True)
+                    self.push(path, base, head, checkout=checkout)
+                    ready = self.prepare()
+                    self.assertIn(shown, self.block(ready, path))
+                    self.assertNotIn("unavailable_reasons", self.request(ready)["coverage"])
+                    self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    def test_an_incremental_re_review_names_the_document_until_it_reads_it(self) -> None:
+        def again(total: int) -> dict[str, Any]:
+            self.push(self.PDF, self.OLD_PDF, None, checkout=True, total=total)
+            return rp.prepare(
+                SELECTOR,
+                re_review=True,
+                scope="incremental",
+                host="claude-code",
+                config_path=self.config_path,
+                services=self.services,
+            )
+
+        real = review_snapshot._document_diffs
+
+        def as_before(*arguments: Any) -> review_snapshot.DocumentDiffs:
+            """What a review recorded before such a document was a gap: a block that said no line of it differs."""
+            result = real(*arguments)
+            if result is None:
+                raise AssertionError("no document's diff was rewritten")
+            block = review_documents.document_diff(
+                [f"diff --git a/{self.PDF} b/{self.PDF}", "deleted file mode 100644"],
+                self.PDF,
+                None,
+                "",
+                "",
+                base_refused="it is not installed",
+                form="pdf",
+            )
+            patches = {**result.patches, **patch_fingerprints(parse_unified_diff(block))}
+            return result._replace(patches=patches, unread=frozenset())
+
+        for earlier in ("named", "approved before it was a gap"):
+            with self.subTest(earlier=earlier):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                with mock.patch.dict(os.environ, {"PATH": path_without_pdftotext()}):
+                    self.push(self.PDF, self.OLD_PDF, None, checkout=True)
+                    if earlier == "named":
+                        self.assert_named_unread(self.PDF, self.prepare())
+                    else:
+                        with mock.patch.object(rp, "_document_diffs", as_before):
+                            self.assertEqual("APPROVED", self.recorded_verdict(self.prepare()))
+                    self.assert_named_unread(self.PDF, again(1))
+                ready = again(2)
+                self.assertIn("\n-[p1 l1] Refuse this change.", self.block(ready, self.PDF))
+                [scope] = [note for note in ready["notes"] if note.startswith("Scope ")]
+                self.assertIn("2 of 2 files", scope)
+                self.assertIn(self.PDF, self.prompts(ready))
+                self.assertEqual("APPROVED", self.recorded_verdict(ready))
 
 
 class FixtureInputTests(AdversarialFixture):
