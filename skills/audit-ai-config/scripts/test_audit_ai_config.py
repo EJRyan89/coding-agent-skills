@@ -904,6 +904,36 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         for files in rows:
             with self.subTest(files=files):
                 self.assertEqual(("COMPLIANT", []), self._unread(files))
+        # A root AGENTS.md that redirects to the project's CLAUDE.md is Codex's source, wherever that CLAUDE.md is.
+        adapter: dict[str, str | bytes] = {
+            "AGENTS.md": REDIRECTING_AGENTS,
+            ".codex/config.toml": f'{CODEX_FALLBACK} = ["TEAM.md"]\n',
+        }
+        for claude_md in ("CLAUDE.md", ".claude/CLAUDE.md"):
+            for name in ("api/AGENTS.override.md", "api/TEAM.md"):
+                with self.subTest(claude_md=claude_md, name=name):
+                    files = {**adapter, claude_md: AGENTS_TEXT, name: AGENTS_TEXT}
+                    self.assertEqual(("COMPLIANT", []), self._unread(files, denied=name))
+
+    def test_the_cloud_agent_reports_a_nested_agents_md_it_cannot_read_only_where_its_finding_uses_it(self) -> None:
+        nested = "api/AGENTS.md"
+        for root_files, reported in (
+            ({}, True),
+            ({"AGENTS.md": REDIRECTING_AGENTS}, True),
+            ({"AGENTS.md": REDIRECTING_AGENTS, "GEMINI.md": AGENTS_TEXT}, True),
+            ({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": AGENTS_TEXT}, False),
+            ({"AGENTS.md": AGENTS_TEXT}, False),
+            ({"CLAUDE.md": AGENTS_TEXT}, False),
+            ({"GEMINI.md": AGENTS_TEXT}, False),
+        ):
+            with self.subTest(root_files=list(root_files)), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {**root_files, nested: AGENTS_TEXT.encode("utf-16")})
+                found = audit.check_instruction_layering(root, {"surfaces": ["cloud_agent"]}, scheme=False)
+                self.assertEqual(
+                    [("inventory", nested)] if reported else [],
+                    [(f.check, f.path) for f in found if f.severity == "ERROR"],
+                )
 
     def test_a_file_codex_chooses_and_the_audit_cannot_read_is_an_inventory_error(self) -> None:
         fallback: dict[str, str | bytes] = {".codex/config.toml": f'{CODEX_FALLBACK} = ["TEAM.md"]\n'}
@@ -1795,6 +1825,31 @@ class McpTests(unittest.TestCase):
         reserved = "Claude Code reserves this name for a built-in server and skips it; rename it"
         arguments = "'args' must be a list of strings, or Claude Code skips the server"
         strings = "'{}' must map names to strings, or Claude Code skips the server"
+        flag = "'alwaysLoad' must be true or false, or Claude Code skips the server"
+        helper = "'headersHelper' must be a string, or Claude Code skips the server"
+        whole = "'{}' must be a whole number from 1 to 9007199254740991, or Claude Code skips the server"
+        no_object = "'oauth' must be an object, or Claude Code skips the server"
+        client = "'oauth.clientId' must be a string, or Claude Code skips the server"
+        scopes = "'oauth.scopes' must be a string that is not empty, or Claude Code skips the server"
+        metadata = (
+            "'oauth.authServerMetadataUrl' must start with https://, in lower case, or Claude Code skips the server"
+        )
+        not_whole: tuple[Any, ...] = ("5", 0, -1, 0.5, True, None, [5], {}, 2**53, 1e300)
+        whole_numbers: tuple[Any, ...] = (1, 1000.0, 70000, 2**53 - 1)
+        no_https = (
+            "HTTPS://a.example/x",
+            " HTTPS://a.example/x",
+            "http://a.example/x",
+            "https:a.example",
+            "a",
+            "",
+            None,
+        )
+        https = ("https://a.example/x", " https://a.example/x", "\ufeffhttps://a.example/x", "h\nttps://a.example/x")
+
+        def remote(oauth: Any, kind: str = "http") -> dict[str, Any]:
+            return {"type": kind, "url": url, "oauth": oauth}
+
         skipped: dict[str, tuple[dict[str, Any], str]] = {
             "remote": ({"url": url}, untyped),
             "in-process": (
@@ -1832,6 +1887,31 @@ class McpTests(unittest.TestCase):
             "null env": ({"command": "node", "env": None}, strings.format("env")),
             "number header": ({"type": "http", "url": url, "headers": {"X-Team": 7}}, strings.format("headers")),
             "header list": ({"type": "sse", "url": url, "headers": []}, strings.format("headers")),
+            "quoted flag": ({"command": "node", "alwaysLoad": "true"}, flag),
+            "number flag": ({"type": "ws", "url": url, "alwaysLoad": 1}, flag),
+            "null flag": ({"type": "http", "url": url, "alwaysLoad": None}, flag),
+            "helper list": ({"type": "http", "url": url, "headersHelper": ["./token.sh"]}, helper),
+            "null helper": ({"type": "ws", "url": url, "headersHelper": None}, helper),
+            **{
+                f"timeout {value!r}": ({"command": "node", "timeout": value}, whole.format("timeout"))
+                for value in not_whole
+            },
+            **{
+                f"timeout by {kind}": ({"type": kind, "url": url, "timeout": "5"}, whole.format("timeout"))
+                for kind in ("http", "streamable-http", "sse", "ws")
+            },
+            **{f"oauth {value!r}": (remote(value), no_object) for value in ("x", False, None, [])},
+            **{
+                f"oauth by {kind}": (remote({"callbackPort": "8080"}, kind), whole.format("oauth.callbackPort"))
+                for kind in ("streamable-http", "sse")
+            },
+            **{
+                f"port {value!r}": (remote({"callbackPort": value}), whole.format("oauth.callbackPort"))
+                for value in not_whole
+            },
+            **{f"client {value!r}": (remote({"clientId": value}), client) for value in (3, None)},
+            **{f"scopes {value!r}": (remote({"scopes": value}), scopes) for value in ("", 3, None, ["read"])},
+            **{f"metadata {value!r}": (remote({"authServerMetadataUrl": value}), metadata) for value in no_https},
         }
         loaded: dict[str, dict[str, Any]] = {
             "stdio": {"type": "stdio", "command": "node", "args": [], "env": {}},
@@ -1839,14 +1919,24 @@ class McpTests(unittest.TestCase):
             "http": {"type": "http", "url": url, "headers": {"X-Team": "7"}},
             "alias": {"type": "streamable-http", "url": url},
             "events": {"type": "sse", "url": url},
-            "socket": {"type": "ws", "url": url},
+            "socket": {"type": "ws", "url": url, "headersHelper": "./token.sh", "alwaysLoad": False},
             "local": {"command": "server", "url": url},
             "stdio and url": {"type": "stdio", "command": "server", "url": url},
             "http and command": {"type": "http", "command": "server", "url": url},
             "Workspace": {"command": "server"},
             # Claude Code reads no field of the other transport, nor one it does not know.
             "http, stdio fields": {"type": "http", "url": url, "command": 3, "args": "x", "env": {"PORT": 3000}},
-            "stdio, http fields": {"command": "node", "url": 3, "headers": {"X-Team": 7}},
+            "stdio, http fields": {"command": "node", "url": 3, "headers": {"X-Team": 7}, "headersHelper": 1},
+            "stdio, oauth": {"command": "node", "oauth": "x"},
+            "socket, oauth": remote({"callbackPort": "8080"}, "ws"),
+            **{f"timeout {value!r}": {"command": "node", "timeout": value} for value in whole_numbers},
+            **{f"port {value!r}": remote({"callbackPort": value}) for value in whole_numbers},
+            **{f"metadata {value!r}": remote({"authServerMetadataUrl": value}) for value in https},
+            "oauth": remote({"clientId": "", "scopes": "read write"}, "sse"),
+            # Claude Code's versions differ on an xaa that is no boolean, so neither value of it is reported.
+            "oauth, other members": remote({"xaa": "yes", "clientSecret": 3, "zzz": 1}),
+            "oauth, xaa": remote({"xaa": True}),
+            "oauth, empty": remote({}),
             "more fields": {"command": "node", "cwd": "tools", "tools": ["*"], "disabled": True},
         }
         for name, (entry, problem) in skipped.items():

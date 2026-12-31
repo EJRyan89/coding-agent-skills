@@ -2948,15 +2948,64 @@ def declared_type(entry: dict[str, Any]) -> str | None:
 # The server types Claude Code takes in .mcp.json, compared as written, with the field each needs, as `claude mcp list`
 # answers: it skips a server of any other type, or without that field.
 CLAUDE_CODE_SERVER_TYPES = {"stdio": "command", "http": "url", "streamable-http": "url", "sse": "url", "ws": "url"}
-# The fields that say how a server with a command, or one with a url, is started or reached, and whether each maps names
-# to strings rather than lists strings: Claude Code skips a server whose value is of another kind, and passes over a
-# field of the other transport.
-MCP_STRING_FIELDS = {"command": {"args": False, "env": True}, "url": {"headers": True}}
+REMOTE_SERVER_TYPES = frozenset(CLAUDE_CODE_SERVER_TYPES) - {"stdio"}
+OAUTH_SERVER_TYPES = REMOTE_SERVER_TYPES - {"ws"}
+# The largest whole number a .mcp.json field takes, JavaScript's Number.MAX_SAFE_INTEGER.
+LARGEST_WHOLE_NUMBER = 2**53 - 1
+WHOLE_NUMBER = f"be a whole number from 1 to {LARGEST_WHOLE_NUMBER}"
+
+
+def _is_strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_string_map(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(item, str) for item in value.values())
+
+
+def _is_whole_number(value: Any) -> bool:
+    """Whether a value is a JSON number that is whole, 1000.0 as well as 1000, above 0, and none too large."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return value == int(value) and 0 < value <= LARGEST_WHOLE_NUMBER
+
+
+def _is_https(value: Any) -> bool:
+    """Whether a string opens with https:// once cleaned as Claude Code cleans it, of the space around it and each tab
+    and line break in it. Whether it is a URL is not judged."""
+    return isinstance(value, str) and re.sub(r"[\t\n\r]", "", value).strip(JS_SPACE_CHARACTERS).startswith("https://")
+
+
+class ServerField(NamedTuple):
+    """A field of a .mcp.json server for whose value Claude Code skips it: the types it reads the field for, passing
+    over it for any other, what the value must do, and whether a value does."""
+
+    types: Collection[str]
+    must: str
+    accepts: Callable[[Any], bool]
+
+
+# Each as `claude mcp list` answers for that type of server, a member of `oauth` by its dotted name, after `oauth`.
+CLAUDE_CODE_SERVER_FIELDS = {
+    "args": ServerField({"stdio"}, "be a list of strings", _is_strings),
+    "env": ServerField({"stdio"}, "map names to strings", _is_string_map),
+    "headers": ServerField(REMOTE_SERVER_TYPES, "map names to strings", _is_string_map),
+    "headersHelper": ServerField(REMOTE_SERVER_TYPES, "be a string", lambda value: isinstance(value, str)),
+    "alwaysLoad": ServerField(CLAUDE_CODE_SERVER_TYPES, "be true or false", lambda value: isinstance(value, bool)),
+    "timeout": ServerField(CLAUDE_CODE_SERVER_TYPES, WHOLE_NUMBER, _is_whole_number),
+    "oauth": ServerField(OAUTH_SERVER_TYPES, "be an object", lambda value: isinstance(value, dict)),
+    "oauth.clientId": ServerField(OAUTH_SERVER_TYPES, "be a string", lambda value: isinstance(value, str)),
+    "oauth.callbackPort": ServerField(OAUTH_SERVER_TYPES, WHOLE_NUMBER, _is_whole_number),
+    "oauth.scopes": ServerField(
+        OAUTH_SERVER_TYPES, "be a string that is not empty", lambda value: isinstance(value, str) and value != ""
+    ),
+    "oauth.authServerMetadataUrl": ServerField(OAUTH_SERVER_TYPES, "start with https://, in lower case", _is_https),
+}
 
 
 def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> str | None:
     """Why a server entry never loads, or None. Every file needs a command or a url; in .mcp.json, which Claude Code
-    reads, also each shape it skips."""
+    reads, also a shape it skips."""
     if claude_code and entry.get("type") == "sdk":
         return (
             f"Server '{name}': declares type 'sdk', which only an SDK host application can register, "
@@ -2992,14 +3041,13 @@ def _skipped_shape(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
     named_by = CLAUDE_CODE_SERVER_TYPES[kind]
     if not has[named_by]:
         return f"type '{kind}' needs a '{named_by}', or Claude Code skips the server"
-    for key, maps in MCP_STRING_FIELDS[named_by].items():
-        if key not in entry:
+    for key, rule in CLAUDE_CODE_SERVER_FIELDS.items():
+        if kind not in rule.types:
             continue
-        value = entry[key]
-        strings = value.values() if isinstance(value, dict) else value
-        if not isinstance(value, dict if maps else list) or not all(isinstance(item, str) for item in strings):
-            shape = "map names to strings" if maps else "be a list of strings"
-            return f"'{key}' must {shape}, or Claude Code skips the server"
+        parent, _, member = key.rpartition(".")
+        fields = entry.get(parent, {}) if parent else entry
+        if member in fields and not rule.accepts(fields[member]):
+            return f"'{key}' must {rule.must}, or Claude Code skips the server"
     return None
 
 
@@ -3579,7 +3627,9 @@ def _codex_root_selection(
             name,
         )
     if name == "AGENTS.md" and sources.agents_redirects:
-        return _redirect_finding("Codex", sources, no_source, _codex_nested_clause(root, unread))
+        # Beside the project CLAUDE.md the redirect is the adapter, whose finding names no nested file, so none is read.
+        nested = "" if sources.project_claude_md else _codex_nested_clause(root, unread)
+        return _redirect_finding("Codex", sources, no_source, nested)
     if not scheme and not sources.project_claude_md:
         # Outside the generator scheme, without a project CLAUDE.md there is none for the file Codex chooses to leave
         # unloaded: it is the source. The scheme requires its CLAUDE.md, so there these findings stand.
@@ -3731,12 +3781,15 @@ def _cloud_agent_selection(
     root: Path, sources: InstructionSources, no_source: str, unread: list[Finding], *, scheme: bool
 ) -> Finding:
     """The one root agent instruction file the cloud agent selects, or, with none that holds instructions, the files of
-    Copilot's own it reads beside one, with each nested file it cannot read added to `unread`."""
+    Copilot's own it reads beside one, with the ERROR for each nested file it names and cannot read added to
+    `unread`."""
     no_agent_file = not (sources.agents_md or sources.claude_md or sources.gemini_md)
     copilot_files = _copilot_files(sources)
     if copilot_files and (sources.redirects_to_nothing or no_agent_file):
         return _effective_sources("Cloud agent", copilot_files, sources)
-    nested = _copilot_nested_clause(root, _copilot_nested(root, ("AGENTS.md",), unread))
+    nested = ""
+    if sources.redirects_to_nothing or no_agent_file:
+        nested = _copilot_nested_clause(root, _copilot_nested(root, ("AGENTS.md",), unread))
     if sources.redirects_to_nothing and sources.gemini_md:
         return Finding(
             no_source,
