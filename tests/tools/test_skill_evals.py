@@ -5952,8 +5952,9 @@ class EvaluateTests(unittest.TestCase):
             ["SAMPLE clean-change sonnet run=1", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
-        # It is read once and written through atomic_file's replace, never by a write_text through the path.
-        self.assertEqual([("read_text", {"encoding": "utf-8"})], calls)
+        # It is read before the first session, again once the runs are judged, and once more by the replace's check, and
+        # written through atomic_file's replace, never by a write_text through the path.
+        self.assertEqual([("read_text", {"encoding": "utf-8"})] * 3, calls)
         self.assertIn(
             "| review-prs | clean-change | sonnet | 1 | 2026-10-08 | unread |",
             evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
@@ -6417,6 +6418,65 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse([line for line in lines if line.startswith(("WROTE", "REMOVED"))], lines)
         self.assertTrue(self.homes.is_dir())
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
+
+    def during_a_session(self, change: Callable[[], object]) -> Any:
+        """Claude Code's stand-in, which makes `change` once, while its first session runs."""
+        claude, made = StubClaude(self), list[object]()
+
+        def runner(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Any:
+            if arguments[1:] != ["--version"] and not made:
+                made.append(change())
+            return claude(arguments, cwd, environment, timeout)
+
+        return runner
+
+    def test_what_is_saved_to_the_results_while_the_sessions_run_is_kept(self) -> None:
+        # Another skill's row, the skill's own sample, and text by hand, each saved after the run read the file.
+        beside = "| beta | haiku | claude-haiku-5-5 | high | none | 1/1 | 1 | one 1/1 | s | 2.1.0 | 2026-01-01 |"
+        sampled = "| review-prs | clean-change | haiku | 1 | 2026-01-01 | agrees |"
+        saved = RESULTS_TEXT.replace("| alpha | opus |", f"{beside}\n| alpha | opus |", 1)
+        saved = saved.replace("| alpha | one | opus | 1 |", f"{sampled}\n| alpha | one | opus | 1 |", 1)
+        saved += "\nWritten by hand.\n"
+        runner = self.during_a_session(lambda: self.results.write_text(saved, encoding="utf-8"))
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(runner), only=["clean-change"])
+        self.assertEqual(0, status, lines)
+        written = plain(self.results.read_text(encoding="utf-8"))
+        self.assertIn(beside, evaluation_results.results_table(written)[2])
+        self.assertTrue(written.endswith("\nWritten by hand.\n"), written)
+        self.assertIn("SAMPLE clean-change sonnet", self.output)
+
+    def test_results_that_can_no_longer_be_read_once_the_runs_are_judged_fail_by_name_and_are_kept(self) -> None:
+        for broken, reason in (("No table.\n", "needs one"), ("", "needs one"), (None, "cannot read")):
+            with self.subTest(broken=broken):
+                self.results.write_text(RESULTS_TEXT, encoding="utf-8")
+                shutil.rmtree(self.homes, ignore_errors=True)
+                change = (
+                    self.results.unlink
+                    if broken is None
+                    else functools.partial(self.results.write_text, broken, "utf-8")
+                )
+                runner = self.during_a_session(change)
+                status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(runner), only=["clean-change"])
+                self.assertEqual(1, status)
+                self.assertTrue(lines[-1].startswith("FAILED ") and reason in lines[-1], lines)
+                self.assertIn("CITATION END", self.output)
+                self.assertFalse([line for line in lines if line.startswith(("WROTE", "REMOVED"))], lines)
+                if broken is not None:
+                    self.assertEqual(broken, self.results.read_text(encoding="utf-8"))
+
+    def test_results_saved_as_they_are_written_are_kept_and_the_run_says_to_run_again(self) -> None:
+        for saved in (RESULTS_TEXT + "\nWritten by hand.\n", None):
+            with self.subTest(saved=saved):
+                self.results.write_text(RESULTS_TEXT, encoding="utf-8")
+                shutil.rmtree(self.homes, ignore_errors=True)
+                with saved_as_the_replace_starts(self.results, saved):
+                    status, lines = self.evaluate(
+                        ["--write", "--jobs", "1"], self.seams(StubClaude(self)), only=["clean-change"]
+                    )
+                self.assertEqual((1, moved_line(self.results)), (status, lines[-1]))
+                self.assertIn("CITATION END", self.output)
+                self.assertFalse([line for line in lines if line.startswith(("WROTE", "REMOVED"))], lines)
+                self.assertEqual(saved, self.results.read_text(encoding="utf-8") if self.results.exists() else None)
 
     def test_a_model_none_of_whose_reviewers_ran_is_recorded_as_not_run(self) -> None:
         status, lines = self.evaluate(["--write"], self.seams(StubClaude(self, review=False, reviewer="<synthetic>")))
@@ -7963,6 +8023,41 @@ def unwritable(path: Path) -> Any:
     return mock.patch.object(atomic_file, "replace_bytes", replace_bytes)
 
 
+def moved_line(results: Path) -> str:
+    """The line of a run whose results file was saved by something else as the run replaced it."""
+    reason = f"{results} changed after this read it, so it is left as it is; run this again to write to it"
+    return f"FAILED {json.dumps(reason)}"
+
+
+@contextlib.contextmanager
+def saved_as_the_replace_starts(path: Path, saved: str | bytes | None) -> Iterator[None]:
+    """Save `saved` at `path`, or remove it for None, once the replace of it has started and before its check."""
+    real = atomic_file.replace_bytes
+
+    def replace_bytes(target: Path, *args: Any, **kwargs: Any) -> None:
+        if target == path and saved is None:
+            path.unlink()
+        elif target == path and saved is not None:
+            path.write_bytes(saved.encode("utf-8") if isinstance(saved, str) else saved)
+        real(target, *args, **kwargs)
+
+    with mock.patch.object(atomic_file, "replace_bytes", replace_bytes):
+        yield
+
+
+@pytest.mark.parametrize("saved", [b"Saved by hand.\n", b"\xff\n", None], ids=["another text", "no text", "removed"])
+def test_sample_read_of_a_results_file_saved_as_it_is_written_keeps_it_and_says_to_run_again(
+    tmp_path: Path, saved: bytes | None
+) -> None:
+    results = tmp_path / "skill-evaluations.md"
+    results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), saved_as_the_replace_starts(results, saved):
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
+    assert (status, output.getvalue()) == (1, f"{moved_line(results)}\n")
+    assert (results.read_bytes() if results.exists() else None) == saved
+
+
 def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_path: Path) -> None:
     results = tmp_path / "skill-evaluations.md"
     held = samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |")
@@ -8101,8 +8196,9 @@ def test_sample_read_reads_and_writes_the_results_file_as_utf_8_with_lf_endings(
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     with file_calls(results) as calls, contextlib.redirect_stdout(io.StringIO()):
         assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results)) == 0
-    # Read once, and written through atomic_file's replace, which writes bytes and so no other line ending.
-    assert calls == [("read_text", {"encoding": "utf-8"})]
+    # Read, read again by the replace's check, and written through atomic_file's replace, which writes bytes and so no
+    # other line ending.
+    assert calls == [("read_text", {"encoding": "utf-8"})] * 2
     assert b"\r" not in results.read_bytes()
 
 

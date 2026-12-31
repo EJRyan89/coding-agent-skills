@@ -20,7 +20,8 @@ link at a folder on the way to a copy, which would put the copies wherever it le
 Exit status:
   0  every copy is current, or --write wrote them
   1  a STALE line for a missing source, or a missing or stale copy
-  2  a usage error, or a FAILED line when a file cannot be read or written
+  2  a usage error, or a FAILED line when a file cannot be read or written, after a WROTE line for each copy already
+     written
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 from console import run_main
 
 import argparse
+from collections.abc import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -80,11 +82,12 @@ def problems(root: Path) -> list[str]:
     return found
 
 
-def write(root: Path) -> list[str]:
-    """Copy each source whose copy is missing or stale, byte for byte, and return the copies written. A source
-    audit-skill lacks is left for `problems` to report. Each copy replaces what is at its path, so a link there, to a
-    file or to nothing, is replaced rather than written through. A copy that cannot be replaced, one with a link at a
-    folder on the way included, raises OSError before anything is written."""
+def write(root: Path) -> Iterator[str]:
+    """Copy each source whose copy is missing or stale, byte for byte, yielding the copy once it is written, so nothing
+    is written until the caller iterates. A source audit-skill lacks is left for `problems` to report. Each copy
+    replaces what is at its path, so a link there, to a file or to nothing, is replaced rather than written through. A
+    copy found to be one that cannot be replaced, one with a link at a folder on the way included, raises OSError
+    before anything is written, and a write that fails itself raises it after the copies yielded."""
     # A copy is written beside the others in its folder, so a link at a folder on the way to any of them is refused
     # before any is written, a current one's included.
     for copy in COPIES.values():
@@ -102,7 +105,7 @@ def write(root: Path) -> list[str]:
         atomic_file.refuse_unreplaceable(root, PurePosixPath(copy))
     for copy, data in stale.items():
         atomic_file.replace_tracked(root, PurePosixPath(copy), data)
-    return list(stale)
+        yield copy
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -111,13 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, metavar="DIR", help=ROOT_HELP)
     arguments = parser.parse_args(argv)
     try:
-        written = write(arguments.root) if arguments.write else []
+        for copy in write(arguments.root) if arguments.write else ():
+            print(f"WROTE {copy}")
         found = problems(arguments.root)
     except OSError as exc:
         print(f"FAILED {exc}", file=sys.stderr)
         return 2
-    for copy in written:
-        print(f"WROTE {copy}")
     return report(found)
 
 

@@ -283,6 +283,24 @@ class ReplaceTrackedTests(unittest.TestCase):
         replace_tracked(self.root, Path("record.bin"), b"\x00\x01")
         self.assertEqual(b"\x00\x01", (self.root / "record.bin").read_bytes())
 
+    def test_a_check_is_run_with_the_copy_ready_and_what_it_raises_leaves_the_file_as_it_is(self) -> None:
+        class Changed(Exception):
+            pass
+
+        def check() -> None:
+            staged.append(len(names_in(str(self.root))))
+            if notes.read_text(encoding="utf-8") != "read\n":
+                raise Changed
+
+        notes, staged = self.root / "notes.md", list[int]()
+        notes.write_text("read\n", encoding="utf-8")
+        replace_tracked(self.root, Path("notes.md"), "next\n", check=check)
+        self.assertEqual("next\n", notes.read_text(encoding="utf-8"))
+        with self.assertRaises(Changed):
+            replace_tracked(self.root, Path("notes.md"), "lost\n", check=check)
+        self.assertEqual("next\n", notes.read_text(encoding="utf-8"))
+        self.assertEqual(([2, 2], ["notes.md"]), (staged, names_in(str(self.root))))
+
     @LINKABLE
     def test_a_link_at_the_file_s_path_is_replaced_and_never_written_through(self) -> None:
         kept = self.outside / "kept.md"

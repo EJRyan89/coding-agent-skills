@@ -21,6 +21,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import review_runtime
+from filling_disk import filling_disk
 from presence_denial import denied as stat_denied
 from text_lines import program_lines
 
@@ -137,8 +138,17 @@ class AuditRulesTestCase(unittest.TestCase):
         locked.chmod(0o444)
         self.addCleanup(locked.chmod, 0o644)
         with self.assertRaisesRegex(PermissionError, "read-only"):
-            audit_rules.write(self.root)
+            list(audit_rules.write(self.root))
         self.assertEqual((b"stale\n", b"stale\n"), (self.read(JUDGMENT_COPY), self.read(DELEGATION_COPY)))
+
+    def test_a_write_that_fails_after_another_names_the_copy_already_written(self) -> None:
+
+        errors = io.StringIO()
+        with filling_disk(), contextlib.redirect_stderr(errors):
+            result = self.run_main("--write")
+        self.assertEqual((2, f"WROTE {JUDGMENT_COPY}\n"), result)
+        self.assertEqual("FAILED the disk is full\n", errors.getvalue())
+        self.assertFalse((self.root / DELEGATION_COPY).exists())
 
     def test_a_missing_source_is_reported_never_copied_as_an_empty_file(self) -> None:
         (self.root / JUDGMENT).unlink()

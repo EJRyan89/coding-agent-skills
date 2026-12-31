@@ -291,8 +291,10 @@ which counted, every expectation on it failing as a `run` or `record`, such as a
 reviewer no guard held, so `--write` keeps that model's committed row as it was and prints `KEPT <model>` for it,
 and writes the model's new row only when the skill had none. A `resolved` judged on the session's calls alone
 measures nothing of the model either, so it never makes `--write` replace a committed row. A run with `--write` refuses, before it
-starts, a table between the markers that holds anything but the header, its separator, and rows of its columns. A
-pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites each run
+starts, a table between the markers that holds anything but the header, its separator, and rows of its columns. It
+reads the document again once its sessions are judged, so a change saved meanwhile, such as another skill's rows, is
+kept. One the run finds just before it replaces the document is kept too: the run ends with a `FAILED` line that
+says to run it again, with its citation printed and its rows not recorded. A pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites each run
 `change_skill.py gates` owes: the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill the model may start whose description is new or changed.
 
 "Reviewer effort" is the effort each model's reviewers ran at, which the run sets beside the model in the
