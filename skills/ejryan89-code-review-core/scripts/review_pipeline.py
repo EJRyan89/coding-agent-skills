@@ -149,6 +149,7 @@ from review_records import (
     MeasuredWith,
     ReviewRecord,
     Scope,
+    another_review,
     carried_findings,
     describe_scope,
     diff_state,
@@ -1354,11 +1355,10 @@ def _recorded_pair(run: Path, recorded: RecordedReview) -> tuple[Path, Path, Rev
     """The record pair of a review an earlier finalize archived, refused when another review holds its place."""
     json_path, markdown_path = recorded.report.with_suffix(".json"), recorded.report
     record = validate_record_pair(json_path, markdown_path)
-    if payload_hash(record) != recorded.record_sha256:
+    if (moved := another_review(json_path, record, recorded.record_sha256)) is not None:
         raise PipelineError(
-            f"The archive moved since this review was recorded: {json_path} holds another review. Restore the recorded "
-            "review and its report there and finalize again, or move both files out of the archive and run finalize "
-            f"--run {run}"
+            f"{moved}. Restore the recorded review and its report there and finalize again, or move both files out of "
+            f"the archive and run finalize --run {run}"
         )
     return json_path, markdown_path, record
 
