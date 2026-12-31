@@ -46,7 +46,9 @@ why its response was refused, which names a key it repeats, are cut past 500 cha
                                         repository, or command '<command>' is), which is then SKIPPED while
                                         the others run, or its definition nests too deep to read (Server
                                         '<name>': its definition nests too deep to compare with the others),
-                                        which is never started while the others run
+                                        which is never started while the others run, or Claude Code skips a
+                                        server of .mcp.json, which is started all the same when it is a stdio or
+                                        local one, since Copilot CLI reads that file too
     CONFIG_WARNING <file> <reason>      .mcp.json or .github/mcp.json lacks its servers key, or an entry is
                                         not an object (a table in TOML) and is not a server; the others run,
                                         but for --server naming that entry, where nothing runs and this line is
