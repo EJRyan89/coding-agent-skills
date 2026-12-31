@@ -18,6 +18,7 @@
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
 - CLAUDE.md imports outside the forms the audit reads are named as unknown
+- A CLAUDE.md import loads by what its name ends in, and an ending no run has shown is unknown
 - The CLAUDE.md reading is measured against one Claude Code version
 
 ## Scope integrity is conditional
@@ -158,20 +159,37 @@ The imports named as unknown are:
 The paths named run to the next space a backslash does not escape, cut before each of the first eight markup
 characters a backslash does not escape and after each escaped space, cut at the last such point, and whole, with an
 escaped punctuation character read as the character, each read as written, with each tab as a space, and with its
-closed comments taken out. Of a run of `@` with no space between them, the first eight name the path to the run's end
-and each later one only to the next `@`. So a path cut at a ninth or later markup character other than the last, and
-the path a ninth or later `@` of one unbroken run loads as through a later `@`, are not named.
+closed comments taken out. One that names no file Claude Code would load, such as `x.md*`, is left out, and marks
+after `.md` that a newer release drops are left off. Of a run of `@` with no space between them, the first eight name
+the path to the run's end and each later one only to the next `@`. So a path cut at a ninth or later markup character
+other than the last, and the path a ninth or later `@` of one unbroken run loads as through a later `@`, are not
+named.
 
-An import named as unknown is examined for a missing file only when it holds no markup, so that its whole path is the
-only one it may load as; then the missing-file `WARNING` says whether it loads is unknown. A path in code or in an
-HTML block is examined too, such as `npm i @types/node` in a fenced code block after a blockquote, or `@docs/b.md`
-on the line after `<pre>`, which may draw that `WARNING` though Claude Code loads nothing for it: it names an unknown,
-never a wrong result.
+Such an import is examined for a missing file or a folder, or said never to load, only when it holds no markup, a
+comment's included, so that its whole path is the only one it may load as; then the missing-file `WARNING` says
+whether it loads is unknown. A path in code or in an HTML block is examined too, such as `npm i @types/node` in a
+fenced code block after a blockquote, or `@docs/b.md` on the line after `<pre>`, which may draw that `WARNING` though
+Claude Code loads nothing for it: it names an unknown, never a wrong result.
+
+## A CLAUDE.md import loads by what its name ends in, and an ending no run has shown is unknown
+
+Claude Code loads an import only when its file's name ends as a text file's does, such as `.md`, `.json`, or `.py`, or
+has no ending, such as `Makefile`. The audit names an ending as one Claude Code never loads only where a run on a file
+so named has shown it, `.png`, `.pdf`, and `.jsonl` among them, or where it is a text file's ending with one ASCII
+punctuation mark after it, or a `)` and then one, but for the marks after `.md` below. Each such pairing was run in
+lower case, under an older release and a newer one, and none loaded; that upper case reads alike is a rule drawn from
+the endings alone, which were run in both, and the recorded fixtures hold only the pairings with `,` and `),`.
+
+Marks right after `.md`, as in `See @docs/guide.md, then`, are read by release: a newer one drops them and loads the
+file, an older one loads nothing, and the finding says both without naming the release that changed it, which was not
+looked for. Such a mark but a period, after a name with no ending, as in `@Makefile,`, is read by release too: an
+older one loads the file of that name, its mark included, and a newer one loads nothing. Each mark was run alone and
+`),` together; that other marks in a row read alike is a rule drawn from those.
 
 ## The CLAUDE.md reading is measured against one Claude Code version
 
-The reading was compared, document by document, with what one Claude Code version's import reader loads: the version
+The reading was compared, document by document, with the files one Claude Code version lists as loaded: the version
 the README's supported-runtimes table names, which the recorded fixtures name too. So an older Claude Code the table
-supports was not measured, since its lexer cannot be compared with the measured one, and the import walk the
-comparison read was transcribed from Claude Code's behaviour and checked against recorded rows, not against a session
-loading the files.
+supports was not measured. Each document was read in a project that holds a file at every path it could name, so the
+comparison shows nothing of an import that names a folder, no file, or a path outside the project. That a folder loads
+nothing, whatever files it holds, was shown by a run made by hand.

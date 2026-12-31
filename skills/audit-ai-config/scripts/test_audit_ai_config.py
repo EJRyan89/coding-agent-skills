@@ -7766,7 +7766,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "Xavier wrote @a.md\n": ["a.md"],
             "See @notes/XY.md\n": ["notes/XY.md"],
             "​See @a.md\n": ["a.md"],
-            "# @a.md\x1c\n": ["a.md\x1c"],
+            "# @a\x1c.md\x1cb\x1c.md\n": ["a\x1c.md\x1cb\x1c.md"],
             # A byte order mark is taken off, and a line of tabs and spaces where a chunk would start is passed over.
             "﻿@a.md\n": ["a.md"],
             "\t\n@a.md\n": ["a.md"],
@@ -7796,14 +7796,14 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # its imports and names each path it may load as, never passing one over.
         cases = {
             # Markup around the import, or after it, where a construct may close around it.
-            "See *@x.md*\n": ["x.md", "x.md*"],
-            "See [a @x.md](u)\n": ["x.md", "x.md]", "x.md](u", "x.md](u)"],
+            "See *@x.md*\n": ["x.md"],
+            "See [a @x.md](u)\n": ["x.md", "x.md](u", "x.md](u)"],
             "See *a* @x.md and (more)\n": ["x.md"],
             "See *a* @x.md -> y\n": ["x.md"],
             "See *a* @x.md and `code`\n": ["x.md"],
             "@_under.md\n": ["_under.md"],
-            "See @x.md\\*\n": ["x.md", "x.md*"],
-            "See @x.md\\ \n": ["x.md", "x.md "],
+            "See @x.md\\*\n": ["x.md"],
+            "See @x.md\\ \n": ["x.md"],
             # Lines a list item or a heading may take, or a paragraph may read otherwise.
             "- a\n  - @nested.md\n": ["nested.md"],
             "- a\n@lazy.md\n": ["lazy.md"],
@@ -7850,10 +7850,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 self.assertEqual(["before.md"], reading.loaded)
                 self.assertEqual(["in.md", "after.md"], reading.unknown)
         self.assertEqual(
-            audit.ClaudeImports(["before.md"], ["x.md", "x.md*"]), audit.read_claude_imports("@before.md\n\n```@x.md*")
+            audit.ClaudeImports(["before.md"], ["x.md"]), audit.read_claude_imports("@before.md\n\n```@x.md*")
         )
         self.assertEqual(
-            audit.ClaudeImports(["after.md"], ["x.md", "x.md*"]),
+            audit.ClaudeImports(["after.md"], ["x.md"]),
             audit.read_claude_imports("See *@x.md*\n\n@after.md\n"),
         )
 
@@ -7947,10 +7947,12 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # Claude Code's walk reads a list item's text token raw, code spans included; marked v15.0.0 keeps a loose
         # list's item text a text token and a later release makes it a paragraph, read only by its inline text, so a
         # path only the raw reading gives may load or not, a blank line and another item making the list loose.
-        for text in ("- Use `cat @x.md` here\n", "- Use `cat @x.md` here\n\n- b\n", "- b\n\n- Use `cat @x.md` here\n"):
+        for text in ("- Use `cat @x y` here\n", "- Use `cat @x y` here\n\n- b\n", "- b\n\n- Use `cat @x y` here\n"):
             with self.subTest(text=text):
-                self.assertEqual(audit.ClaudeImports([], ["x.md`"], ["x.md`"]), audit.read_claude_imports(text))
+                self.assertEqual(audit.ClaudeImports([], ["x"], ["x"]), audit.read_claude_imports(text))
         self.assertEqual(audit.ClaudeImports(["y.md"]), audit.read_claude_imports("- `cat` @y.md\n\n- b\n"))
+        # A path in an item's code span that loads in neither reading is code, so nothing names it.
+        self.assertEqual(audit.ClaudeImports([]), audit.read_claude_imports("- Use `cat @x.md` or `cat @x.png y`\n"))
 
     def test_an_unknown_import_names_each_path_its_markup_escapes_or_comments_may_end_it_at(self) -> None:
         # Cut before each markup character but an escaped one, after each escaped space, and at its last cut point, an
@@ -7958,8 +7960,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # inside an earlier import's path is read too. Only a path written with no markup is examined for a file.
         cases = {
             "> @a*b.md\n": (["a", "a*b.md"], []),
-            "> @a\\ b\\ c\n": (["a", "a ", "a b", "a b ", "a b c"], []),
-            "> @r.md>\\[a\n": (["r.md", "r.md>", "r.md>[a"], []),
+            "> @a\\ b\\ c\n": (["a", "a b", "a b c"], []),
+            "> @r.md>\\[a\n": (["r.md", "r.md>[a"], []),
             "> @a(1)(2)(3)(4)(5)x\\*\n": (
                 [
                     "a",
@@ -7975,7 +7977,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 ],
                 [],
             ),
-            "> @x.md<!-- c -->(\n": (["x.md", "x.md<", "x.md<!--", "x.md("], []),
+            "> @x.md<!-- c -->(\n": (["x.md", "x.md<!--"], []),
             "> `cat @x.md`@y.md\n": (["x.md", "x.md`@y.md", "y.md"], ["y.md"]),
             "> @plain.md\n": (["plain.md"], ["plain.md"]),
         }
@@ -7990,8 +7992,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # before a tab does as written, where the path ends at the backslash. An @ after a letter starts no import,
         # and an @ in a fence before a line that leaves the rest unknown is named by neither.
         cases = {
-            "> @docs/b.md @docs/b.md*\n": audit.ClaudeImports([], ["docs/b.md", "docs/b.md*"], ["docs/b.md"]),
-            "> @x\\\ty @z\n": audit.ClaudeImports([], ["x", "x ", "x y", "z"], ["x", "z"]),
+            "> @docs/b.md @docs/b.md*\n": audit.ClaudeImports([], ["docs/b.md"], ["docs/b.md"]),
+            "> @x\\\ty @z\n": audit.ClaudeImports([], ["x", "x y", "z"], ["x", "z"]),
             "x@docs/a.md *b*\n": audit.ClaudeImports([]),
             "Intro\n X@b.md\n": audit.ClaudeImports([]),
             "```\n\n\n\n@f.md\n```\n> quote\n": audit.ClaudeImports([]),
@@ -8014,11 +8016,11 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         cases = {
             "See <!-- @a.md -->\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
             "See <!-- x\n@a.md -->\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
-            "See <a @a.md>\n": audit.ClaudeImports([], ["a.md", "a.md>"]),
+            "See <a @a.md>\n": audit.ClaudeImports([], ["a.md"]),
             "See <? @a.md ?>\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
-            "See <!X @a.md>\n": audit.ClaudeImports([], ["a.md", "a.md>"]),
+            "See <!X @a.md>\n": audit.ClaudeImports([], ["a.md"]),
             "See <![CDATA[ @a.md ]]>\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
-            "See <http://u @a.md>\n": audit.ClaudeImports([], ["a.md", "a.md>"]),
+            "See <http://u @a.md>\n": audit.ClaudeImports([], ["a.md"]),
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -8032,7 +8034,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "# @a.md\\ #\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
             "# @a.md\\#\n": audit.ClaudeImports([], ["a.md"]),
             "# @a\\ X#\n": audit.ClaudeImports(["a X"]),
-            "# @a.md\x1c #\n": audit.ClaudeImports(["a.md\x1c"]),
+            "# @a.md\x1c #\n": audit.ClaudeImports([], unsure=["a.md\x1c"]),
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -8106,7 +8108,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # The INFO says how to write an import the audit places; a path written with no markup draws the hedged
         # missing-file WARNING, and one holding markup is not examined.
         text = "See *@a.md* first.\n\n> @docs/b.md\n"
-        unknown = UNKNOWN_IMPORTS.format("@a.md, @a.md*, @docs/b.md")
+        unknown = UNKNOWN_IMPORTS.format("@a.md, @docs/b.md")
         self.assertEqual(
             [
                 ("INFO", "limitation", "CLAUDE.md", unknown),
@@ -8159,7 +8161,6 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "See @docs/c++.md for the style rules.\n": ["docs/c++.md"],
             "See @docs/notes(v2).md for notes.\n": ["docs/notes(v2).md"],
             "- API conventions @Design\\ Docs/api-conventions.md\n": ["Design Docs/api-conventions.md"],
-            "See @docs/guide.md.\n": ["docs/guide.md."],
             "See @docs/guide.md#setup and @#heading.\n": ["docs/guide.md"],
             "See @docs\\guide.md\n": [],
             # An _ after the @ may open emphasis, so @_under is named unknown rather than placed.
@@ -8215,15 +8216,211 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": "See @My\\ Notes now.\n", "My Notes": "x"})]
         )
 
-    def test_an_import_ending_in_punctuation_says_the_punctuation_is_part_of_its_path(self) -> None:
-        # A comma, since Windows drops a path's trailing dot when it opens one, so a dot reads alike there.
+    def test_an_import_loads_by_what_its_name_ends_in(self) -> None:
+        # As Claude Code loads a file at each path: a text file's ending in either case or none at all, never another
+        # kind's, and a mark after .md read otherwise by release.
+        kinds = {
+            "loaded": ["a.md", "a.MD", "a.v2.json", "d.x/Makefile", ".env", ".png", "c++", "d/a.py/"],
+            "never": [
+                "a.png",
+                "a.PNG",
+                "d/a.pdf",
+                "a.md.bak",
+                "a.",
+                "a.json,",
+                "a.json)",
+                "a.json),",
+                "a.json.",
+                'a.md"',
+            ],
+            "unsure": ["a.quux", "a.json);x", "Makefile,", "d/a)", "a.md,", "a.MD).", "a.md..."],
+        }
+        for kind, paths in kinds.items():
+            for path in paths:
+                with self.subTest(path=path):
+                    reading = audit.read_claude_imports(f"See @{path} now\n")
+                    self.assertEqual(audit.ClaudeImports(**{"loaded": [], kind: [path]}), reading)
+
+    def test_an_import_the_reader_does_not_place_is_named_by_what_loads_whatever_its_markup(self) -> None:
+        # A path that never loads is named so where no markup touches it and is dropped elsewhere, and a mark after .md
+        # is left out of the path, which a newer release loads.
+        cases = {
+            "> @a.png @a.md, @b.md).\n": audit.ClaudeImports([], ["a.md", "b.md"], ["a.md"], ["a.png"]),
+            "See *@a.png*\n": audit.ClaudeImports([], ["a.png*"]),
+            "See *@a.md,*\n": audit.ClaudeImports([], ["a.md", "a.md,*"]),
+            "@a.md\n\n> @a.md,\n": audit.ClaudeImports(["a.md"]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
+
+    def test_an_import_of_a_kind_claude_code_never_loads_is_a_warning_whether_or_not_its_file_is_there(self) -> None:
+        expected = (
+            "WARNING",
+            "claude-memory",
+            "CLAUDE.md",
+            "Import @docs/diagram.png loads nothing: Claude Code never loads a file whose name ends in '.png'",
+        )
+        for files in ({}, {"docs/diagram.png": "x"}):
+            with self.subTest(files=files):
+                text = {"CLAUDE.md": "See @docs/diagram.png for it.\n"}
+                self.assertEqual([expected], claude_code_rows({**text, **files}))
         self.assertEqual(
             [
-                "Import @docs/guide.md, names no file, so nothing loads for it; Claude Code reads an import to the "
-                "next space a backslash does not escape, so the ',' it ends with is part of its path",
+                "Import @docs/a.json, loads nothing: Claude Code never loads a file whose name ends in '.json,'; the "
+                "',' is part of the path, so put a space before it"
             ],
-            [row[3] for row in claude_code_rows({"CLAUDE.md": "See @docs/guide.md, then\n", "docs/guide.md": "x"})][1:],
+            [row[3] for row in claude_code_rows({"CLAUDE.md": "See @docs/a.json, then\n", "docs/a.json": "x"})],
         )
+
+    def test_a_mark_no_release_drops_is_named_as_part_of_the_path(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": 'See @docs/a.md" now\n', "docs/a.md": "x"})
+        self.assertEqual(
+            [
+                "Import @docs/a.md\" loads nothing: Claude Code never loads a file whose name ends in '.md\"'; "
+                "the '\"' is part of the path, so put a space before it"
+            ],
+            [row[3] for row in rows],
+        )
+
+    def test_no_warning_names_a_path_the_reader_only_guessed(self) -> None:
+        # Where markup, a comment among it, touches the path, where it ends is a guess, so it is only listed as unknown:
+        # a handle in a link's text, code beside other markup, and a folder in each.
+        lines = (
+            "See [@anthropic](https://anthropic.com) and [@bob](https://github.com/bob.png).",
+            "Ask [the team, @bob](https://github.com/bob.png) first",
+            "**Never** commit `@logo.png`",
+            "**Never** commit `@docs`",
+            "See [@docs](https://example.com/docs.pdf)",
+            "See **@docs/**",
+            "[x]: /u\n@logo.png<!-- c -->",
+            "[x]: /u\n@docs/a<!-- c -->.png",
+            "[x]: /u\n@docs<!-- c -->",
+        )
+        for line in lines:
+            with self.subTest(line=line):
+                rows = claude_code_rows({"CLAUDE.md": f"{line}\n", "docs/a.md": "x"})
+                self.assertEqual([("INFO", "limitation")], [row[:2] for row in rows], rows)
+
+    def test_an_import_whose_loading_is_unknown_says_so_only_where_a_file_is_there(self) -> None:
+        # Commas, since Windows drops a path's trailing dot when it opens one, so a dot reads alike there.
+        after = "Import @docs/guide.md, ends in ',': "
+        both = (
+            "Claude Code releases drop the mark and load the file, older ones load nothing; put a space before the mark"
+        )
+        cases: dict[str, tuple[list[str], list[str]]] = {
+            "@docs/guide.md,": (["docs/guide.md"], [f"{after}newer {both}"]),
+            "@docs/guide.md, ": (
+                ["docs/guide.md,"],
+                [
+                    f"{after}newer Claude Code releases drop the mark and find no file, and older ones never load a "
+                    "file whose name ends in '.md,', so nothing loads for it"
+                ],
+            ),
+            "@docs/guide.md,  ": (
+                [],
+                ["Import @docs/guide.md, names no file, with or without the ',' it ends with, so nothing loads for it"],
+            ),
+            "@docs/Makefile,": (
+                ["docs/Makefile,"],
+                [
+                    "Import @docs/Makefile, ends in ',': older Claude Code releases load the file of that name, newer "
+                    "ones load nothing"
+                ],
+            ),
+            "@docs/Makefile, ": (
+                ["docs/Makefile"],
+                [
+                    "Import @docs/Makefile, names no file, so nothing loads for it; the ',' is part of the path, so "
+                    "put a space before it"
+                ],
+            ),
+            "@docs/a.quux": (
+                ["docs/a.quux"],
+                [
+                    "Import @docs/a.quux names a file whose name ends in '.quux', and whether Claude Code loads one is "
+                    "unknown"
+                ],
+            ),
+            "@docs/b.quux": ([], ["Import @docs/b.quux names no file, so nothing loads for it"]),
+            "@maintainer, ": ([], []),
+        }
+        for text, (files, messages) in cases.items():
+            with self.subTest(text=text, files=files):
+                rows = claude_code_rows({"CLAUDE.md": f"See {text} x\n", **dict.fromkeys(files, "x")})
+                self.assertEqual([("WARNING", message) for message in messages], [(row[0], row[3]) for row in rows])
+
+    def test_an_import_outside_the_repository_is_said_not_to_be_examined(self) -> None:
+        # No file is at any of these paths, and none is looked for: what a finding says holds with and without one.
+        outside = "leads outside the repository, so it was not examined"
+        cases = {
+            "guide.md),": f"ends in '),' and {outside}: newer Claude Code releases drop the mark and load the file, if "
+            "one is there, and older ones load nothing; put a space before the mark",
+            "Makefile,": f"ends in ',' and {outside}: older Claude Code releases load the file of that name, if one is "
+            "there, and newer ones load nothing",
+            "a.quux": f"{outside}, and whether Claude Code loads a file whose name ends in '.quux' is unknown",
+            "a.png": "loads nothing: Claude Code never loads a file whose name ends in '.png'",
+        }
+        for folder in ("~/", "/none/", "../"):
+            for name, says in cases.items():
+                with self.subTest(folder=folder, name=name):
+                    rows = claude_code_rows({"CLAUDE.md": f"See @{folder}{name} now\n"})
+                    self.assertEqual([("WARNING", f"Import @{folder}{name} {says}")], [(r[0], r[3]) for r in rows])
+
+    def test_a_missing_import_outside_the_repository_is_not_warned_about(self) -> None:
+        for text in ("See @{} now\n", "> See @{} now\n"):
+            for name in ("~/none.md", "/none/none.md", "../none.md"):
+                with self.subTest(text=text, name=name):
+                    rows = claude_code_rows({"CLAUDE.md": text.format(name)})
+                    self.assertEqual(["INFO"], [row[0] for row in rows], rows)
+
+    def test_an_import_that_names_a_folder_is_a_warning_and_never_named_as_loading(self) -> None:
+        # Each form an import is read in: placed, of an unknown or a never loading ending, and not placed.
+        folders = ("docs", "docs/", "./docs/sub", "v1.2/", "docs.png", ".", "Design\\ Docs")
+        for path, line in [(path, "See {} now\n") for path in folders] + [("docs/sub", "> See {}\n")]:
+            with self.subTest(path=path, line=line):
+                files = dict.fromkeys(("docs/sub/a.md", "v1.2/a.md", "docs.png/a.md", "Design Docs/README.md"), "x")
+                rows = claude_code_rows({"CLAUDE.md": line.format(f"@{path}"), **files})
+                expected = (
+                    f"Import @{path} names a folder, and Claude Code loads nothing for one; name each file to import"
+                )
+                self.assertEqual([("WARNING", expected)], [(row[0], row[3]) for row in rows if row[1] != "limitation"])
+
+    def test_an_import_of_a_folder_whose_path_markup_leaves_unknown_is_named_as_unknown_alone(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": "See **@docs/** now\n", "docs/a.md": "x"})
+        self.assertEqual([("INFO", "limitation")], [row[:2] for row in rows])
+
+    def test_a_file_named_beside_a_folder_is_the_one_named_as_loading(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": "See @docs and @docs/a.md and @maintainer now\n", "docs/a.md": "x"})
+        self.assertEqual(["INFO", "WARNING"], [row[0] for row in rows])
+        self.assertTrue(rows[0][3].startswith("Imports @docs/a.md, @maintainer; imported files load"), rows)
+
+    def test_a_mark_after_a_folder_named_as_a_markdown_file_is_never_said_to_load(self) -> None:
+        rows = claude_code_rows({"CLAUDE.md": "See @docs/guide.md, now\n", "docs/guide.md/a.md": "x"})
+        self.assertEqual(
+            ["Import @docs/guide.md, names no file, with or without the ',' it ends with, so nothing loads for it"],
+            [row[3] for row in rows],
+        )
+
+    def test_a_folder_outside_the_repository_is_not_looked_at(self) -> None:
+        for path in ("~/docs", "/docs", "../"):
+            with self.subTest(path=path):
+                rows = claude_code_rows({"CLAUDE.md": f"See @{path} now\n"})
+                self.assertEqual(["INFO"], [row[0] for row in rows])
+
+    @LINKABLE
+    def test_an_import_of_a_link_to_a_folder_is_a_folder_only_inside_the_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root, outside = Path(temporary) / "root", Path(temporary) / "outside"
+            outside.mkdir()
+            _write_fixture(root, {"CLAUDE.md": "See @links/in and @links/out now\n", "docs/a.md": "x"})
+            (root / "links").mkdir()
+            (root / "links/in").symlink_to(root / "docs", target_is_directory=True)
+            (root / "links/out").symlink_to(outside, target_is_directory=True)
+            messages = [finding.message for finding in audit.check_claude_code(root) if finding.path == "CLAUDE.md"]
+        self.assertEqual(2, len(messages), messages)
+        self.assertTrue(messages[0].startswith("Imports @links/out; "), messages)
+        self.assertTrue(messages[1].startswith("Import @links/in names a folder, "), messages)
 
     def test_an_import_holding_a_control_character_is_not_examined_and_is_named_escaped(self) -> None:
         # NUL raises ValueError from a stat, and ESC would reach the reader's terminal: neither path is probed, and
@@ -8331,13 +8528,13 @@ LINE_ENDS = ("\n", "\r\n", "\r")
 # each form, a form beside another line naming its path, and each change that breaks one of its conditions.
 FORM_ROWS: list[tuple[str, list[str], audit.ClaudeImports]] = [
     # The rows of the issues the gates were added for.
-    ("- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("\n- a\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("\n- a\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
     ('# Title\n<img src="logo.png">\n@AGENTS.md\n', [], audit.ClaudeImports([], ["AGENTS.md"], ["AGENTS.md"])),
     ("---\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("# Heading\n<span>\n@missed.md\n", [], audit.ClaudeImports([], ["missed.md"], ["missed.md"])),
-    ("- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("-\n-\t\nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("-\n-\t\nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
     # A form beside another line that names the same path.
     (
         "- \nRun `cat @x.md now`\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
@@ -8390,14 +8587,14 @@ FORM_ROWS: list[tuple[str, list[str], audit.ClaudeImports]] = [
     ("- \nRun `cat @x.md now`\nand `cat @x.md now`\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("# T\n<span>\n@x.md\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("- \nRun `cat @x.md now`\nsee @y.md\n", ["y.md"], audit.ClaudeImports([], ["x.md", "y.md"], ["x.md", "y.md"])),
-    ("- \nRun `cat @x.md now`\n\nSee @x.md.bak\n", ["x.md.bak"], audit.ClaudeImports(["x.md.bak"], ["x.md"], ["x.md"])),
+    ("- \nRun `cat @x.md now`\n\nSee @x.md.bak\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"], ["x.md.bak"])),
     # A list item's lazy line under a setext underline, after each marker.
-    ("* item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("+ item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("1. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("2) item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("999999999. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- `cat @a.md` item\nsee @b.md\n= \n", ["b.md"], audit.ClaudeImports([], ["a.md", "a.md`", "b.md"], ["b.md"])),
+    ("* item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("+ item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("1. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("2) item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("999999999. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- `cat @a.md` item\nsee @b.md\n= \n", ["b.md"], audit.ClaudeImports([], ["a.md", "b.md"], ["b.md"])),
     # A lone tag after each kind of heading or break.
     ("# T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("# T\n<br/>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
@@ -8422,31 +8619,31 @@ FORM_ROWS: list[tuple[str, list[str], audit.ClaudeImports]] = [
     (
         "1.\n2)\t\n+\nRun `cat @x.md` now\nthen @y.md\n",
         ["y.md"],
-        audit.ClaudeImports([], ["x.md", "x.md`", "y.md"], ["y.md"]),
+        audit.ClaudeImports([], ["x.md", "y.md"], ["y.md"]),
     ),
     # An item that breaks one condition of the setext form.
-    ("Text\n- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("  - item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat\t@x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- `cat @x.md` item\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` here\n===\t\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` here\n---\n", ["x.md`"], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` # here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` ~ here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` * here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` = here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` < here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` > here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` | here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` -- here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md` __ here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- item\nUse `cat @x.md`  here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("Text\n- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("  - item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat\t@x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- `cat @x.md` item\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` here\n===\t\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` here\n---\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` # here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` ~ here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` * here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` = here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` < here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` > here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` | here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` -- here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md` __ here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- item\nUse `cat @x.md`  here\n===\n", [], audit.ClaudeImports([], ["x.md"])),
     # A line after an empty item that breaks one condition of the form.
-    ("- a\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    (" - \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \n7 runs `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \nRun\t`cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("Text\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- a\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    (" - \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \n7 runs `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \nRun\t`cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("Text\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
     # A lone tag that breaks one condition of the form.
     ("Text\n***\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("Text\n<span>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
@@ -8467,7 +8664,7 @@ FORM_ROWS: list[tuple[str, list[str], audit.ClaudeImports]] = [
     ("# T\n<img alt='it's'>\n>@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("# T\n<span =x>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("# T\n<span =x>\n>@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
-    ("# T\n<span @x.md>\n@y.md\n", ["x.md>", "y.md"], audit.ClaudeImports([], ["x.md", "x.md>", "y.md"], ["y.md"])),
+    ("# T\n<span @x.md>\n@y.md\n", ["y.md"], audit.ClaudeImports([], ["x.md", "y.md"], ["y.md"])),
     # A raw text element's name after a heading.
     ("# T\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("# T\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
@@ -8505,36 +8702,36 @@ FORM_ROWS: list[tuple[str, list[str], audit.ClaudeImports]] = [
     ("# T\n<style>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     # A form in code, HTML, or a comment.
     ("```\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([])),
-    ("<pre>\n- item\nUse `cat @x.md` here\n===\n</pre>\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("<pre>\n- item\nUse `cat @x.md` here\n===\n</pre>\n", [], audit.ClaudeImports([], ["x.md"])),
     ("<!--\n# T\n<span>\n@x.md\n-->\n", [], audit.ClaudeImports([])),
-    ("<!-- c -->\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("<!-- c -->\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
     # Adjoining forms.
     (
         "- \nRun `cat @x.md` now\n\n- item\nUse `cat @y.md` here\n===\n",
         [],
-        audit.ClaudeImports([], ["x.md", "x.md`", "y.md", "y.md`"]),
+        audit.ClaudeImports([], ["x.md", "y.md"]),
     ),
     (
         "# T\n<span>\n@x.md\n\n- \nRun `cat @y.md` now\n",
         [],
-        audit.ClaudeImports([], ["x.md", "y.md", "y.md`"], ["x.md"]),
+        audit.ClaudeImports([], ["x.md", "y.md"], ["x.md"]),
     ),
     # A path read raw from a list item's code span, beside markup that may pair it otherwise.
     ("- \nRun @x.md now\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ("- \nRun `cat` @x.md now\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
-    ("- \nRun `cat @x.md` now\nsee [c\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \nRun `cat @x.md` now \\ ok\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \nRun `cat @x.md` now <b\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \nRun `cat @x.md` now [b\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \nRun `a` and `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
-    ("- \nRun ``cat @x.md`` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`", "x.md``"])),
-    ("- \nRun `cat @x.md` now\nsee `b` [c\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `cat @x.md` now\nsee [c\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \nRun `cat @x.md` now \\ ok\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \nRun `cat @x.md` now <b\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \nRun `cat @x.md` now [b\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \nRun `a` and `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("- \nRun ``cat @x.md`` now\n", [], audit.ClaudeImports([], ["x.md", "x.md``"])),
+    ("- \nRun `cat @x.md` now\nsee `b` [c\n", [], audit.ClaudeImports([], ["x.md"])),
     (
         "- item\nUse `cat @x.md` here\n===\n\n- \nRun `a` and `b` @y.md\n",
         ["y.md"],
-        audit.ClaudeImports([], ["x.md", "x.md`", "y.md"], ["y.md"]),
+        audit.ClaudeImports([], ["x.md", "y.md"], ["y.md"]),
     ),
-    ("- \nRun `cat\nnow @x.md` here\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `cat\nnow @x.md` here\n", [], audit.ClaudeImports([], ["x.md"])),
 ]
 
 # The forms front matter decides, each with what Claude Code loads and the reading, with line feeds or carriage returns
@@ -8545,18 +8742,18 @@ FRONT_MATTER_FORM_ROWS: list[
 ] = [
     (
         "---\n- item\nUse `cat --- @x.md` here\n===\n",
-        (["x.md`"], audit.ClaudeImports([], ["x.md", "x.md`"])),
-        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md"])),
+        ([], audit.ClaudeImports([], ["x.md"])),
     ),
     (
         "---\n\n- \nRun `cat --- @x.md` now\n",
-        (["x.md`"], audit.ClaudeImports(["x.md`"])),
-        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
+        ([], audit.ClaudeImports([], never=["x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md"])),
     ),
     (
         "---\n\n-\t\nRun `git log --- @x.md` now\n",
-        (["x.md`"], audit.ClaudeImports(["x.md`"])),
-        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
+        ([], audit.ClaudeImports([], never=["x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md"])),
     ),
     (
         '---\n\n# T\n<img src="logo.png">\n---\n>@x.md\n',
@@ -8575,8 +8772,8 @@ FRONT_MATTER_FORM_ROWS: list[
     ),
     (
         "\ufeff---\nk: v\n---\n\n- \nRun `cat @x.md` now\n",
-        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
-        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md"])),
+        ([], audit.ClaudeImports([], ["x.md"])),
     ),
 ]
 

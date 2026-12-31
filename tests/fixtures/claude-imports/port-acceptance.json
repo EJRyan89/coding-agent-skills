@@ -109,15 +109,11 @@
     },
     {
       "text": "-\n  Run `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "1.\n   Run `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- a\n<span>\n@x.md\n",
@@ -161,15 +157,12 @@
     },
     {
       "text": "> - a\n    # h `cat @h.md`\n",
-      "loads": [
-        "h.md`"
-      ]
+      "loads": []
     },
     {
       "text": "-\t@p.md\n>   ~~~\nUse `cat @x.md` here\n",
       "loads": [
-        "p.md",
-        "x.md`"
+        "p.md"
       ]
     },
     {
@@ -182,9 +175,7 @@
     },
     {
       "text": "---\na\nb `x --- @y.md` c\n",
-      "loads": [
-        "y.md`"
-      ]
+      "loads": []
     },
     {
       "text": "> Note\n\n*see @docs/a_b_c_d_e_f_g_h_i.md*\n",
@@ -243,9 +234,7 @@
     },
     {
       "text": "[see @x.md][r]\n\n> q\n[r]: /u\n",
-      "loads": [
-        "x.md][r]"
-      ]
+      "loads": []
     },
     {
       "text": "Intro @a.md\n\n> q\n\n@b.md\n",
@@ -263,9 +252,7 @@
     },
     {
       "text": "- a\n\ud83d\ude80x    y\nRun `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- a\n\ud83d\ude80    launch\nRun `cat @x.md` now\n",
@@ -277,9 +264,7 @@
     },
     {
       "text": "- a\n\ud83d\ude80\ud83d\ude80  ```\nRun `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "-  a\n\ud83d\ude80   # b\nRun `cat @x.md` now\n",
@@ -327,21 +312,15 @@
     },
     {
       "text": "- a\n<\u212a>\nRun `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- a\n<\u017f>\nRun `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "-  a\n\ud83d\ude80\ud83d\ude80 # b\nRun `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "<pre>\na</pre>b</pre>",
@@ -375,9 +354,7 @@
     },
     {
       "text": "[see @x.md](<x>\u0085)\n",
-      "loads": [
-        "x.md]("
-      ]
+      "loads": []
     },
     {
       "text": "[a](   \u0085@y)z)\n",
@@ -656,7 +633,7 @@
     {
       "text": ">d\n@d\\  \n <!--",
       "loads": [
-        "d "
+        "d"
       ]
     },
     {
@@ -1320,7 +1297,7 @@
     {
       "text": ">-     d\n  @d\\ ",
       "loads": [
-        "d "
+        "d"
       ]
     },
     {
@@ -2342,7 +2319,7 @@
     {
       "text": ">+ @d\\ \nh",
       "loads": [
-        "d "
+        "d"
       ]
     },
     {
@@ -3858,9 +3835,7 @@
     },
     {
       "text": "---\n- \n- # T\n- a\n\t- t\nUse `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "<!-- c -->\n</pre>\n===\n",
@@ -3896,9 +3871,7 @@
     },
     {
       "text": ">   - b\n   Run `cat @x.md` now\n# T\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "-\n<span>\n",
@@ -3996,7 +3969,6 @@
       "text": "1. \n- a\n@z.md\n  <!-- c -->\n`cat @y.md`\n  @w.md\n",
       "loads": [
         "z.md",
-        "y.md`",
         "w.md"
       ]
     },
@@ -4076,9 +4048,7 @@
     },
     {
       "text": "* s\n`cat @y.md`\n- \n",
-      "loads": [
-        "y.md`"
-      ]
+      "loads": []
     },
     {
       "text": "\n- # T\n2. x\n\t- t\n* s\n",
@@ -4201,9 +4171,7 @@
     },
     {
       "text": "2. x\n`cat @y.md`\n",
-      "loads": [
-        "y.md`"
-      ]
+      "loads": []
     },
     {
       "text": "text @u.md\n```\n    \n  <!-- c -->\n",
@@ -4280,9 +4248,7 @@
     },
     {
       "text": "[a]: /u\n2. x\n    \n   Run `cat @x.md` now\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "  - c\n  \n- # T\n- a\n- # T\n",
@@ -4370,9 +4336,7 @@
     },
     {
       "text": "- \n  - c\n   Run `cat @x.md` now\n\n[a]: /u\n* s\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "> - a\n>   - b\n[a]: /u\n2. x\n",
@@ -4406,9 +4370,7 @@
     },
     {
       "text": "  - c\n</pre>\nUse `cat @x.md` now\n- \n```\n> q\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "```\n\n```\n- a\n-\n<!-- c -->\n",
@@ -4491,7 +4453,6 @@
     {
       "text": "* s\n   Run `cat @x.md` now\n>@v.md\n>\n",
       "loads": [
-        "x.md`",
         "v.md"
       ]
     },
@@ -4570,9 +4531,7 @@
     },
     {
       "text": "+ m\nUse `cat @x.md` now\n  \n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "\t\n<!-- c -->\n===\n1. \n</pre>\n",
@@ -4815,9 +4774,7 @@
     },
     {
       "text": ">   - b\nTitle\nUse `cat @x.md` now\n>\n<!-- c -->\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "</span>\n- # T\n\n1. \n</pre>\n   \n",
@@ -4885,9 +4842,7 @@
     },
     {
       "text": "> q\n-\n- # T\n   Run `cat @x.md` now\n<div>\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "</span>\n- a\n",
@@ -5197,7 +5152,9 @@
     },
     {
       "text": "\ufeff\n\t     >---  \n   \tRun @p1.md `x`\n---\t\n  10. ``` x \t\n    >?>\n\t\t2)  \t >- \tRun @p2.md `x`\n",
-      "loads": []
+      "loads": [
+        "p1.md"
+      ]
     },
     {
       "text": " <span>x</span> @p1.md\n\t  x @p2.md  \n\t    - 2. 1)  \t*see @p3.md*\n \t1)\t  > a @p4.md\n   -- \n\t    2)\t =\t\n x y\n",
@@ -5326,7 +5283,6 @@
     {
       "text": "\t [a]: @p1.md\n    1. >\t2)    x @p2.md  \n\t  1.   *see @p3.md*\n-  \tx @p4.md  \n     *see @p5.md*\n    1.\t Use `cat @p6.md now`\n",
       "loads": [
-        "p5.md*",
         "p5.md"
       ]
     },
@@ -5449,7 +5405,7 @@
     {
       "text": "  ===  \n- - -\n  \u0085 \n  \t 1234567890.\t > <!--\n  \t>  > a\n     @p1.md\\  \n",
       "loads": [
-        "p1.md "
+        "p1.md"
       ]
     },
     {
@@ -5488,7 +5444,6 @@
     {
       "text": "\tItem\n 0. 10.\t\t 2)\t x @p1.md  \n   *see @p2.md*\nUse `cat @p3.md now`\n \n\t\n",
       "loads": [
-        "p2.md*",
         "p3.md",
         "p2.md"
       ]
@@ -5862,7 +5817,7 @@
       "loads": [
         "p1.md",
         "p2.md",
-        "p3.md "
+        "p3.md"
       ]
     },
     {
@@ -5892,8 +5847,6 @@
     {
       "text": "   >>  1234567890. \t-\t\nUse `cat @p1.md now`\n  \t > 1)\tUse `cat @p2.md now`\n123456789.  +\n\t*see @p3.md*\n     *see @p4.md*\n   10.  10. [a]: @p5.md\n",
       "loads": [
-        "p3.md*",
-        "p4.md*",
         "p3.md",
         "p4.md"
       ]
@@ -6599,7 +6552,6 @@
       "loads": [
         "p1.md",
         "p2.md",
-        "p4.md*",
         "p4.md",
         "p5.md"
       ]
@@ -6608,9 +6560,7 @@
       "text": "  -     <!-- @p1.md -->\n[a]: @p2.md\n```x`y\n> - ==\n>      x @p3.md  \n>     *see @p4.md*\n\n>  + </style>\n>    *see @p5.md*\n\t@p6.md\n",
       "loads": [
         "p3.md",
-        "p4.md*",
         "p4.md",
-        "p5.md*",
         "p6.md",
         "p5.md"
       ]
@@ -6657,7 +6607,6 @@
     {
       "text": "0. *see @p1.md*\n   x y\n\tRun @p2.md `x`\n   m\n[a]: @p3.md\n\u2028\n* +   \n \n  a\n",
       "loads": [
-        "p1.md*",
         "p2.md",
         "p3.md",
         "p1.md"
@@ -7082,7 +7031,6 @@
       "text": "1. x @p1.md  \n        *see @p2.md*\n",
       "loads": [
         "p1.md",
-        "p2.md*",
         "p2.md"
       ]
     },
@@ -7135,7 +7083,6 @@
         "p1.md",
         "p2.md",
         "p3.md",
-        "p4.md*",
         "p5.md",
         "p4.md"
       ]
@@ -7220,7 +7167,6 @@
       "text": " *\t- - -\t\nx y\n\t`a` @p1.md\n     *see @p2.md*\n-    [a]: @p3.md\n          [a]: @p4.md\n",
       "loads": [
         "p1.md",
-        "p2.md*",
         "p2.md"
       ]
     },
@@ -7369,7 +7315,6 @@
     {
       "text": "1. \n \n   \n -\n >    - \t*see @p1.md*\n > \t\t*see @p2.md*\n  -    a @p3.md\n\t\t\t+ # h @p4.md\n> + <span>x</span> @p5.md\n\t",
       "loads": [
-        "p2.md*",
         "p2.md",
         "p3.md",
         "p4.md",
@@ -7396,7 +7341,6 @@
       "loads": [
         "p1.md",
         "p2.md",
-        "p3.md*",
         "p3.md",
         "p4.md"
       ]
@@ -7783,7 +7727,6 @@
       "loads": [
         "p1.md",
         "p2.md",
-        "p3.md*",
         "p4.md",
         "p5.md",
         "p3.md"
@@ -8128,7 +8071,6 @@
     {
       "text": "-  *see @p1.md*\n",
       "loads": [
-        "p1.md*",
         "p1.md"
       ]
     },
@@ -8236,7 +8178,6 @@
     {
       "text": " [a]: @p1.md\n0. *see @p2.md*\n\n****\nItem\n <!X>\n <b>\n> @p3.md\n",
       "loads": [
-        "p2.md*",
         "p2.md",
         "p3.md"
       ]
@@ -8440,7 +8381,7 @@
       "text": "  @p1.md\n @p2.md\\ \t\n2)    Item \n0. \t----\t\n\tx @p3.md  \n   \t\ta\n-  \n  1)  ---- \n\t\t---\n\t\tb\n\t\t\t</textarea>  \n\t\tUse `cat @p4.md now`\n",
       "loads": [
         "p1.md",
-        "p2.md ",
+        "p2.md",
         "p3.md",
         "p4.md"
       ]
@@ -8469,7 +8410,6 @@
       "text": "   >  1234567890.\t_ _ _ \n\t\tx @dir-1/file_1.v2.md  \t\n   2.\t text\n\t  *see @dir-2/file_2.v2.md*\n  \t[@x_y_z_3_w_v_u_t_s_r.md]\n   @snake_4_case.md\n",
       "loads": [
         "dir-1/file_1.v2.md",
-        "dir-2/file_2.v2.md*",
         "snake_4_case.md",
         "dir-2/file_2.v2.md"
       ]
@@ -8488,7 +8428,6 @@
     {
       "text": "\t+  *  123456789. [@p\\_1.md]\r@dir-2/file_2.v2.md*\r    2)        + x @dir-3/file_3.v2.md  \r <meta>\rb\r\r",
       "loads": [
-        "dir-2/file_2.v2.md*",
         "dir-3/file_3.v2.md"
       ]
     },
@@ -8578,7 +8517,6 @@
     {
       "text": "+\n\t\tb\n\t_see @dir-1/file_1.v2.md_\n\t </span>\n",
       "loads": [
-        "dir-1/file_1.v2.md_",
         "dir-1/file_1.v2.md"
       ]
     },
@@ -8632,10 +8570,7 @@
     },
     {
       "text": ">\t>  @x_y_z_1_w_v_u_t_s_r.md*\n   @snake_2_case.md*\n =  \n",
-      "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md*",
-        "snake_2_case.md*"
-      ]
+      "loads": []
     },
     {
       "text": "\t [@x_y_z_1_w_v_u_t_s_r.md]\n\t  2.\t\tm\n\t\t> *see @2024_notes/2.md*\n   \t``` x\n",
@@ -8683,7 +8618,6 @@
     {
       "text": "   10.   m\r\t\t_see @deep/a_1/b_2/c_3/d_4/e_5.md_\t \r  </textarea>\r  \tUse `cat @dir-2/file_2.v2.md now`\r",
       "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md_",
         "dir-2/file_2.v2.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
@@ -8763,7 +8697,6 @@
       "loads": [
         "x_y_z_2_w_v_u_t_s_r.md",
         "p",
-        "snake_3_case.md.",
         "2024_notes/4.md"
       ]
     },
@@ -8817,7 +8750,7 @@
     {
       "text": "@x_y_z_1_w_v_u_t_s_r.md\\ \n\t123456789.  ``\n\t  > > *see @x_y_z_2_w_v_u_t_s_r.md* x\n",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md ",
+        "x_y_z_1_w_v_u_t_s_r.md",
         "x_y_z_2_w_v_u_t_s_r.md"
       ]
     },
@@ -8837,7 +8770,6 @@
     {
       "text": "      * \t<!DOCTYPE html>\n    > 1)    <div\n    Item\n    --- \t \n  * text\n\t  > > - -  - *see @snake_1_case.md*\n   \t  1234567890.        ><span>\n",
       "loads": [
-        "snake_1_case.md*",
         "snake_1_case.md"
       ]
     },
@@ -8864,7 +8796,6 @@
     {
       "text": "\t- *see @dir-1/file_1.v2.md*\n > - *see @2024_notes/2.md*\n     @deep/a_1/b_2/c_3/d_4/e_5.md\t\n",
       "loads": [
-        "2024_notes/2.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md",
         "2024_notes/2.md"
       ]
@@ -8872,7 +8803,6 @@
     {
       "text": "- *see @dir-1/file_1.v2.md*\n \t>>  2. c -->",
       "loads": [
-        "dir-1/file_1.v2.md*",
         "dir-1/file_1.v2.md"
       ]
     },
@@ -8913,8 +8843,7 @@
     {
       "text": " > *    ==\r    @snake_1_case.md\n   \t123456789.    2. \n <span>\n       * \t1.  text\n   see @2024_notes/2.md.",
       "loads": [
-        "snake_1_case.md",
-        "2024_notes/2.md."
+        "snake_1_case.md"
       ]
     },
     {
@@ -8933,7 +8862,6 @@
       "text": "2.  Run @snake_1_case.md `x`\n   1) *see @snake_2_case.md* x\n \u00a0\n>>   0.  \t# h\n  1.       > 1) \n\t  <script>",
       "loads": [
         "snake_1_case.md",
-        "snake_2_case.md*",
         "snake_2_case.md"
       ]
     },
@@ -9049,7 +8977,6 @@
       "text": "**@a__b__1.md**\n  \tUse `cat @snake_2_case.md now`\n\t\t10. a\n   2)\t <script>\n     ~~~~\n    see @docs/a_b_c_d_e_f_g_h_i_3.md.\n\t_see @docs/a_b_c_d_e_f_g_h_i_4.md_\n",
       "loads": [
         "a__b__1.md",
-        "docs/a_b_c_d_e_f_g_h_i_3.md.",
         "docs/a_b_c_d_e_f_g_h_i_4.md"
       ]
     },
@@ -9107,9 +9034,7 @@
     },
     {
       "text": "\tm\nsee @p1.md.\n ****\n   \t>   *\t    >\t\n",
-      "loads": [
-        "p1.md."
-      ]
+      "loads": []
     },
     {
       "text": "-  \t[a]: @p1.md\n \t## h ##\n = = \t\n + ****\t\n(@docs/a_b_c_d_e_f_g_h_i_2.md)\n\t\t  0.  \t    >>Item\n",
@@ -9166,7 +9091,6 @@
     {
       "text": "  10.  + \r\n     *see @dir-1/file_1.v2.md* x\r\n Run @deep/a_1/b_2/c_3/d_4/e_5.md `x`\r\n",
       "loads": [
-        "dir-1/file_1.v2.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md",
         "dir-1/file_1.v2.md"
       ]
@@ -9208,9 +9132,7 @@
     },
     {
       "text": "  \t0. \t@dir-1/file_1.v2.md\n\t\t==\n@x_y_z_2_w_v_u_t_s_r.md*\n",
-      "loads": [
-        "x_y_z_2_w_v_u_t_s_r.md*"
-      ]
+      "loads": []
     },
     {
       "text": " \t   10. \n   ****\n\t  -\t  1234567890.  \t``\n       >   10.     **@dir-1/file_1.v2.md**\n    >-- \n",
@@ -9264,7 +9186,6 @@
     {
       "text": "\t \n b\n\t###### x\n\ufeff\n     > >     >===\n   1) see @snake_1_case.md.\n `a` @a__b__2.md\n",
       "loads": [
-        "snake_1_case.md.",
         "a__b__2.md"
       ]
     },
@@ -9275,8 +9196,7 @@
     {
       "text": "   \t1)\t  > \n\t\t>0.\t -\t-\t- \n   = =\t\n \t  123456789.    *see @x_y_z_1_w_v_u_t_s_r.md* x\n     m\n   1234567890.    @a__b__2.md*\n",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md",
-        "a__b__2.md*"
+        "x_y_z_1_w_v_u_t_s_r.md"
       ]
     },
     {
@@ -9290,7 +9210,6 @@
     {
       "text": "\t\t *      #h\n- *see @a__b__1.md*\n \t+      1)     --  \n\u000b\n \t 0.\t\n\t 123456789. @p\\_2.md\n",
       "loads": [
-        "a__b__1.md*",
         "a__b__1.md",
         "p"
       ]
@@ -9366,7 +9285,6 @@
     {
       "text": " + \t<!-- c -->\n    a\n    *see @2024_notes/1.md*\n   \t1234567890.\t  1.\t\t- \n\ufeff\n",
       "loads": [
-        "2024_notes/1.md*",
         "2024_notes/1.md"
       ]
     },
@@ -9425,7 +9343,6 @@
     {
       "text": "      >  2)   > \n\t  <!--\n  2) > \t\n\t @snake_1_case.md*\n>\t\n    <b>x</b> @2024_notes/2.md\n   \t**@p3.md**\n",
       "loads": [
-        "snake_1_case.md*",
         "p3.md"
       ]
     },
@@ -9555,8 +9472,7 @@
     {
       "text": "  \t10.  -- -\n*see @p\\_1.md*\n    see @snake_2_case.md.\n",
       "loads": [
-        "p",
-        "snake_2_case.md."
+        "p"
       ]
     },
     {
@@ -9635,7 +9551,6 @@
     {
       "text": "     >   *      a\n\t\t___\t\t\n- *see @x_y_z_1_w_v_u_t_s_r.md*\n",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md*",
         "x_y_z_1_w_v_u_t_s_r.md"
       ]
     },
@@ -9684,7 +9599,6 @@
       "text": "   2) - \n \t   2.      \u001c\n   -\t@x_y_z_1_w_v_u_t_s_r.md\\\n    - *see @2024_notes/2.md*\n     - \n  > *see @p\\_3.md*\n   \t-\t-\t-\n",
       "loads": [
         "x_y_z_1_w_v_u_t_s_r.md",
-        "2024_notes/2.md*",
         "2024_notes/2.md",
         "p"
       ]
@@ -9699,7 +9613,6 @@
     {
       "text": " \t123456789.  \t1)     - *see @2024_notes/1.md*\r\n   \t1.\t    0.      Run @p\\_2.md `x`\r\n   - *see @x_y_z_3_w_v_u_t_s_r.md*\r\n\t\t2. \r\n     <img src=l.png>\r\n",
       "loads": [
-        "x_y_z_3_w_v_u_t_s_r.md*",
         "x_y_z_3_w_v_u_t_s_r.md"
       ]
     },
@@ -9722,8 +9635,7 @@
     {
       "text": "   + # h @p\\_1.md\n>  >\t-     *\t*\t* \n   \t>\t<b>x</b> @snake_2_case.md\n0.       *\n   1.    see @snake_3_case.md.\n\t  _\t_\t_\n",
       "loads": [
-        "p",
-        "snake_3_case.md."
+        "p"
       ]
     },
     {
@@ -9760,9 +9672,7 @@
     },
     {
       "text": "   >>=  \n\t  see @a__b__1.md.\n0.\t#\n",
-      "loads": [
-        "a__b__1.md."
-      ]
+      "loads": []
     },
     {
       "text": "\t   1)         0.\t _see @snake_1_case.md_\n  Run @snake_2_case.md `x`",
@@ -9819,7 +9729,6 @@
     {
       "text": "     # h @p\\_1.md\n +\t\t  10.\t > <pre>\n  \n\t\t   2)    -   ==  \n- *see @a__b__2.md*\n   <!-- @a__b__3.md -->\n  1)   1234567890.    - \t<pre>\n",
       "loads": [
-        "a__b__2.md*",
         "a__b__2.md"
       ]
     },
@@ -9906,7 +9815,6 @@
     {
       "text": "   \t<span>x</span> @p\\_1.md\t\n>>1.     >#\n\t>  *\t\t> *see @deep/a_1/b_2/c_3/d_4/e_5.md*\n10.\t```x`y\n       -       1)     ###### x\n >> - *see @docs/a_b_c_d_e_f_g_h_i_3.md*\n   > @x_y_z_4_w_v_u_t_s_r.md\\\n",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_3.md*",
         "x_y_z_4_w_v_u_t_s_r.md",
         "docs/a_b_c_d_e_f_g_h_i_3.md"
       ]
@@ -9917,9 +9825,7 @@
     },
     {
       "text": "\t Item\n\t  b\n  1) \t>0.\t\tm\n \t@dir-1/file_1.v2.md*\n=-\n ####### h\n>  > text\n",
-      "loads": [
-        "dir-1/file_1.v2.md*"
-      ]
+      "loads": []
     },
     {
       "text": "  \t(@a__b__1.md)\n>\t   + ~~~\n\t _ _ _\n\t \n    ~~\n",
@@ -9976,7 +9882,6 @@
     {
       "text": " \t>  >~~~\n\t\ta @snake_1_case.md  \nsee @deep/a_1/b_2/c_3/d_4/e_5.md.\n\t # h @snake_3_case.md \n   \tItem\n  1) \tsee @a__b__4.md.\n\t **@p5.md**\n",
       "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md.",
         "snake_3_case.md",
         "p5.md"
       ]
@@ -10005,7 +9910,6 @@
     {
       "text": "b\n> 2) - \tItem\n> = \n1. - *see @docs/a_b_c_d_e_f_g_h_i_1.md*\n> 1)    #\n> > *see @p2.md*\n> \t    = \n      ~~\n",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md*",
         "docs/a_b_c_d_e_f_g_h_i_1.md",
         "p2.md"
       ]
@@ -10020,14 +9924,12 @@
       "text": " 1.  <prex> \t\n~~\n      [a]: @dir-1/file_1.v2.md\n\t _see @docs/a_b_c_d_e_f_g_h_i_2.md_\n\t",
       "loads": [
         "dir-1/file_1.v2.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md_",
         "docs/a_b_c_d_e_f_g_h_i_2.md"
       ]
     },
     {
       "text": "> -   see @a__b__1.md.\n> ```\n    *see @p\\_2.md*\n+  Run @x_y_z_3_w_v_u_t_s_r.md `x`\n_ _ _\t\n \n1) #\th\n",
       "loads": [
-        "a__b__1.md.",
         "x_y_z_3_w_v_u_t_s_r.md"
       ]
     },
@@ -10042,14 +9944,12 @@
     {
       "text": "0.\t===\t\n \t\u1680\n[@x_y_z_1_w_v_u_t_s_r.md]\n - - *see @x_y_z_2_w_v_u_t_s_r.md*\n\t\n \u00a0\n   1) <div>\n",
       "loads": [
-        "x_y_z_2_w_v_u_t_s_r.md*",
         "x_y_z_2_w_v_u_t_s_r.md"
       ]
     },
     {
       "text": " [a]: @x_y_z_1_w_v_u_t_s_r.md\n2)  <DIV> \n\t\t#h\n-   =- \n\t\t\u1680\n   \t\t*see @p2.md*\n\t\n****\n",
       "loads": [
-        "p2.md*",
         "p2.md"
       ]
     },
@@ -10057,7 +9957,6 @@
       "text": ">1. Item\n>        [a]: @snake_1_case.md\n\t*see @deep/a_1/b_2/c_3/d_4/e_5.md*\n>       ~~~\n>    #h\na\n\t<![CDATA[x]]>\n<x-y>\nUse `cat @x_y_z_3_w_v_u_t_s_r.md now`\n(@2024_notes/4.md)\t \n  > *see @snake_5_case.md*\n *\t*\t*\t*\n  \t\ta @a__b__6.md\n",
       "loads": [
         "snake_1_case.md",
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md",
         "snake_5_case.md"
       ]
@@ -10156,16 +10055,13 @@
     {
       "text": "\n>  1.\t\n> \t    =-\t\n>* a\n>      -\t\u00a0\n\t\t1.\tRun @2024_notes/1.md `x`\n>  1. **@snake_2_case.md**\n    ## h ##\n>      (@deep/a_1/b_2/c_3/d_4/e_5.md)\n> \t_see @x_y_z_4_w_v_u_t_s_r.md_\n",
       "loads": [
-        "x_y_z_4_w_v_u_t_s_r.md_",
         "snake_2_case.md",
         "x_y_z_4_w_v_u_t_s_r.md"
       ]
     },
     {
       "text": "-\n    see @docs/a_b_c_d_e_f_g_h_i_1.md.\n 2)     *\t*\t*\n\n1.\t````\n  2)\t\n           \u0085\t \n",
-      "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md."
-      ]
+      "loads": []
     },
     {
       "text": "<!-- @dir-1/file_1.v2.md -->\n [@2024_notes/2.md]",
@@ -10182,7 +10078,6 @@
       "loads": [
         "p",
         "x_y_z_2_w_v_u_t_s_r.md",
-        "p3.md_",
         "p3.md"
       ]
     },
@@ -10209,8 +10104,7 @@
     {
       "text": "2)  # h\n   1)\tm\n<!DOCTYPE html>\n \n--\n--\n __@p\\_1.md__\n@p2.md*\n",
       "loads": [
-        "p",
-        "p2.md*"
+        "p"
       ]
     },
     {
@@ -10265,7 +10159,6 @@
       "text": " >    0. <div\t>\nb\n<!X>\n<span>\nUse `cat @dir-1/file_1.v2.md now`\n*see @2024_notes/2.md*\n text\n-\t\n\t # h\n~~~\n= =\t\n",
       "loads": [
         "dir-1/file_1.v2.md",
-        "2024_notes/2.md*",
         "2024_notes/2.md"
       ]
     },
@@ -10278,7 +10171,6 @@
     {
       "text": "  0.  \t \n\t\n###### x\n>1.  _see @dir-1/file_1.v2.md_\na @dir-2/file_2.v2.md\nUse `cat @a__b__3.md now`\n   <!-- c -->\n<b/>\n> >@p4.md",
       "loads": [
-        "dir-1/file_1.v2.md_",
         "dir-2/file_2.v2.md",
         "a__b__3.md",
         "dir-1/file_1.v2.md"
@@ -10299,7 +10191,6 @@
     {
       "text": "  - *see @deep/a_1/b_2/c_3/d_4/e_5.md*\n `a` @2024_notes/2.md\nb\n <b>\n <a href=\"x\">\n@p3.md\n  @docs/a_b_c_d_e_f_g_h_i_4.md*\nUse `cat @snake_5_case.md now`\n",
       "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "2024_notes/2.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
@@ -10313,7 +10204,6 @@
     {
       "text": "0.   \u3000\r\n   \t   </script>\r\n   **@2024_notes/1.md**\r\n\t    see @p2.md.\r\n \t\t+ \t \t\r\n @dir-3/file_3.v2.md\\\r\n=\r\n  a @snake_4_case.md\u00a0\r\n",
       "loads": [
-        "p2.md.",
         "2024_notes/1.md",
         "dir-3/file_3.v2.md",
         "snake_4_case.md"
@@ -10354,11 +10244,8 @@
     {
       "text": "2) *see @p1.md*\n  1) see @dir-2/file_2.v2.md.\n\t\ta @deep/a_1/b_2/c_3/d_4/e_5.md\n\t see @a__b__4.md.\t\n       * * *\n",
       "loads": [
-        "p1.md*",
         "p1.md",
-        "dir-2/file_2.v2.md.",
-        "deep/a_1/b_2/c_3/d_4/e_5.md",
-        "a__b__4.md."
+        "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
     {
@@ -10371,7 +10258,6 @@
       "text": "1)\tx y\r\t   x @p1.md  \r  \r1.    *see @docs/a_b_c_d_e_f_g_h_i_2.md*\r\t\t  Item\r",
       "loads": [
         "p1.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md*",
         "docs/a_b_c_d_e_f_g_h_i_2.md"
       ]
     },
@@ -10395,7 +10281,6 @@
       "text": "   1) m\n\n@docs/a_b_c_d_e_f_g_h_i_1.md\\\n        Item\n\t@docs/a_b_c_d_e_f_g_h_i_2.md*\n  <b>x</b> @snake_3_case.md\n [a]: @dir-4/file_4.v2.md\u00a0\n",
       "loads": [
         "docs/a_b_c_d_e_f_g_h_i_1.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md*",
         "snake_3_case.md",
         "dir-4/file_4.v2.md"
       ]
@@ -10418,7 +10303,6 @@
         "docs/a_b_c_d_e_f_g_h_i_1.md",
         "docs/a_b_c_d_e_f_g_h_i_2.md",
         "p3.md",
-        "a__b__4.md*",
         "a__b__4.md",
         "dir-5/file_5.v2.md"
       ]
@@ -10468,8 +10352,7 @@
     {
       "text": "text\n\t<!DOCTYPE html>\n <b/>\n- @a__b__1.md\n-     <script>\n\t\tRun @a__b__2.md `x`\n<hr>\n<a href=\"x\">\n- @x_y_z_3_w_v_u_t_s_r.md\n *\ttext\n\nsee @x_y_z_4_w_v_u_t_s_r.md.\n    #\th\n  \t\t\n",
       "loads": [
-        "a__b__1.md",
-        "x_y_z_4_w_v_u_t_s_r.md."
+        "a__b__1.md"
       ]
     },
     {
@@ -10500,7 +10383,6 @@
     {
       "text": ">\t1.  _see @x_y_z_1_w_v_u_t_s_r.md_\n>\t      >\n0.  \n ---\n       \t\n\u3000\n",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md_",
         "x_y_z_1_w_v_u_t_s_r.md"
       ]
     },
@@ -10523,7 +10405,6 @@
     {
       "text": "  -   \ufeff\n- see @x_y_z_1_w_v_u_t_s_r.md.\n`a` @snake_2_case.md\n~~~ x`y\n\t_\t_\t_\nx y\n2)   ==\t\n   \t - - -\t\n\t     Run @2024_notes/3.md `x`\n\t  x y\n   \t      2) --- \t \n  *see @dir-4/file_4.v2.md* x\n  <!-- @x_y_z_5_w_v_u_t_s_r.md -->\n",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md.",
         "snake_2_case.md"
       ]
     },
@@ -10541,7 +10422,6 @@
       "text": "-  <?x ?>\n\tUse `cat @dir-1/file_1.v2.md now`\n*see @x_y_z_2_w_v_u_t_s_r.md* x\n> *see @dir-3/file_3.v2.md*\n 0.\n       <!-- @p\\_4.md -->\t\n\t\t=-\t\n",
       "loads": [
         "dir-1/file_1.v2.md",
-        "x_y_z_2_w_v_u_t_s_r.md*",
         "x_y_z_2_w_v_u_t_s_r.md",
         "dir-3/file_3.v2.md"
       ]
@@ -10569,16 +10449,13 @@
     {
       "text": "+ \r\n \t@2024_notes/1.md\r\n\t\t\r\n\t@dir-2/file_2.v2.md*\r\n---  \r\n#h\r\n",
       "loads": [
-        "2024_notes/1.md",
-        "dir-2/file_2.v2.md*"
+        "2024_notes/1.md"
       ]
     },
     {
       "text": "*  \t\n  + \t--\t\n=-   \n       ~~\n+ *see @2024_notes/1.md* x\n?>\n  - *see @docs/a_b_c_d_e_f_g_h_i_2.md*\n# h @2024_notes/3.md\n     __@dir-4/file_4.v2.md__\n  # h @deep/a_1/b_2/c_3/d_4/e_5.md\n- - -\n",
       "loads": [
-        "2024_notes/1.md*",
         "2024_notes/1.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md*",
         "docs/a_b_c_d_e_f_g_h_i_2.md",
         "2024_notes/3.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
@@ -10587,9 +10464,7 @@
     {
       "text": " 1.   2)     </span>\n     @docs/a_b_c_d_e_f_g_h_i_1.md*\n``\n>\t1. a @docs/a_b_c_d_e_f_g_h_i_2.md\n>\t\t\n   2)     <div\t>\n>\t \n 1. \t(@dir-3/file_3.v2.md)\n        @snake_4_case.md\n    2)\t@snake_5_case.md*\n\n \n",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md*",
-        "docs/a_b_c_d_e_f_g_h_i_2.md",
-        "snake_5_case.md*"
+        "docs/a_b_c_d_e_f_g_h_i_2.md"
       ]
     },
     {
@@ -10599,14 +10474,12 @@
     {
       "text": "> 2.   **@p1.md**\n> #\n\t \n1.    ---\n         #\n\t\tsee @docs/a_b_c_d_e_f_g_h_i_2.md.\n####### h\n \t\t~~~ x`y",
       "loads": [
-        "p1.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md."
+        "p1.md"
       ]
     },
     {
       "text": "  - *see @a__b__1.md*\r  [@dir-2/file_2.v2.md]\r>\t  * ==\r>\t\t\r>\t    Run @x_y_z_3_w_v_u_t_s_r.md `x`\r>\t      +\t---\r  \t\tItem",
       "loads": [
-        "a__b__1.md*",
         "a__b__1.md",
         "x_y_z_3_w_v_u_t_s_r.md"
       ]
@@ -10623,9 +10496,7 @@
     },
     {
       "text": "  2.   == \n \t\n+ [@x_y_z_1_w_v_u_t_s_r.md]\n\t# h\n\t***\n see @p2.md.\n",
-      "loads": [
-        "p2.md."
-      ]
+      "loads": []
     },
     {
       "text": "- - -\n> -    # h @p1.md \t\n",
@@ -10636,7 +10507,6 @@
     {
       "text": " @a__b__1.md*\n b\n *see @a__b__2.md* x\n a\n",
       "loads": [
-        "a__b__1.md*",
         "a__b__2.md"
       ]
     },
@@ -10644,7 +10514,6 @@
       "text": ">\t1)   m\r>\t(@a__b__1.md)\r>\t \t\t @a__b__2.md\\\r   **@dir-3/file_3.v2.md**\r  (@p\\_4.md)\r*see @deep/a_1/b_2/c_3/d_4/e_5.md*\r",
       "loads": [
         "a__b__2.md",
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "dir-3/file_3.v2.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
@@ -10677,7 +10546,6 @@
     {
       "text": "1) --  \n@p1.md*\n       <b>x</b> @dir-2/file_2.v2.md\n  \t(@x_y_z_3_w_v_u_t_s_r.md)\n ````\ntext\n <pre>x</pre>\n   </div>\n- @a__b__4.md\n>\t   2) > *see @dir-5/file_5.v2.md*  \n>\t           <b>x</b> @2024_notes/6.md\n<?\n>\t         *see @p7.md*\n>\t0.   \n",
       "loads": [
-        "p1.md*",
         "dir-2/file_2.v2.md"
       ]
     },
@@ -10714,14 +10582,12 @@
     {
       "text": "  0.   *see @2024_notes/1.md* x\n2.\t\u1680\n",
       "loads": [
-        "2024_notes/1.md*",
         "2024_notes/1.md"
       ]
     },
     {
       "text": ">>\t2.\tItem\n>>\t_see @a__b__1.md_\n  + Item\n    # h @p2.md\n  2.\t\u00a0\n= =\n \t\t  Item\n\t   2)   x y\n- a @deep/a_1/b_2/c_3/d_4/e_5.md\n   ___\t\t\n\n     a\n\n",
       "loads": [
-        "a__b__1.md_",
         "a__b__1.md",
         "p2.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
@@ -10754,7 +10620,6 @@
         "2024_notes/1.md",
         "a__b__3.md",
         "snake_4_case.md",
-        "docs/a_b_c_d_e_f_g_h_i_5.md*",
         "docs/a_b_c_d_e_f_g_h_i_5.md"
       ]
     },
@@ -10766,7 +10631,6 @@
       "text": " @dir-1/file_1.v2.md\n  * ~~~~\n         -   - \n\t\n        ``\n@docs/a_b_c_d_e_f_g_h_i_2.md*\n @deep/a_1/b_2/c_3/d_4/e_5.md\nItem\n<?x?>\n   <b/>\n@2024_notes/4.md\n",
       "loads": [
         "dir-1/file_1.v2.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md",
         "2024_notes/4.md"
       ]
@@ -10803,8 +10667,7 @@
       "text": " **@docs/a_b_c_d_e_f_g_h_i_1.md**\n Item\n[a]: @x_y_z_2_w_v_u_t_s_r.md\n>  1. see @dir-3/file_3.v2.md.\n> -->\n>  \n",
       "loads": [
         "docs/a_b_c_d_e_f_g_h_i_1.md",
-        "x_y_z_2_w_v_u_t_s_r.md",
-        "dir-3/file_3.v2.md."
+        "x_y_z_2_w_v_u_t_s_r.md"
       ]
     },
     {
@@ -10816,9 +10679,7 @@
     },
     {
       "text": "(@a__b__1.md)\n+ see @dir-2/file_2.v2.md.\n?>\nm\n\t\n",
-      "loads": [
-        "dir-2/file_2.v2.md."
-      ]
+      "loads": []
     },
     {
       "text": " * **@2024_notes/1.md**\n       @dir-2/file_2.v2.md\\\n \n      Run @x_y_z_3_w_v_u_t_s_r.md `x`\n-    <!-- @snake_4_case.md -->\n      #\th\n\t\t\t</b >\n\n",
@@ -10837,7 +10698,6 @@
       "loads": [
         "a__b__2.md",
         "a__b__3.md",
-        "snake_4_case.md_",
         "snake_4_case.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
@@ -10852,7 +10712,6 @@
     {
       "text": "- - @docs/a_b_c_d_e_f_g_h_i_1.md*\n\t> *see @x_y_z_2_w_v_u_t_s_r.md*\n  \t- # h @snake_3_case.md  \n   \t ****\n\n",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md*",
         "x_y_z_2_w_v_u_t_s_r.md",
         "snake_3_case.md"
       ]
@@ -10860,7 +10719,6 @@
     {
       "text": "- *see @deep/a_1/b_2/c_3/d_4/e_5.md*\n [@deep/a_1/b_2/c_3/d_4/e_5.md]\n",
       "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
@@ -10923,9 +10781,7 @@
     },
     {
       "text": "2. - \t<span>x</span> @a__b__1.md\n     @docs/a_b_c_d_e_f_g_h_i_2.md*\n\t\n",
-      "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_2.md*"
-      ]
+      "loads": []
     },
     {
       "text": "   </div>\n<b/>\n@snake_1_case.md\n> 0. ---\n  = \n",
@@ -10947,7 +10803,6 @@
     {
       "text": "2) see @x_y_z_1_w_v_u_t_s_r.md.\r @p\\_2.md*\r= =\t\r Item\r",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md.",
         "p"
       ]
     },
@@ -10978,7 +10833,6 @@
       "loads": [
         "dir-1/file_1.v2.md",
         "docs/a_b_c_d_e_f_g_h_i_2.md",
-        "docs/a_b_c_d_e_f_g_h_i_3.md_",
         "docs/a_b_c_d_e_f_g_h_i_3.md"
       ]
     },
@@ -10986,7 +10840,6 @@
       "text": "1.    a @deep/a_1/b_2/c_3/d_4/e_5.md\r      _see @2024_notes/2.md_\r   \t\t(@a__b__3.md)\r\t  = =\r  <!-- @deep/a_1/b_2/c_3/d_4/e_5.md -->\r>>2.\t\r>>\t\t<table>  ",
       "loads": [
         "deep/a_1/b_2/c_3/d_4/e_5.md",
-        "2024_notes/2.md_",
         "2024_notes/2.md"
       ]
     },
@@ -11021,7 +10874,6 @@
     {
       "text": " > +  _see @a__b__1.md_\n > `a` @p2.md\n2. \t__@a__b__3.md__\n      x y\n\t  Item\n\t\t~~~ x`y\n*   __@docs/a_b_c_d_e_f_g_h_i_4.md__\n<!-- @p\\_5.md -->\n",
       "loads": [
-        "a__b__1.md_",
         "p2.md",
         "a__b__1.md",
         "docs/a_b_c_d_e_f_g_h_i_4.md"
@@ -11047,7 +10899,6 @@
     {
       "text": " see @2024_notes/1.md.\r\n*see @deep/a_1/b_2/c_3/d_4/e_5.md*\r\n  2)    ==\t",
       "loads": [
-        "2024_notes/1.md.",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
@@ -11111,7 +10962,6 @@
     {
       "text": ">    + (@a__b__1.md)\n>       *see @dir-2/file_2.v2.md* x\n\t\n",
       "loads": [
-        "dir-2/file_2.v2.md*",
         "dir-2/file_2.v2.md"
       ]
     },
@@ -11134,15 +10984,13 @@
     {
       "text": "  2.   _see @x_y_z_1_w_v_u_t_s_r.md_\t \n\n",
       "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md_",
         "x_y_z_1_w_v_u_t_s_r.md"
       ]
     },
     {
       "text": "  @docs/a_b_c_d_e_f_g_h_i_1.md\\\n  @2024_notes/2.md*\n",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md",
-        "2024_notes/2.md*"
+        "docs/a_b_c_d_e_f_g_h_i_1.md"
       ]
     },
     {
@@ -11154,7 +11002,6 @@
     {
       "text": ">   *   a\n* \ufeff\n      @dir-1/file_1.v2.md*\n \n0. 1. (@p2.md)\n *see @deep/a_1/b_2/c_3/d_4/e_5.md*\u00a0\n_\t_\t_\n\tRun @a__b__4.md `x`\t\n\t\n",
       "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md",
         "a__b__4.md"
       ]
@@ -11174,9 +11021,7 @@
     },
     {
       "text": " 2.   ## h ##\n  see @p1.md.\n###### x\n",
-      "loads": [
-        "p1.md."
-      ]
+      "loads": []
     },
     {
       "text": "   1)  \n\n       Use `cat @p1.md now`\n       > *see @p2.md*\n\n +     @p\\_3.md\n          - *see @p4.md* x\n\t\t\t<x-y>\n   1. \n~~~\n",
@@ -11191,7 +11036,6 @@
     {
       "text": "  2. = =\r\n  \t    2) ==\r\n \t\t\t-\t-\t-\r\n- *see @deep/a_1/b_2/c_3/d_4/e_5.md*\r\n\r\nx @deep/a_1/b_2/c_3/d_4/e_5.md  \r\n",
       "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
@@ -11199,7 +11043,6 @@
       "text": ">\t  1) ## h ##\n>\t \n>\t       text\n  (@deep/a_1/b_2/c_3/d_4/e_5.md)\n  1.     x y\n@2024_notes/2.md\\\n   +   *see @x_y_z_3_w_v_u_t_s_r.md* x  \n       ]]>\n\t \n       @deep/a_1/b_2/c_3/d_4/e_5.md\\\n",
       "loads": [
         "2024_notes/2.md",
-        "x_y_z_3_w_v_u_t_s_r.md*",
         "x_y_z_3_w_v_u_t_s_r.md",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
@@ -11220,8 +11063,7 @@
     {
       "text": "x y\n\t<x-y> \t\n   <b>\n- @dir-1/file_1.v2.md\n 2.\n=-\n  \t####### h\n  <![CDATA[\n**** \n  @deep/a_1/b_2/c_3/d_4/e_5.md*\n- \t- *see @deep/a_1/b_2/c_3/d_4/e_5.md*\n       (@a__b__4.md)\n    (@p5.md)\n",
       "loads": [
-        "dir-1/file_1.v2.md",
-        "deep/a_1/b_2/c_3/d_4/e_5.md*"
+        "dir-1/file_1.v2.md"
       ]
     },
     {
@@ -11252,15 +11094,12 @@
       "text": "  - </textarea>\n\t  <pre\t>\n#\th\n b\n<span>x</span> @snake_1_case.md\n0.   @x_y_z_2_w_v_u_t_s_r.md*\n         * * *\t\n     a @docs/a_b_c_d_e_f_g_h_i_3.md\nm\n   \t m\n",
       "loads": [
         "snake_1_case.md",
-        "x_y_z_2_w_v_u_t_s_r.md*",
         "docs/a_b_c_d_e_f_g_h_i_3.md"
       ]
     },
     {
       "text": "see @deep/a_1/b_2/c_3/d_4/e_5.md.\n* see @deep/a_1/b_2/c_3/d_4/e_5.md.\n  \n",
-      "loads": [
-        "deep/a_1/b_2/c_3/d_4/e_5.md."
-      ]
+      "loads": []
     },
     {
       "text": "  x @a__b__1.md  \r\n  Run @x_y_z_2_w_v_u_t_s_r.md `x`\r\n--",
@@ -11272,8 +11111,7 @@
     {
       "text": "  -     __@p1.md__\n>   1.\n>       m\n>_\t_\t_\t\n> \t \u0085\n  - \t# h @x_y_z_2_w_v_u_t_s_r.md\n    **@a__b__3.md**\n         ####### h\n>  1.  @docs/a_b_c_d_e_f_g_h_i_4.md*\n>\u200a\n",
       "loads": [
-        "a__b__3.md",
-        "docs/a_b_c_d_e_f_g_h_i_4.md*"
+        "a__b__3.md"
       ]
     },
     {
@@ -11291,9 +11129,7 @@
     },
     {
       "text": "\u0085\n***\n   *     x y\n         =-\t\n  see @x_y_z_1_w_v_u_t_s_r.md.",
-      "loads": [
-        "x_y_z_1_w_v_u_t_s_r.md."
-      ]
+      "loads": []
     },
     {
       "text": "\nb\n   <x-y>\n <x-y>\n@p1.md\n",
@@ -11333,14 +11169,12 @@
       "text": ">-  ----\t\u00a0\n>Use `cat @p1.md now`\n- \n>see @x_y_z_2_w_v_u_t_s_r.md.\n># h @p3.md\n",
       "loads": [
         "p1.md",
-        "x_y_z_2_w_v_u_t_s_r.md.",
         "p3.md"
       ]
     },
     {
       "text": "  2.\t```x`y\n 1. _see @docs/a_b_c_d_e_f_g_h_i_1.md_\n   <!DOCTYPE html>\n__@dir-2/file_2.v2.md__\n   \t2)  _\t_\t_ \n\t\t```\n",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md_",
         "docs/a_b_c_d_e_f_g_h_i_1.md",
         "dir-2/file_2.v2.md"
       ]
@@ -11349,7 +11183,6 @@
       "text": ">\t 2.  </b\t>\n  text\n>- @a__b__1.md\\\n>\t\t*\t*\t*\t\n>\t\n>     *see @dir-2/file_2.v2.md* x\n>       ```x`y\n   0. ~~\n      2) \tx @p3.md  \n",
       "loads": [
         "a__b__1.md",
-        "dir-2/file_2.v2.md*",
         "dir-2/file_2.v2.md"
       ]
     },
@@ -11365,10 +11198,8 @@
     {
       "text": "> +\t\n #\th\n   1)\t- *see @dir-1/file_1.v2.md*\n\t\u00a0\n*see @p2.md*\n         Item\n@p3.md*\n1.     _see @p\\_4.md_\n",
       "loads": [
-        "dir-1/file_1.v2.md*",
         "dir-1/file_1.v2.md",
-        "p2.md",
-        "p3.md*"
+        "p2.md"
       ]
     },
     {
@@ -11422,7 +11253,6 @@
     {
       "text": "  - <p>\n  \n\t\t--\n      \u3000\n     - *see @snake_1_case.md*\n****",
       "loads": [
-        "snake_1_case.md*",
         "snake_1_case.md"
       ]
     },
@@ -11438,7 +11268,6 @@
       "text": "  - x @2024_notes/1.md  \r> -\t- *see @snake_2_case.md*\r> \t\r>     =- \r  a @snake_3_case.md\r>\t> -   text\r>\t>  -     ---\r",
       "loads": [
         "2024_notes/1.md",
-        "snake_2_case.md*",
         "snake_2_case.md",
         "snake_3_case.md"
       ]
@@ -11463,9 +11292,7 @@
     },
     {
       "text": "* * *\n  2)\t@p1.md*\n\n         b\n     b\n [@docs/a_b_c_d_e_f_g_h_i_2.md]\n****\n",
-      "loads": [
-        "p1.md*"
-      ]
+      "loads": []
     },
     {
       "text": ">   + </b >\n>   *** \n>        _see @dir-1/file_1.v2.md_\n\t<b>x</b> @x_y_z_2_w_v_u_t_s_r.md\nm\n -  </style>\n\t\n -\n\t\t=\t\n",
@@ -11473,9 +11300,7 @@
     },
     {
       "text": " see @p1.md.\n*\t#h\n    b\n\n > + \t<img src=l.png>\n",
-      "loads": [
-        "p1.md."
-      ]
+      "loads": []
     },
     {
       "text": "+     - *see @p\\_1.md*\n\u00a0\n\n",
@@ -11532,9 +11357,7 @@
     },
     {
       "text": "+\t===\t\n see @dir-1/file_1.v2.md.\n(@x_y_z_2_w_v_u_t_s_r.md)\n  2)     -\t-\t- \n# h\n\t\n",
-      "loads": [
-        "dir-1/file_1.v2.md."
-      ]
+      "loads": []
     },
     {
       "text": "*     <img src=l.png>\r   <x-y>\r   <a href=\"x\">\r- @a__b__1.md\r1)\t\r a @dir-2/file_2.v2.md\r(@docs/a_b_c_d_e_f_g_h_i_3.md)\r\t<span>x</span> @2024_notes/4.md\r   <div\t>\r",
@@ -11558,7 +11381,6 @@
       "text": "  - \t# h @deep/a_1/b_2/c_3/d_4/e_5.md\r\n         text\r\n  \t\t````\r\n \tUse `cat @2024_notes/2.md now` \t\r\n -    *see @deep/a_1/b_2/c_3/d_4/e_5.md* x\r\n    <x-y>\r\n    1. \r\n \t\r\n",
       "loads": [
         "2024_notes/2.md",
-        "deep/a_1/b_2/c_3/d_4/e_5.md*",
         "deep/a_1/b_2/c_3/d_4/e_5.md"
       ]
     },
@@ -11576,7 +11398,6 @@
     {
       "text": "1.\t\n- - - \n****\n   +\tsee @dir-1/file_1.v2.md.\n **@p\\_2.md** \nRun @dir-3/file_3.v2.md `x`\n",
       "loads": [
-        "dir-1/file_1.v2.md.",
         "dir-3/file_3.v2.md",
         "p"
       ]
@@ -11612,7 +11433,6 @@
       "text": "+   > *see @2024_notes/1.md*\n \n *  = =\t\n\t\t--- \n      m\n         *see @dir-2/file_2.v2.md* x\n- \t<b/>\n  \t    \u2028\n\t <div>\n    ===  \n",
       "loads": [
         "2024_notes/1.md",
-        "dir-2/file_2.v2.md*",
         "dir-2/file_2.v2.md"
       ]
     },
@@ -11652,7 +11472,6 @@
     {
       "text": ">+     ==\t\n>      Use `cat @p\\_1.md now`  \n>\t  -- \n\t\t<!--\n1.    _see @p2.md_\n     \n          # h @x_y_z_3_w_v_u_t_s_r.md\n\n",
       "loads": [
-        "p2.md_",
         "p2.md"
       ]
     },
@@ -11692,8 +11511,7 @@
     {
       "text": "  # h @dir-1/file_1.v2.md\nsee @deep/a_1/b_2/c_3/d_4/e_5.md.\n >   -\n > Use `cat @snake_3_case.md now`\n >    *     ~~~ x`y\n>* <span\t>\n",
       "loads": [
-        "dir-1/file_1.v2.md",
-        "deep/a_1/b_2/c_3/d_4/e_5.md."
+        "dir-1/file_1.v2.md"
       ]
     },
     {
@@ -11720,8 +11538,7 @@
     {
       "text": "   2)   <span>x</span> @p1.md\n``\n  @docs/a_b_c_d_e_f_g_h_i_2.md*  \nm\n",
       "loads": [
-        "p1.md",
-        "docs/a_b_c_d_e_f_g_h_i_2.md*"
+        "p1.md"
       ]
     },
     {
@@ -11745,7 +11562,6 @@
       "text": " > 1) > *see @2024_notes/1.md*\r\n > \t_ _ _\t\r\n >    \t  @deep/a_1/b_2/c_3/d_4/e_5.md\r\n   1) \r\n  +   - *see @x_y_z_3_w_v_u_t_s_r.md*\r\n \t    ## h ##\r\n    ## h ##\r\n          > *see @deep/a_1/b_2/c_3/d_4/e_5.md*\r\n",
       "loads": [
         "2024_notes/1.md",
-        "x_y_z_3_w_v_u_t_s_r.md*",
         "x_y_z_3_w_v_u_t_s_r.md"
       ]
     },
@@ -11756,9 +11572,7 @@
     {
       "text": "0.    <table>\n@docs/a_b_c_d_e_f_g_h_i_1.md*\n[a]: @a__b__2.md\n  @a__b__3.md*\n > *see @p\\_4.md*\n  x @x_y_z_5_w_v_u_t_s_r.md  \t",
       "loads": [
-        "docs/a_b_c_d_e_f_g_h_i_1.md*",
         "a__b__2.md",
-        "a__b__3.md*",
         "p",
         "x_y_z_5_w_v_u_t_s_r.md"
       ]
@@ -11822,13 +11636,9 @@
       "text": "1) </script>\n  \t\t<!---->\n\t<prex>\n\t+ __@deep/a_1/b_2/c_3/d_4/e_5.md__\n----\n1. text\n   *see @x_y_z_2_w_v_u_t_s_r.md*\n   - *see @snake_3_case.md*\n*see @2024_notes/4.md* x\n> 0.  *see @snake_5_case.md* x\n> \t",
       "loads": [
         "deep/a_1/b_2/c_3/d_4/e_5.md",
-        "x_y_z_2_w_v_u_t_s_r.md*",
         "x_y_z_2_w_v_u_t_s_r.md",
-        "snake_3_case.md*",
-        "2024_notes/4.md*",
         "snake_3_case.md",
         "2024_notes/4.md",
-        "snake_5_case.md*",
         "snake_5_case.md"
       ]
     },
@@ -11839,7 +11649,6 @@
     {
       "text": " > 1. _see @snake_1_case.md_\n >  \n\t\t@dir-2/file_2.v2.md*\n\t   - *see @2024_notes/3.md*\n[a]: @deep/a_1/b_2/c_3/d_4/e_5.md\n>\t - \n>\t      Use `cat @p\\_5.md now`\n#\n>\t       ~~\n  1. 1.\t_\t_\t_ \n      # h @p\\_6.md\n         <!-- @deep/a_1/b_2/c_3/d_4/e_5.md -->\n~~~~\n\t </div>",
       "loads": [
-        "snake_1_case.md_",
         "snake_1_case.md",
         "p"
       ]
@@ -11917,9 +11726,7 @@
     },
     {
       "text": "# Title\n<span @x.md>\n",
-      "loads": [
-        "x.md>"
-      ]
+      "loads": []
     },
     {
       "text": "# Title\n<span a=\"1\"b>\n@x.md\n",
@@ -12007,9 +11814,7 @@
     },
     {
       "text": "- item\nUse `cat @x.md` here\n===\n    more `cat @y.md` x\n",
-      "loads": [
-        "y.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- a\n\n- item\nUse `cat @x.md` here\n===\n",
@@ -12292,8 +12097,7 @@
       "text": "Text @t.md\n\n- - -\n<i class=x>\nUse <!-- </span> \\ ===\n\n\n\n10. a @x.md `` `` @w.md`\n\" \\@z.md\n=",
       "loads": [
         "t.md",
-        "x.md",
-        "w.md`"
+        "x.md"
       ]
     },
     {
@@ -12351,8 +12155,7 @@
     {
       "text": "\n+ '&amp;\n(\n`cat @q.md`\n==== \n@y.md \\@z.md @w.md` # ``\nUse\n3)\t\n`k` <x>   \n\n",
       "loads": [
-        "y.md",
-        "w.md`"
+        "y.md"
       ]
     },
     {
@@ -12368,9 +12171,7 @@
     {
       "text": "---\n\n- `k`@y.md|\n`cat @q.md`-->\\@z.md\n===\n\n* `cat @q.md` Run @y.md @y.md \"q\n@p.md(note\n== \n\n",
       "loads": [
-        "y.md|",
-        "y.md",
-        "p.md(note"
+        "y.md"
       ]
     },
     {
@@ -12417,7 +12218,6 @@
       "text": "\n+ Use (note 'q &amp; @w.md`\n`cat @q.md` &amp;\n== \n> q @g.md\n\n---\n<img src=\"l.png\">\n\n",
       "loads": [
         "w.md",
-        "q.md`",
         "g.md"
       ]
     },
@@ -12444,8 +12244,7 @@
     {
       "text": "10. Use\n( \\ `@v.md\n'``\n=  \n@y.md   `cat @x.md` --> #\n`a [l](@l.md) @y.md \\` \\@z.md",
       "loads": [
-        "y.md",
-        "x.md`"
+        "y.md"
       ]
     },
     {
@@ -12465,9 +12264,6 @@
     {
       "text": "```\n```\n999999999. Z\na --> <span> `c` \"q\n=\n'q`cat @x.md`@y.md'q\"q\n\n- @p.mdUse\na @y.md\nRun\\@y.md`c`\n@p.md x `` \\` \\`\n====  \n",
       "loads": [
-        "x.md`@y.md'q\"q",
-        "y.md'q\"q",
-        "p.mdUse",
         "y.md",
         "p.md"
       ]
@@ -12477,8 +12273,7 @@
       "loads": [
         "hh.md",
         "y.md",
-        "g.md",
-        "w.md`"
+        "g.md"
       ]
     },
     {
@@ -12500,16 +12295,13 @@
     },
     {
       "text": "\n2) '\na @w.md`\n==\n<div>\n\n___\n<a href='x'>\n@x.md ===\na\n\n",
-      "loads": [
-        "w.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- item @i.md\n\n10. ( | ``\nUse@w.md`@w.md`<x>\nUseRunsee|\n==== \n    code @k.md\n\n999999999. Z\n\" @w.md`\n==\n",
       "loads": [
         "i.md",
-        "k.md",
-        "w.md`"
+        "k.md"
       ]
     },
     {
@@ -12524,9 +12316,7 @@
     },
     {
       "text": "\n* Run &amp; 'q\n@p.md'q\"qUse\n==  \n\n1. \nZUse\n",
-      "loads": [
-        "p.md'q\"qUse"
-      ]
+      "loads": []
     },
     {
       "text": "    code @k.md\n\n* `cat @q.md` a\n`k`@y.md\n`k`\n= \n\n- a    @w.md`\nZ\n@p.md  \n'@w.md`<a href='@h.md'>-->\n===  \n",
@@ -12567,8 +12357,7 @@
       "text": "Text @t.md\n\n2)\nUse `@v.md\nUse | `@v.md &amp; -->\n\n10. `cat @q.md`\n`k`\na\n=  \n'q\nUse @w.md` \\@z.md\n",
       "loads": [
         "t.md",
-        "v.md",
-        "w.md`"
+        "v.md"
       ]
     },
     {
@@ -12617,7 +12406,6 @@
       "loads": [
         "g.md",
         "hh.md",
-        "w.md`",
         "x.md"
       ]
     },
@@ -12644,8 +12432,7 @@
       "text": "> q @g.md\n\n1. a 'q @x.md\n( Run &amp; x &amp;\nZ x\nZ\n====\n\n[r]: @ref.md\n\n1. \nRun === see <a href='@h.md'>\n(Run<!-- @c.md -->[r]\nZ \\@z.md @w.md`\n",
       "loads": [
         "g.md",
-        "x.md",
-        "w.md`"
+        "x.md"
       ]
     },
     {
@@ -12708,9 +12495,7 @@
     {
       "text": "1. one\n\n* Use_u @u.md_a\n`k`\n===  \n(note    'q ` (note\nx @y.md </span> `cat @x.md` #",
       "loads": [
-        "u.md_a",
-        "y.md",
-        "x.md`"
+        "y.md"
       ]
     },
     {
@@ -12722,9 +12507,7 @@
       "loads": [
         "p.md",
         "v.md",
-        "u.md_",
         "c.md",
-        "x.md`",
         "u.md"
       ]
     },
@@ -12759,7 +12542,6 @@
     {
       "text": "\n2) Run Run @w.md` @y.md\nRun (note\n== \n",
       "loads": [
-        "w.md`",
         "y.md"
       ]
     },
@@ -12796,21 +12578,18 @@
       "text": "- '`\n@p.md\na&amp;\n====  \nText @t.md\n\n999999999. a 'q `@v.md\n`cat @q.md`\n=\n\n",
       "loads": [
         "p.md",
-        "t.md",
-        "q.md`"
+        "t.md"
       ]
     },
     {
       "text": "[r]: @ref.md\n\n2) Run @w.md`\nUse @y.md\nRun\n=\n-\n1.\n`cat @q.md` `cat @x.md` \"q --- ``\na [r] |\n\na",
       "loads": [
-        "w.md`",
         "y.md"
       ]
     },
     {
       "text": "[r]: @ref.md\n\n1. @p.mdb`[r]`c`\n`k` [l](@l.md)\n==\n@x.md\n`c` \"q\n\n\n999999999. Run\n@p.md `a -->\nZ [r] (note\n==\n\n",
       "loads": [
-        "p.mdb",
         "x.md",
         "p.md"
       ]
@@ -12835,9 +12614,7 @@
     },
     {
       "text": "    code @k.md\n\n* Z\n@p.mdx&amp;\n`cat @q.md`\nUse\n== \n\n",
-      "loads": [
-        "p.mdx&amp;"
-      ]
+      "loads": []
     },
     {
       "text": "10. Z\n'\n`k` 'q _u @u.md_ \"q\n== \n\n*\n1. \n' === Run\nZ\n`k`\n[r]: @ref.md\n\n",
@@ -12864,14 +12641,11 @@
     },
     {
       "text": "10. `k`\\a_u @u.md_\na\na\n`cat @q.md`\n===  \n\nsee<x>(note",
-      "loads": [
-        "u.md_"
-      ]
+      "loads": []
     },
     {
       "text": "10. a\n`k`\n==\n\n1.\n2)\n`cat @q.md`\n1. one\n@y.md[l](@l.md)-->\n",
       "loads": [
-        "y.md[l](@l.md)-->",
         "y.md"
       ]
     },
@@ -12955,15 +12729,12 @@
     {
       "text": "-->\n\n* `cat @q.md`\n( 'q @w.md` (note\n===  \n</pre>\nsee <!-- @x.md | `@v.md\n",
       "loads": [
-        "w.md`",
         "x.md"
       ]
     },
     {
       "text": "---\n\n+ (@y.md\n`cat @q.md`\n`cat @q.md`\"q\nUse_u @u.md_``&amp;\n===\n\n",
-      "loads": [
-        "u.md_``&amp;"
-      ]
+      "loads": []
     },
     {
       "text": "\n* (\nZ @y.md\n====\n",
@@ -13001,10 +12772,7 @@
     },
     {
       "text": "\n2) a `@v.md `cat @x.md` a Run\n@p.mda\n====  \n",
-      "loads": [
-        "x.md`",
-        "p.mda"
-      ]
+      "loads": []
     },
     {
       "text": "> q @g.md\n\n2) Z `c` -->\n`cat @q.md`\n=\n\n\n1. `cat @q.md` Run @y.md\n(`a[l](@l.md)`cat @x.md`\\`\n\"\n==== \n\n",
@@ -13022,15 +12790,13 @@
       "text": "\n+ Use @x.md\nRunx@y.md\n==  \n`c`    \"q `cat @x.md` @y.md\n\n",
       "loads": [
         "x.md",
-        "x.md`",
         "y.md"
       ]
     },
     {
       "text": "\n* \" @x.md @w.md` @x.md\n( [r]\n===\n\na`cat @x.md`<x>\n",
       "loads": [
-        "x.md",
-        "w.md`"
+        "x.md"
       ]
     },
     {
@@ -13052,7 +12818,6 @@
     {
       "text": "```\n```\n\n* `k`'q_u @u.md_\n(\na Use\n@p.md\n=== \n\n\n#\n<a href='x'>\n(\n~~~\nUse Use\n\n",
       "loads": [
-        "u.md_",
         "p.md"
       ]
     },
@@ -13063,8 +12828,7 @@
     {
       "text": "1. one\n\n2) Run Run b`\na@w.md`&amp;\n==  \n*\n-\nZ [r] @w.md` ---\n`cat @q.md`\n\n",
       "loads": [
-        "w.md",
-        "q.md`"
+        "w.md"
       ]
     },
     {
@@ -13112,9 +12876,7 @@
     },
     {
       "text": "\n- a x @w.md`\nRun\n====\n\n",
-      "loads": [
-        "w.md`"
-      ]
+      "loads": []
     },
     {
       "text": "\n\n10. \" `cat @x.md` \"q\n(\n\" a\n`k`x\\@z.md\n====\n\n'q    `a (note ~~\n\n",
@@ -13130,8 +12892,6 @@
       "text": "\n* Z \\` Use @w.md` [l](@l.md)\n\"`cat @x.md`[l](@l.md)Run_u @u.md_\n===  \nText @t.md\nx`c`",
       "loads": [
         "w.md",
-        "x.md`",
-        "u.md_",
         "t.md"
       ]
     },
@@ -13237,8 +12997,7 @@
     {
       "text": "> q @g.md\n\n2) '\n`cat @q.md`    <!-- @c.md -->\n\" @w.md` **s** [l](@l.md)\n==  \n-->\n\n- - -\n</span> \n@p.md\n@p.md-->\n",
       "loads": [
-        "g.md",
-        "w.md`"
+        "g.md"
       ]
     },
     {
@@ -13272,8 +13031,7 @@
     {
       "text": "\n1. \n1. \n`k`\n( b` (note `cat @x.md`   \n`cat @q.md`  Run-->\n\n\n#\n<a href='x'> \n`cat @q.md` \\@z.md\n'q\n\n",
       "loads": [
-        "x.md",
-        "q.md`"
+        "x.md"
       ]
     },
     {
@@ -13387,8 +13145,7 @@
       "text": "Text @t.md\n\n***\n<p2>\nRun\n---\n\n* `k`@w.md`===``\n`k` <x> `cat @x.md`\nRun `` ===\n'\n=  \n\n",
       "loads": [
         "t.md",
-        "w.md",
-        "x.md`"
+        "w.md"
       ]
     },
     {
@@ -13405,9 +13162,7 @@
       "text": "\n___\n</span>\na @y.md [l](@l.md) <a href='@h.md'>\nUse#`a\n\n999999999. @p.md*em @e.md*<a href='@h.md'><x>\n@p.md`_u @u.md_<a href='@h.md'>``\n====\n\n",
       "loads": [
         "p.md",
-        "e.md",
-        "p.md`_u",
-        "u.md_"
+        "e.md"
       ]
     },
     {
@@ -13482,7 +13237,6 @@
     {
       "text": "999999999. a `\n@p.md \"q `` -->\n' &amp;\nUse<!--@w.md`\n===\n`a _u @u.md_ &amp; `c` &amp;\nText @t.md\n\n***\n<p2>\n@p.md(noteUsex\n\n",
       "loads": [
-        "u.md_",
         "t.md"
       ]
     },
@@ -13540,9 +13294,7 @@
     },
     {
       "text": "-->\n\n## T `cat @hc.md`\n<x-y a=b> \na <span> x `c` 'q\n`c`\n\n@y.md@x.md~~\n\n",
-      "loads": [
-        "y.md@x.md~~"
-      ]
+      "loads": []
     },
     {
       "text": "\n***\n</span>\n```\n```\n\n***\n<custom data-a=\"1\" />\n\n",
@@ -13611,9 +13363,7 @@
     },
     {
       "text": "<div>\n\n***\n<span>\n\"q&amp;\\`~~@x.md\n`cat @q.md` \"q\n***\n<x-y a=b> \n\n`a `cat @x.md`\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "\n###### x\n<br/> \n\"q --> b` \"q \\\nText @t.md\n\n999999999. @p.md <!-- @c.md --> </span> `a `\n' @x.md `cat @x.md` |\n'@x.md `\n\"\"q\n===  \n\n",
@@ -13678,8 +13428,7 @@
         "p.md",
         "v.md",
         "g.md",
-        "y.md",
-        "w.md`"
+        "y.md"
       ]
     },
     {
@@ -13742,9 +13491,7 @@
     },
     {
       "text": "\n2)\n@p.mdb`===\n\n* * *\n<a href='x'>\n`cat @q.md`|@y.md\n\n\n",
-      "loads": [
-        "p.mdb`==="
-      ]
+      "loads": []
     },
     {
       "text": "Text @t.md\n\n- \n- \nUse [r] `\n@p.md @x.md <!-- &amp;\n# T @hh.md\n<b>\n@y.md*em @e.md*'q\n\n",
@@ -13811,7 +13558,6 @@
       "loads": [
         "p.md",
         "w.md",
-        "x.md`",
         "y.md"
       ]
     },
@@ -13914,9 +13660,7 @@
       "text": "999999999. a <!-- @c.md --> @x.md `cat @x.md` <!-- @c.md -->\nZ |\n`cat @q.md` <x>\n' @x.md -->\n==== \n'q _u @u.md_ <span>\nx _u @u.md_ <!-- @c.md --> \\@z.md @w.md`\n\n\n## T `cat @hc.md`\n<br/> \n\n",
       "loads": [
         "x.md",
-        "u.md_",
         "c.md",
-        "w.md`",
         "u.md"
       ]
     },
@@ -14022,9 +13766,7 @@
     },
     {
       "text": "1. one\n\n1.\n1.\n`k` `cat @x.md` a `\n`cat @q.md` \\@z.md\nRun\n",
-      "loads": [
-        "q.md`"
-      ]
+      "loads": []
     },
     {
       "text": "# H @hh.md\n\n-\n`cat @q.md`\n@p.md\n\n<!--\n\n- \n\" <span> a # #\nZ<!--  \n`k` @x.md @y.md",
@@ -14093,7 +13835,6 @@
     {
       "text": "\n\n2)\n*\n`cat @q.md```**s** \n```\n```\n@x.md\n\n2)\n-\t\nZ (note ``\n@p.md<!-- @c.md -->a#<!-- @c.md -->\n`cat @q.md``ax@y.mdUse",
       "loads": [
-        "q.md```",
         "x.md"
       ]
     },
@@ -14141,7 +13882,6 @@
     {
       "text": "+ Run @w.md`   [l](@l.md)\n@p.md\n@p.md <span> <x> \\@z.md |\n===\n\n-\n1.\nUse\na `` \\@z.md\n(<a href='@h.md'>[r]`cat @x.md`\n",
       "loads": [
-        "w.md`",
         "p.md"
       ]
     },
@@ -14152,7 +13892,6 @@
     {
       "text": "\n+ \n+ \n( \"q \\@z.md\n' 'q <!--\n' |\n</pre>\n-\t\n1.\nUse **s** **s** <span>\n`cat @q.md` see @w.md` <span> @x.md\nUse ~~ <!-- <x>\n",
       "loads": [
-        "w.md`",
         "x.md"
       ]
     },
@@ -14173,8 +13912,7 @@
     {
       "text": "---\n\n+ \n1.\nZ`aRun@w.md`\na `` <a href='@h.md'> @y.md @w.md`\n\nsee `@v.md \"q\n<!--\n\n## T `cat @hc.md`\n<b>\nx *em @e.md*\nx\n",
       "loads": [
-        "y.md",
-        "w.md`"
+        "y.md"
       ]
     },
     {
@@ -14253,7 +13991,6 @@
       "text": "\n1.\n1. \n' @y.md @w.md`\nRun\na *em @e.md* | <span>",
       "loads": [
         "y.md",
-        "w.md`",
         "e.md"
       ]
     },
@@ -14396,8 +14133,7 @@
       "text": "1) \n999999999.\n's `cat @u.md`'\nx \\`@n.md` y\n\"q `@v.md`\"\nx <span>\u3000`@o.md`</span>\n<?x\n<span>\n",
       "loads": [
         "n.md",
-        "v.md",
-        "o.md`"
+        "v.md"
       ]
     },
     {
@@ -14441,15 +14177,12 @@
     },
     {
       "text": "-\n1. \nZ_u @u.md_Use\n\n",
-      "loads": [
-        "u.md_Use"
-      ]
+      "loads": []
     },
     {
       "text": "-\r\n1.\r\n2) \r\n`cat @t.md` x\r\nb\r\n[l]: @d.md\r\nsee @z.m\u3000d",
       "loads": [
-        "d.md",
-        "z.m"
+        "d.md"
       ]
     },
     {
@@ -14471,9 +14204,7 @@
     },
     {
       "text": "---\n\n- \n`cat @q.md` @w.md` see \\@z.md Use\n(note\na 'q `` x **s**\n\n",
-      "loads": [
-        "w.md`"
-      ]
+      "loads": []
     },
     {
       "text": "\n-\nZ\n\" (note \\@z.md\n`cat @q.md` see [r] ` *em @e.md*\n<!--\n\n***\n</span> \n\nRun\n\n",
@@ -14521,21 +14252,17 @@
     {
       "text": "1. one\n\n2)\nZ\nRun<a href='@h.md'>`a\n`cat @q.md` @y.md x    @y.md\n2)\n-\t\nUse # *em @e.md*   _u @u.md_\nRun <span> --> <span> @x.md\nZUse_u @u.md_\n",
       "loads": [
-        "q.md`",
         "y.md",
         "e.md",
         "u.md",
-        "x.md",
-        "u.md_"
+        "x.md"
       ]
     },
     {
       "text": "---\n+ \n3)\t\n\"   \\` **s** <!-- @c.md -->\na <span> 'q <span>\n@p.md\n\n</pre>\n\n-\t\n1. \n\" | @w.md` -->\n`cat @q.md``cat @x.md`\\\n",
       "loads": [
         "p.md",
-        "w.md",
-        "q.md``cat",
-        "x.md`"
+        "w.md"
       ]
     },
     {
@@ -14545,7 +14272,6 @@
     {
       "text": "\n- \n-\t\nUse 'q Use `a #\n\" `cat @x.md` x @y.md \"q\n\n> q @g.md\n\n- \na**s**'q &amp;\n\n\n",
       "loads": [
-        "x.md`",
         "y.md",
         "g.md"
       ]
@@ -14553,8 +14279,7 @@
     {
       "text": "1.\n-\t\nUse | --- *em @e.md*\nZ === [r]\n1. @p.md``  Run\n(\n\"\nZ (note x\n==== \n\n",
       "loads": [
-        "e.md",
-        "p.md``"
+        "e.md"
       ]
     },
     {
@@ -14593,15 +14318,11 @@
     },
     {
       "text": "1. one\n\n+ Use a [l](@l.md) <a href='@h.md'>\n\" <span> see\n(\na\n= \n'q [l](@l.md) --- <x> -->\n\"qUsea\n\n1.\nRun b`\n\" # Run `cat @x.md`\n---\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "1.\n\" @w.md`\n```\n@x.md `cat @x.md` \\` \\` \"q\n<!--\n+ Use\n' x ~~ [l](@l.md)  \nRun \\` <x> @y.md ~~\n=== \n<!--",
-      "loads": [
-        "w.md`"
-      ]
+      "loads": []
     },
     {
       "text": "[r]: @ref.md\n\n+ \n( # -->\n`cat @q.md` &amp; <!-- (note\n\n@x.md `a\nText @t.md\n3)\t\n`cat @q.md`\nUse b` @y.md\n\" *em @e.md*   b` `\nx\n@y.mdRun_u @u.md_\n\n",
@@ -14609,9 +14330,7 @@
         "x.md",
         "q.md",
         "y.md",
-        "e.md",
-        "y.mdRun_u",
-        "u.md_"
+        "e.md"
       ]
     },
     {
@@ -14622,7 +14341,6 @@
       "text": "1. one\n3)\t\nZ @x.md </span> x `\n`cat @q.md`</span>``\n\n-\n*\n@p.md |\n( <span>\n\n\"q b` @w.md` a <a href='@h.md'>",
       "loads": [
         "x.md",
-        "q.md`",
         "p.md"
       ]
     },
@@ -14649,8 +14367,7 @@
       "text": "[r]: @ref.md\n\n1. \n\"<!--|\nx &amp; ``\n\"q\n-->\n\n+ \nUse @y.md ` <a href='@h.md'> `cat @x.md`\n`cat @q.md` &amp;   \n",
       "loads": [
         "y.md",
-        "x.md",
-        "q.md`"
+        "x.md"
       ]
     },
     {
@@ -14680,8 +14397,7 @@
       "text": "<div>\n\n2) a 'q <!-- a _u @u.md_\n\" [r] \\` @x.md\nUse &amp; see\n\" @w.md` #\n== \n",
       "loads": [
         "u.md",
-        "x.md",
-        "w.md`"
+        "x.md"
       ]
     },
     {
@@ -14723,7 +14439,6 @@
       "loads": [
         "u.md",
         "p.md",
-        "x.md`",
         "t.md"
       ]
     },
@@ -14743,15 +14458,11 @@
     },
     {
       "text": "<!--\n\n-\n`cat @q.md` \\`\n((note\n' \\@z.md [r] @y.md `cat @x.md`\n\n`c`Run\n    code @k.md\n* `cat @q.md` <x>\n( <!-- @c.md --> `` `cat @x.md` #\n==  \n<div>\n(note'q'q<!-- @c.md -->[l](@l.md)\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": " # T\n<img src=\"a\"alt=\"b\">\nx _a `@r.md` b_ y\n# h\n---\nx \\`@n.md` y\n",
-      "loads": [
-        "n.md`"
-      ]
+      "loads": []
     },
     {
       "text": "***\n[l]: @d.md\n999999999. \n\t1. \n1.\nx `a\u00a0@l.md` y\nword\na\n<!--\n<span>\n",
@@ -14786,9 +14497,7 @@
     },
     {
       "text": "---\n  1234567890.  \n+\n-\t\n\"q `@v\u0085.md`\"\n\tx  `@j.md`\n?>\nx \\`@n.md` y\n",
-      "loads": [
-        "n.md`"
-      ]
+      "loads": []
     },
     {
       "text": "1. \r\n    0.  \r\n*  \r\na\r\nsee @z.md\r\n<!-- c -->\r\n-->\r\n<?x\r\n",
@@ -14812,7 +14521,6 @@
     {
       "text": "<!--\n-\t\nZ `c`\nRun  \n# H @hh.md\n@x.md\n~~~\n\n3)\t\n*\nZ <!-- @c.md --> | `cat @x.md`\n`k` @y.md   &amp;\n\n\n",
       "loads": [
-        "x.md`",
         "y.md"
       ]
     },
@@ -14829,9 +14537,7 @@
     {
       "text": "    code @k.md\n10. a Run a\n' ===\n@p.md `\n`k` --- <a href='@h.md'> `cat @x.md`\n== \nsee <span>\n@y.md---<!--\"q  \n\n",
       "loads": [
-        "p.md",
-        "x.md`",
-        "y.md---<!--\"q"
+        "p.md"
       ]
     },
     {
@@ -14868,8 +14574,7 @@
     {
       "text": "  -\n \t0.  \n1234567890.  \nx \\`@n.md` y\nsee @z.md\nx `a\u00a0@l.md` y\n",
       "loads": [
-        "n.md",
-        "l.md`"
+        "n.md"
       ]
     },
     {
@@ -14883,8 +14588,7 @@
     {
       "text": "1. one\n\n***\n<prefix> \n@y.md ~~ # @w.md`\n\"qRun\n\n\n",
       "loads": [
-        "y.md",
-        "w.md`"
+        "y.md"
       ]
     },
     {
@@ -14899,8 +14603,7 @@
       "text": "\n10. \" [l](@l.md) @y.md\n\" &amp;   <a href='@h.md'>\n(ab`a(note\n@p.md -->   \\@z.md  \n===\n\n\n1. (\\@z.md\n`cat @q.md`Use@x.md-->@w.md`\n@p.md <!-- @c.md --> <span> @y.md <x>\n@p.md~~<x>\n===\n---",
       "loads": [
         "y.md",
-        "p.md",
-        "p.md~~"
+        "p.md"
       ]
     },
     {
@@ -14921,9 +14624,7 @@
     },
     {
       "text": "999999999. \tword\nx <span>`@o.md`</span>\nx \\`@n.md` y\na\n    ===\na",
-      "loads": [
-        "n.md`"
-      ]
+      "loads": []
     },
     {
       "text": "\n___\n</span> \n`cat @q.md` a | | [r]\n( \\ # <!-- @c.md -->\n> q @g.md\n@x.md\\`c`-->_u @u.md_\n10. Use\n`cat @q.md` # </span> a\n( &amp; <a href='@h.md'>\n= \n\n",
@@ -14941,7 +14642,6 @@
       "text": "  - n\n</pre>\n10.\n    a\nx \\`@n.md` y\n Use `cat @x.md` here\n@s.md",
       "loads": [
         "n.md",
-        "x.md`",
         "s.md"
       ]
     },
@@ -14959,9 +14659,7 @@
     },
     {
       "text": "#\tT\n<img src=\"a\"alt=\"b\">\nx <span>`@o.md`</span>\nx \\`@n.md` y",
-      "loads": [
-        "n.md`"
-      ]
+      "loads": []
     },
     {
       "text": "***\n<prefix>\n@p.md x\n",
@@ -15037,9 +14735,7 @@
     },
     {
       "text": "---\r1. a\r +   \"q `@v.md`\"\rRun `cat @y.md` now\r=== \r`cat @t.md` x\rtext\r",
-      "loads": [
-        "t.md`"
-      ]
+      "loads": []
     },
     {
       "text": "[l]: @d.md\n2)  \n    1. \n  (see `@w.md`)\nx *a `@q.md\u0085` b* y\nx *a `@q.md` b* y\n?>\nUse `cat @x\u3000.md` here\n",
@@ -15060,17 +14756,12 @@
     {
       "text": "\t+  \nx `` `@m.md` `` y\n@s.md\n(see `@w.md`)\nb\nx \\`@n.md` y\n",
       "loads": [
-        "s.md",
-        "n.md`"
+        "s.md"
       ]
     },
     {
       "text": "- `cat @t.md` x\nx `a @k.md`  \nRun `cat @y.md` now\n---\nb\n<span>",
-      "loads": [
-        "t.md`",
-        "k.md`",
-        "y.md`"
-      ]
+      "loads": []
     },
     {
       "text": "-->\n***\n<prefix>\n\n",
@@ -15100,7 +14791,6 @@
       "text": "text\n[l]: @d.md\n* 's `cat @u.md`'\nx  `@j.md`\n   word\n= =\na\n@s.md\nb\u0085\n",
       "loads": [
         "d.md",
-        "u.md`'",
         "s.md"
       ]
     },
@@ -15120,9 +14810,7 @@
     },
     {
       "text": "</pre>\n\n- Z # === b` [r]\n`k` Run \\@z.md a   \n=\nx `c` <span> --- Use\nRun <x> `cat @x.md` ``\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": " \n<?x\n+\tx <span>`@o.md`</span>\nx `a @k.m\u001cd`  \nsee @z.md\n=== \n  - n",
@@ -15146,9 +14834,7 @@
     },
     {
       "text": "---\n#\n<span @f.md>\n\"q `@v.md`\"\n?>\n# h",
-      "loads": [
-        "f.md>"
-      ]
+      "loads": []
     },
     {
       "text": "  - n\n10.  \n10. \n   0.  \n`cat @t.md` x\n<pre>",
@@ -15186,10 +14872,7 @@
     },
     {
       "text": "2)   x `` `@m.md` `` y\n's `cat @u.md`'\n===  x\n\n| t |\n\tx \\`@n.md` y\n",
-      "loads": [
-        "u.md`'",
-        "n.md`"
-      ]
+      "loads": []
     },
     {
       "text": "[l]: @d.md\n1234567890.\n0. \n's `cat @u.md`'\n1. a\n1. a\n",
@@ -15324,7 +15007,6 @@
     {
       "text": "\n\n*\n-\t\n( \\` `c` a @w.md`\na @y.md _u @u.md_ <!-- @c.md -->\n\"<!-- @c.md -->\n\n(note --> see `c` -->\n",
       "loads": [
-        "w.md`",
         "y.md",
         "u.md"
       ]
@@ -15601,21 +15283,15 @@
     },
     {
       "text": "- \nRun `cat @x.md now`\n\nSee @x.md.bak\n",
-      "loads": [
-        "x.md.bak"
-      ]
+      "loads": []
     },
     {
       "text": "- \r\nRun `cat @x.md now`\r\n\r\nSee @x.md.bak\r\n",
-      "loads": [
-        "x.md.bak"
-      ]
+      "loads": []
     },
     {
       "text": "- \rRun `cat @x.md now`\r\rSee @x.md.bak\r",
-      "loads": [
-        "x.md.bak"
-      ]
+      "loads": []
     },
     {
       "text": "* item\r\nUse `cat @x.md` here\r\n===\r\n",
@@ -15933,21 +15609,15 @@
     },
     {
       "text": "- item\nUse `cat @x.md` here\n---\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- item\r\nUse `cat @x.md` here\r\n---\r\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- item\rUse `cat @x.md` here\r---\r",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "- item\nUse `cat @x.md` # here\n===\n",
@@ -16400,21 +16070,18 @@
     {
       "text": "# T\n<span @x.md>\n@y.md\n",
       "loads": [
-        "x.md>",
         "y.md"
       ]
     },
     {
       "text": "# T\r\n<span @x.md>\r\n@y.md\r\n",
       "loads": [
-        "x.md>",
         "y.md"
       ]
     },
     {
       "text": "# T\r<span @x.md>\r@y.md\r",
       "loads": [
-        "x.md>",
         "y.md"
       ]
     },
@@ -17134,15 +16801,11 @@
     },
     {
       "text": "---\n- item\nUse `cat --- @x.md` here\n===\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "---\r\n- item\r\nUse `cat --- @x.md` here\r\n===\r\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "---\r- item\rUse `cat --- @x.md` here\r===\r",
@@ -17150,9 +16813,7 @@
     },
     {
       "text": "---\r\n\r\n- \r\nRun `cat --- @x.md` now\r\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "---\r\r- \rRun `cat --- @x.md` now\r",
@@ -17160,9 +16821,7 @@
     },
     {
       "text": "---\r\n\r\n-\t\r\nRun `git log --- @x.md` now\r\n",
-      "loads": [
-        "x.md`"
-      ]
+      "loads": []
     },
     {
       "text": "---\r\r-\t\rRun `git log --- @x.md` now\r",

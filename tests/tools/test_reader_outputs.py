@@ -375,12 +375,12 @@ class ProjectionTest(unittest.TestCase):
             reader_outputs.claude_imports_output("# Heading\n<span>\n@x.md\n"),
         )
         self.assertEqual(['loaded: ["x.md"]'], reader_outputs.claude_imports_output("See @x.md\n"))
-        self.assertEqual(['unknown: ["c.md", "c.md*"]'], reader_outputs.claude_imports_output("See *a @c.md*\n"))
+        self.assertEqual(['unknown: ["c.md"]'], reader_outputs.claude_imports_output("See *a @c.md*\n"))
         self.assertEqual(["no imports"], reader_outputs.claude_imports_output(""))
-        every = audit_ai_config.ClaudeImports(["a"], ["b"], ["c"])
+        every = audit_ai_config.ClaudeImports(["a"], ["b"], ["c"], ["d"], ["e"])
         with mock.patch.object(audit_ai_config, "read_claude_imports", return_value=every):
             self.assertEqual(
-                ['loaded: ["a"]', 'unknown: ["b"]', 'unknown_checked: ["c"]'],
+                ['loaded: ["a"]', 'unknown: ["b"]', 'unknown_checked: ["c"]', 'never: ["d"]', 'unsure: ["e"]'],
                 reader_outputs.claude_imports_output("x\n"),
             )
 
