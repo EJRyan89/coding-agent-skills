@@ -2184,6 +2184,8 @@ class McpTests(unittest.TestCase):
             "Claude Code does not know the type 'SSE' and skips the server; its types are \"stdio\" for a 'command' "
             'and "http", "sse", and "ws" for a \'url\', matched as written'
         )
+        sdk = "declares type 'sdk', which only an SDK host application can register, so Claude Code skips it"
+        nowhere = "must have 'command' (STDIO/local) or 'url' (HTTP/SSE)"
         env = "'env' must map names to strings, or Claude Code skips the server"
         args = "'args' must be a list of strings, or Claude Code skips the server"
         headers = "'headers' must map names to strings, or Claude Code skips the server"
@@ -2196,6 +2198,13 @@ class McpTests(unittest.TestCase):
             ({"command": "a", "args": "x", "env": []}, f"{plain}; {fix}{args}; {env}"),
             ({"url": url, "headers": {"X": 1}}, f"{plain}; {fix}{untyped}; {headers}"),
             ({"url": url, "type": "SSE", "headers": []}, f"{plain}; {fix}{unknown}; {headers}"),
+            ({"command": "a", "type": "SSE", "env": {"PORT": 1}}, f"{plain}; {fix}{unknown}; {env}"),
+            ({"command": "a", "type": "sdk", "env": {"PORT": 1}}, f"{plain}; {fix}{sdk}; {env}"),
+            ({"url": url, "type": "sdk", "headers": []}, f"{plain}; {fix}{sdk}; {headers}"),
+            ({"type": "sdk"}, f"{plain}; {fix}{sdk}; {nowhere}"),
+            ({"type": "SSE", "env": []}, f"{plain}; {fix}{nowhere}; {unknown}; {env}"),
+            ({"type": "http", "headers": []}, f"{plain}; {fix}{nowhere}; {headers}"),
+            ({"args": "x"}, f"{plain}; {fix}{nowhere}; {args}"),
             ({"command": "a", "type": "local", "env": {"PORT": 1}}, f"{plain}, {stdio}; {fix}{env}"),
             ({"command": "a", "tools": ["read"], "env": None}, f"{plain}, {dropped}, {kept}; {fix}{env}"),
             ({"command": "a"}, plain),
@@ -2221,11 +2230,41 @@ class McpTests(unittest.TestCase):
                     messages,
                 )
 
+    def test_the_advice_to_move_a_server_by_a_reserved_name_names_its_other_problems_too(self) -> None:
+        entry = {"command": "a", "env": {"PORT": 1}}
+        (self.root / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+        (self.root / ".github/mcp.json").write_text(json.dumps({"mcpServers": {"workspace": entry}}), encoding="utf-8")
+        (advice,) = [f.message for f in audit.check_mcp(self.root, {}) if "never loads" in f.message]
+        self.assertTrue(
+            advice.endswith(
+                "until this is fixed: 'env' must map names to strings, or Claude Code skips the server; Claude Code "
+                "reserves this name for a built-in server and skips it; rename it"
+            ),
+            advice,
+        )
+
+    def _mcp_json_problem(self, name: str, entry: dict[str, Any]) -> str | None:
+        """What the audit says of a server in .mcp.json, without its name."""
+        (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": {name: entry}}), encoding="utf-8")
+        _, findings = audit.read_mcp_json(self.root, ".mcp.json")
+        self.assertLessEqual(len(findings), 1)
+        return findings[0].message.removeprefix(f"Server '{name}': ") if findings else None
+
+    @staticmethod
+    def _with_a_type_that_loads(entry: dict[str, Any]) -> dict[str, Any]:
+        """The server with a `command` or a `url` and a type Claude Code reads it for, each kept where it has one."""
+        kind = entry.get("type", "stdio")
+        remote = "command" not in entry and ("url" in entry or kind in ("http", "ws"))
+        if remote:
+            return {"url": "https://example.test/", **entry, "type": kind if kind in ("http", "ws") else "http"}
+        return {"command": "a", **entry, "type": "stdio"}
+
     def test_the_advice_to_move_a_server_names_each_problem_mcp_json_then_has_with_it(self) -> None:
-        # Every pairing of a type with a field .mcp.json may refuse: following the advice, moved as it says, no error
-        # there is one the advice left out.
-        types: tuple[dict[str, Any], ...] = ({}, *({"type": kind} for kind in ("stdio", "http", "ws", "local", "X", 1)))
-        places: tuple[dict[str, Any], ...] = ({"command": "a"}, {"url": "https://example.test/"})
+        # Every pairing of a type with a field .mcp.json may refuse: moved as the advice says and then mended one
+        # error at a time, its type and place first, the server draws no error there that the advice left out.
+        kinds = ("stdio", "http", "ws", "local", "sdk", "X", 1)
+        types: tuple[dict[str, Any], ...] = ({}, *({"type": kind} for kind in kinds))
+        places: tuple[dict[str, Any], ...] = ({"command": "a"}, {"url": "https://example.test/"}, {})
         refused: dict[str, Any] = {"args": "x", "env": {"A": 1}, "headers": [], "timeout": "5", "alwaysLoad": 1}
         # An `oauth` that is no object has no members to judge, even where it is text or a list holding a member's name.
         oauth = (None, True, 5, "scopes", ["clientId"], {"clientId": None, "scopes": ""})
@@ -2244,11 +2283,20 @@ class McpTests(unittest.TestCase):
                     (self.root / ".github/mcp.json").write_text(github, encoding="utf-8")
                     (advice,) = [f.message for f in audit.check_mcp(self.root, {}) if "never loads" in f.message]
                     moved = {**entry, "type": "stdio"} if kind == {"type": "local"} else entry
-                    (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": {name: moved}}), encoding="utf-8")
-                    _, findings = audit.read_mcp_json(self.root, ".mcp.json")
-                    for finding in findings:
-                        self.assertIn(finding.message.removeprefix(f"Server '{name}': "), advice)
-                    self.assertEqual(bool(findings), "until this is fixed" in advice)
+                    problem = self._mcp_json_problem(name, moved)
+                    self.assertEqual(problem is not None, "until this is fixed" in advice)
+                    self.assertIn(problem or "", advice)
+                    under, moved = name, json.loads(json.dumps(self._with_a_type_that_loads(moved)))
+                    while (problem := self._mcp_json_problem(under, moved)) is not None:
+                        self.assertIn(problem, advice)
+                        named = re.match(r"'(\w+)(?:\.(\w+))?' must", problem)
+                        if named is None:
+                            self.assertIn("reserves this name", problem)
+                            under = "s"
+                        elif named.group(2):
+                            del moved[named.group(1)][named.group(2)]
+                        else:
+                            del moved[named.group(1)]
 
     def test_the_layout_names_the_servers_that_cannot_move_to_mcp_json_as_they_are(self) -> None:
         layout = (Path(audit.__file__).resolve().parents[1] / "references/generated-layout.md").read_text("utf-8")
@@ -8812,23 +8860,24 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         "docs/a.png",
         "docs",
         "docs/",
+        "docs/folder.png",
         "docs/../docs/design.md,",
     )
     IMPORTED: ClassVar[dict[str, str | bytes]] = dict.fromkeys(
-        ("docs/design.md", "docs/Makefile,", "docs/a.quux", "docs/a.png"), "x"
+        ("docs/design.md", "docs/Makefile,", "docs/a.quux", "docs/a.png", "docs/folder.png/a.md"), "x"
     )
 
     def _assert_judged_as_relative(
-        self, real: Path, named: Path, written: str, names: tuple[str, ...] = IMPORTS
+        self, real: Path, named: Path, written: str, names: tuple[str, ...] = IMPORTS, line: str = "See @{} now\n"
     ) -> None:
-        """Each of `names` written with the absolute path `written` is judged as the relative import is, in an audit of
-        `real` started through `named`."""
+        """Each of `names` written in `line` with the absolute path `written` is judged as the relative import is, in an
+        audit of `real` started through `named`."""
         for name in names:
             with self.subTest(name=name, written=written):
-                (real / "CLAUDE.md").write_text(f"See @{name} now\n", encoding="utf-8")
+                (real / "CLAUDE.md").write_text(line.format(name), encoding="utf-8")
                 relative = import_rows(audit.audit(named))
                 self.assertNotEqual([], relative)
-                (real / "CLAUDE.md").write_text(f"See @{written}/{name} now\n", encoding="utf-8")
+                (real / "CLAUDE.md").write_text(line.format(f"{written}/{name}"), encoding="utf-8")
                 expected = [(severity, check, text.replace("@", f"@{written}/")) for severity, check, text in relative]
                 self.assertEqual(expected, import_rows(audit.audit(named)))
 
@@ -8846,6 +8895,25 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             link.symlink_to(real, target_is_directory=True)
             self._assert_judged_as_relative(real, link, link.as_posix())
             self._assert_judged_as_relative(real, link, real.resolve().as_posix())
+
+    @LINKABLE
+    def test_an_absolute_import_the_audit_does_not_place_is_examined_as_the_relative_one_is(self) -> None:
+        with plainly_named_folder() as folder:
+            real, link = folder / "real", folder / "link"
+            _write_fixture(real, self.IMPORTED)
+            link.symlink_to(real, target_is_directory=True)
+            names = ("docs/none.md", "docs/none.quux", "docs/a.png", "docs", "docs/folder.png")
+            self._assert_judged_as_relative(real, link, link.as_posix(), names, "> See @{} now\n")
+
+    @LINKABLE
+    def test_an_absolute_import_is_judged_in_an_audit_given_a_relative_link(self) -> None:
+        with plainly_named_folder() as folder:
+            real, link = folder / "real", folder / "link"
+            _write_fixture(real, self.IMPORTED)
+            link.symlink_to(real, target_is_directory=True)
+            with contextlib.chdir(folder):
+                # The working directory as the system names it, which is what a relative path is made absolute from.
+                self._assert_judged_as_relative(real, Path("link"), (Path.cwd() / "link").as_posix())
 
     @LINKABLE
     def test_an_absolute_import_in_a_conforming_repository_is_judged_through_the_link_the_audit_was_given(self) -> None:

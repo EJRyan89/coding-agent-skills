@@ -3021,26 +3021,28 @@ def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> st
 
 def _server_problems(name: str, entry: dict[str, Any], *, claude_code: bool) -> Iterator[str]:
     """Each reason a server entry never loads. Every file needs a command or a url; in .mcp.json, which Claude Code
-    reads, also each part of a shape it skips."""
+    reads, also each part of a shape it skips, a type only an SDK host registers first."""
     has = {field: isinstance(entry.get(field), str) and bool(entry[field].strip()) for field in ("command", "url")}
-    if claude_code and entry.get("type") == "sdk":
-        yield "declares type 'sdk', which only an SDK host application can register, so Claude Code skips it"
-    elif not any(has.values()):
-        yield "must have 'command' (STDIO/local) or 'url' (HTTP/SSE)"
-    elif claude_code:
-        yield from _skipped_shapes(entry, has)
+    missing = None if any(has.values()) else "must have 'command' (STDIO/local) or 'url' (HTTP/SSE)"
+    skipped = _skipped_type(entry, has) if claude_code else None
+    yield from filter(None, (skipped, missing) if entry.get("type") == "sdk" else (missing, skipped))
+    if claude_code:
+        yield from _skipped_fields(entry, _read_type(entry, has))
     if claude_code and name in CLAUDE_CODE_RESERVED_SERVER_NAMES:
         yield "Claude Code reserves this name for a built-in server and skips it; rename it"
 
 
 def _skipped_type(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
-    """What about a server's type has Claude Code skip the server."""
-    if "type" not in entry and not has["command"]:
+    """What about a server's type has Claude Code skip the server, but for a server with neither a command nor a url
+    for it to need."""
+    kind = entry.get("type", "stdio")
+    if kind == "sdk":
+        return "declares type 'sdk', which only an SDK host application can register, so Claude Code skips it"
+    if "type" not in entry and has["url"] and not has["command"]:
         return (
             "has a 'url' but no 'type', which Claude Code reads as stdio and skips; "
             'add "type": "http" (or "sse" / "ws") to this entry'
         )
-    kind = entry.get("type", "stdio")
     if not isinstance(kind, str):
         return "'type' must be a string, or Claude Code skips the server"
     if kind not in CLAUDE_CODE_SERVER_TYPES:
@@ -3049,16 +3051,21 @@ def _skipped_type(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
             '\'command\' and "http", "sse", and "ws" for a \'url\', matched as written'
         )
     named_by = CLAUDE_CODE_SERVER_TYPES[kind]
-    return None if has[named_by] else f"type '{kind}' needs a '{named_by}', or Claude Code skips the server"
+    if has[named_by] or not any(has.values()):
+        return None
+    return f"type '{kind}' needs a '{named_by}', or Claude Code skips the server"
 
 
-def _skipped_shapes(entry: dict[str, Any], has: dict[str, bool]) -> Iterator[str]:
-    """What about a server's type, and then about each field Claude Code reads for that type, has it skip the server:
-    for a type it skips, the fields of the one the server's command, or else its url, calls for."""
-    kind = entry.get("type", "stdio")
-    if (problem := _skipped_type(entry, has)) is not None:
-        yield problem
-        kind = "stdio" if has["command"] else "http"
+def _read_type(entry: dict[str, Any], has: dict[str, bool]) -> str:
+    """The type whose fields a server is judged by: its own, or, for one Claude Code skips, the one its command, or else
+    its url, calls for, and stdio, which Claude Code reads a server of no type as, where it has neither."""
+    if _skipped_type(entry, has) is None:
+        return str(entry.get("type", "stdio"))
+    return "http" if has["url"] and not has["command"] else "stdio"
+
+
+def _skipped_fields(entry: dict[str, Any], kind: str) -> Iterator[str]:
+    """What about each field Claude Code reads for a server of type `kind` has it skip the server."""
     for key, rule in CLAUDE_CODE_SERVER_FIELDS.items():
         if kind not in rule.types:
             continue
