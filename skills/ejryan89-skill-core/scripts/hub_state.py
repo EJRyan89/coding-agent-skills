@@ -10,9 +10,9 @@ Each difference is a kind and a sentence:
 
     changed   it has <n> uncommitted or untracked path(s): <path>, ...   status lists them, the first few named
     branch    it is on <branch>, not <default>, or on a detached HEAD
-    unknown   git holds no <remote>/<default> to compare it with
-    ahead     it is <n> commit(s) ahead of <remote>/<default>
-    behind    it is <n> commit(s) behind <remote>/<default>
+    unknown   git holds no <remote>/<default> to compare it with, or a shallow clone cannot tell which is ahead
+    ahead     it is <n> commit(s) ahead of <remote>/<default>, or ahead by a number a shallow clone cannot tell
+    behind    it is <n> commit(s) behind <remote>/<default>, or behind by a number a shallow clone cannot tell
 
 Each list of paths or setting names, in these kinds and the ones below, gives each as name_lists' `listed_name` does,
 through `flat_text`: a name holding a comma, a semicolon, or a double quote, or beginning with "and ", in double quotes
@@ -92,7 +92,6 @@ from typing import Any
 import git_worktrees
 import json_reader
 import json_writer
-import whole_number
 from atomic_file import present_when_replaced
 from file_presence import ABSENT
 from flat_text import flat_text
@@ -101,6 +100,8 @@ from name_lists import listed_name, listed_names
 from remote_url import redacted_key
 from typed_fields import FieldError, FieldReader
 
+# What the ahead and behind sentences say in a shallow clone, in place of a number.
+UNCOUNTED = "by a number of commits a shallow clone cannot tell; run git fetch --unshallow to count them"
 # How many changed paths a difference names before it counts the rest.
 NAMED_PATHS = 3
 # The record of the previous tick's configuration, in the hub's git directory beside its configuration file.
@@ -162,14 +163,21 @@ def differences(git: GitClient, checkout: Path, branch: str, remote: str = "orig
     if commit is None:
         found.append(Difference("unknown", f"git holds no {remote}/{branch} to compare it with"))
         return found
-    counts = output_line(git.output(["rev-list", "--left-right", "--count", f"HEAD...{commit}"], directory=checkout))
-    unread = GitError(f"git rev-list answered {counts!r} for how far HEAD is from {remote}/{branch}, not two counts")
-    left, _, right = counts.partition("\t")
-    ahead, behind = whole_number.read(left, unread), whole_number.read(right, unread)
-    if ahead:
-        found.append(Difference("ahead", f"it is {plural(ahead, 'commit')} ahead of {remote}/{branch}"))
-    if behind:
-        found.append(Difference("behind", f"it is {plural(behind, 'commit')} behind {remote}/{branch}"))
+    distance = git_worktrees.distance(git, checkout, "HEAD", commit)
+    if distance.ahead is None and distance.behind is None:
+        said = (
+            f"it is not at the commit of {remote}/{branch}, and a shallow clone cannot tell whether it is ahead or "
+            "behind; run git fetch --unshallow to compare them"
+        )
+        return [*found, Difference("unknown", said)]
+    if distance.ahead is None:
+        found.append(Difference("ahead", f"it is ahead of {remote}/{branch}, {UNCOUNTED}"))
+    elif distance.ahead:
+        found.append(Difference("ahead", f"it is {plural(distance.ahead, 'commit')} ahead of {remote}/{branch}"))
+    if distance.behind is None:
+        found.append(Difference("behind", f"it is behind {remote}/{branch}, {UNCOUNTED}"))
+    elif distance.behind:
+        found.append(Difference("behind", f"it is {plural(distance.behind, 'commit')} behind {remote}/{branch}"))
     return found
 
 

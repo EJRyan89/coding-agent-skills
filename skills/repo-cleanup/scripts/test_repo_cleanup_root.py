@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import repo_cleanup as rc
-from test_repo_cleanup import GIT_CONFIG, FakeGitHub, Fixture, build_template, stat_failing_at
+from test_repo_cleanup import GIT_CONFIG, FakeGitHub, Fixture, SweepFixture, build_template, facts, stat_failing_at
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -99,3 +99,32 @@ class ExaminedRootTests(Fixture):
         root.write_text("", encoding="utf-8")
         with self.assertRaisesRegex(rc.CleanupError, f"^{re.escape(f'--repos-root {root} is not a folder')}$"):
             rc.discover(None, str(root), rc.Services(gh=self.github))
+
+
+class UnsearchableFolderTests(SweepFixture):
+    """A folder under the root that cannot be searched costs its own line, never the sweep of the others."""
+
+    def test_a_folder_that_cannot_be_searched_is_an_error_of_its_own_and_the_others_are_swept(self) -> None:
+        self.make_clone("another repo")
+        closed = self.repos / "closed folder"
+        closed.mkdir()
+        root = self.repos.as_posix()
+        with stat_failing_at(closed / ".git"):
+            code, lines = self.sweep()
+        self.assertEqual(1, code, lines)
+        self.assertEqual(
+            [[f"{root}/another repo", "quiet"], [f"{root}/closed folder", "error"], [f"{root}/my repo", "quiet"]],
+            facts(lines, "REPO"),
+        )
+        errors = facts(self.blocks(lines)["closed folder"], "ERROR")
+        self.assertEqual(1, len(errors), lines)
+        self.assertTrue(errors[0][0].startswith(f"{closed} cannot be examined for a .git: "), errors)
+        self.assertIn("Permission denied", errors[0][0])
+        code, lines = self.report()
+        self.assertEqual(
+            [["Processed 3 repositories; skipped: 0 fetch failed, 0 aborted, 1 with an error."]],
+            facts(lines, "PROCESSED"),
+        )
+        # An entry that itself cannot be examined, such as a link into that folder, is swept for its reason too.
+        with stat_failing_at(closed):
+            self.assertIn(closed.as_posix(), rc.discover(None, str(self.repos), rc.Services(gh=self.github)))
