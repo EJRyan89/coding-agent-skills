@@ -155,6 +155,10 @@ EXTRACTED_NOTES = {
     ),
 }
 UNCHANGED_NOTE = "; no line of its text differs, so the change is to formatting, images, or parts not extracted"
+REPLACED_NOTE = "; the new version is not a Word document, so its lines are the file's own and start with no place"
+# The same of a document a file that is none replaced, whose own text is the document's, or is none as it is.
+SAME_TEXT_NOTE = "; no line of the document's text differs from the new file's"
+NO_TEXT_NOTE = "; the document held no text, and a file with no text took its place"
 NO_BASE_NOTE = "; the base version could not be extracted ({reason}), so every line shows as added"
 # What reading a hostile package can raise: a damaged archive, an unsupported or corrupt compression, a cut stream.
 PACKAGE_ERRORS = (
@@ -1003,17 +1007,19 @@ def document_diff(
     base_refused: str | None = None,
     form: str = "docx",
     held: str = "",
+    replaced: bool = False,
 ) -> str:
     """A file's diff block, from its `diff --git` header lines, its old and new paths (None for a side the change has
     no file on), and the extracted text of each side, in format `form`; `held` names where the snapshot holds the
-    head text when that is not the document's own path.
+    head text when that is not the document's own path. With `replaced`, the new file is no document: `head` is its own
+    text, whose lines have no label.
 
     Lines are matched on their text without their labels, so a paragraph inserted early shows as one added line, not
     as every later line renumbered; each line is then shown with its own side's label, so the new side's lines are
     exactly the head file's, and a hunk's line numbers are that file's.
     """
     base_lines, head_lines = text_lines(base), text_lines(head)
-    note = EXTRACTED_NOTES[form].format(held=held)
+    note = EXTRACTED_NOTES[form].format(held=held) + (REPLACED_NOTE if replaced else "")
     if base_refused is not None:
         note += NO_BASE_NOTE.format(reason=base_refused)
         base_lines = []
@@ -1021,7 +1027,8 @@ def document_diff(
     lines.append("--- " + ("/dev/null" if old is None else quoted_path("a/", old)))
     lines.append("+++ " + ("/dev/null" if new is None else quoted_path("b/", new)))
     matcher = _AnchoredMatcher(
-        [split_label(line)[1] for line in base_lines], [split_label(line)[1] for line in head_lines]
+        [split_label(line)[1] for line in base_lines],
+        head_lines if replaced else [split_label(line)[1] for line in head_lines],
     )
     hunks = 0
     for group in matcher.get_grouped_opcodes(DIFF_CONTEXT):
@@ -1034,7 +1041,8 @@ def document_diff(
             lines.extend("-" + line for line in base_lines[first:last])
             lines.extend("+" + line for line in head_lines[start:stop])
     if not hunks:
-        lines[len(header)] += UNCHANGED_NOTE
+        unchanged = SAME_TEXT_NOTE if head_lines else NO_TEXT_NOTE
+        lines[len(header)] += unchanged if replaced else UNCHANGED_NOTE
         del lines[len(header) + 1 :]
     return "\n".join(lines) + "\n"
 
