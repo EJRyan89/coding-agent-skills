@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -799,6 +800,33 @@ class CheckoutDiffTests(LargeChangeFixture):
         compare = ("gh", "api", f"repos/{REPOSITORY}/compare/{self.base}...{self.head}?per_page=1")
         self.assertEqual([DIFF_COMMAND, compare], self.over.commands)
         self.assertNotIn(("list_pull_files", REPOSITORY, NUMBER), self.over.calls)
+
+    def test_a_setting_that_hides_a_change_from_git_s_diff_changes_nothing_the_review_reads(self) -> None:
+        # diff.ignoreSubmodules leaves a submodule's change out with no line saying so, and a file past
+        # core.bigFileThreshold is a binary one to git's diff.
+        entry = f"160000,{self.base},vendor/library"
+        index = {"GIT_INDEX_FILE": str(self.root / "a throwaway index")}
+        with mock.patch.dict(os.environ, index):
+            git(self.checkout, "read-tree", self.head)
+            git(self.checkout, "update-index", "--add", "--cacheinfo", entry)
+            tree = git(self.checkout, "write-tree")
+        head = git(self.checkout, "commit-tree", tree, "-p", self.base, "-m", "a submodule")
+        compare = ("gh", "api", f"repos/{REPOSITORY}/compare/{self.base}...{head}?per_page=1")
+        self.over.served[compare] = CommandResult(0, json.dumps({"merge_base_commit": {"sha": self.base}}), "")
+        pull = {"headRefOid": head, "baseRefOid": self.base}
+
+        def read() -> str:
+            return review_snapshot._checkout_diff(self.checkout, REPOSITORY, NUMBER, pull, self.services, "over")[0]
+
+        unset = read()
+        self.assertIn(f"+Subproject commit {self.base}\n", unset)
+        self.assertIn("+    if not items:\n", unset)
+        for name, value in (("diff.ignoreSubmodules", "all"), ("core.bigFileThreshold", "1")):
+            with self.subTest(setting=name):
+                git(self.checkout, "config", name, value)
+                self.assertNotEqual(unset.strip(), git(self.checkout, "diff", self.base, head), "git obeys it")
+                self.assertEqual(unset, read())
+                git(self.checkout, "config", "--unset", name)
 
     def test_a_failed_git_diff_is_named_by_its_stderr_on_one_line_cut_after_500_characters_or_its_code(self) -> None:
         class Stream:

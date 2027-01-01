@@ -258,9 +258,7 @@ def checkout_deletions(
                 # another; without sparse, it passes over a merge no parent in the range differs from, so it never
                 # lists one that drops a file only the base's side held; and it compares a merge with its parents only
                 # when told to, which also turns on the patch, whose text a converter the user configures would write.
-                # A replace ref, as `git replace --graft` makes, would give a commit other parents than its own.
                 [
-                    "--no-replace-objects",
                     "log",
                     "--no-show-signature",
                     "--full-history",

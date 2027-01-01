@@ -581,6 +581,21 @@ def test_the_checkout_route_reads_past_a_replacement_that_cuts_the_base_s_histor
     assert answers == {"tool.dll": Deletion("no", "")}
 
 
+def test_the_checkout_route_reads_past_a_grafts_file_that_hides_the_deletion(tmp_path: Path) -> None:
+    # A grafts file gives a commit other parents as a replace ref does, and git's option against one leaves the other.
+    base = branched(tmp_path)
+    add_tool(tmp_path)
+    removed = remove_tool(tmp_path)
+    add_tool(tmp_path)
+    head = git(tmp_path, "rev-parse", "HEAD")
+    grafts = tmp_path / ".git" / "info" / "grafts"
+    grafts.parent.mkdir(exist_ok=True)
+    grafts.write_text(f"{head} {base}\n", encoding="ascii")
+    assert git(tmp_path, "rev-list", f"{base}..{head}") == head, "git passes over the deletion"
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["tool.dll"])
+    assert answers == {"tool.dll": Deletion("yes", removed)}
+
+
 def test_the_github_route_finds_a_deletion_among_the_pull_request_s_own_commits() -> None:
     pull_commits = ["c1", "c2", "c3"]
     path_commits = {"native/Foo.dll": ["c3", "c2", "c1", "old-base-commit"], "native/Bar.dll": ["c1"]}

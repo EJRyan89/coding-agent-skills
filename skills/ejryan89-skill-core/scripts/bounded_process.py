@@ -15,9 +15,11 @@ Every command this module starts also runs without git's trace variables, each n
 targets set to `0`, which outranks a target the system or global configuration names: a trace on stderr would turn
 git's quiet no, an exit 1 with nothing on stderr, into a failure, and a stream moved away would empty an answer or join
 stderr to it. `command_environment` holds both rules for every command this module starts.
-The one way to set one of them is `run_bounded`'s `index_file`, which names the index a git command reads and writes,
-as `deploy.py --at` does to read a commit's attributes through a throwaway index, and `working_tree_changes` to compare
-a checkout's files on a copy of its own; no environment, inherited or given, sets it.
+Each git it starts also reads every object as itself, with `OWN_OBJECTS` set: never the one a replace ref names in its
+place, nor a commit with the parents a grafts file gives it. No other command is given them.
+The one way a caller sets a repository-selecting variable is `run_bounded`'s `index_file`, which names the index a git
+command reads and writes, as `deploy.py --at` does to read a commit's attributes through a throwaway index, and
+`working_tree_changes` to compare a checkout's files on a copy of its own; no environment, inherited or given, sets it.
 `isolated_git_environment` builds a stricter one, for a git that reads content it did not write, that leaves out every
 git variable and switches off the system and global configuration.
 
@@ -45,7 +47,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import IO, Any, Protocol
 
 from flat_text import whole_characters
@@ -113,6 +115,10 @@ REPOSITORY_VARIABLES = frozenset(
 STREAM_VARIABLE_PREFIXES = ("GIT_TRACE", "GIT_REDIRECT_STD")
 # trace2's targets, each set to 0, which turns it off and outranks a target the system or global configuration names.
 TRACE2_OFF = {"GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
+# Two of the repository-selecting variables, set so that git reads each object as itself: no replace ref is followed,
+# and the grafts file named is one that cannot exist, under the null device, since git reads the repository's own where
+# none is named and prints a hint on stderr for one it can open, the null device included.
+OWN_OBJECTS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": f"{os.devnull}/none"}
 # The repository-selecting variable `run_bounded`'s `index_file` sets, and nothing else can.
 INDEX_FILE_VARIABLE = "GIT_INDEX_FILE"
 # Ends a stream cut at an output limit, so whoever reads it learns that more was written than it holds.
@@ -156,6 +162,12 @@ def command_environment(env: Mapping[str, str] | None) -> dict[str, str]:
     return {**kept, **TRACE2_OFF}
 
 
+def _environment_of(command: Sequence[str], env: Mapping[str, str] | None) -> dict[str, str]:
+    """`command_environment(env)`, with OWN_OBJECTS for a command that is git, by its program's name."""
+    git = PurePath(command[0]).stem.lower() == "git"
+    return {**command_environment(env), **(OWN_OBJECTS if git else {})}
+
+
 def non_interactive_environment() -> dict[str, str]:
     """This process's environment with every prompt turned off and git's repository-selecting variables removed."""
     return {**without_repository_variables(os.environ), **NON_INTERACTIVE}
@@ -193,18 +205,19 @@ def run_bounded(
     With `input_bytes`, its stdin is exactly those bytes and then closed; the time limit covers reading them. Its
     environment is `command_environment(env)`: with `env`, that environment, and no prompt is turned off for it;
     otherwise `non_interactive_environment()`; either way without git's repository-selecting, trace, and stream-moving
-    variables, and with trace2's targets off. With `output_limit`, at most that many bytes of each
-    stream are read back, and a stream that held more ends with CUT_NOTE. With `tree`, the command starts as the tree
-    says, and every process it started that stays in the tree is ended once it has finished or been killed. With
-    `index_file`, the command's GIT_INDEX_FILE names that file, the one repository-selecting variable a caller can set,
-    and only through this keyword: one in `env` or this process's environment is left out as every other is.
+    variables, and with trace2's targets off. A command that is git also runs with OWN_OBJECTS. With `output_limit`, at
+    most that many bytes of each stream are read back, and a stream that held more ends with CUT_NOTE. With `tree`, the
+    command starts as the tree says, and every process it started that stays in the tree is ended once it has finished
+    or been killed. With `index_file`, the command's GIT_INDEX_FILE names that file, the one repository-selecting
+    variable a caller can set, and only through this keyword: one in `env` or this process's environment is left out as
+    every other is.
     Raises OSError when the command cannot start, and subprocess.TimeoutExpired, after killing it, when it does not
     finish within `timeout` seconds; the exception carries the output written by then, read back as a result's would
     be. A FileNotFoundError is no sign that the program is missing: a temporary file this cannot make, with no writable
     temporary directory, and a `cwd` that does not exist raise one too, so only `executable_locator.located_command`
     decides that a program is missing.
     """
-    environment = command_environment(env)
+    environment = _environment_of(command, env)
     if index_file is not None:
         environment[INDEX_FILE_VARIABLE] = str(index_file)
     with tempfile.TemporaryFile() as errors, tempfile.TemporaryFile() as output, _stdin(input_bytes) as stdin:
@@ -269,9 +282,9 @@ def streaming(
     """Start a command that takes requests on stdin and answers on stdout while it runs, and close it on leaving.
 
     With `timeout`, the whole session, from starting the command to closing it, lasts at most that many seconds, as
-    `Streaming` describes. Its environment is `command_environment(env)`, as `run_bounded` describes. Raises OSError
-    when the command cannot start, a FileNotFoundError among them for a temporary file or a `cwd` as well as a
-    program, as `run_bounded` says. With `merge_stderr`, both output
+    `Streaming` describes. Its environment is the one `run_bounded` describes. Raises OSError when the command cannot
+    start, a FileNotFoundError among them for a temporary file or a `cwd` as well as a program, as `run_bounded` says.
+    With `merge_stderr`, both output
     streams go through the bounded stdout reader, rather than keeping diagnostics in a file. With `tree`, the command
     starts as the tree says, and every process it started that stays in the tree is ended once it has been closed.
     """
@@ -281,7 +294,7 @@ def streaming(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if merge_stderr else errors,
-            env=command_environment(env),
+            env=_environment_of(command, env),
             cwd=cwd,
             **({} if tree is None else tree.start_options()),
         )
