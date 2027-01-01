@@ -95,9 +95,9 @@ ADAPTER_PROTOCOL_VERSION = 1
 SUITE_PROFILE_PREFIX = "suite:"
 FINDING_FIELDS = frozenset({"candidate_key", "severity", "category", "path", "line", "body", "evidence", "source"})
 OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats", "cited"})
-# A finding's `cited`: the code it is about, by repository path and line, which may lie outside the diff while the
-# finding sits on an added line. The run's `check` holds it to a file the review's snapshot holds; a record outlives its
-# snapshot, so a record holds it to its shape alone.
+# A finding's `cited`: the code it is about, by repository path and line, which may lie outside the diff. The
+# run's `check` holds it to a file the review's snapshot holds; a record outlives its snapshot, so a record holds it to
+# its shape alone.
 CITED_FIELDS = frozenset({"path", "line"})
 OPTIONAL_CITED_FIELDS = frozenset({"end_line"})
 # A record's finding may also say where in a changed document its line is, which the suite adds and no reviewer gives.
