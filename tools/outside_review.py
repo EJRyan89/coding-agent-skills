@@ -9,7 +9,8 @@ read-only passes Codex and Copilot CLI make over a throwaway clone, as "Outside 
               refused
     record    append the run a clone's prompt was given to the record, docs/outside-reviews.json, judging from the
               report whether it was a reading; refused in the main checkout, so it lands through a pull request, and
-              while another run writes a record of the same worktree. A run that prints FAILED has recorded nothing
+              while another run writes a record of the same worktree. A command that prints FAILED has recorded
+              nothing, and one given a run the record already holds adds nothing and prints its lines again
 
 It starts no agent and no model: the maintainer, or the session governing the work, starts each line with the prompt on
 its standard input. tools/outside_review_runs.py holds what the three commands do and the numbers they judge by.
@@ -18,7 +19,8 @@ It prints one fact per line:
 
     RECORD "<file>"                         due: the record read
     HEAD <commit>                           due, prompt: the commit counted or read to
-    RUNS <used> <allowance>                 due, record: the release's Codex runs so far, whatever came of them
+    RUNS <used> <allowance>                 due, record: the Codex runs recorded since the last release, whatever came
+                                            of them and whichever commit they read
     AREA <area> <lines> <threshold> <from>  due: the code lines the area holds unread since the commit it counts from
     UNREAD <area> "<path>"                  due, record: a file an earlier run, or this one, did not read
     NOT_READ <area> <outcome> <agent> <n>   due: how many runs since the area was last read were no reading
@@ -36,7 +38,7 @@ It prints one fact per line:
     FILES <count>                           prompt: the files the prompt lists
     PROMPT "<file>"                         prompt: the whole prompt for the agent
     DIFF "<file>"                           prompt: the diff the prompt names
-    RECORDED <outcome> <area>... <agent>    record: the run appended, as read, short, refused, or failed
+    RECORDED <outcome> <area>... <agent>    record: the run the record holds, as read, short, refused, or failed
 
 The procedure shows the command lines codex_command and copilot_command build, and tests/tools/test_outside_review.py
 holds the two to each other, so the documented lines are never hand copies. tools/runtime_command_lines.py builds them

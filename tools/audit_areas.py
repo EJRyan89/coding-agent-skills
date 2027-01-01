@@ -27,12 +27,16 @@ INDIRECTION_ALLOWED = {
 
 def load() -> ModuleType:
     """The script's module, registered in sys.modules before it runs: a dataclass looks its class's module up there
-    when an annotation is a string, as the script's are. ImportError names a script that cannot be loaded. Each call
-    loads it again, with exception classes of its own, so a tool loads it once."""
+    when an annotation is a string, as the script's are. ImportError names a script that is not there or cannot be
+    read. Each call loads it again, with exception classes of its own, so a tool loads it once."""
     spec = importlib.util.spec_from_file_location(MODULE, SCRIPT)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {SCRIPT.as_posix()}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    # importlib gives a spec with a loader for a .py path that is not there, and only running it reads the file.
+    except OSError as exc:
+        raise ImportError(f"cannot load {SCRIPT.as_posix()}: {exc.strerror or exc}") from exc
     return module

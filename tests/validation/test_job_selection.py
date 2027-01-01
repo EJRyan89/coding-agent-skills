@@ -46,7 +46,9 @@ from job_selection import (
     READER_SCAN_SUITE,
     REFUSAL_SCAN_SUITE,
     REVIEW_PIPELINE_MODULES,
+    ROUTING_SUITE,
     SHELL_JOB,
+    SOURCE_TREE_AUDIT_SUITE,
     WHOLE_TREE_SUITES,
     JobTable,
     change_reach_problems,
@@ -75,7 +77,7 @@ from validation_support import REPOSITORY_ROOT, relative, repository_files, writ
 
 from deployer import platform_support
 from tests import test_known_failure_issues, test_pull_request_base
-from tools import release_notes
+from tools import audit_areas, outside_review_runs, release_notes
 from tools.release_notes import ReleaseNotesError
 
 
@@ -1012,6 +1014,16 @@ class JobSelectionFixtures(unittest.TestCase):
         )
         self.assertEqual([POWERSHELL_JOB, MARKDOWN_SHELL_JOB], labels(["docs/GUIDE.MD"], [naming]))
 
+    def test_a_documentation_only_change_runs_the_suites_that_read_it_by_a_walk(self) -> None:
+        # Neither suite names the document, and a fault only they find would fail the next full run on main.
+        def suites(path: str) -> set[str]:
+            return {job.name for job in documentation_jobs(REPOSITORY_ROOT, [path], regression_suites())}
+
+        self.assertLessEqual({ROUTING_SUITE, CROSS_SKILL_SUITE}, suites("docs/context-probe.md"))
+        prompt = suites("docs/runtime-prompts/review-prs/new-role.txt")
+        self.assertLessEqual({ROUTING_SUITE, SOURCE_TREE_AUDIT_SUITE, CORPUS_SUITE}, prompt)
+        self.assertNotIn(CROSS_SKILL_SUITE, prompt)
+
 
 # A repository tree for ChangedSelectionFixtures, by path.
 CHANGED_TREE = {
@@ -1260,6 +1272,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/fixtures/reader-outputs/alpha.read.txt",
             "tools/reader_outputs.py",
             "docs/runtime-prompts/a/role.txt",
+            "docs/guide.md",
+            ".claude/skills/audit-repository/scripts/audit_repository.py",
             "tests/test_a.py",
             "tests/tools/test_a.py",
             "tests/malformed_input/readers_a.py",
@@ -1300,6 +1314,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/malformed_input/test_reader_output_records.py",
             "tests/tools/test_mutation_gate_sanctions.py",
             "tests/tools/test_mutation_gate_validation_modules.py",
+            "tests/tools/test_audit_areas.py",
+            "tests/tools/test_outside_review.py",
+            "tests/tools/test_outside_review_runs.py",
         ]
         self.assertEqual([], change_reach_problems(files, suites))
         self.assertEqual(
@@ -1334,8 +1351,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 self.assertIn(routing, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
 
     def test_a_skill_agent_metadata_or_policy_change_selects_the_cross_skill_suite_in_this_repository(self) -> None:
-        # The cross-skill suite reads every skill's SKILL.md, every agent, every skill's metadata, and every
-        # validation policy module by a glob, naming none of them.
+        # The cross-skill suite reads every skill's SKILL.md, every agent, every skill's metadata, every validation
+        # policy module, and every document under docs/ and skills/ by a glob, naming none of them.
         contracts = "tests/ai-config/test_cross_skill_contracts.py"
         for path in (
             "skills/repo-cleanup/SKILL.md",
@@ -1343,6 +1360,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "agents/code-review-reviewer.md",
             "deploy-meta/repo-cleanup.json",
             "tests/validation/upgrade_notes.py",
+            "docs/context-probe.md",
+            "docs/dotnet.md",
+            "skills/audit-ai-config/references/report-schema.md",
         ):
             with self.subTest(path=path):
                 self.assertIn(contracts, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
@@ -1481,6 +1501,46 @@ class ChangedSelectionFixtures(unittest.TestCase):
         for module in [*modules, "tests/new_program.py"]:
             with self.subTest(module=module):
                 self.assertIn(CROSS_SKILL_SUITE, reached_suite_patterns([module]))
+
+    def test_every_document_the_cross_skill_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's own globs, **/*.md under docs/ and skills/, and to a document in a new folder.
+        documents = [
+            relative(path)
+            for top in ("docs", "skills")
+            for path in file_presence.matching(REPOSITORY_ROOT / top, "**/*.md")
+        ]
+        self.assertIn("docs/context-probe.md", documents)
+        for document in [*documents, "docs/new/guide.md"]:
+            with self.subTest(document=document):
+                self.assertIn(CROSS_SKILL_SUITE, reached_suite_patterns([document]))
+
+    def test_every_risky_file_the_outside_review_suite_looks_for_selects_it(self) -> None:
+        # The suite asserts that each file WHOLE_PARTS names exists, and names none of them itself. A new script there
+        # is on no list yet, so the row takes the folders they lie in.
+        suite = "tests/tools/test_outside_review_runs.py"
+        files = [relative(path) for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        self.assertTrue(outside_review_runs.RISKY)
+        for path in [*sorted(outside_review_runs.RISKY), "skills/repo-cleanup/scripts/new_mod.py"]:
+            with self.subTest(path=path):
+                self.assertIn(suite, reached_suite_patterns([path]))
+                self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
+        path = "skills/curate-agent-memory/scripts/memory_audit.py"
+        self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+        self.assertIn(suite, {relative(s) for s in pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)})
+
+    def test_audit_repository_s_script_selects_each_suite_that_runs_it_through_its_loader(self) -> None:
+        # tools/audit_areas.py loads the script from its file, so no import leads from it to the suites that run it.
+        for whole_tree in (True, False):
+            with self.subTest(whole_tree=whole_tree):
+                self.assertLessEqual(
+                    {
+                        "tests/tools/test_audit_areas.py",
+                        "tests/tools/test_outside_review.py",
+                        "tests/tools/test_outside_review_runs.py",
+                    },
+                    reached_suite_patterns([relative(audit_areas.SCRIPT)], whole_tree=whole_tree),
+                )
 
     def test_a_change_to_audit_skill_s_scripts_selects_the_cross_skill_suite_that_runs_its_review_input(self) -> None:
         # The cross-skill suite runs audit-skill's review_input.py, and through it skill_inventory.py, as core's suite

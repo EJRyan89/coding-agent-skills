@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+import console
 
 import file_presence
 import json_reader
@@ -90,6 +93,8 @@ class RunsTestCase(unittest.TestCase):
         git(self.hub, "worktree", "add", "--quiet", "--detach", str(self.root))
         self.start = git(self.root, "rev-parse", "v0.1.0^{commit}")
         self.clones = 0
+        # Recording a run leaves Ctrl+C ignored until its process ends, which here is the whole suite's.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
 
     def commit(self, files: dict[str, str], message: str = "change") -> str:
         write(self.root, files)
@@ -419,6 +424,7 @@ class RecordTests(RunsTestCase):
         clone, _ = self.prompt("deployer")
         lines = self.read(clone, {"deployer/plan.py": "read"}, found=(3, 1, 0))
         self.assertEqual(["RECORDED read deployer codex", "RUNS 1 10"], lines)
+        given = json.loads((clone / ".outside-review" / "scope.json").read_text(encoding="utf-8"))
         self.assertEqual(
             [
                 {
@@ -435,6 +441,7 @@ class RecordTests(RunsTestCase):
                     "whole": None,
                     "repeat": False,
                     "unread": [],
+                    "id": given["id"],
                 }
             ],
             self.runs(),
@@ -772,6 +779,94 @@ class RecordTests(RunsTestCase):
         self.assertEqual([], self.runs())
         self.assertEqual("RUNS 1 10", self.record(clone, "--outcome", "failed")[1][-1])
 
+    def test_an_interrupt_once_the_write_has_begun_reports_the_run_recorded_and_a_retry_counts_it_once(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        write_record = outside_review_runs.write_record
+
+        def interrupted(root: Path, record: outside_review_runs.Record) -> None:
+            signal.raise_signal(signal.SIGINT)
+            write_record(root, record)
+            signal.raise_signal(signal.SIGINT)
+
+        recorded = ["RECORDED failed deployer codex", "RUNS 1 10"]
+        with mock.patch.object(outside_review_runs, "write_record", interrupted):
+            self.assertEqual((0, recorded), self.as_the_program(clone, "--outcome", "failed"))
+        written = (self.root / RECORD).read_bytes()
+        self.assertEqual((0, recorded), self.as_the_program(clone, "--outcome", "failed"))
+        self.assertEqual(written, (self.root / RECORD).read_bytes())
+        self.assertEqual(1, len(self.runs()))
+
+    def test_an_interrupt_before_the_write_records_nothing_and_a_retry_counts_the_run_once(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        last_release = outside_review_runs.last_release
+
+        def interrupted(git: GitClient, root: Path, commit: str) -> str | None:
+            signal.raise_signal(signal.SIGINT)
+            return last_release(git, root, commit)
+
+        with mock.patch.object(outside_review_runs, "last_release", interrupted):
+            self.assertEqual((130, ["FAILED interrupted"]), self.as_the_program(clone, "--outcome", "failed"))
+        self.assertEqual([], self.runs())
+        self.assertEqual("RUNS 1 10", self.record(clone, "--outcome", "failed")[1][-1])
+
+    def as_the_program(self, clone: Path, *arguments: str) -> tuple[int, list[str]]:
+        """The record command as its program ends, an interrupt included: its exit status and the lines it prints."""
+        run = ("record", "--root", str(self.root), "--clone", str(clone), "--agent", "codex", "--minutes", "9")
+        output = io.StringIO()
+        # Python's own handler, which a suite started in the background of a shell, where SIGINT is ignored, lacks.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        with contextlib.redirect_stdout(output), pytest.raises(SystemExit) as ended:
+            console.run_main(lambda: outside_review.main([*run, *arguments]))
+        assert isinstance(ended.value.code, int)
+        return ended.value.code, output.getvalue().splitlines()
+
+    def test_a_retry_after_other_runs_prints_what_it_recorded_and_writes_nothing(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n", "deployer/other.py": "one = 1\n"})
+        first, second = self.prompt("deployer")[0], self.prompt("deployer")[0]
+        printed = self.read(first, {"deployer/plan.py": "read"})
+        self.assertEqual(["RECORDED read deployer codex", 'UNREAD deployer "deployer/other.py"', "RUNS 1 10"], printed)
+        # Another clone's run alike in every count is a run of its own.
+        self.assertEqual("RUNS 2 10", self.read(second, {"deployer/plan.py": "read"})[-1])
+        written = (self.root / RECORD).read_bytes()
+        self.assertEqual([*printed[:-1], "RUNS 2 10"], self.read(first, {"deployer/plan.py": "read"}))
+        self.assertEqual(written, (self.root / RECORD).read_bytes())
+
+    def test_a_recorded_run_given_another_result_is_refused_and_the_record_stays(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        self.assertEqual(0, self.record(clone, "--outcome", "failed")[0])
+        written = (self.root / RECORD).read_bytes()
+        reason = f"{RECORD} already holds this run with another result, as run 1; correct it there"
+        self.assertEqual((1, [f"FAILED {reason}"]), self.record(clone, "--outcome", "refused"))
+        self.assertEqual(written, (self.root / RECORD).read_bytes())
+
+    def test_recording_leaves_each_earlier_run_as_it_was_one_with_no_id_included(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        head = git(self.root, "rev-parse", "HEAD")
+        earlier = {
+            "date": "2026-03-04",
+            "agent": "codex",
+            "minutes": 9,
+            "outcome": "failed",
+            "reported": 0,
+            "confirmed": 0,
+            "missed": 0,
+            "from": {"deployer": self.start},
+            "carried": {},
+            "to": head,
+            "whole": None,
+            "repeat": False,
+            "unread": [],
+        }
+        self.commit({RECORD: json.dumps({"start": self.start, "runs": [earlier]}, indent=2) + "\n"})
+        clone, _ = self.prompt("deployer")
+        self.assertEqual("RUNS 2 10", self.record(clone, "--outcome", "failed")[1][-1])
+        self.assertEqual(list(earlier.items()), list(self.runs()[0].items()))
+        given = json.loads((clone / ".outside-review" / "scope.json").read_text(encoding="utf-8"))
+        self.assertEqual(given["id"], self.runs()[1]["id"])
+
     def test_a_run_that_read_a_commit_the_checkout_does_not_hold_is_not_recorded(self) -> None:
         head = self.commit({"deployer/plan.py": "plan = 2\n"})
         clone, _ = self.prompt("deployer")
@@ -800,8 +895,9 @@ class RecordTests(RunsTestCase):
         scope = clone / ".outside-review" / "scope.json"
         written = json.loads(scope.read_text(encoding="utf-8"))
         for changed, reason in (
-            ({"to": 1}, "must have exactly carried, files, from, repeat, to, whole"),
+            ({"to": 1}, "must have exactly carried, files, from, id, repeat, to, whole"),
             ({**written, "to": "main"}, "has a to that is not a full commit"),
+            ({**written, "id": ""}, "has an id that is not one prompt gives"),
         ):
             with self.subTest(changed=changed):
                 scope.write_text(json.dumps(changed) + "\n", encoding="utf-8")
@@ -897,6 +993,45 @@ class AllowanceTests(RecordedRuns):
         git(self.root, "tag", "v0.2.0")
         self.commit({"deployer/plan.py": "plan = 2\n"})
         self.assertIn("RUNS 0 10", self.due())
+
+    def test_a_repeat_made_after_the_release_that_holds_what_it_reads_counts_for_the_next_one(self) -> None:
+        head = self.commit({"deployer/plan.py": "plan = 2\n"})
+        self.save(self.entry(reported=1, confirmed=1, missed=1, to=head))
+        git(self.root, "tag", "v0.2.0")
+        self.commit({"deployer/plan.py": "plan = 3\n"})
+        self.assertIn("RUNS 0 10", self.due())
+        for count in range(1, 11):
+            clone, _ = self.prompt("--repeat", commit=head)
+            self.assertEqual(f"RUNS {count} 10", self.record(clone, "--outcome", "failed")[1][-1])
+        self.assertEqual(["ALLOWANCE_SPENT 10", f"REPEAT deployer {head}"], self.due()[-2:])
+        self.keep()
+        git(self.root, "tag", "v0.3.0")
+        self.assertIn("RUNS 0 10", self.due())
+
+    def test_an_area_only_read_again_since_the_release_is_not_one_this_release_has_read(self) -> None:
+        self.save(self.entry(reported=1, confirmed=1, missed=1))
+        git(self.root, "tag", "v0.2.0")
+        again = [self.entry(repeat=True, to=self.start, **{"from": {"deployer": self.start}})] * 6
+        first = json.loads((self.root / RECORD).read_text(encoding="utf-8"))["runs"]
+        self.save(*first, *again)
+        self.commit({"deployer/plan.py": lines_of(2500)})
+        lines = self.due()
+        self.assertIn("RUNS 6 10", lines)
+        self.assertEqual("DUE deployer 2500", lines[-1])
+
+    def test_a_release_whose_copy_of_the_record_is_none_is_refused_by_name(self) -> None:
+        good = (self.root / RECORD).read_text(encoding="utf-8")
+        for number, (text, reason) in enumerate(
+            (("{", "Expecting property name"), ('{"runs": 1}\n', "holds no list of runs")), start=2
+        ):
+            with self.subTest(text=text):
+                self.commit({RECORD: text})
+                git(self.root, "tag", f"v0.{number}.0")
+                self.commit({RECORD: good})
+                code, lines = self.run_main("due")
+                self.assertEqual(1, code)
+                self.assertTrue(lines[-1].startswith(f"FAILED {RECORD} in v0.{number}.0 "), lines)
+                self.assertIn(reason, lines[-1])
 
     def test_tags_git_cannot_read_are_reported_with_its_reason(self) -> None:
         with mock.patch.object(outside_review_runs, "last_release", side_effect=GitError("the tags broke")):
@@ -1114,6 +1249,8 @@ class ReadRecordTests(RecordedRuns):
             ({"repeat": 1}, "repeat"),
             ({"unread": "x"}, "unread"),
             ({"extra": 1}, "exactly"),
+            ({"id": None}, "has an id that is not one prompt gives"),
+            ({"id": "0" * 31}, "has an id that is not one prompt gives"),
         ):
             with self.subTest(changed=changed):
                 self.save(self.entry(), self.entry(**changed))

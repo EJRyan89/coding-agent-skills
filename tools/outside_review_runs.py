@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 
@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import re
+import secrets
+import signal
 
 import atomic_file
 import calendar_date
@@ -137,7 +139,9 @@ RISKS = (
 COVERAGE = re.compile(r"[\W_]*COVERAGE (read|skimmed|not-read)\b:?\s*(.+)")
 # The JSON string a coverage line's path opens with, whatever the agent wrote after it.
 QUOTED_PATH = re.compile(r'"(?:[^"\\]|\\.)*"')
-RUN_KEYS = {"carried", "files", "from", "repeat", "to", "whole"}
+RUN_KEYS = {"carried", "files", "from", "id", "repeat", "to", "whole"}
+# What tells one run from another alike in everything the record holds: `prompt` gives each clone one.
+RUN_ID = re.compile(r"[0-9a-f]{32}")
 
 
 class ReviewError(Exception):
@@ -149,7 +153,8 @@ class Run:
     """One recorded run. `started` holds each area it was given with the commit its range starts at, and is empty for
     a run that read the part `whole` names; `carried` holds each file an earlier run had left unread, with the older
     commit this one was given it from; `missed` is how many confirmed findings an earlier reading of the same lines
-    did not give; a `repeat` reads again what an earlier run read."""
+    did not give; a `repeat` reads again what an earlier run read; `id` is None for a run recorded before prompts gave
+    one."""
 
     date: str
     agent: str
@@ -164,6 +169,7 @@ class Run:
     whole: str | None
     repeat: bool
     unread: list[str]
+    id: str | None = None
 
     def subject(self) -> list[str]:
         return [self.whole] if self.whole is not None else list(self.started)
@@ -222,6 +228,10 @@ def is_carried(value: object) -> bool:
     return isinstance(value, dict) and all(is_commit(ref) for ref in value.values())
 
 
+def is_run_id(value: object) -> bool:
+    return isinstance(value, str) and RUN_ID.fullmatch(value) is not None
+
+
 def is_paths(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(path, str) for path in value)
 
@@ -239,6 +249,8 @@ def scope_fault(item: dict[str, object]) -> str | None:
         return "has a to that is not a full commit"
     if not isinstance(item["repeat"], bool):
         return "has a repeat that is not true or false"
+    if "id" in item and not is_run_id(item["id"]):
+        return "has an id that is not one prompt gives"
     return None
 
 
@@ -267,7 +279,7 @@ def count_fault(reported: int, confirmed: int, missed: int) -> str | None:
 
 
 RECORD_KEYS = {"date", "agent", "minutes", "outcome", "reported", "confirmed", "missed", "unread"} | (
-    RUN_KEYS - {"files"}
+    RUN_KEYS - {"files", "id"}
 )
 
 
@@ -280,8 +292,9 @@ def read_record(path: Path) -> Record:
         raise ReviewError(f"{RECORD} must have a full commit as its start and a list as its runs")
     runs = []
     for number, item in enumerate(document["runs"], start=1):
-        if not isinstance(item, dict) or set(item) != RECORD_KEYS:
-            raise ReviewError(f"{RECORD} run {number} must have exactly {', '.join(sorted(RECORD_KEYS))}")
+        if not isinstance(item, dict) or set(item) - {"id"} != RECORD_KEYS:
+            names = ", ".join(sorted(RECORD_KEYS))
+            raise ReviewError(f"{RECORD} run {number} must have exactly {names}, and the id its prompt gave, if any")
         fault = run_fault(item)
         if fault is not None:
             raise ReviewError(f"{RECORD} run {number} {fault}")
@@ -290,7 +303,14 @@ def read_record(path: Path) -> Record:
 
 
 def write_record(root: Path, record: Record) -> None:
-    runs = [{"from" if key == "started" else key: value for key, value in asdict(run).items()} for run in record.runs]
+    runs = [
+        {
+            "from" if key == "started" else key: value
+            for key, value in asdict(run).items()
+            if (key, value) != ("id", None)
+        }
+        for run in record.runs
+    ]
     try:
         text = json_writer.dumps({"start": record.start, "runs": runs}, indent=2, ensure_ascii=False) + "\n"
         atomic_file.replace_tracked(root, PurePosixPath(RECORD), text)
@@ -386,15 +406,34 @@ class Checkout:
 
 
 def this_release(checkout: Checkout, record: Record) -> list[Run]:
-    """The runs made since the last release HEAD holds: those that read a commit the release does not hold."""
+    """The runs recorded since the last release HEAD holds, whatever commit each read, since a repeat made after a
+    release reads a commit the release holds. Runs are only ever appended, so those are the runs after the ones the
+    release's own copy of the record holds."""
     try:
         released = last_release(checkout.git, checkout.root, checkout.head)
     except GitError as exc:
         raise audit.git_failure(checkout.root, "git for-each-ref", exc) from exc
     if released is None:
         return record.runs
-    tag = f"refs/tags/{released}"
-    return [run for run in record.runs if not checkout.contains(run.to, tag)]
+    return record.runs[recorded_by(checkout, released) :]
+
+
+def recorded_by(checkout: Checkout, release: str) -> int:
+    """How many runs the record held at the tag of `release`, none when the release holds no record."""
+    try:
+        held = checkout.git.file_at(f"refs/tags/{release}", RECORD, directory=checkout.root)
+    except GitError as exc:
+        raise audit.git_failure(checkout.root, "git cat-file", exc) from exc
+    if held is None:
+        return 0
+    try:
+        document = json_reader.loads(held.decode("utf-8"))
+    except ValueError as exc:
+        raise ReviewError(f"{RECORD} in {release} cannot be read: {exc}") from exc
+    # Its runs are counted and not judged, so a record whose runs later take another shape still counts.
+    if not isinstance(document, dict) or not isinstance(document.get("runs"), list):
+        raise ReviewError(f"{RECORD} in {release} holds no list of runs")
+    return len(document["runs"])
 
 
 def used(runs: Iterable[Run]) -> int:
@@ -526,7 +565,9 @@ def due(git: GitClient, root: Path, *, end: bool) -> list[str]:
         if not any(run.whole and run.outcome == READ for run in current):
             wanted.append(f"WHOLE {next_whole(checkout, record)[0]}")
     else:
-        read = {area for run in current if run.outcome == READ for area in run.started if area != RISKY_AREA}
+        # A repeat reads none of what an area holds unread, so an area it alone read is not read in this release.
+        readings = [run for run in current if run.outcome == READ and not run.repeat]
+        read = {area for run in readings for area in run.started if area != RISKY_AREA}
         wanted += held_or_due(reached, read, left_over - len(wanted))
     return lines + (marked(wanted, left_over) or ["NOTHING_DUE"])
 
@@ -737,6 +778,7 @@ def write_prompt(clone: Path, scope: Scope, diff: str | None) -> list[str]:
         "whole": scope.whole,
         "repeat": scope.repeat,
         "files": [file.path for file in scope.files],
+        "id": secrets.token_hex(16),
     }
     text = prompt_text(scope)
     try:
@@ -797,6 +839,7 @@ class Prompted:
     whole: str | None
     repeat: bool
     files: list[str]
+    id: str
 
 
 def read_run(path: Path) -> Prompted:
@@ -810,7 +853,7 @@ def read_run(path: Path) -> Prompted:
         fault = "has files that are not a list of paths"
     if fault is not None:
         raise ReviewError(f"{name} {fault}")
-    return Prompted(item["from"], item["carried"], item["to"], item["whole"], item["repeat"], item["files"])
+    return Prompted(**{"started" if key == "from" else key: value for key, value in item.items()})
 
 
 def covered(report: str) -> set[str]:
@@ -855,7 +898,28 @@ def judged(result: Result, files: list[str]) -> tuple[str, tuple[int, int, int],
     return READ, (reported, confirmed, missed), unread
 
 
+def already_recorded(record: Record, run: Run) -> bool:
+    """Whether the record holds `run`, as one recorded by a command that ended before it said so; ReviewError when it
+    holds the run with another result. The day it was recorded on may differ."""
+    for number, other in enumerate(record.runs, start=1):
+        if other.id == run.id:
+            if replace(other, date=run.date) != run:
+                raise ReviewError(
+                    f"{RECORD} already holds this run with another result, as run {number}; correct it there"
+                )
+            return True
+    return False
+
+
+def ignore_interrupts() -> None:
+    """Have Ctrl+C do nothing for the rest of the process, which then ends as it would have."""
+    signal.signal(signal.SIGINT, lambda _number, _frame: None)
+
+
 def record_run(git: GitClient, root: Path, clone: Path, result: Result, today: Callable[[], date]) -> list[str]:
+    """Append the run the prompt in `clone` was given to the record, once however often it is asked, and return the
+    lines that say so. Once those are made, and before the write, Ctrl+C is ignored for the rest of the process, which
+    would otherwise say it was interrupted, and so recorded nothing, with the run in the record."""
     top, main_checkout = audit.checkout_top(git, root)
     if main_checkout:
         raise ReviewError(
@@ -880,6 +944,7 @@ def record_run(git: GitClient, root: Path, clone: Path, result: Result, today: C
         whole=given.whole,
         repeat=given.repeat,
         unread=unread,
+        id=given.id,
     )
     lines = [f"RECORDED {outcome} {' '.join(run.subject())} {run.agent}"]
     for name in unread:
@@ -887,8 +952,11 @@ def record_run(git: GitClient, root: Path, clone: Path, result: Result, today: C
         lines.append(unread_line(area, name))
     with audit.record_lock(git, top):
         record = read_record(top / RECORD)
-        written = Record(record.start, [*record.runs, run])
-        # Every line is made before the write, so a run that prints FAILED has recorded nothing.
+        recorded = already_recorded(record, run)
+        written = record if recorded else Record(record.start, [*record.runs, run])
+        # Every line is made before the write, so a command that prints FAILED has recorded nothing.
         lines.append(f"RUNS {used(this_release(checkout, written))} {ALLOWANCE}")
-        write_record(top, written)
+        ignore_interrupts()
+        if not recorded:
+            write_record(top, written)
     return lines

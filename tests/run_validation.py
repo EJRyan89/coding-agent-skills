@@ -14,9 +14,10 @@ of either, alone or beside one that does, is a usage error rather than a run tha
 so an option that selects by the change, such as --changed, is a usage error beside it. VALIDATION_JOBS sets the number
 of workers.
 
-When every changed file is documentation, it runs the policy checks and only the suites that name a changed
-file, and, when a changed file is Markdown, the PowerShell analyzer and the ShellCheck check of Markdown Bash fences;
-anything else, or a change it cannot determine, runs everything. --full always runs everything.
+When every changed file is documentation, it runs the policy checks and only the suites that name a changed file or that
+job_selection.CHANGE_REACHES adds for one, and, when a changed file is Markdown, the PowerShell analyzer and the
+ShellCheck check of Markdown Bash fences; anything else, or a change it cannot determine, runs everything. --full always
+runs everything.
 
 --changed, an optional local check of a change, runs the policy checks, the static checks that read a changed file's
 kind, and the suites the change reaches: a changed suite, a suite that imports a changed module directly or through
@@ -465,7 +466,8 @@ def pull_request_only(arguments: argparse.Namespace) -> bool:
 def select_jobs(arguments: argparse.Namespace, base: str) -> tuple[list[Job], str]:
     """The jobs a run without -k selects and the line that says why: every job with --full; with --changed the static
     checks and suites the change since base reaches; otherwise, when every changed file is documentation, the fence
-    checks and the suites that name a changed file; and every job when the changed files cannot be determined."""
+    checks and the suites that name or read a changed file; and every job when the changed files cannot be
+    determined."""
     paths, unknown = (None, "") if arguments.full else read_changed_paths(base)
     if arguments.changed:
         if paths is None:
@@ -484,7 +486,7 @@ def select_jobs(arguments: argparse.Namespace, base: str) -> tuple[list[Job], st
     return jobs, (
         f"Documentation only: {reason} since {base}. Running the policy checks, "
         + (f"the {len(fences)} Markdown fence checks, " if fences else "")
-        + f"and the {len(suites)} suites that name a changed file; pass --full to run every suite."
+        + f"and the {len(suites)} suites that name or read a changed file; pass --full to run every suite."
     )
 
 
