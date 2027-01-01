@@ -21,7 +21,8 @@ forward slashes:
                   outside the examined tree, a file a link on its way leads outside it, naming the link and its
                   target, more than 40 links on its way, or a link whose target cannot be read, a link the search
                   lists that leads outside it, a condition, name, metadata value, or AssemblyName they cannot
-                  settle, an Import not read, an item inside a Target, or a folder the search for projects does
+                  settle, an Import not read, an item inside a Target, a config's redirects for assemblies whose
+                  versions no file read states, or a folder the search for projects does
                   not enter, a junction, a symbolic link, a nested checkout, one it cannot list, or the one its
                   bound stopped it at; its facts are missing
     SDK_NOT_ASKED <project> <reason>                         the walk may not have read the restore's assets file
@@ -156,14 +157,15 @@ is read through. A `..` in --root is taken as the system takes it, inside the ch
 link steps back from where the link leads, so a link before it that leads out of the checkout fails the run the same
 way, and one that climbs out of the checkout at its top leaves it there and is judged again in the folder it reaches. A
 project the search finds or a solution lists, an import, the nearest Directory.Build.props or Directory.Packages.props,
-a restore's assets, a packages.config, a config, the packages folder, a package's folder, its lib folder, or its nuspec,
-that a link on its way, its own name included, leads outside the tree is an UNREADABLE line naming the link and its
-target, a restore's assets only where a query's answer reads the project's packages and the SDK did not answer it;
+a restore's assets, a packages.config, a config, the packages folder, a package's folder, its lib, ref, or runtimes
+folder, or its nuspec, that a link on its way, its own name included, leads outside the tree is an UNREADABLE line
+naming the link and its target, a restore's assets only where a query's answer reads the project's packages and the SDK
+did not answer it;
 and an Exists() condition below such a link is reported and unsettled. A link whose target stays inside the tree is
 read through. The NuGet cache lies outside the tree and is read where it is, resolved first, through a reader bound
 to the cache folder, so a link inside it that leads out of it is reported, not followed. A path a file names outside the
 tree is compared with another by its text, never by asking its folders how they compare names, so no folder outside the
-tree is listed to compare it. Limits: the names of the assemblies below a package's lib folder are found by the reader's
+tree is listed to compare it. Limits: the names of the assemblies in a package's folders are found by the reader's
 search, which enters no folder link, so the assemblies below one that stays inside are not named, a Windows junction
 among them, and no folder holding a `.git` entry, which it takes for a nested checkout, reading no file's contents; the
 restore's folder no file sets is taken as obj/, though the environment or the command line may set it, and a
@@ -1450,7 +1452,7 @@ class PathFinder:
         dependents: dict[str, list[str]] = {}
         pending = [self.target]
         for fold, node in owner.nodes.items():
-            if any(ordinal_fold(name) == self.target for name in node.assemblies):
+            if any(ordinal_fold(name) == self.target for name in node.assemblies or ()):
                 pending.append(fold)
             for dependency in node.dependencies:
                 dependents.setdefault(ordinal_fold(dependency), []).append(fold)
@@ -1528,7 +1530,7 @@ class PathFinder:
         node = owner.node(package)
         if node is None:
             return
-        shipped = next((name for name in node.assemblies if ordinal_fold(name) == self.target), None)
+        shipped = next((name for name in node.assemblies or () if ordinal_fold(name) == self.target), None)
         if shipped is not None:
             self.record((*path, ("assembly", shipped, "")))
         for dependency, version in node.dependencies.items():
@@ -1863,10 +1865,11 @@ def why_all_query(graph: Graph, narrowed: Path, out: Emitter) -> None:
 
 
 def resolved_assemblies(graph: Graph, project: Project, target: Target) -> list[tuple[str, str, str, str]]:
-    """Each assembly the project's references resolve to under one target: name, kind, version, and what brings it
-    in. A package's assemblies are those its restore or its unpacked folder shows, else the package id; the package
-    closure is the target's own (a restore records what flows in through project references too), with the first
-    hop that brings each package in where the graph walk finds one."""
+    """Each assembly the project's references resolve to under one target: name, kind, version, and what brings it in.
+    A package's assemblies are those its restore or its unpacked folder shows, none for one that ships none, and the
+    package id where neither was read or a folder passed over may hold them; the package closure is the target's own (a
+    restore records what flows in through project references too), with the first hop that brings each package in where
+    the graph walk finds one."""
     found: list[tuple[str, str, str, str]] = []
     for assembly in target.assemblies:
         kind = "reference" if assembly.hint_path else "framework"
@@ -1883,7 +1886,7 @@ def resolved_assemblies(graph: Graph, project: Project, target: Target) -> list[
         packages.setdefault(ordinal_fold(direct.id), (direct.id, direct.version or ""))
     for fold, (package, version) in packages.items():
         node = target.node(package)
-        names = node.assemblies if node and node.assemblies else (package,)
+        names = (package,) if node is None or node.assemblies is None else node.assemblies
         via = first_hops.get((fold, version)) or hop_text(("package", package, version))
         found += [(name, "package", version or "-", via) for name in names]
     return found
@@ -1953,14 +1956,25 @@ def at_odds(items: list[Want]) -> bool:
     )
 
 
+REDIRECTS_UNCHECKED = (
+    "no file read states the version of these assemblies {project} references, so whether their redirects are stale is "
+    "not checked: {redirects}"
+)
+
+
 def redirect_lines(graph: Graph, project: Project, out: Emitter) -> int:
-    """Check each binding redirect against the assembly versions the project references; return the stale count."""
+    """Check each binding redirect against the assembly versions the project references; return the stale count. Those
+    for an assembly referenced at no stated version, such as one a package or a referenced project brings in, are named
+    on one UNREADABLE line for each config."""
     stale = 0
+    unchecked: dict[str, list[str]] = {}
     referenced = {
         ordinal_fold(name)
         for target in project.targets
         for name, _, _, _ in resolved_assemblies(graph, project, target)
     }
+    children = [graph.project_at(reference) for target in project.targets for reference in target.project_refs]
+    referenced |= {ordinal_fold(child.file.assembly_name) for child in children if child is not None}
     _, assemblies = references_of(project.targets, graph.key)
     for redirect in project.file.redirects:
         fold = ordinal_fold(redirect.name)
@@ -1971,8 +1985,13 @@ def redirect_lines(graph: Graph, project: Project, out: Emitter) -> int:
                 "REDIRECT_STALE", graph.label(project), config, redirect.name, redirect.new_version, ",".join(versions)
             )
             stale += 1
-        elif not versions and fold not in referenced:
+        elif not versions and fold in referenced:
+            unchecked.setdefault(config, []).append(f"{redirect.name} to {redirect.new_version}")
+        elif not versions:
             out.line("REDIRECT_UNREFERENCED", graph.label(project), config, redirect.name, redirect.new_version)
+    for config, redirects in unchecked.items():
+        listed = ", ".join(redirects)
+        out.line("UNREADABLE", config, REDIRECTS_UNCHECKED.format(project=graph.label(project), redirects=listed))
     return stale
 
 

@@ -1126,7 +1126,7 @@ API_ASSETS = {
                 "compile": {"lib/net9.0/Beacon.Shared.dll": {}},
             },
             "Lantern.Json/13.0.1": {"type": "package", "compile": {"lib/net9.0/Lantern.Json.dll": {}}},
-            "Only.Second/2.0.0": {"type": "package"},
+            "Only.Second/2.0.0": {"type": "package", "compile": {"lib/net9.0/Only.Second.dll": {}}},
         },
     },
     "project": {
@@ -2355,8 +2355,8 @@ ORDINAL_PROJECTS: dict[str, tuple[list[tuple[str, str]], str, str | None]] = {
     # Both spellings with no nuspec, so each is a direct package alone.
     "\u212alient": ([(STRASSE_SHARP, "7.0.0"), ("Lantern.Strasse", "7.0.0")], "", None),
 }
-# The packages folder: each unpacked package with the dependency its nuspec names, and the sharp-s package shipping
-# an assembly spelled with the sharp s.
+# The packages folder: each unpacked package with the dependency its nuspec names, the ss package shipping an assembly
+# of its name and the sharp-s package one spelled with the sharp s.
 ORDINAL_PACKAGES = {
     "Lantern.Strasse.2.0.0": ("Lantern.Strasse", "Lantern.Other"),
     f"{STRASSE_SHARP}.2.0.0": (STRASSE_SHARP, "Lantern.Deep"),
@@ -2379,9 +2379,10 @@ def ordinal_solution(root: Path) -> Path:
         unpacked = root / "packages" / name
         unpacked.mkdir(parents=True)
         (unpacked / f"{package}.nuspec").write_text(plain_nuspec(package, "2.0.0", dependency), encoding="utf-8")
-    shipped = root / "packages" / f"{STRASSE_SHARP}.2.0.0" / "lib" / "net45"
-    shipped.mkdir(parents=True)
-    (shipped / f"{QUILL_SHARP}.Core.dll").write_text("", encoding="utf-8")
+    for name, assembly in ((STRASSE_SHARP, f"{QUILL_SHARP}.Core"), ("Lantern.Strasse", "Lantern.Strasse")):
+        shipped = root / "packages" / f"{name}.2.0.0" / "lib" / "net45"
+        shipped.mkdir(parents=True)
+        (shipped / f"{assembly}.dll").write_text("", encoding="utf-8")
     sln.write_text(solution(*(f"{name}\\{name}.csproj" for name in ORDINAL_PROJECTS)), encoding="utf-8")
     return sln
 
@@ -2962,7 +2963,7 @@ SOLUTION_ROWS: list[tuple[str, Callable[[Path], object], object]] = [
     (
         "conflicts and redirects",
         lambda root: ordinal_query(
-            root, ("conflicts",), keys=("CONFLICT", "REDIRECT_STALE", "REDIRECT_UNREFERENCED", "SUMMARY")
+            root, ("conflicts",), keys=("CONFLICT", "REDIRECT_STALE", "REDIRECT_UNREFERENCED", "UNREADABLE", "SUMMARY")
         ),
         [
             [
@@ -3066,6 +3067,12 @@ SOLUTION_ROWS: list[tuple[str, Callable[[Path], object], object]] = [
                 "\u212alient/\u212alient.csproj",
                 "-",
                 "Lantern.Stra\xdfe (v7.0.0)",
+            ],
+            [
+                "UNREADABLE",
+                "Stra\xdfe/Web.config",
+                "no file read states the version of these assemblies Stra\xdfe/Stra\xdfe.csproj references, so whether "
+                "their redirects are stale is not checked: Lantern.Strasse to 9.9.9.9, LANTERN.CAF\xc9 to 1.0.0.0",
             ],
             ["SUMMARY", "3", "0"],
         ],
@@ -6693,6 +6700,11 @@ def package(*dependencies: str) -> dict[str, Any]:
     return {"type": "package", "dependencies": dict(item.split("/") for item in dependencies)}
 
 
+def shipping(assembly: str, *dependencies: str) -> dict[str, Any]:
+    """`package`'s entry for one that ships `assembly`."""
+    return {**package(*dependencies), "compile": {f"lib/net8.0/{assembly}.dll": {}}}
+
+
 def entry(framework: str, *dependencies: str) -> dict[str, Any]:
     """A referenced project's entry in a restore's target, resolved to `framework`, with the dependencies that flow."""
     found: dict[str, Any] = {"type": "project", "framework": framework}
@@ -6888,9 +6900,9 @@ class ReachOrderTests(Fixture):
                 ),
             )
         resolved = {
-            "A/2.0.0": package("D/1.0.0"),
+            "A/2.0.0": shipping("A", "D/1.0.0"),
             "D/1.0.0": package(),
-            "T/1.0.0": package("U/1.0.0"),
+            "T/1.0.0": shipping("T", "U/1.0.0"),
             "U/1.0.0": package(),
             "LibD1/1.0.0": entry(NET10, "LibD3/1.0.0"),
             "LibD2p/1.0.0": entry(NET10),
@@ -7249,3 +7261,124 @@ class PackageSourceTests(Fixture):
         chain = "Lib (project) > Outer (v1.0.0) > Inner (v1.0.0)"
         self.assertEqual([["App/App.csproj", "net472", "Inner", "graph", chain]], self.lines(rows, "PATH"))
         self.assertEqual([["Stale.Old"]], self.lines(rows, "MISSING"))
+
+
+def redirects_config(*redirects: tuple[str, str]) -> str:
+    bound = "".join(
+        f'<dependentAssembly><assemblyIdentity name="{name}" />'
+        f'<bindingRedirect oldVersion="0.0.0.0-{version}" newVersion="{version}" /></dependentAssembly>'
+        for name, version in redirects
+    )
+    binding = f'<assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">{bound}</assemblyBinding>'
+    return f"<configuration><runtime>{binding}</runtime></configuration>"
+
+
+class ShippedAssemblyTests(Fixture):
+    """`where` and `conflicts` take a package's assemblies from what was read of it, and its id for an assembly only
+    where nothing was."""
+
+    def restored(self, **shipped: dict[str, Any]) -> Path:
+        """A project restored with one package per name, `_` written for `.`, with the entry its restore recorded."""
+        root = self.root / "repo"
+        entries = {f"{name.replace('_', '.')}/1.0.0": {"type": "package", **entry} for name, entry in shipped.items()}
+        self.write("repo/App/App.csproj", sdk_style_project(""))
+        assets = restored_project(root, "App", {NET472: entries}, {key.split("/")[0]: "1.0" for key in entries})
+        self.write("repo/App/obj/project.assets.json", assets)
+        return root / "App"
+
+    def where(self, folder: Path, name: str) -> list[list[str]]:
+        code, rows = self.run_main("where", name, "--root", str(folder))
+        self.assertEqual(0, code)
+        return [row[2:5] for row in self.lines(rows, "WHERE")]
+
+    def test_a_restored_package_recorded_with_no_assembly_is_not_an_assembly_the_project_resolves_to(self) -> None:
+        # Each entry is the one `dotnet restore` wrote for a package of that shape.
+        placeholder: dict[str, Any] = {"lib/netstandard2.0/_._": {}}
+        native = {"runtimes/win/native/Native.dll": {"assetType": "native", "rid": "win"}}
+        folder = self.restored(
+            Meta={"dependencies": {"Real": "1.0.0"}},
+            Placeholder={"compile": placeholder, "runtime": placeholder},
+            Native={"runtimeTargets": native},
+            Real={"compile": {"lib/netstandard2.0/Real.dll": {}}},
+        )
+        for name in ("Meta", "Placeholder", "Native"):
+            with self.subTest(name):
+                self.assertEqual([], self.where(folder, name))
+        self.assertEqual([["Real", "package", "1.0.0"]], self.where(folder, "Real"))
+
+    def test_an_assembly_a_restore_gives_the_build_or_the_run_alone_is_one_the_project_resolves_to(self) -> None:
+        # Hidden is a dependency its dependent's nuspec names with exclude="Compile".
+        hidden: dict[str, Any] = {"compile": {"lib/net472/_._": {}}, "runtime": {"lib/net472/Hidden.dll": {}}}
+        by_runtime = {"runtimes/win/lib/net472/ByRuntime.dll": {"assetType": "runtime", "rid": "win"}}
+        folder = self.restored(
+            Hidden=hidden,
+            ByRuntime={"runtimeTargets": by_runtime},
+            RefOnly={"compile": {"ref/net472/RefOnly.dll": {}}},
+            Program={"compile": {"lib/net472/Program.exe": {}}},
+            WinMd={"compile": {"lib/net472/WinMd.winmd": {}}},
+        )
+        for name in ("Hidden", "ByRuntime", "RefOnly", "Program", "WinMd"):
+            with self.subTest(name):
+                self.assertEqual([[name, "package", "1.0.0"]], self.where(folder, name))
+
+    def test_an_unpacked_package_is_an_assembly_only_where_its_folder_ships_one_or_was_not_read(self) -> None:
+        self.write("repo/App.csproj", LEGACY_APP_PROJECT)
+        names = ("Meta", "RefOnly", "ByRuntime", "Native", "NotUnpacked")
+        self.write("repo/packages.config", packages_config(*((name, "1.0.0") for name in names)))
+        for name in names[:-1]:
+            self.write(f"repo/packages/{name}.1.0.0/{name}.nuspec", plain_nuspec(name, "1.0.0"))
+        self.write("repo/packages/Meta.1.0.0/tools/Meta.dll", "")
+        self.write("repo/packages/RefOnly.1.0.0/ref/net472/RefOnly.dll", "")
+        self.write("repo/packages/ByRuntime.1.0.0/runtimes/win/lib/net472/ByRuntime.dll", "")
+        self.write("repo/packages/Native.1.0.0/runtimes/win/native/Native.dll", "")
+        expected: dict[str, list[list[str]]] = {"Meta": [], "Native": []}
+        for name in names:
+            with self.subTest(name):
+                found = [[name, "package", "1.0.0"]]
+                self.assertEqual(expected.get(name, found), self.where(self.root / "repo", name))
+
+    def test_a_redirect_left_for_a_package_that_ships_no_assembly_is_unreferenced(self) -> None:
+        folder = self.restored(Meta={})
+        self.write("repo/App/app.config", redirects_config(("Meta", "1.0.0.0")))
+        code, rows = self.run_main("conflicts", "--root", str(folder))
+        self.assertEqual([["App.csproj", "app.config", "Meta", "1.0.0.0"]], self.lines(rows, "REDIRECT_UNREFERENCED"))
+        self.assertEqual((0, []), (code, self.lines(rows, "UNREADABLE")))
+
+
+class UncheckedRedirectTests(Fixture):
+    def conflicts(self, items: str, *redirects: tuple[str, str]) -> tuple[int, list[list[str]]]:
+        self.write("App/App.csproj", old_format_project(f"<ItemGroup>{items}</ItemGroup>"))
+        self.write("App/app.config", redirects_config(*redirects))
+        self.write("Lib/Lib.csproj", old_format_project(property_group("<AssemblyName>Our.Lib</AssemblyName>")))
+        return self.run_main("conflicts", "--root", str(self.root / "App"))
+
+    def test_a_redirect_whose_assembly_is_referenced_at_no_known_version_is_reported_as_unchecked(self) -> None:
+        code, rows = self.conflicts(
+            '<Reference Include="System.Net.Http" /><PackageReference Include="Outer" Version="1.0.0" />'
+            '<Reference Include="Known, Version=2.0.0.0" />',
+            ("System.Net.Http", "9.0.0.0"),
+            ("Outer", "1.0.0.0"),
+            ("Known", "2.0.0.0"),
+            ("Gone", "3.0.0.0"),
+        )
+        reason = (
+            "no file read states the version of these assemblies App.csproj references, so whether their redirects "
+            "are stale is not checked: System.Net.Http to 9.0.0.0, Outer to 1.0.0.0"
+        )
+        self.assertEqual([["app.config", reason]], self.lines(rows, "UNREADABLE"))
+        self.assertEqual([["App.csproj", "app.config", "Gone", "3.0.0.0"]], self.lines(rows, "REDIRECT_UNREFERENCED"))
+        self.assertEqual([["0", "0"]], self.lines(rows, "SUMMARY"))
+        self.assertEqual(1, code)
+
+    def test_a_redirect_for_a_referenced_project_s_assembly_is_unchecked_and_never_called_unreferenced(self) -> None:
+        self.write("App.sln", solution("App\\App.csproj", "Lib\\Lib.csproj"))
+        self.conflicts('<ProjectReference Include="..\\Lib\\Lib.csproj" />', ("our.lib", "1.0.0.0"))
+        _, rows = self.run_main("conflicts", "--root", str(self.root / "App.sln"))
+        self.assertEqual([], self.lines(rows, "REDIRECT_UNREFERENCED"))
+        unchecked = self.lines(rows, "UNREADABLE")
+        self.assertEqual(["App/app.config"], [row[0] for row in unchecked])
+        self.assertTrue(unchecked[0][1].endswith("not checked: our.lib to 1.0.0.0"), unchecked)
+
+    def test_a_config_whose_every_redirect_is_checked_has_no_such_line(self) -> None:
+        code, rows = self.conflicts('<Reference Include="Known, Version=2.0.0.0" />', ("Known", "2.0.0.0"))
+        self.assertEqual((0, []), (code, self.lines(rows, "UNREADABLE")))
