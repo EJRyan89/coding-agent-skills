@@ -75,7 +75,7 @@ from double_quotes import pass_back_refusal
 from flat_text import flat_text, reason_line, single_line
 from folder_walk import is_ds_store_entry
 from git_client import GitClient, GitResult
-from git_worktrees import Worktree
+from git_worktrees import Distance, Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
 from github_client import Runner as GhRunner
 from github_remote import SeveralUrls, remote_repository
@@ -192,9 +192,13 @@ NAMED_PATHS = 5
 # named as git_worktrees.STATUS_ARGUMENTS names the untracked-files mode of every reading of a worktree's changes.
 SHOW_UNTRACKED = ("-c", "status.showUntrackedFiles=normal")
 KEPT_STATES = {"OPEN": "pr-open", "UNMATCHED": "pr-unmatched", "UNKNOWN": "pr-unknown"}
+# The step that lets a later sweep compare what a shallow clone's cut history leaves open.
+UNSHALLOW = "run git fetch --unshallow, then sweep again"
 WORKTREE_AREA = "Worktrees"
 # Every fetched branch of every remote, as `reachable` reads a ref ending in `/`.
 REMOTE_REFS = "refs/remotes/"
+# Every ref that keeps a commit for the user: each branch, each fetched branch, and each tag.
+KEEPING_REFS = ("refs/heads/", REMOTE_REFS, "refs/tags/")
 # The names a folder that is itself a Git directory, a bare repository's, holds together, by which Git knows one.
 GIT_DIRECTORY_NAMES = ("HEAD", "objects", "refs")
 # What a refusal of a plan's state tells the agent to do: the command that makes and applies plans.
@@ -258,9 +262,9 @@ GIT_STATUS_ALLOWED = {
         "reports git's reason to the user: a set-head git refuses is the reason the default branch note gives"
     ),
     "fast_forward": "reports git's reason to the user: a fast-forward git refuses is the reason its line gives",
-    "sync": (
-        "reports git's reason to the user: a failed fetch is a FETCH_FAILED line, and a failed switch a CHECKOUT "
-        "failed line, each naming git's stderr"
+    "sync": "reports git's reason to the user: a failed fetch is a FETCH_FAILED line naming git's stderr",
+    "switch_to_default": (
+        "reports git's reason to the user: a failed switch is a CHECKOUT failed line naming git's stderr"
     ),
     "delete_branch": (
         "fails closed: a branch git will not say is unused, or whose deletion at its proven commit git refuses, is "
@@ -417,11 +421,10 @@ def reachable(services: Services, root: str | Path, sha: str, *refs: str) -> boo
     return any(name in exact or name.startswith(below) for name in git_client.output_lines(listed))
 
 
-def ahead_behind(services: Services, root: str | Path, local: str, upstream: str) -> tuple[int, int]:
-    ahead, behind = git_client.output_line(
-        git_output(services, root, "rev-list", "--left-right", "--count", f"{local}...{upstream}")
-    ).split("\t")
-    return int(ahead), int(behind)
+def unheld(services: Services, root: str | Path, commit: str) -> bool:
+    """Whether no branch, fetched branch, or tag holds `commit`, so only the HEAD detached at it names it; False for
+    the zeros git lists for a HEAD that names no commit. A git failure raises."""
+    return bool(commit.strip("0")) and not reachable(services, root, commit, *KEEPING_REFS)
 
 
 def read_worktree(  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
@@ -441,6 +444,10 @@ def read_worktree(  # noqa: UP047 - an entry point compiles as the oldest gramma
 def list_worktrees(services: Services, root: str | Path) -> list[Worktree]:
     """Every worktree of the repository; the first is the main worktree."""
     return read_worktree(services, root, "worktree", git_worktrees.list_worktrees)
+
+
+def distance(services: Services, root: str | Path, local: str, upstream: str) -> Distance:
+    return read_worktree(services, root, "rev-list", git_worktrees.distance, local, upstream)
 
 
 def checkouts(services: Services, root: str | Path) -> dict[str, Worktree]:
@@ -580,7 +587,11 @@ def pull_state(
         if head != sha:
             return "UNKNOWN", "branch moved while planning"
         bases = pr_status.fetched_bases(str(root), services.git)
-        return pr_status.classify(nwo, branch, head, upstream, services.gh, bases, default), ""
+        state = pr_status.classify(nwo, branch, head, upstream, services.gh, bases, default)
+        # A cut history can hide that the base holds the work, so there a failed match proves nothing.
+        if state == "UNMATCHED" and read_worktree(services, root, "rev-parse", git_worktrees.is_shallow):
+            return "UNKNOWN", f"this clone is shallow, so what landed cannot be told; {UNSHALLOW}"
+        return state, ""
     except pr_status.QueryError as exc:
         return "UNKNOWN", str(exc)
 
@@ -624,6 +635,15 @@ def is_repository(candidate: Path) -> bool:
 # discover -------------------------------------------------------------------------------------------------------
 
 
+def may_be_repository(entry: Path) -> bool:
+    """Whether an entry of the repositories root is a repository, or cannot be examined for one: its own run then
+    reports the reason as its ERROR, so the sweep still reaches every other repository."""
+    try:
+        return file_presence.is_directory(entry, other_is_absent=True) and is_repository(entry)
+    except (OSError, CleanupError):
+        return True
+
+
 def discover(target: str | None, repos_root: str, services: Services) -> list[str]:
     # A plugin passes its repos_root option as typed, with no allowlist behind it: an empty root would sweep the
     # working directory, and a relative one would resolve against it.
@@ -646,12 +666,7 @@ def discover(target: str | None, repos_root: str, services: Services) -> list[st
         if (reason := file_presence.refusal_reason(root, folder=True)) is not None:
             raise CleanupError(f"--repos-root {repos_root} {reason}")
         entries = sorted(root.iterdir(), key=lambda path: path.name.casefold())
-        repositories = [
-            path
-            for path in entries
-            if file_presence.is_directory(path, other_is_absent=True)
-            and file_presence.is_directory(path / ".git", other_is_absent=True)
-        ]
+        repositories = [path for path in entries if may_be_repository(path)]
     # Not `gh auth status`: it reports every failure but a timeout as an invalid token, and fails for any stale account
     # on the host. The rate_limit endpoint costs no quota and answers for the account gh uses.
     try:
@@ -694,20 +709,9 @@ def sync(root: str, skip_checkout: bool, services: Services) -> dict[str, Any] |
             emit("SUMMARY", line)
         return "fetch-failed"
     default = default_branch(services, root)
-    if skip_checkout:
-        checkout = "skipped"
-        emit("CHECKOUT", checkout)
-    elif (
-        git_client.output_line(quiet(services, root, "symbolic-ref", "--quiet", "HEAD") or "")
-        == f"refs/heads/{default.name}"
-    ):
-        checkout = "current"
-        emit("CHECKOUT", checkout)
-    else:
-        switched = git(services, root, "switch", "--quiet", "--no-overwrite-ignore", default.name)
-        checkout = "switched" if switched.returncode == 0 else "failed"
-        emit("CHECKOUT", checkout, *([] if switched.returncode == 0 else [reason(switched)]))
-    git_output(services, root, "worktree", "prune")
+    checkout, *why = ("skipped",) if skip_checkout else switch_to_default(services, root, default.name)
+    emit("CHECKOUT", checkout, *why)
+    prune_records(services, root)
     outcome, behind = fast_forward_default(services, root, default.name)
     emit("FF_DEFAULT", *outcome)
     return {
@@ -718,20 +722,55 @@ def sync(root: str, skip_checkout: bool, services: Services) -> dict[str, Any] |
     }
 
 
+def switch_to_default(services: Services, root: str, default: str) -> tuple[str, ...]:
+    """The CHECKOUT outcome of switching the main worktree to the default branch: `current`, `switched`, or `failed`
+    with the reason. A HEAD detached at a commit nothing else holds stays there, since after a switch only the
+    worktree's reflog would name the commit."""
+    head = git_client.output_line(quiet(services, root, "symbolic-ref", "--quiet", "HEAD") or "")
+    if head == f"refs/heads/{default}":
+        return ("current",)
+    if not head and (commit := resolve(services, root, "HEAD")) and unheld(services, root, commit):
+        return (
+            "failed",
+            f"the main worktree is detached at {commit[:12]}, which no branch or tag holds, so a switch would "
+            "leave it behind; put a branch on it with git branch, or switch by hand, then sweep again",
+        )
+    switched = git(services, root, "switch", "--quiet", "--no-overwrite-ignore", default)
+    return ("switched",) if switched.returncode == 0 else ("failed", reason(switched))
+
+
+def prune_records(services: Services, root: str) -> None:
+    """Prune git's records of worktrees whose folder is gone, unless one of them alone names the commit its HEAD was
+    detached at: git prunes them all or none, so each then stays, and the plan reports the detached ones."""
+    if not any(
+        tree.prunable and tree.branch is None and unheld(services, root, tree.head)
+        for tree in list_worktrees(services, root)
+    ):
+        git_output(services, root, "worktree", "prune")
+
+
 def fast_forward_default(services: Services, root: str, default: str) -> tuple[tuple[Any, ...], int]:
-    """The FF_DEFAULT outcome, and how far the default branch was behind origin before it."""
+    """The FF_DEFAULT outcome, and how far the default branch was behind origin before it, 0 where it was not or a
+    shallow clone cannot tell the number."""
     local = branch_tip(services, root, default)
     target = resolve(services, root, f"refs/remotes/origin/{default}")
     if local is None or target is None:
         return ("skipped", f"no {'local branch' if local is None else 'origin/' + default}"), 0
-    ahead, behind = ahead_behind(services, root, local, target)
-    if behind == 0:
+    apart = distance(services, root, local, target)
+    behind = apart.behind or 0
+    if apart.behind == 0:
         return ("current",), 0
-    if ahead:
-        return ("diverged", ahead, behind), behind
+    if apart.ahead is None:
+        return ("skipped", uncompared(f"origin/{default}")), 0
+    if apart.ahead:
+        return ("diverged", apart.ahead, behind), behind
     tree = checkouts(services, root).get(default)
     error = fast_forward(services, root, default, local, target, tree.path if tree else None)
     return (("forwarded", target) if not error else ("failed", error)), behind
+
+
+def uncompared(upstream: str) -> str:
+    return f"not at {upstream}, and a shallow clone cannot tell which is ahead; {UNSHALLOW}"
 
 
 def fetch_failed_summary(name: str, error: str) -> list[str]:
@@ -787,6 +826,15 @@ def evaluate_worktree(
     entry: dict[str, Any] = {"path": tree.path, "branch": tree.branch, "action": "keep", "detail": ""}
     if is_protected(tree.branch or "", tree.path, policy or cleanup_policy.configured()):
         entry["action"] = "protected"
+    if tree.prunable and tree.branch is None:
+        entry["detail"] = "its folder is gone"
+        if unheld(services, root, tree.head):
+            entry["detail"] += (
+                f" and no branch or tag holds its commit {tree.head[:12]}; put a branch on it, or bring the folder "
+                "back and run git worktree repair in it, then sweep again"
+            )
+        return entry
+    if entry["action"] == "protected":
         return entry
     try:
         changed = dirty_count(services, tree.path)
@@ -925,18 +973,23 @@ def follow_upstream(
     tree: Worktree | None,
     moves: dict[str, list[dict[str, Any]]],
 ) -> None:
-    """Plan a kept branch behind its upstream: a fast-forward, a skip when its worktree has changes, or divergence."""
+    """Plan a kept branch behind its upstream: a fast-forward, a skip when its worktree has changes or a shallow clone
+    cannot tell which is ahead, or divergence. A skip's count is 0 where a shallow clone cannot tell it."""
     target = resolve(services, root, upstream)
     if target is None or target == sha:
         return
-    ahead, behind = ahead_behind(services, root, sha, target)
-    if ahead:
-        if behind:
-            moves["diverged"].append({"branch": name, "ahead": ahead, "behind": behind})
+    apart = distance(services, root, sha, target)
+    if apart.ahead is None and apart.behind is None:
+        why = uncompared("its upstream's commit")
+        moves["fastforward_skipped"].append({"branch": name, "behind": 0, "reason": why})
+        return
+    if apart.ahead != 0:
+        if apart.behind:
+            moves["diverged"].append({"branch": name, "ahead": apart.ahead, "behind": apart.behind})
         return
     held = uncommitted(services, tree.path) if tree else ""
     if held:
-        moves["fastforward_skipped"].append({"branch": name, "behind": behind, "reason": held})
+        moves["fastforward_skipped"].append({"branch": name, "behind": apart.behind or 0, "reason": held})
     else:
         moves["fastforward"].append(
             {"branch": name, "sha": sha, "target": target, "worktree": tree.path if tree else None}
@@ -950,11 +1003,16 @@ def default_status(services: Services, root: str, default: str) -> str:
         return "no local branch"
     if remote is None:
         return f"no origin/{default}"
-    ahead, behind = ahead_behind(services, root, local, remote)
-    if ahead and behind:
-        return f"diverged: ahead {ahead}, behind {behind}"
-    if ahead or behind:
-        return f"ahead {ahead}" if ahead else f"behind {behind}"
+    apart = distance(services, root, local, remote)
+    if apart.ahead is None and apart.behind is None:
+        return uncompared(f"origin/{default}")
+    if apart.ahead is None or apart.behind is None:
+        side = "ahead of" if apart.ahead is None else "behind"
+        return f"{side} origin/{default} by a number a shallow clone cannot tell; {UNSHALLOW}"
+    if apart.ahead and apart.behind:
+        return f"diverged: ahead {apart.ahead}, behind {apart.behind}"
+    if apart.ahead or apart.behind:
+        return f"ahead {apart.ahead}" if apart.ahead else f"behind {apart.behind}"
     return "up to date"
 
 
@@ -2418,7 +2476,7 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
         f"{entry['path']} ({entry['detail']})"
         for entry in plan["worktrees"]
         if entry["branch"] is None
-        and entry["action"] in ("keep", "ask")
+        and (entry["action"] in ("keep", "ask") or (entry["action"] == "protected" and entry["detail"]))
         and not any(same_path(entry["path"], path) for path in removed_paths)
     ]
     orphans = [
@@ -2438,11 +2496,10 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
     ]
     unmatched = [branch["name"] for branch in plan["branches"] if branch["pr"] == "UNMATCHED"]
     synced = plan.get("sync") or {}  # absent from a plan built outside a sweep
-    skipped = [
-        f"{entry['branch']} (behind {entry['behind']}; {entry['reason']})" for entry in plan["fastforward_skipped"]
-    ]
+    kept_back = [(entry["branch"], entry["behind"], entry["reason"]) for entry in plan["fastforward_skipped"]]
     if synced.get("fast_forward", [""])[0] == "failed":
-        skipped.insert(0, f"{plan['default']['name']} (behind {synced['behind']}; {synced['fast_forward'][1]})")
+        kept_back.insert(0, (plan["default"]["name"], synced["behind"], synced["fast_forward"][1]))
+    skipped = [f"{name} ({f'behind {behind}; ' if behind else ''}{why})" for name, behind, why in kept_back]
     return {
         "Branches deleted": [fields[0] for fields in events(plan, "DELETED")],
         "Worktrees removed": [f"{path} ({'; '.join(rest)})" for path, *rest in events(plan, "REMOVED")],
