@@ -219,7 +219,7 @@ def test_no_warning_that_an_import_loads_nothing_names_a_guessed_path(
 ) -> None:
     """What the audit prints for each recorded document, with a folder at no path and then at every one: a WARNING that
     an import never loads, or names a folder, rests on no cut at markup, which is one guess at where a path ends."""
-    monkeypatch.setattr(audit_ai_config, "_names_folder", lambda root, rel, name: folder)
+    monkeypatch.setattr(audit_ai_config, "_names_folder", lambda root, path: folder)
     texts = [str(document["text"]) for document in recorded(name)]
     assert {text: guessed for text in texts if (guessed := guessed_warnings(tmp_path, text))} == {}
 
