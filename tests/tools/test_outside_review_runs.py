@@ -111,10 +111,12 @@ class RunsTestCase(unittest.TestCase):
         git(clone, "checkout", "--quiet", "--detach", head)
         return clone
 
-    def run_main(self, *arguments: str, root: Path | None = None) -> tuple[int, list[str]]:
+    def run_main(
+        self, *arguments: str, root: Path | None = None, today: date = date(2026, 3, 4)
+    ) -> tuple[int, list[str]]:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = outside_review.main([*arguments, "--root", str(root or self.root)], today=lambda: date(2026, 3, 4))
+            code = outside_review.main([*arguments, "--root", str(root or self.root)], today=lambda: today)
         return code, output.getvalue().splitlines()
 
     def due(self, *arguments: str) -> list[str]:
@@ -833,6 +835,17 @@ class RecordTests(RunsTestCase):
         self.assertEqual([*printed[:-1], "RUNS 2 10"], self.read(first, {"deployer/plan.py": "read"}))
         self.assertEqual(written, (self.root / RECORD).read_bytes())
 
+    def test_a_retry_on_a_later_day_prints_what_it_recorded_and_writes_nothing(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        run = ("record", "--clone", str(clone), "--agent", "codex", "--minutes", "9", "--outcome", "failed")
+        recorded = (0, ["RECORDED failed deployer codex", "RUNS 1 10"])
+        self.assertEqual(recorded, self.run_main(*run))
+        written = (self.root / RECORD).read_bytes()
+        self.assertEqual(recorded, self.run_main(*run, today=date(2026, 3, 5)))
+        self.assertEqual(written, (self.root / RECORD).read_bytes())
+        self.assertEqual(1, len(self.runs()))
+
     def test_a_recorded_run_given_another_result_is_refused_and_the_record_stays(self) -> None:
         self.commit({"deployer/plan.py": "plan = 2\n"})
         clone, _ = self.prompt("deployer")
@@ -1032,6 +1045,22 @@ class AllowanceTests(RecordedRuns):
                 self.assertEqual(1, code)
                 self.assertTrue(lines[-1].startswith(f"FAILED {RECORD} in v0.{number}.0 "), lines)
                 self.assertIn(reason, lines[-1])
+
+    def test_a_release_s_copy_git_cannot_read_is_reported_with_its_reason_and_nothing_is_recorded(self) -> None:
+        self.commit({"deployer/plan.py": "plan = 2\n"})
+        clone, _ = self.prompt("deployer")
+        written = (self.root / RECORD).read_bytes()
+        for command in (
+            ("due",),
+            ("record", "--clone", str(clone), "--agent", "codex", "--minutes", "9", "--outcome", "failed"),
+        ):
+            with (
+                self.subTest(command=command[0]),
+                mock.patch.object(GitClient, "file_at", side_effect=GitError("the copy broke")) as read,
+            ):
+                self.assertEqual((1, ["FAILED git cat-file: the copy broke"]), self.run_main(*command))
+                self.assertEqual(("refs/tags/v0.1.0", RECORD), read.call_args.args)
+                self.assertEqual(written, (self.root / RECORD).read_bytes())
 
     def test_tags_git_cannot_read_are_reported_with_its_reason(self) -> None:
         with mock.patch.object(outside_review_runs, "last_release", side_effect=GitError("the tags broke")):
