@@ -319,7 +319,7 @@ class Services:
     )
     guidance_reader: review_guidance.Reader = field(default_factory=review_guidance.Reader)
     report_lock: Callable[[Path], AbstractContextManager[object]] = lambda json_path: ResourceLock(
-        json_path.parent / ".locks" / "insights.lock", place=REPORT_LOCK_PLACE
+        json_path.parent / ".locks" / "insights.lock", place=REPORT_LOCK_PLACE, work="step on this insights report"
     )
     # The environment the session runs in, which says whether Pi started it (review_config.refuse_pi).
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)

@@ -1037,12 +1037,12 @@ class ExclusiveWriteLinkTests(DeployerTestCase):
         # Windows' exclusive create follows a link, emulated here on every platform: the look for an entry finds
         # nothing, as when a link is put there just after it, and the create goes through the link.
         self.place.symlink_to(self.target)
-        real_open, real_occupied = os.open, file_presence.is_occupied
+        real_open, real_entry = os.open, file_presence.own_entry
         looks: list[Path] = []
 
-        def look(place: Path) -> bool:
+        def look(place: Path) -> os.stat_result | None:
             looks.append(place)
-            return False if len(looks) == 1 else real_occupied(place)
+            return None if len(looks) == 1 else real_entry(place)
 
         def create(opened: Any, flags: int, mode: int = 0o777) -> int:
             if Path(opened) == self.place and flags & os.O_EXCL:
@@ -1057,7 +1057,8 @@ class ExclusiveWriteLinkTests(DeployerTestCase):
 
         real_io_open = io.open
         with (
-            mock.patch("atomic_file.is_occupied", look),
+            mock.patch("atomic_file.is_occupied", lambda place: look(place) is not None),
+            mock.patch("atomic_file.own_entry", look),
             mock.patch.object(os, "open", create),
             mock.patch.object(io, "open", open_file),
             self.assertRaises(FileExistsError),

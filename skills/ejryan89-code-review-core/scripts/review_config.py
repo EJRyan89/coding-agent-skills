@@ -1100,7 +1100,9 @@ def refuse_configuration_in_skills_directory(path: Path) -> None:
 def config_lock(path: Path) -> ResourceLock:
     """The lock every change to the configuration at `path` is made under, one for every path that leads to the file
     (`locks_folder`). It is not re-entrant: a holder that takes it again waits for itself."""
-    return ResourceLock(locks_folder(path) / "config.lock", place=CONFIG_LOCK_PLACE)
+    return ResourceLock(
+        locks_folder(path) / "config.lock", place=CONFIG_LOCK_PLACE, work="change to the code-review configuration"
+    )
 
 
 def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:

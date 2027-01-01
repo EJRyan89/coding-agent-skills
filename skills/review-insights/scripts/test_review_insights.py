@@ -2637,6 +2637,7 @@ class RecordingTests(InsightFixture):
         lock = ri.Services().report_lock(json_path)
         self.assertIsInstance(lock, ResourceLock)
         self.assertEqual(json_path.parent / ".locks" / "insights.lock", getattr(lock, "directory", None))
+        self.assertEqual("step on this insights report", getattr(lock, "work", None))
         services = self.services
 
         class Interloper(contextlib.AbstractContextManager[None]):
