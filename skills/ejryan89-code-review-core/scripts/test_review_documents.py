@@ -91,6 +91,10 @@ def paragraph(text: str = "", *, style: str | None = None, level: int | str | No
     return f"<w:p>{f'<w:pPr>{properties}</w:pPr>' if properties else ''}{run}{inner}</w:p>"
 
 
+def text_run(text: str) -> str:
+    return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
 def table(*rows: tuple[str, ...]) -> str:
     cells = "".join("<w:tr>" + "".join(f"<w:tc>{paragraph(cell)}</w:tc>" for cell in row) + "</w:tr>" for row in rows)
     return f"<w:tbl><w:tblPr/>{cells}</w:tbl>"
@@ -424,6 +428,123 @@ class ExtractionTests(unittest.TestCase):
         )
 
         self.assertEqual(lines(content), ["[P1] [-Keep one queue.-]", "[P2] {+Keep one queue.+}"])
+
+    def test_a_tracked_change_to_a_paragraph_mark_shows_at_the_end_of_its_paragraph(self) -> None:
+        def marked(*names: str, text: str = "You may not.") -> str:
+            marks = "".join(f'<w:{name} w:id="1" w:author="a"/>' for name in names)
+            run = f"<w:r><w:t>{text}</w:t></w:r>" if text else ""
+            return f"<w:p><w:pPr><w:rPr>{marks}</w:rPr></w:pPr>{run}</w:p>"
+
+        following = paragraph("Delete data.")
+        for names, shown in (
+            (("del",), "[-¶-]"),
+            (("ins",), "{+¶+}"),
+            (("moveFrom",), "[-¶-]"),
+            (("moveTo",), "{+¶+}"),
+            (("ins", "del"), "{+[-¶-]+}"),
+            ((), ""),
+        ):
+            with self.subTest(names=names):
+                content = word_document(marked(*names), following)
+                self.assertEqual([f"[P1] You may not.{shown}", "[P2] Delete data."], lines(content))
+                empty = [f"[P1] {shown}"] if shown else []
+                self.assertEqual(
+                    [*empty, "[P2] Delete data."], lines(word_document(marked(*names, text=""), following))
+                )
+        before = extract("docx", word_document(marked(), following)).decode("utf-8")
+        after = extract("docx", word_document(marked("del"), following)).decode("utf-8")
+        diff = document_diff(["diff --git a/d.docx b/d.docx"], "d.docx", "d.docx", before, after)
+        self.assertIn("\n-[P1] You may not.\n+[P1] You may not.[-¶-]\n", diff)
+
+    def test_a_tracked_paragraph_mark_stands_in_its_own_paragraph_s_place(self) -> None:
+        mark = '<w:pPr><w:rPr><w:del w:id="1" w:author="a"/></w:rPr></w:pPr>'
+        box = f"<w:r><w:pict><w:txbxContent><w:p>{mark}{text_run('box')}</w:p></w:txbxContent></w:pict></w:r>"
+        heading = f"<w:p>{mark.replace('<w:rPr>', '''<w:pStyle w:val="Titre1"/><w:rPr>''')}{text_run('Scope')}</w:p>"
+        cell = f"<w:tc><w:p>{mark}{text_run('a')}</w:p>{paragraph('b')}</w:tc>"
+        content = word_document(
+            paragraph("outer", inner=box + text_run(" text")),
+            heading,
+            f"<w:tbl><w:tr>{cell}</w:tr></w:tbl>",
+            paragraph("last", inner='<w:r><w:rPr><w:del w:id="1" w:author="a"/></w:rPr></w:r>'),
+        )
+        self.assertEqual(
+            ["[P1] outer / box[-¶-] text", "[P2] # Scope[-¶-]", "[P3 R1] | a[-¶-] / b |", "[P4] last"], lines(content)
+        )
+
+    def test_a_tracked_row_or_cell_shows_whatever_its_text_is_marked_as(self) -> None:
+        def cell(text: str, mark: str = "", run: str = "") -> str:
+            return f"<w:tc><w:tcPr>{mark}</w:tcPr>{paragraph(text, inner=run)}</w:tc>"
+
+        def row(*cells: str, mark: str = "") -> str:
+            return f"<w:tr><w:trPr>{mark}</w:trPr>{''.join(cells)}</w:tr>"
+
+        change = '<w:{} w:id="1" w:author="a"/>'.format
+        struck = '<w:del w:id="2" w:author="a"><w:r><w:delText>c</w:delText></w:r></w:del>'
+        nested = f"<w:tc><w:tbl>{row(cell('x', change('cellIns')), mark=change('ins'))}</w:tbl>{paragraph()}</w:tc>"
+        content = word_document(
+            "<w:tbl>"
+            + row(cell("a"), cell("b", change("cellDel")))
+            + row(cell("a", change("cellIns")), cell("b"))
+            + row(cell("", run=struck), mark=change("del"))
+            + row(cell(""), cell(""), mark=change("del"))
+            + row(cell("a"), mark=change("ins"))
+            + row(cell("a"), nested)
+            + row(cell("a", change("cellMerge")))
+            + "</w:tbl>",
+        )
+        self.assertEqual(
+            [
+                "[P1 R1] | a | b[-[cell]-] |",
+                "[P1 R2] | a{+[cell]+} | b |",
+                "[P1 R3] | [-c-] | [-[row]-]",
+                "[P1 R4] |  |  | [-[row]-]",
+                "[P1 R5] | a | {+[row]+}",
+                "[P1 R6] | a | x{+[cell]+}{+[row]+} |",
+                "[P1 R7] | a |",
+            ],
+            lines(content),
+        )
+
+    def test_nested_tracked_changes_are_each_judged_by_the_one_around_them_alone(self) -> None:
+        read: list[int] = []
+
+        class Counted(list[str]):
+            @override
+            def __getitem__(self, index: Any) -> Any:
+                read.append(index)
+                return super().__getitem__(index)
+
+        depth = 300
+        mark = '<w:ins w:id="1" w:author="a">' * depth + "</w:ins>" * depth
+        content = body_xml(f"<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{text_run('a')}</w:p>")
+        body = documents._Body(documents._Styles())
+        body.stack = Counted()
+        documents._parse(content, documents.MAIN_PART, body.start, body.end, body.text)
+        self.assertEqual(f"a{'{+' * depth}¶{'+}' * depth}", body.lines[0][1])
+        self.assertLess(len(read), 20 * depth)
+
+    def test_a_tracked_change_to_a_part_of_an_equation_shows_in_that_part(self) -> None:
+        def fraction(mark: str) -> str:
+            control = f"<m:ctrlPr>{mark}</m:ctrlPr>"
+            return math(
+                f"<m:f><m:fPr>{control}</m:fPr><m:num>{math_text('a')}</m:num>"
+                f"<m:den>{control}{math_text('b')}</m:den></m:f>"
+            )
+
+        for mark, name, part in (
+            ('<w:del w:id="1" w:author="a"><w:rPr/></w:del>', "[-f()-]", "[-den()-]"),
+            ('<w:ins w:id="1" w:author="a"><w:rPr/></w:ins>', "{+f()+}", "{+den()+}"),
+            (
+                '<w:ins w:id="1" w:author="a"><w:del w:id="2" w:author="b"><w:rPr/></w:del></w:ins>',
+                "{+f()+} [-f()-]",
+                "{+den()+} [-den()-]",
+            ),
+        ):
+            with self.subTest(mark=mark):
+                self.assertEqual(
+                    [f"[P1] [equation f({name} num(a) den({part} b))]"],
+                    lines(word_document(paragraph(inner=fraction(mark)))),
+                )
 
     def test_a_strict_open_xml_document_reads_as_the_transitional_one_does(self) -> None:
         blocks = (
@@ -768,6 +889,184 @@ class ExtractionTests(unittest.TestCase):
         box = f"<w:r><w:pict><w:txbxContent><w:p>{none}<w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></w:pict></w:r>"
         content = word_document(f"<w:p>{none}<w:r><w:t>plain</w:t></w:r></w:p>", paragraph("item", level=0, inner=box))
         self.assertEqual(["[P1] plain", "[P2] - item / box"], lines(content))
+
+    def test_a_paragraph_is_a_list_item_through_its_style_as_through_its_own_properties(self) -> None:
+        def style(
+            name: str, numbering: str = "", *, based: str = "", kind: str = "paragraph", default: str = ""
+        ) -> str:
+            base = f'<w:basedOn w:val="{based}"/>' if based else ""
+            properties = f"<w:pPr>{numbering}</w:pPr>" if numbering else ""
+            return (
+                f'<w:style w:type="{kind}"{default} w:styleId="{name}"><w:name w:val="{name}"/>{base}{properties}'
+                "</w:style>"
+            )
+
+        def numbered(number: int | None = None, level: int | None = None) -> str:
+            parts = "" if level is None else f'<w:ilvl w:val="{level}"/>'
+            return f"<w:numPr>{parts}{'' if number is None else f'<w:numId w:val="{number}"/>'}</w:numPr>"
+
+        styles = (
+            f"<w:styles {NAMESPACES}>"
+            + style("ListBullet", numbered(1))
+            + style("Second", numbered(2, 1))
+            + style("Child", based="ListBullet")
+            + style("Deeper", numbered(level=2), based="Child")
+            + style("Out", numbered(0), based="Child")
+            + style("BelowOut", based="Out")
+            + style("Loop", based="Loop")
+            + style("Numbered heading", numbered(3) + '<w:outlineLvl w:val="0"/>')
+            + style("Formerly", formerly(numbered(1)).removeprefix("<w:pPr>").removesuffix("</w:pPr>"))
+            + style("Character", numbered(1), kind="character")
+            + "</w:styles>"
+        )
+        for named, own, expected in (
+            ("ListBullet", "", "- item"),
+            ("Second", "", "  - item"),
+            ("Child", "", "- item"),
+            ("Deeper", "", "    - item"),
+            ("Out", "", "item"),
+            ("BelowOut", "", "item"),
+            ("Loop", "", "item"),
+            ("Numbered heading", "", "# item"),
+            ("Formerly", "", "item"),
+            ("Character", "", "item"),
+            ("Undefined", "", "item"),
+            ("ListBullet", numbered(0), "item"),
+            ("ListBullet", numbered(0, 1), "item"),
+            ("ListBullet", numbered(level=1), "  - item"),
+            ("Second", numbered(4, 0), "- item"),
+            ("Out", numbered(4), "- item"),
+        ):
+            with self.subTest(named=named, own=own):
+                block = f'<w:p><w:pPr><w:pStyle w:val="{named}"/>{own}</w:pPr>{text_run("item")}</w:p>'
+                self.assertEqual([f"[P1] {expected}"], lines(word_document(block, styles=styles)))
+
+        for default in ("1", "true", "on"):
+            normal = style("Normal", numbered(1), default=f' w:default="{default}"')
+            content = word_document(
+                paragraph("item"),
+                paragraph("body", style="Body"),
+                styles=f"<w:styles {NAMESPACES}>{normal}{style('Body')}</w:styles>",
+            )
+            with self.subTest(default=default):
+                self.assertEqual(["[P1] - item", "[P2] body"], lines(content))
+
+    def numbered_document(self, numbering: str | bytes, number: int = 1, stated: str = "") -> bytes:
+        """A document of one paragraph of a style `S` and one of `Child`, based on it, where `S` has numbering `number`
+        and states the level `stated` holds, with `numbering` as its numbering part."""
+        styles = (
+            f'<w:styles {NAMESPACES}><w:style w:type="paragraph" w:styleId="S"><w:name w:val="S"/><w:pPr><w:numPr>'
+            f'{stated}<w:numId w:val="{number}"/></w:numPr></w:pPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="Child"><w:name w:val="C"/><w:basedOn w:val="S"/></w:style>'
+            "</w:styles>"
+        )
+        part = numbering if isinstance(numbering, bytes) else numbering.encode("utf-8")
+        blocks = paragraph("item", style="S"), paragraph("child", style="Child")
+        return word_document(*blocks, styles=styles, extra={"word/numbering.xml": part})
+
+    def test_a_style_s_item_stands_at_the_level_its_numbering_links_to_the_style(self) -> None:
+        def level(number: int, style: str = "", inner: str = "") -> str:
+            named = f'<w:pStyle w:val="{style}"/>' if style else ""
+            return f'<w:lvl w:ilvl="{number}">{named}{inner}</w:lvl>'
+
+        def definition(name: str, *inner: str) -> str:
+            return f'<w:abstractNum w:abstractNumId="{name}">{"".join(inner)}</w:abstractNum>'
+
+        def number(name: int, of: str, *overrides: str) -> str:
+            return f'<w:num w:numId="{name}"><w:abstractNumId w:val="{of}"/>{"".join(overrides)}</w:num>'
+
+        def override(at: int, inner: str) -> str:
+            return f'<w:lvlOverride w:ilvl="{at}">{inner}</w:lvlOverride>'
+
+        two = definition("7", level(0), level(1, "S"))
+        link, base = '<w:numStyleLink w:val="L"/>'.format, '<w:styleLink w:val="L"/>'
+        stated = '<w:ilvl w:val="2"/>'
+        for form, parts, states, depth in (
+            ("linked", two + number(1, "7"), "", 1),
+            ("linked, whatever the style states", two + number(1, "7"), stated, 1),
+            ("linked by another style's numbering", two + definition("8", level(0)) + number(1, "8"), stated, 2),
+            ("linked by none, nor stated", definition("7", level(0)) + number(1, "7"), "", 0),
+            ("a numbering the part does not hold", two + number(5, "7"), stated, 2),
+            ("a definition the part does not hold", number(1, "9"), stated, 2),
+            (
+                "named by a level's own paragraph properties",
+                definition("7", level(1, inner='<w:pPr><w:pStyle w:val="S"/></w:pPr>')) + number(1, "7"),
+                "",
+                0,
+            ),
+            ("a level past Word's nine", definition("7", level(9, "S")) + number(1, "7"), "", 0),
+            ("two levels", definition("7", level(3, "S"), level(1, "S")) + number(1, "7"), "", 1),
+            ("overridden", two + number(1, "7", override(3, level(3, "S")), override(1, level(1))), "", 3),
+            ("overridden in its start alone", two + number(1, "7", override(1, '<w:startOverride w:val="4"/>')), "", 1),
+            (
+                "through a numbering style",
+                definition("7", link()) + definition("8", base, level(1, "S")) + number(1, "7"),
+                "",
+                1,
+            ),
+            ("through one that leads nowhere", definition("7", link()) + number(1, "7"), stated, 2),
+            ("through one that leads back", definition("7", link(), base) + number(1, "7"), stated, 2),
+        ):
+            with self.subTest(form):
+                part = f"<w:numbering {NAMESPACES}>{parts}</w:numbering>"
+                indent = "  " * depth
+                expected = [f"[P1] {indent}- item", f"[P2] {indent}- child"]
+                self.assertEqual(expected, lines(self.numbered_document(part, stated=states)))
+                if form == "linked":
+                    content = self.numbered_document(strict(part))
+                    self.assertEqual(expected, lines(content), "the same in Strict Open XML")
+
+    def test_a_damaged_numbering_part_refuses_only_a_document_a_style_numbers(self) -> None:
+        opened = f"<w:numbering {NAMESPACES}>"
+        for part, reason in (
+            (b"<w:numbering", "word/numbering.xml is not well-formed XML"),
+            (f"{opened}\u00e9</w:numbering>".encode("latin-1"), "word/numbering.xml is not UTF-8"),
+            (
+                f'<?xml version="1.0" encoding="latin-1"?>{opened}</w:numbering>',
+                "word/numbering.xml declares an encoding other than UTF-8",
+            ),
+            (
+                f'<!DOCTYPE x [<!ENTITY a "b">]>{opened}</w:numbering>',
+                "word/numbering.xml declares a document type or an entity",
+            ),
+            (f"<w:styles {NAMESPACES}/>", "word/numbering.xml has a root element this reader does not know"),
+            (
+                f'<a xmlns="{"n" * 201}"/>',
+                "word/numbering.xml declares an XML namespace longer than 200 characters, which this reader refuses",
+            ),
+            (b" " * 5000, "word/numbering.xml is over 4,096 bytes"),
+        ):
+            with self.subTest(reason), mock.patch.object(documents, "MAX_DOCUMENT_PART_BYTES", 4096):
+                with self.assertRaises(ExtractionRefused) as refused:
+                    extract("docx", self.numbered_document(part))
+                self.assertEqual(reason, str(refused.exception))
+                self.assertEqual(["[P1] item", "[P2] child"], lines(self.numbered_document(part, number=0)))
+
+    def test_numbering_linked_in_a_long_chain_is_followed_once(self) -> None:
+        length = 3000
+        chain = "".join(
+            f'<w:abstractNum w:abstractNumId="{index}"><w:styleLink w:val="L{index}"/>'
+            f'<w:numStyleLink w:val="L{index + 1}"/></w:abstractNum><w:num w:numId="{index + 1}">'
+            f'<w:abstractNumId w:val="{index}"/></w:num>'
+            for index in range(length)
+        )
+        end = (
+            f'<w:abstractNum w:abstractNumId="{length}"><w:styleLink w:val="L{length}"/>'
+            '<w:lvl w:ilvl="1"><w:pStyle w:val="S"/></w:lvl></w:abstractNum>'
+        )
+        read: list[str] = []
+
+        class Counted(dict[str, str]):
+            @override
+            def get(self, key: str, default: Any = None) -> Any:
+                read.append(key)
+                return super().get(key, default)
+
+        real = documents._inherited
+        with mock.patch.object(documents, "_inherited", lambda own, based: real(own, Counted(based))):
+            content = self.numbered_document(f"<w:numbering {NAMESPACES}>{chain}{end}</w:numbering>")
+            self.assertEqual(["[P1]   - item", "[P2]   - child"], lines(content))
+        self.assertLess(len(read), 2 * length)
 
     def test_a_hyphen_that_never_breaks_and_a_tab_to_a_place_are_read(self) -> None:
         run = "<w:r><w:t>a</w:t><w:noBreakHyphen/><w:t>b</w:t><w:ptab/><w:t>c</w:t></w:r>"
@@ -1940,7 +2239,7 @@ class SnapshotRouteTests(unittest.TestCase):
         head = commit(self.checkout, {"docs/lzma.docx": lzma_word_document()})
         refused: dict[str, str] = {}
         destination = self.root / "failing"
-        with mock.patch.object(documents, "_heading_styles", side_effect=ValueError("quoted text")):
+        with mock.patch.object(documents, "_paragraph_styles", side_effect=ValueError("quoted text")):
             metadata = materialize_source_snapshot(
                 self.checkout,
                 REPOSITORY,
