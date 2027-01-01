@@ -240,8 +240,7 @@ def newest_claude_code(readme: str) -> str:
 
 
 def test_claude_code_s_loads_are_recorded_with_the_newest_claude_code_the_readme_names() -> None:
-    """A README naming a newer Claude Code fails this until every document is read again through its lexer and the
-    port compared with it again."""
+    """A README naming a newer Claude Code fails this until both files record what that version loads."""
     newest = newest_claude_code((REPOSITORY / "README.md").read_text(encoding="utf-8"))
     for name in ("claude-code-loads.json", "port-acceptance.json"):
         assert json.loads((FIXTURES / name).read_text(encoding="utf-8"))["claude_code"] == newest, name

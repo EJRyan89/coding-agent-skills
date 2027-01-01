@@ -21,8 +21,9 @@ Limits: a destination is read on the line its `](` or its definition's `]:` is o
 starts on the next line, or whose `)` or title follows on the next line, is not read; a `](` is read as a link's
 without matching the `[` that opens its text, and a definition wherever a line starts with one, even where it would
 continue a paragraph; a title after a destination is not checked to end the definition's line or the link, so
-`[r]: x.md "t" and [b](y.md)` reads `x.md` and drops `y.md`; and a backslash-escaped backtick still opens a code span,
-so ``see \\` and [a](x.md) and `y` `` reads no link.
+`[r]: x.md "t" and [b](y.md)` reads `x.md` and drops `y.md`; a backslash-escaped backtick still opens a code span, so
+``see \\` and [a](x.md) and `y` `` reads no link; and a link inside an HTML comment, or inside a code span that crosses
+a line, is read.
 """
 
 from __future__ import annotations

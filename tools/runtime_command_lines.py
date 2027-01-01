@@ -3,15 +3,10 @@
 Usage:
   python tools/runtime_command_lines.py [--runtime NAME ...] [--timeout SECONDS] [--summary FILE]
 
-Every command line comes from the function that builds it for a real run, never from a copy here: the Copilot CLI
-review host's `copilot_command` in ejryan89-code-review-core, `run_command` in tools/runtime_canary.py,
-`claude_command` and `trigger_command` in tools/skill_evals_runs.py, the plugin canary's sessions and its
-`claude plugin` validate, marketplace add, install, list, and details commands in tools/plugin_canary.py, the last
-started in its order on this checkout's plugins assembled as it assembles them, the skill listings and the Codex
-catalog in deployer/discovery.py, the Codex sandbox probe in deployer/tools.py, and the Codex and Copilot CLI passes of
-docs/releasing.md's "Outside review" in tools/outside_review.py. A builder that reads the
-runtime's version is given the version the installed runtime's `--version` prints, so the line checked is the one a
-real run would start there.
+Every command line comes from the function that builds it for a real run, never from a copy here, as `claude_lines`,
+`codex_lines`, and `copilot_lines` call them; the plugin canary's start in its order, on this checkout's plugins
+assembled as it assembles them. A builder that reads the runtime's version is given the version the installed runtime's
+`--version` prints, so the line checked is the one a real run would start there.
 
 Each command line is checked twice. Each flag it passes is looked for in its runtime's help for the subcommand it
 starts, such as `codex exec --help`. Then it is started signed out, with a prompt on its stdin for the review host and
@@ -275,8 +270,8 @@ def signed_out(home: Path, executable: str, base: Mapping[str, str] | None = Non
 def claude_lines(executable: str, root: Path, environment: dict[str, str]) -> list[CommandLine]:
     """The canary's, the skill evaluations', and the plugin canary's Claude Code sessions, then the plugin canary's
     `claude plugin` commands, in the order it starts them, on this checkout's plugins assembled as it assembles them:
-    the plugin with options is the one validated and installed, so its install passes --config. Last is a session on
-    each alias of a model the skill evaluations pin."""
+    the plugin with options is the one validated and installed, so its install passes --config. Last are the import
+    records' `/context` session and a session on each alias of a model the skill evaluations pin."""
     home = root / "home"
     agents = home / skill_evals_runs.STATE / skill_evals_runs.AGENTS
     agents.parent.mkdir(parents=True, exist_ok=True)

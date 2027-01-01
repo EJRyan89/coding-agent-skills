@@ -42,7 +42,7 @@ The body keeps what the agent needs to run the skill: the commands, what their o
 
 ### Description
 
-A model-invocable skill's description is all the model reads when deciding whether to start it, so it says what the skill does, then when to use it: `<What it does>. Use it when <the requests and situations that call for it>.` Name the requests the way a user would make them and, where it helps, a near miss the skill should not take. Keep what it does first, and add trigger cues rather than length, since every session loads the description. A user-only skill's description never starts anything, so it needs no such clause.
+Claude Code and Copilot decide whether to start a model-invocable skill from its name and description, and Codex, by default, from its name alone, so give it a name that says what it does without the description. The description says what the skill does, then when to use it: `<What it does>. Use it when <the requests and situations that call for it>.` Name the requests the way a user would make them and, where it helps, a near miss the skill should not take. Keep what it does first, and add trigger cues rather than length, since every session that offers the skill by its description loads it. A user-only skill's description never starts anything, so it needs no such clause.
 
 `tools/new_skill.py` refuses, and validation fails for, a model-invocable skill whose description has no `Use it when`, `Use when`, `Use it before`, or `Use it after` clause.
 
