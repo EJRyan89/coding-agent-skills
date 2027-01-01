@@ -195,6 +195,8 @@ KEPT_STATES = {"OPEN": "pr-open", "UNMATCHED": "pr-unmatched", "UNKNOWN": "pr-un
 WORKTREE_AREA = "Worktrees"
 # Every fetched branch of every remote, as `reachable` reads a ref ending in `/`.
 REMOTE_REFS = "refs/remotes/"
+# Every ref that keeps a commit for the user: each branch, each fetched branch, and each tag.
+KEEPING_REFS = ("refs/heads/", REMOTE_REFS, "refs/tags/")
 # The names a folder that is itself a Git directory, a bare repository's, holds together, by which Git knows one.
 GIT_DIRECTORY_NAMES = ("HEAD", "objects", "refs")
 # What a refusal of a plan's state tells the agent to do: the command that makes and applies plans.
@@ -258,9 +260,9 @@ GIT_STATUS_ALLOWED = {
         "reports git's reason to the user: a set-head git refuses is the reason the default branch note gives"
     ),
     "fast_forward": "reports git's reason to the user: a fast-forward git refuses is the reason its line gives",
-    "sync": (
-        "reports git's reason to the user: a failed fetch is a FETCH_FAILED line, and a failed switch a CHECKOUT "
-        "failed line, each naming git's stderr"
+    "sync": "reports git's reason to the user: a failed fetch is a FETCH_FAILED line naming git's stderr",
+    "switch_to_default": (
+        "reports git's reason to the user: a failed switch is a CHECKOUT failed line naming git's stderr"
     ),
     "delete_branch": (
         "fails closed: a branch git will not say is unused, or whose deletion at its proven commit git refuses, is "
@@ -415,6 +417,12 @@ def reachable(services: Services, root: str | Path, sha: str, *refs: str) -> boo
     exact = {ref for ref in refs if not ref.endswith("/")}
     below = tuple(ref for ref in refs if ref.endswith("/"))
     return any(name in exact or name.startswith(below) for name in git_client.output_lines(listed))
+
+
+def unheld(services: Services, root: str | Path, commit: str) -> bool:
+    """Whether no branch, fetched branch, or tag holds `commit`, so only the HEAD detached at it names it; False for
+    the zeros git lists for a HEAD that names no commit. A git failure raises."""
+    return bool(commit.strip("0")) and not reachable(services, root, commit, *KEEPING_REFS)
 
 
 def ahead_behind(services: Services, root: str | Path, local: str, upstream: str) -> tuple[int, int]:
@@ -624,6 +632,15 @@ def is_repository(candidate: Path) -> bool:
 # discover -------------------------------------------------------------------------------------------------------
 
 
+def may_be_repository(entry: Path) -> bool:
+    """Whether an entry of the repositories root is a repository, or cannot be examined for one: its own run then
+    reports the reason as its ERROR, so the sweep still reaches every other repository."""
+    try:
+        return file_presence.is_directory(entry, other_is_absent=True) and is_repository(entry)
+    except (OSError, CleanupError):
+        return True
+
+
 def discover(target: str | None, repos_root: str, services: Services) -> list[str]:
     # A plugin passes its repos_root option as typed, with no allowlist behind it: an empty root would sweep the
     # working directory, and a relative one would resolve against it.
@@ -646,12 +663,7 @@ def discover(target: str | None, repos_root: str, services: Services) -> list[st
         if (reason := file_presence.refusal_reason(root, folder=True)) is not None:
             raise CleanupError(f"--repos-root {repos_root} {reason}")
         entries = sorted(root.iterdir(), key=lambda path: path.name.casefold())
-        repositories = [
-            path
-            for path in entries
-            if file_presence.is_directory(path, other_is_absent=True)
-            and file_presence.is_directory(path / ".git", other_is_absent=True)
-        ]
+        repositories = [path for path in entries if may_be_repository(path)]
     # Not `gh auth status`: it reports every failure but a timeout as an invalid token, and fails for any stale account
     # on the host. The rate_limit endpoint costs no quota and answers for the account gh uses.
     try:
@@ -694,20 +706,9 @@ def sync(root: str, skip_checkout: bool, services: Services) -> dict[str, Any] |
             emit("SUMMARY", line)
         return "fetch-failed"
     default = default_branch(services, root)
-    if skip_checkout:
-        checkout = "skipped"
-        emit("CHECKOUT", checkout)
-    elif (
-        git_client.output_line(quiet(services, root, "symbolic-ref", "--quiet", "HEAD") or "")
-        == f"refs/heads/{default.name}"
-    ):
-        checkout = "current"
-        emit("CHECKOUT", checkout)
-    else:
-        switched = git(services, root, "switch", "--quiet", "--no-overwrite-ignore", default.name)
-        checkout = "switched" if switched.returncode == 0 else "failed"
-        emit("CHECKOUT", checkout, *([] if switched.returncode == 0 else [reason(switched)]))
-    git_output(services, root, "worktree", "prune")
+    checkout, *why = ("skipped",) if skip_checkout else switch_to_default(services, root, default.name)
+    emit("CHECKOUT", checkout, *why)
+    prune_records(services, root)
     outcome, behind = fast_forward_default(services, root, default.name)
     emit("FF_DEFAULT", *outcome)
     return {
@@ -716,6 +717,33 @@ def sync(root: str, skip_checkout: bool, services: Services) -> dict[str, Any] |
         "fast_forward": [one_line(field) for field in outcome],
         "behind": behind,
     }
+
+
+def switch_to_default(services: Services, root: str, default: str) -> tuple[str, ...]:
+    """The CHECKOUT outcome of switching the main worktree to the default branch: `current`, `switched`, or `failed`
+    with the reason. A HEAD detached at a commit nothing else holds stays there, since after a switch only the
+    worktree's reflog would name the commit."""
+    head = git_client.output_line(quiet(services, root, "symbolic-ref", "--quiet", "HEAD") or "")
+    if head == f"refs/heads/{default}":
+        return ("current",)
+    if not head and (commit := resolve(services, root, "HEAD")) and unheld(services, root, commit):
+        return (
+            "failed",
+            f"the main worktree is detached at {commit[:12]}, which no branch or tag holds, so a switch would "
+            "leave it behind; put a branch on it with git branch, or switch by hand, then sweep again",
+        )
+    switched = git(services, root, "switch", "--quiet", "--no-overwrite-ignore", default)
+    return ("switched",) if switched.returncode == 0 else ("failed", reason(switched))
+
+
+def prune_records(services: Services, root: str) -> None:
+    """Prune git's records of worktrees whose folder is gone, unless one of them alone names the commit its HEAD was
+    detached at: git prunes them all or none, so each then stays, and the plan reports the detached ones."""
+    if not any(
+        tree.prunable and tree.branch is None and unheld(services, root, tree.head)
+        for tree in list_worktrees(services, root)
+    ):
+        git_output(services, root, "worktree", "prune")
 
 
 def fast_forward_default(services: Services, root: str, default: str) -> tuple[tuple[Any, ...], int]:
@@ -787,6 +815,14 @@ def evaluate_worktree(
     entry: dict[str, Any] = {"path": tree.path, "branch": tree.branch, "action": "keep", "detail": ""}
     if is_protected(tree.branch or "", tree.path, policy or cleanup_policy.configured()):
         entry["action"] = "protected"
+        return entry
+    if tree.prunable and tree.branch is None:
+        entry["detail"] = "its folder is gone"
+        if unheld(services, root, tree.head):
+            entry["detail"] += (
+                f" and no branch or tag holds its commit {tree.head[:12]}; put a branch on it, or bring the folder "
+                "back and run git worktree repair in it, then sweep again"
+            )
         return entry
     try:
         changed = dirty_count(services, tree.path)

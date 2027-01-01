@@ -52,13 +52,15 @@ LIST_Z_GIT = (2, 36)
 @dataclass(frozen=True)
 class Worktree:
     """One worktree: its path, the commit its HEAD names (empty for a bare repository), the branch checked out in it
-    without `refs/heads/` (None when its HEAD is detached, or for a bare repository), and whether it is the main
-    worktree, which git lists first."""
+    without `refs/heads/` (None when its HEAD is detached, or for a bare repository), whether it is the main worktree,
+    which git lists first, and whether `git worktree prune` would drop git's record of it, as when its folder is
+    gone."""
 
     path: str
     head: str
     branch: str | None
     main: bool
+    prunable: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,7 +92,7 @@ def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
         key, _, value = field.partition(" ")
         if key == "worktree":
             records.append({"path": value})
-        elif records and key in ("HEAD", "branch"):
+        elif records and key in ("HEAD", "branch", "prunable"):
             records[-1][key] = value
     return [
         Worktree(
@@ -98,6 +100,7 @@ def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
             record.get("HEAD", ""),
             branch.removeprefix(BRANCH_PREFIX) if (branch := record.get("branch")) else None,
             index == 0,
+            "prunable" in record,
         )
         for index, record in enumerate(records)
     ]

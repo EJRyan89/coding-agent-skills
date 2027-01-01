@@ -72,12 +72,14 @@ class WorktreeListingTests(RepositoryTestCase):
             "worktree /hub\0HEAD 1111\0branch refs/heads/main\0\0"
             "worktree /hub/.claude/worktrees/feat-a\nb\0HEAD 2222\0detached\0\0"
             "worktree /hub/locked\0HEAD 3333\0branch refs/heads/fix/x\0locked held\nhere\0\0"
+            "worktree /hub/gone\0HEAD 4444\0detached\0prunable gitdir file points to non-existent location\0\0"
         )
         self.assertEqual(
             [
                 Worktree("/hub", "1111", "main", True),
                 Worktree("/hub/.claude/worktrees/feat-a\nb", "2222", None, False),
                 Worktree("/hub/locked", "3333", "fix/x", False),
+                Worktree("/hub/gone", "4444", None, False, prunable=True),
             ],
             list_worktrees(client, "/hub"),
         )

@@ -111,3 +111,78 @@ class MainStateTests(SweepFixture):
         quiet = facts(lines, "QUIET")[0]
         for name in ("recorded repo", "changed repo"):
             self.assertIn(f"{self.repos.as_posix()}/{name}", quiet, lines)
+
+    def test_a_main_worktree_on_detached_commits_nothing_holds_stays_there_and_is_reported(self) -> None:
+        git(self.clone, "switch", "--quiet", "--detach")
+        made = self.commit(self.clone, "made on a detached HEAD")
+        self.commit(self.other, "upstream work")
+        git(self.other, "push", "--quiet", "origin", "main")
+
+        code, lines = self.sweep()
+        self.assertEqual(0, code, lines)
+        block = self.blocks(lines)["my repo"]
+        self.assertEqual("failed", facts(block, "CHECKOUT")[0][0])
+        self.assertIn(made[:12], facts(block, "CHECKOUT")[0][1])
+        self.assertIn("main (up to date; fast-forwarded; switch to it failed)\n", self.summary(block))
+        self.assertEqual(made, git(self.clone, "rev-parse", "HEAD"))
+
+        code, lines = self.report()
+        self.assertEqual(0, code, lines)
+        self.assertIn(
+            ["it is on a detached HEAD, not main"], facts(self.blocks(lines)["my repo"], "MAIN_DIFFERS"), lines
+        )
+
+
+class PrunedRecordTests(SweepFixture):
+    """A worktree whose folder is gone leaves Git's record of it as the only name of a commit made on its detached
+    HEAD, which a prune would drop."""
+
+    def moved_worktree(self, *options: str) -> str:
+        """The commit made in a worktree whose folder is then moved, as by hand or with an unmounted drive."""
+        tree = self.root / "moved wt"
+        git(self.clone, "worktree", "add", "--quiet", *options, str(tree), "main")
+        made = self.commit(tree, "made in the worktree")
+        tree.rename(self.root / "elsewhere")
+        return made
+
+    def recorded(self) -> int:
+        return git(self.clone, "worktree", "list", "--porcelain").count("worktree ") - 1
+
+    def test_a_detached_commit_nothing_else_holds_keeps_its_record_until_a_branch_holds_it(self) -> None:
+        made = self.moved_worktree("--detach")
+        code, lines = self.sweep()
+        self.assertEqual(0, code, lines)
+        self.assertEqual(1, self.recorded(), "the record still names the commit")
+        summary = self.summary(self.blocks(lines)["my repo"])
+        self.assertIn(
+            f"its folder is gone and no branch or tag holds its commit {made[:12]}; put a branch on it, or bring the "
+            "folder back and run git worktree repair in it, then sweep again",
+            summary,
+        )
+        self.assertIn("  Detached (kept):         1 — ", summary)
+
+        git(self.clone, "branch", "kept", made)
+        code, lines = self.sweep()
+        self.assertEqual((0, 0), (code, self.recorded()), lines)
+        self.assertEqual(made, self.tip("kept"))
+
+    def test_a_record_that_alone_names_no_commit_is_pruned(self) -> None:
+        forms = {"its branch holds it": ("-b", "topic"), "its HEAD names no commit": ("--detach",)}
+        for name, options in forms.items():
+            with self.subTest(name):
+                self.moved_worktree(*options)
+                if options == ("--detach",):
+                    (kept,) = (self.clone / ".git" / "worktrees").iterdir()
+                    (kept / "HEAD").write_text("", encoding="utf-8")
+                code, lines = self.sweep()
+                self.assertEqual((0, 0), (code, self.recorded()), lines)
+                (self.root / "elsewhere").rename(self.root / f"done {name}")
+
+    def test_a_record_kept_beside_it_is_named_by_its_missing_folder_alone(self) -> None:
+        held = self.root / "held wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(held), "main")
+        held.rename(self.root / "held elsewhere")
+        self.moved_worktree("--detach")
+        code, lines = self.sweep()
+        self.assertEqual((0, 2), (code, self.recorded()), lines)
+        self.assertIn("held wt (its folder is gone)", self.summary(self.blocks(lines)["my repo"]))
