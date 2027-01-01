@@ -1538,6 +1538,28 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(["# Scope", "Keep one queue."], documents.unlabeled("[P1] # Scope\n[P2] Keep one queue.\n"))
         self.assertNotEqual(documents.unlabeled("[P1] Keep one queue.\n"), documents.unlabeled("[P1] Keep two.\n"))
 
+    def test_a_file_that_replaced_a_document_is_read_by_its_own_lines_and_never_by_labels(self) -> None:
+        path = "docs/design.docx"
+        base = "[P1] Scope\n[P2] Keep one queue.\n"
+        diff = document_diff(self.HEADER, path, path, base, "Scope\n[P2] Keep one queue.\n", replaced=True)
+        self.assertIn("; the new version is not a Word document, so its lines are the file's own", diff)
+        self.assertEqual(
+            [" Scope", "-[P2] Keep one queue.", "+[P2] Keep one queue."], diff.split(" @@\n")[1].splitlines()
+        )
+        self.assertNotIn("is not a Word document", document_diff(self.HEADER, path, path, base, "[P1] Scope\n"))
+
+    def test_a_replaced_document_whose_text_is_the_file_s_own_is_never_called_a_formatting_change(self) -> None:
+        for base, head, note in (
+            ("[P1] Scope\n", "Scope\n", "; no line of the document's text differs from the new file's"),
+            ("", "", "; the document held no text, and a file with no text took its place"),
+        ):
+            with self.subTest(base=base):
+                diff = document_diff(self.HEADER, "d.docx", "d.docx", base, head, replaced=True)
+                self.assertEqual(len(self.HEADER) + 1, len(diff.splitlines()))
+                self.assertTrue(diff.endswith(f"{note}\n"), diff)
+                self.assertIn("; the new version is not a Word document", diff)
+                self.assertNotIn("so the change is to formatting", diff)
+
     def test_a_base_that_could_not_be_extracted_shows_the_head_as_added_and_says_why(self) -> None:
         diff = document_diff(self.HEADER, "d.docx", "d.docx", "[P1] old\n", "[P1] new\n", base_refused="it is broken")
 
