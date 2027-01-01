@@ -14,11 +14,17 @@ When a required argument is missing, a skill asks for it rather than guessing.
 
 | Notation | Meaning |
 |---|---|
-| `[--force]` | Optional |
-| `a \| b` | One of the alternatives |
-| `owner/repo ...` | Repeatable |
-| `ORG`, `<SkillName>` | A value you supply |
+| `ORG`, `NAME`, `DIR` | A value you supply; `PATH` is a file or a folder, and `DIR` a folder |
+| `list` | A word you type as it is |
+| `owner/repo` | One GitHub repository, such as `octo-org/widgets` |
 | `owner/repo#number` | One pull request, such as `octo-org/widgets#42` |
+| `[--force]` | Optional |
+| `(a \| b)` | One of these is needed |
+| `a \| b` | One whole form or the other |
+| `draft\|final` | One of these words |
+| `owner/repo ...` | Repeatable |
+
+The skills are being brought to one convention for their arguments, which [Arguments](adding-a-skill.md#arguments) states. Until a skill is, its syntax may still write a value you supply another way, such as `<SkillName>` or `repository path`, and its own section below says what it takes.
 
 ## Summary
 
