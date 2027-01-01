@@ -267,7 +267,10 @@ GIT_STATUS_ALLOWED = {
         "kept, PRESERVED as moved when its tip is another and with git's stderr otherwise, unless it is gone, which is "
         "reported ALREADY_DELETED"
     ),
-    "remove_checkout": "reports git's reason to the user: a worktree git will not remove is kept, with git's stderr",
+    "remove_checkout": (
+        "reports git's reason to the user: a worktree git will not remove is kept, with git's stderr, unless it is gone, "
+        "which is reported ALREADY_REMOVED"
+    ),
     "tracked_reason": "fails closed: a listing git cannot give keeps the folder, naming git's reason",
 }
 
