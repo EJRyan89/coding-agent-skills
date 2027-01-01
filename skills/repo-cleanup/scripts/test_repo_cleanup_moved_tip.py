@@ -362,6 +362,57 @@ class GoneTests(MovedTipCase):
         leftover.rmdir()
         self.assert_gone("ALREADY_REMOVED", offered, *self.remove_directory(offered))
 
+    def gone_first(self, name: str, tree: Path) -> contextlib.AbstractContextManager[object]:
+        """The cleanup's function `name`, before which someone deletes `tree`."""
+        real = getattr(rc, name)
+
+        def after_removal(*arguments: object) -> object:
+            if tree.exists():
+                remove_tree(tree)
+                git(self.clone, "worktree", "prune")
+            return real(*arguments)
+
+        return mock.patch.object(rc, name, after_removal)
+
+    def test_an_offered_directory_deleted_while_it_is_checked_is_already_removed(self) -> None:
+        leftover = self.area / "leftover"
+        for step in ("misplaced_reason", "still_untracked", "tracked_reason", "changed_since_offer", "remove_tree"):
+            with self.subTest(step):
+                leftover.mkdir(parents=True)
+                self.planned()
+                _, lines = self.apply()
+                ((offered,),) = facts(lines, "ORPHAN")
+                with self.gone_first(step, leftover):
+                    code, lines = self.remove_directory(offered)
+                self.assert_gone("ALREADY_REMOVED", offered, code, lines)
+
+    def test_an_offered_directory_that_cannot_be_examined_is_kept(self) -> None:
+        leftover = self.area / "leftover"
+        leftover.mkdir(parents=True)
+        self.planned()
+        _, lines = self.apply()
+        ((offered,),) = facts(lines, "ORPHAN")
+        with stat_failing_at(Path(offered)):
+            code, lines = self.remove_directory(offered)
+        ((kept, _),) = facts(lines, "PRESERVED")
+        self.assertEqual((1, offered, []), (code, kept, facts(lines, "ALREADY_REMOVED")), lines)
+
+    def test_a_directory_deleted_as_the_sweep_reads_it_is_neither_offered_nor_kept(self) -> None:
+        leftover = self.area / "leftover"
+        leftover.mkdir(parents=True)
+        self.planned()
+        with self.gone_first("tree_digest", leftover):
+            code, lines = self.apply()
+        ((name,),) = facts(lines, "ALREADY_REMOVED")
+        self.assertEqual([], facts(lines, "ORPHAN"), lines)
+        self.assert_gone("ALREADY_REMOVED", name, code, lines)
+
+    def test_an_offered_worktree_removed_as_its_commit_is_checked_is_already_removed(self) -> None:
+        tree, offered = self.offered_worktree()
+        with mock.patch.object(rc, "reachable", return_value=False), self.gone_first("default_refs", tree):
+            code, lines = self.remove_directory(offered)
+        self.assert_gone("ALREADY_REMOVED", offered, code, lines)
+
 
 class GoneBranchWorktreeTests(MovedTipCase):
     """A branch whose own worktree someone removed since the plan: the worktree is reported already removed, and the

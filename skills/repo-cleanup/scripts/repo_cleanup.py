@@ -1876,7 +1876,8 @@ def offer_orphan(plan: dict[str, Any], path: str) -> None:
         digest = tree_digest(Path(path))
     except OSError as exc:
         why = f"could not read all of it, so a confirmation could not tell whether it changed: {one_line(exc)}"
-        record(plan, "PRESERVED", path, why)
+        if not record_gone_path(plan, path):
+            record(plan, "PRESERVED", path, why)
         return
     if offer_line(plan, "ORPHAN", path):
         plan.setdefault(ORPHAN_DIGESTS, {})[path] = digest
@@ -1930,17 +1931,29 @@ def still_at(services: Services, plan: dict[str, Any], path: str, sha: str, bran
     return False
 
 
+def is_gone(path: str) -> bool:
+    """Whether nothing is at `path`; what cannot be told is not gone."""
+    try:
+        return not file_presence.is_occupied(Path(path))
+    except OSError:
+        return False
+
+
+def record_gone_path(plan: dict[str, Any], path: str) -> bool:
+    """Whether nothing is at `path`, which a fact then says."""
+    gone = is_gone(path)
+    if gone:
+        record(plan, "ALREADY_REMOVED", path)
+    return gone
+
+
 def record_gone_worktree(
     services: Services, plan: dict[str, Any], path: str, branch: str | None = None, sha: str = ""
 ) -> bool:
     """Whether the worktree at `path` is gone: Git lists none there and nothing is there. Facts then say that it is
     already removed and, for the worktree of a `branch` judged at `sha`, what became of the branch, which stays when it
     is still there, since nobody was asked about it without its worktree. What cannot be told is not gone."""
-    try:
-        occupied = file_presence.is_occupied(Path(path))
-    except OSError:
-        occupied = True
-    if occupied or registered(services, plan, path):
+    if not is_gone(path) or registered(services, plan, path):
         return False
     record(plan, "ALREADY_REMOVED", path)
     if branch is not None and still_at_tip(services, plan, branch, sha):
@@ -2204,7 +2217,8 @@ def remove_detached(services: Services, plan: dict[str, Any], path: str, sha: st
         return True
     default = plan["default"]["name"]
     if not reachable(services, plan["repo_root"], sha, default_refs(default)[0], REMOTE_REFS):
-        record(plan, "PRESERVED", path, f"its commit {sha[:12]} is no longer on {default} or a remote branch")
+        if not record_gone_worktree(services, plan, path):
+            record(plan, "PRESERVED", path, f"its commit {sha[:12]} is no longer on {default} or a remote branch")
         return True
     outcome = remove_checkout(services, plan, path, sha)
     if outcome == "moved":
@@ -2238,36 +2252,37 @@ def delete_orphan(services: Services, plan: dict[str, Any], path: str) -> bool:
     read in it, so the deletion never reaches a directory the search did not, and what it holds last. A change made
     while its tree_digest is read or the deletion runs is not seen.
     """
+
+    def stays(finished: bool, why: str) -> bool:
+        """`finished`, with the fact that says why, unless nothing is there by now: then that, and True."""
+        if record_gone_path(plan, path):
+            return True
+        record(plan, "PRESERVED", path, why)
+        return finished
+
     try:
         present = file_presence.is_occupied(Path(path))
         file_presence.is_directory(Path(path))
     except file_presence.NotADirectory:
-        record(plan, "PRESERVED", path, "it is not a directory any more")
-        return False
+        return stays(False, "it is not a directory any more")
     except OSError as exc:
-        record(plan, "PRESERVED", path, f"could not tell whether it is still there: {one_line(exc)}")
-        return False
+        return stays(False, f"could not tell whether it is still there: {one_line(exc)}")
     if not present:
         record(plan, "ALREADY_REMOVED", path)
         return True
     if own := misplaced_reason(services, plan, path) or git_directory_reason(services, plan, path):
-        record(plan, "PRESERVED", path, own)
-        return False
+        return stays(False, own)
     if not still_untracked(services, plan, path):
-        record(plan, "PRESERVED", path, "no longer a directory Git does not track")
-        return True
+        return stays(True, "no longer a directory Git does not track")
     if tracked := tracked_reason(services, plan, path):
-        record(plan, "PRESERVED", path, tracked)
-        return False
+        return stays(False, tracked)
     if (changed := changed_since_offer(plan, path)) is not None:
         why, differs = changed
-        record(plan, "PRESERVED", path, why)
-        return differs
+        return stays(differs, why)
     try:
         remove_tree(Path(path))
     except OSError as exc:
-        record(plan, "PRESERVED", path, f"could not delete it: {one_line(exc)}")
-        return False
+        return stays(False, f"could not delete it: {one_line(exc)}")
     record(plan, "DELETED_DIR", path)
     prune_parents(plan, path)
     return True
