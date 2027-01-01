@@ -9,6 +9,7 @@ import ast
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -640,6 +641,21 @@ class SharedFactPolicy(unittest.TestCase):
         )
         # A module that does not import the owner may hold the number for another reason, such as a hash's length.
         self.assertEqual([], self.problems({source: imported, "tools/other.py": "SHA256_HEX = 64\n"}))
+        # The owner imported by a dotted name is the owner still.
+        dotted = "from scripts.agent_skills import RESERVED_WORDS\n\nLONGEST = 64\n"
+        self.assertEqual(
+            [self.restated(source, 3, "MAX_NAME", self.AGENT_SKILLS)],
+            self.problems({source: dotted}),
+        )
+
+    def test_a_fact_its_owner_no_longer_holds_is_left_to_the_owner_check(self) -> None:
+        # shared_fact_owner_problems reports the owner, so no module is told to import a name that is not there.
+        folded = {"tools/other.py": "import os\n\n\ndef key(path):\n    return os.path.normcase(path)\n"}
+        self.assertEqual(
+            [self.restated("tools/other.py", 5, "path_key", self.PATH_KEYS)],
+            self.problems(folded),
+        )
+        self.assertEqual([], self.problems({**folded, self.PATH_KEYS: "def comparable(path):\n    return path\n"}))
 
     def test_a_fence_read_by_hand_fails_and_one_read_through_find_fences_passes(self) -> None:
         guidance = "skills/review-insights/scripts/review_guidance.py"
@@ -2284,6 +2300,59 @@ def test_a_name_bound_to_a_sum_of_the_next_twice_reads_each_binding_once() -> No
     with mock.patch.object(duplication, "_bound_text", counted):
         assert duplication._static_text(tree.body[-1].value, resolver) == "x" * 2**12  # type: ignore[attr-defined]  # an assignment's value
     assert len(read) <= 2 * 12 + 1
+
+
+def test_a_module_is_prepared_once_for_every_shared_fact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Reading a module's names, docstrings, imports, and parents costs far more than asking one fact of them, and the
+    # facts grow. The `.git` comparison asks for the parents, and the sanctioned copy is a restatement like any other.
+    module = (
+        'DUPLICATION_ALLOWED = {"GLOBAL_VALUE_OPTIONS": "git_client.py cannot be imported here: '
+        'skills/ejryan89-skill-core/scripts/git_client.py"}\n'
+        'OPTIONS = ("-c", "-C", "--git-dir")\n'
+        'SUITES = "test_*.py"\n\n\n'
+        'def is_marker(name):\n    """The checkout marker."""\n    return name == ".git"\n'
+    )
+    write_fixture_tree(tmp_path, {**SharedFactPolicy.OWNERS, "tools/plain.py": module})
+    prepared: Counter[str] = Counter()
+
+    def counting(name: str) -> Callable[[ast.Module], Any]:
+        original = getattr(duplication, name)
+
+        def counted(tree: ast.Module) -> Any:
+            prepared[name] += "def is_marker(" in ast.unparse(tree)
+            return original(tree)
+
+        return counted
+
+    for name in ("CallableResolver", "_docstring_nodes", "module_imports", "parent_nodes"):
+        monkeypatch.setattr(duplication, name, counting(name))
+    found = duplicated_definition_problems(tmp_path)
+    assert [line.partition(", which")[0] for line in found] == [
+        "tools/plain.py:3 restates SUITE_NAME_PATTERNS",
+        "tools/plain.py:8 restates name_key",
+    ]
+    # The comparison of definitions and constants builds a resolver of its own.
+    assert prepared == {"CallableResolver": 2, "_docstring_nodes": 1, "module_imports": 1, "parent_nodes": 1}
+
+
+def test_a_shared_fact_is_judged_by_the_root_being_read_alone(tmp_path: Path) -> None:
+    # The suites run the policy on one fixture tree after another in one process, so nothing read of a module or an
+    # owner in one tree may answer for the file of the same path in the next.
+    owner, module = SharedFactPolicy.SUITE_NAMES, "tools/plain.py"
+    roots = {
+        tmp_path / "first": ('SUITE_NAME_PATTERNS = ("test_*",)\n', 'FOUND = "test_*.py"\n'),
+        tmp_path / "other module": ('SUITE_NAME_PATTERNS = ("test_*",)\n', 'FOUND = "check.py"\n'),
+        tmp_path / "other owner": ('SUITE_NAME_PATTERNS = ("check*",)\n', 'FOUND = "test_*.py"\n'),
+    }
+    for root, (owned, read) in roots.items():
+        write_fixture_tree(root, {owner: owned, module: read})
+    restated = [
+        f"{module}:1 restates SUITE_NAME_PATTERNS, which {owner} holds; import it from there, or sanction it in "
+        f"{module} with DUPLICATION_ALLOWED"
+    ]
+    first, other_module, other_owner = roots
+    read_in_turn = [first, other_module, other_owner, first]
+    assert [duplicated_definition_problems(root) for root in read_in_turn] == [restated, [], [], restated]
 
 
 def test_two_loops_that_iterate_each_other_s_names_end_and_are_read_as_before(tmp_path: Path) -> None:
