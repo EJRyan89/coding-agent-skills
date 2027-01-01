@@ -23,8 +23,8 @@
       ],
       "source": {
         "source": "archive",
-        "url": "https://github.com/EJRyan89/coding-agent-skills/releases/download/v0.17.0/coding-agent-skills.zip",
-        "sha256": "ed040211d9053aca300c49a4d3403372345f6e497176e72d3cd093a83e5a24ef"
+        "url": "https://github.com/EJRyan89/coding-agent-skills/releases/download/v0.18.0/coding-agent-skills.zip",
+        "sha256": "648643412719540064a1397bb4659434cc02778d1e74c2d0748a1d604a284893"
       }
     },
     {
@@ -44,8 +44,8 @@
       ],
       "source": {
         "source": "archive",
-        "url": "https://github.com/EJRyan89/coding-agent-skills/releases/download/v0.17.0/coding-agent-skills-dotnet.zip",
-        "sha256": "70120b3a92a18ff699b260a410b36465f479ce2ba29ab5dfdf576891e2667197"
+        "url": "https://github.com/EJRyan89/coding-agent-skills/releases/download/v0.18.0/coding-agent-skills-dotnet.zip",
+        "sha256": "d2ac704ac9e86048b253c1ff2c22c0b05df11e0af8d0c35bc767f0c80ddb627e"
       }
     }
   ]
