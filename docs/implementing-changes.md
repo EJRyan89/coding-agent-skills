@@ -53,9 +53,9 @@ a worktree is retired.
 Validation is continuous integration's job: the `Validation` check runs `python -B tests/run_validation.py`, split
 across its Windows legs and its Linux legs, and on a merge train, a push to `main`, the weekly schedule, and a dispatch
 its macOS legs too, in full on every push and on every pull request that is not documentation-only. A
-documentation-only pull request runs the subset the runner selects (the policy checks, the suites that name a changed
-file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges only when the check
-passes on each platform its run covers. A pull request's own run skips the macOS legs, so its macOS coverage comes from
+documentation-only pull request runs the subset the runner selects (the policy checks, the suites that name or read a
+changed file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges only when the
+check passes on each platform its run covers. A pull request's own run skips the macOS legs, so its macOS coverage comes from
 its merge train's run: a break on macOS alone fails the train, and is found by bisecting the train's members, never on
 `main`. The `Pull request title and body` check, which
 `.github/workflows/pull-request-text.yml` runs on each event that changes the title or the body and on each push, is
@@ -143,7 +143,9 @@ string literals with `/`, one in the `scripts/` of the skill a
 changed file sits in, and the suites `CHANGE_REACHES` in `tests/validation/job_selection.py` adds, such as the
 deployer's rendering suite for a change under `skills/` and the suites that read the floors for a change to a tool
 floor, and the suites that read the whole tree by a walk or a glob, such as the review routing suite for any change,
-the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy or program under `tests/`, audit-skill's
+the cross-skill suite for a repository skill's `SKILL.md`, a Markdown file under `docs/` or `skills/`, an agent, a
+skill's metadata, or a validation policy or program under `tests/`, the outside-review suite for a deployer module or
+a shipped skill's script, audit-skill's
 source-tree suite for any file of a shipped or repository skill, a skill's metadata, an agent, or a runtime prompt
 sample under `docs/runtime-prompts/`, the plugin suites for any file of a shipped skill, its metadata, or an agent,
 the trigger suite for a shipped skill's `SKILL.md`, and the
@@ -155,7 +157,8 @@ rerunning one suite, and a pattern that matches nothing, even beside one that ma
 The runner decides what a documentation-only change needs. When every file changed since `origin/main` (the pull
 request's base in continuous integration), uncommitted or untracked, is under `docs/` or `.github/ISSUE_TEMPLATE/`, or
 is the top-level `README.md`, `CLAUDE.md`, or `AGENTS.md`, or `.github/CONTRIBUTING.md`, `.github/SECURITY.md`, or
-`.github/pull_request_template.md`, it runs the policy checks and only the suites that name a changed file, and, when
+`.github/pull_request_template.md`, it runs the policy checks and only the suites that name a changed file or that
+`CHANGE_REACHES` adds for one, such as the cross-skill suite, which reads every document under `docs/`, and, when
 any changed file is Markdown, the PowerShell analyzer and the ShellCheck check of Markdown Bash fences, since those read
 the fences a documentation change can break. The Python format, lint, and type checks and the shell checks of skill
 scripts do not run, since no documentation file reaches them. Any other change, or one it cannot determine, runs every
