@@ -20,15 +20,15 @@ one at that path, and refuses a plan with a field missing or not of the kind a s
 force-delete, and remove-directory also refuse a plan whose repository root is no longer a Git repository or whose
 worktree areas are not the ones a sweep derives from it, so they delete only what a sweep offered.
 
-Every command prints one tab-separated fact per line. A branch or path that is gone by the time it would be deleted,
-removed, or offered, whoever removed it, prints `ALREADY_DELETED <branch>` or `ALREADY_REMOVED <path>`, never PRESERVED,
-which names what stays.
+Every command prints one tab-separated fact per line. A confirmation prints `ALREADY_DELETED <branch>` or
+`ALREADY_REMOVED <path>` for what is gone, whoever removed it, never PRESERVED, which names what stays, such as the
+branch whose worktree is gone. A sweep leaves both lines out, since nothing is left to do for what is gone.
 
 Exit status:
   0  every repository was cleaned, or every confirmed deletion ran, was done already, or was preserved
-     because what it named changed since the plan: it moved, its commit left the default and remote branches, or
-     a directory no longer holds what the sweep offered; or report printed its summaries, its MAIN_DIFFERS lines,
-     and its closing count
+     because what it named changed since the plan: it moved, its worktree is gone, its commit left the default and
+     remote branches, or a directory no longer holds what the sweep offered; or report printed its summaries, its
+     MAIN_DIFFERS lines, and its closing count
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
      line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a deleted
      branch's settings Git could not remove, a confirmed worktree removal that did not happen because what the
@@ -1376,8 +1376,15 @@ def still_at_tip(services: Services, plan: dict[str, Any], name: str, sha: str) 
 def unchanged(
     services: Services, plan: dict[str, Any], name: str, sha: str, located: dict[str, Worktree], worktree: str | None
 ) -> bool:
-    """True when the branch is still at the recorded tip and checked out where the plan saw it."""
+    """True when the branch is still at the recorded tip and checked out where the plan saw it, in a worktree that is
+    still there."""
     where = located.get(name)
+    if (
+        worktree is not None
+        and (where is None or same_path(where.path, worktree))
+        and record_gone_worktree(services, plan, worktree, name, sha)
+    ):
+        return False
     if not still_at_tip(services, plan, name, sha):
         return False
     if (where is None) != (worktree is None) or (
@@ -1694,7 +1701,7 @@ def registered(services: Services, plan: dict[str, Any], path: str) -> bool:
 
 def remove_checkout(services: Services, plan: dict[str, Any], path: str, sha: str, branch: str | None = None) -> str:
     """git worktree remove, which refuses a locked worktree or one with changes: "removed", "kept" when what it holds
-    keeps it, "moved" when it is no longer at `sha` on `branch`, or detached there when that is None, gone included, or
+    keeps it, "moved" when it is no longer at `sha` on `branch`, or detached there when that is None, or is gone, and
     "refused" when Git refused or did not finish.
 
     A worktree is kept, asked just before the removal, when it holds what held_state names, which Git would discard
@@ -1704,34 +1711,36 @@ def remove_checkout(services: Services, plan: dict[str, Any], path: str, sha: st
     reason then says so, and the folder is left to the ORPHAN offer.
     """
     name = path if branch is None else branch
+
+    def stays(outcome: str, why: str) -> str:
+        """`outcome`, with the fact that says why, or what record_gone_worktree says when the worktree is gone."""
+        if record_gone_worktree(services, plan, path, branch, sha):
+            return "moved"
+        record(plan, "PRESERVED", name, why)
+        return outcome
+
     held = held_state(services, path)
     if held:
-        record(plan, "PRESERVED", name, f"worktree {path} {held}")
-        return "kept"
+        return stays("kept", f"worktree {path} {held}")
     kept, disposed = ignored_paths(services, path, policy_of(plan))
     if kept:
-        record(plan, "PRESERVED", name, kept)
-        return "kept"
+        return stays("kept", kept)
     # The last thing asked: a commit made on a detached HEAD after this answer goes with the worktree.
     if not still_at(services, plan, path, sha, branch):
-        if branch is None:
-            record_moved_worktree(services, plan, path)
-        elif still_at_tip(services, plan, branch, sha):
-            record(plan, "PRESERVED", branch, "moved")
+        if record_gone_worktree(services, plan, path, branch, sha):
+            return "moved"
+        if branch is None or still_at_tip(services, plan, branch, sha):
+            record(plan, "PRESERVED", name, "moved")
         return "moved"
     removed = git(services, plan["repo_root"], *SHOW_UNTRACKED, "worktree", "remove", path)
     if removed.returncode != 0:
         if registered(services, plan, path):
-            record(plan, "PRESERVED", name, f"Git refused to remove worktree {path}: {reason(removed)}")
-        else:
-            record(
-                plan,
-                "PRESERVED",
-                name,
-                f"Git deleted worktree {path}'s record and files but not its folder: {reason(removed)}; a sweep "
-                "offers what is left there as a directory Git no longer tracks",
-            )
-        return "refused"
+            return stays("refused", f"Git refused to remove worktree {path}: {reason(removed)}")
+        return stays(
+            "refused",
+            f"Git deleted worktree {path}'s record and files but not its folder: {reason(removed)}; a sweep "
+            "offers what is left there as a directory Git no longer tracks",
+        )
     record(plan, "REMOVED", path, "detached" if branch is None else branch, *([disposed] if disposed else []))
     return "removed"
 
@@ -1739,7 +1748,7 @@ def remove_checkout(services: Services, plan: dict[str, Any], path: str, sha: st
 @dataclass(frozen=True)
 class Removal:
     """What remove_worktree did: whether the worktree is gone, whether Git refused its removal or the deletion of its
-    branch after it, and whether it stays because it moved."""
+    branch after it, and whether nothing was done because it moved or is gone already."""
 
     removed: bool
     refused: bool
@@ -1918,17 +1927,29 @@ def still_at(services: Services, plan: dict[str, Any], path: str, sha: str, bran
     return False
 
 
-def record_moved_worktree(services: Services, plan: dict[str, Any], path: str) -> None:
-    """Say what became of a detached worktree that is not as the plan judged it: already removed when Git lists none
-    at `path` and nothing is there, else kept, as it moved."""
+def record_gone_worktree(
+    services: Services, plan: dict[str, Any], path: str, branch: str | None = None, sha: str = ""
+) -> bool:
+    """Whether the worktree at `path` is gone: Git lists none there and nothing is there. Facts then say that it is
+    already removed and, for the worktree of a `branch` judged at `sha`, what became of the branch, which stays when it
+    is still there, since nobody was asked about it without its worktree. What cannot be told is not gone."""
     try:
         occupied = file_presence.is_occupied(Path(path))
     except OSError:
         occupied = True
     if occupied or registered(services, plan, path):
+        return False
+    record(plan, "ALREADY_REMOVED", path)
+    if branch is not None and still_at_tip(services, plan, branch, sha):
+        record(plan, "PRESERVED", branch, "its worktree is gone")
+    return True
+
+
+def record_moved_worktree(services: Services, plan: dict[str, Any], path: str) -> None:
+    """Say what became of a detached worktree that is not as the plan judged it: already removed when it is gone, else
+    kept, as it moved."""
+    if not record_gone_worktree(services, plan, path):
         record(plan, "PRESERVED", path, "moved")
-    else:
-        record(plan, "ALREADY_REMOVED", path)
 
 
 def offer_detached(services: Services, plan: dict[str, Any]) -> None:
@@ -2417,7 +2438,11 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
         "PR history unmatched": unmatched,
         "Unmerged (kept)": unmerged,
         "Local-only (kept)": [
-            f"{name} (in worktree {where[0]})" if where else name for name, *where in offered if name not in closed
+            f"{name} (in worktree {where[0]})"
+            if where and not any(same_path(where[0], path) for path in removed_paths)
+            else name
+            for name, *where in offered
+            if name not in closed
         ],
         "Closed PR (kept)": [fields[0] for fields in offered if fields[0] in closed],
         "Detached (kept)": detached,
