@@ -52,6 +52,7 @@ import fnmatch
 import functools
 import hashlib
 import ipaddress
+import os
 import re
 import tomllib
 from collections import Counter, deque
@@ -109,7 +110,7 @@ from markdown_sections import (
 )
 from module_assignments import assigned_names, sole_assignment
 from name_lists import listed_names
-from path_containment import posix_within, resolved_path
+from path_containment import posix_within, relative_within, resolved_path
 from text_lines import text_lines
 from tree_reader import TreeReader
 from typed_fields import FieldError, FieldReader
@@ -125,6 +126,11 @@ TREE_READ_ALLOWED = {
         "resolves, its links followed, the repository the user names, before a reader is bound to it, since it chooses "
         "the tree the reader is bound to",
         ("audit", "main"),
+    ),
+    "repository_names": (
+        "resolves the paths the user reaches the repository by, as named, as the shell names the working directory, "
+        "and as macOS writes one below /private, to learn whether each leads to it: none is a path a file of it names",
+        ("audit",),
     ),
     "reported_sources": (
         "reads references/provenance.json, the skill's own file, or the file a caller names: no file of the repository",
@@ -254,10 +260,10 @@ class AuditResult:
         """COMPLIANT, ERRORS, or INCONCLUSIVE; the report prints it as a RESULT line.
 
         Any ERROR is ERRORS, since the checks that found it ran. Without one the run is INCONCLUSIVE when the
-        inventory found nothing to check (scope not-applicable), when outside the generator scheme no file shows a
-        runtime or surface (no-declared-scope), so no instruction-layering check ran for any runtime or surface, though
-        the checks of the files the repository holds, such as its Claude Code settings or MCP configuration, did, or
-        when a manifest names another canonical source, whose generated files the audit cannot check; else COMPLIANT.
+        inventory found nothing to check (scope not-applicable), when outside the generator scheme nothing at its
+        root shows a runtime or surface (no-declared-scope), so no instruction-layering check ran for any, though the
+        checks of the files the repository holds, such as its Claude Code settings or MCP configuration, did, or when a
+        manifest names another canonical source, whose generated files the audit cannot check; else COMPLIANT.
         """
         if any(f.severity == "ERROR" for f in self.findings):
             return "ERRORS"
@@ -2131,8 +2137,8 @@ def _file_scope_finding(scope: dict[str, list[str]]) -> tuple[str, Finding]:
             "INFO",
             "scope",
             message=(
-                "No AI-config manifest or recognized generator declares target runtimes or surfaces, and no file "
-                "shows one; target-specific checks were not run"
+                "No AI-config manifest or recognized generator declares target runtimes or surfaces, and nothing at "
+                "the root shows one; target-specific checks were not run"
             ),
         )
     shown = "; ".join(f"{key} {', '.join(values)}" for key, values in scope.items() if values)
@@ -2161,8 +2167,8 @@ def file_scope(root: Path, *, scheme: bool = True) -> tuple[str, list[Finding]]:
                 "scope",
                 CLAUDE_AGENTS_MD,
                 message=f"Claude Code reads {CLAUDE_AGENTS_MD} as the project's instructions, since no CLAUDE.md "
-                f"is present, from {CLAUDE_AGENTS_MD_SINCE} on and while no CLAUDE.local.md is; an earlier Claude "
-                "Code reads no project instructions here",
+                f"is at the root or in .claude, from {CLAUDE_AGENTS_MD_SINCE} on and while no CLAUDE.local.md is at "
+                "the root; an earlier Claude Code reads no project instructions here",
             )
         )
     return status, findings
@@ -3014,32 +3020,32 @@ CLAUDE_CODE_SERVER_FIELDS = {
 
 
 def server_problem(name: str, entry: dict[str, Any], *, claude_code: bool) -> str | None:
-    """Why a server entry never loads, or None. Every file needs a command or a url; in .mcp.json, which Claude Code
-    reads, also a shape it skips."""
-    if claude_code and entry.get("type") == "sdk":
-        return (
-            f"Server '{name}': declares type 'sdk', which only an SDK host application can register, "
-            "so Claude Code skips it"
-        )
+    """The first reason a server entry never loads, or None (`_server_problems`)."""
+    problem = next(_server_problems(name, entry, claude_code=claude_code), None)
+    return None if problem is None else f"Server '{name}': {problem}"
+
+
+def _server_problems(name: str, entry: dict[str, Any], *, claude_code: bool) -> Iterator[str]:
+    """Each reason a server entry never loads. Every file needs a command or a url; in .mcp.json, which Claude Code
+    reads, also each part of a shape it skips."""
     has = {field: isinstance(entry.get(field), str) and bool(entry[field].strip()) for field in ("command", "url")}
-    if not any(has.values()):
-        return f"Server '{name}': must have 'command' (STDIO/local) or 'url' (HTTP/SSE)"
-    if not claude_code:
-        return None
+    if claude_code and entry.get("type") == "sdk":
+        yield "declares type 'sdk', which only an SDK host application can register, so Claude Code skips it"
+    elif not any(has.values()):
+        yield "must have 'command' (STDIO/local) or 'url' (HTTP/SSE)"
+    elif claude_code:
+        yield from _skipped_shapes(entry, has)
+    if claude_code and name in CLAUDE_CODE_RESERVED_SERVER_NAMES:
+        yield "Claude Code reserves this name for a built-in server and skips it; rename it"
+
+
+def _skipped_type(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
+    """What about a server's type has Claude Code skip the server."""
     if "type" not in entry and not has["command"]:
         return (
-            f"Server '{name}': has a 'url' but no 'type', which Claude Code reads as stdio and skips; "
+            "has a 'url' but no 'type', which Claude Code reads as stdio and skips; "
             'add "type": "http" (or "sse" / "ws") to this entry'
         )
-    if (problem := _skipped_shape(entry, has)) is not None:
-        return f"Server '{name}': {problem}"
-    if name in CLAUDE_CODE_RESERVED_SERVER_NAMES:
-        return f"Server '{name}': Claude Code reserves this name for a built-in server and skips it; rename it"
-    return None
-
-
-def _skipped_shape(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
-    """What about a server's type, or about the fields Claude Code reads for that type, has it skip the server."""
     kind = entry.get("type", "stdio")
     if not isinstance(kind, str):
         return "'type' must be a string, or Claude Code skips the server"
@@ -3049,16 +3055,23 @@ def _skipped_shape(entry: dict[str, Any], has: dict[str, bool]) -> str | None:
             '\'command\' and "http", "sse", and "ws" for a \'url\', matched as written'
         )
     named_by = CLAUDE_CODE_SERVER_TYPES[kind]
-    if not has[named_by]:
-        return f"type '{kind}' needs a '{named_by}', or Claude Code skips the server"
+    return None if has[named_by] else f"type '{kind}' needs a '{named_by}', or Claude Code skips the server"
+
+
+def _skipped_shapes(entry: dict[str, Any], has: dict[str, bool]) -> Iterator[str]:
+    """What about a server's type, and then about each field Claude Code reads for that type, has it skip the server:
+    for a type it skips, the fields of the one the server's command, or else its url, calls for."""
+    kind = entry.get("type", "stdio")
+    if (problem := _skipped_type(entry, has)) is not None:
+        yield problem
+        kind = "stdio" if has["command"] else "http"
     for key, rule in CLAUDE_CODE_SERVER_FIELDS.items():
         if kind not in rule.types:
             continue
         parent, _, member = key.rpartition(".")
         fields = entry.get(parent, {}) if parent else entry
         if member in fields and not rule.accepts(fields[member]):
-            return f"'{key}' must {rule.must}, or Claude Code skips the server"
-    return None
+            yield f"'{key}' must {rule.must}, or Claude Code skips the server"
 
 
 def _has_tools_allowlist(server: dict[str, Any]) -> bool:
@@ -3066,18 +3079,23 @@ def _has_tools_allowlist(server: dict[str, Any]) -> bool:
     return server.get("tools") is not None and server.get("tools") != ["*"]
 
 
-def _move_to_mcp_json(server: dict[str, Any]) -> str:
+def _move_to_mcp_json(name: str, server: dict[str, Any]) -> str:
     """What to do for a .github/mcp.json server that must move to .mcp.json, which Claude Code reads too and which
-    cannot enforce a tools allowlist."""
+    cannot enforce a tools allowlist, naming each problem .mcp.json would then have with it."""
     changes = []
     if declared_type(server) == "local":
+        server = {**server, "type": "stdio"}
         changes.append('as type "stdio", since Claude Code, which also reads that file, does not support "local"')
     if _has_tools_allowlist(server):
         changes.append(
             "without its tools allowlist, which that shared file cannot enforce, or keep the allowlist and have no "
             ".mcp.json here"
         )
-    return ", ".join(["declare it in .mcp.json", ", and ".join(changes)] if changes else ["declare it in .mcp.json"])
+    advice = ", ".join(["declare it in .mcp.json", *([", and ".join(changes)] if changes else [])])
+    problems = "; ".join(_server_problems(name, server, claude_code=True))
+    if not problems:
+        return advice
+    return f"{advice}; Claude Code also reads that file and would skip the server until this is fixed: {problems}"
 
 
 def _check_ignored_github_mcp(
@@ -3095,7 +3113,7 @@ def _check_ignored_github_mcp(
     ]
     messages.extend(
         f"Server '{name}': Copilot CLI ignores .github/mcp.json when the same directory has a .mcp.json, so it never "
-        f"loads this server; {_move_to_mcp_json(github_mcp_servers[name])}"
+        f"loads this server; {_move_to_mcp_json(name, github_mcp_servers[name])}"
         for name in sorted(set(github_mcp_servers) - duplicates)
         if isinstance(github_mcp_servers[name], dict)
     )
@@ -3584,18 +3602,18 @@ def _codex_root_selection(
     CLAUDE.md, which shows its author meant Codex to follow it, and otherwise an INFO, since nothing there declares
     that Codex should read CLAUDE.md."""
     if choice is None:
+        nested = _codex_nested_clause(root, unread)
         if sources.claude_md:
             return _codex_layering_finding(
                 "WARNING",
-                f"Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in {CODEX_FALLBACK_SETTING}"
-                " — Codex loads CLAUDE.md only when a user's own configuration names it",
-            )
-        if nested := _codex_nested_clause(root, unread):
-            return _codex_layering_finding(
-                no_source, f"Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — {nested}"
+                "Codex: no AGENTS.md at the root, and .codex/config.toml does not name CLAUDE.md in"
+                f" {CODEX_FALLBACK_SETTING} — Codex loads CLAUDE.md only when a user's own configuration names it"
+                + (nested and f"; {nested}"),
             )
         return _codex_layering_finding(
-            no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
+            no_source,
+            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — "
+            + (nested or "no instructions available"),
         )
     name, holds_text = choice.name, choice.holds_text
     if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.project_claude_md:
@@ -3660,11 +3678,13 @@ def _codex_root_selection(
         )
     if name == "CLAUDE.md":
         return _codex_layering_finding(
-            "INFO", f"Codex: no AGENTS.md, CLAUDE.md loaded as a {CODEX_FALLBACK_SETTING} entry in .codex/config.toml"
+            "INFO",
+            f"Codex: no AGENTS.md at the root, CLAUDE.md loaded as a {CODEX_FALLBACK_SETTING} entry in"
+            " .codex/config.toml",
         )
     return _codex_layering_finding(
         "WARNING",
-        f"Codex: no AGENTS.md, {name} loaded as a {CODEX_FALLBACK_SETTING} entry in .codex/config.toml"
+        f"Codex: no AGENTS.md at the root, {name} loaded as a {CODEX_FALLBACK_SETTING} entry in .codex/config.toml"
         " — CLAUDE.md not loaded",
         name,
     )
@@ -3823,20 +3843,23 @@ def _cloud_agent_selection(
         )
     if sources.claude_md:
         return Finding(
-            severity="INFO", check="layering", message="Cloud agent: no AGENTS.md, CLAUDE.md selected directly"
+            severity="INFO",
+            check="layering",
+            message="Cloud agent: no AGENTS.md at the root, CLAUDE.md selected directly",
         )
     if sources.gemini_md:
         return Finding(
             severity="INFO",
             check="layering",
-            message="Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative",
+            message="Cloud agent: no AGENTS.md or CLAUDE.md at the root, GEMINI.md selected as alternative",
         )
     if nested:
         return _only_nested_finding("Cloud agent", nested)
     return Finding(
         severity=no_source,
         check="layering",
-        message="Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
+        message="Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions at the root — no "
+        "instructions available",
     )
 
 
@@ -4021,8 +4044,8 @@ def _layering_code_review(root: Path, sources: InstructionSources) -> list[Findi
         first = Finding(
             severity="ERROR",
             check="layering",
-            message="Code review: no project instructions it can read — no CLAUDE.md, GEMINI.md, REVIEW.md, "
-            "or Copilot instructions, and AGENTS.md "
+            message="Code review: no project instructions it can read — no CLAUDE.md, GEMINI.md, or "
+            "REVIEW.md at the root, no Copilot instructions, and the root AGENTS.md "
             + ("only redirects to CLAUDE.md" if sources.agents_md else "is absent"),
         )
     findings = [
@@ -4089,17 +4112,21 @@ def _code_review_lengths(root: Path, names: list[str], sources: InstructionSourc
     return findings
 
 
-def _claude_md_unread_by_codex() -> Finding:
+def _claude_md_unread_by_codex(root: Path) -> list[Finding]:
     """Outside the generator scheme, a root CLAUDE.md where no file shows Codex: a fact about what Codex loads, which
-    changes no result, by the maintainer's decision. Where a file shows Codex, its root selection reports the same."""
-    return Finding(
+    changes no result, by the maintainer's decision, with the nested files it loads, and the ERROR for each of those
+    the audit cannot read. Where a file shows Codex, its root selection reports the same."""
+    unread: list[Finding] = []
+    nested = _codex_nested_clause(root, unread)
+    note = Finding(
         severity="INFO",
         check="layering",
         path="CLAUDE.md",
         message="Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and"
-        f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}, and the repository has"
-        " none of them",
+        f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}, and the root has none of them"
+        + (nested and f"; {nested}"),
     )
+    return [note, *unread]
 
 
 def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: bool = True) -> list[Finding]:
@@ -4113,7 +4140,7 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
         findings.extend(_layering_codex(root, sources, no_source, scheme=scheme))
         findings.extend(_nested_codex_instructions(root, sources))
     elif not scheme and sources.claude_md:
-        findings.append(_claude_md_unread_by_codex())
+        findings.extend(_claude_md_unread_by_codex(root))
     if {"copilot_cli", "copilot_app"} & surfaces:
         findings.extend(_layering_copilot_cli(root, sources, no_source))
     if "jetbrains" in surfaces:
@@ -4382,10 +4409,10 @@ ON_FAILURE_VALUES = ("continue", "block")
 ON_FAILURE_TYPES = ("command", "http", "mcp_tool")
 
 
-def check_claude_code(root: Path) -> list[Finding]:
+def check_claude_code(root: Path, names: tuple[Path, ...] = ()) -> list[Finding]:
     """Claude Code's project configuration: the shared settings and their hooks, the CLAUDE.md files and rules its
     memory page loads, and their @path imports."""
-    return [*_claude_settings(root), *_claude_memory(root), *_claude_rules(root)]
+    return [*_claude_settings(root), *_claude_memory(root, names), *_claude_rules(root)]
 
 
 def _claude_settings(root: Path) -> list[Finding]:
@@ -5338,9 +5365,9 @@ def _escaped(text: str) -> str:
     return LINE_UNSAFE.sub(lambda found: "".join(repr(char)[1:-1] for char in found.group()), text)
 
 
-def _claude_memory(root: Path) -> list[Finding]:
+def _claude_memory(root: Path, names: tuple[Path, ...] = ()) -> list[Finding]:
     """Each CLAUDE.md Claude Code loads at launch: its length against the memory page's target, and its imports, which
-    load with it."""
+    load with it, an absolute one below one of the repository's other `names` judged as one below `root`."""
     findings: list[Finding] = []
     for rel in (*CLAUDE_MD_FILES, CLAUDE_LOCAL_MD):
         text = read_text_or_none(root, root / rel)  # the inventory reports each one it cannot read as an ERROR
@@ -5348,7 +5375,7 @@ def _claude_memory(root: Path) -> list[Finding]:
             continue
         findings.extend(_length_finding(rel, claude_injected_text(text)))
         read = read_claude_imports(text)
-        imports = [name for name in read.loaded if not _names_folder(root, rel, name)]
+        imports = [name for name in read.loaded if not _names_folder(root, rel, _below_root(root, names, name))]
         if read.unknown:
             findings.append(Finding("INFO", "limitation", rel, message=_unknown_imports_message(read.unknown)))
         if imports:
@@ -5366,12 +5393,12 @@ def _claude_memory(root: Path) -> list[Finding]:
                 f"Import {_as_written(name)} loads nothing: Claude Code never loads a file whose name ends in "
                 f"'{_escaped(_import_ending(name))}'{_punctuation_note(name)}"
             )
-            if _names_folder(root, rel, name):
+            if _names_folder(root, rel, _below_root(root, names, name)):
                 message = _folder_message(name)
             findings.append(Finding("WARNING", "claude-memory", rel, message=message))
-        findings.extend(_missing_imports(root, rel, read.loaded))
-        findings.extend(_missing_imports(root, rel, read.unsure, _unsure_message))
-        findings.extend(_missing_imports(root, rel, read.unknown_checked, _unknown_message))
+        findings.extend(_missing_imports(root, rel, read.loaded, names=names))
+        findings.extend(_missing_imports(root, rel, read.unsure, _unsure_message, names))
+        findings.extend(_missing_imports(root, rel, read.unknown_checked, _unknown_message, names))
     return findings
 
 
@@ -5419,10 +5446,20 @@ def _punctuation_note(name: str) -> str:
     return f"; the '{mark}' is part of the path, so put a space before it"
 
 
+def _below_root(root: Path, names: tuple[Path, ...], name: str) -> str:
+    """An import's path, one below another of the repository's `names` written as the one below `root` it leads to. It
+    is compared as text, so nothing is looked up at a path a file names."""
+    path = Path(name)
+    if not path.is_absolute() or LINE_UNSAFE.search(name):
+        return name
+    below = next((found for known in names if (found := relative_within(path, known)) is not None), None)
+    return name if below is None else (root / below).as_posix()
+
+
 def _names_folder(root: Path, rel: str, name: str) -> bool:
     """Whether a folder of the repository is at the path of an import `rel` holds: not for one outside it, which is not
     looked at, nor for one that cannot be examined."""
-    if name.startswith(("~", "/")) or LINE_UNSAFE.search(name):
+    if name.startswith("~") or LINE_UNSAFE.search(name):
         return False
     path = (root / rel).parent / name
     return not leaves_root(root, path) and found_folder(root, path)
@@ -5485,7 +5522,11 @@ def _unsure_message(name: str, there: Presence) -> str | None:
 
 
 def _missing_imports(
-    root: Path, rel: str, imports: list[str], message_of: ImportMessage = _loading_message
+    root: Path,
+    rel: str,
+    imports: list[str],
+    message_of: ImportMessage = _loading_message,
+    names: tuple[Path, ...] = (),
 ) -> list[Finding]:
     """That an import a CLAUDE.md names is a folder, or what `message_of` says of it, given how to ask whether a file is
     at a path (`Presence`). A name with no folder, extension, or space, such as a handle, is taken for a path only where
@@ -5495,13 +5536,14 @@ def _missing_imports(
     base = (root / rel).parent
 
     def there(path: str) -> bool | None:
-        if path.startswith(("~", "/")) or leaves_root(root, base / path):
+        path = _below_root(root, names, path)
+        if path.startswith("~") or leaves_root(root, base / path):
             return None
         return anything_at(root, base / path) and not _names_folder(root, rel, path)
 
     findings: list[Finding] = []
     for name in imports:
-        folder = _names_folder(root, rel, name)
+        folder = _names_folder(root, rel, _below_root(root, names, name))
         if not (folder or "/" in name or "." in name or " " in name):
             continue
         message: str | None = (
@@ -6387,14 +6429,24 @@ def examined_root(root: Path) -> Path:
     return resolved_path(root)
 
 
+def repository_names(named: Path, root: Path) -> tuple[Path, ...]:
+    """The other absolute paths the user reaches the repository at `root` by, its links followed: as `named`, as the
+    shell names the working directory (PWD) in it, and, below macOS's /private, the path without that folder, as /tmp
+    and /var give one. A path that does not lead to `root`, such as a PWD left from another folder, is none."""
+    shell = Path(os.environ.get("PWD", ""))
+    unprefixed = [Path(root.anchor, *root.parts[2:])] if root.parts[1:2] == ("private",) else []
+    names = dict.fromkeys((named.absolute(), shell, *shell.parents, *unprefixed))
+    return tuple(name for name in names if name.is_absolute() and name != root and resolved_path(name) == root)
+
+
 def audit(root: Path) -> AuditResult:
     """Run all audit checks and return the result."""
-    root = examined_root(root)
+    named, root = root, examined_root(root)
     result = AuditResult(repository=root.name, root=str(root))
 
     # Step 1: Inventory
     result.findings.extend(check_inventory(root))
-    _authority_and_checks(root, result)
+    _authority_and_checks(root, result, repository_names(named, root))
     result.findings = _left_to_reading_check(_one_unread_error_per_path(_one_finding_per_link(result.findings)))
     return result
 
@@ -6436,9 +6488,10 @@ def _one_finding_per_link(findings: list[Finding]) -> list[Finding]:
     return kept
 
 
-def _authority_and_checks(root: Path, result: AuditResult) -> None:
+def _authority_and_checks(root: Path, result: AuditResult, names: tuple[Path, ...]) -> None:
     """Classify the authority into `result`, then, when the inventory found anything to check, add the findings of
-    every agent-support check, and of the generator scheme's own checks where the scheme is the authority."""
+    every agent-support check, given the repository's other `names` (`repository_names`), and of the generator scheme's
+    own checks where the scheme is the authority."""
     # Step 2: Authority classification, which selects the generator scheme's checks and gates none of the others
     classification, manifest, authority_findings = classify_authority(root)
     result.authority = classification
@@ -6446,19 +6499,19 @@ def _authority_and_checks(root: Path, result: AuditResult) -> None:
     if not any(finding.check == "inventory" for finding in result.findings):
         return  # nothing to check: the scope stays not-applicable, and the result INCONCLUSIVE
     if classification == "conforming":
-        _scheme_checks(root, result, manifest)
+        _scheme_checks(root, result, manifest, names)
     else:
         # The scheme's declarations, a manifest or a generator's TARGET_ values, are no authority here: the files show
         # the scope, and no check reads the manifest, which for an alternative source is unvalidated.
         result.scope_status, scope_findings = file_scope(root, scheme=False)
         result.findings.extend(scope_findings)
         layering_scope = derive_file_scope(root, scheme=False)
-        result.findings.extend(_support_checks(root, {}, layering_scope, scheme=False))
+        result.findings.extend(_support_checks(root, {}, layering_scope, names, scheme=False))
         result.review = review_files(root, layering_scope)
         result.findings.extend(check_limitations(root, {}, scheme=False))
 
 
-def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any]) -> None:
+def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any], names: tuple[Path, ...]) -> None:
     """Checks 3 to 14 for a repository the generator scheme governs: the scheme's own checks around every
     agent-support check."""
     # Vocabulary validation (before any checks that depend on manifest values)
@@ -6478,7 +6531,7 @@ def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any]) ->
     # Step 6: Instruction layering, over the scope the repository's files show when nothing declares one. The
     # collision check below keeps to a declared scope: it guards a generator's writes, and without one nothing writes.
     layering_scope = derive_file_scope(root) if result.scope_status == "file-derived" else manifest or {}
-    result.findings.extend(_support_checks(root, manifest or {}, layering_scope, scheme=True))
+    result.findings.extend(_support_checks(root, manifest or {}, layering_scope, names, scheme=True))
     result.review = review_files(root, layering_scope)
 
     # Step 7: Behavioral constraints, the rules of the scheme's own repository
@@ -6495,7 +6548,7 @@ def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any]) ->
 
 
 def _support_checks(
-    root: Path, manifest: dict[str, Any], layering_scope: dict[str, Any], *, scheme: bool
+    root: Path, manifest: dict[str, Any], layering_scope: dict[str, Any], names: tuple[Path, ...], *, scheme: bool
 ) -> list[Finding]:
     """The agent-support checks, which run on any repository, with instruction layering read over `layering_scope`.
     Outside the scheme the manifest is empty and the provenance check does not run."""
@@ -6504,7 +6557,7 @@ def _support_checks(
         *check_mcp(root, manifest),
         *check_instruction_layering(root, layering_scope, scheme=scheme),
         *check_copilot_configuration(root, manifest, scheme=scheme),
-        *check_claude_code(root),
+        *check_claude_code(root, names),
         *check_codex(root),
         *check_copilot_hooks(root),
     ]

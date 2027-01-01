@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -350,11 +351,10 @@ def _nested_expected(at_root: str, severity: str, named: list[str | None]) -> se
     redirect = "AGENTS.md redirects to CLAUDE.md, which is missing"
     if at_root == "nothing":
         no_file = "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md"
+        codex_says = f"{CODEX_NESTED}: {codex}" if codex else "no instructions available"
         copilot = "{}: no instruction sources at the root — " + applies + ": {}"
         return {
-            (severity, None, f"{no_file} at the root — {CODEX_NESTED}: {codex}")
-            if codex
-            else (severity, None, f"{no_file} — no instructions available"),
+            (severity, None, f"{no_file} at the root — {codex_says}"),
             ("INFO", None, copilot.format("Copilot CLI/app", cli))
             if cli
             else (severity, None, "Copilot CLI/app: no instruction sources available"),
@@ -363,7 +363,8 @@ def _nested_expected(at_root: str, severity: str, named: list[str | None]) -> se
             else (
                 severity,
                 None,
-                "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
+                "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions at the root — no "
+                "instructions available",
             ),
         }
     gemini = at_root == "redirect and GEMINI.md"
@@ -471,8 +472,7 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             "layering",
             "CLAUDE.md",
             "Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and CLAUDE.md"
-            " only where .codex/config.toml names it in project_doc_fallback_filenames, and the repository has none"
-            " of them",
+            " only where .codex/config.toml names it in project_doc_fallback_filenames, and the root has none of them",
         )
         result = self._audit({"CLAUDE.md": AGENTS_TEXT})
         self.assertIn(note, [(f.severity, f.check, f.path, f.message) for f in result.findings])
@@ -488,7 +488,8 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         named = self._audit({".codex/config.toml": 'project_doc_fallback_filenames = ["CLAUDE.md"]\n'})
         self.assertNotIn(note[3], [f.message for f in named.findings])
         self.assertIn(
-            "Codex: no AGENTS.md, CLAUDE.md loaded as a project_doc_fallback_filenames entry in .codex/config.toml",
+            "Codex: no AGENTS.md at the root, CLAUDE.md loaded as a project_doc_fallback_filenames entry in "
+            ".codex/config.toml",
             [f.message for f in named.findings],
         )
         self.assertNotIn(note[3], [f.message for f in audit.check_instruction_layering(self.root, {}, scheme=True)])
@@ -612,7 +613,7 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             (
                 {".codex/config.toml": fallback, "GUIDE.md": AGENTS_TEXT},
                 "GUIDE.md",
-                ("WARNING", "Codex: no AGENTS.md, GUIDE.md loaded as a"),
+                ("WARNING", "Codex: no AGENTS.md at the root, GUIDE.md loaded as a"),
             ),
         ):
             for claude in (False, True):
@@ -781,7 +782,10 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         result = self._audit({".agents/skills/demo/SKILL.md": skill})
         self.assertEqual("unconfigured", result.authority)
         self.assertIn(
-            ("WARNING", "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"),
+            (
+                "WARNING",
+                "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — no instructions available",
+            ),
             [(f.severity, f.message) for f in result.findings if f.check == "layering"],
         )
         self.assertEqual([], self._checks(result, "ERROR"))
@@ -1001,11 +1005,100 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                     before = audit.check_instruction_layering(root, scope, scheme=False)
                     _write_fixture(root, {nested: AGENTS_TEXT})
                     after = audit.check_instruction_layering(root, scope, scheme=False)
-                    if name in ("GEMINI.md", ".github/copilot-instructions.md") and nested == "api/AGENTS.md":
-                        # Codex reads neither at the root, so the nested file is all it can load.
+                    if name != "AGENTS.md" and nested == "api/AGENTS.md":
+                        # Codex reads no other of these at the root, so the nested file is all it can load.
                         before = [f for f in before if not f.message.startswith("Codex")]
                         after = [f for f in after if not f.message.startswith("Codex")]
                     self.assertEqual(before, after)
+
+    def test_codex_names_the_nested_files_beside_a_root_claude_md_it_does_not_load(self) -> None:
+        # Each row: what stands beside a root CLAUDE.md, and the nested files Codex loads for a session started there.
+        rows: tuple[tuple[dict[str, str | bytes], str | None], ...] = (
+            ({}, None),
+            ({"api/AGENTS.md": AGENTS_TEXT}, "api/AGENTS.md"),
+            (
+                {"api/AGENTS.override.md": AGENTS_TEXT, "web/AGENTS.md": AGENTS_TEXT},
+                "api/AGENTS.override.md, web/AGENTS.md",
+            ),
+            # It redirects to the root's CLAUDE.md, so it gives Codex instructions.
+            ({"api/AGENTS.md": REDIRECTING_AGENTS}, "api/AGENTS.md"),
+            ({"api/AGENTS.md": " \n"}, None),
+            ({"api/CLAUDE.md": AGENTS_TEXT}, None),
+        )
+        none = (
+            "INFO",
+            "Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and CLAUDE.md "
+            f"only where .codex/config.toml names it in {CODEX_FALLBACK}, and the root has none of them",
+        )
+        unnamed = (
+            "WARNING",
+            f"Codex: no AGENTS.md at the root, and .codex/config.toml does not name CLAUDE.md in {CODEX_FALLBACK} — "
+            "Codex loads CLAUDE.md only when a user's own configuration names it",
+        )
+        for files, named in rows:
+            for config, (severity, message) in (({}, none), ({".codex/config.toml": ""}, unnamed)):
+                with self.subTest(files=files, config=config), tempfile.TemporaryDirectory() as folder:
+                    _write_fixture(Path(folder), {"CLAUDE.md": AGENTS_TEXT, **config, **files})
+                    found = audit.audit(Path(folder)).findings
+                    self.assertEqual(
+                        [(severity, f"{message}; {CODEX_NESTED}: {named}" if named else message)],
+                        [(f.severity, f.message) for f in found if f.message.startswith("Codex:")],
+                    )
+
+    def test_a_nested_file_codex_loads_beside_a_root_claude_md_and_cannot_be_read_is_an_inventory_error(self) -> None:
+        for config in ({}, {".codex/config.toml": ""}):
+            files: dict[str, str | bytes] = {"CLAUDE.md": AGENTS_TEXT, **config, "api/AGENTS.override.md": AGENTS_TEXT}
+            with self.subTest(config=config):
+                self.assertEqual(
+                    ("ERRORS", ["api/AGENTS.override.md"]), self._unread(files, denied="api/AGENTS.override.md")
+                )
+
+    # A message that says an instruction file is not there: one named after "no", a list of them called none, or absent.
+    NO_FILE = re.compile(r"\bno (?:file\b|[A-Za-z./]*[A-Z]+[A-Za-z.]*\.md)|\bnone of them\b|\bis absent\b")
+
+    def test_a_message_that_says_a_runtime_has_no_file_speaks_for_the_root_alone(self) -> None:
+        # Every root layout by every nested file: a message that says an instruction file is not there is read of the
+        # whole repository unless it says it speaks of the root, and a nested file of that name makes it false.
+        config = ".codex/config.toml"
+        roots: dict[str, dict[str, str | bytes]] = {
+            "nothing": {},
+            **{
+                name: {name: AGENTS_TEXT}
+                for name in ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md")
+            },
+            "Copilot's own": {".github/copilot-instructions.md": AGENTS_TEXT},
+            "redirect": {"AGENTS.md": REDIRECTING_AGENTS},
+            "blank": {"AGENTS.md": " \n"},
+            "fallback": {config: f'{CODEX_FALLBACK} = ["CLAUDE.md"]\n', "CLAUDE.md": AGENTS_TEXT},
+            "other fallback": {config: f'{CODEX_FALLBACK} = ["TEAM.md"]\n', "TEAM.md": AGENTS_TEXT},
+            "no fallback": {config: "", "CLAUDE.md": AGENTS_TEXT},
+        }
+        names = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md", "REVIEW.md")
+        scope = {"runtimes": ["claude", "codex"], "surfaces": EVERY_SURFACE}
+        said: set[str] = set()
+        for (at_root, files), name, held in itertools.product(roots.items(), names, (AGENTS_TEXT, " \n")):
+            with self.subTest(at_root=at_root, name=name, held=held), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {**files, f"api/{name}": held})
+                found = [
+                    *audit.audit(root).findings,
+                    *audit.check_instruction_layering(root, scope, scheme=True),
+                    *audit.check_instruction_layering(root, scope, scheme=False),
+                ]
+                claims = {
+                    f.message for f in found if f.check in ("layering", "scope") and self.NO_FILE.search(f.message)
+                }
+                said |= claims
+                self.assertEqual([], [message for message in sorted(claims) if " the root" not in message])
+                if name in ("AGENTS.md", "AGENTS.override.md") and held.strip():
+                    # Codex loads it in a session started there, so a message that Codex loads no root file names it.
+                    unloaded = [text for text in claims if text.startswith("Codex:") and "loaded as a" not in text]
+                    self.assertEqual([], [message for message in unloaded if f": api/{name}" not in message])
+        # The corpus meets the claim of each runtime and surface that makes one.
+        self.assertEqual(
+            {"Claude Code reads AGENTS", "Cloud agent", "Code review", "Codex"},
+            {re.split(r"[:.]", message)[0] for message in said if " root" in message},
+        )
 
     def test_a_copilot_surface_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
         result = self._audit({".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n"})
@@ -1013,8 +1106,8 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             [
                 (
                     "WARNING",
-                    "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions "
-                    "available",
+                    "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions at the root — no "
+                    "instructions available",
                 ),
                 ("WARNING", "Copilot CLI/app: no instruction sources available"),
             ],
@@ -1073,8 +1166,8 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
     def test_copilots_own_files_leave_the_cloud_agents_choice_of_agent_file_named(self) -> None:
         for name, message in (
             ("AGENTS.md", "Cloud agent: effective root source: AGENTS.md"),
-            ("CLAUDE.md", "Cloud agent: no AGENTS.md, CLAUDE.md selected directly"),
-            ("GEMINI.md", "Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative"),
+            ("CLAUDE.md", "Cloud agent: no AGENTS.md at the root, CLAUDE.md selected directly"),
+            ("GEMINI.md", "Cloud agent: no AGENTS.md or CLAUDE.md at the root, GEMINI.md selected as alternative"),
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -1331,8 +1424,8 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                     ),
                     (
                         "ERROR",
-                        "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions "
-                        "available",
+                        "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions at the root — no "
+                        "instructions available",
                     ),
                 ],
             ),
@@ -2082,7 +2175,29 @@ class McpTests(unittest.TestCase):
         dropped = "without its tools allowlist, which that shared file cannot enforce"
         kept = "or keep the allowlist and have no .mcp.json here"
         plain = "declare it in .mcp.json"
+        fix = "Claude Code also reads that file and would skip the server until this is fixed: "
+        untyped = (
+            "has a 'url' but no 'type', which Claude Code reads as stdio and skips; "
+            'add "type": "http" (or "sse" / "ws") to this entry'
+        )
+        unknown = (
+            "Claude Code does not know the type 'SSE' and skips the server; its types are \"stdio\" for a 'command' "
+            'and "http", "sse", and "ws" for a \'url\', matched as written'
+        )
+        env = "'env' must map names to strings, or Claude Code skips the server"
+        args = "'args' must be a list of strings, or Claude Code skips the server"
+        headers = "'headers' must map names to strings, or Claude Code skips the server"
+        url = "https://example.test/"
         for entry, advice in (
+            ({"url": url}, f"{plain}; {fix}{untyped}"),
+            ({"command": "a", "env": {"PORT": 3000}}, f"{plain}; {fix}{env}"),
+            ({"url": url, "type": "SSE"}, f"{plain}; {fix}{unknown}"),
+            # Each problem is named, not the first alone, those of the type the entry needs among them.
+            ({"command": "a", "args": "x", "env": []}, f"{plain}; {fix}{args}; {env}"),
+            ({"url": url, "headers": {"X": 1}}, f"{plain}; {fix}{untyped}; {headers}"),
+            ({"url": url, "type": "SSE", "headers": []}, f"{plain}; {fix}{unknown}; {headers}"),
+            ({"command": "a", "type": "local", "env": {"PORT": 1}}, f"{plain}, {stdio}; {fix}{env}"),
+            ({"command": "a", "tools": ["read"], "env": None}, f"{plain}, {dropped}, {kept}; {fix}{env}"),
             ({"command": "a"}, plain),
             ({"command": "a", "type": "stdio"}, plain),
             ({"url": "https://example.test/", "type": "http"}, plain),
@@ -2105,6 +2220,28 @@ class McpTests(unittest.TestCase):
                     ],
                     messages,
                 )
+
+    def test_the_advice_to_move_a_server_names_each_problem_mcp_json_then_has_with_it(self) -> None:
+        # Every pairing of a type with a field .mcp.json may refuse: following the advice, moved as it says, no error
+        # there is one the advice left out.
+        types: tuple[dict[str, Any], ...] = ({}, *({"type": kind} for kind in ("stdio", "http", "ws", "local", "X", 1)))
+        places: tuple[dict[str, Any], ...] = ({"command": "a"}, {"url": "https://example.test/"})
+        refused: dict[str, Any] = {"args": "x", "env": {"A": 1}, "headers": [], "timeout": "5", "alwaysLoad": 1}
+        fields: tuple[dict[str, Any], ...] = ({}, *({key: value} for key, value in refused.items()), refused)
+        for name in ("s", "workspace"):
+            for kind, place, field in itertools.product(types, places, fields):
+                entry = {**kind, **place, **field}
+                with self.subTest(name=name, entry=entry):
+                    (self.root / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+                    github = json.dumps({"mcpServers": {name: entry}})
+                    (self.root / ".github/mcp.json").write_text(github, encoding="utf-8")
+                    (advice,) = [f.message for f in audit.check_mcp(self.root, {}) if "never loads" in f.message]
+                    moved = {**entry, "type": "stdio"} if kind == {"type": "local"} else entry
+                    (self.root / ".mcp.json").write_text(json.dumps({"mcpServers": {name: moved}}), encoding="utf-8")
+                    _, findings = audit.read_mcp_json(self.root, ".mcp.json")
+                    for finding in findings:
+                        self.assertIn(finding.message.removeprefix(f"Server '{name}': "), advice)
+                    self.assertEqual(bool(findings), "until this is fixed" in advice)
 
     def test_the_layout_names_the_servers_that_cannot_move_to_mcp_json_as_they_are(self) -> None:
         layout = (Path(audit.__file__).resolve().parents[1] / "references/generated-layout.md").read_text("utf-8")
@@ -4303,8 +4440,8 @@ class CodeReviewSourceTests(unittest.TestCase):
             [
                 (
                     "ERROR",
-                    "Code review: no project instructions it can read — no CLAUDE.md, GEMINI.md, REVIEW.md, or "
-                    "Copilot instructions, and AGENTS.md only redirects to CLAUDE.md",
+                    "Code review: no project instructions it can read — no CLAUDE.md, GEMINI.md, or REVIEW.md at "
+                    "the root, no Copilot instructions, and the root AGENTS.md only redirects to CLAUDE.md",
                 )
             ],
             [(f.severity, f.message) for f in layering if f.message.startswith("Code review:")],
@@ -4804,8 +4941,8 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "WARNING",
             "layering",
             None,
-            "Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in project_doc_fallback_filenames "
-            "— Codex loads CLAUDE.md only when a user's own configuration names it",
+            "Codex: no AGENTS.md at the root, and .codex/config.toml does not name CLAUDE.md in "
+            "project_doc_fallback_filenames — Codex loads CLAUDE.md only when a user's own configuration names it",
         ),
         ("INFO", "layering", None, "Copilot CLI/app: effective sources: CLAUDE.md"),
         (
@@ -4822,7 +4959,7 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "JetBrains: no .github/copilot-instructions.md or path-specific "
             "instructions — JetBrains cannot load CLAUDE.md directly",
         ),
-        ("INFO", "layering", None, "Cloud agent: no AGENTS.md, CLAUDE.md selected directly"),
+        ("INFO", "layering", None, "Cloud agent: no AGENTS.md at the root, CLAUDE.md selected directly"),
         ("INFO", "layering", None, "Code review: effective sources: CLAUDE.md"),
         ("WARNING", "layering", None, "Code-review custom-instructions enablement cannot be verified statically"),
         (
@@ -4852,7 +4989,7 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "ERROR",
             "layering",
             None,
-            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available",
+            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — no instructions available",
         ),
         ("INFO", "layering", None, "Copilot CLI/app: effective sources: GEMINI.md"),
         (
@@ -4869,7 +5006,12 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "JetBrains: no .github/copilot-instructions.md or path-specific "
             "instructions — JetBrains cannot load CLAUDE.md directly",
         ),
-        ("INFO", "layering", None, "Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative"),
+        (
+            "INFO",
+            "layering",
+            None,
+            "Cloud agent: no AGENTS.md or CLAUDE.md at the root, GEMINI.md selected as alternative",
+        ),
         ("INFO", "layering", None, "Code review: effective sources: GEMINI.md"),
         ("WARNING", "layering", None, "Code-review custom-instructions enablement cannot be verified statically"),
         (
@@ -4899,7 +5041,7 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "ERROR",
             "layering",
             None,
-            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available",
+            "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — no instructions available",
         ),
         ("ERROR", "layering", None, "Copilot CLI/app: no instruction sources available"),
         (
@@ -4920,14 +5062,15 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "ERROR",
             "layering",
             None,
-            "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions — no instructions available",
+            "Cloud agent: no AGENTS.md, CLAUDE.md, GEMINI.md, or Copilot instructions at the root — no instructions "
+            "available",
         ),
         (
             "ERROR",
             "layering",
             None,
-            "Code review: no project instructions it can read — no CLAUDE.md, GEMINI.md, REVIEW.md, or Copilot "
-            "instructions, and AGENTS.md is absent",
+            "Code review: no project instructions it can read — no CLAUDE.md, GEMINI.md, or REVIEW.md at the root, no "
+            "Copilot instructions, and the root AGENTS.md is absent",
         ),
         ("WARNING", "layering", None, "Code-review custom-instructions enablement cannot be verified statically"),
         (
@@ -7283,9 +7426,9 @@ class FileDerivedScopeTests(unittest.TestCase):
                 (
                     "INFO",
                     "AGENTS.md",
-                    "Claude Code reads AGENTS.md as the project's instructions, since no CLAUDE.md is present, from "
-                    "v2.1.277 on and while no CLAUDE.local.md is; an earlier Claude Code reads no project instructions "
-                    "here",
+                    "Claude Code reads AGENTS.md as the project's instructions, since no CLAUDE.md is at the root or "
+                    "in .claude, from v2.1.277 on and while no CLAUDE.local.md is at the root; an earlier Claude Code "
+                    "reads no project instructions here",
                 ),
             ],
             [(f.severity, f.path, f.message) for f in result.findings if f.check == "scope"],
@@ -7343,7 +7486,7 @@ class FileDerivedScopeTests(unittest.TestCase):
                     "INFO",
                     "scope",
                     message="No AI-config manifest or recognized generator declares target runtimes or surfaces, and "
-                    "no file shows one; target-specific checks were not run",
+                    "nothing at the root shows one; target-specific checks were not run",
                 ),
             ),
             audit._file_scope_finding({}),
@@ -7378,6 +7521,23 @@ def claude_code_rows(files: dict[str, str | bytes]) -> list[tuple[str, str, str 
             )
             for f in audit.check_claude_code(root)
         ]
+
+
+@contextlib.contextmanager
+def plainly_named_folder() -> Iterator[Path]:
+    """A new temporary folder whose own name holds no underscore, which at a word's edge would be markup and leave an
+    import written with the folder's path unknown."""
+    folder = Path(tempfile.gettempdir(), uuid.uuid4().hex)
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder)
+
+
+def import_rows(result: audit.AuditResult) -> list[tuple[str, str, str]]:
+    """What an audit says of the imports of the root CLAUDE.md."""
+    return [(f.severity, f.check, f.message) for f in result.findings if f.check == "claude-memory"]
 
 
 def settings_rows(settings: Any) -> list[tuple[str, str, str | None, str]]:
@@ -8629,6 +8789,74 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 with self.subTest(text=text, name=name):
                     rows = claude_code_rows({"CLAUDE.md": text.format(name)})
                     self.assertEqual(["INFO"], [row[0] for row in rows], rows)
+
+    # An import of each kind a finding tells apart, each in a paragraph of its own, and the files it may name.
+    IMPORTS = (
+        "docs/design.md",
+        "docs/design.md,",
+        "docs/Makefile,",
+        "docs/none.md",
+        "docs/none.md,",
+        "docs/a.quux",
+        "docs/a.png",
+        "docs",
+        "docs/",
+        "docs/../docs/design.md,",
+    )
+    IMPORTED: ClassVar[dict[str, str | bytes]] = dict.fromkeys(
+        ("docs/design.md", "docs/Makefile,", "docs/a.quux", "docs/a.png"), "x"
+    )
+
+    def _assert_judged_as_relative(self, real: Path, named: Path, written: str) -> None:
+        """Each import written with the absolute path `written` is judged as the relative one is, in an audit of `real`
+        started through `named`."""
+        for name in self.IMPORTS:
+            with self.subTest(name=name, written=written):
+                (real / "CLAUDE.md").write_text(f"See @{name} now\n", encoding="utf-8")
+                relative = import_rows(audit.audit(named))
+                self.assertNotEqual([], relative)
+                (real / "CLAUDE.md").write_text(f"See @{written}/{name} now\n", encoding="utf-8")
+                expected = [(severity, check, text.replace("@", f"@{written}/")) for severity, check, text in relative]
+                self.assertEqual(expected, import_rows(audit.audit(named)))
+
+    def test_an_absolute_import_inside_the_repository_is_judged_as_the_relative_one_is(self) -> None:
+        with plainly_named_folder() as root, mock.patch.dict(os.environ):
+            os.environ.pop("PWD", None)
+            _write_fixture(root, self.IMPORTED)
+            resolved = root.resolve()
+            # The root as named, as resolved, and as macOS lets a path below /private be written, whichever is audited.
+            for named in (root, resolved):
+                for written in (named.as_posix(), resolved.as_posix(), resolved.as_posix().removeprefix("/private")):
+                    self._assert_judged_as_relative(root, named, written)
+
+    @LINKABLE
+    def test_an_absolute_import_through_the_link_the_user_reaches_the_repository_by_is_inside_it(self) -> None:
+        with plainly_named_folder() as folder, mock.patch.dict(os.environ):
+            real, link = folder / "real", folder / "link"
+            _write_fixture(real, {**self.IMPORTED, "sub/a.md": "x"})
+            link.symlink_to(real, target_is_directory=True)
+            os.environ.pop("PWD", None)
+            self._assert_judged_as_relative(real, link, link.as_posix())
+            self._assert_judged_as_relative(real, link, real.resolve().as_posix())
+            # Started in the folder rather than given it, the shell's own name for it is the link's, below it too.
+            for shell in (link, link / "sub"):
+                os.environ["PWD"] = str(shell)
+                self._assert_judged_as_relative(real, real.resolve(), link.as_posix())
+            # A PWD left from another folder names no repository, and a link no one named is not followed.
+            os.environ["PWD"] = str(folder)
+            (real / "CLAUDE.md").write_text(f"See @{link.as_posix()}/docs/design.md, now\n", encoding="utf-8")
+            (row,) = import_rows(audit.audit(real.resolve()))
+            self.assertIn("leads outside the repository, so it was not examined", row[2])
+
+    def test_an_absolute_import_beside_the_repository_still_leads_outside_it(self) -> None:
+        with plainly_named_folder() as folder:
+            root = folder / "repo"
+            _write_fixture(folder, {"repo2/a.md,": "x", "a.md,": "x"})
+            for path in (f"{root.as_posix()}2/a.md,", f"{root.as_posix()}/../a.md,", f"{folder.as_posix()}/a.md,"):
+                with self.subTest(path=path):
+                    _write_fixture(root, {"CLAUDE.md": f"See @{path} now\n"})
+                    (row,) = import_rows(audit.audit(root))
+                    self.assertIn("ends in ',' and leads outside the repository, so it was not examined", row[2])
 
     def test_an_import_that_names_a_folder_is_a_warning_and_never_named_as_loading(self) -> None:
         # Each form an import is read in: placed, of an unknown or a never loading ending, and not placed.
@@ -12145,7 +12373,7 @@ class CodexLayeringTests(unittest.TestCase):
                 (
                     "WARNING",
                     None,
-                    "Codex: no AGENTS.md, and .codex/config.toml does not name CLAUDE.md in "
+                    "Codex: no AGENTS.md at the root, and .codex/config.toml does not name CLAUDE.md in "
                     "project_doc_fallback_filenames — Codex loads CLAUDE.md only when a user's own configuration "
                     "names it",
                 )
@@ -12157,7 +12385,7 @@ class CodexLayeringTests(unittest.TestCase):
                 (
                     "INFO",
                     None,
-                    "Codex: no AGENTS.md, CLAUDE.md loaded as a project_doc_fallback_filenames entry in "
+                    "Codex: no AGENTS.md at the root, CLAUDE.md loaded as a project_doc_fallback_filenames entry in "
                     ".codex/config.toml",
                 )
             ],
@@ -12170,7 +12398,7 @@ class CodexLayeringTests(unittest.TestCase):
                 (
                     "WARNING",
                     "TEAM.md",
-                    "Codex: no AGENTS.md, TEAM.md loaded as a project_doc_fallback_filenames entry in "
+                    "Codex: no AGENTS.md at the root, TEAM.md loaded as a project_doc_fallback_filenames entry in "
                     ".codex/config.toml — CLAUDE.md not loaded",
                 )
             ],
@@ -12218,7 +12446,7 @@ class CodexLayeringTests(unittest.TestCase):
                 (
                     "INFO",
                     None,
-                    "Codex: no AGENTS.md, CLAUDE.md loaded as a project_doc_fallback_filenames entry in "
+                    "Codex: no AGENTS.md at the root, CLAUDE.md loaded as a project_doc_fallback_filenames entry in "
                     ".codex/config.toml",
                 ),
                 (
@@ -12285,7 +12513,13 @@ class CodexLayeringTests(unittest.TestCase):
 
     def test_no_root_instruction_file_is_an_error(self) -> None:
         self.assertEqual(
-            [("ERROR", None, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available")],
+            [
+                (
+                    "ERROR",
+                    None,
+                    "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md at the root — no instructions available",
+                )
+            ],
             self._codex({"GEMINI.md": "# Gemini\n"}),
         )
 
