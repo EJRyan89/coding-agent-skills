@@ -4406,7 +4406,7 @@ ON_FAILURE_TYPES = ("command", "http", "mcp_tool")
 def check_claude_code(root: Path, named: Path | None = None) -> list[Finding]:
     """Claude Code's project configuration: the shared settings and their hooks, the CLAUDE.md files and rules its
     memory page loads, and their @path imports, for the repository at `root`, the path the user `named` resolved."""
-    return [*_claude_settings(root), *_claude_memory(root, named or root), *_claude_rules(root)]
+    return [*_claude_settings(root), *_claude_memory(root, named), *_claude_rules(root)]
 
 
 def _claude_settings(root: Path) -> list[Finding]:
@@ -5359,9 +5359,10 @@ def _escaped(text: str) -> str:
     return LINE_UNSAFE.sub(lambda found: "".join(repr(char)[1:-1] for char in found.group()), text)
 
 
-def _claude_memory(root: Path, named: Path) -> list[Finding]:
+def _claude_memory(root: Path, named: Path | None = None) -> list[Finding]:
     """Each CLAUDE.md Claude Code loads at launch: its length against the memory page's target, and its imports, which
     load with it, an absolute one below the repository's path as `named` judged as one below `root`."""
+    named = named or root
     findings: list[Finding] = []
     for rel in (*CLAUDE_MD_FILES, CLAUDE_LOCAL_MD):
         text = read_text_or_none(root, root / rel)  # the inventory reports each one it cannot read as an ERROR
