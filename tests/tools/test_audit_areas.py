@@ -34,8 +34,21 @@ def test_the_script_is_registered_under_its_own_name_while_it_runs(tmp_path: Pat
     assert module.Change("M").status == "M"
 
 
+def test_a_moved_script_is_named_with_the_system_s_reason(tmp_path: Path) -> None:
+    script = tmp_path / "moved.py"
+    with pytest.raises(FileNotFoundError) as missing:
+        script.read_bytes()
+    with (
+        mock.patch.dict(sys.modules),
+        mock.patch.object(audit_areas, "SCRIPT", script),
+        pytest.raises(ImportError) as no,
+    ):
+        audit_areas.load()
+    assert str(no.value) == f"cannot load {script.as_posix()}: {missing.value.strerror}"
+
+
 def test_a_script_no_import_spec_loads_is_named() -> None:
-    # importlib gives no spec, or one with no loader, for a file it cannot load as a module, such as one moved.
+    # importlib gives no spec, or one with no loader, for a file whose name is not one a module has.
     for spec in (None, mock.Mock(loader=None)):
         with mock.patch("importlib.util.spec_from_file_location", return_value=spec), pytest.raises(ImportError) as no:
             audit_areas.load()

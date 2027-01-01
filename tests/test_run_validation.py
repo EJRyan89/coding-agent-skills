@@ -467,7 +467,8 @@ class SelectionOptions(unittest.TestCase):
         self.assertEqual([[fence, naming]], started)
         self.assertIn(
             "Documentation only: all 2 changed files are documentation since origin/main. Running the policy checks, "
-            "the 1 Markdown fence checks, and the 1 suites that name a changed file; pass --full to run every suite.",
+            "the 1 Markdown fence checks, and the 1 suites that name or read a changed file; pass --full to run every "
+            "suite.",
             printed,
         )
 
