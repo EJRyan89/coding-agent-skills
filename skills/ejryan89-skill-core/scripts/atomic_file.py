@@ -55,7 +55,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePath
 
-from file_presence import MISSING, LinkToNothing, NotAFile, is_occupied, is_present, refusal_reason
+from file_presence import MISSING, LinkToNothing, NotAFile, is_occupied, is_present, own_entry, refusal_reason
 from link_probe import is_link_kept_as_folder, is_link_or_junction
 from path_containment import resolved_path
 
@@ -148,10 +148,11 @@ def is_read_only(path: Path) -> bool:
     return False
 
 
-def _refuse_read_only(path: Path, *, follow_link: bool) -> None:
-    """Raise ReadOnlyTargetError for a `path` that is_read_only or, unless `follow_link`, that is read-only itself: a
-    replace takes a link's place, so the mode of the file the link leads to is no reason to refuse one."""
-    own = is_occupied(path) and not path.lstat().st_mode & stat.S_IWUSR
+def _refuse_read_only(path: Path, entry: os.stat_result | None, *, follow_link: bool) -> None:
+    """Raise ReadOnlyTargetError for a `path`, whose own_entry is `entry`, that is_read_only or, unless `follow_link`,
+    that is read-only itself: a replace takes a link's place, so the mode of the file the link leads to is no reason to
+    refuse one."""
+    own = entry is not None and not entry.st_mode & stat.S_IWUSR
     if own or (follow_link and is_read_only(path)):
         raise ReadOnlyTargetError(path)
 
@@ -191,12 +192,12 @@ def refuse_unwritable(path: Path, *, follow_link: bool = True) -> None:
     one, the file replaced_file answers is what to ask about; `follow_link` is what that replace gives replace_bytes.
     It makes no folder, and changes nothing but refuse_uncreatable's probe, made and removed. Its stated limit is
     refuse_uncreatable's: a refusal no probe can foresee, such as a full disk, is still the replace's to raise."""
-    if is_occupied(path):
-        _refuse_read_only(path, follow_link=follow_link)
-        metadata = path.lstat()
-        if is_link_kept_as_folder(path, metadata):
+    entry = own_entry(path)
+    if entry is not None:
+        _refuse_read_only(path, entry, follow_link=follow_link)
+        if is_link_kept_as_folder(path, entry):
             raise IsADirectoryError(errno.EISDIR, "a link to a folder is in the file's place", str(path))
-        if stat.S_ISDIR(metadata.st_mode):
+        if stat.S_ISDIR(entry.st_mode):
             raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
     # The nearest folder above the file that is there takes the first thing the write makes: the file, or a folder.
     above = next((count for count, folder in enumerate(path.parents) if is_occupied(folder)), 0)
@@ -302,7 +303,7 @@ def replace_bytes(
     """
 
     def refuse(target: Path) -> None:
-        _refuse_read_only(target, follow_link=follow_link)
+        _refuse_read_only(target, own_entry(target), follow_link=follow_link)
 
     def place(copy: Path, target: Path) -> None:
         _replace_waiting(copy, target, check)
@@ -400,7 +401,8 @@ def _remove_reservation(target: Path, failure: BaseException) -> None:
     replace, which no repository code does. Nothing there is no failure. An entry that cannot be looked at or removed
     raises UnfinishedReservationError."""
     try:
-        if is_occupied(target) and not is_link_or_junction(target):
+        entry = own_entry(target)
+        if entry is not None and not is_link_or_junction(target, entry):
             target.unlink(missing_ok=True)
     except OSError as removal:
         raise UnfinishedReservationError(target=target, failure=failure, removal=removal) from removal
@@ -636,5 +638,6 @@ def _remove_followed(target: Path, reserved: os.stat_result) -> None:
     removed only when it is that same file, `reserved`. Anything else there, or nothing, stays; a place that cannot
     be looked at, or a file that cannot be removed, raises its OSError, which names it."""
     followed = resolved_path(target)
-    if is_occupied(followed) and os.path.samestat(reserved, followed.lstat()):
+    entry = own_entry(followed)
+    if entry is not None and os.path.samestat(reserved, entry):
         followed.unlink()

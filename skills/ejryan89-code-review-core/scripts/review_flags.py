@@ -75,7 +75,7 @@ WRITES_OUTSIDE_WORKSPACE = "the flag store and its lock, in .coding-agent-skills
 def store_lock(path: Path) -> ResourceLock:
     """The lock every change to the flag store at `path` is made under, one for every path that leads to the store
     (`locks_folder`)."""
-    return ResourceLock(locks_folder(path) / "flags.lock", place=FLAGS_LOCK_PLACE)
+    return ResourceLock(locks_folder(path) / "flags.lock", place=FLAGS_LOCK_PLACE, work="change to the flag store")
 
 
 def default_flags_path() -> Path:

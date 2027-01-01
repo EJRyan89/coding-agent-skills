@@ -2548,12 +2548,15 @@ class ConfigurationChangedByAnotherRunTests(TrackerPipelineFixture):
         before = self.config_path.read_bytes()
         lock = self.config_path.parent / ".locks" / "config.lock"
 
-        def brief(_: Path) -> review_io.ResourceLock:
-            return review_io.ResourceLock(lock, place="the code-review configuration", timeout_seconds=0.01)
+        def brief(path: Path) -> review_io.ResourceLock:
+            waiter = review_config.config_lock(path)
+            waiter.timeout_seconds = 0.01
+            return waiter
 
         with review_config.config_lock(self.config_path), mock.patch.object(tp, "config_lock", brief):
             result = self.run_main("repository", "--add", "example/three")
-        self.assertEqual((1, f"FAILED Timed out waiting for lock {lock}: another review holds it\n", ""), result)
+        reason = "another change to the code-review configuration holds it"
+        self.assertEqual((1, f"FAILED Timed out waiting for lock {lock}: {reason}\n", ""), result)
         self.assertEqual(before, self.config_path.read_bytes())
 
     def test_an_editor_s_save_before_the_write_is_kept_and_the_change_refused(self) -> None:

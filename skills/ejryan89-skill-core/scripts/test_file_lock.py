@@ -549,6 +549,7 @@ class FileLockTests(unittest.TestCase):
         self.path.symlink_to(target)
         real_open, real_occupied = os.open, file_presence.is_occupied
         looks: list[Path] = []
+        made: list[Path] = []
 
         def look(place: Path) -> bool:
             looks.append(place)
@@ -556,6 +557,7 @@ class FileLockTests(unittest.TestCase):
 
         def create(opened: Any, flags: int, mode: int = 0o777) -> int:
             if Path(opened) == self.path and flags & os.O_EXCL:
+                made.append(target)
                 return real_open(target, flags, mode)
             return real_open(opened, flags, mode)
 
@@ -568,7 +570,8 @@ class FileLockTests(unittest.TestCase):
         self.assertEqual(str(self.path), raised.exception.filename)
         self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
         self.assertFalse(os.path.lexists(target), "the file made where the link led is removed")
-        self.assertGreaterEqual(len(looks), 2, "the create looked first, and its removal looked where the link led")
+        self.assertEqual(self.path, looks[0], "the create looked first")
+        self.assertEqual([target], made, "the create made a file where the link led")
         self.assertTrue(self.path.is_symlink(), "the link is left in place")
 
     def test_a_file_already_there_is_opened_as_it_is(self) -> None:

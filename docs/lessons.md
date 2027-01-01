@@ -1820,7 +1820,8 @@ or removed fails validation until its pattern follows it.
   hold no deployment lock; `memory_audit:manifest_skill_files`, which
   reads the deployed manifest without the lock; and `tree_reader:TreeReader.present` and
   `tree_reader:TreeReader.contents`, marked replaced, for a file a tree-bound reader reads while another process
-  replaces it, as `memory_audit:read_index` reads MEMORY.md, which another session's reindex replaces
+  replaces it, as `memory_audit:read_index` reads MEMORY.md, which another session's reindex replaces; and
+  `file_presence:own_entry`, which answers in one look whether anything is at a path and what it is
 - **No guard:** Whether a reader can run before its writer finishes depends on the processes' timing, which reading
   the code cannot settle. The canary's own case is held by
   `tests/tools/test_runtime_canary.py::test_an_empty_pid_file_is_a_named_wait_rather_than_a_parse_error`, the
@@ -1831,7 +1832,8 @@ or removed fails validation until its pattern follows it.
 - **Search for:** `.write_text(` or `open(` with `"w"` on a pid, lock, status, or record file another process polls;
   a reader that loops until `.exists()` and then reads at once; a replace tried once, such as `temporary.replace(`
   outside `atomic_file`'s waits; a check of whether a file another process replaces is there, made without
-  `present_when_replaced`, whose answer of nothing is then read as no file.
+  `present_when_replaced`, whose answer of nothing is then read as no file; and a stat of a path after an
+  `is_occupied` of it, which raises for a name gone between the two looks.
 - **Examples:** #1354, #3189, #3477, #3582, #4043
 
 ### A command stopped between two writes can be run again

@@ -16,7 +16,7 @@ import calendar_date
 from atomic_file import is_read_only, refuse_unwritable, replaced_file
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
-from review_io import ResourceLock, atomic_write_json, locks_folder, read_json, record_present
+from review_io import ResourceLock, atomic_write_json, in_the_way, locks_folder, read_json, record_present
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
@@ -128,14 +128,13 @@ def changeable_state(path: Path) -> dict[str, Any]:
         for written in (target, _state_lock(path).file_lock_path):
             refuse_unwritable(written)
     except OSError as exc:
-        raise StateError(
-            f"The review state {path} cannot be written: {exc}; make its folder writable to record the batch"
-        ) from exc
+        step = "move what stands in the way" if in_the_way(exc) else "make its folder writable"
+        raise StateError(f"The review state {path} cannot be written: {exc}; {step} to record the batch") from exc
     return state
 
 
 def _state_lock(path: Path) -> ResourceLock:
-    return ResourceLock(locks_folder(path) / "state.lock", place=STATE_LOCK_PLACE)
+    return ResourceLock(locks_folder(path) / "state.lock", place=STATE_LOCK_PLACE, work="change to the review state")
 
 
 def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
