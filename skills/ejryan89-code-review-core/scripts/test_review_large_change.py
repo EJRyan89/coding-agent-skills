@@ -338,6 +338,25 @@ class FilesApiTests(LargeChangeFixture):
             result["notes"],
         )
 
+    def test_a_new_file_github_gives_no_patch_for_is_no_caller_the_base_already_had(self) -> None:
+        service = {**FILES[1][0], "patch": str(FILES[1][0]["patch"]).replace(" @@\n", " @@ def total(items):\n", 1)}
+        unpatched = {key: value for key, value in FILES[1][0].items() if key != "patch"}
+        added = {**unpatched, "filename": "app/new_report.py", "status": "added", "sha": "7" * 40}
+        copied = {**added, "filename": "app/copied.py", "status": "copied", "previous_filename": "app/old.py"}
+        changed = {**unpatched, "filename": "app/report.py", "sha": "8" * 40}
+        self.over.pages = [FILES[0], [service, added, copied, changed]]
+        self.over.changed = 6
+        calls = b"from app.service import total\n"
+        callers = [(f"app/{name}.py", calls, "file") for name in ("new_report", "copied", "report")]
+        self.tarball.members = [*MEMBERS, *callers]
+        self.prepare()
+        [lead] = self.json_file("request.json")["shared_path_leads"]["leads"]
+        self.assertEqual(
+            (1, [{"path": "app/report.py", "line": 1}]),
+            (lead["callers"], lead["caller_locations"]),
+            "only the file the change modifies was there before it",
+        )
+
     def test_a_copied_file_github_gives_no_patch_for_is_read_by_its_new_name(self) -> None:
         # Names of different lengths leave the block's `diff --git` line ambiguous, so only its copy lines name it.
         # A copy whose change GitHub leaves out stays unread and is named, as any file with a left-out patch is.
