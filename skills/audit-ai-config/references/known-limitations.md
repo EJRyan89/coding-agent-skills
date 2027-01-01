@@ -186,6 +186,9 @@ looked for. Such a mark but a period, after a name with no ending, as in `@Makef
 older one loads the file of that name, its mark included, and a newer one loads nothing. Each mark was run alone and
 `),` together; that other marks in a row read alike is a rule drawn from those.
 
+An import that starts with `~/`, or is absolute and not written below the repository's path as it was audited, is not
+looked at, so one that names a folder or no file is still listed among those that load.
+
 ## The CLAUDE.md reading is measured against one Claude Code version
 
 The reading was compared, document by document, with the files one Claude Code version lists as loaded: the version

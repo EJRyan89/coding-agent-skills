@@ -8766,22 +8766,26 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 rows = claude_code_rows({"CLAUDE.md": f"See {text} x\n", **dict.fromkeys(files, "x")})
                 self.assertEqual([("WARNING", message) for message in messages], [(row[0], row[3]) for row in rows])
 
+    # Why an import was not examined: a relative path's place is known, and another absolute one's is not looked up.
+    LEADS_OUTSIDE = "leads outside the repository, so it was not examined"
+    NOT_BELOW = "is not written below the repository's path as it was audited, so it was not examined"
+
     def test_an_import_outside_the_repository_is_said_not_to_be_examined(self) -> None:
         # No file is at any of these paths, and none is looked for: what a finding says holds with and without one.
-        outside = "leads outside the repository, so it was not examined"
         cases = {
-            "guide.md),": f"ends in '),' and {outside}: newer Claude Code releases drop the mark and load the file, if "
+            "guide.md),": "ends in '),' and {}: newer Claude Code releases drop the mark and load the file, if "
             "one is there, and older ones load nothing; put a space before the mark",
-            "Makefile,": f"ends in ',' and {outside}: older Claude Code releases load the file of that name, if one is "
+            "Makefile,": "ends in ',' and {}: older Claude Code releases load the file of that name, if one is "
             "there, and newer ones load nothing",
-            "a.quux": f"{outside}, and whether Claude Code loads a file whose name ends in '.quux' is unknown",
+            "a.quux": "{}, and whether Claude Code loads a file whose name ends in '.quux' is unknown",
             "a.png": "loads nothing: Claude Code never loads a file whose name ends in '.png'",
         }
-        for folder in ("~/", "/none/", "../"):
+        for folder, why in (("~/", self.NOT_BELOW), ("/none/", self.NOT_BELOW), ("../", self.LEADS_OUTSIDE)):
             for name, says in cases.items():
                 with self.subTest(folder=folder, name=name):
                     rows = claude_code_rows({"CLAUDE.md": f"See @{folder}{name} now\n"})
-                    self.assertEqual([("WARNING", f"Import @{folder}{name} {says}")], [(r[0], r[3]) for r in rows])
+                    expected = f"Import @{folder}{name} {says.format(why)}"
+                    self.assertEqual([("WARNING", expected)], [(r[0], r[3]) for r in rows])
 
     def test_a_missing_import_outside_the_repository_is_not_warned_about(self) -> None:
         for text in ("See @{} now\n", "> See @{} now\n"):
@@ -8820,35 +8824,48 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 self.assertEqual(expected, import_rows(audit.audit(named)))
 
     def test_an_absolute_import_inside_the_repository_is_judged_as_the_relative_one_is(self) -> None:
-        with plainly_named_folder() as root, mock.patch.dict(os.environ):
-            os.environ.pop("PWD", None)
+        with plainly_named_folder() as root:
             _write_fixture(root, self.IMPORTED)
-            resolved = root.resolve()
-            # The root as named, as resolved, and as macOS lets a path below /private be written, whichever is audited.
-            for named in (root, resolved):
-                for written in (named.as_posix(), resolved.as_posix(), resolved.as_posix().removeprefix("/private")):
-                    self._assert_judged_as_relative(root, named, written)
+            self._assert_judged_as_relative(root, root, root.as_posix())
+            self._assert_judged_as_relative(root, root, root.resolve().as_posix())
 
     @LINKABLE
-    def test_an_absolute_import_through_the_link_the_user_reaches_the_repository_by_is_inside_it(self) -> None:
-        with plainly_named_folder() as folder, mock.patch.dict(os.environ):
+    def test_an_absolute_import_through_the_link_the_audit_was_given_is_inside_the_repository(self) -> None:
+        with plainly_named_folder() as folder:
             real, link = folder / "real", folder / "link"
-            _write_fixture(real, {**self.IMPORTED, "sub/a.md": "x"})
+            _write_fixture(real, self.IMPORTED)
             link.symlink_to(real, target_is_directory=True)
-            os.environ.pop("PWD", None)
             self._assert_judged_as_relative(real, link, link.as_posix())
             self._assert_judged_as_relative(real, link, real.resolve().as_posix())
-            # Started in the folder rather than given it, the shell's own name for it is the link's, below it too.
-            for shell in (link, link / "sub"):
-                os.environ["PWD"] = str(shell)
-                self._assert_judged_as_relative(real, real.resolve(), link.as_posix())
-            # A PWD left from another folder names no repository, and a link no one named is not followed.
-            os.environ["PWD"] = str(folder)
-            (real / "CLAUDE.md").write_text(f"See @{link.as_posix()}/docs/design.md, now\n", encoding="utf-8")
-            (row,) = import_rows(audit.audit(real.resolve()))
-            self.assertIn("leads outside the repository, so it was not examined", row[2])
 
-    def test_an_absolute_import_beside_the_repository_still_leads_outside_it(self) -> None:
+    @LINKABLE
+    def test_an_absolute_import_through_another_link_is_said_not_to_be_examined(self) -> None:
+        with plainly_named_folder() as folder:
+            real, link = folder / "real", folder / "link"
+            _write_fixture(real, self.IMPORTED)
+            link.symlink_to(real, target_is_directory=True)
+            (real / "CLAUDE.md").write_text(f"See @{link.as_posix()}/docs/design.md, now\n", encoding="utf-8")
+            (row,) = import_rows(audit.audit(real))
+            self.assertIn(f"ends in ',' and {self.NOT_BELOW}", row[2])
+            # known-limitations.md: a folder named this way is not looked at, so it stays among those that load.
+            (real / "CLAUDE.md").write_text(f"See @{link.as_posix()}/docs now\n", encoding="utf-8")
+            (row,) = import_rows(audit.audit(real))
+            self.assertEqual("INFO", row[0])
+            self.assertTrue(row[2].startswith(f"Imports @{link.as_posix()}/docs; "), row)
+
+    @LINKABLE
+    def test_an_import_through_a_link_of_the_repository_that_leaves_it_leads_outside(self) -> None:
+        with plainly_named_folder() as folder:
+            root = folder / "repo"
+            _write_fixture(folder, {"repo/a.md": "x", "outside/a.md,": "x"})
+            (root / "out").symlink_to(folder / "outside", target_is_directory=True)
+            for path in ("out/a.md,", f"{root.as_posix()}/out/a.md,"):
+                with self.subTest(path=path):
+                    (root / "CLAUDE.md").write_text(f"See @{path} now\n", encoding="utf-8")
+                    (row,) = import_rows(audit.audit(root))
+                    self.assertIn(f"ends in ',' and {self.LEADS_OUTSIDE}", row[2])
+
+    def test_an_absolute_import_beside_the_repository_is_said_not_to_be_below_it(self) -> None:
         with plainly_named_folder() as folder:
             root = folder / "repo"
             _write_fixture(folder, {"repo2/a.md,": "x", "a.md,": "x"})
@@ -8856,7 +8873,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 with self.subTest(path=path):
                     _write_fixture(root, {"CLAUDE.md": f"See @{path} now\n"})
                     (row,) = import_rows(audit.audit(root))
-                    self.assertIn("ends in ',' and leads outside the repository, so it was not examined", row[2])
+                    self.assertIn(f"ends in ',' and {self.NOT_BELOW}", row[2])
 
     def test_an_import_that_names_a_folder_is_a_warning_and_never_named_as_loading(self) -> None:
         # Each form an import is read in: placed, of an unknown or a never loading ending, and not placed.

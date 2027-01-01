@@ -52,7 +52,6 @@ import fnmatch
 import functools
 import hashlib
 import ipaddress
-import os
 import re
 import tomllib
 from collections import Counter, deque
@@ -126,11 +125,6 @@ TREE_READ_ALLOWED = {
         "resolves, its links followed, the repository the user names, before a reader is bound to it, since it chooses "
         "the tree the reader is bound to",
         ("audit", "main"),
-    ),
-    "repository_names": (
-        "resolves the paths the user reaches the repository by, as named, as the shell names the working directory, "
-        "and as macOS writes one below /private, to learn whether each leads to it: none is a path a file of it names",
-        ("audit",),
     ),
     "reported_sources": (
         "reads references/provenance.json, the skill's own file, or the file a caller names: no file of the repository",
@@ -4409,10 +4403,10 @@ ON_FAILURE_VALUES = ("continue", "block")
 ON_FAILURE_TYPES = ("command", "http", "mcp_tool")
 
 
-def check_claude_code(root: Path, names: tuple[Path, ...] = ()) -> list[Finding]:
+def check_claude_code(root: Path, named: Path | None = None) -> list[Finding]:
     """Claude Code's project configuration: the shared settings and their hooks, the CLAUDE.md files and rules its
-    memory page loads, and their @path imports."""
-    return [*_claude_settings(root), *_claude_memory(root, names), *_claude_rules(root)]
+    memory page loads, and their @path imports, for the repository at `root`, the path the user `named` resolved."""
+    return [*_claude_settings(root), *_claude_memory(root, named or root), *_claude_rules(root)]
 
 
 def _claude_settings(root: Path) -> list[Finding]:
@@ -5365,9 +5359,9 @@ def _escaped(text: str) -> str:
     return LINE_UNSAFE.sub(lambda found: "".join(repr(char)[1:-1] for char in found.group()), text)
 
 
-def _claude_memory(root: Path, names: tuple[Path, ...] = ()) -> list[Finding]:
+def _claude_memory(root: Path, named: Path) -> list[Finding]:
     """Each CLAUDE.md Claude Code loads at launch: its length against the memory page's target, and its imports, which
-    load with it, an absolute one below one of the repository's other `names` judged as one below `root`."""
+    load with it, an absolute one below the repository's path as `named` judged as one below `root`."""
     findings: list[Finding] = []
     for rel in (*CLAUDE_MD_FILES, CLAUDE_LOCAL_MD):
         text = read_text_or_none(root, root / rel)  # the inventory reports each one it cannot read as an ERROR
@@ -5375,7 +5369,7 @@ def _claude_memory(root: Path, names: tuple[Path, ...] = ()) -> list[Finding]:
             continue
         findings.extend(_length_finding(rel, claude_injected_text(text)))
         read = read_claude_imports(text)
-        imports = [name for name in read.loaded if not _names_folder(root, rel, _below_root(root, names, name))]
+        imports = [name for name in read.loaded if not _names_folder(root, rel, _below_root(root, named, name))]
         if read.unknown:
             findings.append(Finding("INFO", "limitation", rel, message=_unknown_imports_message(read.unknown)))
         if imports:
@@ -5393,12 +5387,12 @@ def _claude_memory(root: Path, names: tuple[Path, ...] = ()) -> list[Finding]:
                 f"Import {_as_written(name)} loads nothing: Claude Code never loads a file whose name ends in "
                 f"'{_escaped(_import_ending(name))}'{_punctuation_note(name)}"
             )
-            if _names_folder(root, rel, _below_root(root, names, name)):
+            if _names_folder(root, rel, _below_root(root, named, name)):
                 message = _folder_message(name)
             findings.append(Finding("WARNING", "claude-memory", rel, message=message))
-        findings.extend(_missing_imports(root, rel, read.loaded, names=names))
-        findings.extend(_missing_imports(root, rel, read.unsure, _unsure_message, names))
-        findings.extend(_missing_imports(root, rel, read.unknown_checked, _unknown_message, names))
+        findings.extend(_missing_imports(root, rel, read.loaded, named=named))
+        findings.extend(_missing_imports(root, rel, read.unsure, _unsure_message, named))
+        findings.extend(_missing_imports(root, rel, read.unknown_checked, _unknown_message, named))
     return findings
 
 
@@ -5432,8 +5426,8 @@ def _length_finding(rel: str, loaded: str) -> list[Finding]:
     ]
 
 
-# Asks whether a file is at an import's path: None for one that leads outside the repository, which is not examined.
-Presence = Callable[[str], bool | None]
+# Asks whether a file is at an import's path, or gives why that path was not examined.
+Presence = Callable[[str], bool | str]
 # What a finding says of an import, given its path and how to ask whether a file is at one, or None for no finding.
 ImportMessage = Callable[[str, Presence], str | None]
 
@@ -5446,14 +5440,13 @@ def _punctuation_note(name: str) -> str:
     return f"; the '{mark}' is part of the path, so put a space before it"
 
 
-def _below_root(root: Path, names: tuple[Path, ...], name: str) -> str:
-    """An import's path, one below another of the repository's `names` written as the one below `root` it leads to. It
-    is compared as text, so nothing is looked up at a path a file names."""
+def _below_root(root: Path, named: Path, name: str) -> str:
+    """An import's path, an absolute one below the repository's path as `named` written as the one below `root` it leads
+    to. It is compared as text, so nothing is looked up at a path a file names."""
     path = Path(name)
-    if not path.is_absolute() or LINE_UNSAFE.search(name):
+    if LINE_UNSAFE.search(name) or not path.is_absolute() or (below := relative_within(path, named)) is None:
         return name
-    below = next((found for known in names if (found := relative_within(path, known)) is not None), None)
-    return name if below is None else (root / below).as_posix()
+    return (root / below).as_posix()
 
 
 def _names_folder(root: Path, rel: str, name: str) -> bool:
@@ -5492,9 +5485,8 @@ def _unsure_message(name: str, there: Presence) -> str | None:
     marks = name[len(bare) :]
     marked = _import_kind(name) == "marked"
     found = there(bare if marked else name)
-    outside = "leads outside the repository, so it was not examined"
-    held = "," if found else ", if one is there, and"
-    ends = f"ends in '{marks}'" if found else f"ends in '{marks}' and {outside}"
+    held = "," if found is True else ", if one is there, and"
+    ends = f"ends in '{marks}'" if found is True else f"ends in '{marks}' and {found}"
     if marked and found is not False:
         return (
             f"Import {written} {ends}: newer Claude Code releases drop the mark and load the file{held} "
@@ -5514,9 +5506,9 @@ def _unsure_message(name: str, there: Presence) -> str | None:
             f"Import {written} {ends}: older Claude Code releases load the file of that name{held} "
             "newer ones load nothing"
         )
-    if found is None:
+    if found is not True:
         return (
-            f"Import {written} {outside}, and whether Claude Code loads a file whose name ends in '{ending}' is unknown"
+            f"Import {written} {found}, and whether Claude Code loads a file whose name ends in '{ending}' is unknown"
         )
     return f"Import {written} names a file whose name ends in '{ending}', and whether Claude Code loads one is unknown"
 
@@ -5526,7 +5518,7 @@ def _missing_imports(
     rel: str,
     imports: list[str],
     message_of: ImportMessage = _loading_message,
-    names: tuple[Path, ...] = (),
+    named: Path | None = None,
 ) -> list[Finding]:
     """That an import a CLAUDE.md names is a folder, or what `message_of` says of it, given how to ask whether a file is
     at a path (`Presence`). A name with no folder, extension, or space, such as a handle, is taken for a path only where
@@ -5534,16 +5526,19 @@ def _missing_imports(
     character or a line separator, such as NUL, which no file name can hold and the probe would raise on, or ESC, is
     reported as not examined before anything looks for it, its characters escaped."""
     base = (root / rel).parent
+    named = named or root
 
-    def there(path: str) -> bool | None:
-        path = _below_root(root, names, path)
-        if path.startswith("~") or leaves_root(root, base / path):
-            return None
+    def there(path: str) -> bool | str:
+        path = _below_root(root, named, path)
+        if path.startswith("~") or (Path(path).anchor and relative_within(base / path, root) is None):
+            return "is not written below the repository's path as it was audited, so it was not examined"
+        if leaves_root(root, base / path):
+            return "leads outside the repository, so it was not examined"
         return anything_at(root, base / path) and not _names_folder(root, rel, path)
 
     findings: list[Finding] = []
     for name in imports:
-        folder = _names_folder(root, rel, _below_root(root, names, name))
+        folder = _names_folder(root, rel, _below_root(root, named, name))
         if not (folder or "/" in name or "." in name or " " in name):
             continue
         message: str | None = (
@@ -6429,27 +6424,14 @@ def examined_root(root: Path) -> Path:
     return resolved_path(root)
 
 
-def repository_names(named: Path, root: Path) -> tuple[Path, ...]:
-    """The other absolute paths the user reaches the repository at `root` by, its links followed: as `named`, as the
-    shell names the working directory (PWD) in it, and, below macOS's /private, the path without that folder, as /tmp
-    and /var give one. A path that does not lead to `root`, such as a PWD left from another folder, is none."""
-    names = [named.absolute()]
-    shell = Path(os.environ.get("PWD", ""))
-    if shell.is_absolute() and (below := relative_within(resolved_path(shell), root)) is not None:
-        names.append(Path(*shell.parts[: len(shell.parts) - len(below.parts)]))
-    if root.parts[1:2] == ("private",):
-        names.append(Path(root.anchor, *root.parts[2:]))
-    return tuple(name for name in dict.fromkeys(names) if name != root and resolved_path(name) == root)
-
-
 def audit(root: Path) -> AuditResult:
     """Run all audit checks and return the result."""
-    named, root = root, examined_root(root)
+    named, root = root, examined_root(root)  # an absolute import may be written below either
     result = AuditResult(repository=root.name, root=str(root))
 
     # Step 1: Inventory
     result.findings.extend(check_inventory(root))
-    _authority_and_checks(root, result, repository_names(named, root))
+    _authority_and_checks(root, result, named)
     result.findings = _left_to_reading_check(_one_unread_error_per_path(_one_finding_per_link(result.findings)))
     return result
 
@@ -6491,10 +6473,10 @@ def _one_finding_per_link(findings: list[Finding]) -> list[Finding]:
     return kept
 
 
-def _authority_and_checks(root: Path, result: AuditResult, names: tuple[Path, ...]) -> None:
+def _authority_and_checks(root: Path, result: AuditResult, named: Path) -> None:
     """Classify the authority into `result`, then, when the inventory found anything to check, add the findings of
-    every agent-support check, given the repository's other `names` (`repository_names`), and of the generator scheme's
-    own checks where the scheme is the authority."""
+    every agent-support check, given the repository's path as `named`, and of the generator scheme's own checks where
+    the scheme is the authority."""
     # Step 2: Authority classification, which selects the generator scheme's checks and gates none of the others
     classification, manifest, authority_findings = classify_authority(root)
     result.authority = classification
@@ -6502,19 +6484,19 @@ def _authority_and_checks(root: Path, result: AuditResult, names: tuple[Path, ..
     if not any(finding.check == "inventory" for finding in result.findings):
         return  # nothing to check: the scope stays not-applicable, and the result INCONCLUSIVE
     if classification == "conforming":
-        _scheme_checks(root, result, manifest, names)
+        _scheme_checks(root, result, manifest, named)
     else:
         # The scheme's declarations, a manifest or a generator's TARGET_ values, are no authority here: the files show
         # the scope, and no check reads the manifest, which for an alternative source is unvalidated.
         result.scope_status, scope_findings = file_scope(root, scheme=False)
         result.findings.extend(scope_findings)
         layering_scope = derive_file_scope(root, scheme=False)
-        result.findings.extend(_support_checks(root, {}, layering_scope, names, scheme=False))
+        result.findings.extend(_support_checks(root, {}, layering_scope, named, scheme=False))
         result.review = review_files(root, layering_scope)
         result.findings.extend(check_limitations(root, {}, scheme=False))
 
 
-def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any], names: tuple[Path, ...]) -> None:
+def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any], named: Path) -> None:
     """Checks 3 to 14 for a repository the generator scheme governs: the scheme's own checks around every
     agent-support check."""
     # Vocabulary validation (before any checks that depend on manifest values)
@@ -6534,7 +6516,7 @@ def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any], na
     # Step 6: Instruction layering, over the scope the repository's files show when nothing declares one. The
     # collision check below keeps to a declared scope: it guards a generator's writes, and without one nothing writes.
     layering_scope = derive_file_scope(root) if result.scope_status == "file-derived" else manifest or {}
-    result.findings.extend(_support_checks(root, manifest or {}, layering_scope, names, scheme=True))
+    result.findings.extend(_support_checks(root, manifest or {}, layering_scope, named, scheme=True))
     result.review = review_files(root, layering_scope)
 
     # Step 7: Behavioral constraints, the rules of the scheme's own repository
@@ -6551,7 +6533,7 @@ def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any], na
 
 
 def _support_checks(
-    root: Path, manifest: dict[str, Any], layering_scope: dict[str, Any], names: tuple[Path, ...], *, scheme: bool
+    root: Path, manifest: dict[str, Any], layering_scope: dict[str, Any], named: Path, *, scheme: bool
 ) -> list[Finding]:
     """The agent-support checks, which run on any repository, with instruction layering read over `layering_scope`.
     Outside the scheme the manifest is empty and the provenance check does not run."""
@@ -6560,7 +6542,7 @@ def _support_checks(
         *check_mcp(root, manifest),
         *check_instruction_layering(root, layering_scope, scheme=scheme),
         *check_copilot_configuration(root, manifest, scheme=scheme),
-        *check_claude_code(root, names),
+        *check_claude_code(root, named),
         *check_codex(root),
         *check_copilot_hooks(root),
     ]
