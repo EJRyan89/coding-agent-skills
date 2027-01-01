@@ -116,7 +116,7 @@ Level: minor.
 
 - Level: patch, a fix.
 - Contract: none.
-- User action: none. If the audit now warns that an import in your `CLAUDE.md` loads nothing, the agent never read that file: Claude Code loads no image, PDF, or other file whose name does not end as a text file's does. Remove the import, or put what the agent needs in a Markdown file. It loads nothing for a folder either, so import each file by name. If it warns about a comma or a period right after an import, put a space before the mark, since older Claude Code releases load nothing for it.
+- User action: none. If the audit now warns that an import in your `CLAUDE.md` loads nothing, the agent never read that file: Claude Code loads no image, PDF, or other file whose name does not end as a text file's does. Remove the import, or put what the agent needs in a Markdown file. It loads nothing for a folder either, so import each file by name. If it warns about a comma or a period right after an import, put a space before the mark, since Claude Code releases differ in what they load for it.
 - Pull request: #4946
 
 ### A long git error is cut in dotnet-format and repo-cleanup
