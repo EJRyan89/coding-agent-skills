@@ -26,7 +26,7 @@ Report by the result line, not the exit code:
 |---|---|---|
 | `RESULT COMPLIANT` | No `ERROR` findings, and none of the `INCONCLUSIVE` reasons below applies | Compliant within statically verifiable scope |
 | `RESULT ERRORS` | One or more `ERROR` findings | Errors found |
-| `RESULT INCONCLUSIVE` | No `ERROR` findings, and the `SCOPE` or `AUTHORITY` line names what was left unjudged | Inconclusive, with the reason: `SCOPE not-applicable`, no agent configuration to audit; `SCOPE no-declared-scope` with an `AUTHORITY` other than `conforming`, no file shows a runtime or surface, so no instruction-layering check ran; `AUTHORITY alternative`, a manifest names another canonical source, whose generated files the audit does not check |
+| `RESULT INCONCLUSIVE` | No `ERROR` findings, and the `SCOPE` or `AUTHORITY` line names what was left unjudged | Inconclusive, with the reason: `SCOPE not-applicable`, no agent configuration to audit; `SCOPE no-declared-scope` with an `AUTHORITY` other than `conforming`, nothing at the repository's root shows a runtime or surface, so no instruction-layering check ran; `AUTHORITY alternative`, a manifest names another canonical source, whose generated files the audit does not check |
 | `FAILED <reason>` | There is no report, and the line names why | The failure, quoting the line |
 
 With `--json` there is no `RESULT` line: `exitCode` `1` with an `ERROR` finding means errors found, and without one inconclusive.
