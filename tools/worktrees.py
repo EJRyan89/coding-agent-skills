@@ -31,7 +31,7 @@ import file_presence
 import git_worktrees
 from flat_text import flat_text, reason_line
 from forms_considered import TITLE_TYPES
-from git_client import GitClient, GitError, GitResult, failure_message, output_line, output_lines
+from git_client import GitClient, GitError, GitResult, failure_message, output_lines
 from process_exit import stated_exit
 
 from deployer import platform_support
@@ -44,7 +44,7 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # whose kind is one, or an investigation's, which may produce no commits and so no pull request.
 INVESTIGATION = "inv"
 KINDS = (*TITLE_TYPES, INVESTIGATION)
-# What list shows for an ahead or behind count git could not take.
+# What list shows for an ahead or behind count git could not take, or that a shallow clone cannot tell.
 UNKNOWN = "?"
 
 
@@ -57,7 +57,6 @@ GIT_STATUS_ALLOWED = {
         "fails closed: a check-ignore git cannot answer refuses the worktree, and a worktree add git refuses raises "
         "naming git's stderr"
     ),
-    "row": "a count git cannot take is shown as unknown, never as a branch with commits of its own",
 }
 
 
@@ -224,11 +223,15 @@ def row(hub: Path, tree: git_worktrees.Worktree) -> Row:
     if not file_presence.is_directory(path, other_is_absent=True):
         state = "not a folder" if file_presence.is_there(path) else "missing"
         return Row(branch, state, "-", "-", "-", shown)
-    counted = git(hub, "rev-list", "--left-right", "--count", f"{MAIN}...{tree.head or 'HEAD'}")
-    counts = output_line(counted.stdout).split("\t")
-    # A count git could not take is unknown, never read as a branch with commits of its own.
-    known = counted.returncode == 0 and len(counts) == 2 and all(count.isdigit() for count in counts)
-    behind, ahead = counts if known else (UNKNOWN, UNKNOWN)
+    try:
+        distance = git_worktrees.distance(CLIENT, hub, tree.head or "HEAD", MAIN)
+    except GitError as exc:
+        if not exc.answered:
+            raise
+        # A count git could not take is unknown, never read as a branch with commits of its own.
+        distance = git_worktrees.Distance(None, None)
+    ahead, behind = (UNKNOWN if count is None else str(count) for count in (distance.ahead, distance.behind))
+    known = distance != git_worktrees.Distance(None, None)
     try:
         dirty = git_worktrees.changed_paths(CLIENT, path)
     except GitError as exc:

@@ -302,6 +302,42 @@ class DefaultBranchTests(CleanupTestCase):
         self.assertIn("CHECKOUT\tswitched", lines)
         self.assertEqual("refs/heads/main", git(root, "symbolic-ref", "HEAD"))
 
+    def test_a_sync_switches_from_a_detached_head_only_while_a_branch_or_a_tag_holds_its_commit(self) -> None:
+        for held in ("refs/heads/topic", "refs/remotes/origin/topic", "refs/tags/v1", "an annotated tag", ""):
+            with self.subTest(held=held or "nothing"):
+                root = self.repository("main")
+                git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+                git(root, "switch", "--quiet", "--detach")
+                git(root, "commit", "--quiet", "--allow-empty", "-m", "made on a detached HEAD")
+                made = git(root, "rev-parse", "HEAD")
+                if held == "an annotated tag":
+                    git(root, "tag", "-a", "-m", "kept", "v1")
+                elif held:
+                    git(root, "update-ref", held, made)
+                lines: list[str] = []
+                rc._capture.lines = lines
+                try:
+                    synced = rc.sync(str(root), False, rc.Services())
+                finally:
+                    rc._capture.lines = None
+                assert isinstance(synced, dict)
+                switched = [line for line in lines if line.startswith("CHECKOUT\t")]
+                if held:
+                    self.assertEqual(["CHECKOUT\tswitched"], switched)
+                    self.assertEqual("refs/heads/main", git(root, "symbolic-ref", "HEAD"))
+                    continue
+                self.assertEqual("failed", synced["checkout"])
+                self.assertEqual(
+                    [
+                        f"CHECKOUT\tfailed\tthe main worktree is detached at {made[:12]}, which no branch or "
+                        "tag holds, so a switch would leave it behind; "
+                        "put a branch on it with git branch, or switch by hand, then sweep again"
+                    ],
+                    switched,
+                )
+                self.assertEqual(made, git(root, "rev-parse", "HEAD"))
+                self.assertEqual("", git(root, "for-each-ref", "--contains", made))
+
     def test_git_that_cannot_run_is_unavailable_not_absent(self) -> None:
         def stalled(command: Sequence[str], timeout: float) -> GitResult:
             raise git_client.GitError("git did not finish within 300 seconds", kind="timeout")

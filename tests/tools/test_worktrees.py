@@ -390,19 +390,27 @@ class CheckoutFailureTests(unittest.TestCase):
             with mock.patch.object(worktrees, "git", return_value=git_client.GitResult(0, "/a\n/a/.git\n", "")):
                 self.assertEqual(worktrees.Checkout(Path("/a"), Path("/a")), worktrees.checkout_of(Path(folder)))
 
-    def counted_row(self, head: str, answer: git_client.GitResult) -> tuple[worktrees.Row, list[object]]:
-        """The row list shows for a worktree whose count git answers with answer, and each git call it made."""
+    def counted_row(
+        self, head: str, answer: git_client.GitResult | git_client.GitError, shallow: str = "false"
+    ) -> tuple[worktrees.Row, list[object]]:
+        """The row list shows for a worktree whose count git answers with answer, in a clone that is shallow or not, and
+        each count asked for."""
         with tempfile.TemporaryDirectory() as folder:
             hub, tree = Path(folder) / "hub", Path(folder) / "tree"
             tree.mkdir()
             calls: list[object] = []
 
-            def git(cwd: Path, *arguments: str) -> git_client.GitResult:
-                calls.append((cwd == hub, arguments))
+            def run(command: Sequence[str], timeout: float) -> git_client.GitResult:
+                _, _, directory, *arguments = command
+                if arguments == ["rev-parse", "--is-shallow-repository"]:
+                    return git_client.GitResult(0, f"{shallow}\n", "")
+                calls.append((directory == str(hub), tuple(arguments)))
+                if isinstance(answer, git_client.GitError):
+                    raise answer
                 return answer
 
             with (
-                mock.patch.object(worktrees, "git", git),
+                mock.patch.object(worktrees, "CLIENT", git_client.GitClient(run)),
                 mock.patch.object(git_worktrees, "changed_paths", return_value=0),
             ):
                 return worktrees.row(hub, git_worktrees.Worktree(str(tree), head, "feat/x", False)), calls
@@ -412,7 +420,7 @@ class CheckoutFailureTests(unittest.TestCase):
             hub, tree = Path(folder) / "hub", Path(folder) / "tree"
             tree.mkdir()
             with (
-                mock.patch.object(worktrees, "git", side_effect=AssertionError("counted a tree it cannot stat")),
+                mock.patch.object(git_worktrees, "distance", side_effect=AssertionError("counted it")),
                 denied(tree),
                 self.assertRaises(PermissionError) as raised,
             ):
@@ -423,7 +431,7 @@ class CheckoutFailureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub, tree, absent = Path(folder) / "hub", Path(folder) / "tree", Path(folder) / "absent"
             tree.write_text("", encoding="utf-8")
-            with mock.patch.object(worktrees, "git", side_effect=AssertionError("counted a tree that is not one")):
+            with mock.patch.object(git_worktrees, "distance", side_effect=AssertionError("counted it")):
                 rows = [
                     worktrees.row(hub, git_worktrees.Worktree(str(path), "abc", "feat/x", False))
                     for path in (tree, absent)
@@ -443,17 +451,28 @@ class CheckoutFailureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub, tree = Path(folder) / "hub", Path(folder) / "tree"
             tree.symlink_to(Path(folder) / "nowhere", target_is_directory=True)
-            with mock.patch.object(worktrees, "git", side_effect=AssertionError("counted a tree that is not one")):
+            with mock.patch.object(git_worktrees, "distance", side_effect=AssertionError("counted it")):
                 row = worktrees.row(hub, git_worktrees.Worktree(str(tree), "abc", "feat/x", False))
             self.assertEqual(worktrees.Row("feat/x", "missing", "-", "-", "-", platform_support.normalize(tree)), row)
 
     def test_list_counts_each_worktree_from_the_hub(self) -> None:
-        row, calls = self.counted_row("abc", git_client.GitResult(0, "2\t3\n", ""))
-        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "main...abc"))], calls)
+        row, calls = self.counted_row("abc", git_client.GitResult(0, "3\t2\n", ""))
+        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "abc...main"))], calls)
         self.assertEqual(("in progress", "3", "2"), (row.state, row.ahead, row.behind))
         # A worktree with no commit of its own recorded is counted from its HEAD.
         _, calls = self.counted_row("", git_client.GitResult(0, "0\t0\n", ""))
-        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "main...HEAD"))], calls)
+        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "HEAD...main"))], calls)
+
+    def test_list_shows_only_a_zero_of_a_shallow_clone_s_counts(self) -> None:
+        for counts, shown in {
+            "0\t0": ("no commits", "0", "0"),
+            "0\t5": ("no commits", "0", "?"),
+            "5\t0": ("in progress", "?", "0"),
+            "1\t1": ("unknown", "?", "?"),
+        }.items():
+            with self.subTest(counts=counts):
+                row, _ = self.counted_row("abc", git_client.GitResult(0, f"{counts}\n", ""), "true")
+                self.assertEqual(shown, (row.state, row.ahead, row.behind))
 
     def test_list_shows_any_answer_that_is_not_two_counts_as_unknown(self) -> None:
         for answer in (
@@ -465,6 +484,12 @@ class CheckoutFailureTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 row, _ = self.counted_row("abc", answer)
                 self.assertEqual(("unknown", "?", "?"), (row.state, row.ahead, row.behind))
+
+    def test_list_stops_on_a_count_git_never_answered(self) -> None:
+        unanswered = git_client.GitError("git rev-list did not finish", kind="timeout")
+        with self.assertRaises(git_client.GitError) as raised:
+            self.counted_row("abc", unanswered)
+        self.assertIs(unanswered, raised.exception)
 
 
 class GitProgramTests(unittest.TestCase):
