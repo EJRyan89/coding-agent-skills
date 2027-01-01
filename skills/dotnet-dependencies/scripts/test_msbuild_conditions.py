@@ -219,6 +219,11 @@ def test_one_operand_decides_whatever_its_place_and_a_malformed_condition_is_nev
         (None, "'$(Version)' < 'b'"),
         (None, "'@(Compile)' != ''"),
         (None, "'%(Identity)' == 'a'"),
+        # An item list or metadata reference before, between, or after properties.
+        (None, "'@(Foo)$(A)' == 'xa'"),
+        (None, "'$(A)@(Foo)$(A)' == 'axa'"),
+        (None, "'$(A)@(Foo)' == 'ax'"),
+        (None, "'%(Identity)$(A)' == 'xa'"),
         (None, "'$(A.ToUpper())' == 'A'"),
         (None, "Exists('$(Undefined)')"),
         (None, "SomeFunction('a')"),
@@ -237,12 +242,21 @@ def test_the_operators_and_functions_the_reader_reads(expected: bool | None, tex
         "$(A.Substring(1))",
         "@(Items)",
         "%(Identity)",
+        "@(Items)$(A)",
+        "$(A);@(Items);$(A)",
+        "%(Identity)$(A)",
         "$(A",
         "$([System.IO.Path]::Combine('a', 'b'))",
     ],
 )
 def test_a_reference_the_reader_cannot_settle_leaves_the_text_unsettled(text: str) -> None:
     assert expand(text, a="a") == UNKNOWN
+
+
+def test_an_item_list_a_property_s_value_holds_leaves_the_text_unsettled() -> None:
+    # MSBuild expands the properties first, so it then expands the list their values spell.
+    assert expand("$(List)", list="@(Items)") == UNKNOWN
+    assert expand("$(At)(Items)", at="@") == UNKNOWN
 
 
 # MSBuild's verdicts, captured from the .NET 10 SDK's MSBuild (`dotnet msbuild -getProperty`) on a project holding

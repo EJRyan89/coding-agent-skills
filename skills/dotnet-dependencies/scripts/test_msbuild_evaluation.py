@@ -939,3 +939,121 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(
             sorted(["Directory.Packages.props", "A.csproj", "B.csproj"]), sorted(path.name for path in parsed)
         )
+
+
+def left(build: msbuild_evaluation.Build, kind: str) -> list[str]:
+    """The names of the items of `kind` a build leaves, a project by its folder."""
+    if kind == "ProjectReference":
+        return [path.parent.name for path in build.project_refs]
+    return [item.name for item in build.assemblies] if kind == "Reference" else [item.id for item in build.packages]
+
+
+class ItemNameTests(unittest.TestCase):
+    """What an item's Include, Exclude, Update, and Remove name. Each expectation is what `dotnet msbuild -getItem`
+    printed for the same items, or a report where the reader does not read the form."""
+
+    def read(self, items: str, properties: str = "<TargetFramework>net8.0</TargetFramework>") -> ProjectFile:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = root / "App" / "App.csproj"
+        path.parent.mkdir()
+        body = f"<PropertyGroup>{properties}</PropertyGroup><ItemGroup>{items}</ItemGroup>"
+        path.write_text(f'<Project Sdk="Microsoft.NET.Sdk">{body}</Project>', encoding="utf-8")
+        return read_project(path, Sources(root))
+
+    def test_an_include_leaves_out_the_items_its_exclude_names(self) -> None:
+        packages = '<PackageReference Include="Alpha;Beta" Exclude="{}" Version="1.0.0" />'
+        projects = '<ProjectReference Include="..\\a\\a.csproj;../b/b.csproj" Exclude="{}" />'
+        references = '<Reference Include="Alpha, Version=1.0.0.0;Beta" Exclude="{}" />'
+        rows: tuple[tuple[str, str, str, list[str]], ...] = (
+            ("PackageReference", packages, "Beta", ["Alpha"]),
+            ("PackageReference", packages, " beta ; Gone ", ["Alpha"]),
+            ("PackageReference", packages, "$(Skipped)", ["Alpha"]),
+            ("PackageReference", packages, "./Beta", ["Alpha"]),
+            ("PackageReference", packages, "Alpha;Beta", []),
+            ("PackageReference", packages, "", ["Alpha", "Beta"]),
+            ("PackageReference", packages.replace("PackageR", "GlobalPackageR"), "Beta", ["Alpha"]),
+            ("ProjectReference", projects, "../a/a.csproj", ["b"]),
+            ("ProjectReference", projects, "..\\x\\..\\a\\a.csproj", ["b"]),
+            ("ProjectReference", projects, "$(MSBuildProjectDirectory)/../a/a.csproj", ["b"]),
+            ("Reference", references, "Alpha", ["Alpha", "Beta"]),
+            ("Reference", references, "alpha, version=1.0.0.0", ["Beta"]),
+        )
+        for kind, items, exclude, expected in rows:
+            with self.subTest(items=items, exclude=exclude):
+                properties = "<TargetFramework>net8.0</TargetFramework><Skipped>Beta</Skipped>"
+                build = self.read(items.format(exclude), properties).build("net8.0")
+                self.assertEqual((expected, []), (left(build, kind), build.unsettled))
+
+    def test_an_exclude_leaves_an_item_another_include_added(self) -> None:
+        items = '<PackageReference Include="Beta" Version="2.0.0" />'
+        items += '<PackageReference Include="Alpha;Beta" Exclude="Beta" Version="1.0.0" />'
+        build = self.read(items).build("net8.0")
+        self.assertEqual([("Beta", "2.0.0"), ("Alpha", "1.0.0")], [(item.id, item.version) for item in build.packages])
+
+    def test_an_excluded_central_version_is_not_applied(self) -> None:
+        items = '<PackageVersion Include="Alpha;Beta" Exclude="Beta" Version="1.0.0" />'
+        items += '<PackageReference Include="Alpha;Beta" />'
+        build = self.read(items).build("net8.0")
+        self.assertEqual([("Alpha", "1.0.0"), ("Beta", None)], [(item.id, item.version) for item in build.packages])
+
+    def test_an_exclude_the_reader_cannot_settle_leaves_out_none_and_is_reported_for_each_item(self) -> None:
+        for exclude in ("Be*", "Bet?", "**/*", "%42eta", "@(Gone)", "@(Gone);$(TargetFramework)", "$(Unset)"):
+            with self.subTest(exclude):
+                items = f'<PackageReference Include="Alpha;Beta" Exclude="{exclude}" Version="1.0.0" />'
+                file = self.read(items)
+                reason = (
+                    "the Exclude of PackageReference {} names a value the reader cannot settle for net8.0, so that "
+                    "Exclude is not applied"
+                )
+                expected = [reason.format(name) for name in ("Alpha", "Beta")]
+                for build in (file.build("net8.0"), file):
+                    self.assertEqual(["Alpha", "Beta"], [item.id for item in build.packages])
+                    self.assertEqual(expected, [entry.reason(entry.name) for entry in build.unsettled])
+
+    def test_with_no_restore_an_item_one_build_excludes_is_kept_for_the_others(self) -> None:
+        properties = (
+            "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>"
+            "<Skipped Condition=\"'$(TargetFramework)' == 'net8.0'\">Beta</Skipped>"
+            "<Skipped Condition=\"'$(TargetFramework)' == 'net9.0'\">{}</Skipped>"
+        )
+        items = '<PackageReference Include="Alpha;Beta" Exclude="$(Skipped)" Version="1.0.0" />'
+        for other, expected, reported in (("Gone", ["Alpha", "Beta"], 0), ("Beta", ["Alpha"], 0), ("*", None, 2)):
+            with self.subTest(other):
+                file = self.read(items, properties.format(other))
+                self.assertEqual(["Alpha"], [item.id for item in file.build("net8.0").packages])
+                self.assertEqual(expected or ["Alpha", "Beta"], [item.id for item in file.packages])
+                self.assertEqual(reported, len(file.unsettled))
+
+    def test_an_item_excluded_inside_a_target_is_not_named(self) -> None:
+        body = '<PackageReference Include="Alpha;Beta" Exclude="beta" />'
+        file = self.read(f'</ItemGroup><Target Name="Late"><ItemGroup>{body}</ItemGroup></Target><ItemGroup>')
+        named = [report.reason.split(" inside ")[0] for report in file.build("net8.0").reports]
+        self.assertEqual(["the PackageReference Alpha"], named)
+
+    def test_an_update_or_a_remove_finds_an_item_by_the_path_its_name_gives(self) -> None:
+        reference = '<Reference Include="libs\\Lantern.dll;Beta" />'
+        for items, expected in (
+            (reference + '<Reference Remove="Libs/Lantern.dll" />', ["Beta"]),
+            (reference + '<Reference Remove="./libs/x/../Lantern.dll" />', ["Beta"]),
+        ):
+            with self.subTest(items):
+                self.assertEqual(expected, left(self.read(items).build("net8.0"), "Reference"))
+
+    def test_a_wildcard_or_an_escape_in_a_name_is_reported_and_never_read_as_its_text(self) -> None:
+        both = '<PackageReference Include="Alpha;Beta" Version="1.0.0" />'
+        rows = (
+            (both + '<PackageReference Remove="Bet?" />', "the Remove of PackageReference Bet? names", 2),
+            (both + '<PackageReference Remove="*" />', "the Remove of PackageReference * names", 2),
+            (both + '<PackageReference Remove="%42eta" />', "the Remove of PackageReference %42eta names", 2),
+            (both + '<PackageReference Update="Be*" Version="2.0.0" />', "the Update of PackageReference Be* names", 2),
+            ('<PackageReference Include="%42eta" Version="1.0.0" />', "PackageReference %42eta names", 0),
+            ('<PackageReference Include="@(Foo);$(TargetFramework)" />', "PackageReference @(Foo);$(TargetFramew", 0),
+            ('<ProjectReference Include="..\\**\\*.csproj" />', "ProjectReference ..\\**\\*.csproj names", 0),
+        )
+        for items, reason, kept in rows:
+            with self.subTest(items):
+                build = self.read(items).build("net8.0")
+                self.assertEqual(["1.0.0"] * kept, [item.version for item in build.packages])
+                self.assertEqual([], build.project_refs)
+                reasons = [entry.reason(entry.name) for entry in build.unsettled]
+                self.assertEqual([True], [text.startswith(reason) for text in reasons], reasons)

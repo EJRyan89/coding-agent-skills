@@ -182,8 +182,8 @@ def property_expression(inner: str, lookup: Callable[[str], str | None], files: 
 
 def expand_one(text: str, lookup: Callable[[str], str | None], files: FileSystem, depth: int = 0) -> str | None:
     """`text` with each `$(...)` replaced by its value, each property holding one value; None when a part cannot be
-    settled, such as an item list or metadata reference, which the reader does not expand. `depth` is how many
-    property functions enclose `text`."""
+    settled, such as an item list or metadata reference anywhere in the text or in a value, which MSBuild expands after
+    the properties and the reader does not. `depth` is how many property functions enclose `text`."""
     parts: list[str] = []
     position = 0
     while (start := text.find("$(", position)) >= 0:
@@ -195,10 +195,8 @@ def expand_one(text: str, lookup: Callable[[str], str | None], files: FileSystem
             return None
         parts += [text[position:start], value]
         position = end + 1
-    rest = text[position:]
-    if "@(" in rest or "%(" in rest:
-        return None
-    return "".join([*parts, rest])
+    found = "".join([*parts, text[position:]])
+    return None if "@(" in found or "%(" in found else found
 
 
 def combinations(names: Iterable[str], value_of: Callable[[str], Value]) -> list[dict[str, str | None]] | None:

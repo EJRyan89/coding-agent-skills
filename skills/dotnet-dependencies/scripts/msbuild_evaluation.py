@@ -42,10 +42,13 @@ known, and so are `$(SolutionDir)` and its siblings when a solution is built.
 The item pass then reads every item the property pass reached, in the same order, with the final properties: an
 `ItemGroup`'s condition and an item's own, and an item in a branch a `Choose` may not have taken is unsettled with that
 `When`'s condition. An `Include` adds an item, an `Update` changes the metadata of each included before it with that
-name, and a `Remove` drops them. Item types and metadata names are matched without regard to case, as MSBuild matches
-them; the element names MSBuild treats as keywords and the `Include`, `Update`, and `Remove` attributes are not. A
-metadata value is an attribute or a child element, the last child whose condition holds. An item inside a `Target` is
-defined only when that target runs, so evaluation leaves it out and reports it.
+name, and a `Remove` drops them. The names an `Include`'s `Exclude` lists are never added, each matched, as an `Update`
+or a `Remove` matches one, by the path it gives, a project's as its folders compare names and any other's without regard
+to case. A wildcard or an escaped character (`%2A`) in any of the four, which MSBuild matches against the disk or the
+items, or decodes, leaves that list unsettled. Item types and metadata names are matched without regard to case, as
+MSBuild matches them; the element names MSBuild treats as keywords and the `Include`, `Exclude`, `Update`, and `Remove`
+attributes are not. A metadata value is an attribute or a child element, the last child whose condition holds. An item
+inside a `Target` is defined only when that target runs, so evaluation leaves it out and reports it.
 
 A project with `TargetFrameworks` builds each framework it names apart, with `$(TargetFramework)` fixed to that
 framework from the start, as a global property no file changes; a project with only `TargetFramework` builds once with
@@ -158,6 +161,12 @@ ASSETS_PROPERTY = "ProjectAssetsFile"
 STYLE_PROPERTY = "RestoreProjectStyle"
 PACKAGE_REFERENCE = "PackageReference"
 PACKAGES_CONFIG_STYLE = "PackagesConfig"
+
+# A wildcard or an escaped character in an item's names, which MSBuild matches or decodes and the reader does not; the
+# `?` of a device path, `\\?\`, which the reader refuses by its form, is neither.
+UNREAD_NAME = re.compile(r"\*|(?<![\\/]{2})\?|%[0-9A-Fa-f]{2}")
+# The attribute of an Include naming what it leaves out.
+EXCLUDE = "Exclude"
 
 # Whether an item, or a metadata value, applies: True, False, or the condition that cannot be settled.
 Decision = bool | str
@@ -318,13 +327,15 @@ Candidate = tuple[str | None, Decision, str]
 
 @dataclass(frozen=True)
 class Resolved:
-    """A placed item read in the item pass of one build: the names it lists, None when they cannot be settled, whether
-    it applies, and each metadata value it may take."""
+    """A placed item read in the item pass of one build: the names it lists but those its Exclude leaves out, None when
+    they cannot be settled, whether it applies, each metadata value it may take, and whether its Exclude cannot be
+    settled, so that it leaves out none."""
 
     placed: Placed
     names: tuple[str, ...] | None
     decision: Decision
     metadata: dict[str, list[Candidate]]
+    exclude_unsettled: bool = False
 
 
 @dataclass(frozen=True)
@@ -690,14 +701,18 @@ class Evaluation:
             self.import_file(found, found.as_posix())
 
     def target(self, target: Element) -> None:
-        """Report each item inside a Target, which MSBuild defines only when the target runs."""
+        """Report each item inside a Target, which MSBuild defines only when the target runs, but one its own Exclude
+        names."""
         label = target.get("Name") or "without a Name"
         for element in target.iter():
             kind = ITEM_KINDS.get(ordinal_fold(local_name(element)))
             operation = next((name for name in OPERATIONS if element.get(name)), None)
             if kind is None or operation is None:
                 continue
+            excluded = {ordinal_fold(name) for name in item_specs(element.get(EXCLUDE) or "")}
             for name in item_specs(element.get(operation) or ""):
+                if ordinal_fold(name) in excluded:
+                    continue
                 reason = f"the {kind} {name} inside Target {label} is left out: MSBuild defines it only when that "
                 self.reports.append(Unreadable(self.file, reason + "target runs"))
 
@@ -723,10 +738,22 @@ class Evaluation:
                 decision = text
         if placed.branch is not None:
             decision = placed.branch
-        values = expanded(placed.element.get(placed.operation) or "", self.value_of, self.files)
-        names = tuple(item_specs(values[0])) if len(values) == 1 and values[0] is not None else None
+        names = self.listed(placed.element.get(placed.operation) or "")
+        excluded = self.listed(placed.element.get(EXCLUDE) or "") if placed.operation == "Include" else ()
+        if names and excluded:
+            folder, tree = self.project.path.parent, self.project.sources.tree
+            left_out = {item_key(placed.kind, name, folder, tree) for name in excluded}
+            names = tuple(name for name in names if item_key(placed.kind, name, folder, tree) not in left_out)
         metadata = {name: self.candidates(placed.element, name) for name in METADATA[placed.kind]}
-        return Resolved(placed, names, decision, metadata)
+        return Resolved(placed, names, decision, metadata, excluded is None)
+
+    def listed(self, text: str) -> tuple[str, ...] | None:
+        """The names an item's attribute lists with its property references expanded, None when they cannot be settled
+        or one holds what the reader does not read (UNREAD_NAME)."""
+        values = expanded(text, self.value_of, self.files)
+        if len(values) != 1 or values[0] is None or UNREAD_NAME.search(values[0]):
+            return None
+        return tuple(item_specs(values[0]))
 
     def candidates(self, element: Element, name: str) -> list[Candidate]:
         """Each value a metadata may take, in order: its attribute, then each child of its name, under its condition."""
@@ -783,6 +810,8 @@ def build_step(resolved: Resolved, framework: str) -> Step:
                 pending = pending or decision
         if pending is not None:
             unsettled.append((name, pending))
+    if resolved.exclude_unsettled:
+        unsettled.append((EXCLUDE, ""))
     return Step(resolved.placed, resolved.names, resolved.decision, metadata, unsettled, framework)
 
 
@@ -799,7 +828,8 @@ def merged_decision(placed: Placed, decisions: list[tuple[str, Decision]]) -> tu
 
 def merged_steps(builds: list[Build]) -> list[Step]:
     """The steps of the view with no restore: each item any build reaches, in the order the builds reach them, its
-    names and metadata read as the first build where it may apply reads them, and a metadata value the last that may
+    names and metadata read as the first build where it may apply reads them, an Include's names those of every such
+    build, so what one build's Exclude leaves out is kept for the others, and a metadata value the last that may
     apply in any build, one whose value cannot be settled not applied and named with no condition."""
     reached: dict[object, list[tuple[str, Resolved]]] = {}
     order: list[object] = []
@@ -834,7 +864,13 @@ def merged_steps(builds: list[Build]) -> list[Step]:
                     metadata[name] = value
                     unsettled.pop(name, None)
         pending = list(unsettled.items())
-        steps.append(Step(chosen.placed, chosen.names, decision, metadata, pending, framework or present[0][0]))
+        applying = [item for _, item in present if item.decision is not False]
+        if any(item.exclude_unsettled for item in applying):
+            pending.append((EXCLUDE, ""))
+        names = chosen.names
+        if names is not None and chosen.placed.operation == "Include":
+            names = tuple(dict.fromkeys(name for item in applying for name in item.names or ()))
+        steps.append(Step(chosen.placed, names, decision, metadata, pending, framework or present[0][0]))
     return steps
 
 
@@ -848,9 +884,10 @@ class Entry:
 
 
 def item_key(kind: str, name: str, directory: Path, tree: Path) -> str:
-    """What an Update or a Remove matches an item by: a project by its path (`tree_key`), any other by its name without
-    case."""
-    return tree_key(project_path(directory, name), tree) if kind == "ProjectReference" else ordinal_fold(name)
+    """What an Exclude, an Update, or a Remove matches an item by, the path its name gives: a project's as its folders
+    compare names (`tree_key`), any other's without case."""
+    path = project_path(directory, name)
+    return tree_key(path, tree) if kind == "ProjectReference" else ordinal_fold(path.as_posix())
 
 
 def step_unsettled(step: Step, directory: Path) -> list[Unsettled]:
@@ -858,7 +895,8 @@ def step_unsettled(step: Step, directory: Path) -> list[Unsettled]:
     placed = step.placed
     condition = step.decision if isinstance(step.decision, str) else ""
     if step.names is None or condition:
-        names = step.names or (placed.element.get(placed.operation) or "" if placed.element is not None else "",)
+        written = placed.element.get(placed.operation) or "" if placed.element is not None else ""
+        names = (written,) if step.names is None else step.names
         return [
             Unsettled(
                 placed.kind, placed.operation, name, condition, step.framework, item_path(placed, name, directory)
