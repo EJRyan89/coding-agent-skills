@@ -28,13 +28,20 @@ sets `is_global` to any value, each giving its preamble to every file and a sect
 it names, the higher `global_level` winning, read as .NET's int.TryParse reads it, an optional sign and ASCII digits
 within a 32-bit integer (100 for a `.globalconfig` that sets none or another value, 0 for any other file) and a key two
 files at one level both set left unset. Keys, and the values compared, are lowered as the compiler lowers them, one
-character for one, never by Unicode case folding. A global config a project names in `GlobalAnalyzerConfigFiles` is not
-read. With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig
-that applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED
-<.editorconfig> <key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding
-its bytes are not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository
-already sets. A setting still missing, because --apply was not given or could not write it, is a finding; another value
-is not, since it is the repository's choice.
+character for one, never by Unicode case folding. A section applies to the files the compiler applies it to, which
+differs from the EditorConfig specification: `**/` needs a folder, `?` and `[!x]` match a `/` too, braces always hold a
+choice, one option included, and a name the compiler cannot read, such as one with an unclosed bracket or brace, applies
+to no file. Limits: a global config a project names in `GlobalAnalyzerConfigFiles` is not read; and in a section's name,
+a letter or digit escaped inside a bracket, as in `[\\d]`, is read as itself, where .NET reads some as a class, a
+character beyond 16 bits counts as one, where .NET counts two, and a bracket holding nothing, as in `[]`, never takes
+the glob after it as its members, where .NET reads on to a later `]`.
+
+With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig that
+applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED <.editorconfig>
+<key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding its bytes are
+not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository already sets. A
+setting still missing, because --apply was not given or could not write it, is a finding; another value is not, since it
+is the repository's choice.
 
 Both act only inside the repository. Each reads a FILE_LIST entry only when it lies inside the repository root, judged
 from its text before anything touches it and then by its links: an absolute entry, one whose `..` segments leave the
@@ -120,10 +127,8 @@ DIRECTIVE = re.compile(r"[ \t]*#[ \t]*([A-Za-z]+)")
 GLOBAL_CONFIG = ".globalconfig"
 # The global_level the compiler gives a global analyzer config that sets none: 100 for a file named .globalconfig.
 NAMED_GLOBAL_LEVEL = 100
-# A global_level as the compiler reads it, with .NET's int.TryParse: an optional sign and ASCII digits, the value a
-# 32-bit integer holds. Any other text, such as an underscore, another script's digits, or a value past that range,
-# sets no level.
-GLOBAL_LEVEL = re.compile(r"([+-]?)([0-9]+)")
+# A number as .NET's int.TryParse reads one, which the compiler reads a global_level and a section's numeric range with.
+SIGNED_DIGITS = re.compile(r"([+-]?)([0-9]+)")
 INT32_LIMIT = 1 << 31
 # The layout rules the analyzers enforce; the dotnet-format section of docs/skills.md says which rule each covers.
 SETTINGS = (
@@ -660,86 +665,163 @@ def check_files(root: Path, listed: list[str], fix: bool, emit: Callable[[str], 
 # ------------------------------------------------------------------------------------------ configuration
 
 
-# The EditorConfig glob engine below is hand-rolled by decision: skills use only the standard library, whose fnmatch
-# and glob lack EditorConfig's braces, numeric ranges, and separator rules, so test_csharp_layout.py pins its cases.
-NUMERIC_RANGE = re.compile(r"([+-]?[0-9]+)\.\.([+-]?[0-9]+)")
+# The matcher of section names below is hand-rolled by decision. It answers as the compiler does, whose own matcher
+# (Roslyn's AnalyzerConfig.SectionNameMatching.cs) departs from the EditorConfig specification, which the standard
+# library's fnmatch and glob do not follow either, and a regular expression built from a name takes exponential time on
+# one holding many stars. test_csharp_layout.py pins the compiler's answers and says how to ask it for more.
+# One item of a section's name. A `{` opens a choice unless a whole numeric range follows it, and a bracket's first
+# character is a member even when it is `]`. No item matches at a `[` left unclosed or at a backslash ending the name.
+SECTION_ITEM = re.compile(
+    r"(?P<stars>\*++)|(?P<any>\?)|\{(?P<low>-?\d++)\.\.(?P<high>-?\d++)\}|(?P<choice>[{},])"
+    r"|\[(?P<negated>!?+)(?P<members>\]?+(?:[^\]\\]|\\.)*+)\]|\\(?P<escaped>.)|(?P<plain>[^\[\\])",
+    re.DOTALL,
+)
+BRACKET_MEMBER = re.compile(r"\\?.", re.DOTALL)
+ANY_CHARACTER = re.compile(".")
+NO_SEPARATOR = re.compile("[^/]")
+MINUS = re.compile("-")
+DIGIT = re.compile("[0-9]")
 
 
-def _skip(pattern: str, index: int) -> int:
-    """The index after the character at index, treating a backslash and the character it escapes as one."""
-    return index + 2 if pattern[index] == "\\" else index + 1
+@dataclass
+class Step:
+    """One step of a section's matcher: it takes one character matching `takes`, or none where that is None, and goes
+    on to one of the steps in `after`, tried in order. `marks` is whether a numeric range starts or ends here."""
+
+    takes: re.Pattern[str] | None
+    after: list[int]
+    marks: bool = False
 
 
-def _closing_brace(pattern: str, start: int) -> int | None:
-    depth = 0
-    index = start
-    while index < len(pattern):
-        if pattern[index] == "{":
-            depth += 1
-        elif pattern[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return index
-        index = _skip(pattern, index)
-    return None
+@dataclass(frozen=True)
+class Mark:
+    """Where a numeric range starts or ends in a path, and the mark before it."""
+
+    position: int
+    before: Mark | None
 
 
-def _alternatives(body: str) -> list[str]:
-    """body split at its top-level commas."""
-    parts: list[str] = []
-    depth = start = index = 0
-    while index < len(body):
-        if body[index] == "{":
-            depth += 1
-        elif body[index] == "}":
-            depth -= 1
-        elif body[index] == "," and depth == 0:
-            parts.append(body[start:index])
-            start = index + 1
-        index = _skip(body, index)
-    return [*parts, body[start:]]
+@dataclass(frozen=True)
+class SectionGlob:
+    """A section name's matcher: its steps, ending one past the last, and its numeric ranges in the name's order."""
+
+    steps: list[Step]
+    ranges: list[tuple[int, int]]
+
+    def matches(self, path: str) -> bool:
+        """Whether the section applies to `path`, which starts with the `/` after its .editorconfig's folder.
+
+        The first way through the steps decides, as in the compiler, whose numeric ranges then each have to hold the
+        number it took, so a range in a choice's option not taken fails. A step is tried once at each position, since
+        what follows it there is the same whatever came before."""
+        tried: set[tuple[int, int]] = set()
+        waiting: list[tuple[int, int, Mark | None]] = [(0, 0, None)]
+        while waiting:
+            index, position, mark = waiting.pop()
+            if (index, position) in tried:
+                continue
+            tried.add((index, position))
+            if index == len(self.steps):
+                if position == len(path):
+                    return self._ranges_hold(path, mark)
+                continue
+            step = self.steps[index]
+            if step.takes is not None:
+                if step.takes.match(path, position) is None:
+                    continue
+                position += 1
+            if step.marks:
+                mark = Mark(position, mark)
+            waiting.extend((after, position, mark) for after in reversed(step.after))
+        return False
+
+    def _ranges_hold(self, path: str, mark: Mark | None) -> bool:
+        taken: list[str] = []
+        while mark is not None and mark.before is not None:
+            taken.append(path[mark.before.position : mark.position])
+            mark = mark.before.before
+        if len(taken) != len(self.ranges):
+            return False
+        numbers = [int32(text) for text in reversed(taken)]
+        return all(
+            number is not None and low <= number <= high
+            for number, (low, high) in zip(numbers, self.ranges, strict=True)
+        )
 
 
-def _bracket(pattern: str, start: int) -> tuple[str, int] | None:
-    """A regular expression for the [seq] or [!seq] at start, and the index after it; None when it is unclosed.
+class _SectionReader:
+    """Builds a section name's steps an item at a time."""
 
-    A bracket containing a path separator is a literal, and a negated one never matches a separator.
-    """
-    index = start + 1
-    negated = pattern.startswith("!", index)
-    index += negated
-    body_start = index
-    while index < len(pattern) and pattern[index] != "]":
-        index = _skip(pattern, index)
-    if index >= len(pattern) or index == body_start:
-        return None
-    body = pattern[body_start:index]
-    if "/" in body:
-        return re.escape(pattern[start : index + 1]), index + 1
-    members: list[str] = []
-    position = 0
-    while position < len(body):
-        if body[position] == "\\" and position + 1 < len(body):
-            position += 1
-        low = body[position]
-        position += 1
-        if body.startswith("-", position) and position + 1 < len(body) and body[position + 1] >= low:
-            members.append(f"{re.escape(low)}-{re.escape(body[position + 1])}")
-            position += 2
+    def __init__(self) -> None:
+        self.steps: list[Step] = []
+        self.ranges: list[tuple[int, int]] = []
+        # Each choice still open: the step that leads to its options, and the steps that end an option before the last.
+        self.choices: list[tuple[Step, list[Step]]] = []
+
+    def step(self, takes: re.Pattern[str] | None = None, *, marks: bool = False) -> Step:
+        """Add a step that leads to the one after it."""
+        step = Step(takes, [len(self.steps) + 1], marks)
+        self.steps.append(step)
+        return step
+
+    def repeat(self, takes: re.Pattern[str]) -> None:
+        """Add steps that take as many characters as match, then fewer, down to none."""
+        start = len(self.steps)
+        self.step().after = [start + 1, start + 2]
+        self.step(takes).after = [start]
+
+    def add(self, item: re.Match[str]) -> bool:
+        """Add an item's steps; return False for one that makes the compiler pass over the whole section."""
+        kind = item.lastgroup
+        if kind == "high":
+            return self.number(item["low"], item["high"])
+        if kind == "choice":
+            return self.choice(item.group())
+        if kind == "stars":
+            self.repeat(NO_SEPARATOR if item.end() - item.start() == 1 else ANY_CHARACTER)
+        elif kind == "any":
+            self.step(ANY_CHARACTER)
+        elif kind == "members":
+            members = _bracket_members(item["members"])
+            if members is None:
+                return False
+            self.step(re.compile(f"[{'^' if item['negated'] else ''}{members}]"))
         else:
-            members.append(re.escape(low))
-    return ("[^/" if negated else "[") + "".join(members) + "]", index + 1
+            self.step(re.compile(re.escape(item.group()[-1])))
+        return True
 
+    def number(self, low: str, high: str) -> bool:
+        """Add a numeric range's steps, an optional minus and digits; return False for a bound no 32 bits hold."""
+        bounds = int32(low), int32(high)
+        if bounds[0] is None or bounds[1] is None:
+            return False
+        self.ranges.append((min(bounds[0], bounds[1]), max(bounds[0], bounds[1])))
+        self.step(marks=True)
+        optional = self.step()
+        self.step(MINUS)
+        optional.after.append(len(self.steps))
+        self.step(DIGIT)
+        self.repeat(DIGIT)
+        self.step(marks=True)
+        return True
 
-def _range_bound(text: str) -> int:
-    """A bound of a {num1..num2} range, an optional sign and its digits, or Failed when it has more digits than
-    whole_number reads."""
-    digits = text.lstrip("+-")
-    refused = Failed(
-        f"an .editorconfig section's numeric range has a bound of more than {whole_number.DIGIT_LIMIT} digits"
-    )
-    value = whole_number.read(digits, refused)
-    return -value if text.startswith("-") else value
+    def choice(self, character: str) -> bool:
+        """Add a brace's or a comma's steps; return False for a closing brace or a comma outside every choice."""
+        if character == "{":
+            _brace_level(len(self.choices))
+            self.choices.append((self.step(), []))
+            return True
+        if not self.choices:
+            return False
+        opening, ends = self.choices[-1]
+        if character == ",":
+            ends.append(self.step())
+            opening.after.append(len(self.steps))
+        else:
+            for end in ends:
+                end.after = [len(self.steps)]
+            self.choices.pop()
+        return True
 
 
 def _brace_level(depth: int) -> int:
@@ -748,85 +830,76 @@ def _brace_level(depth: int) -> int:
     return nesting_depth.deeper(depth, refused)
 
 
-def _translate(pattern: str, ranges: list[tuple[int, int]], depth: int = 0) -> tuple[str, bool]:
-    """A regular expression for an EditorConfig glob, and whether it has a path separator outside brackets.
-
-    Each {num1..num2} becomes a capturing group, the only one, whose bounds are appended to ranges in group order.
-    `depth` is how many braces enclose `pattern`; one more than nesting_depth's limit is Failed.
-    """
+def _bracket_members(text: str) -> str | None:
+    """A bracket's members as a regular expression's, or None for a range that runs backwards, which .NET refuses."""
+    members = BRACKET_MEMBER.findall(text)
     out: list[str] = []
-    separator = False
     index = 0
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\" and index + 1 < len(pattern):
-            out.append(re.escape(pattern[index + 1]))
-            separator |= pattern[index + 1] == "/"
-            index += 2
-        elif pattern.startswith("**/", index) and (index == 0 or pattern[index - 1] == "/"):
-            out.append("(?:.*/)?")  # zero or more whole directories
-            separator = True
+    while index < len(members):
+        low = members[index][-1]
+        if members[index + 1 : index + 2] == ["-"] and index + 2 < len(members):
+            high = members[index + 2][-1]
+            if high < low:
+                return None
+            out.append(f"{re.escape(low)}-{re.escape(high)}")
             index += 3
-        elif pattern.startswith("**", index):
-            out.append(".*")
-            index += 2
-        elif char == "*":
-            out.append("[^/]*")
-            index += 1
-        elif char == "?":
-            out.append("[^/]")
-            index += 1
-        elif char == "[" and (bracket := _bracket(pattern, index)) is not None:
-            out.append(bracket[0])
-            index = bracket[1]
-        elif char == "{" and (end := _closing_brace(pattern, index)) is not None:
-            body = pattern[index + 1 : end]
-            if numbers := NUMERIC_RANGE.fullmatch(body):
-                low, high = sorted(_range_bound(value) for value in numbers.groups())
-                ranges.append((low, high))
-                out.append(r"([+-]?[0-9]+)")
-            elif len(options := _alternatives(body)) == 1:  # braces without a comma are literal
-                inner, inner_separator = _translate(body, ranges, _brace_level(depth))
-                out.append(r"\{" + inner + r"\}")
-                separator |= inner_separator
-            else:
-                level = _brace_level(depth)
-                translated = [_translate(option, ranges, level) for option in options]
-                out.append("(?:" + "|".join(regex for regex, _ in translated) + ")")
-                separator |= any(has for _, has in translated)
-            index = end + 1
         else:
-            out.append(re.escape(char))
-            separator |= char == "/"
+            out.append(re.escape(low))
             index += 1
-    return "".join(out), separator
+    return "".join(out)
 
 
 @functools.cache
-def section_glob(section: str) -> tuple[re.Pattern[str], tuple[tuple[int, int], ...]]:
-    """The compiled EditorConfig glob for a section name (https://spec.editorconfig.org/#glob-expressions).
+def section_glob(section: str) -> SectionGlob | None:
+    """The matcher of a section name of an .editorconfig, or None for one the compiler applies to no file, whatever
+    its path: one holding an unclosed bracket or brace, a closing brace or a comma outside braces, a numeric range with
+    a bound no 32 bits hold, or a bracket .NET refuses, or ending in a backslash.
 
-    A glob with a path separator is relative to the .editorconfig's directory; any other matches at every level.
-    """
-    ranges: list[tuple[int, int]] = []
-    anchored = section.startswith("/")
-    regex, separator = _translate(section[1:] if anchored else section, ranges)
-    prefix = "" if anchored or separator else "(?:.*/)?"
-    return re.compile(prefix + regex, re.DOTALL), tuple(ranges)
-
-
-INT_PARSE_ALLOWED = {
-    "section_matches": "the digits lie in one component of a path, which a file system holds far below the limit",
-}
+    A name holding a `/`, one inside a bracket or a choice included, is matched from the .editorconfig's folder, and
+    any other at every level."""
+    reader = _SectionReader()
+    if "/" not in section:
+        reader.repeat(ANY_CHARACTER)
+    if not section.startswith("/"):
+        reader.step(re.compile("/"))
+    index = 0
+    while index < len(section):
+        item = SECTION_ITEM.match(section, index)
+        if item is None or not reader.add(item):
+            return None
+        index = item.end()
+    return None if reader.choices else SectionGlob(reader.steps, reader.ranges)
 
 
 def section_matches(section: str, relative_path: str) -> bool:
     """Whether an .editorconfig section applies to a file at relative_path from that .editorconfig's directory."""
-    regex, ranges = section_glob(section)
-    match = regex.fullmatch(relative_path)
-    return match is not None and all(
-        value is None or low <= int(value) <= high for value, (low, high) in zip(match.groups(), ranges, strict=True)
-    )
+    glob = section_glob(section)
+    return glob is not None and glob.matches(f"/{relative_path}")
+
+
+def unescaped_name(section: str) -> str | None:
+    """The path a global config's section names, each character a backslash escapes as itself, or None for a name
+    holding a glob's own character unescaped, which the compiler passes over."""
+    name: list[str] = []
+    index = 0
+    while index < len(section):
+        item = SECTION_ITEM.match(section, index)
+        if item is None or item.lastgroup not in ("escaped", "plain"):
+            return None
+        name.append(item.group()[-1])
+        index = item.end()
+    return "".join(name)
+
+
+def int32(text: str) -> int | None:
+    """The number .NET's int.TryParse reads in `text`, an optional sign and ASCII digits within a 32-bit integer, or
+    None for any other text, such as an underscore, another script's digits, or a value past that range."""
+    written = SIGNED_DIGITS.fullmatch(text)
+    digits = None if written is None else whole_number.parse(written.group(2))
+    if written is None or digits is None:
+        return None
+    number = -digits if written.group(1) == "-" else digits
+    return number if -INT32_LIMIT <= number < INT32_LIMIT else None
 
 
 @dataclass(frozen=True)
@@ -859,12 +932,9 @@ class AnalyzerConfig:
 
     @property
     def global_level(self) -> int:
-        written = GLOBAL_LEVEL.fullmatch(self.preamble.get("global_level", ""))
-        digits = None if written is None else whole_number.parse(written.group(2))
-        if written is not None and digits is not None:
-            level = -digits if written.group(1) == "-" else digits
-            if -INT32_LIMIT <= level < INT32_LIMIT:
-                return level
+        level = int32(self.preamble.get("global_level", ""))
+        if level is not None:
+            return level
         return NAMED_GLOBAL_LEVEL if self.named_global else 0
 
 
@@ -887,9 +957,13 @@ def read_analyzer_config(reader: TreeReader, path: Path) -> AnalyzerConfig:
 
 
 def names_file(reader: TreeReader, section: str, probe: Path) -> bool:
-    """Whether a global config's section applies to the file: its name is the file's absolute path, compared by
-    `TreeReader.key`, so a name outside the repository is compared by its text, listing no folder outside it."""
-    named = Path(section.replace("\\", "/"))
+    """Whether a global config's section applies to the file: its name, as `unescaped_name` reads it, is the file's
+    absolute path, compared by `TreeReader.key`, so a name outside the repository is compared by its text, listing no
+    folder outside it."""
+    name = unescaped_name(section)
+    if name is None:
+        return False
+    named = Path(name)
     return named.is_absolute() and reader.key(named) == reader.key(probe)
 
 

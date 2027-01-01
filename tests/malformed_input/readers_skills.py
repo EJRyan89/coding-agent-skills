@@ -520,7 +520,10 @@ READERS = [
         b"*.{cs,csx}",
         _section_glob,
         (csharp_layout.Failed,),
-        accepts=dict.fromkeys(("empty", "bom", "nul_bytes", "truncated", "long_line"), GLOB),
+        accepts={
+            **dict.fromkeys(("empty", "bom", "nul_bytes", "truncated", "long_line"), GLOB),
+            "long_integer": "a range bound past 32 bits makes the compiler apply the section to no file",
+        },
         nesting=lambda levels: b"{a," * levels + b"b" + b"}" * levels,
         number=lambda digits: b"*.{1.." + digits + b"}",
     ),
