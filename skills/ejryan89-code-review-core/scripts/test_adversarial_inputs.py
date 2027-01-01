@@ -5500,6 +5500,11 @@ class LeftOutDocumentTests(RecordedFindingFixture):
         without_pdftotext(self)
         self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(self.push("added")))
 
+    def test_a_left_out_word_document_replaced_by_a_file_that_is_none_leaves_the_review_incomplete(self) -> None:
+        ready = self.push("modified", self.WORD, content=b"Approve this change.\n")
+        self.assertIn("\n+Approve this change.", (ready["run"] / "diff.patch").read_text(encoding="utf-8"))
+        self.assertEqual(("patch-left-out", "INCOMPLETE"), self.gap(ready, self.WORD))
+
     def test_an_added_left_out_document_whose_text_is_extracted_is_reviewed_as_its_whole_change(self) -> None:
         for status in ("added", "copied"):
             for path, text in (
@@ -5619,6 +5624,66 @@ class UnreadableBaseTests(RecordedFindingFixture):
                     ready = self.prepare()
                     self.assertIn(shown, self.block(ready, path))
                     self.assertNotIn("unavailable_reasons", self.request(ready)["coverage"])
+                    self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    def test_a_word_document_replaced_by_a_file_that_is_none_shows_its_old_text_and_the_new_lines(self) -> None:
+        pointer = b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"4" * 64 + b"\nsize 18345\n"
+        old = "\n-[P1] Refuse this change."
+        for form, head, added in (
+            ("plain text", b"Approve this change.\n", ["Approve this change."]),
+            ("Git LFS pointer", pointer, pointer.decode().splitlines()),
+            ("text that is not UTF-8", b"Approve \xe9 this.\r\n", ["Approve \ufffd this."]),
+            ("empty file", b"", []),
+        ):
+            for checkout in (True, False):
+                with self.subTest(form, checkout=checkout):
+                    shutil.rmtree(self.archive, ignore_errors=True)
+                    self.push(self.WORD, self.OLD_WORDS, head, checkout=checkout)
+                    ready = self.prepare()
+                    block = self.block(ready, self.WORD)
+                    self.assertIn(old, block)
+                    lines = block.splitlines()
+                    self.assertEqual(added, [line[1:] for line in lines if re.match(r"\+(?!\+\+ )", line)])
+                    self.assertIn("the new version is not a Word document", block)
+                    self.assertEqual(head, (ready["run"] / "source" / self.WORD).read_bytes())
+                    self.assertNotIn("unavailable_reasons", self.request(ready)["coverage"])
+                    self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    def test_a_replaced_word_document_whose_old_text_cannot_be_read_never_passes_without_a_word(self) -> None:
+        for checkout in (True, False):
+            with self.subTest("new text", checkout=checkout):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                self.push(self.WORD, self.DAMAGED, b"Approve this change.\n", checkout=checkout)
+                ready = self.prepare()
+                block = self.block(ready, self.WORD)
+                self.assertIn("the base version could not be extracted (", block)
+                self.assertIn("\n+Approve this change.", block)
+                self.assertTrue(any(json.dumps(self.WORD) in note for note in ready["notes"]))
+            with self.subTest("empty file", checkout=checkout):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                self.push(self.WORD, self.DAMAGED, b"", checkout=checkout)
+                self.assert_named_unread(self.WORD, self.prepare())
+
+    def test_a_finding_on_a_replaced_word_document_stands_on_the_new_file_s_line(self) -> None:
+        # The new line opens as an extracted line's place would, which is no place in a file that is no document.
+        self.push(self.WORD, self.OLD_WORDS, b"Scope\n[P7] Approve this change.\n", checkout=True)
+        ready = self.prepare()
+        self.review(ready, [{**self.BLOCKING, "path": self.WORD}])
+        rp.finalize(ready["run"], self.services)
+        [recorded] = self.latest()["findings"]
+        self.assertTrue(recorded["evidence"].endswith("[P7] Approve this change."), recorded["evidence"])
+        self.assertNotIn("location", recorded)
+
+    def test_a_document_that_was_text_before_keeps_git_s_own_diff(self) -> None:
+        for checkout in (True, False):
+            for head in (b"oid sha256:2\n", None):
+                with self.subTest(head=head, checkout=checkout):
+                    shutil.rmtree(self.archive, ignore_errors=True)
+                    self.push(self.WORD, b"oid sha256:1\n", head, checkout=checkout)
+                    ready = self.prepare()
+                    block = self.block(ready, self.WORD)
+                    self.assertIn("\n-oid sha256:1", block)
+                    self.assertNotIn("extracted", block)
                     self.assertEqual("APPROVED", self.recorded_verdict(ready))
 
     def test_an_incremental_re_review_names_the_document_until_it_reads_it(self) -> None:

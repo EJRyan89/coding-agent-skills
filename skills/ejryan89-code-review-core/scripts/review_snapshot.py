@@ -644,6 +644,12 @@ def _extracted_base(form: str, old: str | None, blob: str | None, read_base: Bas
         return "", f"it could not be read: {reason_line(str(exc))}"
 
 
+def _own_text(source: Path, path: str) -> str:
+    """The text of a file the snapshot holds at its own path, as a diff shows it: each undecodable byte as U+FFFD."""
+    content = source.joinpath(*Path(path).parts).read_bytes()
+    return replace_undecodable(content.decode("utf-8", "surrogateescape"))[0]
+
+
 class DocumentDiffs(NamedTuple):
     """What `_document_diffs` gives: for each document the snapshot holds, each line's place in the document, which a
     finding on that line records; the diff's patch fingerprints; the documents whose diff gives their text on every
@@ -667,7 +673,8 @@ def _document_diffs(
     left_out: Collection[str] = (),
 ) -> DocumentDiffs | None:
     """Give each changed document the snapshot holds as extracted text, or the pull request deletes, a diff of its
-    base and head text in place of its binary block in `diff_path`, and each changed code file the snapshot holds
+    base and head text in place of its binary block in `diff_path`, and so each Word document the pull request replaces
+    with a file that is not binary, whose head text is the file's own, and each changed code file the snapshot holds
     elsewhere, as its manifest's `held` records, the HELD_NOTE line naming where after its block's header. A document
     whose base could not be extracted, or one of `left_out`, the files whose patch GitHub's files API left out, gets
     git's binary line alone when neither side gives any text, so that its block never says no line of its text differs.
@@ -694,9 +701,12 @@ def _document_diffs(
         # A copy adds a document, as git's diff without copy detection gives it, so it has no base to extract.
         old = None if adds_file(entry["block"]) else old
         held = held_path(path, form)
+        replaced = path not in extracted and path in snapshot.get("source_hashes", {})
         if path in extracted:
             head = source.joinpath(*Path(held).parts).read_text(encoding="utf-8")
             places[path] = locations(head)
+        elif replaced:
+            head = _own_text(source, path)
         elif new is None:
             head = ""
         else:
@@ -714,7 +724,9 @@ def _document_diffs(
             unread.add(path)
             rendered[path] = "\n".join([*binary[0], _binary_line(*sides)]) + "\n"
             continue
-        rendered[path] = document_diff(binary[0], old, new, base, head, base_refused=refused, form=form, held=held)
+        rendered[path] = document_diff(
+            binary[0], old, new, base, head, base_refused=refused, form=form, held=held, replaced=replaced
+        )
     noted = {path: held_files[path] for path in parsed if path in held_files and path not in rendered}
     if not rendered and not noted:
         return None
