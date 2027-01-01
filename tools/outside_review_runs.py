@@ -424,8 +424,11 @@ def recorded_by(checkout: Checkout, release: str) -> int:
         held = checkout.git.file_at(f"refs/tags/{release}", RECORD, directory=checkout.root)
     except GitError as exc:
         raise audit.git_failure(checkout.root, "git cat-file", exc) from exc
-    if held is None:
-        return 0
+    return 0 if held is None else runs_held(held, release)
+
+
+def runs_held(held: bytes, release: str) -> int:
+    """How many runs `held`, the record as `release` holds it, lists, or ReviewError naming the release."""
     try:
         document = json_reader.loads(held.decode("utf-8"))
     except ValueError as exc:

@@ -29,6 +29,7 @@ import pytest
 from fixture_template import FixtureTemplate
 from git_client import GitClient, GitError
 from markdown_sections import markdown_section
+from release_tags import last_release
 from tree_removal import remove_tree
 
 from tools import outside_review, outside_review_runs
@@ -800,7 +801,6 @@ class RecordTests(RunsTestCase):
     def test_an_interrupt_before_the_write_records_nothing_and_a_retry_counts_the_run_once(self) -> None:
         self.commit({"deployer/plan.py": "plan = 2\n"})
         clone, _ = self.prompt("deployer")
-        last_release = outside_review_runs.last_release
 
         def interrupted(git: GitClient, root: Path, commit: str) -> str | None:
             signal.raise_signal(signal.SIGINT)
@@ -1011,7 +1011,7 @@ class AllowanceTests(RecordedRuns):
     def test_an_area_only_read_again_since_the_release_is_not_one_this_release_has_read(self) -> None:
         self.save(self.entry(reported=1, confirmed=1, missed=1))
         git(self.root, "tag", "v0.2.0")
-        again = [self.entry(repeat=True, to=self.start, **{"from": {"deployer": self.start}})] * 6
+        again = [self.entry(repeat=True, to=self.start)] * 6
         first = json.loads((self.root / RECORD).read_text(encoding="utf-8"))["runs"]
         self.save(*first, *again)
         self.commit({"deployer/plan.py": lines_of(2500)})
