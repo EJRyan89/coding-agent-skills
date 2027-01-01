@@ -6433,10 +6433,13 @@ def repository_names(named: Path, root: Path) -> tuple[Path, ...]:
     """The other absolute paths the user reaches the repository at `root` by, its links followed: as `named`, as the
     shell names the working directory (PWD) in it, and, below macOS's /private, the path without that folder, as /tmp
     and /var give one. A path that does not lead to `root`, such as a PWD left from another folder, is none."""
+    names = [named.absolute()]
     shell = Path(os.environ.get("PWD", ""))
-    unprefixed = [Path(root.anchor, *root.parts[2:])] if root.parts[1:2] == ("private",) else []
-    names = dict.fromkeys((named.absolute(), shell, *shell.parents, *unprefixed))
-    return tuple(name for name in names if name.is_absolute() and name != root and resolved_path(name) == root)
+    if shell.is_absolute() and (below := relative_within(resolved_path(shell), root)) is not None:
+        names.append(Path(*shell.parts[: len(shell.parts) - len(below.parts)]))
+    if root.parts[1:2] == ("private",):
+        names.append(Path(root.anchor, *root.parts[2:]))
+    return tuple(name for name in dict.fromkeys(names) if name != root and resolved_path(name) == root)
 
 
 def audit(root: Path) -> AuditResult:
