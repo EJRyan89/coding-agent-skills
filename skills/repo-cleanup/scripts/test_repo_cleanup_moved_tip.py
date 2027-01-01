@@ -4,6 +4,7 @@ or whose settings outlive it, is handled as git branch -D handles it."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import os
 import subprocess
@@ -19,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import git_client
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
-from test_repo_cleanup import GIT_CONFIG, Fixture, build_template, deletes_branch, facts, git
+from test_repo_cleanup import GIT_CONFIG, Fixture, build_template, deletes_branch, facts, git, stat_failing_at
+from tree_removal import remove_tree
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -202,6 +204,319 @@ class BranchMovedTests(MovedTipCase):
         code, lines = self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", offered)
         self.assert_stays(tree, offered, code, lines)
         self.assertEqual("started", git(tree, "branch", "--show-current"))
+
+
+class GoneTests(MovedTipCase):
+    """A branch, worktree, or directory someone removed since the plan is not one that stays: it is reported already
+    gone, never kept or moved, and is no failure."""
+
+    def offered_worktree(self) -> tuple[Path, str]:
+        """A clean detached worktree the sweep offered, and its path as offered."""
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.planned()
+        _, lines = self.apply()
+        ((offered, _),) = facts(lines, "CONFIRM_DETACHED")
+        return tree, offered
+
+    def remove_directory(self, path: str) -> tuple[int, list[str]]:
+        return self.invoke("remove-directory", "--plan", str(self.plan_file), "--path", path)
+
+    def assert_gone(self, kind: str, name: str, code: int, lines: list[str]) -> None:
+        self.assertEqual((0, [[name]], []), (code, facts(lines, kind), facts(lines, "PRESERVED")), lines)
+        rows = [fields[0] for fields in facts(lines, "SUMMARY")]
+        self.assertEqual([], [row for row in rows if name in row], "nothing of it is kept, and this run removed none")
+
+    def test_an_offered_branch_deleted_by_hand_is_already_deleted(self) -> None:
+        git(self.clone, "branch", "topic", "main")
+        self.planned()
+        self.apply()
+        git(self.clone, "branch", "-D", "topic")
+        for attempt in ("first", "second"):
+            with self.subTest(attempt=attempt):
+                self.assert_gone("ALREADY_DELETED", "topic", *self.confirm("delete-local", "topic"))
+
+    def test_an_offered_branch_deleted_as_it_is_deleted_is_already_deleted(self) -> None:
+        git(self.clone, "branch", "topic", "main")
+        self.planned()
+        self.apply()
+        ran = self.before(
+            lambda command: deletes_branch(command, "topic"), lambda: git(self.clone, "branch", "-D", "topic")
+        )
+        code, lines = self.confirm("delete-local", "topic")
+        self.assertTrue(ran)
+        self.assert_gone("ALREADY_DELETED", "topic", code, lines)
+
+    def test_an_unmerged_branch_deleted_by_hand_is_already_deleted(self) -> None:
+        git(self.clone, "switch", "--quiet", "-c", "draft", "main")
+        self.commit(self.clone, "unpublished work")
+        git(self.clone, "switch", "--quiet", "main")
+        self.planned()
+        self.apply()
+        _, lines = self.confirm("delete-local", "draft")
+        self.assertEqual(1, len(facts(lines, "UNMERGED")), lines)
+        git(self.clone, "branch", "-D", "draft")
+        self.assert_gone("ALREADY_DELETED", "draft", *self.confirm("force-delete", "draft"))
+
+    def test_a_branch_deleted_between_the_plan_and_its_apply_is_already_deleted_and_never_offered(self) -> None:
+        git(self.clone, "branch", "fresh", "main")
+        self.finished_branch("finished")
+        self.planned()
+        for name in ("fresh", "finished"):
+            git(self.clone, "branch", "-D", name)
+        code, lines = self.apply()
+        self.assertEqual([["finished"], ["fresh"]], facts(lines, "ALREADY_DELETED"), lines)
+        self.assertEqual((0, [], []), (code, facts(lines, "PRESERVED"), facts(lines, "CONFIRM_LOCAL")), lines)
+
+    def test_a_branch_deleted_as_its_worktree_is_checked_is_already_deleted_and_the_worktree_stays(self) -> None:
+        self.finished_branch("topic", merged=False)
+        tree = self.linked("topic")
+        self.planned()
+
+        def start_another() -> None:
+            git(tree, "switch", "--quiet", "-c", "other")
+            git(self.clone, "branch", "-D", "topic")
+
+        ran = self.before(lists_ignored, start_another)
+        code, lines = self.apply()
+        self.assertTrue(ran)
+        self.assertEqual((0, [["topic"]]), (code, facts(lines, "ALREADY_DELETED")), lines)
+        self.assertEqual(([], []), (facts(lines, "PRESERVED"), facts(lines, "REMOVED")), lines)
+        self.assertEqual("other", git(tree, "branch", "--show-current"))
+
+    def test_an_offered_worktree_removed_by_hand_is_already_removed(self) -> None:
+        tree, offered = self.offered_worktree()
+        git(self.clone, "worktree", "remove", str(tree))
+        self.assert_gone("ALREADY_REMOVED", offered, *self.remove_directory(offered))
+
+    def test_an_offered_worktree_removed_while_it_is_checked_is_already_removed(self) -> None:
+        tree, offered = self.offered_worktree()
+        listing = rc.ignored_paths
+
+        def removed_first(*arguments: object) -> object:
+            kept = listing(*arguments)  # type: ignore[arg-type]  # the arguments ignored_paths was called with
+            git(self.clone, "worktree", "remove", str(tree))
+            return kept
+
+        with mock.patch.object(rc, "ignored_paths", removed_first):
+            code, lines = self.remove_directory(offered)
+        self.assert_gone("ALREADY_REMOVED", offered, code, lines)
+
+    def test_an_offered_worktree_removed_as_git_removes_it_is_already_removed(self) -> None:
+        tree, offered = self.offered_worktree()
+        ran = self.before(removes_worktree, lambda: git(self.clone, "worktree", "remove", str(tree)))
+        code, lines = self.remove_directory(offered)
+        self.assertTrue(ran)
+        self.assert_gone("ALREADY_REMOVED", offered, code, lines)
+
+    def test_a_worktree_removed_between_the_plan_and_its_apply_is_already_removed_and_never_offered(self) -> None:
+        tree = self.area / "detached wt"
+        git(self.clone, "worktree", "add", "--quiet", "--detach", str(tree), "main")
+        self.planned()
+        git(self.clone, "worktree", "remove", str(tree))
+        code, lines = self.apply()
+        ((name,),) = facts(lines, "ALREADY_REMOVED")
+        self.assertTrue(rc.same_path(str(tree), name), (tree, name))
+        self.assertEqual([], facts(lines, "CONFIRM_DETACHED"), lines)
+        self.assert_gone("ALREADY_REMOVED", name, code, lines)
+
+    def test_a_folder_git_no_longer_lists_as_the_worktree_is_kept(self) -> None:
+        tree, offered = self.offered_worktree()
+        git(self.clone, "worktree", "remove", str(tree))
+        tree.mkdir()
+        (tree / "notes.txt").write_text("started again\n", encoding="utf-8")
+        code, lines = self.remove_directory(offered)
+        self.assertEqual((0, [[offered, "moved"]]), (code, facts(lines, "PRESERVED")), lines)
+        self.assertEqual([], facts(lines, "ALREADY_REMOVED"), lines)
+
+    def test_a_worktree_git_still_lists_is_kept_though_its_folder_is_gone(self) -> None:
+        for name, late, expected in (
+            ("as offered", False, (1, "cannot be read for what its removal would lose: ")),
+            ("at a later commit", True, (0, "moved")),
+        ):
+            with self.subTest(name):
+                tree, offered = self.offered_worktree()
+                if late:
+                    self.commit(tree, "late work")
+                remove_tree(tree)
+                code, lines = self.remove_directory(offered)
+                ((kept, why),) = facts(lines, "PRESERVED")
+                self.assertEqual((expected[0], offered, []), (code, kept, facts(lines, "ALREADY_REMOVED")), lines)
+                self.assertIn(expected[1], why)
+                git(self.clone, "worktree", "prune")
+
+    def test_a_worktree_whose_path_cannot_be_examined_is_kept(self) -> None:
+        tree, offered = self.offered_worktree()
+        git(self.clone, "worktree", "remove", str(tree))
+        with stat_failing_at(Path(offered)):
+            code, lines = self.remove_directory(offered)
+        self.assertEqual((0, [[offered, "moved"]]), (code, facts(lines, "PRESERVED")), lines)
+        self.assertEqual([], facts(lines, "ALREADY_REMOVED"), lines)
+
+    def test_an_offered_directory_deleted_by_hand_is_already_removed(self) -> None:
+        leftover = self.area / "leftover"
+        leftover.mkdir(parents=True)
+        self.planned()
+        _, lines = self.apply()
+        ((offered,),) = facts(lines, "ORPHAN")
+        leftover.rmdir()
+        self.assert_gone("ALREADY_REMOVED", offered, *self.remove_directory(offered))
+
+    def gone_first(self, name: str, tree: Path) -> contextlib.AbstractContextManager[object]:
+        """The cleanup's function `name`, before which someone deletes `tree`."""
+        real = getattr(rc, name)
+
+        def after_removal(*arguments: object) -> object:
+            if tree.exists():
+                remove_tree(tree)
+                git(self.clone, "worktree", "prune")
+            return real(*arguments)
+
+        return mock.patch.object(rc, name, after_removal)
+
+    def test_an_offered_directory_deleted_while_it_is_checked_is_already_removed(self) -> None:
+        leftover = self.area / "leftover"
+        for step in ("misplaced_reason", "still_untracked", "tracked_reason", "changed_since_offer", "remove_tree"):
+            with self.subTest(step):
+                leftover.mkdir(parents=True)
+                self.planned()
+                _, lines = self.apply()
+                ((offered,),) = facts(lines, "ORPHAN")
+                with self.gone_first(step, leftover):
+                    code, lines = self.remove_directory(offered)
+                self.assert_gone("ALREADY_REMOVED", offered, code, lines)
+
+    def test_an_offered_directory_that_cannot_be_examined_is_kept(self) -> None:
+        leftover = self.area / "leftover"
+        leftover.mkdir(parents=True)
+        self.planned()
+        _, lines = self.apply()
+        ((offered,),) = facts(lines, "ORPHAN")
+        with stat_failing_at(Path(offered)):
+            code, lines = self.remove_directory(offered)
+        ((kept, _),) = facts(lines, "PRESERVED")
+        self.assertEqual((1, offered, []), (code, kept, facts(lines, "ALREADY_REMOVED")), lines)
+
+    def test_a_directory_deleted_as_the_sweep_reads_it_is_neither_offered_nor_kept(self) -> None:
+        leftover = self.area / "leftover"
+        leftover.mkdir(parents=True)
+        self.planned()
+        with self.gone_first("tree_digest", leftover):
+            code, lines = self.apply()
+        ((name,),) = facts(lines, "ALREADY_REMOVED")
+        self.assertEqual([], facts(lines, "ORPHAN"), lines)
+        self.assert_gone("ALREADY_REMOVED", name, code, lines)
+
+    def test_an_offered_worktree_removed_as_its_commit_is_checked_is_already_removed(self) -> None:
+        tree, offered = self.offered_worktree()
+        with mock.patch.object(rc, "reachable", return_value=False), self.gone_first("default_refs", tree):
+            code, lines = self.remove_directory(offered)
+        self.assert_gone("ALREADY_REMOVED", offered, code, lines)
+
+
+class GoneBranchWorktreeTests(MovedTipCase):
+    """A branch whose own worktree someone removed since the plan: the worktree is reported already removed, and the
+    branch, which nobody was asked about without it, stays for that reason, which is no failure."""
+
+    def finished_worktree(self) -> Path:
+        """A finished branch whose worktree the sweep removes without asking."""
+        self.finished_branch("topic", merged=False)
+        tree = self.linked("topic")
+        self.planned()
+        return tree
+
+    def offered_worktree(self) -> tuple[Path, str]:
+        """A local-only branch offered with its clean worktree, and the worktree's path as offered."""
+        git(self.clone, "branch", "topic", "main")
+        tree = self.linked("topic")
+        self.planned()
+        _, lines = self.apply()
+        ((_, offered),) = facts(lines, "CONFIRM_LOCAL")
+        return tree, offered
+
+    def take_away(self, tree: Path) -> None:
+        git(self.clone, "worktree", "remove", str(tree))
+
+    def assert_branch_stays(self, tree: Path, code: int, lines: list[str]) -> None:
+        ((gone,),) = facts(lines, "ALREADY_REMOVED")
+        self.assertTrue(rc.same_path(str(tree), gone), (tree, gone))
+        self.assertEqual((0, [["topic", "its worktree is gone"]]), (code, facts(lines, "PRESERVED")), lines)
+        self.assertEqual(([], []), (facts(lines, "REMOVED"), facts(lines, "DELETED")), lines)
+        self.assertIsNotNone(self.tip("topic"), "nobody was asked about the branch without its worktree")
+        rows = [fields[0] for fields in facts(lines, "SUMMARY")]
+        self.assertEqual([], [row for row in rows if gone in row], "the summary names no worktree that is gone")
+        self.assertTrue(any("topic: its worktree is gone" in row for row in rows), rows)
+
+    def test_one_removed_between_the_plan_and_its_apply(self) -> None:
+        tree = self.finished_worktree()
+        self.take_away(tree)
+        self.assert_branch_stays(tree, *self.apply())
+
+    def test_one_removed_while_it_is_checked_or_as_git_removes_it(self) -> None:
+        for name, moment in (("checked", lists_ignored), ("removed", removes_worktree)):
+            with self.subTest(name):
+                tree = self.finished_worktree()
+                ran = self.before(moment, functools.partial(self.take_away, tree))
+                code, lines = self.apply()
+                self.assertTrue(ran)
+                self.assert_branch_stays(tree, code, lines)
+                git(self.clone, "branch", "-D", "topic")
+
+    def test_one_removed_before_its_offer_is_never_offered(self) -> None:
+        git(self.clone, "branch", "topic", "main")
+        tree = self.linked("topic")
+        self.planned()
+        self.take_away(tree)
+        code, lines = self.apply()
+        self.assertEqual([], facts(lines, "CONFIRM_LOCAL"), lines)
+        self.assert_branch_stays(tree, code, lines)
+
+    def test_one_removed_before_its_confirmation(self) -> None:
+        tree, _ = self.offered_worktree()
+        self.take_away(tree)
+        for attempt in ("first", "second"):
+            with self.subTest(attempt=attempt):
+                self.assert_branch_stays(tree, *self.confirm("delete-local", "topic"))
+
+    def test_one_removed_while_its_confirmation_checks_it(self) -> None:
+        tree, _ = self.offered_worktree()
+        ran = self.before(lists_ignored, lambda: self.take_away(tree))
+        code, lines = self.confirm("delete-local", "topic")
+        self.assertTrue(ran)
+        self.assert_branch_stays(tree, code, lines)
+
+    def test_one_removed_with_its_branch_leaves_nothing_kept(self) -> None:
+        tree, offered = self.offered_worktree()
+        self.take_away(tree)
+        git(self.clone, "branch", "-D", "topic")
+        code, lines = self.confirm("delete-local", "topic")
+        self.assertEqual(
+            (0, [[offered]], [["topic"]], []),
+            (code, *(facts(lines, kind) for kind in ("ALREADY_REMOVED", "ALREADY_DELETED", "PRESERVED"))),
+            lines,
+        )
+        self.assertEqual([], [row for row in facts(lines, "SUMMARY") if "topic" in row[0]], lines)
+
+    def test_a_branch_checked_out_somewhere_else_moved(self) -> None:
+        tree, _ = self.offered_worktree()
+        elsewhere = self.area / "elsewhere"
+        git(self.clone, "worktree", "move", str(tree), str(elsewhere))
+        code, lines = self.confirm("delete-local", "topic")
+        self.assertEqual(
+            (0, [["topic", "moved"]], []), (code, facts(lines, "PRESERVED"), facts(lines, "ALREADY_REMOVED")), lines
+        )
+        self.assertTrue(elsewhere.is_dir())
+
+    def test_a_sweep_shows_the_branch_that_stays_with_its_reason(self) -> None:
+        self.finished_branch("topic", merged=False)
+        tree = self.linked("topic")
+        ran = self.before(lists_ignored, lambda: self.take_away(tree))
+        _, lines = self.invoke("sweep", "--repos-root", str(self.clone.parent), str(self.clone))
+        self.assertTrue(ran)
+        self.assertEqual(([], []), (facts(lines, "ALREADY_REMOVED"), facts(lines, "PRESERVED")), lines)
+        rows = [fields[0] for fields in facts(lines, "SUMMARY")]
+        kept = [row for row in rows if "Preserved:" in row]
+        self.assertEqual(["1 — topic: its worktree is gone"], [row.partition(":")[2].strip() for row in kept], lines)
 
 
 class BranchInUseTests(MovedTipCase):
