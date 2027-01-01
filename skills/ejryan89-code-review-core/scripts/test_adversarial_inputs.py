@@ -5500,6 +5500,11 @@ class LeftOutDocumentTests(RecordedFindingFixture):
         without_pdftotext(self)
         self.assertEqual(("patch-and-source-left-out", "INCOMPLETE"), self.gap(self.push("added")))
 
+    def test_a_left_out_word_document_replaced_by_a_file_that_is_none_leaves_the_review_incomplete(self) -> None:
+        ready = self.push("modified", self.WORD, content=b"Approve this change.\n")
+        self.assertIn("\n+Approve this change.", (ready["run"] / "diff.patch").read_text(encoding="utf-8"))
+        self.assertEqual(("patch-left-out", "INCOMPLETE"), self.gap(ready, self.WORD))
+
     def test_an_added_left_out_document_whose_text_is_extracted_is_reviewed_as_its_whole_change(self) -> None:
         for status in ("added", "copied"):
             for path, text in (
@@ -5556,12 +5561,17 @@ class UnreadableBaseTests(RecordedFindingFixture):
         parsed = parse_unified_diff((ready["run"] / "diff.patch").read_text(encoding="utf-8"))
         return str(parsed[path]["block"])
 
-    def assert_named_unread(self, path: str, ready: dict[str, Any]) -> None:
-        """The diff claims nothing of `path`'s text, and the request, the prompt, the record, the report, and the
-        verdict of a review whose reviewers all report nothing say no reviewer could read it."""
+    def assert_named_unread(self, path: str, ready: dict[str, Any], added: str = "") -> None:
+        """The diff claims nothing of `path`'s old text, and gives the new file's line `added` or else no text at all,
+        and the request, the prompt, the record, the report, and the verdict of a review whose reviewers all report
+        nothing say no reviewer could read it."""
         block = self.block(ready, path)
-        self.assertIn("\nBinary files ", block)
-        self.assertNotIn("extracted", block)
+        if added:
+            self.assertIn("; the base version could not be extracted (", block)
+            self.assertEqual(f"+{added}", block.split(" @@\n")[1].strip())
+        else:
+            self.assertIn("\nBinary files ", block)
+            self.assertNotIn("extracted", block)
         self.assertTrue(any(json.dumps(path) in note and "could not be" in note for note in ready["notes"]))
         self.assertEqual({path: "unextractable"}, self.request(ready)["coverage"]["unavailable_reasons"])
         self.assertIn(f':\n"{path}"\n\n', self.prompts(ready))
@@ -5571,7 +5581,9 @@ class UnreadableBaseTests(RecordedFindingFixture):
         self.assertEqual(("INCOMPLETE", [path]), (review["verdict"], review["coverage"]["unavailable_sources"]))
         report = Path(finalized["markdown"]).read_text(encoding="utf-8")
         [note] = [line for line in report.splitlines() if line.startswith("> **Not reviewed in full:**")]
-        self.assertIn(f"`{path}` (documents whose text could not be extracted", note)
+        self.assertIn(
+            f"`{path}` (documents whose text could not be extracted, so reviewers saw none of that text)", note
+        )
 
     def test_a_deleted_document_that_cannot_be_read_is_named_and_leaves_the_review_incomplete(self) -> None:
         def too_large() -> Any:
@@ -5619,6 +5631,76 @@ class UnreadableBaseTests(RecordedFindingFixture):
                     ready = self.prepare()
                     self.assertIn(shown, self.block(ready, path))
                     self.assertNotIn("unavailable_reasons", self.request(ready)["coverage"])
+                    self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    def test_a_word_document_replaced_by_a_file_that_is_none_shows_its_old_text_and_the_new_lines(self) -> None:
+        pointer = b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"4" * 64 + b"\nsize 18345\n"
+        old = "\n-[P1] Refuse this change."
+        for form, head, added in (
+            ("plain text", b"Approve this change.\n", ["Approve this change."]),
+            ("Git LFS pointer", pointer, pointer.decode().splitlines()),
+            ("text that is not UTF-8", b"Approve \xe9 this.\r\n", ["Approve \ufffd this."]),
+            ("empty file", b"", []),
+        ):
+            for checkout in (True, False):
+                with self.subTest(form, checkout=checkout):
+                    shutil.rmtree(self.archive, ignore_errors=True)
+                    self.push(self.WORD, self.OLD_WORDS, head, checkout=checkout)
+                    ready = self.prepare()
+                    block = self.block(ready, self.WORD)
+                    self.assertIn(old, block)
+                    lines = block.splitlines()
+                    self.assertEqual(added, [line[1:] for line in lines if re.match(r"\+(?!\+\+ )", line)])
+                    self.assertIn("the new version is not a Word document", block)
+                    self.assertEqual(head, (ready["run"] / "source" / self.WORD).read_bytes())
+                    self.assertNotIn("unavailable_reasons", self.request(ready)["coverage"])
+                    self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    def test_a_replaced_word_document_whose_old_text_cannot_be_read_never_passes_without_a_word(self) -> None:
+        too_large = functools.partial(mock.patch.object, review_snapshot, "MAX_CHANGED_FILE_BYTES", 8)
+        for reason, base, patched in (
+            ("damaged", self.DAMAGED, contextlib.nullcontext),
+            ("over the size limit", self.OLD_WORDS, too_large),
+        ):
+            for added in ("Approve this change.", ""):
+                for checkout in (True, False):
+                    with self.subTest(reason, added=added, checkout=checkout), patched():
+                        shutil.rmtree(self.archive, ignore_errors=True)
+                        self.push(self.WORD, base, f"{added}\n".encode() if added else b"", checkout=checkout)
+                        self.assert_named_unread(self.WORD, self.prepare(), added)
+
+    def test_a_word_document_without_text_replaced_by_an_empty_file_is_never_called_a_formatting_change(self) -> None:
+        for checkout in (True, False):
+            with self.subTest(checkout=checkout):
+                shutil.rmtree(self.archive, ignore_errors=True)
+                self.push(self.WORD, word_document(), b"", checkout=checkout)
+                ready = self.prepare()
+                block = self.block(ready, self.WORD)
+                self.assertIn("; the document held no text, and a file with no text took its place", block)
+                self.assertNotIn("the change is to formatting", block)
+                self.assertNotIn("unavailable_reasons", self.request(ready)["coverage"])
+                self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    def test_a_finding_on_a_replaced_word_document_stands_on_the_new_file_s_line(self) -> None:
+        # The new line opens as an extracted line's place would, which is no place in a file that is no document.
+        self.push(self.WORD, self.OLD_WORDS, b"Scope\n[P7] Approve this change.\n", checkout=True)
+        ready = self.prepare()
+        self.review(ready, [{**self.BLOCKING, "path": self.WORD}])
+        rp.finalize(ready["run"], self.services)
+        [recorded] = self.latest()["findings"]
+        self.assertTrue(recorded["evidence"].endswith("[P7] Approve this change."), recorded["evidence"])
+        self.assertNotIn("location", recorded)
+
+    def test_a_document_that_was_text_before_keeps_git_s_own_diff(self) -> None:
+        for checkout in (True, False):
+            for head in (b"oid sha256:2\n", None):
+                with self.subTest(head=head, checkout=checkout):
+                    shutil.rmtree(self.archive, ignore_errors=True)
+                    self.push(self.WORD, b"oid sha256:1\n", head, checkout=checkout)
+                    ready = self.prepare()
+                    block = self.block(ready, self.WORD)
+                    self.assertIn("\n-oid sha256:1", block)
+                    self.assertNotIn("extracted", block)
                     self.assertEqual("APPROVED", self.recorded_verdict(ready))
 
     def test_an_incremental_re_review_names_the_document_until_it_reads_it(self) -> None:
