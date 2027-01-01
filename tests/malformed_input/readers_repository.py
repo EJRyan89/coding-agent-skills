@@ -561,6 +561,14 @@ def _briefs_marker(path: Path) -> object:
     return True
 
 
+def _briefs_plan(path: Path) -> object:
+    return audit_repository.read_plan(path)
+
+
+def _coverage_report(path: Path) -> object:
+    return audit_repository.read_report(path, audit_repository.Plan("0" * 40, "deployer", {"deployer": ["deploy.py"]}))
+
+
 def _train_members(path: Path) -> object:
     title, _, body = text_of(path).partition("\n\n")
     return audit_repository.train_members(title, body)
@@ -1100,6 +1108,20 @@ READERS = [
             "wrong_type:0.body": "a body is read as its text, which holds no bullet, so the watch reports the release "
             "as unread with that text",
         },
+    ),
+    Reader(
+        "audit_repository.read_plan",
+        "json",
+        b'{"head": "%s", "area": "deployer", "briefs": {"deployer": ["deploy.py"]}}' % (b"0" * 40),
+        _briefs_plan,
+        (audit_repository.AuditError,),
+    ),
+    Reader(
+        "audit_repository.read_report",
+        "json",
+        b'{"brief": "deployer", "read": {"1": 12}}',
+        _coverage_report,
+        (audit_repository.AuditError,),
     ),
     Reader(
         "audit_repository.names_directory",
