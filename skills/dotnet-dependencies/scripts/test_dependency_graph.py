@@ -6976,3 +6976,276 @@ class ReachOrderTests(Fixture):
         second = self.answers(self.private_package_diamond(("LibPf", "LibPp")))
         self.assertEqual(first, second)
         self.assertIn(["net10.0", "Q", "1.0.0", "package", "LibPf (project)"], first[0])
+
+
+NET472 = ".NETFramework,Version=v4.7.2"
+COMMON_PROPS = '<Import Project="$(MSBuildExtensionsPath)\\$(MSBuildToolsVersion)\\Microsoft.Common.props" />'
+ASKS_FOR_OUTER = '<ItemGroup><PackageReference Include="Outer" Version="1.0.0" /></ItemGroup>'
+# What a project answers when its packages come from each source: the restore, its packages.config, or the project file.
+FROM_RESTORE = ("assets", ["Inner", "Outer"])
+FROM_CONFIG = ("direct", ["Stale.Old"])
+FROM_PROJECT = ("direct", ["Outer"])
+
+
+def property_group(body: str) -> str:
+    return f"<PropertyGroup>{body}</PropertyGroup>"
+
+
+def restore_style(style: str) -> str:
+    return property_group(f"<RestoreProjectStyle>{style}</RestoreProjectStyle>")
+
+
+def old_format_project(body: str) -> str:
+    """A project in the format before SDK-style ones, importing the common props and the C# targets around `body`."""
+    framework = property_group("<TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>")
+    return (
+        '<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">'
+        f'{COMMON_PROPS}{framework}{body}<Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" /></Project>'
+    )
+
+
+def sdk_style_project(body: str) -> str:
+    return sdk_project(property_group("<TargetFramework>net472</TargetFramework>") + body)
+
+
+class PackageSourceTests(Fixture):
+    """A project's packages come from where NuGet restores them, as its `_GetRestoreProjectStyle` target chooses: the
+    `RestoreProjectStyle` the files leave, which the SDK sets to PackageReference, else its PackageReference items,
+    else its packages.config. Each expectation was read from `dotnet msbuild -getProperty:RestoreProjectStyle` and
+    `dotnet restore` on the same files."""
+
+    def answer(
+        self, project: str, config: bool, folder: str = "obj", **files: str
+    ) -> tuple[tuple[str, list[str]], list[list[str]]]:
+        """Where App's package edges came from and the packages it reaches, with a restore of Outer and Inner in
+        `folder` and, under `config`, a packages.config naming Stale.Old; and the UNREADABLE lines."""
+        root = self.root / "repo"
+        shutil.rmtree(root, ignore_errors=True)
+        self.write("repo/App/App.csproj", project)
+        restored = {NET472: {"Outer/1.0.0": package("Inner/1.0.0"), "Inner/1.0.0": package()}}
+        self.write(f"repo/App/{folder}/project.assets.json", restored_project(root, "App", restored, {"Outer": "1.0"}))
+        if config:
+            self.write("repo/App/packages.config", packages_config(("Stale.Old", "3.0.0")))
+        for name, text in files.items():
+            self.write(f"repo/{name.replace('_', '.')}", f"<Project>{text}</Project>")
+        app = str(root / "App" / "App.csproj")
+        _, rows = self.run_main("why", "--all", "--project", app, "--root", str(root))
+        self.assertEqual([], self.lines(rows, "SDK_NOT_ASKED"))
+        edges = self.lines(rows, "PROJECT")[0][2]
+        reached = sorted(row[2] for row in self.lines(rows, "REACHES") if row[4] == "package")
+        return (edges, reached), self.lines(rows, "UNREADABLE")
+
+    def test_a_leftover_packages_config_never_hides_the_packages_nuget_restores_by_package_reference(self) -> None:
+        for name, project in (
+            ("an SDK-style project", sdk_style_project(ASKS_FOR_OUTER)),
+            ("an old-format project", old_format_project(ASKS_FOR_OUTER)),
+            ("an old-format project naming the style", old_format_project(restore_style("packagereference"))),
+        ):
+            with self.subTest(name):
+                self.assertEqual((FROM_RESTORE, []), self.answer(project, config=True))
+
+    def test_an_sdk_style_project_with_no_package_reference_takes_none_from_a_leftover_packages_config(self) -> None:
+        self.write("repo/App/App.csproj", sdk_style_project(""))
+        self.write("repo/App/packages.config", packages_config(("Stale.Old", "3.0.0")))
+        app = self.root / "repo" / "App" / "App.csproj"
+        _, rows = self.run_main("why", "--all", "--project", str(app), "--root", str(app.parent))
+        self.assertEqual([], self.lines(rows, "REACHES"))
+
+    def test_an_old_format_project_with_package_reference_takes_its_transitive_packages_from_its_restore(self) -> None:
+        project = old_format_project(ASKS_FOR_OUTER)
+        self.assertEqual((FROM_RESTORE, []), self.answer(project, config=False))
+        app = self.root / "repo" / "App" / "App.csproj"
+        _, rows = self.run_main("why", "Inner", "--root", str(app.parent))
+        self.assertEqual(
+            [["App.csproj", "net472", "Inner", "graph", "Outer (v1.0.0) > Inner (v1.0.0)"]], self.lines(rows, "PATH")
+        )
+        self.assertEqual([["App.csproj", "legacy", "assets", "listed"]], self.lines(rows, "PROJECT"))
+
+    def test_a_packages_config_gives_the_packages_where_nuget_restores_from_it_whatever_restore_is_left(self) -> None:
+        for name, project in (
+            ("no PackageReference item", old_format_project("")),
+            (
+                "an old-format project naming the style",
+                old_format_project(restore_style("PackagesConfig") + ASKS_FOR_OUTER),
+            ),
+            (
+                "an SDK-style project naming the style",
+                sdk_style_project(restore_style("PackagesConfig") + ASKS_FOR_OUTER),
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual((FROM_CONFIG, []), self.answer(project, config=True))
+
+    def test_a_restore_left_by_a_project_nuget_no_longer_restores_is_not_read(self) -> None:
+        for name, body in (("nothing to restore", ""), ("a packages.config gone", restore_style("PackagesConfig"))):
+            with self.subTest(name):
+                self.assertEqual((("direct", []), []), self.answer(old_format_project(body), config=False))
+
+    def test_the_style_is_the_one_the_files_leave_last(self) -> None:
+        # The SDK sets the style after Directory.Build.props, and Directory.Build.targets comes after the project.
+        config = restore_style("PackagesConfig")
+        reference = restore_style("PackageReference")
+        unset = property_group(
+            "<RestoreProjectStyle Condition=\"'$(RestoreProjectStyle)' == ''\">PackageReference</RestoreProjectStyle>"
+        )
+        sdk, old = sdk_style_project(ASKS_FOR_OUTER), old_format_project("")
+        explicit = (
+            '<Project><Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />'
+            + property_group("<TargetFramework>net472</TargetFramework>")
+            + ASKS_FOR_OUTER
+            + '<Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" /></Project>'
+        )
+        for name, project, files, expected in (
+            ("SDK-style, props", sdk, {"Directory_Build_props": config}, FROM_RESTORE),
+            ("SDK imports, props", explicit, {"Directory_Build_props": config}, FROM_RESTORE),
+            ("SDK-style, targets", sdk, {"Directory_Build_targets": config}, FROM_CONFIG),
+            ("old format, props", old, {"Directory_Build_props": reference}, FROM_RESTORE),
+            ("old format, props where unset", old, {"Directory_Build_props": unset}, FROM_RESTORE),
+            ("old format, targets", old, {"Directory_Build_targets": reference}, FROM_RESTORE),
+        ):
+            with self.subTest(name):
+                self.assertEqual((expected, []), self.answer(project, config=True, **files))
+
+    def test_a_style_or_an_item_it_cannot_settle_is_reported_with_the_source_it_read(self) -> None:
+        unsettled = (
+            "the RestoreProjectStyle is not settled as PackageReference or PackagesConfig, so the packages are read"
+            " from {source}, which may not be where NuGet reads them"
+        )
+        reference = "its PackageReference items and their restore"
+        conditioned = ASKS_FOR_OUTER.replace(" />", " Condition=\"'$(CI)' == 'true'\" />")
+        item = (
+            "the condition '$(CI)' == 'true' on PackageReference Outer cannot be evaluated for net472, so it is left"
+            " out"
+        )
+        unsure = (
+            "no PackageReference item is settled to apply, and one that applies has NuGet pass over the"
+            " packages.config, so the packages are read from its packages.config, which may not be where NuGet reads"
+            " them"
+        )
+        for name, body, expected, *reasons in (
+            (
+                "a property no file sets",
+                restore_style("$(Elsewhere)"),
+                FROM_CONFIG,
+                unsettled.format(source="its packages.config"),
+            ),
+            (
+                "a property no file sets, with an item",
+                restore_style("$(Elsewhere)") + ASKS_FOR_OUTER,
+                FROM_RESTORE,
+                unsettled.format(source=reference),
+            ),
+            (
+                "a style NuGet restores nothing by",
+                restore_style("ProjectJson") + ASKS_FOR_OUTER,
+                FROM_RESTORE,
+                unsettled.format(source=reference),
+            ),
+            (
+                "the one PackageReference that would make NuGet pass over the packages.config",
+                conditioned,
+                FROM_CONFIG,
+                item,
+                unsure,
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    (expected, [["App/App.csproj", reason] for reason in reasons]),
+                    self.answer(old_format_project(body), config=True),
+                )
+        # One that surely applies beside it settles the style, and so does a style the files name.
+        for body in (conditioned + ASKS_FOR_OUTER, restore_style("PackageReference") + conditioned):
+            self.assertEqual((FROM_RESTORE, []), self.answer(old_format_project(body), config=True))
+
+    def test_an_import_not_read_that_may_set_the_style_is_reported_once_and_the_style_taken_as_unset(self) -> None:
+        unread = '<Import Project="Gone.props" />'
+        for name, body, expected in (
+            ("no item", unread, FROM_CONFIG),
+            ("an item", unread + ASKS_FOR_OUTER, FROM_RESTORE),
+        ):
+            with self.subTest(name):
+                found, unreadable = self.answer(old_format_project(body), config=True)
+                self.assertEqual(expected[1], found[1])
+                self.assertIn("the Import of Gone.props is not read", unreadable[0][1])
+                self.assertFalse([reason for _, reason in unreadable if "RestoreProjectStyle" in reason])
+
+    def test_an_sdk_style_project_whose_style_is_unsettled_still_reads_its_restore(self) -> None:
+        # Its PackageReference items may all come from the import it did not read, so the SDK's own style stands.
+        root = self.root / "repo"
+        restored = {NET472: {"Outer/1.0.0": package("Inner/1.0.0"), "Inner/1.0.0": package()}}
+        self.write("repo/App/obj/project.assets.json", restored_project(root, "App", restored, {"Outer": "1.0"}))
+        self.write("repo/App/packages.config", packages_config(("Stale.Old", "3.0.0")))
+        for name, body, guessed in (
+            ("an import not read", '<Import Project="Gone.props" />', False),
+            ("a style no file settles", restore_style("$(Elsewhere)"), True),
+        ):
+            with self.subTest(name):
+                app = self.write("repo/App/App.csproj", sdk_style_project(body))
+                _, rows = self.run_main("why", "--all", "--project", str(app), "--root", str(root))
+                self.assertEqual({"Inner", "Outer"}, {row[2] for row in self.lines(rows, "REACHES")})
+                reasons = [reason for _, reason in self.lines(rows, "UNREADABLE")]
+                self.assertEqual(guessed, any("the RestoreProjectStyle is not settled" in reason for reason in reasons))
+
+    def test_an_old_format_restore_is_read_where_nuget_writes_it_whatever_moves_only_the_sdks(self) -> None:
+        # Neither the SDK's artifacts layout nor a ProjectAssetsFile moves the file an old-format project's restore
+        # writes, which a folder set before the common props, or named outright, does.
+        artifacts = {"Directory_Build_props": property_group("<UseArtifactsOutput>true</UseArtifactsOutput>")}
+        moved = {
+            "Directory_Build_props": property_group("<BaseIntermediateOutputPath>tmp\\</BaseIntermediateOutputPath>")
+        }
+        named = property_group("<MSBuildProjectExtensionsPath>tmp\\</MSBuildProjectExtensionsPath>")
+        assets = property_group("<ProjectAssetsFile>tmp\\x.json</ProjectAssetsFile>")
+        late = property_group("<BaseIntermediateOutputPath>tmp\\</BaseIntermediateOutputPath>")
+        for name, body, folder, files in (
+            ("the artifacts layout", "", "obj", artifacts),
+            ("a ProjectAssetsFile", assets, "obj", {}),
+            ("a folder set after the common props", late, "obj", {}),
+            ("a folder set before them", "", "tmp", moved),
+            ("the folder named outright", named, "tmp", {}),
+        ):
+            with self.subTest(name):
+                project = old_format_project(body + ASKS_FOR_OUTER)
+                self.assertEqual((FROM_RESTORE, []), self.answer(project, config=False, folder=folder, **files))
+
+    def test_an_old_format_project_whose_targets_another_file_imports_reads_its_restore_in_obj(self) -> None:
+        project = old_format_project(ASKS_FOR_OUTER).replace(
+            "$(MSBuildToolsPath)\\Microsoft.CSharp.targets",
+            "$(MSBuildExtensionsPath)\\Xamarin\\iOS\\Xamarin.iOS.CSharp.targets",
+        )
+        self.assertEqual((FROM_RESTORE, []), self.answer(project, config=False))
+
+    def test_an_old_format_restore_it_cannot_place_is_reported_and_never_offered_to_the_sdk(self) -> None:
+        # `dotnet nuget why` refuses a project in the older format, so no line offers to ask it.
+        named = property_group("<MSBuildProjectExtensionsPath>{}</MSBuildProjectExtensionsPath>")
+        (self.root / "outside").mkdir()
+        place = "$(MSBuildProjectExtensionsPath)project.assets.json"
+        found, unreadable = self.answer(old_format_project(named.format("$(Elsewhere)") + ASKS_FOR_OUTER), config=False)
+        self.assertEqual(FROM_RESTORE, found)
+        self.assertEqual([["App/App.csproj", UNSETTLED_ASSETS.replace("$(ProjectAssetsFile)", place)]], unreadable)
+        outside = old_format_project(named.format("..\\..\\outside\\") + ASKS_FOR_OUTER)
+        found, unreadable = self.answer(outside, config=False)
+        self.assertEqual(FROM_PROJECT, found)
+        file = (self.root / "outside" / "project.assets.json").as_posix()
+        self.assertEqual(1, len(unreadable))
+        self.assertEqual("App/App.csproj", unreadable[0][0])
+        self.assertIn(f"the walk does not read the restore's assets file at {file}: ", unreadable[0][1])
+        app = self.root / "repo" / "App" / "App.csproj"
+        _, rows = self.run_main("why", "Inner", "--root", str(app.parent), "--ask-sdk", services=self.with_dotnet)
+        self.assertEqual(([], []), (self.sdk.commands, self.lines(rows, "SDK_FAILED")))
+
+    def test_a_referenced_project_with_a_leftover_packages_config_flows_into_the_restore(self) -> None:
+        root = self.root / "repo"
+        reference = '<ItemGroup><ProjectReference Include="..\\Lib\\Lib.csproj" /></ItemGroup>'
+        self.write("repo/App/App.csproj", sdk_style_project(reference))
+        self.write("repo/Lib/Lib.csproj", sdk_style_project(ASKS_FOR_OUTER))
+        self.write("repo/Lib/packages.config", packages_config(("Stale.Old", "3.0.0")))
+        outer = {"Outer/1.0.0": package("Inner/1.0.0"), "Inner/1.0.0": package()}
+        above = {NET472: {**outer, "Lib/1.0.0": entry(NET472, "Outer/1.0.0")}}
+        self.write("repo/App/obj/project.assets.json", restored_project(root, "App", above, {}, ("Lib",)))
+        self.write("repo/Lib/obj/project.assets.json", restored_project(root, "Lib", {NET472: outer}, {"Outer": "1"}))
+        app = str(root / "App" / "App.csproj")
+        _, rows = self.run_main("why", "Inner", "Stale.Old", "--project", app, "--root", str(root))
+        chain = "Lib (project) > Outer (v1.0.0) > Inner (v1.0.0)"
+        self.assertEqual([["App/App.csproj", "net472", "Inner", "graph", chain]], self.lines(rows, "PATH"))
+        self.assertEqual([["Stale.Old"]], self.lines(rows, "MISSING"))

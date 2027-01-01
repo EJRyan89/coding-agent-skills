@@ -102,22 +102,28 @@ too, and lists each folder on the way, reading the metadata of a case-swapped na
 names by case, but reads no file's contents; `repo/../repo/Linked/Sub/../Other/Other.csproj`, with Linked leading
 outside, is resolved through Linked and then refused.
 
-An SDK-style project's chains come from the restore's assets file, which the walk reads where MSBuild's NuGet targets
-read it, as the project's files leave $(ProjectAssetsFile), else project.assets.json in $(MSBuildProjectExtensionsPath),
-which follows $(BaseIntermediateOutputPath), else obj/ (msbuild_evaluation's docstring), when that place lies inside the
-examined tree. It reads every target there, a runtime-specific one, which a package's runtime.json may add packages to,
-as a framework of its own, and below a project reference it takes what that restore records for the referenced project,
-the framework it resolves to and the packages and projects that flow from it, at the versions that restore resolves and
-along the edges it records, as the starting project builds with them, the referenced project's own restore's version
-after `graph` where it differs, a private package or project being walked on its own restore, a chain only the walk sees
-(PathFinder's docstring); `why --all`, `where`, and `conflicts` reach packages the same way, so its answer holds every
-chain, version, and framework `dotnet nuget why` prints from the same file, which is all that command reads once it has
-located the file. Where the files leave the place unsettled, such as after an Import the reader did not read, which may
-set it, or under the SDK's artifacts layout, the walk reads the assets file in obj/, where a restore writes it unless a
-file moves it, which may not be the one the build uses; where they leave it outside the tree, it reads none. For each
-such project whose packages a query's answer reads, a project it starts from or one they reach through project
-references, every query prints an SDK_NOT_ASKED line saying so, after an UNREADABLE line naming a file outside the tree,
-and asks the SDK nothing:
+A project's packages come from where NuGet restores them (package_source): a $(RestoreProjectStyle) its files leave,
+which the SDK sets to PackageReference, else its PackageReference items where it has one, else its packages.config, so
+a packages.config left beside PackageReference items is not read. A style, or the one item that would choose it, that
+the reader cannot settle is an UNREADABLE line naming the source read instead.
+
+The chains of a project restored by PackageReference come from the restore's assets file, which the walk reads where
+MSBuild's NuGet targets read it, as the project's files leave $(ProjectAssetsFile), else project.assets.json in
+$(MSBuildProjectExtensionsPath), which follows $(BaseIntermediateOutputPath), else obj/ (msbuild_evaluation's
+docstring), when that place lies inside the examined tree. It reads every target there, a runtime-specific one, which a
+package's runtime.json may add packages to, as a framework of its own, and below a project reference it takes what that
+restore records for the referenced project, the framework it resolves to and the packages and projects that flow from
+it, at the versions that restore resolves and along the edges it records, as the starting project builds with them, the
+referenced project's own restore's version after `graph` where it differs, a private package or project being walked on
+its own restore, a chain only the walk sees (PathFinder's docstring); `why --all`, `where`, and `conflicts` reach
+packages the same way, so its answer holds every chain, version, and framework `dotnet nuget why` prints from the same
+file, which is all that command reads once it has located the file. Where the files leave the place unsettled, such as
+after an Import the reader did not read, which may set it, or under the SDK's artifacts layout, the walk reads the
+assets file in obj/, where a restore writes it unless a file moves it, which may not be the one the build uses; where
+they leave it outside the tree, it reads none. A project that is not SDK-style, which `dotnet nuget why` refuses, then
+has an UNREADABLE line saying so. For each other such project whose packages a query's answer reads, a project it starts
+from or one they reach through project references, every query prints an SDK_NOT_ASKED line saying so, after an
+UNREADABLE line naming a file outside the tree, and asks the SDK nothing:
 `dotnet nuget why` evaluates the project through MSBuild, and MSBuild and the .NET host that starts it read and run
 whatever the project and the machine's SDK configuration lead them to, beyond the examined tree: imports, the restore's
 generated .nuget.g.props and .targets, the project's .user file, the nearest global.json, whose sdk.paths names the SDK
@@ -209,6 +215,8 @@ from flat_text import fact_line, flat_text, prints_as_is
 from folder_walk import BOUNDED, NotEntered, followed_inside, is_hidden, names_below, outside_link_refusal
 from msbuild_evaluation import (
     DEFAULT_RESTORE_FOLDER,
+    PACKAGE_REFERENCE,
+    PACKAGES_CONFIG_STYLE,
     Build,
     ProjectFile,
     Sources,
@@ -297,7 +305,7 @@ class Project:
     readable: bool = True
     targets: list[Target] = field(default_factory=lambda: [Target(NO_FRAMEWORK)])
     edges: str = "direct"
-    # Why the walk may not have read the SDK-style project's assets file MSBuild reads (`located_assets`), which
+    # Why the walk may not have read an SDK-style project's assets file MSBuild reads (`located_assets`), which
     # ask_sdk.py has `dotnet nuget why` locate; None when it read it or the project has none to read.
     assets_unread: str | None = None
     # Why the walk refused the assets file's place, outside the tree or through a link leading out of it, reported as
@@ -1104,35 +1112,86 @@ def closure_from_assets(graph: Graph, project: Project, assets_path: Path) -> No
     project.edges = "assets"
 
 
+# What a project whose restore style the reader cannot settle is answered from, by the source chosen.
+STYLE_SOURCES = {
+    PACKAGE_REFERENCE: "its PackageReference items and their restore",
+    PACKAGES_CONFIG_STYLE: "its packages.config",
+}
+STYLE_GUESSED = "{unsettled}, so the packages are read from {source}, which may not be where NuGet reads them"
+STYLE_UNSETTLED = "the RestoreProjectStyle is not settled as PackageReference or PackagesConfig"
+ITEMS_UNSETTLED = (
+    "no PackageReference item is settled to apply, and one that applies has NuGet pass over the packages.config"
+)
+
+
+def package_source(graph: Graph, project: Project, config: Path) -> str:
+    """What NuGet restores the project's packages by, as its `_GetRestoreProjectStyle` target chooses: the style the
+    files leave (`ProjectFile.restore_style`), else PackageReference where it has such an item, else PackagesConfig
+    where `config` is there, else `""`, nothing. A style the reader cannot settle is reported with the source read
+    instead, the restore for an SDK-style project, and so is each PackageReference it cannot settle where the
+    packages.config is read for want of one it can."""
+    file = project.file
+    style = file.restore_style()
+    if style:
+        return style
+    unsure = file.unsettled_packages()
+    if style is None and file.style == "sdk":
+        source = PACKAGE_REFERENCE
+    elif (unsure or not file.packages) and _present(graph, config):
+        source = PACKAGES_CONFIG_STYLE
+    else:
+        source = PACKAGE_REFERENCE if file.packages else ""
+    unsettled = ""
+    if style is None:
+        unsettled = STYLE_UNSETTLED
+    elif unsure and source == PACKAGES_CONFIG_STYLE:
+        graph.refuse_unsettled(project, unsure, PACKAGE_KINDS)
+        unsettled = ITEMS_UNSETTLED
+    if unsettled and source:
+        graph.refuse(Unreadable(file.path, STYLE_GUESSED.format(unsettled=unsettled, source=STYLE_SOURCES[source])))
+    return source
+
+
 def located_assets(graph: Graph, project: Project) -> Path | None:
-    """Where the walk reads the SDK-style project's assets file: where its evaluation leaves `$(ProjectAssetsFile)`,
-    else project.assets.json in the restore's folder (`ProjectFile.assets`), when that lies inside the examined tree
-    and no link on its way leads out of it; or, where the evaluation cannot settle it, as after an Import the reader
-    did not read, which may set it, project.assets.json in obj/, where a restore writes it by default. The project's
-    `assets_unread` then says why the walk may not have read the file MSBuild reads: a place the evaluation cannot
-    settle, or one outside the tree, which only MSBuild, through `dotnet nuget why`, can read, the walk reading none
-    for the second, which is also kept as the refusal of the file, a path outside the tree or a link on its way leading
-    out of it, never followed, which the query reports where the walk answers the project (`unread_assets_file`)."""
+    """Where the walk reads the assets file of a project restored by PackageReference: where its evaluation leaves the
+    file (`ProjectFile.assets`), when that lies inside the examined tree and no link on its way leads out of it; or,
+    where the evaluation cannot settle it, as after an Import the reader did not read, which may set it,
+    project.assets.json in obj/, where a restore writes it by default. The project's `assets_unread` then says why the
+    walk may not have read the file MSBuild reads: a place the evaluation cannot settle, or one outside the tree, which
+    only MSBuild, through `dotnet nuget why`, can read, the walk reading none for the second, which is also kept as the
+    refusal of the file, a path outside the tree or a link on its way leading out of it, never followed, which the
+    query reports where the walk answers the project (`unread_assets_file`). A project that is not SDK-style, which
+    `dotnet nuget why` refuses to answer for, has the same reason reported against it instead, so no line offers to ask
+    the SDK."""
     place = project.file.assets()
+    refused: Unreadable | None = None
+    guessed: Path | None = None
     if place.path is None:
-        project.assets_unread = ASSETS_UNSETTLED.format(written=place.written)
-        return project.file.path.parent / DEFAULT_RESTORE_FOLDER / ASSETS_FILE
-    reason = refusal(place.path, graph.tree) or outside_link_refusal(place.path, graph.tree)
-    if reason is not None:
-        project.assets_refused = Unreadable(place.path, reason)
-        project.assets_unread = ASSETS_NOT_READ.format(file=graph.relative(place.path), reason=reason)
-        return None
-    return place.path
+        unread = ASSETS_UNSETTLED.format(written=place.written)
+        guessed = project.file.path.parent / DEFAULT_RESTORE_FOLDER / ASSETS_FILE
+    else:
+        reason = refusal(place.path, graph.tree) or outside_link_refusal(place.path, graph.tree)
+        if reason is None:
+            return place.path
+        unread = ASSETS_NOT_READ.format(file=graph.relative(place.path), reason=reason)
+        refused = Unreadable(place.path, reason)
+    if project.file.style == "sdk":
+        project.assets_unread, project.assets_refused = unread, refused
+    else:
+        graph.refuse(Unreadable(project.file.path, unread))
+    return guessed
 
 
 def build_closure(graph: Graph, project: Project) -> None:
-    """Fill the project's targets: the direct packages, their package nodes, and where their edges came from."""
+    """Fill the project's targets: the direct packages, their package nodes, and where their edges came from, each read
+    from where NuGet restores the project's packages (`package_source`)."""
     config = project.file.path.parent / PACKAGES_CONFIG
-    if _present(graph, config):
+    source = package_source(graph, project, config)
+    if source == PACKAGES_CONFIG_STYLE:
         project.flows = False
         direct: list[PackageRef] = []
         try:
-            direct = read_packages_config(config, graph.reader)
+            direct = read_packages_config(config, graph.reader) if _present(graph, config) else []
         except Unreadable as error:
             graph.refuse(error)
         folders: list[Path] = []
@@ -1145,7 +1204,7 @@ def build_closure(graph: Graph, project: Project) -> None:
         refuse_file_unevaluated(graph, project, packages=False)
         return
     project.targets = project.unrestored = [file_target(project, list(project.file.packages))]
-    assets_path = located_assets(graph, project) if project.file.style == "sdk" else None
+    assets_path = located_assets(graph, project) if source == PACKAGE_REFERENCE else None
     if assets_path is not None and _present(graph, assets_path):
         closure_from_assets(graph, project, assets_path)
     if project.targets[0].framework == NO_FRAMEWORK:

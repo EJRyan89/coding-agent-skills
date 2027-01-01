@@ -25,17 +25,19 @@ Where NuGet's targets read the restore's assets file is placed as MSBuild places
 common props fix after Directory.Build.props from `$(BaseIntermediateOutputPath)`, else obj/ beside the project, unless
 a file sets it, as the files leave them after Directory.Build.targets; or unplaced when the reader cannot settle it, and
 under the SDK's artifacts layout, which `UseArtifactsOutput` or an `ArtifactsPath` turns on and the toolset's own files
-place (`Evaluation.artifacts_layout`).
+place (`Evaluation.artifacts_layout`). Neither `$(ProjectAssetsFile)` nor that layout moves the file the restore of a
+project that is not SDK-style writes, so only the restore's folder places it.
 
 Within the files, properties are evaluated top to bottom: a `PropertyGroup`'s condition when the group is reached, a
 property's own when the property is, and a `Choose` once, when it is reached, against the values at that point: its
 first `When` that holds, else its `Otherwise`. A `When` after one that cannot be settled is read as one of the branches
 that may apply; each is read from the values the `Choose` was entered with, and after it a property may hold any value
 one of them leaves, or the entry value when none surely applies. A property whose condition cannot be settled may keep
-its value or take the new one. `TargetFramework`, `TargetFrameworks`, `TargetFrameworkVersion`, and `AssemblyName` are
-unset until a file sets them; any other property no file has set may come from the environment, the command line, or
-the toolset, and is unsettled. `$(MSBuildProjectDirectory)`, `$(MSBuildThisFileDirectory)`, and the other names of
-the project and the current file are known, and so are `$(SolutionDir)` and its siblings when a solution is built.
+its value or take the new one. `TargetFramework`, `TargetFrameworks`, `TargetFrameworkVersion`, `AssemblyName`, and
+`RestoreProjectStyle` are unset until a file sets them, the last set to PackageReference by the SDK's props; any other
+property no file has set may come from the environment, the command line, or the toolset, and is unsettled.
+`$(MSBuildProjectDirectory)`, `$(MSBuildThisFileDirectory)`, and the other names of the project and the current file are
+known, and so are `$(SolutionDir)` and its siblings when a solution is built.
 
 The item pass then reads every item the property pass reached, in the same order, with the final properties: an
 `ItemGroup`'s condition and an item's own, and an item in a branch a `Choose` may not have taken is unsettled with that
@@ -111,7 +113,9 @@ METADATA = {
 # The point where NuGet's targets add a PackageReference for each GlobalPackageReference.
 GLOBAL_PACKAGES = "GlobalPackageReference to PackageReference"
 # The properties unset until a file sets them; any other a file has not set is unsettled.
-INITIALLY_EMPTY = frozenset(("targetframework", "targetframeworks", "targetframeworkversion", "assemblyname"))
+INITIALLY_EMPTY = frozenset(
+    ("targetframework", "targetframeworks", "targetframeworkversion", "assemblyname", "restoreprojectstyle")
+)
 TOOLSET_PROPERTIES = (
     "MSBuildExtensionsPath",
     "MSBuildExtensionsPath32",
@@ -150,6 +154,10 @@ ARTIFACTS_SWITCH = "UseArtifactsOutput"
 ARTIFACTS_PATH = "ArtifactsPath"
 # The property naming the restore's assets file, which NuGet's targets default to ASSETS_FILE in that folder.
 ASSETS_PROPERTY = "ProjectAssetsFile"
+# The property naming what NuGet restores a project by, and the two styles the reader knows.
+STYLE_PROPERTY = "RestoreProjectStyle"
+PACKAGE_REFERENCE = "PackageReference"
+PACKAGES_CONFIG_STYLE = "PackagesConfig"
 
 # Whether an item, or a metadata value, applies: True, False, or the condition that cannot be settled.
 Decision = bool | str
@@ -431,10 +439,13 @@ class Evaluation:
         self.imported.add(self.project.sources.reader.key(self.project.path))
         implicit = implicit_sdk(root)
         if implicit:
-            self.props_point()
+            self.props_point(sdk=True)
         self.walk(root, None)
         if implicit:
             self.targets_point()
+        elif "targets" not in self.points:
+            # The targets come through a file the reader does not read, such as another toolset's.
+            self.place_assets()
 
     def walk(self, container: Element, branch: str | None) -> None:
         """The property pass over a project, an imported file, a When, or an Otherwise."""
@@ -520,7 +531,7 @@ class Evaluation:
         if element.get("Sdk") is not None or TOOLSET_IMPORT.match(written):
             name = ordinal_fold(written.replace("\\", "/").rsplit("/", 1)[-1].strip())
             if name in PROPS_FILES:
-                self.props_point()
+                self.props_point(sdk=element.get("Sdk") is not None)
             elif name in TARGETS_FILES:
                 self.targets_point()
             return
@@ -588,15 +599,18 @@ class Evaluation:
         self.walk(root, None)
         self.file = importing
 
-    def props_point(self) -> None:
+    def props_point(self, sdk: bool = False) -> None:
         """Where Microsoft.Common.props imports Directory.Build.props and, through NuGet's props,
-        Directory.Packages.props, each once."""
+        Directory.Packages.props, each once; `sdk` when the SDK's props import it, which then set the restore style to
+        PackageReference, whatever those files say."""
         if "props" in self.points:
             return
         self.points.add("props")
         self.import_nearest(BUILD_PROPS)
         self.fix_restore_folder()
         self.import_nearest(CENTRAL_VERSIONS)
+        if sdk:
+            self.state.set(STYLE_PROPERTY, (PACKAGE_REFERENCE,), True)
 
     def targets_point(self) -> None:
         """Where the common targets import Directory.Build.targets, NuGet's read the restore's assets (`place_assets`),
@@ -622,7 +636,10 @@ class Evaluation:
 
     def artifacts_layout(self) -> bool:
         """Whether the SDK may lay the restore out under its artifacts folder: `UseArtifactsOutput` set to anything but
-        `false`, or an `ArtifactsPath` set, by the files read so far, or either unsettled."""
+        `false`, or an `ArtifactsPath` set, by the files read so far, or either unsettled; never for a project that is
+        not SDK-style, which the SDK's files do not reach."""
+        if self.project.style != "sdk":
+            return False
         use = self.set_value(ARTIFACTS_SWITCH)
         path = self.set_value(ARTIFACTS_PATH)
         return use is None or path is None or path != "" or ordinal_fold(use.strip()) not in ("", "false")
@@ -649,8 +666,9 @@ class Evaluation:
         """Place the restore's assets file NuGet's targets read, after Directory.Build.targets: `$(ProjectAssetsFile)`
         where a file sets it, else project.assets.json in the restore's folder (`restore_folder`), each made absolute
         against the project's folder; unplaced, its path None, where the reader cannot settle the value it is read
-        from."""
-        value = self.set_value(ASSETS_PROPERTY)
+        from. For a project that is not SDK-style, the restore's folder alone, where the restore writes the file
+        whatever `$(ProjectAssetsFile)` says."""
+        value = self.set_value(ASSETS_PROPERTY) if self.project.style == "sdk" else ""
         if value:
             self.assets = AssetsPlace("$(ProjectAssetsFile)", project_path(self.project.path.parent, value))
             return
@@ -1046,6 +1064,36 @@ class ProjectFile:
         if self.evaluation is None:
             return AssetsPlace(f"$(MSBuildProjectExtensionsPath){ASSETS_FILE}", self.path.parent / "obj" / ASSETS_FILE)
         return self.evaluation.assets()
+
+    def unsettled_packages(self) -> list[Unsettled]:
+        """The PackageReference and GlobalPackageReference items whose conditions or names leave it unsettled whether
+        the project has such an item: none where one surely applies in a build."""
+        if self.evaluation is None:
+            return []
+        builds = [self.build(label) for label in self.evaluation.labels()]
+        if any(build.packages for build in builds):
+            return []
+        kinds = ("PackageReference", "GlobalPackageReference")
+        return [
+            entry
+            for build in builds
+            for entry in build.unsettled
+            if entry.operation == "Include" and entry.kind in kinds
+        ]
+
+    def restore_style(self) -> str | None:
+        """The `$(RestoreProjectStyle)` the project's files leave, which the SDK sets to PackageReference: one of the
+        two styles the reader knows, `""` where no file sets it, and None for any other value or one the reader cannot
+        settle. An import the reader did not read is already reported, so the value it may have set is taken as the one
+        the project starts with."""
+        if self.evaluation is None:
+            return ""
+        state = self.evaluation.outer.state
+        initial = PACKAGE_REFERENCE if self.style == "sdk" else ""
+        values = [value for value in state.get(STYLE_PROPERTY) if value is not None or not state.opaque] or [initial]
+        value = values[0] if len(values) == 1 else None
+        styles = {ordinal_fold(style): style for style in ("", PACKAGE_REFERENCE, PACKAGES_CONFIG_STYLE)}
+        return None if value is None else styles.get(ordinal_fold(value.strip()))
 
 
 def assembly_name(evaluation: ProjectEvaluation, reports: list[Unreadable]) -> str:
