@@ -34,14 +34,15 @@ Both records hold release tags only, as release_tags.py defines them, and a read
 releases, whatever order a record lists its reads in: an area's last read and a page's are those of the latest
 release, and NEXT and SUBJECT name the earliest of them.
 
-An area holding more than MAX_FILES_PER_READER files is split between readers by directory: one brief per part, no
-part above that size, and a directory split only when it alone holds more than a part. A twin sweep gives each reader
-FIXES_PER_READER fixes, in the order they merged, and more each when that would need more than MAX_TWIN_READERS
-readers, so the readers stay bounded and every fix is still read. A removed line is searched for when it is at least
-MIN_CONSTRUCT_CHARS long once stripped, holds a letter or digit, is no Python import, and is not added back elsewhere
-in the fix, a line longer than GREP_PATTERN_BYTES bytes of UTF-8 searched by its first part that long and matched
-whole; a brief lists at most MAX_CONSTRUCT_LINES of them and MAX_HITS places. A release, rotation, guidance, or twins
-run reads the open milestones and, for rotation, the next milestone's open issues through gh, from the checkout
+An area holding more than MAX_FILES_PER_READER files, or more than MAX_BYTES_PER_READER bytes, is split between readers
+by directory: one brief per part, no part above either limit, and a directory split only when it alone is above one. A
+file above the byte limit by itself is a part of its own, whose brief asks for it in consecutive parts. A twin sweep
+gives each reader FIXES_PER_READER fixes, in the order they merged, and more each when that would need more than
+MAX_TWIN_READERS readers, so the readers stay bounded and every fix is still read. A removed line is searched for when
+it is at least MIN_CONSTRUCT_CHARS long once stripped, holds a letter or digit, is no Python import, and is not added
+back elsewhere in the fix, a line longer than GREP_PATTERN_BYTES bytes of UTF-8 searched by its first part that long and
+matched whole; a brief lists at most MAX_CONSTRUCT_LINES of them and MAX_HITS places. A release, rotation, guidance, or
+twins run reads the open milestones and, for rotation, the next milestone's open issues through gh, from the checkout
 audited.
 
 Every line is one fact:
@@ -112,7 +113,7 @@ import ast
 import contextlib
 import re
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
@@ -164,8 +165,10 @@ RECORD_PATH = ".claude/skills/audit-repository/references/rotation.json"
 RECORD_LOCK = "records.lock"
 # What each command records with --record, as its refusal of the main checkout names it.
 RECORDED = {"rotation": "the rotation area", "guidance": "the guidance audit"}
-# The most files one reader is given; a larger area is split between readers by directory.
+# The most files one reader is given, and the most bytes of them, about 200,000 tokens, so that what a brief asks to be
+# read whole fits what its reader can hold; a larger area is split between readers by directory.
 MAX_FILES_PER_READER = 60
+MAX_BYTES_PER_READER = 800_000
 # Every briefs directory starts with this, directly in the temporary directory; remove-briefs deletes no other.
 BRIEFS_PREFIX = "audit-repository-"
 # The file a run writes in its briefs directory before any brief, naming the directory; remove-briefs deletes only a
@@ -678,9 +681,24 @@ def changes(git: GitClient, repository: Path, base: str, head: str) -> list[Chan
 
 
 def tracked_files(git: GitClient, repository: Path, head: str) -> list[str]:
-    return [
-        path for path in git_output(git, repository, ["ls-tree", "-r", "-z", "--name-only", head]).split("\0") if path
-    ]
+    """Every path of a commit's tree, whichever folder of the checkout `repository` is."""
+    listing = git_output(git, repository, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", head])
+    return [path for path in listing.split("\0") if path]
+
+
+def file_sizes(git: GitClient, repository: Path, commit: str) -> dict[str, int]:
+    """Each path of a commit's tree with its size in bytes, in the tree's order; a submodule, which holds no file here,
+    has none. AuditError names a listing of another shape."""
+    listing = git_output(git, repository, ["ls-tree", "-r", "-z", "--long", "--full-tree", commit])
+    refused = AuditError(f"git ls-tree printed a listing this cannot read: {reason_line(listing)}")
+    sizes = {}
+    for record in nul_fields(listing, "git ls-tree", 1):
+        described, tab, path = record.partition("\t")
+        fields = described.split()
+        if not tab or len(fields) != 4:
+            raise refused
+        sizes[path] = 0 if fields[1] == "commit" else whole_number.read(fields[3], refused)
+    return sizes
 
 
 # --- GitHub ---------------------------------------------------------------------------------------
@@ -1047,6 +1065,12 @@ def common_sections(area: Area) -> list[str]:
         "both. Run the code or its test when reading cannot settle it. A suspicion you cannot confirm goes under "
         "Unconfirmed, never under Findings.",
         "",
+        "## After each confirmed finding",
+        "",
+        "Do not stop at the first instance: read on for the next one in the rest of the same function, in the command "
+        "it is paired with, and in every other reader and writer of the same record. Report each as a finding of its "
+        "own, and say in the first one's evidence which of these you read.",
+        "",
         "## Report",
         "",
         "Report these sections in this order:",
@@ -1060,19 +1084,39 @@ def common_sections(area: Area) -> list[str]:
     return lines
 
 
-def part_note(part: int, parts: int) -> list[str]:
-    """What a reader of one part of a split area is told; nothing for an area one reader reads."""
-    if parts == 1:
-        return []
-    return [
-        "",
-        f"This brief is part {part} of {parts} of the area, split by directory: other readers read the other parts, "
-        "so read the files listed here.",
-    ]
+@dataclass(frozen=True)
+class Part:
+    """Which of an area's `of` briefs one is, and the bytes of its one file when that file alone is over the limit."""
+
+    number: int = 1
+    of: int = 1
+    oversized: int | None = None
+
+
+WHOLE_AREA = Part()
+
+
+def part_note(part: Part) -> list[str]:
+    """What a reader of one part of a split area, or of a file over the limit, is told; nothing for an area one reader
+    reads."""
+    lines = []
+    if part.of > 1:
+        lines += [
+            "",
+            f"This brief is part {part.number} of {part.of} of the area, split by directory: other readers read the "
+            "other parts, so read the files listed here.",
+        ]
+    if part.oversized is not None:
+        lines += [
+            "",
+            f"Its one file is larger than one reader is given, {part.oversized} bytes: read it in consecutive parts, "
+            "to its last line, and note what you find in each before you read the next.",
+        ]
+    return lines
 
 
 def release_brief(
-    area: Area, files: list[Change], base: str, base_commit: str, head: str, part: int = 1, parts: int = 1
+    area: Area, files: list[Change], base: str, base_commit: str, head: str, part: Part = WHOLE_AREA
 ) -> str:
     lines = [
         f"# Release audit: {area.title}",
@@ -1086,7 +1130,7 @@ def release_brief(
         "describe it; "
         f"`git log --oneline {base_commit}..{head} -- <file>` names the pull requests that changed it. A deleted file "
         "(D) is read through its diff and whatever still refers to it.",
-        *part_note(part, parts),
+        *part_note(part),
         "",
         "Ask whether the release keeps what it says: each change does what its issue and its upgrade note say, no "
         "contract or document contradicts the code it describes, every changed behavior has its test, and every grant "
@@ -1103,7 +1147,7 @@ def release_brief(
 
 
 def rotation_brief(
-    area: Area, files: list[str], head: str, carried: Sequence[Issue] = (), part: int = 1, parts: int = 1
+    area: Area, files: list[str], head: str, carried: Sequence[Issue] = (), part: Part = WHOLE_AREA
 ) -> str:
     lines = [
         f"# Rotation audit: {area.title}",
@@ -1113,7 +1157,7 @@ def rotation_brief(
         "",
         f"This area is read whole: every file below as it is at {head}, not only what changed lately. Read each one "
         "beside the contracts, documents, and tests that describe it, and any carried issues named after this brief.",
-        *part_note(part, parts),
+        *part_note(part),
         "",
         "Ask whether the area keeps what it says: no contract or document contradicts the code it describes, every "
         "behavior a document promises has its test, and nothing is left that no caller reaches.",
@@ -1134,26 +1178,55 @@ def parent_of(path: str) -> str:
     return path.rpartition("/")[0]
 
 
-def split_for_readers(paths: list[str]) -> list[list[str]]:
-    """An area's files in parts of at most MAX_FILES_PER_READER, as even as whole directories allow: files of one
-    directory stay in one part unless the directory alone holds more than a part does. One part when they fit."""
-    if len(paths) <= MAX_FILES_PER_READER:
-        return [paths]
-    size = -(-len(paths) // -(-len(paths) // MAX_FILES_PER_READER))
+def split_for_readers(sizes: Mapping[str, int]) -> list[list[str]]:
+    """An area's files, each with its size in bytes, in parts of at most MAX_FILES_PER_READER files and
+    MAX_BYTES_PER_READER bytes, but for a file over that many alone, which is a part by itself. Files of one directory
+    stay in one part unless the directory alone is over a limit. One part when they fit."""
+    if len(sizes) <= MAX_FILES_PER_READER and sum(sizes.values()) <= MAX_BYTES_PER_READER:
+        return [list(sizes)]
     # Grouped by directory before packing, since a subdirectory's files can sort between its parent's.
     by_directory: dict[str, list[str]] = {}
-    for path in sorted(paths):
+    for path in sorted(sizes):
         by_directory.setdefault(parent_of(path), []).append(path)
-    groups = [
-        files[start : start + size] for _, files in sorted(by_directory.items()) for start in range(0, len(files), size)
-    ]
     parts: list[list[str]] = []
-    for group in groups:
-        if parts and len(parts[-1]) + len(group) <= size:
-            parts[-1].extend(group)
-        else:
-            parts.append(group)
+    for _, files in sorted(by_directory.items()):
+        for group in packed([[path] for path in files], sizes):
+            pack(parts, group, sizes)
     return parts
+
+
+def packed(groups: Sequence[list[str]], sizes: Mapping[str, int]) -> list[list[str]]:
+    """The groups joined in order, each to the one before it while both limits hold."""
+    joined: list[list[str]] = []
+    for group in groups:
+        if joined and fits_one_reader([*joined[-1], *group], sizes):
+            joined[-1].extend(group)
+        else:
+            joined.append(list(group))
+    return joined
+
+
+def pack(parts: list[list[str]], group: list[str], sizes: Mapping[str, int]) -> None:
+    """Add a group to the first part with room for it, or as a part of its own."""
+    for part in parts:
+        if fits_one_reader([*part, *group], sizes):
+            part.extend(group)
+            return
+    parts.append(group)
+
+
+def fits_one_reader(paths: Sequence[str], sizes: Mapping[str, int]) -> bool:
+    return len(paths) <= MAX_FILES_PER_READER and sum(sizes[path] for path in paths) <= MAX_BYTES_PER_READER
+
+
+def numbered_parts(area: Area, sizes: Mapping[str, int]) -> list[tuple[str, Part, list[str]]]:
+    """Each brief's name, which part of the area it is, and its files."""
+    parts = split_for_readers(sizes)
+    numbered = []
+    for number, (name, paths) in enumerate(zip(brief_names(area, len(parts)), parts, strict=True), start=1):
+        size = sum(sizes[path] for path in paths)
+        numbered.append((name, Part(number, len(parts), size if size > MAX_BYTES_PER_READER else None), paths))
+    return numbered
 
 
 def brief_names(area: Area, parts: int) -> list[str]:
@@ -1748,16 +1821,18 @@ def release(
     lines += milestone_lines(milestones[0] if milestones else None, milestones[1] if len(milestones) > 1 else None)
     sentence = f"Found by the release audit of the changes since {base}, at commit {short(head)}, on {today()}."
     lines += [f"PROVENANCE {json_text(sentence)}", *guidance_lines()]
+    # A deleted file is read through its diff, which holds it as the base does.
+    sizes = file_sizes(git, repository, base_commit) | file_sizes(git, repository, head)
     briefs: list[tuple[str, str]] = []
     for area in AREAS:
         if not by_area[area.name]:
             continue
         status = {change.path: change.status for change in by_area[area.name]}
-        parts = split_for_readers(list(status))
+        parts = numbered_parts(area, {path: sizes[path] for path in status})
         lines.append(f"READERS {area.name} {len(parts)}")
-        for number, (name, paths) in enumerate(zip(brief_names(area, len(parts)), parts, strict=True), start=1):
+        for name, part, paths in parts:
             files = [Change(status[path], path) for path in paths]
-            briefs.append((name, release_brief(area, files, base, base_commit, head, number, len(parts))))
+            briefs.append((name, release_brief(area, files, base, base_commit, head, part)))
     return lines + (write_briefs(briefs) if briefs else [])
 
 
@@ -1780,7 +1855,7 @@ def rotation(
     lines.append(f"NEXT {area.name}")
     if record is not None:
         return [*lines, append_entry(git, repository, top, entries, Entry(today().isoformat(), record, area.name))]
-    files = [file for file in tracked_files(git, repository, head) if area_of(file) is area]
+    files = {file: size for file, size in file_sizes(git, repository, head).items() if area_of(file) is area}
     if not files:
         raise AuditError(f"HEAD tracks no file of the {area.name} area, so its reader would read nothing")
     released = released_tag(git, repository, head)
@@ -1794,13 +1869,11 @@ def rotation(
         f"Found by the rotation audit{after}, the {area.name} area read whole at commit {short(head)}, on {today()}."
     )
     lines += [f"PROVENANCE {json_text(sentence)}", *guidance_lines()]
-    parts = split_for_readers(files)
+    parts = numbered_parts(area, files)
     lines.append(f"READERS {area.name} {len(parts)}")
-    briefs = [
-        (name, rotation_brief(area, paths, head, carried, number, len(parts)))
-        for number, (name, paths) in enumerate(zip(brief_names(area, len(parts)), parts, strict=True), start=1)
-    ]
-    return lines + write_briefs(briefs)
+    return lines + write_briefs(
+        [(name, rotation_brief(area, paths, head, carried, part)) for name, part, paths in parts]
+    )
 
 
 def guidance(

@@ -160,6 +160,13 @@ INTRODUCED = (
 )
 
 
+LOOK_ON = (
+    "Do not stop at the first instance: read on for the next one in the rest of the same function, in the command it "
+    "is paired with, and in every other reader and writer of the same record. Report each as a finding of its own, "
+    "and say in the first one's evidence which of these you read."
+)
+
+
 def assert_questions(test: unittest.TestCase, brief: str) -> None:
     """That a release or rotation brief asks each question in its own section, between the kinds of drift and the
     advice on confirming a finding, each block ended by a blank line, and asks a finding to name the question that
@@ -178,6 +185,10 @@ def assert_questions(test: unittest.TestCase, brief: str) -> None:
         ]
     )
     test.assertIn(block + "\n## Before you report a finding\n", brief)
+    # A defect's twin is most often beside it, and a reader that reports the first one stops short of the second.
+    look_on = markdown_section(brief, "## After each confirmed finding")
+    assert look_on is not None
+    test.assertEqual(LOOK_ON, look_on.strip())
     test.assertIn("- **question**: the question that found it, by its name, or none.", brief)
 
 
@@ -1072,14 +1083,14 @@ class MilestoneTests(Fixture):
 class ReaderSplitTests(AuditTestCase):
     def test_an_area_that_fits_one_reader_is_one_part_in_its_own_order(self) -> None:
         paths = [f"z/{index}.md" for index in range(audit.MAX_FILES_PER_READER)][::-1]
-        self.assertEqual([paths], audit.split_for_readers(paths))
+        self.assertEqual([paths], audit.split_for_readers(dict.fromkeys(paths, 1)))
 
     def test_a_larger_area_splits_by_directory_into_parts_no_larger_than_one_reader_reads(self) -> None:
         paths = [f"docs/{index:02}.md" for index in range(40)]
         paths += [f"tests/deployer/{index:02}.py" for index in range(70)]
         paths += [f"tools/{index:02}.py" for index in range(30)]
-        parts = audit.split_for_readers(paths)
-        self.assertEqual(sorted(paths), [path for part in parts for path in part])
+        parts = audit.split_for_readers(dict.fromkeys(paths, 1))
+        self.assertEqual(sorted(paths), sorted(path for part in parts for path in part))
         self.assertTrue(all(len(part) <= audit.MAX_FILES_PER_READER for part in parts), [len(p) for p in parts])
         homes = [{audit.parent_of(path) for path in part} for part in parts]
         # docs and tools each fit a part, so each stays in one; only tests/deployer, larger than a part, is split.
@@ -1091,10 +1102,34 @@ class ReaderSplitTests(AuditTestCase):
         root = [".editorconfig", ".gitattributes", ".gitignore"]
         paths = [*root, *(f".github/workflows/{index:02}.yml" for index in range(70))]
         paths += [f".claude/skills/{index:02}.md" for index in range(20)]
-        parts = audit.split_for_readers(paths)
+        parts = audit.split_for_readers(dict.fromkeys(paths, 1))
         self.assertGreater(len(parts), 1)
         self.assertEqual(sorted(paths), sorted(path for part in parts for path in part))
         self.assertEqual(1, sum(any(path in root for path in part) for part in parts), parts)
+
+    def test_few_files_split_where_their_bytes_are_more_than_one_reader_is_given(self) -> None:
+        # Two files that fill a reader to the byte stay together, and one byte more splits them.
+        half = audit.MAX_BYTES_PER_READER // 2
+        fits = {"a/one.py": half, "a/two.py": audit.MAX_BYTES_PER_READER - half}
+        self.assertEqual([["a/one.py", "a/two.py"]], audit.split_for_readers(fits))
+        over = fits | {"a/two.py": fits["a/two.py"] + 1}
+        self.assertEqual([["a/one.py"], ["a/two.py"]], audit.split_for_readers(over))
+
+    def test_a_file_larger_than_a_reader_is_given_is_a_part_alone_and_no_other_part_is_over(self) -> None:
+        most = audit.MAX_BYTES_PER_READER
+        sizes = {"a/big.md": most + 1, "a/small.md": 1, "b/empty.md": 0, "b/full.md": most, "c/last.md": 1}
+        parts = audit.split_for_readers(sizes)
+        self.assertEqual(sorted(sizes), sorted(path for part in parts for path in part))
+        over = [part for part in parts if sum(sizes[path] for path in part) > most]
+        self.assertEqual([["a/big.md"]], over)
+        # An empty file fits beside any other, but never beside the one that is over on its own.
+        self.assertIn(["b/empty.md", "b/full.md"], parts)
+
+    def test_a_directory_goes_to_the_first_reader_with_room_for_it(self) -> None:
+        # Packed in order alone, the small folders on each side of the large one would each be a reader's whole brief.
+        most = audit.MAX_BYTES_PER_READER
+        sizes = {"a/small.md": 1, "b/full.md": most, "c/small.md": 1}
+        self.assertEqual([["a/small.md", "c/small.md"], ["b/full.md"]], audit.split_for_readers(sizes))
 
 
 class SplitTests(Fixture):
@@ -1110,6 +1145,51 @@ class SplitTests(Fixture):
         self.assertIn("This brief is part 1 of 2 of the area", briefs["code-review-1"])
         self.assertIn('- A `"skills/review-prs/scripts/new tool.py"`', briefs["code-review-1"])
         self.assertIn('- M `"tools/skill_evals.py"`', briefs["code-review-2"])
+
+    def test_a_release_area_splits_by_the_sizes_at_head_and_a_deleted_file_s_at_the_base(self) -> None:
+        # docs/old guide.md, 4 bytes at the base and deleted since, and README.md, 16 bytes at HEAD.
+        for most, parts in ((20, 1), (19, 2)):
+            with self.subTest(most=most), mock.patch.object(audit, "MAX_BYTES_PER_READER", most):
+                code, lines = self.run_main("release", "--since", "v0.1.0")
+                self.assertEqual(0, code, lines)
+                self.assertIn(f"READERS infrastructure {parts}", lines)
+
+    def test_a_rotation_area_splits_by_size_and_a_file_over_the_limit_is_read_in_parts(self) -> None:
+        write(self.root, {"tools/skill_evals.py": "x" * 200 + "\n"})
+        self.commit("a large file")
+        with mock.patch.object(audit, "MAX_BYTES_PER_READER", 100):
+            code, lines = self.run_main("rotation")
+        self.assertEqual(0, code)
+        self.assertIn("READERS code-review 2", lines)
+        alone = "larger than one reader is given, 201 bytes: read it in consecutive parts, to its last line"
+        briefs = self.briefs(lines)
+        self.assertEqual(
+            [["tools/skill_evals.py"]],
+            [listed_paths(text, "## Files") for text in briefs.values() if alone in text],
+        )
+
+    def test_a_rotation_from_a_folder_of_the_checkout_briefs_the_whole_area(self) -> None:
+        code, lines = self.run_main("rotation", repository=self.root / "tools")
+        self.assertEqual(0, code)
+        self.assertIn("FILES 4", lines)
+
+    def test_a_tree_listing_of_another_shape_ends_the_run(self) -> None:
+        for listing in (
+            "100644 blob abc 12 no-tab\0",
+            "100644 blob abc twelve\tREADME.md\0",
+            "100644 blob\tREADME.md\0",
+        ):
+            with self.subTest(listing=listing):
+                client = mock.Mock()
+                client.output.return_value = listing
+                with self.assertRaisesRegex(audit.AuditError, "^git ls-tree printed a listing this cannot read: "):
+                    audit.file_sizes(client, self.root, "HEAD")
+
+    def test_a_submodule_has_no_size_to_read(self) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{head},vendor")
+        git(self.root, "commit", "--quiet", "-m", "a submodule")
+        self.assertEqual(0, audit.file_sizes(GitClient(), self.root, "HEAD")["vendor"])
 
 
 class DuplicateTests(Fixture):
