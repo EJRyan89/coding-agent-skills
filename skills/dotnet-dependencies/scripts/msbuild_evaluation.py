@@ -727,6 +727,7 @@ class Evaluation:
             self.state = final
 
     def resolve(self, placed: Placed) -> Resolved:
+        """A placed item as this build reads it: no name, metadata, or unsettled Exclude where it does not apply."""
         if placed.element is None:
             return Resolved(placed, (), True, {})
         decision: Decision = True
@@ -864,12 +865,11 @@ def merged_steps(builds: list[Build]) -> list[Step]:
                     metadata[name] = value
                     unsettled.pop(name, None)
         pending = list(unsettled.items())
-        applying = [item for _, item in present if item.decision is not False]
-        if any(item.exclude_unsettled for item in applying):
+        if any(item.exclude_unsettled for _, item in present):
             pending.append((EXCLUDE, ""))
         names = chosen.names
         if names is not None and chosen.placed.operation == "Include":
-            names = tuple(dict.fromkeys(name for item in applying for name in item.names or ()))
+            names = tuple(dict.fromkeys(name for _, item in present for name in item.names or ()))
         steps.append(Step(chosen.placed, names, decision, metadata, pending, framework or present[0][0]))
     return steps
 

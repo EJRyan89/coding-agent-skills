@@ -21,8 +21,8 @@ forward slashes:
                   outside the examined tree, a file a link on its way leads outside it, naming the link and its
                   target, more than 40 links on its way, or a link whose target cannot be read, a link the search
                   lists that leads outside it, a condition, name, metadata value, or AssemblyName they cannot
-                  settle, an Import not read, an item inside a Target, a config's redirects for assemblies whose
-                  versions no file read states, or a folder the search for projects does
+                  settle, an Import not read, an item inside a Target, a config's redirects for assemblies the
+                  project reaches at no version its own references state, or a folder the search for projects does
                   not enter, a junction, a symbolic link, a nested checkout, one it cannot list, or the one its
                   bound stopped it at; its facts are missing
     SDK_NOT_ASKED <project> <reason>                         the walk may not have read the restore's assets file
@@ -1551,12 +1551,13 @@ def reaching_keys(start: Iterable[str], dependents: dict[str, list[str]]) -> fro
 
 @dataclass(frozen=True)
 class Reached:
-    """Something a project reaches, with how it was first reached."""
+    """Something a project reaches, with how it was first reached and the names of the assemblies it is or brings."""
 
     kind: str
     name: str
     version: str
     first_hop: str
+    assemblies: tuple[str, ...]
 
 
 # The hop, the target a package hop is resolved in, and the project a project hop enters, with how it enters it.
@@ -1602,7 +1603,8 @@ def reaches(graph: Graph, project: Project, framework: str) -> list[Reached]:
             flows = flows and (child[1].root is not None or start.root is None)
         key = (kind if kind != "framework" else "assembly", ordinal_fold(name), version)
         if key not in found or (flows and not found[key][1]):
-            found[key] = (Reached(kind, name, version, first), flows)
+            assemblies = (name,) if target is None else shipped_assemblies(target, name)
+            found[key] = (Reached(kind, name, version, first, assemblies), flows)
         if child is not None:
             entered_project, visit = child
             visit_key = (graph.key(entered_project.file.path), visit.framework, visit.root is not None)
@@ -1864,12 +1866,17 @@ def why_all_query(graph: Graph, narrowed: Path, out: Emitter) -> None:
     out.line("SUMMARY", len(rows))
 
 
+def shipped_assemblies(target: Target, package: str) -> tuple[str, ...]:
+    """The assemblies a package gives under one target: those its restore or its unpacked folder shows, none for one
+    that ships none, and the package id where neither was read or a folder passed over may hold them."""
+    node = target.node(package)
+    return (package,) if node is None or node.assemblies is None else node.assemblies
+
+
 def resolved_assemblies(graph: Graph, project: Project, target: Target) -> list[tuple[str, str, str, str]]:
     """Each assembly the project's references resolve to under one target: name, kind, version, and what brings it in.
-    A package's assemblies are those its restore or its unpacked folder shows, none for one that ships none, and the
-    package id where neither was read or a folder passed over may hold them; the package closure is the target's own (a
-    restore records what flows in through project references too), with the first hop that brings each package in where
-    the graph walk finds one."""
+    The package closure is the target's own (a restore records what flows in through project references too), with the
+    first hop that brings each package in where the graph walk finds one."""
     found: list[tuple[str, str, str, str]] = []
     for assembly in target.assemblies:
         kind = "reference" if assembly.hint_path else "framework"
@@ -1885,10 +1892,8 @@ def resolved_assemblies(graph: Graph, project: Project, target: Target) -> list[
     for direct in target.direct:
         packages.setdefault(ordinal_fold(direct.id), (direct.id, direct.version or ""))
     for fold, (package, version) in packages.items():
-        node = target.node(package)
-        names = (package,) if node is None or node.assemblies is None else node.assemblies
         via = first_hops.get((fold, version)) or hop_text(("package", package, version))
-        found += [(name, "package", version or "-", via) for name in names]
+        found += [(name, "package", version or "-", via) for name in shipped_assemblies(target, package)]
     return found
 
 
@@ -1957,14 +1962,14 @@ def at_odds(items: list[Want]) -> bool:
 
 
 REDIRECTS_UNCHECKED = (
-    "no file read states the version of these assemblies {project} references, so whether their redirects are stale is "
-    "not checked: {redirects}"
+    "no Reference of {project} states the version of these assemblies, which it reaches, so whether their redirects "
+    "are stale is not checked: {redirects}"
 )
 
 
 def redirect_lines(graph: Graph, project: Project, out: Emitter) -> int:
     """Check each binding redirect against the assembly versions the project references; return the stale count. Those
-    for an assembly referenced at no stated version, such as one a package or a referenced project brings in, are named
+    for an assembly it references at no stated version, or that a package or any project it reaches brings in, are named
     on one UNREADABLE line for each config."""
     stale = 0
     unchecked: dict[str, list[str]] = {}
@@ -1973,8 +1978,12 @@ def redirect_lines(graph: Graph, project: Project, out: Emitter) -> int:
         for target in project.targets
         for name, _, _, _ in resolved_assemblies(graph, project, target)
     }
-    children = [graph.project_at(reference) for target in project.targets for reference in target.project_refs]
-    referenced |= {ordinal_fold(child.file.assembly_name) for child in children if child is not None}
+    referenced |= {
+        ordinal_fold(name)
+        for target in project.targets
+        for item in reaches(graph, project, target.framework)
+        for name in item.assemblies
+    }
     _, assemblies = references_of(project.targets, graph.key)
     for redirect in project.file.redirects:
         fold = ordinal_fold(redirect.name)

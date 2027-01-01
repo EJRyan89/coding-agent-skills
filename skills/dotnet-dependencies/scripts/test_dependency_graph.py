@@ -3071,8 +3071,9 @@ SOLUTION_ROWS: list[tuple[str, Callable[[Path], object], object]] = [
             [
                 "UNREADABLE",
                 "Stra\xdfe/Web.config",
-                "no file read states the version of these assemblies Stra\xdfe/Stra\xdfe.csproj references, so whether "
-                "their redirects are stale is not checked: Lantern.Strasse to 9.9.9.9, LANTERN.CAF\xc9 to 1.0.0.0",
+                "no Reference of Stra\xdfe/Stra\xdfe.csproj states the version of these assemblies, which it reaches, "
+                "so whether their redirects are stale is not checked: "
+                "Lantern.Strasse to 9.9.9.9, LANTERN.CAF\xc9 to 1.0.0.0",
             ],
             ["SUMMARY", "3", "0"],
         ],
@@ -7089,7 +7090,11 @@ class PackageSourceTests(Fixture):
                 self.assertEqual((FROM_CONFIG, []), self.answer(project, config=True))
 
     def test_a_restore_left_by_a_project_nuget_no_longer_restores_is_not_read(self) -> None:
-        for name, body in (("nothing to restore", ""), ("a packages.config gone", restore_style("PackagesConfig"))):
+        for name, body in (
+            ("nothing to restore", ""),
+            ("a packages.config gone", restore_style("PackagesConfig")),
+            ("a style no file settles", restore_style("$(Elsewhere)")),
+        ):
             with self.subTest(name):
                 self.assertEqual((("direct", []), []), self.answer(old_format_project(body), config=False))
 
@@ -7337,6 +7342,19 @@ class ShippedAssemblyTests(Fixture):
                 found = [[name, "package", "1.0.0"]]
                 self.assertEqual(expected.get(name, found), self.where(self.root / "repo", name))
 
+    def test_a_package_whose_assemblies_a_folder_passed_over_may_hold_stands_for_one_of_its_id(self) -> None:
+        self.write("repo/App.csproj", LEGACY_APP_PROJECT)
+        self.write("repo/packages.config", packages_config(("Hides", "1.0.0")))
+        self.write("repo/packages/Hides.1.0.0/Hides.nuspec", plain_nuspec("Hides", "1.0.0", "Inner"))
+        # The search takes a folder holding a .git entry for a nested checkout, and enters none.
+        self.write("repo/packages/Hides.1.0.0/lib/net472/.git", "")
+        self.write("repo/packages/Hides.1.0.0/lib/net472/Hides.dll", "")
+        folder = self.root / "repo"
+        self.assertEqual([["Hides", "package", "1.0.0"]], self.where(folder, "Hides"))
+        code, rows = self.run_main("why", "Inner", "--root", str(folder))
+        chain = "Hides (v1.0.0) > Inner (v1.0.0)"
+        self.assertEqual((0, [["App.csproj", "-", "Inner", "graph", chain]]), (code, self.lines(rows, "PATH")))
+
     def test_a_redirect_left_for_a_package_that_ships_no_assembly_is_unreferenced(self) -> None:
         folder = self.restored(Meta={})
         self.write("repo/App/app.config", redirects_config(("Meta", "1.0.0.0")))
@@ -7362,8 +7380,8 @@ class UncheckedRedirectTests(Fixture):
             ("Gone", "3.0.0.0"),
         )
         reason = (
-            "no file read states the version of these assemblies App.csproj references, so whether their redirects "
-            "are stale is not checked: System.Net.Http to 9.0.0.0, Outer to 1.0.0.0"
+            "no Reference of App.csproj states the version of these assemblies, which it reaches, so whether their "
+            "redirects are stale is not checked: System.Net.Http to 9.0.0.0, Outer to 1.0.0.0"
         )
         self.assertEqual([["app.config", reason]], self.lines(rows, "UNREADABLE"))
         self.assertEqual([["App.csproj", "app.config", "Gone", "3.0.0.0"]], self.lines(rows, "REDIRECT_UNREFERENCED"))
@@ -7378,6 +7396,50 @@ class UncheckedRedirectTests(Fixture):
         unchecked = self.lines(rows, "UNREADABLE")
         self.assertEqual(["App/app.config"], [row[0] for row in unchecked])
         self.assertTrue(unchecked[0][1].endswith("not checked: our.lib to 1.0.0.0"), unchecked)
+
+    def redirects_of_app(self, *names: str) -> tuple[list[str], list[str]]:
+        """The assemblies App's redirects name that `conflicts` leaves unchecked, and those it calls unreferenced."""
+        self.write("App/app.config", redirects_config(*((name, "2.0.0.0") for name in names)))
+        _, rows = self.run_main(
+            "conflicts", "--project", str(self.root / "App" / "App.csproj"), "--root", str(self.root)
+        )
+        unchecked = [row[1].split("not checked: ")[1] for row in self.lines(rows, "UNREADABLE")]
+        listed = [item.removesuffix(" to 2.0.0.0") for line in unchecked for item in line.split(", ")]
+        return listed, [row[2] for row in self.lines(rows, "REDIRECT_UNREFERENCED")]
+
+    def test_a_redirect_for_what_any_project_it_reaches_brings_in_is_unchecked(self) -> None:
+        above = '<ItemGroup><ProjectReference Include="..\\{0}\\{0}.csproj" /></ItemGroup>'
+        own = '<ItemGroup><Reference Include="Deep, Version=2.0.0.0" /><Reference Include="System.Web" /></ItemGroup>'
+        self.write("App/App.csproj", old_format_project(above.format("Lib")))
+        self.write("Lib/Lib.csproj", old_format_project(above.format("Base") + ASKS_FOR_OUTER))
+        name = property_group("<AssemblyName>Our.Base</AssemblyName>")
+        self.write("Base/Base.csproj", old_format_project(name + own))
+        self.write("Base/packages.config", packages_config(("Ships", "1.0.0"), ("Meta", "1.0.0")))
+        self.write("packages/Ships.1.0.0/Ships.nuspec", plain_nuspec("Ships", "1.0.0"))
+        self.write("packages/Ships.1.0.0/lib/net472/Shipped.dll", "")
+        self.write("packages/Meta.1.0.0/Meta.nuspec", plain_nuspec("Meta", "1.0.0"))
+        reached = ["Lib", "our.base", "Outer", "Deep", "System.Web", "Shipped"]
+        self.assertEqual((reached, ["Ships", "Meta", "Gone"]), self.redirects_of_app(*reached, "Ships", "Meta", "Gone"))
+
+    def test_a_restored_project_reaches_a_referenced_one_under_the_framework_its_restore_resolved(self) -> None:
+        lib = property_group("<TargetFrameworks>net472;net8.0</TargetFrameworks>") + "<ItemGroup>{}</ItemGroup>"
+        either = "".join(
+            f"<Reference Include=\"{name}\" Condition=\"'$(TargetFramework)' == '{framework}'\" />"
+            for name, framework in (("Old.Only", "net472"), ("New.Only", "net8.0"))
+        )
+        base = '<ProjectReference Include="..\\Base\\Base.csproj" />'
+        self.write(
+            "App/App.csproj",
+            sdk_style_project('<ItemGroup><ProjectReference Include="..\\Lib\\Lib.csproj" /></ItemGroup>'),
+        )
+        self.write("Lib/Lib.csproj", sdk_project(lib.format(either + base)))
+        self.write("Base/Base.csproj", sdk_style_project(""))
+        target = {"Lib/1.0.0": entry(NET472, "Base/1.0.0"), "Base/1.0.0": entry(NET472)}
+        assets = restored_project(self.root, "App", {NET472: target}, {}, ("Lib",))
+        self.write("App/obj/project.assets.json", assets)
+        built = {framework: {"Base/1.0.0": entry(NET472)} for framework in (NET472, NET8)}
+        self.write("Lib/obj/project.assets.json", restored_project(self.root, "Lib", built, {}, ("Base",)))
+        self.assertEqual((["Base", "Old.Only"], ["New.Only"]), self.redirects_of_app("Base", "Old.Only", "New.Only"))
 
     def test_a_config_whose_every_redirect_is_checked_has_no_such_line(self) -> None:
         code, rows = self.conflicts('<Reference Include="Known, Version=2.0.0.0" />', ("Known", "2.0.0.0"))

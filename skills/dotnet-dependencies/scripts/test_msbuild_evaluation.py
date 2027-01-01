@@ -1024,6 +1024,26 @@ class ItemNameTests(unittest.TestCase):
                 self.assertEqual(expected or ["Alpha", "Beta"], [item.id for item in file.packages])
                 self.assertEqual(reported, len(file.unsettled))
 
+    def test_with_no_restore_a_build_an_include_does_not_apply_in_gives_it_no_name_and_no_report(self) -> None:
+        properties = (
+            "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>"
+            "<Named Condition=\"'$(TargetFramework)' == 'net8.0'\">Alpha</Named>"
+            "<Named Condition=\"'$(TargetFramework)' == 'net9.0'\">Beta</Named>"
+            "<Skipped>Gone</Skipped><Skipped Condition=\"'$(TargetFramework)' == 'net9.0'\">*</Skipped>"
+        )
+        only = "Version=\"1.0.0\" Condition=\"'$(TargetFramework)' == 'net8.0'\""
+        for attributes in ('Include="$(Named)"', 'Include="Alpha" Exclude="$(Skipped)"'):
+            with self.subTest(attributes):
+                file = self.read(f"<PackageReference {attributes} {only} />", properties)
+                self.assertEqual((["Alpha"], []), ([item.id for item in file.packages], file.unsettled))
+
+    def test_an_item_its_exclude_leaves_out_is_not_reported_for_a_condition_it_cannot_settle(self) -> None:
+        item = '<PackageReference Include="Beta" Exclude="{}" Condition="\'$(CI)\' == \'true\'" />'
+        for exclude, expected in (("Beta", []), ("Gone", ["Beta"])):
+            with self.subTest(exclude):
+                build = self.read(item.format(exclude)).build("net8.0")
+                self.assertEqual(([], expected), (build.packages, [entry.name for entry in build.unsettled]))
+
     def test_an_item_excluded_inside_a_target_is_not_named(self) -> None:
         body = '<PackageReference Include="Alpha;Beta" Exclude="beta" />'
         file = self.read(f'</ItemGroup><Target Name="Late"><ItemGroup>{body}</ItemGroup></Target><ItemGroup>')
