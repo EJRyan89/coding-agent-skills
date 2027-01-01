@@ -463,8 +463,8 @@ def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugi
 
 
 # The `claude plugin` commands a user document gives that no function builds, since no run here starts one:
-# each works on a plugin a user already has.
-UNBUILT_PLUGIN_COMMANDS = ("configure", "uninstall", "update")
+# each works on a plugin a user already has. `configure` comes with --json, since without it no saved value is printed.
+UNBUILT_PLUGIN_COMMANDS = (("configure", "--json"), ("uninstall",), ("update",))
 
 
 @pytest.mark.parametrize("document", ["docs/installation.md", ".claude-plugin/README.md"])
@@ -479,7 +479,7 @@ def test_a_user_documents_plugin_install_is_what_the_plugin_canarys_builders_bui
     assert added in given
     assert installed in given
     identifier = installed[3]
-    unbuilt = [["claude", "plugin", command, identifier] for command in UNBUILT_PLUGIN_COMMANDS]
+    unbuilt = [["claude", "plugin", command, identifier, *flags] for command, *flags in UNBUILT_PLUGIN_COMMANDS]
     assert [command for command in given if command not in (added, installed, *unbuilt)] == []
     # Claude Code's own command takes the same words, and asks for the option.
     assert f"/{' '.join(added[1:])}" in lines
