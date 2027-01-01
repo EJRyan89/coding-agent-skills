@@ -826,7 +826,6 @@ def evaluate_worktree(
     entry: dict[str, Any] = {"path": tree.path, "branch": tree.branch, "action": "keep", "detail": ""}
     if is_protected(tree.branch or "", tree.path, policy or cleanup_policy.configured()):
         entry["action"] = "protected"
-        return entry
     if tree.prunable and tree.branch is None:
         entry["detail"] = "its folder is gone"
         if unheld(services, root, tree.head):
@@ -834,6 +833,8 @@ def evaluate_worktree(
                 f" and no branch or tag holds its commit {tree.head[:12]}; put a branch on it, or bring the folder "
                 "back and run git worktree repair in it, then sweep again"
             )
+        return entry
+    if entry["action"] == "protected":
         return entry
     try:
         changed = dirty_count(services, tree.path)
@@ -2475,7 +2476,7 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
         f"{entry['path']} ({entry['detail']})"
         for entry in plan["worktrees"]
         if entry["branch"] is None
-        and entry["action"] in ("keep", "ask")
+        and (entry["action"] in ("keep", "ask") or (entry["action"] == "protected" and entry["detail"]))
         and not any(same_path(entry["path"], path) for path in removed_paths)
     ]
     orphans = [

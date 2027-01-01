@@ -137,9 +137,10 @@ class PrunedRecordTests(SweepFixture):
     """A worktree whose folder is gone leaves Git's record of it as the only name of a commit made on its detached
     HEAD, which a prune would drop."""
 
-    def moved_worktree(self, *options: str) -> str:
-        """The commit made in a worktree whose folder is then moved, as by hand or with an unmounted drive."""
-        tree = self.root / "moved wt"
+    def moved_worktree(self, *options: str, area: str = "") -> str:
+        """The commit made in a worktree, in the folder `area` when given, whose folder is then moved, as by hand or
+        with an unmounted drive."""
+        tree = self.root / area / "moved wt"
         git(self.clone, "worktree", "add", "--quiet", *options, str(tree), "main")
         made = self.commit(tree, "made in the worktree")
         tree.rename(self.root / "elsewhere")
@@ -177,6 +178,16 @@ class PrunedRecordTests(SweepFixture):
                 code, lines = self.sweep()
                 self.assertEqual((0, 0), (code, self.recorded()), lines)
                 (self.root / "elsewhere").rename(self.root / f"done {name}")
+
+    def test_a_protected_worktree_s_record_names_its_commit_too_and_stays_protected(self) -> None:
+        made = self.moved_worktree("--detach", area="release")
+        code, lines = self.sweep()
+        self.assertEqual((0, 1), (code, self.recorded()), lines)
+        self.assertEqual(["cleaned"], [line.split("\t")[2] for line in lines if line.startswith("REPO\t")])
+        summary = self.summary(self.blocks(lines)["my repo"])
+        self.assertIn("  Protected worktrees:     1 (preserved)", summary)
+        self.assertIn("  Detached (kept):         1 — ", summary)
+        self.assertIn(f"no branch or tag holds its commit {made[:12]}; put a branch on it", summary)
 
     def test_a_record_kept_beside_it_is_named_by_its_missing_folder_alone(self) -> None:
         held = self.root / "held wt"

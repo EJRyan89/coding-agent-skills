@@ -108,6 +108,24 @@ class ShallowTests(SweepFixture):
         self.assertIn(f"topic ({why})", summary)
         self.assertEqual(start, self.tip("topic"))
 
+    def test_another_branch_with_commits_of_its_own_stays_and_is_not_called_diverged(self) -> None:
+        git(self.clone, "branch", "--quiet", "topic", "origin/topic")
+        made = self.commit_locally("topic")
+        _, summary = self.swept()
+        self.assertEqual(made, self.tip("topic"))
+        self.assertEqual("", summary, "the repository is quiet: nothing was moved, and nothing diverged")
+
+    def test_another_branch_kept_back_by_its_worktree_s_changes_gives_no_number(self) -> None:
+        git(self.clone, "branch", "--quiet", "topic", "origin/topic")
+        start = self.tip("topic")
+        tree = self.root / "topic wt"
+        git(self.clone, "worktree", "add", "--quiet", str(tree), "topic")
+        (tree / "new.txt").write_text("new\n", encoding="utf-8")
+        self.advance_remotely("topic")
+        _, summary = self.swept()
+        self.assertRegex(summary, r"  Fast-forward skipped:    1 — topic \(worktree .* has 1 uncommitted change\)")
+        self.assertEqual(start, self.tip("topic"))
+
     def test_a_pull_request_it_cannot_match_is_unverified_with_why_and_the_branch_stays(self) -> None:
         git(self.clone, "switch", "--quiet", "-c", "amended")
         (self.clone / "file.txt").write_text("work\n", encoding="utf-8")

@@ -391,7 +391,7 @@ class CheckoutFailureTests(unittest.TestCase):
                 self.assertEqual(worktrees.Checkout(Path("/a"), Path("/a")), worktrees.checkout_of(Path(folder)))
 
     def counted_row(
-        self, head: str, answer: git_client.GitResult, shallow: str = "false"
+        self, head: str, answer: git_client.GitResult | git_client.GitError, shallow: str = "false"
     ) -> tuple[worktrees.Row, list[object]]:
         """The row list shows for a worktree whose count git answers with answer, in a clone that is shallow or not, and
         each count asked for."""
@@ -405,6 +405,8 @@ class CheckoutFailureTests(unittest.TestCase):
                 if arguments == ["rev-parse", "--is-shallow-repository"]:
                     return git_client.GitResult(0, f"{shallow}\n", "")
                 calls.append((directory == str(hub), tuple(arguments)))
+                if isinstance(answer, git_client.GitError):
+                    raise answer
                 return answer
 
             with (
@@ -482,6 +484,12 @@ class CheckoutFailureTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 row, _ = self.counted_row("abc", answer)
                 self.assertEqual(("unknown", "?", "?"), (row.state, row.ahead, row.behind))
+
+    def test_list_stops_on_a_count_git_never_answered(self) -> None:
+        unanswered = git_client.GitError("git rev-list did not finish", kind="timeout")
+        with self.assertRaises(git_client.GitError) as raised:
+            self.counted_row("abc", unanswered)
+        self.assertIs(unanswered, raised.exception)
 
 
 class GitProgramTests(unittest.TestCase):
