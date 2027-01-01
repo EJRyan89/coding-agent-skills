@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import diff_paths
+from conditions import read_files
 
 SCRIPT = Path(__file__).resolve().parent / "untested_functions.py"
 
@@ -1091,6 +1092,43 @@ def outer():
         tested = {**files, "tests/test_b.py": "from b import helper, run_check\n"}
         self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(tested, tested, extra=block))
 
+    def test_a_script_github_gives_no_patch_for_opens_the_route_naming_it(self) -> None:
+        note = "GitHub gives no patch for this file's changed lines\n"
+
+        def block(path: str) -> str:
+            return f"diff --git a/{path} b/{path}\n"
+
+        def line(path: str) -> str:
+            return (
+                f'PATCH_LEFT_OUT "{path}": GitHub gives no patch for it, so no definition in it was read; read it '
+                "under SOURCE_ROOT\n"
+            )
+
+        quiet = dict.fromkeys(("app/a.py", "tests/test_a.py", "tests/fixtures/a.py", "docs/a.md"), "x = 1\n")
+        self.assertEqual(
+            (0, "UNTESTED 0 given=0\n", line("app/a.py")),
+            self.run_condition(quiet, quiet, extra=block("app/a.py") + note),
+        )
+        # Beside another script's entry, it comes first.
+        before = {**quiet, "app/service.py": SERVICE}
+        after = {**quiet, "app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0")}
+        code, out, written = self.run_condition(before, after, extra=block("app/a.py") + note)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith(line("app/a.py") + "\nUNTESTED app/service.py:4 "), written)
+        # A test, a fixture, a file that is no script, and a deletion hold no definition to list.
+        for closes in (
+            *(block(path) + note for path in ("tests/test_a.py", "tests/fixtures/a.py", "docs/a.md")),
+            block("app/gone.py") + "deleted file mode 100644\n" + note,
+        ):
+            with self.subTest(closes=closes):
+                self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(quiet, quiet, extra=closes))
+        # A copy is read whole instead, and so has no such line.
+        copied = {"app/a.py": SERVICE, "app/b.py": SERVICE}
+        move = "diff --git a/app/a.py b/app/b.py\ncopy from app/a.py\ncopy to app/b.py\n"
+        code, out, written = self.run_condition(copied, copied, extra=move + note)
+        self.assertEqual((0, "UNTESTED 2 given=2\n"), (code, out))
+        self.assertNotIn("PATCH_LEFT_OUT", written)
+
     def test_a_script_whose_block_holds_no_hunk_and_is_no_copy_is_never_read(self) -> None:
         # A mode change or a binary modification changes no definition, so its head is never parsed: one ast cannot
         # read gives no UNPARSED entry.
@@ -1379,11 +1417,9 @@ class BaseTextTests(unittest.TestCase):
                 root = Path(folder)
                 (root / "tools").mkdir()
                 (root / "tools" / "x.ps1").write_text(head, encoding="utf-8")
-                changes, refused = untested_functions.read_diff(
-                    diff_of({"tools/x.ps1": base}, {"tools/x.ps1": head}), root
-                )
+                files, refused = read_files(diff_of({"tools/x.ps1": base}, {"tools/x.ps1": head}), root)
                 self.assertEqual([], refused)
-                [change] = changes
+                [change] = untested_functions.read_diff(files)
                 rebuilt, held = untested_functions.base_text(change, head)
                 self.assertEqual(base, rebuilt)
                 lines = base.split("\n")

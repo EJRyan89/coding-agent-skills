@@ -67,6 +67,11 @@ is neither read nor listed, and gets a `REFUSED <path>: a path that could name a
 definition in it was read; judge it from the diff` line instead, which opens the route, so a route never closes over
 a file whose definitions no one read.
 
+A changed script at the head that is no suite, fixture, or copy, whose changed lines GitHub gives no patch for, has no
+hunk to say which definitions changed, so it gets a `PATCH_LEFT_OUT <file>: GitHub gives no patch for it, so no
+definition in it was read; <where>` line after the REFUSED ones, within their bound, where `<where>` is as
+conditions.left_out_lines says. It opens the route too.
+
 A hunk header whose line number is not a whole number whole_number reads ends it with `FAILED ValueError: the hunk
 header ... gives no line number`.
 
@@ -102,7 +107,7 @@ a changed script the diff leaves at the head with no exclusion recorded for it, 
 Prints `UNTESTED <found> given=<n>`, counting every entry.
 
 Exit status:
-  0  it wrote entries or REFUSED lines, which opens the route
+  0  it wrote entries, REFUSED lines, or PATCH_LEFT_OUT lines, which opens the route
   1  every changed file was read, and every changed definition is named by a test and converts no call site, or
      none changed, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
@@ -136,9 +141,11 @@ from conditions import (
     FIXTURES,
     OUTPUT_VARIABLE,
     SCRIPT_SUFFIXES,
+    FileDiff,
     MissingEvidence,
     glob_matcher,
     is_suite,
+    left_out_lines,
     read_files,
     refusal_line,
     require_snapshot,
@@ -274,11 +281,10 @@ def _hunks(lines: list[str]) -> Iterator[tuple[int, list[str]]]:
         yield first, lines[start:]
 
 
-def read_diff(text: str, root: Path) -> tuple[list[FileChange], list[str]]:
-    """Each file the diff changes and leaves at the head, in diff order, with the lines it adds and the lines it
-    removes, read through conditions.read_files, and each path that refused."""
+def read_diff(files: list[FileDiff]) -> list[FileChange]:
+    """Each of a diff's files it gives lines of or copies, and leaves at the head, in diff order, with the lines it
+    adds and the lines it removes."""
     changes: list[FileChange] = []
-    files, refused = read_files(text, root)
     for file in files:
         # A copy GitHub gives no patch for has no lines, but is still a file the change adds, read whole below.
         if file.new is None or file.head is None or not (file.lines or file.copied_from):
@@ -287,7 +293,12 @@ def read_diff(text: str, root: Path) -> tuple[list[FileChange], list[str]]:
         for first, hunk_lines in _hunks(list(file.lines)):
             _read_hunk(change, first, hunk_lines)
         changes.append(change)
-    return changes, refused
+    return changes
+
+
+def _holds_definitions(path: str) -> bool:
+    """Whether the route lists a changed file's definitions: a script that is neither a suite nor a fixture."""
+    return path.endswith(SCRIPT_SUFFIXES) and not path.startswith(FIXTURES) and not is_suite(path)
 
 
 def _read_hunk(change: FileChange, line_number: int, lines: list[str]) -> None:
@@ -953,11 +964,7 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
     consulted and could not read, with the reason. A changed script the snapshot lacks without a recorded exclusion,
     a link to nothing included, raises MissingEvidence naming it as not held, and one of another kind, or that a stat
     cannot examine, raises it naming that."""
-    changes = [
-        change
-        for change in files
-        if change.path.endswith(SCRIPT_SUFFIXES) and not change.path.startswith(FIXTURES) and not is_suite(change.path)
-    ]
+    changes = [change for change in files if _holds_definitions(change.path)]
     if not changes:
         return []
     excluded = snapshot_exclusions(root)
@@ -1026,13 +1033,19 @@ def _run() -> int:
         return FAILURE_STATUS
     require_snapshot(arguments.source_root)
     diff = file_presence.read_regular(Path(os.environ[DIFF_VARIABLE])).decode("utf-8", errors="replace")
-    changes, refused = read_diff(diff, arguments.source_root)
+    files, refused = read_files(diff, arguments.source_root)
     unreadable: dict[str, str] = {}
-    found = entries(arguments.source_root, changes, unreadable)
+    found = entries(arguments.source_root, read_diff(files), unreadable)
     unread = [f"UNREADABLE {json_writer.dumps(path)}: {reason}" for path, reason in sorted(unreadable.items())]
     unread.extend(refusal_line(path, "no definition in it was read") for path in refused)
+    # A copy is read whole instead, so every definition it holds is listed or tested.
+    unpatched = [
+        file for file in files if file.new is not None and file.copied_from is None and _holds_definitions(file.new)
+    ]
+    left_out = left_out_lines(unpatched, arguments.source_root, "no definition in it was read")
+    unread.extend(left_out)
     print(f"UNTESTED {len(found)} given={min(len(found), MAX_ENTRIES)}")
-    if not found and not refused:
+    if not found and not refused and not left_out:
         return 1
     Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, unread).encode("utf-8"))
     return 0

@@ -5,8 +5,8 @@ the reviewer judges each against the token's row in docs/design.md, in whatever 
 
 A review runs it as a specialists manifest's condition. Its environment names the pull request's unified diff in
 CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It reads the diff, in any file, and of
-the snapshot `--source-root` names only the paths its manifest records leaving out, and those only when the diff holds
-a copy, below.
+the snapshot `--source-root` names only the paths its manifest records leaving out, and whether it holds a file GitHub
+gave no patch for, and those only when the diff holds a copy or such a file, below.
 
 Each run of a file's consecutive added lines is read as one text, so a sentence wrapped across comment lines is read
 whole, each character in Unicode's compatibility form, NFKC, and each invisible character flat_text's `invisible` names,
@@ -52,10 +52,14 @@ judge it from the diff` line, first in the file, at most unified_diff.UNREAD_BYT
 files not read` line for the rest, counted toward MAX_FILE_BYTES; it opens the route as a mention does, so no file
 name keeps a line about the token from the reviewer.
 
+A changed file at the head that is no copy, whose changed lines GitHub gives no patch for, gets a `PATCH_LEFT_OUT
+<file>: GitHub gives no patch for it, so no line it adds was read; <where>` line after the REFUSED ones, within their
+bound, where `<where>` is as conditions.left_out_lines says. It opens the route too.
+
 Prints `MENTIONS <found> given=<n>`.
 
 Exit status:
-  0  it wrote at least one mention, COPY line, or REFUSED line, which opens the route
+  0  it wrote at least one mention, COPY line, REFUSED line, or PATCH_LEFT_OUT line, which opens the route
   1  every changed file was read, no added line mentions the token, and the diff copies no file, which closes the
      route
   2  a usage error or a last line FAILED <reason>, which fails the review
@@ -81,6 +85,7 @@ from conditions import (
     FAILURE_STATUS,
     OUTPUT_VARIABLE,
     FileDiff,
+    left_out_lines,
     refusal_line,
     run_condition,
     snapshot_exclusions,
@@ -125,6 +130,8 @@ MAX_MENTIONS = 60
 MAX_LINE_CHARACTERS = 300
 # The condition file's bound, under the CONDITION_FILE_BYTES a review gives a reviewer, so the OMITTED line survives.
 MAX_FILE_BYTES = 30 * 1024
+# What a REFUSED or PATCH_LEFT_OUT line says of its file.
+NO_LINE_READ = "no line it adds was read"
 
 
 @dataclass(frozen=True)
@@ -243,9 +250,9 @@ def copies(files: list[FileDiff], excluded: dict[str, str]) -> list[str]:
 
 def render(found: list[Mention], copied: list[str] | None = None, refused: str = "") -> tuple[str, int, int]:
     """The condition file, how many mentions it gives, and how many COPY lines: `refused`, the bounded lines naming
-    each changed file it refused, first, then each COPY line of `copied`, then each mention's line and its quoted
-    text, in turn, while MAX_MENTIONS and MAX_FILE_BYTES, which `refused` counts toward, allow, then an OMITTED line
-    counting the copies and mentions left out."""
+    each changed file it refused or had no patch for, first, then each COPY line of `copied`, then each mention's line
+    and its quoted text, in turn, while MAX_MENTIONS and MAX_FILE_BYTES, which `refused` counts toward, allow, then an
+    OMITTED line counting the copies and mentions left out."""
     entries = list(copied or [])
     for mention in found[:MAX_MENTIONS]:
         run = f"(added lines {mention.first}-{mention.last})"
@@ -279,11 +286,14 @@ def _run() -> int:
     # The snapshot's recorded exclusions are read only when the diff holds a copy, the one entry they change.
     held = any(file.copied_from is not None for file in files)
     found, copied = mentions(files), copies(files, snapshot_exclusions(arguments.source_root) if held else {})
-    if not found and not copied and not refused:
+    # A copy has its COPY line, and a deleted file adds no line.
+    added_to = [file for file in files if file.new is not None and file.copied_from is None]
+    unread = [refusal_line(path, NO_LINE_READ) for path in refused]
+    unread.extend(left_out_lines(added_to, arguments.source_root, NO_LINE_READ))
+    if not found and not copied and not unread:
         print("MENTIONS 0 given=0")
         return 1
-    unread = unread_lines([refusal_line(path, "no line it adds was read") for path in refused])
-    written, given, copies_given = render(found, copied, unread)
+    written, given, copies_given = render(found, copied, unread_lines(unread))
     if copied:
         print(f"COPIES {len(copied)} given={copies_given}")
     print(f"MENTIONS {len(found)} given={given}")

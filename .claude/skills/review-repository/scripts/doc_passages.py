@@ -39,6 +39,11 @@ looked for; judge it from the diff` line instead, listed first, at most unified_
 `OMITTED <n> more files not read` line for the rest, which opens the route as a passage does, so a route never closes
 over a file whose names no one looked for.
 
+A changed or deleted script that is no suite, fixture, or copy, whose changed lines GitHub gives no patch for, gives
+only the names its path holds, so it gets a `PATCH_LEFT_OUT <file>: GitHub gives no patch for it, so only its file name
+was looked for; <where>` line after the REFUSED ones, within their bound, where `<where>` is as
+conditions.left_out_lines says. It opens the route too.
+
 A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy block,
 holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch, where the checkout's
 diff gives every line of it as added. So a Python copy's top-level functions and classes, but a suite's, are read
@@ -73,7 +78,8 @@ so an absent snapshot never reads as a change no document names.
 Prints `PASSAGES <found> given=<n> excluded=<n>`.
 
 Exit status:
-  0  it wrote passages, statements, excluded documents, COPY lines, or REFUSED lines, which opens the route
+  0  it wrote passages, statements, excluded documents, COPY lines, REFUSED lines, or PATCH_LEFT_OUT lines, which
+     opens the route
   1  every changed file was read, every document it searches was read and none names what changed or states what
      it removed, and every Python copy was read whole, or the diff names nothing to look for, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
@@ -105,6 +111,7 @@ from conditions import (
     MissingEvidence,
     glob_matcher,
     is_suite,
+    left_out_lines,
     read_files,
     refusal_line,
     require_snapshot,
@@ -341,6 +348,19 @@ def names_to_find(files: list[FileDiff], head_text: Callable[[FileDiff], str | N
     return list(names.values())
 
 
+def unpatched_scripts(files: list[FileDiff]) -> list[FileDiff]:
+    """The scripts a diff changes or deletes that could give names or statements beside their path's, had GitHub given
+    their patch. A copy is read whole instead, and removes nothing."""
+    return [
+        file
+        for file in files
+        if file.copied_from is None
+        and file.path.endswith(SCRIPT_SUFFIXES)
+        and not is_suite(file.path)
+        and not file.path.startswith(FIXTURES)
+    ]
+
+
 def unread_copies(files: list[FileDiff], excluded: dict[str, str]) -> list[str]:
     """A COPY line for each Python copy the snapshot leaves out, `excluded` its recorded exclusions, in diff order:
     its definitions cannot be read whole, so only those its hunks add, remove, or change were looked for, or none when
@@ -501,16 +521,17 @@ def render(
     excluded: list[tuple[str, str]],
     hits: list[StatedLine] | None = None,
     copies: list[str] | None = None,
-    refused: list[str] | None = None,
+    unread: list[str] | None = None,
 ) -> str:
-    """The file the route's reviewer reads: each changed file `refused` names, within their own bound, then each
+    """The file the route's reviewer reads: the lines of `unread` naming each changed file it refused or had
+    no patch for, within their own bound, then each
     document the snapshot leaves out, first so no bound cuts one, then each copy the snapshot leaves out, unbounded
     for the same reason, then each stated line given and how many past its bound were not, then each passage given
     and how many past its bound were not."""
     hits = hits or []
     blocks = []
-    if refused:
-        blocks.append(unread_lines([refusal_line(path, "no name in it was looked for") for path in refused]))
+    if unread:
+        blocks.append(unread_lines(unread))
     if excluded:
         blocks.append(
             "".join(
@@ -571,9 +592,11 @@ def _run() -> int:
         print(f"STATEMENTS {len(hits)} given={min(len(hits), MAX_STATEMENTS)}")
     if copies:
         print(f"COPIES {len(copies)}")
-    if not found and not excluded and not hits and not copies and not refused:
+    unread = [refusal_line(path, "no name in it was looked for") for path in refused]
+    unread.extend(left_out_lines(unpatched_scripts(files), arguments.source_root, "only its file name was looked for"))
+    if not found and not excluded and not hits and not copies and not unread:
         return 1
-    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits, copies, refused).encode("utf-8"))
+    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits, copies, unread).encode("utf-8"))
     return 0
 
 

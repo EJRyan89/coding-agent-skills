@@ -63,6 +63,7 @@ from review_specialists import (
     symbolic_links,
 )
 from review_vocabularies import CoverageGapReason, DispatchMode
+from unified_diff import PATCH_LEFT_OUT_NOTE
 
 GIT_STATUS_ALLOWED = {
     "ensure_local_commit": (
@@ -243,6 +244,8 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
     A left-out document takes the binary line whatever its status, so `_document_diffs` gives what text it can, save a
     Word document that changes lines, which is no binary. The listing does not tell a rename or a copy whose bytes
     changed from one whose bytes did not, so an unchanged document is left out and extracted too.
+    Any other left-out file's block ends with PATCH_LEFT_OUT_NOTE, so a reader of the diff alone tells it from a file
+    with no changed line.
     """
     blocks: list[str] = []
     omitted: dict[str, int | None] = {}
@@ -263,6 +266,8 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
             )
         elif _takes_binary_line(entry):
             lines.append(_binary_line(before, after))
+        elif entry["changes"]:
+            lines.append(PATCH_LEFT_OUT_NOTE)
         if entry["changes"] and not patch:
             omitted[new] = entry["additions"]
         elif not patch and document_format(new) is not None and _takes_binary_line(entry):

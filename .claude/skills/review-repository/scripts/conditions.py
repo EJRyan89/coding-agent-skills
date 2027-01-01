@@ -171,6 +171,34 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     return placed, refused
 
 
+def left_out_lines(files: list[FileDiff], root: Path, unread: str) -> list[str]:
+    """The line a condition writes for its reviewer for each of `files` whose changed lines GitHub gives no patch for,
+    saying what of it went `unread` and where the snapshot at `root` holds it, or why no line of it can be read: the
+    reviewer is never sent to a file that is not there. The snapshot's manifest is read only when there is one."""
+    left_out = [file for file in files if file.left_out]
+    excluded = snapshot_exclusions(root) if left_out else {}
+    return [
+        f"PATCH_LEFT_OUT {json_writer.dumps(file.path)}: GitHub gives no patch for it, so {unread}; "
+        f"{_where_to_read(file, root, excluded)}"
+        for file in left_out
+    ]
+
+
+def _where_to_read(file: FileDiff, root: Path, excluded: dict[str, str]) -> str:
+    """Where the reviewer reads a changed file under SOURCE_ROOT, or why it cannot."""
+    reason: str | None
+    if file.head is None:
+        reason = "the change deletes it"
+    elif file.path in excluded:  # even where a file answers at the path, as a name-collision's kept spelling does
+        reason = f"the snapshot leaves it out ({excluded[file.path]})"
+    elif refusal := file_presence.refusal_reason(file.head):
+        reason = f"the snapshot's file {refusal}"
+    else:
+        place = file.head.relative_to(root.resolve()).as_posix()
+        return "read it under SOURCE_ROOT" + ("" if place == file.path else f" at {json_writer.dumps(place)}")
+    return f"{reason}, so no line of it can be read"
+
+
 def glob_matcher(pattern: str) -> Exclusion:
     """Whether a snapshot-relative path matches one glob, ignoring case, as a whole path, as a lazy snapshot matches a
     route's `reads`.

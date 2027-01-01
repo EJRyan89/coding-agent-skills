@@ -400,6 +400,49 @@ class ConditionTests(unittest.TestCase):
                     self.run_condition(diff),
                 )
 
+    def test_a_script_github_gives_no_patch_for_opens_the_route_naming_it(self) -> None:
+        note = "GitHub gives no patch for this file's changed lines\n"
+        self.document("docs/guide.md", "Run `report_tool.py`.\n")
+        for path in ("tools/quiet_tool.py", "tools/new_tool.py", "tools/report_tool.py", "tests/test_quiet.py"):
+            self.document(path, "x = 1\n")
+
+        def line(path: str, where: str = "read it under SOURCE_ROOT") -> str:
+            return (
+                f'PATCH_LEFT_OUT "{path}": GitHub gives no patch for it, so only its file name was looked for; '
+                f"{where}\n"
+            )
+
+        gone = "the change deletes it, so no line of it can be read"
+        closed = "PASSAGES 0 given=0 excluded=0\n"
+        for block, written in (
+            ("a/tools/quiet_tool.py b/tools/quiet_tool.py\n", line("tools/quiet_tool.py")),
+            (
+                "a/tools/old_tool.py b/tools/new_tool.py\nrename from tools/old_tool.py\nrename to tools/new_tool.py\n",
+                line("tools/new_tool.py"),
+            ),
+            # What a deleted script defined and printed went unread too.
+            ("a/tools/gone_tool.py b/tools/gone_tool.py\ndeleted file mode 100644\n", line("tools/gone_tool.py", gone)),
+        ):
+            with self.subTest(block=block):
+                self.assertEqual((0, closed, written), self.run_condition(f"diff --git {block}{note}"))
+        status, stdout, written = self.run_condition(
+            f"diff --git a/tools/report_tool.py b/tools/report_tool.py\n{note}"
+        )
+        self.assertEqual((0, "PASSAGES 1 given=1 excluded=0\n"), (status, stdout))
+        self.assertTrue(
+            written.startswith(line("tools/report_tool.py") + "\nPASSAGE docs/guide.md:1 names report_tool.py"), written
+        )
+        self.output.unlink()
+        # A suite, a fixture, and a document give no name or statement but their path's; a copy is read whole.
+        for closes in (
+            "a/tests/test_quiet.py b/tests/test_quiet.py\n",
+            "a/tests/fixtures/x.py b/tests/fixtures/x.py\n",
+            "a/docs/guide.md b/docs/guide.md\n",
+            "a/tools/quiet_tool.py b/tools/new_tool.py\ncopy from tools/quiet_tool.py\ncopy to tools/new_tool.py\n",
+        ):
+            with self.subTest(closes=closes):
+                self.assertEqual((1, closed, ""), self.run_condition(f"diff --git {closes}{note}"))
+
     def test_a_copy_with_no_patch_looks_for_the_new_names(self) -> None:
         # As code-review-core's files_diff writes a copy GitHub's files API gives no patch for: only its copy lines
         # name it, so a reader of the rename lines alone passed over it.

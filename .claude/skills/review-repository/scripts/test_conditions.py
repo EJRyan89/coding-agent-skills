@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -111,6 +112,71 @@ class ReadFilesTests(unittest.TestCase):
     def test_a_diff_naming_no_file_reads_no_manifest(self) -> None:
         (self.root / "source-snapshot.json").write_text('{"held": []}', encoding="utf-8")
         self.assertEqual(([], []), conditions.read_files("", self.root))
+
+
+class LeftOutTests(unittest.TestCase):
+    """The line naming each file whose patch GitHub left out sends the reviewer only to a file the snapshot holds."""
+
+    NOTE = "GitHub gives no patch for this file's changed lines\n"
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "snapshot"
+        self.root.mkdir()
+
+    def lines(self, diff: str) -> list[str]:
+        files, _ = conditions.read_files(diff, self.root)
+        return conditions.left_out_lines(files, self.root, "no line it adds was read")
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def test_each_file_is_named_with_where_to_read_it_or_why_no_line_of_it_can_be_read(self) -> None:
+        place = "source-snapshot-text/dot-claude/skills/demo/scripts/tool.py"
+        excluded = {"docs/big.md": "file-size-limit", ".claude/settings.json": "agent-instruction"}
+        held = {".claude/skills/demo/scripts/tool.py": place}
+        self.write("source-snapshot.json", json.dumps({"excluded_paths": excluded, "held": held}))
+        for path in ("tools/kept.py", "tools/new.py", "docs/big.md", place):  # big.md as another spelling's file
+            self.write(path, "x\n")
+        (self.root / "vendor").mkdir()
+        named = "GitHub gives no patch for it, so no line it adds was read; "
+        unread = ", so no line of it can be read"
+        for header, line in (
+            ("a/tools/kept.py b/tools/kept.py\n", f'"tools/kept.py": {named}read it under SOURCE_ROOT'),
+            (
+                "a/tools/old.py b/tools/new.py\nrename from tools/old.py\nrename to tools/new.py\n",
+                f'"tools/new.py": {named}read it under SOURCE_ROOT',
+            ),
+            (
+                "a/.claude/skills/demo/scripts/tool.py b/.claude/skills/demo/scripts/tool.py\n",
+                f'".claude/skills/demo/scripts/tool.py": {named}read it under SOURCE_ROOT at "{place}"',
+            ),
+            (
+                "a/docs/big.md b/docs/big.md\n",
+                f'"docs/big.md": {named}the snapshot leaves it out (file-size-limit){unread}',
+            ),
+            (
+                "a/tools/lost.py b/tools/lost.py\n",
+                f'"tools/lost.py": {named}the snapshot\'s file is missing{unread}',
+            ),
+            ("a/vendor b/vendor\n", f'"vendor": {named}the snapshot\'s file is not a file{unread}'),
+            (
+                "a/tools/gone.py b/tools/gone.py\ndeleted file mode 100644\n",
+                f'"tools/gone.py": {named}the change deletes it{unread}',
+            ),
+        ):
+            with self.subTest(header=header):
+                self.assertEqual([f"PATCH_LEFT_OUT {line}"], self.lines(f"diff --git {header}{self.NOTE}"))
+
+    def test_a_file_whose_patch_is_there_gets_no_line_and_none_reads_no_manifest(self) -> None:
+        self.write("tools/kept.py", "x\n")
+        files, _ = conditions.read_files("diff --git a/tools/kept.py b/tools/kept.py\nold mode 1\n", self.root)
+        self.write("source-snapshot.json", "{not json")
+        self.assertEqual([], conditions.left_out_lines(files, self.root, "nothing"))
 
 
 class SnapshotExclusionTests(unittest.TestCase):

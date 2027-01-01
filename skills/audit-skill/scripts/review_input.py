@@ -26,7 +26,8 @@ within the review's condition timeout.
 Each measurement line is kept by its word's anchor form in ANCHORS: a line naming a file and a line of it is kept when
 the change adds that line, under any of the changed paths the line may open with; one about the frontmatter when the
 change adds a line of it, and a runtime overclaim also when it adds a line of the skill's metadata; one about a whole
-file when the change adds any line of it. A file the change copies or renames counts as added whole. A context line,
+file when the change adds any line of it. A file the change copies or renames counts as added whole, and
+so does one whose changed lines GitHub gives no patch for, since any of its lines may be an added one. A context line,
 such as ALLOWED or TOTAL, is kept beside a kept line of the same skill, and also when the change adds a line to a file
 skill_inventory's FILE line names as the skill's `main` or a `doc`, its Markdown, whose text the reviewer judges from
 the text though no measurement names it; FILE itself is never kept. A word ANCHORS does not name ends that skill's
@@ -466,8 +467,9 @@ def _whole(file: FileDiff) -> bool:
 
 
 def added_in(file: FileDiff) -> Collection[int]:
-    """The lines the change adds to a file: those its hunks add, or every line of one it brings in whole."""
-    return EVERY_LINE if _whole(file) else frozenset(added_lines(file))
+    """The lines the change adds to a file: those its hunks add, or every line of one it brings in whole, or whose
+    changed lines GitHub gives no patch for, any of which may be one the change adds."""
+    return EVERY_LINE if _whole(file) or file.left_out else frozenset(added_lines(file))
 
 
 def _candidates(path: str) -> list[str]:

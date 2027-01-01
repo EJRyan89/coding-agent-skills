@@ -21,6 +21,10 @@ BYTE_ORDER_MARK = "\ufeff"
 # The bytes of the lines naming what a review's condition could not read, an eighth of what a review gives a
 # condition's file, so what the condition found still fits beside them.
 UNREAD_BYTES = 4 * 1024
+# The line code-review-core's `files_diff` ends a file's block with when GitHub's files API counts changed lines in it
+# and gives no patch, without which the block reads as an empty file's or a mode change's. No path or line of content
+# makes one: a path stands after its header's own words, and content after a hunk header.
+PATCH_LEFT_OUT_NOTE = "GitHub gives no patch for this file's changed lines"
 
 
 @dataclass(frozen=True)
@@ -33,6 +37,7 @@ class FileDiff:
     head: Path | None  # where `new` lands in the snapshot, the one place a condition reads the file from
     lines: tuple[str, ...]  # its lines from its first hunk header on, a copy's against its source
     copied_from: str | None = None  # a copy's source, which the change keeps; None for every other file
+    left_out: bool = False  # whether the file has changed lines the diff does not give, as PATCH_LEFT_OUT_NOTE says
 
     @property
     def path(self) -> str:
@@ -50,6 +55,7 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     for the new side alone after a `new file mode` line and the old side alone after a `deleted file mode` one.
     A copy, named by its `copy from` or `copy to` lines, is a file the change adds at its target: its `old` is None,
     and `copied_from` names its source, which stays.
+    A file whose header holds PATCH_LEFT_OUT_NOTE is `left_out`: lines of it changed, though it has none here.
     A file any of whose paths `snapshot_path` refuses, as one that could land outside the snapshot at `root`, is left
     out whole and its path refused, so no condition reads it or names it.
 
@@ -82,7 +88,9 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
             if unsafe not in refused:
                 refused.append(unsafe)
             continue
-        files.append(FileDiff(old, new, None if new is None else landed[new], tuple(lines[first:]), copied_from))
+        head = None if new is None else landed[new]
+        left_out = PATCH_LEFT_OUT_NOTE in lines[:first]
+        files.append(FileDiff(old, new, head, tuple(lines[first:]), copied_from, left_out))
     return files, refused
 
 

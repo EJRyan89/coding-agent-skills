@@ -681,6 +681,26 @@ class MeasureTests(SnapshotCase):
         # Line 12 is no hunk's, but the copy adds the file whole.
         self.assertIn('EXPANDS 12 echo "$HOME"', lines)
 
+    def test_a_file_github_gives_no_patch_for_counts_whole_since_its_changed_lines_are_unknown(self) -> None:
+        note = "GitHub gives no patch for this file's changed lines\n"
+        path = self.skill("demo", DEMO)
+        whole = self.run_input(added_file(path, DEMO))
+        for header, state in (
+            ("", "changed"),
+            ("new file mode 100644\n", "added"),
+            (f"rename from drafts/SKILL.md\nrename to {path}\n", "added"),
+        ):
+            with self.subTest(header=header):
+                old = "drafts/SKILL.md" if "rename" in header else path
+                code, written, stdout = self.run_input(f"diff --git a/{old} b/{path}\n{header}{note}")
+                self.assertEqual((0, whole[2]), (code, stdout))
+                self.assertEqual(whole[1].replace("SKILL skills/demo added", f"SKILL skills/demo {state}"), written)
+        # One that changes no line, or that the change deletes, adds none.
+        for header in ("old mode 100644\nnew mode 100755\n", f"deleted file mode 100644\n{note}"):
+            with self.subTest(header=header):
+                code, written, _ = self.run_input(f"diff --git a/{path} b/{path}\n{header}")
+                self.assertEqual((1, NOTHING_ADDED_LINE), (code, written))
+
     def test_measurement_leaves_out_the_status_line_comparison(self) -> None:
         path = self.skill("demo", DEMO)
         with mock.patch.object(skill_inventory, "scan", wraps=skill_inventory.scan) as scan:

@@ -146,6 +146,7 @@ from review_vocabularies import (
 from review_words import content_words, flat_words
 from snapshot_manifest import SNAPSHOT_HELD, held_sources
 from typed_fields import FieldError, FieldReader
+from unified_diff import PATCH_LEFT_OUT_NOTE
 
 # The condition protocol's variables, which a repository's condition script names on its side of the protocol.
 DUPLICATION_ALLOWED = {
@@ -476,7 +477,12 @@ def patch_fingerprints(
                     kept.append(line)
             elif line.startswith("index "):
                 blob = line.split()[1].rsplit("..", 1)[-1]
-            elif line and not line.startswith(("similarity index ", "dissimilarity index ")):
+            # What GitHub lists of a left-out file stands for its change, so the note that it is one adds nothing.
+            elif (
+                line
+                and line != PATCH_LEFT_OUT_NOTE
+                and not line.startswith(("similarity index ", "dissimilarity index "))
+            ):
                 binary = binary or line.startswith(("Binary files ", "GIT binary patch"))
                 kept.append(line)
         if binary and blob:

@@ -11,8 +11,11 @@ from typing import override
 
 import token_mentions
 from conditions import read_files
+from unified_diff import UNREAD_BYTES
 
 SCRIPT = Path(__file__).resolve().parent / "token_mentions.py"
+# The header line code-review-core's files_diff writes for a file whose patch GitHub's files API left out.
+NOTE = "GitHub gives no patch for this file's changed lines\n"
 
 
 def changed(path: str, start: int, lines: list[str]) -> str:
@@ -379,6 +382,42 @@ class TokenMentionsTests(unittest.TestCase):
                     ),
                     self.run_condition(diff),
                 )
+
+    def test_a_file_github_gives_no_patch_for_opens_the_route_naming_it(self) -> None:
+        self.root.joinpath(".github").mkdir()
+        self.root.joinpath(".github", "ci.yml").write_text("env:\n  GH_TOKEN: x\n", encoding="utf-8")
+        block = "diff --git a/.github/ci.yml b/.github/ci.yml\n"
+        line = (
+            'PATCH_LEFT_OUT ".github/ci.yml": GitHub gives no patch for it, so no line it adds was read; read it under '
+            "SOURCE_ROOT\n"
+        )
+        self.assertEqual((0, "MENTIONS 0 given=0\n", line), self.run_condition(block + NOTE))
+        mentioned = changed("docs/ci.md", 3, ["+Set GH_TOKEN in the job."])
+        status, stdout, written = self.run_condition(mentioned + block + NOTE)
+        self.assertEqual((0, "MENTIONS 1 given=1\n"), (status, stdout))
+        self.assertTrue(written.startswith(line + 'MENTION "docs/ci.md":3 '), written)
+        # A deletion adds no line, a copy has its own line, and a header alone says no line changed.
+        self.output.unlink()
+        for closes in (block + "deleted file mode 100644\n" + NOTE, block + "old mode 100644\nnew mode 100755\n"):
+            self.assertEqual((1, "MENTIONS 0 given=0\n", ""), self.run_condition(closes))
+        copied = "diff --git a/a.md b/b.md\ncopy from a.md\ncopy to b.md\n" + NOTE
+        status, stdout, written = self.run_condition(copied)
+        self.assertEqual((0, "COPIES 1 given=1\nMENTIONS 0 given=0\n"), (status, stdout))
+        self.assertEqual(
+            'COPY "b.md" copied from "a.md": the diff gives no patch for it, so no line of it was read\n', written
+        )
+
+    def test_files_with_no_patch_share_the_refused_paths_bound_and_the_rest_are_counted(self) -> None:
+        name = "x" * 100
+        refused = "".join(changed(f"../{name}{n}.md", 1, ["+text"]) for n in range(5))
+        blocks = "".join(f"diff --git a/{name}{n}.md b/{name}{n}.md\n{NOTE}" for n in range(300))
+        status, _, written = self.run_condition(refused + blocks)
+        self.assertEqual(0, status)
+        given = written.count("PATCH_LEFT_OUT ")
+        self.assertEqual(5, written.count("REFUSED "))
+        self.assertGreater(given, 0)
+        self.assertTrue(written.endswith(f"\nOMITTED {300 - given} more files not read\n"), written[-200:])
+        self.assertLessEqual(len(written.encode("utf-8")), UNREAD_BYTES + 64)
 
     def test_a_refused_path_s_nearest_admitted_form_is_read_for_mentions(self) -> None:
         status, stdout, written = self.run_condition(changed("docs/why.md", 1, ["+The job reads the token."]))
