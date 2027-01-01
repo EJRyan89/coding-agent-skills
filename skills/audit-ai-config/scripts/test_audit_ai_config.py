@@ -9081,12 +9081,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         self.assertEqual(
             [
                 ("INFO", "claude-memory", ".claude/rules/api.md", "Rule scoped to src/api/**/*.ts, lib/**"),
-                (
-                    "WARNING",
-                    "claude-memory",
-                    ".claude/rules/frontend/ui.md",
-                    "paths should be a YAML list of glob patterns, as the memory page gives it",
-                ),
+                ("INFO", "claude-memory", ".claude/rules/frontend/ui.md", "Rule scoped to src/ui/**"),
                 ("INFO", "claude-memory", ".claude/rules/testing.md", "Rule without paths: loads at launch"),
                 ("INFO", "claude-memory", ".claude/rules/titled.md", "Rule without paths: loads at launch"),
                 ("ERROR", "claude-memory", ".claude/rules/zz.md", "Could not read, so the rule was not checked"),
@@ -9101,6 +9096,80 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 }
             ),
         )
+
+    def test_a_comma_separated_paths_string_scopes_a_rule_to_each_of_its_globs(self) -> None:
+        for written in (
+            "src/ui/**, lib/*.ts",
+            "src/ui/**,lib/*.ts  # both",
+            '"src/ui/**, lib/*.ts"',
+            "src/ui/**,\n  lib/*.ts",
+            ">\n  src/ui/**,\n  lib/*.ts",
+        ):
+            with self.subTest(written=written):
+                self.assertEqual(
+                    [("INFO", "claude-memory", ".claude/rules/ui.md", "Rule scoped to src/ui/**, lib/*.ts")],
+                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
+                )
+
+    def test_a_paths_string_with_a_comma_inside_a_group_is_named_whole(self) -> None:
+        # The memory page does not say whether such a comma separates two globs, so neither reading is claimed.
+        unsaid = (
+            "; the memory page does not say how a comma inside braces or brackets is split in a string, so its globs "
+            "are not named; write them as a YAML list"
+        )
+        for written, shown in (
+            ("src/*.{ts,tsx}", '"src/*.{ts,tsx}"'),
+            ("lib/**, src/{{a},b}/**", '"lib/**, src/{{a},b}/**"'),
+            ('"[a,b]*.md"', '"[a,b]*.md"'),
+        ):
+            with self.subTest(written=written):
+                self.assertEqual(
+                    [("INFO", "claude-memory", ".claude/rules/ui.md", f"Rule scoped by the string {shown}{unsaid}")],
+                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
+                )
+        for written, shown in (
+            ("src/*.{ts}, lib/**", "src/*.{ts}, lib/**"),
+            ("'photos \\[2024/**, lib/**'", "photos \\[2024/**, lib/**"),
+            ("a}, lib/**", "a}, lib/**"),
+        ):
+            with self.subTest(written=written):
+                self.assertEqual(
+                    [("INFO", "claude-memory", ".claude/rules/ui.md", f"Rule scoped to {shown}")],
+                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
+                )
+
+    def test_paths_that_name_no_glob_or_hold_an_empty_entry_are_warned_of(self) -> None:
+        message = (
+            "paths should be a YAML list or a comma-separated string of glob patterns, each of them named, as the "
+            "memory page gives it"
+        )
+        empty = ("", '""', "[]", "src/**,", "src/**, , lib/**", '["src/**", ""]')
+        for written in (*empty, "\n  a: b", "|\n  a/**\n  b/**"):
+            with self.subTest(written=written):
+                self.assertEqual(
+                    [("WARNING", "claude-memory", ".claude/rules/ui.md", message)],
+                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
+                )
+
+    def test_a_paths_string_yaml_does_not_read_as_text_is_given_no_scope(self) -> None:
+        for written, reason in (
+            ("**/*.ts", "an alias is not supported"),
+            ("{src,lib}/**", "a flow mapping is not supported"),
+            ("[src/**, {a}]", "a flow sequence item is not a scalar"),
+        ):
+            with self.subTest(written=written):
+                self.assertEqual(
+                    [
+                        (
+                            "WARNING",
+                            "claude-memory",
+                            ".claude/rules/ui.md",
+                            f"The audit could not read paths as YAML text, so the rule's scope was not checked: paths: "
+                            f"{reason}; quote a glob pattern that starts with *, {{, [, or !",
+                        )
+                    ],
+                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
+                )
 
     def test_a_glob_holding_a_comma_reads_as_one_of_a_rule_s_paths(self) -> None:
         rule = '---\npaths:\n  - "src/**/*.{ts, tsx}"\n  - lib/**\n---\n\nUse REST.\n'

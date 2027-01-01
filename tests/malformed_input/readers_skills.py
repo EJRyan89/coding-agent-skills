@@ -322,6 +322,16 @@ def _copilot_frontmatter(path: Path) -> object:
     return values
 
 
+def _rule_paths(path: Path) -> object:
+    """What the audit reports of a rule's scope: a paths value it cannot read, or that names no glob, is a WARNING."""
+    findings = audit_ai_config._claude_rules(path.parents[2])
+    _errors(findings)
+    unread = [finding.message for finding in findings if finding.severity == "WARNING"]
+    if unread:
+        raise Refused("; ".join(unread))
+    return findings
+
+
 def _codex_metadata(path: Path) -> object:
     """What Codex refuses of an audited SKILL.md's metadata: nothing for a file it cannot read, which _validate_skill
     reports."""
@@ -835,6 +845,23 @@ READERS = [
             "bom": UTF8_SIG,
             "nul_bytes": "the body after the frontmatter's closing line is never read",
             "deep_nesting": "a nested mapping is accepted without reading its entries, as the audit reads one",
+        },
+    ),
+    Reader(
+        "audit_ai_config._paths_scope",
+        "frontmatter",
+        b"---\npaths: src/*.ts, docs/*.md\n---\n\nBody.\n",
+        _rule_paths,
+        (Refused,),
+        filename=".claude/rules/example.md",
+        accepts={
+            "bom": UTF8_SIG,
+            "empty": "an empty rule has no paths, so it loads at launch",
+            "no_frontmatter": "a rule with no frontmatter loads at launch",
+            "nul_bytes": "the body after the frontmatter's closing line is never read for paths",
+            "deep_nesting": "a nested mapping under another key is accepted without reading its entries, and the rule "
+            "has no paths",
+            "directory": "a folder is no rule, whatever its name; the rules are the Markdown files below it",
         },
     ),
     Reader(

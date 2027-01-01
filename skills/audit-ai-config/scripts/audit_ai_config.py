@@ -95,6 +95,7 @@ from frontmatter import (
     is_null,
     user_only_value,
 )
+from frontmatter import parse as parse_frontmatter
 from frontmatter import split as split_frontmatter
 from hidden_comments import (
     COMMENT_CLOSER,
@@ -5571,7 +5572,7 @@ def _missing_imports(
 
 def _claude_rules(root: Path) -> list[Finding]:
     """Each rule under .claude/rules, found recursively as the memory page says: unconditional, or scoped by the
-    globs its paths frontmatter lists."""
+    globs its paths frontmatter gives."""
     base = root / CLAUDE_RULES
     try:
         if not folder_at(root, base):
@@ -5594,8 +5595,64 @@ def _claude_rules(root: Path) -> list[Finding]:
     return findings
 
 
+def _comma_in_group(text: str) -> bool:
+    """Whether a comma in a glob text stands inside braces or brackets, a backslash taking the next character as
+    text."""
+    depth = 0
+    escaped = False
+    for character in text:
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character in "{[":
+            depth += 1
+        elif character in "}]":
+            depth = max(depth - 1, 0)
+        elif character == "," and depth:
+            return True
+    return False
+
+
+def _paths_scope(rel: str, text: str, globs: FrontmatterValue) -> Finding:
+    """What a rule's paths value scopes it to: a YAML list's globs, or a comma-separated string's. The string is read
+    again as YAML text, since an unquoted glob such as **/*.ts is none."""
+    if isinstance(globs, str) and globs:
+        try:
+            written = parse_frontmatter(text).value("paths")
+        except FrontmatterError as error:
+            return Finding(
+                "WARNING",
+                "claude-memory",
+                rel,
+                message=f"The audit could not read paths as YAML text, so the rule's scope was not checked: {error}; "
+                "quote a glob pattern that starts with *, {, [, or !",
+            )
+        string = written.strip() if isinstance(written, str) else ""
+        if _comma_in_group(string):
+            return Finding(
+                "INFO",
+                "claude-memory",
+                rel,
+                message=f"Rule scoped by the string {listed_names([string], line=str)}; the memory page does not say "
+                "how a comma inside braces or brackets is split in a string, so its globs are not named; write them "
+                "as a YAML list",
+            )
+        # A line break a block scalar keeps separates nothing, so a string holding one names no glob that matches.
+        globs = [] if "\n" in string else [glob.strip() for glob in string.split(",")]
+    if isinstance(globs, list) and globs and all(globs):
+        return Finding("INFO", "claude-memory", rel, message=f"Rule scoped to {listed_names(globs, line=str)}")
+    return Finding(
+        "WARNING",
+        "claude-memory",
+        rel,
+        message="paths should be a YAML list or a comma-separated string of glob patterns, each of them named, as the "
+        "memory page gives it",
+    )
+
+
 def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
-    """Whether a rule loads at launch or by the globs its paths frontmatter lists. A frontmatter line a lone carriage
+    """Whether a rule loads at launch or by the globs its paths frontmatter gives. A frontmatter line a lone carriage
     return ends is reported unchecked: the memory page states no line-ending rule and loads a rule whose frontmatter
     it cannot parse as one with no paths, so whether Claude Code reads those paths is unknown, and Codex, whose
     reading the frontmatter reader's refusal names, does not read .claude/rules."""
@@ -5624,21 +5681,7 @@ def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
             problem.path, problem.check = rel, "claude-memory"
     if "paths" not in values:
         return [*problems, Finding("INFO", "claude-memory", rel, message="Rule without paths: loads at launch")]
-    globs = values["paths"]
-    if isinstance(globs, list) and globs and all(globs):
-        return [
-            *problems,
-            Finding("INFO", "claude-memory", rel, message=f"Rule scoped to {listed_names(globs, line=str)}"),
-        ]
-    return [
-        *problems,
-        Finding(
-            "WARNING",
-            "claude-memory",
-            rel,
-            message="paths should be a YAML list of glob patterns, as the memory page gives it",
-        ),
-    ]
+    return [*problems, _paths_scope(rel, text, values["paths"])]
 
 
 # ---------------------------------------------------------------------------
