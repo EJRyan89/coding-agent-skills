@@ -86,6 +86,7 @@ def recording_paths(*methods: str) -> Iterator[list[str]]:
         yield touched
 
 
+GLOBAL_CONFIG_FILE = "it is a global analyzer config, where a [*.cs] section applies to no file"
 CHANGED_SINCE_READ = "it changed after this run read it, so it is left as it now is"
 
 
@@ -1335,6 +1336,48 @@ class ConfigTests(unittest.TestCase):
             "a name the compiler compares ordinally is no .globalconfig through a ligature",
         )
         self.assertTrue(layout.AnalyzerConfig(Path("src/.GlobalConfig"), {}, []).named_global)
+
+    def test_apply_adds_nothing_to_a_global_config_and_a_second_run_says_the_same(self) -> None:
+        config = self.root / ".editorconfig"
+        original = b"is_global = true\ndotnet_diagnostic.CA1822.severity = warning\n"
+        config.write_bytes(original)
+        for run in ("first", "second"):
+            with self.subTest(run=run):
+                status, grouped = self.run_config("--apply")
+                self.assertEqual(1, status, "the settings are still missing")
+                self.assertEqual([[".editorconfig", GLOBAL_CONFIG_FILE]], grouped["REFUSED"])
+                self.assertNotIn("ADDED", grouped)
+                self.assertEqual(original, config.read_bytes())
+
+    def test_apply_adds_to_an_ordinary_editorconfig_beside_a_global_one(self) -> None:
+        (self.root / ".editorconfig").write_bytes(b"is_global = true\n")
+        nested = self.root / "src" / ".editorconfig"
+        nested.write_bytes(b"[*.cs]\nindent_size = 4\n")
+        for names, refused in (
+            (("src/App/Program.cs",), None),
+            (("src/App/Program.cs", "tools/Tool.cs"), [[".editorconfig", GLOBAL_CONFIG_FILE]]),
+        ):
+            with self.subTest(names=names):
+                nested.write_bytes(b"[*.cs]\nindent_size = 4\n")
+                self.changed(*names)
+                status, grouped = self.run_config("--apply")
+                self.assertEqual(0 if refused is None else 1, status)
+                self.assertEqual(refused, grouped.get("REFUSED"))
+                self.assertEqual({"src/.editorconfig"}, {target for target, _, _ in grouped["ADDED"]})
+                self.assertEqual(len(layout.SETTINGS), len(grouped["ADDED"]))
+                self.assertEqual(b"is_global = true\n", (self.root / ".editorconfig").read_bytes())
+                self.changed("src/App/Program.cs")
+                self.assertEqual({"present"}, set(self.states(self.config()).values()))
+
+    def test_apply_adds_to_an_editorconfig_that_sets_is_global_only_in_a_section(self) -> None:
+        # The compiler reads is_global in the preamble alone, so this is an ordinary .editorconfig.
+        config = self.root / ".editorconfig"
+        config.write_bytes(b"[*.md]\nis_global = true\n")
+        self.assertEqual({".editorconfig"}, {target for target, _, _ in self.added()})
+        self.assertEqual({"present"}, set(self.states(self.config()).values()))
+        written = config.read_bytes()
+        self.assertEqual([], self.config("--apply").get("ADDED", []))
+        self.assertEqual(written, config.read_bytes())
 
     def test_a_global_configs_section_applies_only_to_the_file_whose_absolute_path_it_names(self) -> None:
         program = (self.root / "src" / "App" / "Program.cs").as_posix()

@@ -39,9 +39,10 @@ the glob after it as its members, where .NET reads on to a later `]`.
 With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig that
 applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED <.editorconfig>
 <key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding its bytes are
-not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository already sets. A
-setting still missing, because --apply was not given or could not write it, is a finding; another value is not, since it
-is the repository's choice.
+not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository already sets.
+Where no ordinary .editorconfig applies and the root's is a global config, whose sections each name one file, it adds
+nothing there and prints `REFUSED <.editorconfig> <reason>`. A setting still missing, because --apply was not given or
+could not write it, is a finding; another value is not, since it is the repository's choice.
 
 Both act only inside the repository. Each reads a FILE_LIST entry only when it lies inside the repository root, judged
 from its text before anything touches it and then by its links: an absolute entry, one whose `..` segments leave the
@@ -1101,13 +1102,15 @@ def configure(root: Path, listed: list[str], apply: bool, emit: Callable[[str], 
     reader = configs.reader
     pending: list[tuple[Path, Source, list[tuple[str, str]]]] = []
     for target, missing in gaps.items():
+        config = configs.config(target)
         refused = write_refusal(root, target)
+        if refused is None and config is not None and config.is_global:
+            refused = "it is a global analyzer config, where a [*.cs] section applies to no file"
         if refused:
             emit(fact_line("REFUSED", target.relative_to(root).as_posix(), refused))
             still_missing = True
             continue
         try:
-            config = configs.config(target)
             source = Source("", b"", "utf-8", None) if config is None else decode_source(config.data)
         except Unreadable as error:
             emit(fact_line("UNREADABLE", target.relative_to(root).as_posix(), error))
