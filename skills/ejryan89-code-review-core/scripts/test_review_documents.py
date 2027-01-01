@@ -1548,6 +1548,18 @@ class DiffTests(unittest.TestCase):
         )
         self.assertNotIn("is not a Word document", document_diff(self.HEADER, path, path, base, "[P1] Scope\n"))
 
+    def test_a_replaced_document_whose_text_is_the_file_s_own_is_never_called_a_formatting_change(self) -> None:
+        for base, head, note in (
+            ("[P1] Scope\n", "Scope\n", "; no line of the document's text differs from the new file's"),
+            ("", "", "; the document held no text, and a file with no text took its place"),
+        ):
+            with self.subTest(base=base):
+                diff = document_diff(self.HEADER, "d.docx", "d.docx", base, head, replaced=True)
+                self.assertEqual(len(self.HEADER) + 1, len(diff.splitlines()))
+                self.assertTrue(diff.endswith(f"{note}\n"), diff)
+                self.assertIn("; the new version is not a Word document", diff)
+                self.assertNotIn("so the change is to formatting", diff)
+
     def test_a_base_that_could_not_be_extracted_shows_the_head_as_added_and_says_why(self) -> None:
         diff = document_diff(self.HEADER, "d.docx", "d.docx", "[P1] old\n", "[P1] new\n", base_refused="it is broken")
 

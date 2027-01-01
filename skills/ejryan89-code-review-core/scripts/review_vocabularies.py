@@ -141,7 +141,7 @@ COVERAGE_GAPS: dict[CoverageGapReason, CoverageGap] = {
         SOURCE_LEFT_OUT, "named as Windows cannot hold a file, so reviewers saw only their diff"
     ),
     "unextractable": CoverageGap(
-        SOURCE_LEFT_OUT, "documents whose text could not be extracted, so reviewers saw only that they changed"
+        SOURCE_LEFT_OUT, "documents whose text could not be extracted, so reviewers saw none of that text"
     ),
     "patch-left-out": CoverageGap(
         PATCH_LEFT_OUT,
