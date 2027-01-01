@@ -67,6 +67,9 @@ BINARY_ANCHOR_LINE = 1
 MAX_BINARY_FACTS = 20
 MAX_REFERENCES_NAMED = 10
 MAX_COMMIT_READS = 30
+# Why an earlier deletion is unknown when GitHub's list of the pull request's commits lacks the reviewed head: GitHub
+# lists them by the pull request's number, so after a force-push it lists the commits that replaced the reviewed ones.
+HEAD_NOT_LISTED = "GitHub no longer lists the reviewed commit among the pull request's commits, as after a force-push"
 # The characters an extended regular expression gives a meaning, each escaped in a file's name.
 ERE_SPECIAL = re.compile(r"([.\[\]()*+?{}|^$\\])")
 # One ASCII character no longer file name continues through, as a bracket expression `git grep -E` and `re` read alike:
@@ -285,17 +288,19 @@ def checkout_deletions(
 def github_deletions(
     paths: Sequence[str],
     *,
+    head: str,
     pull_commits: Callable[[], tuple[Mapping[str, bool], bool]],
     path_commits: Callable[[str], tuple[list[str], bool]],
     removed_in: Callable[[str], set[str]],
 ) -> dict[str, Deletion]:
-    """For each path, the latest commit of the pull request that deleted it, from GitHub. `pull_commits` gives the pull
-    request's commits, each with whether it is a merge, and whether that list is whole, `path_commits` the commits on
-    the head that touched a path, newest first, and whether that list is whole, and `removed_in` the paths a commit
-    deleted, a renamed file's old path among them. Only the pull request's own commits are read, at most
-    MAX_COMMIT_READS in all; a read past them, a failed read, or a list GitHub cut answers unknown, and so does a pull
-    request that holds a merge and no deletion GitHub lists: GitHub follows only the parent a merge took the path from,
-    and lists a merge's files against its first parent alone."""
+    """For each path, the latest commit of the pull request that deleted it, from GitHub. `head` is the reviewed commit,
+    `pull_commits` gives the pull request's commits, each with whether it is a merge, and whether that list is whole,
+    `path_commits` the commits on the head that touched a path, newest first, and whether that list is whole, and
+    `removed_in` the paths a commit deleted, a renamed file's old path among them. Only the pull request's own commits
+    are read, at most MAX_COMMIT_READS in all; a read past them, a failed read, or a list GitHub cut answers unknown.
+    With no deletion GitHub lists, so does a list of the pull request's commits that lacks `head`, since it is not the
+    reviewed change's, and a pull request that holds a merge: GitHub follows only the parent a merge took the path
+    from, and lists a merge's files against its first parent alone."""
     answers: dict[str, Deletion] = {}
     try:
         own, whole = pull_commits()
@@ -327,6 +332,8 @@ def github_deletions(
             answers[path] = Deletion("unknown", "GitHub lists only part of the commits that touched the file")
         elif not whole:
             answers[path] = Deletion("unknown", "GitHub lists only part of the pull request's commits")
+        elif head not in own:
+            answers[path] = Deletion("unknown", HEAD_NOT_LISTED)
         elif any(own.values()):
             answers[path] = Deletion(
                 "unknown", "the pull request holds a merge commit, past which GitHub's list may leave a deletion out"

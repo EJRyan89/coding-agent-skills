@@ -539,6 +539,7 @@ def _binary_facts(
         github = services.github
         return github_deletions(
             paths,
+            head=head,
             pull_commits=lambda: github.list_pull_commit_ids(review.repository, review.number),
             path_commits=lambda path: github.list_path_commit_ids(review.repository, head, path),
             removed_in=lambda commit: github.removed_paths(review.repository, commit),
