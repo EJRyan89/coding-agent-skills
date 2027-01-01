@@ -356,7 +356,7 @@ REACH_MINUTES = 60
 # The cores of the hosted runners the legs run on, whose workers each leg starts one of per core.
 LEG_WORKERS = 4
 REACH_FILL = 0.8
-MAX_REACH_SHARDS = 4
+MAX_REACH_SHARDS = 5
 # How long past the cap a suite already running may go on: every suite's bound is clipped to what is left before
 # this stop, which .github/workflows/mutation.yml sets each leg's "Run the mutants" step's own time limit beyond,
 # so the step ends, and its record is uploaded, before its job's time limit, which would run no later step.

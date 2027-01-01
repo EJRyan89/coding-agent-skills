@@ -5878,7 +5878,7 @@ def test_the_reach_deal_stops_at_its_most_shards() -> None:
     suites = [f"s{index:02}" for index in range(40)]
     seconds = dict.fromkeys(suites, recorded_for(LINUX_LEG, 3000.0))
     shards, unmeasurable = mutation_gate.dealt_reach(LINUX_LEG, suites, seconds, one_shard)
-    assert len(shards) == 4
+    assert len(shards) == 5
     assert sorted(suite for shard in shards for suite in shard) == suites
     assert unmeasurable == ()
 
@@ -6222,8 +6222,8 @@ def test_a_selections_reach_deal_reads_back_and_one_written_before_it_is_refused
         ),
         (
             "reach",
-            {LINUX_LEG: [["tests/a.py"]] * 5},
-            "record.json.reach.Linux must be at most 4 shards, found 5",
+            {LINUX_LEG: [["tests/a.py"]] * 6},
+            "record.json.reach.Linux must be at most 5 shards, found 6",
         ),
         (
             "reach",

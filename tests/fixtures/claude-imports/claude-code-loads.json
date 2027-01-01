@@ -1,5 +1,5 @@
 {
-  "claude_code": "2.1.332",
+  "claude_code": "2.1.358",
   "documents": [
     {
       "text": "# Title\n</pre>\n>@x.md\n",
@@ -1945,7 +1945,19 @@
     },
     {
       "text": "@a.md, @b.md. @c.md) @d.MD), @e.md... @f.md]; @g.md: @h.md! @i.md? @j.md} @k.md,#s\n",
-      "loads": []
+      "loads": [
+        "a.md",
+        "b.md",
+        "c.md",
+        "d.MD",
+        "e.md",
+        "f.md",
+        "g.md",
+        "h.md",
+        "i.md",
+        "j.md",
+        "k.md"
+      ]
     },
     {
       "text": "@a.md\" @b.md' @c.md> @d.md* @e.md` @f.md_ @g.md*,\n",
@@ -1953,12 +1965,7 @@
     },
     {
       "text": "@Makefile, @a) @b), @c. @.env,\n",
-      "loads": [
-        "Makefile,",
-        "a)",
-        "b),",
-        ".env,"
-      ]
+      "loads": []
     },
     {
       "text": "See @a.md\\  and @b\\ \n",
@@ -1969,7 +1976,11 @@
     },
     {
       "text": "- Use `cat @a.md, @b.png c`\n\nSee *@c.md,*\n\n> @d.md, @e.png\n",
-      "loads": []
+      "loads": [
+        "a.md",
+        "c.md",
+        "d.md"
+      ]
     },
     {
       "text": "[x]: /u\n@docs/a<!-- c -->.md\n",
