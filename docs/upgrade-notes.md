@@ -17,6 +17,325 @@ An entry is a `###` heading saying what changed, followed by these fields:
 
 A pull request whose change no user meets writes `None` under its `## Upgrade note`.
 
+## v0.18.0
+
+Level: minor.
+
+### repo-cleanup says that a branch or worktree someone else removed is gone
+
+- Level: patch, a fix.
+- Contract: `repo-cleanup` `ALREADY_DELETED`, `repo-cleanup` `ALREADY_REMOVED`.
+- User action: none. A branch, worktree, or leftover directory removed by hand between the sweep and your answer was reported as kept. Your answer now reports it as already gone, and adds no row for it to what the summary lists as preserved. A branch whose own worktree was removed is kept, and the reason now says that its worktree is gone; the next sweep asks about it again or deletes it.
+- Pull request: #5013
+
+### github-activity-report waits for another run that is writing the history
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. When another run is writing the history file, or its lock is refused for a moment, you are told to rerun once that has passed, and no longer to move the file or name another.
+- Pull request: #5013
+
+### Switching a clone to main by hand keeps an ignored file
+
+- Level: patch, a documentation fix.
+- Contract: none.
+- User action: none. To switch a clone left on another branch before an update, use `git -C <clone> switch --no-overwrite-ignore main`. Without the option, git replaces an ignored file that stands where `main` holds one.
+- Pull request: #5013
+
+### audit-ai-config says where an absolute import, a moved MCP server, and a nested AGENTS.md stand
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. If the audit now warns about an absolute `@` import in your `CLAUDE.md`, it names a folder or a file that is not in the repository; name a file that is. If it now says it could not read a nested `AGENTS.md` or `AGENTS.override.md`, check that file's permissions.
+- Pull request: #5012
+
+### A review lock that is not released in time says what holds it
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. `Timed out waiting for lock` said that another review holds the lock, whatever the lock guards. It now names the work to wait for, such as `another change to the flag store`, and a lock folder left behind is to be deleted once none of that work is running.
+- Pull request: #5010
+
+### A document whose old text could not be read leaves the review incomplete
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. When a pull request deletes a Word document or a PDF whose old text the review cannot read, or changes it to one whose extracted text is empty, the review names the file and is `INCOMPLETE` where it was an approval; for a PDF, installing a supported `pdftotext` is usually enough. On a pull request over GitHub's diff limit in a repository with no `checkout_path`, so is a review of any modified, renamed, or deleted Word document or PDF, a renamed one that did not change included, and of an added or a copied one whose text is empty, such as a scanned PDF. Set `checkout_path` for that repository to have their old text read.
+- Pull request: #4977
+
+### A commit made while cleanup runs keeps its branch
+
+- Level: patch, since it corrects a loss of commits.
+- Contract: `repo-cleanup` `PRESERVED`, which may now follow a branch's `DELETED` line when Git could not remove the branch's settings; `delete-local` then exits 1, where it exited 0.
+- User action: none.
+- Pull request: #4978
+
+### audit-ai-config reports each .mcp.json server Claude Code skips
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. If the audit now reports a server in your `.mcp.json`, Claude Code was not loading it. Write its type as `stdio` for a command, or `http`, `sse`, or `ws` for a url, in lower case. Make `args` a list, and `env` and `headers` objects of names and values, with each value in quotes. Write `headersHelper` as one string, and `alwaysLoad` as `true` or `false` and `timeout` as a whole number above 0, both without quotes. If the audit names a field of `oauth`, give it the value the message asks for.
+- Pull request: #4974
+
+### audit-ai-config reports an AGENTS.override.md it cannot read
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. If the audit now says it could not read an `AGENTS.override.md`, or a file your `.codex/config.toml` names for Codex, check that file's permissions.
+- Pull request: #4974
+
+### A sweep or an update keeps an ignored file that stands in its way
+
+- Level: patch, since it corrects a loss of files and changes no argument, status line, or exit code.
+- Contract: none
+- User action: none, unless a sweep or an update names an ignored file it would have replaced: move the file, or delete it when a build makes it again, then run it again.
+- Pull request: #4973
+
+### Cleanup leaves a checkout kept at the worktree area alone and names a worktree Git cannot read
+
+- Level: patch, since it corrects what is offered for deletion and what is reported.
+- Contract: `repo-cleanup` `remove-directory`, which also exits 1 for a directory whose area is itself a repository or a worktree, or cannot be told to be neither.
+- User action: none. Run a new sweep rather than confirming a deletion an earlier version offered.
+- Pull request: #4973
+
+### A review lock or archive folder that a link leads into a skill is refused
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none, unless a `.locks` folder, or a folder of your review archive or its mirror, is a link into `~/.claude/skills` or `~/.agents/skills`. The command now ends with a `FAILED` line that names the link's path: remove the link, or lead it somewhere else.
+- Pull request: #4972
+
+### A finalize run again refuses another review in the recorded one's place
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. If `review-prs` prints `The archive moved since this review was recorded`, the files at the named path are not the review it archived: restore them, or move both out of the archive and run the `finalize --run` command the line gives. Where `review-document` gives that reason on an `UNREPORTED` line, restore them and run its `report` again. A batch stopped before you updated can be finished after it.
+- Pull request: #4972
+
+### audit-ai-config says when a CLAUDE.md import can never load
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. If the audit now warns that an import in your `CLAUDE.md` loads nothing, the agent never read that file: Claude Code loads no image, PDF, or other file whose name does not end as a text file's does. Remove the import, or put what the agent needs in a Markdown file. It loads nothing for a folder either, so import each file by name. If it warns about a comma or a period right after an import, put a space before the mark, since older Claude Code releases load nothing for it.
+- Pull request: #4946
+
+### A long git error is cut in dotnet-format and repo-cleanup
+
+- Level: patch: a line's form is unchanged, and only text past 500 characters is left out.
+- Contract: none.
+- User action: none.
+- Pull request: #4947
+
+### The code-review contract says what its records and locks already do
+
+- Level: patch: the text is corrected, and no record, lock, or refusal changes.
+- Contract: `docs/code-review-operations-contract.md`. `unreviewed_files` is in a record of version 2 or later and `diff_read` in one of version 4 or later. An earlier release refuses a record that holds a field added since it, whatever the record's version. The `guidance-search-stopped` line of a synthesis input has a table. On Windows, a lock not taken leaves the folders it made.
+- User action: none.
+- Pull request: #4943
+
+### A listed name that holds a comma prints in double quotes
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless a script of yours reads a list of names from one of these messages: a name holding a comma, a semicolon, or a double quote, or beginning with "and ", is now in double quotes, with JSON's escapes.
+- Pull request: #4934
+
+### repo-cleanup deletes a leftover directory only while it holds what the sweep offered
+
+- Level: patch, a fix.
+- Contract: `repo-cleanup` `remove-directory`, which also exits 1 for a directory it cannot compare with what the sweep offered.
+- User action: none. When a directory reported `ORPHAN` was replaced or changed before you confirmed, `remove-directory` now keeps it, says it no longer holds what the sweep offered, and exits 0; sweep again to be asked about what it holds now. A plan an earlier version saved cannot be compared, so its leftover directories stay with exit 1 until a new sweep. An edit in place that keeps a file's size and puts its modification time back, as some programs do on purpose, is not seen.
+- Pull request: #4935
+
+### repo-cleanup never offers a repository's own Git directory as a leftover
+
+- Level: patch, a fix.
+- Contract: `repo-cleanup` `remove-directory`, which also exits 1 for a folder that is part of the repository itself.
+- User action: none. A repository kept at `REPOS_ROOT/Worktrees/<its name>` and swept by its absolute path had its own `.git`, and folders Git does not track in it, reported `ORPHAN`, and confirming one deleted it. That area is no longer searched, and an earlier plan that offers such a folder deletes nothing.
+- Pull request: #4935
+
+### A review interrupted just as it was recorded, or just as it was prepared, is no longer lost
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none for a new review. If a command fails with `Review record <file> has no report <file> beside it`, an interruption of an earlier version left the archive so: follow the line, which says to restore the report from a backup, or, if the record is the newest version, to move it out of the folder and run `finalize --run` on its run folder again, or prepare the pull request again when that run is gone.
+- Pull request: #4936
+
+### A shallow checkout no longer gives a false answer about a binary's earlier deletion
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Binary facts table's `deleted_earlier` and the Earlier deletion table's `detail`; and the threat model's row for a binary the review cannot read.
+- User action: none, unless a repository's `checkout_path` in your code-review configuration is a shallow clone. Run `git fetch --unshallow` in it to get an exact answer; until then a review says the earlier deletion of a binary the pull request adds is unknown.
+- Pull request: #4937
+
+### A file saved at the last moment before a command replaces it is kept
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`, the `update-pr-dashboard` row: an edit saved while an update runs is kept, except one made between its last read of the dashboard and the replace, and a dashboard that changes at every try to write it is refused.
+- User action: none. `curate-agent-memory`'s `reindex --write`, `update-pr-dashboard`'s `override` and `repository`, and `python deploy.py configure` now compare the file again when the new one is ready and before each try to replace it, and end with the refusal they already had when it changed. `update-pr-dashboard`'s `update` makes the same comparison, writes its section into the dashboard as saved, and is refused with nothing written when the dashboard changes at every try. A save in the instant between that comparison and the replace is still lost, since an editor or a session that saves a memory takes no lock.
+- Pull request: #4938
+
+### github-activity-report keeps a finished month another run recorded meanwhile
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless two runs shared a `--history` file as a month ended and a past month there is still marked `is_partial`: run the report again with that user and enough `--months` to cover it, and it is counted once more.
+- Pull request: #4938
+
+### A configuration or history that changes during a command is no longer overwritten
+
+- Level: minor: `github-activity-report --history` refuses a history on a file system with no file locks, which it took before. Before 1.0.0 a minor carries this.
+- Contract: `github-activity-report` `FAILED`.
+- User action: none, unless `github-activity-report --history` names a file on a file system with no file locks, as some network and synced folders are: move that history to a local disk, since the report now refuses it there. `update-pr-dashboard`'s `override` and `repository` commands and `review_config.py write` now take turns, and need a file system that supports file locks for the folder that holds the code-review configuration. `override` and `repository` end with a `FAILED` line, and `python deploy.py configure` with an error, when the file was changed while they worked; run the command again. `github-activity-report --history` keeps rows another run saves meanwhile, and needs a file system that supports file locks for the folder that holds the history.
+- Pull request: #4916
+
+### The MCP handshake and the update cut what another program says to a stated length
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. In `audit-ai-config`'s MCP handshake, a server that writes a line over 16 MiB fails with that reason. There, and in the reasons `update-coding-agent-skills` prints from git, `tar`, `deploy.py check`, Python, or its own helpers, text past 500 characters is cut and marked with `...`.
+- Pull request: #4919
+
+### The audit reports a `.github/mcp.json` server Copilot CLI never loads
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: if `audit-ai-config` now reports a server in `.github/mcp.json`, move it to `.mcp.json`. Copilot CLI ignores `.github/mcp.json` while a `.mcp.json` is in the same directory, so the server was never loaded there. Change a `local` server to `stdio` as you move it. A server with a `tools` allowlist must give it up, or stay in a repository with no `.mcp.json`.
+- Pull request: #4906
+
+### Comments and trailing commas are read where Copilot CLI and VS Code take them
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. `audit-ai-config` and its MCP handshake now read `.github/mcp.json`, `.vscode/mcp.json`, and `.github/copilot/settings.json` with comments and trailing commas. Expect new findings on such a file: its servers, and the hooks of the settings file, were not checked before. In `.mcp.json` a comment is still an error, since Claude Code does not document whether it accepts one.
+- Pull request: #4906
+
+### The MCP handshake says no server is declared only when none is
+
+- Level: patch, a fix.
+- Contract: `audit-ai-config` `NO_SERVERS`.
+- User action: none, unless you read the handshake's lines in a script: `--server` naming an entry that is not a server, beside one that is, now ends with that entry's `CONFIG_WARNING` line and no `NO_SERVERS`. The exit code is still 0.
+- Pull request: #4906
+
+### The audit names nested instruction files instead of saying there are none
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. In a repository whose only instruction files are nested ones, `audit-ai-config` now names them and says where they apply, also beside a root `AGENTS.md` that redirects to a missing `CLAUDE.md`. For Codex it is still a warning: a session started at the root loads none of them, so add a root `AGENTS.md` if you start Codex there.
+- Pull request: #4910
+
+### A CLAUDE.md is measured as Claude Code loads it, and VS Code's sources are complete
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. `audit-ai-config` no longer counts front matter, or a `CLAUDE.md`'s block comments, toward the 200 lines Claude Code's page targets. Where VS Code is in scope, it also reads `.claude/CLAUDE.md`, `CLAUDE.local.md`, and `.claude/rules` for contradictions.
+- Pull request: #4910
+
+### The updater names a fetch that works in a clone of one branch
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. When the clone has neither `main` nor `origin/main`, `update-coding-agent-skills` now tells you to run `git fetch origin refs/heads/main:refs/heads/main`. The `git fetch origin` it named before changes nothing in a clone made with `--single-branch` of another branch, so the update stopped the same way again.
+- Pull request: #4908
+
+### curate-agent-memory keeps an index line another session saves while it rebuilds the index
+
+- Level: patch, a fix: the refusal keeps the promise that a rebuild drops only entries for missing files and repeated links, and names the action it asks for.
+- Contract: `curate-agent-memory` `reindex`.
+- User action: none, unless `reindex --write` ends with `it changed after this run read it`: run it again, and it rebuilds from the index as it now stands.
+- Pull request: #4914
+
+### curate-agent-memory names no memory folder when a managed policy holds no JSON object
+
+- Level: patch, a fix: Claude Code does not start on such a policy, and one that is not JSON was already refused.
+- Contract: none.
+- User action: none, unless a note says a managed settings file's or the `HKLM` policy's `top level is not an object`: have whoever manages that policy correct it.
+- Pull request: #4914
+
+### curate-agent-memory finds the memory folder beside an empty managed-settings.json
+
+- Level: patch, a fix: Claude Code counts the empty file as `{}`.
+- Contract: none.
+- User action: none.
+- Pull request: #4914
+
+### curate-agent-memory finds the memory folder despite a malformed user policy on Windows
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. When the `Settings` value under `HKCU\SOFTWARE\Policies\ClaudeCode` is not text or not JSON, the skill now passes it over and says so, as Claude Code starts despite it, where it found no memory folder at all before.
+- Pull request: #4904
+
+### A review agent with a null tool list counts as one that has every tool
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none, unless your configured review agent says `tools: null` or `tools: ~` and its text starts subagents. `review-prs` now refuses to run it as one reviewer: give it a specialists manifest, or list the tools it needs without `Agent` or `Task`. A reviewer profile with `model: null` now uses the configured `reviewer_model`, where it used the session's model, and `audit-skill` no longer reports a tool, model, or effort named `null`.
+- Pull request: #4909
+
+### deploy.py names the pin an uninstall removes, and check names the step that fits
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. An uninstall given `--at` at the pinned commit now says which pinned deployment it replaced. On Windows, when `python deploy.py check` cannot read Codex's sandbox mode, it gives the command to run by hand instead of settings to add. Its `python command` line names the section of the installation guide to read.
+- Pull request: #4907
+
+### A review tells its reviewers to read a file whose diff GitHub leaves out, and its report says why each file was not reviewed in full
+
+- Level: minor: a review record gains an optional field, which an earlier release refuses. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`. A request's and a record's `coverage` gain the optional `unavailable_reasons`. A specialist's finding may be on any line of a file whose reason is `patch-left-out`.
+- User action: none, unless machines on different releases share a review archive. An earlier release refuses a record that has `unavailable_reasons`, so update every machine that reads the archive. Records without the field are read as before. A pull request with such a file is still `INCOMPLETE`: read that file's change yourself.
+- Pull request: #4892
+
+### A review says when an error, not a decision, closed a condition
+
+- Level: patch: which specialists run is unchanged, and a line is added.
+- Contract: `docs/code-review-operations-contract.md`. `prepare` and `validate-reviewer` print a `NOTE` for a repository's condition script that exits 1 after a Python error.
+- User action: none. If the `NOTE` names one of your scripts, fix the error; until then the specialists that condition gates do not run.
+- Pull request: #4893
+
+### A Word document's equations, symbols, and Strict Open XML text reach its reviewer
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. A review of a Word document now shows each equation and symbol in its line, one drawn by a `SYMBOL` or `EQ` field included, reads a document saved as Strict Open XML, and reads a paragraph's formatting as it is now rather than as a tracked change says it was. A malformed document that holds text outside a paragraph or a table cell, a `SYMBOL` or `EQ` field whose code cannot be read whole, or a main or styles part of a kind the reader does not know, is refused, so its review ends `INCOMPLETE` with the reason.
+- Pull request: #4894
+
+### A file that cannot be saved is refused before the work, not after it
+
+- Level: patch, a fix: each refusal comes earlier than it did.
+- Contract: `docs/code-review-operations-contract.md`, `review-prs` `FAILED`, `update-pr-dashboard` `FAILED`, `github-activity-report` `FAILED`.
+- User action: none, unless `review-prs` prints `FAILED <pull request> The review archive <folder> cannot take the next review` (or `The local mirror`): make that folder and its `.locks` folder writable, or name another in the configuration, then review the pull request again. When it names two versions, the archive and its mirror disagree: finalize the interrupted run it names, or reconcile the two. A `FAILED` line that names a history, a review state, or an `--output` means GitHub was never asked: make the file or its folder writable and run the command again.
+- Pull request: #4901
+
+### A binary's earlier deletion is found behind a merge, and is unknown where GitHub cannot show it
+
+- Level: patch, a fix.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Binary facts table's `deleted_earlier` and the Earlier deletion table's `detail`.
+- User action: none. For a repository reviewed without a checkout, a pull request that holds a merge commit now gives an added binary's earlier deletion as `unknown` unless GitHub lists one; configure a checkout to get an exact answer.
+- Pull request: #4900
+
+### A pull request whose review was interrupted while it was archived can be reviewed again
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. If a review failed with `Review destination already exists`, review that pull request again: the unfinished report is replaced. If a `finalize` was stopped, run it again: it no longer reports a review it had archived as failed, and it prints the lines the stopped call did not.
+- Pull request: #4891
+
+### A review reads a type's header and an analyzer's name as their own tools do
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none. A review no longer takes a class with bases or a record with a constructor for a changed function, and names a generic function, or one declared after an attribute, by its own name. Its analyzer inventory lists flake8 or mypy for a `setup.cfg` or `tox.ini` only under the section that tool looks up, so a section written `[FLAKE8]` no longer counts, and lists pylint for any section starting `pylint.`. `review-insights` no longer merges two packages whose names differ by a look-alike letter.
+- Pull request: #4890
+
+### A reviewer whose declared files differ only in case is refused on every platform
+
+- Level: minor: a reviewer that worked on Linux may be refused. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`. A reviewer's materialization refuses two declared files, or two folders on their way, that a file system ignoring case or Unicode form would merge, and names both.
+- User action: if `prepare` or `validate-reviewer` says that the reviewer declares two such names, spell the folder one way in the manifest, or rename one file.
+- Pull request: #4897
+
 ## v0.17.0
 
 Level: minor.
