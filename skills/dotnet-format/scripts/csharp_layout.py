@@ -61,11 +61,15 @@ lies below one, or is read-only, checks it unfixed, and fixes the rest, and `con
 writes whole, keeping its encoding, byte order mark, and permissions, so a write that fails part way leaves the file as
 it was.
 
+Each compares a file with the bytes it read just before replacing it. One another program saved, removed, or made a link
+since is left as it then is and is `REFUSED` too, and the run goes on with the rest; `check --fix` prints no `VIOLATION`
+for it, since what it read is gone. No lock is taken, so a save between that comparison and the replace is lost.
+
 A failure, such as a listed entry that names no regular file, a FILE_LIST or analyzer configuration it cannot read, or a
 write that fails, prints `FAILED <reason>` as the last line; a listed file it cannot read is UNREADABLE instead, and the
 run goes on. A write that fails after the checks, such as a full disk, a folder the script may not create a file in, or
-a file another process holds or made read-only since, ends the run there: the `FIXED` or `ADDED` lines before the
-`FAILED` line name changes already written, and the files after it are unchanged.
+a file another process holds, made read-only, or replaced with a folder since, ends the run there: the `FIXED` or
+`ADDED` lines before the `FAILED` line name changes already written, and the files after it are unchanged.
 
 Exit status:
   0  check left no VIOLATION, UNREADABLE, or REFUSED line; config left no setting missing and no FILE_LIST entry or
@@ -107,7 +111,7 @@ from dotnet_format_targets import (
     read_file_list,
     write_refusal,
 )
-from dotnet_solution import FileRefused
+from dotnet_solution import FileRefused, decode_text
 from flat_text import fact_line, flat_text
 from text_lines import text_lines
 from tree_reader import TreeReader, TreeRefused
@@ -518,6 +522,14 @@ class Source:
     text: str
     bom: bytes
     encoding: str
+    data: bytes | None  # the bytes the text was read from, or None for a file that was not there
+
+
+class ChangedSinceRead(Exception):
+    """A file to write no longer holds what the run read, so writing it would drop what another program saved."""
+
+    def __init__(self) -> None:
+        super().__init__("it changed after this run read it, so it is left as it now is")
 
 
 class Unreadable(ValueError):
@@ -526,43 +538,70 @@ class Unreadable(ValueError):
 
 
 def read_source(reader: TreeReader, path: Path) -> Source:
-    """Decode a source file, read through `reader`, so that it can be written back byte-for-byte except where it was
-    changed.
-
-    A file with a byte order mark is decoded strictly in the encoding the mark names, and raises `Unreadable` when its
-    bytes are not in it: reading it any other way would write it back changed. A file that cannot be read raises
-    `Unreadable` too, and so does one `reader` refuses or does not read, such as one that is no regular file or is
-    larger than its bound."""
+    """`decode_source` of the file, read through `reader`. A file that cannot be read raises `Unreadable` too, and so
+    does one `reader` refuses or does not read, such as one that is no regular file or is larger than its bound."""
     try:
         data = reader.contents(path)
     except (FileRefused, TreeRefused) as error:
         raise Unreadable(f"it cannot be read: {error.reason}") from None
     except OSError as error:
         raise Unreadable(f"it cannot be read: {error.strerror or error}") from None
+    return decode_source(data)
+
+
+def decode_source(data: bytes) -> Source:
+    """Decode a file's bytes so that it can be written back byte-for-byte except where it was changed.
+
+    A file with a byte order mark is decoded strictly in the encoding the mark names, and raises `Unreadable` when its
+    bytes are not in it: reading it any other way would write it back changed."""
     for bom, encoding in ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
         if data.startswith(bom):
             try:
-                return Source(data[len(bom) :].decode(encoding, errors="surrogatepass"), bom, encoding)
+                return Source(data[len(bom) :].decode(encoding, errors="surrogatepass"), bom, encoding, data)
             except UnicodeDecodeError as error:
                 raise Unreadable(
                     f"it starts with a {encoding.upper()} byte order mark, but byte {len(bom) + error.start} is not"
                     f" {encoding.upper()} text ({error.reason})"
                 ) from None
     try:
-        return Source(data.decode("utf-8"), b"", "utf-8")
+        return Source(data.decode("utf-8"), b"", "utf-8", data)
     except UnicodeDecodeError:
-        return Source(data.decode("latin-1"), b"", "latin-1")
+        return Source(data.decode("latin-1"), b"", "latin-1", data)
 
 
 def write_source(reader: TreeReader, path: Path, source: Source, text: str) -> None:
     """Replace `path` with `text` in the encoding and byte order mark it was read in, through ejryan89-skill-core's
     `atomic_file`, so a write that fails part way leaves the file as it was. The file keeps its permissions, and a new
-    one, such as an .editorconfig the script adds, takes ejryan89-skill-core's `TRACKED_FILE_MODE`."""
+    one, such as an .editorconfig the script adds, takes ejryan89-skill-core's `TRACKED_FILE_MODE`.
+
+    Raises `ChangedSinceRead`, writing nothing, when `path` no longer holds the bytes `source` was read from, or is a
+    link now. It is compared just before each try of the replace, since an editor takes no lock."""
     try:
         mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
-    replace_bytes(path, source.bom + text.encode(source.encoding, errors="surrogatepass"), mode=mode)
+    except TreeRefused:
+        raise ChangedSinceRead from None
+
+    def unchanged() -> None:
+        if bytes_now(reader, path) != source.data:
+            raise ChangedSinceRead
+
+    data = source.bom + text.encode(source.encoding, errors="surrogatepass")
+    replace_bytes(path, data, mode=mode, check=unchanged)
+
+
+def bytes_now(reader: TreeReader, path: Path) -> bytes | None:
+    """The bytes of the file at `path`, or None when nothing is there. Raises `ChangedSinceRead` for a link, which the
+    script never writes through, and the error that refused any other read, so a PermissionError is waited out."""
+    try:
+        if reader.is_link(path):
+            raise ChangedSinceRead
+        return reader.contents(path)
+    except FileNotFoundError:
+        return None
+    except FileRefused as refused:
+        raise refused.error or refused from None
 
 
 class Failed(Exception):
@@ -574,8 +613,9 @@ def check_files(root: Path, listed: list[str], fix: bool, emit: Callable[[str], 
     refused. An entry `inside_root` refuses is never opened, and one `read_source` cannot decode is reported and left
     alone while the rest are checked. With `fix`, every file is read and its fix worked out before the first write, and
     a file with a fix pending that `write_refusal` refuses is reported, checked, and left unfixed, so a refusal never
-    stops the run part way. A listed file that is missing, a link to nothing included, is not a file, or cannot be
-    examined fails the run before any is read, named as each."""
+    stops the run part way. One that changed since it was read is reported and left alone, its violations unknown. A
+    listed file that is missing, a link to nothing included, is not a file, or cannot be examined fails the run before
+    any is read, named as each."""
     names = inside_root(root, listed, emit)
     reader = TreeReader(root)
     for name in names:
@@ -599,16 +639,22 @@ def check_files(root: Path, listed: list[str], fix: bool, emit: Callable[[str], 
         elif fixed:
             pending.append((name, source, text, fixed))
         checked.append((name, text))
+    changed: set[str] = set()
     for name, source, text, fixed in pending:
-        write_source(reader, root / name, source, text)
+        try:
+            write_source(reader, root / name, source, text)
+        except ChangedSinceRead as error:
+            emit(fact_line("REFUSED", name, error))
+            changed.add(name)
+            continue
         for violation in fixed:
             emit(fact_line("FIXED", name, violation.line + 1, violation.rule))
-    remaining = [(name, violation) for name, text in checked for violation in check_text(text)]
+    remaining = [(name, violation) for name, text in checked if name not in changed for violation in check_text(text)]
     for name, violation in remaining:
         emit(fact_line("VIOLATION", name, violation.line + 1, violation.severity, violation.rule, violation.message))
     rules = sorted({violation.rule for _, violation in remaining})
     emit(fact_line("SUMMARY", len(remaining), len({name for name, _ in remaining}), ",".join(rules) or "-"))
-    return bool(remaining) or unreadable or len(names) < len(listed)
+    return bool(remaining or changed) or unreadable or len(names) < len(listed)
 
 
 # ------------------------------------------------------------------------------------------ configuration
@@ -792,6 +838,7 @@ class AnalyzerConfig:
     path: Path
     preamble: dict[str, str]
     sections: list[tuple[str, dict[str, str]]]
+    data: bytes = b""  # the file's bytes, as they were read
 
     @property
     def named_global(self) -> bool:
@@ -828,14 +875,15 @@ def read_analyzer_config(reader: TreeReader, path: Path) -> AnalyzerConfig:
     preamble: dict[str, str] = {}
     sections: list[tuple[str, dict[str, str]]] = []
     current = preamble
-    for terminated in analyzer_config_lines(reader.text(path)):
+    data = reader.contents(path)
+    for terminated in analyzer_config_lines(decode_text(data)):
         line = read_line(terminated)
         if line.kind == "section":
             current = {}
             sections.append((line.name, current))
         elif line.kind == "property":
             current[roslyn_lower(line.name)] = roslyn_lower(line.value)
-    return AnalyzerConfig(path, preamble, sections)
+    return AnalyzerConfig(path, preamble, sections, data)
 
 
 def names_file(reader: TreeReader, section: str, probe: Path) -> bool:
@@ -947,10 +995,10 @@ def insert_settings(source: Source, settings: list[tuple[str, str]]) -> str:
 
 def configure(root: Path, listed: list[str], apply: bool, emit: Callable[[str], None]) -> bool:
     """Report each setting as the changed files see it; with apply, fill only the gaps. Return whether a setting
-    is still missing, which an .editorconfig `write_refusal` refuses to write, or `read_source` cannot read, leaves
+    is still missing, which an .editorconfig `write_refusal` refuses to write, or `decode_source` cannot decode, leaves
     so, or an entry was refused. An entry `inside_root` refuses is never judged, and a list it refuses whole fails.
     With apply, every .editorconfig is judged and read before the first is written, so a refusal never stops it part
-    way."""
+    way, and one that no longer holds the bytes its settings were judged from is reported and left alone."""
     files = inside_root(root, listed, emit)
     if not files:
         raise Failed("no listed file lies inside the repository root")
@@ -985,14 +1033,20 @@ def configure(root: Path, listed: list[str], apply: bool, emit: Callable[[str], 
             still_missing = True
             continue
         try:
-            source = read_source(reader, target) if reader.present(target) else Source("", b"", "utf-8")
+            config = configs.config(target)
+            source = Source("", b"", "utf-8", None) if config is None else decode_source(config.data)
         except Unreadable as error:
             emit(fact_line("UNREADABLE", target.relative_to(root).as_posix(), error))
             still_missing = True
             continue
         pending.append((target, source, missing))
     for target, source, missing in pending:
-        write_source(reader, target, source, insert_settings(source, missing))
+        try:
+            write_source(reader, target, source, insert_settings(source, missing))
+        except ChangedSinceRead as error:
+            emit(fact_line("REFUSED", target.relative_to(root).as_posix(), error))
+            still_missing = True
+            continue
         for key, value in missing:
             emit(fact_line("ADDED", target.relative_to(root).as_posix(), key, value))
     return still_missing or left_out

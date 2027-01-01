@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import functools
 import io
 import os
 import re
@@ -83,6 +84,25 @@ def recording_paths(*methods: str) -> Iterator[list[str]]:
         for method in methods:
             stack.enter_context(mock.patch.object(Path, method, recording(getattr(Path, method))))
         yield touched
+
+
+CHANGED_SINCE_READ = "it changed after this run read it, so it is left as it now is"
+
+
+@contextlib.contextmanager
+def during_the_first_write(change: Callable[[], object]) -> Iterator[None]:
+    """Make `change` once, as another program would, while the run writes its first file's copy to disk."""
+    synced = os.fsync
+    pending = [change]
+
+    def sync(descriptor: int) -> None:
+        while pending:
+            pending.pop()()
+        synced(descriptor)
+
+    with mock.patch.object(os, "fsync", side_effect=sync):
+        yield
+    assert not pending, "the run wrote no file, so the change was never made"
 
 
 def source(*lines: str) -> str:
@@ -607,10 +627,10 @@ class FileTests(unittest.TestCase):
         replace = atomic_file.replace_bytes
         full = OSError(28, "No space left on device")
 
-        def failing_on_b(path: Path, data: bytes, *, mode: int) -> None:
+        def failing_on_b(path: Path, data: bytes, *, mode: int, check: Callable[[], object]) -> None:
             if path.name == "B.cs":
                 raise full
-            replace(path, data, mode=mode)
+            replace(path, data, mode=mode, check=check)
 
         with mock.patch.object(layout, "replace_bytes", side_effect=failing_on_b):
             status, lines = self.main(
@@ -623,6 +643,150 @@ class FileTests(unittest.TestCase):
         self.assertEqual(b"#region A\n\n#endregion\n", (self.root / "A.cs").read_bytes())
         self.assertEqual(original, (self.root / "B.cs").read_bytes())
         self.assertEqual(original, (self.root / "C.cs").read_bytes())
+
+    def test_a_fix_keeps_what_another_program_saved_after_the_file_was_read(self) -> None:
+        original, fixed = b"#region A\n\n#endregion A\n", b"#region A\n\n#endregion\n"
+        saved = original + b"// saved by the IDE\n"
+        names = ("A.cs", "B.cs", "C.cs")
+        # The first file changes while its own copy is ready, and the second while the one before it is written.
+        for victim, fixes in (("A.cs", ("B.cs", "C.cs")), ("B.cs", ("A.cs", "C.cs"))):
+            with self.subTest(victim=victim):
+                for name in names:
+                    (self.root / name).write_bytes(original)
+                changed = self.root / victim
+                with during_the_first_write(functools.partial(changed.write_bytes, saved)):
+                    status, lines = self.main(
+                        "check", "--repo-root", str(self.root), "--file-list", str(self.file_list(*names)), "--fix"
+                    )
+                self.assertEqual(1, status, "a file left unfixed is a finding")
+                expected = [
+                    ["REFUSED", name, CHANGED_SINCE_READ]
+                    if name == victim
+                    else ["FIXED", name, "3", "endregion-description"]
+                    for name in names
+                ]
+                self.assertEqual([*expected, ["SUMMARY", "0", "0", "-"]], lines)
+                self.assertEqual(saved, changed.read_bytes())
+                self.assertEqual([fixed, fixed], [(self.root / name).read_bytes() for name in fixes])
+                self.assertEqual([*names, "files.txt"], sorted(path.name for path in self.root.iterdir()))
+
+    def test_a_changed_file_is_given_no_violation_read_before_the_change(self) -> None:
+        # The region closes outside the class, which no fix moves, so what was read still holds a violation.
+        for name in ("A.cs", "B.cs"):
+            (self.root / name).write_bytes(b"class A\n{\n#region A\n}\n#endregion A\n")
+        with during_the_first_write(functools.partial((self.root / "B.cs").write_bytes, b"class B;\n")):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("A.cs", "B.cs")), "--fix"
+            )
+        self.assertEqual(1, status)
+        self.assertIn(["REFUSED", "B.cs", CHANGED_SINCE_READ], lines)
+        self.assertEqual([["VIOLATION", "A.cs"]], [line[:2] for line in lines if line[0] == "VIOLATION"])
+        self.assertEqual(["SUMMARY", "1", "1", "region-scope"], lines[-1])
+
+    def test_a_fix_never_brings_back_a_file_removed_after_it_was_read(self) -> None:
+        for name in ("A.cs", "B.cs"):
+            (self.root / name).write_bytes(b"#region A\n\n#endregion A\n")
+        with during_the_first_write((self.root / "B.cs").unlink):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("A.cs", "B.cs")), "--fix"
+            )
+        self.assertEqual((1, ["REFUSED", "B.cs", CHANGED_SINCE_READ]), (status, lines[1]))
+        self.assertEqual(["A.cs", "files.txt"], sorted(path.name for path in self.root.iterdir()))
+
+    def test_a_fix_over_the_same_bytes_saved_again_is_written(self) -> None:
+        original = b"#region A\n\n#endregion A\n"
+        for name in ("A.cs", "B.cs"):
+            (self.root / name).write_bytes(original)
+
+        def save_again() -> None:
+            (self.root / "B.cs").write_bytes(original)
+            os.utime(self.root / "B.cs", (1, 1))
+
+        with during_the_first_write(save_again):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("A.cs", "B.cs")), "--fix"
+            )
+        self.assertEqual((0, ["FIXED", "FIXED", "SUMMARY"]), (status, [line[0] for line in lines]))
+        self.assertEqual(b"#region A\n\n#endregion\n", (self.root / "B.cs").read_bytes())
+
+    def test_a_folder_in_the_place_of_a_file_read_before_ends_the_fix_and_is_kept(self) -> None:
+        for name in ("A.cs", "B.cs", "C.cs"):
+            (self.root / name).write_bytes(b"#region A\n\n#endregion A\n")
+        folder = self.root / "B.cs"
+
+        def replace_with_a_folder() -> None:
+            folder.unlink()
+            folder.mkdir()
+            (folder / "kept.txt").write_bytes(b"kept")
+
+        with during_the_first_write(replace_with_a_folder):
+            status, lines = self.main(
+                "check",
+                "--repo-root",
+                str(self.root),
+                "--file-list",
+                str(self.file_list("A.cs", "B.cs", "C.cs")),
+                "--fix",
+            )
+        self.assertEqual((1, ["FIXED", "A.cs"]), (status, lines[0][:2]))
+        self.assertEqual(2, len(lines))
+        self.assertTrue(lines[1][0].startswith(f"FAILED {folder} "), lines[1])
+        self.assertEqual(b"kept", (folder / "kept.txt").read_bytes())
+        self.assertEqual(b"#region A\n\n#endregion A\n", (self.root / "C.cs").read_bytes())
+
+    @LINKABLE
+    def test_a_link_in_the_place_of_a_file_read_before_is_kept_and_never_written_through(self) -> None:
+        original = b"#region A\n\n#endregion A\n"
+        outside = outside_directory(self)
+        for place in (self.root, outside):
+            for holds in (original, b"// another file\n"):
+                with self.subTest(outside=place == outside, same_bytes=holds == original):
+                    target = place / "Target.cs"
+                    target.write_bytes(holds)
+                    link = self.root / "B.cs"
+                    link.unlink(missing_ok=True)
+                    for name in ("A.cs", "B.cs"):
+                        (self.root / name).write_bytes(original)
+
+                    def replace_with_a_link(link: Path = link, target: Path = target) -> None:
+                        link.unlink()
+                        link.symlink_to(target)
+
+                    with during_the_first_write(replace_with_a_link):
+                        status, lines = self.main(
+                            "check",
+                            "--repo-root",
+                            str(self.root),
+                            "--file-list",
+                            str(self.file_list("A.cs", "B.cs")),
+                            "--fix",
+                        )
+                    self.assertEqual((1, ["REFUSED", "B.cs", CHANGED_SINCE_READ]), (status, lines[1]))
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(holds, target.read_bytes())
+
+    def test_a_file_another_process_holds_as_it_is_compared_is_waited_for(self) -> None:
+        # Windows refuses an open of a file another process holds without sharing it, for a moment.
+        fixable = self.root / "Fixable.cs"
+        fixable.write_bytes(b"#region A\n\n#endregion A\n")
+        contents = tree_reader.TreeReader.contents
+        denied = PermissionError(13, "Permission denied")
+        reads: list[Path] = []
+
+        def held_at_the_second_read(reader: tree_reader.TreeReader, path: Path) -> bytes:
+            reads.append(path)
+            if len(reads) == 2:
+                raise dotnet_solution.FileRefused(path, "Permission denied", denied)
+            return contents(reader, path)
+
+        with (
+            mock.patch.object(tree_reader.TreeReader, "contents", held_at_the_second_read),
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", (0.0,)),
+        ):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("Fixable.cs")), "--fix"
+            )
+        self.assertEqual((0, "FIXED", 3), (status, lines[0][0], len(reads)))
 
     def test_a_fix_keeps_a_lone_surrogate_a_file_with_a_byte_order_mark_holds(self) -> None:
         # The bytes ED A0 80 encode U+D800, which only surrogatepass reads and writes back.
@@ -1201,6 +1365,44 @@ class ConfigTests(unittest.TestCase):
         nested.write_text("root = true\n\n[*.cs]\nindent_size = 4\n", encoding="utf-8")
         self.assertEqual("missing", self.severity("RCS0063"))
         self.assertEqual({"src/.editorconfig"}, {target for target, _, _ in self.added()})
+
+    def test_apply_keeps_what_another_program_saved_in_an_editorconfig_after_it_was_read(self) -> None:
+        for name in ("a", "b"):
+            (self.root / name).mkdir()
+            (self.root / name / ".editorconfig").write_bytes(b"root = true\n")
+        self.changed("a/C.cs", "b/C.cs")
+        config = self.root / "b" / ".editorconfig"
+        saved = b"root = true\n\n[*.cs]\nindent_size = 2\n"
+        with during_the_first_write(functools.partial(config.write_bytes, saved)):
+            status, grouped = self.run_config("--apply")
+        self.assertEqual(1, status, "the settings are still missing there")
+        self.assertEqual([["b/.editorconfig", CHANGED_SINCE_READ]], grouped["REFUSED"])
+        self.assertEqual({"a/.editorconfig"}, {target for target, _, _ in grouped["ADDED"]})
+        self.assertEqual(saved, config.read_bytes())
+
+    def test_apply_keeps_an_editorconfig_another_program_makes_where_none_was_read(self) -> None:
+        config = self.root / ".editorconfig"
+        with during_the_first_write(functools.partial(config.write_bytes, b"root = true\n")):
+            status, grouped = self.run_config("--apply")
+        self.assertEqual((1, [[".editorconfig", CHANGED_SINCE_READ]]), (status, grouped["REFUSED"]))
+        self.assertNotIn("ADDED", grouped)
+        self.assertEqual(b"root = true\n", config.read_bytes())
+
+    def test_apply_compares_an_editorconfig_with_the_bytes_its_settings_were_judged_from(self) -> None:
+        # Saved between the judging of the settings and the first write, so a second read would agree with itself.
+        config = self.root / ".editorconfig"
+        config.write_bytes(b"root = true\n")
+        saved = b"root = true\n\n[*.cs]\ninsert_final_newline = false\n"
+        judged = targets.write_refusal
+
+        def saved_as_it_is_judged(root: Path, path: Path) -> str | None:
+            config.write_bytes(saved)
+            return judged(root, path)
+
+        with mock.patch.object(layout, "write_refusal", side_effect=saved_as_it_is_judged):
+            status, grouped = self.run_config("--apply")
+        self.assertEqual((1, [[".editorconfig", CHANGED_SINCE_READ]]), (status, grouped["REFUSED"]))
+        self.assertEqual(saved, config.read_bytes())
 
     def test_apply_reports_an_editorconfig_it_cannot_decode_and_writes_nothing_there(self) -> None:
         editorconfig = self.root / ".editorconfig"
