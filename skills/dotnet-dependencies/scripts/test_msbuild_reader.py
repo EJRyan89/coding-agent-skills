@@ -336,6 +336,14 @@ class ReaderTests(unittest.TestCase):
         )
         self.assertEqual((), package_assemblies(self.root / "nowhere", TreeReader(self.root)))
 
+    def test_package_assemblies_take_every_form_nuget_gives_a_build_or_a_run_from_every_folder_it_does(self) -> None:
+        # What NuGet's ManagedCodeConventions takes for an assembly, as `dotnet restore` recorded each.
+        for path in ("lib/net45/A.exe", "lib/net45/B.winmd", "ref/net45/C.dll", "runtimes/win/lib/net45/D.dll"):
+            self.write(f"pkg/{path}", "")
+        for path in ("lib/net45/_._", "lib/net45/A.xml", "runtimes/win/native/E.dll", "runtimes/win/F.dll"):
+            self.write(f"pkg/{path}", "")
+        self.assertEqual(("A", "B", "C", "D"), package_assemblies(self.root / "pkg", TreeReader(self.root)))
+
     def test_package_assemblies_are_in_the_order_of_their_ordinal_fold_whatever_their_case(self) -> None:
         for stem in ("beta", "Alpha", "Gamma"):
             self.write(f"pkg/lib/net45/{stem}.dll", "")
@@ -395,6 +403,9 @@ class ReaderTests(unittest.TestCase):
         link_folder(self.root / "elsewhere", link)
         self.addCleanup(remove_link, link)
         self.assertEqual(("Good",), package_assemblies(self.root / "pkg", TreeReader(self.root)))
+        # With no other, whether the package ships an assembly is not known, which is not the same as none.
+        (self.root / "pkg" / "lib" / "net8.0" / "Good.dll").unlink()
+        self.assertIsNone(package_assemblies(self.root / "pkg", TreeReader(self.root)))
 
     @LINKABLE
     def test_an_assembly_below_lib_that_is_a_file_link_leading_outside_is_unreadable(self) -> None:
@@ -868,7 +879,7 @@ def nuspec_dependencies(root: Path) -> list[str]:
     return list(read_nuspec(path, TreeReader(path.parent)).dependencies)
 
 
-def shipped_assemblies(root: Path) -> tuple[str, ...]:
+def shipped_assemblies(root: Path) -> tuple[str, ...] | None:
     # The ss and K spellings ship in a folder of their own: macOS's default APFS folds the sharp s to ss and the
     # Kelvin sign to k, so one folder there would hold one of each pair, while two folders hold every spelling on
     # every file system.

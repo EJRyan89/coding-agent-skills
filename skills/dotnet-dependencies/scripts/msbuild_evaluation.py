@@ -25,25 +25,30 @@ Where NuGet's targets read the restore's assets file is placed as MSBuild places
 common props fix after Directory.Build.props from `$(BaseIntermediateOutputPath)`, else obj/ beside the project, unless
 a file sets it, as the files leave them after Directory.Build.targets; or unplaced when the reader cannot settle it, and
 under the SDK's artifacts layout, which `UseArtifactsOutput` or an `ArtifactsPath` turns on and the toolset's own files
-place (`Evaluation.artifacts_layout`).
+place (`Evaluation.artifacts_layout`). Neither `$(ProjectAssetsFile)` nor that layout moves the file the restore of a
+project that is not SDK-style writes, so only the restore's folder places it.
 
 Within the files, properties are evaluated top to bottom: a `PropertyGroup`'s condition when the group is reached, a
 property's own when the property is, and a `Choose` once, when it is reached, against the values at that point: its
 first `When` that holds, else its `Otherwise`. A `When` after one that cannot be settled is read as one of the branches
 that may apply; each is read from the values the `Choose` was entered with, and after it a property may hold any value
 one of them leaves, or the entry value when none surely applies. A property whose condition cannot be settled may keep
-its value or take the new one. `TargetFramework`, `TargetFrameworks`, `TargetFrameworkVersion`, and `AssemblyName` are
-unset until a file sets them; any other property no file has set may come from the environment, the command line, or
-the toolset, and is unsettled. `$(MSBuildProjectDirectory)`, `$(MSBuildThisFileDirectory)`, and the other names of
-the project and the current file are known, and so are `$(SolutionDir)` and its siblings when a solution is built.
+its value or take the new one. `TargetFramework`, `TargetFrameworks`, `TargetFrameworkVersion`, `AssemblyName`, and
+`RestoreProjectStyle` are unset until a file sets them, the last set to PackageReference by the SDK's props; any other
+property no file has set may come from the environment, the command line, or the toolset, and is unsettled.
+`$(MSBuildProjectDirectory)`, `$(MSBuildThisFileDirectory)`, and the other names of the project and the current file are
+known, and so are `$(SolutionDir)` and its siblings when a solution is built.
 
 The item pass then reads every item the property pass reached, in the same order, with the final properties: an
 `ItemGroup`'s condition and an item's own, and an item in a branch a `Choose` may not have taken is unsettled with that
 `When`'s condition. An `Include` adds an item, an `Update` changes the metadata of each included before it with that
-name, and a `Remove` drops them. Item types and metadata names are matched without regard to case, as MSBuild matches
-them; the element names MSBuild treats as keywords and the `Include`, `Update`, and `Remove` attributes are not. A
-metadata value is an attribute or a child element, the last child whose condition holds. An item inside a `Target` is
-defined only when that target runs, so evaluation leaves it out and reports it.
+name, and a `Remove` drops them. The names an `Include`'s `Exclude` lists are never added, each matched, as an `Update`
+or a `Remove` matches one, by the path it gives, a project's as its folders compare names and any other's without regard
+to case. A wildcard or an escaped character (`%2A`) in any of the four, which MSBuild matches against the disk or the
+items, or decodes, leaves that list unsettled. Item types and metadata names are matched without regard to case, as
+MSBuild matches them; the element names MSBuild treats as keywords and the `Include`, `Exclude`, `Update`, and `Remove`
+attributes are not. A metadata value is an attribute or a child element, the last child whose condition holds. An item
+inside a `Target` is defined only when that target runs, so evaluation leaves it out and reports it.
 
 A project with `TargetFrameworks` builds each framework it names apart, with `$(TargetFramework)` fixed to that
 framework from the start, as a global property no file changes; a project with only `TargetFramework` builds once with
@@ -111,7 +116,9 @@ METADATA = {
 # The point where NuGet's targets add a PackageReference for each GlobalPackageReference.
 GLOBAL_PACKAGES = "GlobalPackageReference to PackageReference"
 # The properties unset until a file sets them; any other a file has not set is unsettled.
-INITIALLY_EMPTY = frozenset(("targetframework", "targetframeworks", "targetframeworkversion", "assemblyname"))
+INITIALLY_EMPTY = frozenset(
+    ("targetframework", "targetframeworks", "targetframeworkversion", "assemblyname", "restoreprojectstyle")
+)
 TOOLSET_PROPERTIES = (
     "MSBuildExtensionsPath",
     "MSBuildExtensionsPath32",
@@ -150,6 +157,16 @@ ARTIFACTS_SWITCH = "UseArtifactsOutput"
 ARTIFACTS_PATH = "ArtifactsPath"
 # The property naming the restore's assets file, which NuGet's targets default to ASSETS_FILE in that folder.
 ASSETS_PROPERTY = "ProjectAssetsFile"
+# The property naming what NuGet restores a project by, and the two styles the reader knows.
+STYLE_PROPERTY = "RestoreProjectStyle"
+PACKAGE_REFERENCE = "PackageReference"
+PACKAGES_CONFIG_STYLE = "PackagesConfig"
+
+# A wildcard or an escaped character in an item's names, which MSBuild matches or decodes and the reader does not; the
+# `?` of a device path, `\\?\`, which the reader refuses by its form, is neither.
+UNREAD_NAME = re.compile(r"\*|(?<![\\/]{2})\?|%[0-9A-Fa-f]{2}")
+# The attribute of an Include naming what it leaves out.
+EXCLUDE = "Exclude"
 
 # Whether an item, or a metadata value, applies: True, False, or the condition that cannot be settled.
 Decision = bool | str
@@ -310,13 +327,15 @@ Candidate = tuple[str | None, Decision, str]
 
 @dataclass(frozen=True)
 class Resolved:
-    """A placed item read in the item pass of one build: the names it lists, None when they cannot be settled, whether
-    it applies, and each metadata value it may take."""
+    """A placed item read in the item pass of one build: the names it lists but those its Exclude leaves out, None when
+    they cannot be settled, whether it applies, each metadata value it may take, and whether its Exclude cannot be
+    settled, so that it leaves out none."""
 
     placed: Placed
     names: tuple[str, ...] | None
     decision: Decision
     metadata: dict[str, list[Candidate]]
+    exclude_unsettled: bool = False
 
 
 @dataclass(frozen=True)
@@ -431,10 +450,13 @@ class Evaluation:
         self.imported.add(self.project.sources.reader.key(self.project.path))
         implicit = implicit_sdk(root)
         if implicit:
-            self.props_point()
+            self.props_point(sdk=True)
         self.walk(root, None)
         if implicit:
             self.targets_point()
+        elif "targets" not in self.points:
+            # The targets come through a file the reader does not read, such as another toolset's.
+            self.place_assets()
 
     def walk(self, container: Element, branch: str | None) -> None:
         """The property pass over a project, an imported file, a When, or an Otherwise."""
@@ -520,7 +542,7 @@ class Evaluation:
         if element.get("Sdk") is not None or TOOLSET_IMPORT.match(written):
             name = ordinal_fold(written.replace("\\", "/").rsplit("/", 1)[-1].strip())
             if name in PROPS_FILES:
-                self.props_point()
+                self.props_point(sdk=element.get("Sdk") is not None)
             elif name in TARGETS_FILES:
                 self.targets_point()
             return
@@ -588,15 +610,18 @@ class Evaluation:
         self.walk(root, None)
         self.file = importing
 
-    def props_point(self) -> None:
+    def props_point(self, sdk: bool = False) -> None:
         """Where Microsoft.Common.props imports Directory.Build.props and, through NuGet's props,
-        Directory.Packages.props, each once."""
+        Directory.Packages.props, each once; `sdk` when the SDK's props import it, which then set the restore style to
+        PackageReference, whatever those files say."""
         if "props" in self.points:
             return
         self.points.add("props")
         self.import_nearest(BUILD_PROPS)
         self.fix_restore_folder()
         self.import_nearest(CENTRAL_VERSIONS)
+        if sdk:
+            self.state.set(STYLE_PROPERTY, (PACKAGE_REFERENCE,), True)
 
     def targets_point(self) -> None:
         """Where the common targets import Directory.Build.targets, NuGet's read the restore's assets (`place_assets`),
@@ -622,7 +647,10 @@ class Evaluation:
 
     def artifacts_layout(self) -> bool:
         """Whether the SDK may lay the restore out under its artifacts folder: `UseArtifactsOutput` set to anything but
-        `false`, or an `ArtifactsPath` set, by the files read so far, or either unsettled."""
+        `false`, or an `ArtifactsPath` set, by the files read so far, or either unsettled; never for a project that is
+        not SDK-style, which the SDK's files do not reach."""
+        if self.project.style != "sdk":
+            return False
         use = self.set_value(ARTIFACTS_SWITCH)
         path = self.set_value(ARTIFACTS_PATH)
         return use is None or path is None or path != "" or ordinal_fold(use.strip()) not in ("", "false")
@@ -649,8 +677,9 @@ class Evaluation:
         """Place the restore's assets file NuGet's targets read, after Directory.Build.targets: `$(ProjectAssetsFile)`
         where a file sets it, else project.assets.json in the restore's folder (`restore_folder`), each made absolute
         against the project's folder; unplaced, its path None, where the reader cannot settle the value it is read
-        from."""
-        value = self.set_value(ASSETS_PROPERTY)
+        from. For a project that is not SDK-style, the restore's folder alone, where the restore writes the file
+        whatever `$(ProjectAssetsFile)` says."""
+        value = self.set_value(ASSETS_PROPERTY) if self.project.style == "sdk" else ""
         if value:
             self.assets = AssetsPlace("$(ProjectAssetsFile)", project_path(self.project.path.parent, value))
             return
@@ -672,14 +701,18 @@ class Evaluation:
             self.import_file(found, found.as_posix())
 
     def target(self, target: Element) -> None:
-        """Report each item inside a Target, which MSBuild defines only when the target runs."""
+        """Report each item inside a Target, which MSBuild defines only when the target runs, but one its own Exclude
+        names."""
         label = target.get("Name") or "without a Name"
         for element in target.iter():
             kind = ITEM_KINDS.get(ordinal_fold(local_name(element)))
             operation = next((name for name in OPERATIONS if element.get(name)), None)
             if kind is None or operation is None:
                 continue
+            excluded = {ordinal_fold(name) for name in item_specs(element.get(EXCLUDE) or "")}
             for name in item_specs(element.get(operation) or ""):
+                if ordinal_fold(name) in excluded:
+                    continue
                 reason = f"the {kind} {name} inside Target {label} is left out: MSBuild defines it only when that "
                 self.reports.append(Unreadable(self.file, reason + "target runs"))
 
@@ -694,6 +727,7 @@ class Evaluation:
             self.state = final
 
     def resolve(self, placed: Placed) -> Resolved:
+        """A placed item as this build reads it: no name, metadata, or unsettled Exclude where it does not apply."""
         if placed.element is None:
             return Resolved(placed, (), True, {})
         decision: Decision = True
@@ -705,10 +739,22 @@ class Evaluation:
                 decision = text
         if placed.branch is not None:
             decision = placed.branch
-        values = expanded(placed.element.get(placed.operation) or "", self.value_of, self.files)
-        names = tuple(item_specs(values[0])) if len(values) == 1 and values[0] is not None else None
+        names = self.listed(placed.element.get(placed.operation) or "")
+        excluded = self.listed(placed.element.get(EXCLUDE) or "") if placed.operation == "Include" else ()
+        if names and excluded:
+            folder, tree = self.project.path.parent, self.project.sources.tree
+            left_out = {item_key(placed.kind, name, folder, tree) for name in excluded}
+            names = tuple(name for name in names if item_key(placed.kind, name, folder, tree) not in left_out)
         metadata = {name: self.candidates(placed.element, name) for name in METADATA[placed.kind]}
-        return Resolved(placed, names, decision, metadata)
+        return Resolved(placed, names, decision, metadata, excluded is None)
+
+    def listed(self, text: str) -> tuple[str, ...] | None:
+        """The names an item's attribute lists with its property references expanded, None when they cannot be settled
+        or one holds what the reader does not read (UNREAD_NAME)."""
+        values = expanded(text, self.value_of, self.files)
+        if len(values) != 1 or values[0] is None or UNREAD_NAME.search(values[0]):
+            return None
+        return tuple(item_specs(values[0]))
 
     def candidates(self, element: Element, name: str) -> list[Candidate]:
         """Each value a metadata may take, in order: its attribute, then each child of its name, under its condition."""
@@ -765,6 +811,8 @@ def build_step(resolved: Resolved, framework: str) -> Step:
                 pending = pending or decision
         if pending is not None:
             unsettled.append((name, pending))
+    if resolved.exclude_unsettled:
+        unsettled.append((EXCLUDE, ""))
     return Step(resolved.placed, resolved.names, resolved.decision, metadata, unsettled, framework)
 
 
@@ -781,7 +829,8 @@ def merged_decision(placed: Placed, decisions: list[tuple[str, Decision]]) -> tu
 
 def merged_steps(builds: list[Build]) -> list[Step]:
     """The steps of the view with no restore: each item any build reaches, in the order the builds reach them, its
-    names and metadata read as the first build where it may apply reads them, and a metadata value the last that may
+    names and metadata read as the first build where it may apply reads them, an Include's names those of every such
+    build, so what one build's Exclude leaves out is kept for the others, and a metadata value the last that may
     apply in any build, one whose value cannot be settled not applied and named with no condition."""
     reached: dict[object, list[tuple[str, Resolved]]] = {}
     order: list[object] = []
@@ -816,7 +865,12 @@ def merged_steps(builds: list[Build]) -> list[Step]:
                     metadata[name] = value
                     unsettled.pop(name, None)
         pending = list(unsettled.items())
-        steps.append(Step(chosen.placed, chosen.names, decision, metadata, pending, framework or present[0][0]))
+        if any(item.exclude_unsettled for _, item in present):
+            pending.append((EXCLUDE, ""))
+        names = chosen.names
+        if names is not None and chosen.placed.operation == "Include":
+            names = tuple(dict.fromkeys(name for _, item in present for name in item.names or ()))
+        steps.append(Step(chosen.placed, names, decision, metadata, pending, framework or present[0][0]))
     return steps
 
 
@@ -830,9 +884,10 @@ class Entry:
 
 
 def item_key(kind: str, name: str, directory: Path, tree: Path) -> str:
-    """What an Update or a Remove matches an item by: a project by its path (`tree_key`), any other by its name without
-    case."""
-    return tree_key(project_path(directory, name), tree) if kind == "ProjectReference" else ordinal_fold(name)
+    """What an Exclude, an Update, or a Remove matches an item by, the path its name gives: a project's as its folders
+    compare names (`tree_key`), any other's without case."""
+    path = project_path(directory, name)
+    return tree_key(path, tree) if kind == "ProjectReference" else ordinal_fold(path.as_posix())
 
 
 def step_unsettled(step: Step, directory: Path) -> list[Unsettled]:
@@ -840,7 +895,8 @@ def step_unsettled(step: Step, directory: Path) -> list[Unsettled]:
     placed = step.placed
     condition = step.decision if isinstance(step.decision, str) else ""
     if step.names is None or condition:
-        names = step.names or (placed.element.get(placed.operation) or "" if placed.element is not None else "",)
+        written = placed.element.get(placed.operation) or "" if placed.element is not None else ""
+        names = (written,) if step.names is None else step.names
         return [
             Unsettled(
                 placed.kind, placed.operation, name, condition, step.framework, item_path(placed, name, directory)
@@ -1046,6 +1102,36 @@ class ProjectFile:
         if self.evaluation is None:
             return AssetsPlace(f"$(MSBuildProjectExtensionsPath){ASSETS_FILE}", self.path.parent / "obj" / ASSETS_FILE)
         return self.evaluation.assets()
+
+    def unsettled_packages(self) -> list[Unsettled]:
+        """The PackageReference and GlobalPackageReference items whose conditions or names leave it unsettled whether
+        the project has such an item: none where one surely applies in a build."""
+        if self.evaluation is None:
+            return []
+        builds = [self.build(label) for label in self.evaluation.labels()]
+        if any(build.packages for build in builds):
+            return []
+        kinds = ("PackageReference", "GlobalPackageReference")
+        return [
+            entry
+            for build in builds
+            for entry in build.unsettled
+            if entry.operation == "Include" and entry.kind in kinds
+        ]
+
+    def restore_style(self) -> str | None:
+        """The `$(RestoreProjectStyle)` the project's files leave, which the SDK sets to PackageReference: one of the
+        two styles the reader knows, `""` where no file sets it, and None for any other value or one the reader cannot
+        settle. An import the reader did not read is already reported, so the value it may have set is taken as the one
+        the project starts with."""
+        if self.evaluation is None:
+            return ""
+        state = self.evaluation.outer.state
+        initial = PACKAGE_REFERENCE if self.style == "sdk" else ""
+        values = [value for value in state.get(STYLE_PROPERTY) if value is not None or not state.opaque] or [initial]
+        value = values[0] if len(values) == 1 else None
+        styles = {ordinal_fold(style): style for style in ("", PACKAGE_REFERENCE, PACKAGES_CONFIG_STYLE)}
+        return None if value is None else styles.get(ordinal_fold(value.strip()))
 
 
 def assembly_name(evaluation: ProjectEvaluation, reports: list[Unreadable]) -> str:

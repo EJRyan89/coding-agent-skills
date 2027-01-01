@@ -116,12 +116,13 @@ class Redirect:
 
 @dataclass(frozen=True)
 class PackageNode:
-    """A package at one version with the packages it depends on and the assemblies it ships."""
+    """A package at one version with the packages it depends on and the assemblies it ships, None where what was read
+    does not tell whether it ships one."""
 
     id: str
     version: str
     dependencies: dict[str, str]  # dependency id -> the version or range it asks for
-    assemblies: tuple[str, ...] = ()
+    assemblies: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -397,7 +398,7 @@ def read_redirects(path: Path, reader: TreeReader) -> list[Redirect]:
     return found
 
 
-def read_nuspec(path: Path, reader: TreeReader, assemblies: tuple[str, ...] = ()) -> PackageNode:
+def read_nuspec(path: Path, reader: TreeReader, assemblies: tuple[str, ...] | None = ()) -> PackageNode:
     """A package's id, version, and dependencies from its .nuspec, every dependency group together."""
     root = parse_xml(path, reader)
     package = child_text_anywhere(root, NUSPEC_DEPENDENCY_ID)
@@ -412,48 +413,80 @@ def read_nuspec(path: Path, reader: TreeReader, assemblies: tuple[str, ...] = ()
     return PackageNode(package, version, dependencies, assemblies)
 
 
+# What NuGet takes for an assembly, and the folders of a package it takes a build's or a run's from: `lib`, `ref`, and
+# the `lib` of each runtime.
+ASSEMBLY_EXTENSIONS = (".dll", ".exe", ".winmd")
+ASSEMBLY_FOLDERS = ("lib", "ref", "runtimes")
+
+
 def is_assembly_name(name: str) -> bool:
-    """Whether a file named `name` is an assembly: it ends `.dll` in any case, on every platform and file system, so a
-    package folder's listing and the assets file's compile entries, which `assets_assemblies` reads, name one
-    package's assemblies alike."""
-    return ordinal_fold(name).endswith(".dll")
+    """Whether a file named `name` is an assembly: it ends in one of ASSEMBLY_EXTENSIONS in any case, on every platform
+    and file system, so a package folder's listing and the assets file's entries, which `assets_assemblies` reads, name
+    one package's assemblies alike."""
+    return ordinal_fold(name).endswith(ASSEMBLY_EXTENSIONS)
 
 
-def package_assemblies(package_dir: Path, reader: TreeReader) -> tuple[str, ...]:
-    """The stems of the assemblies a package folder ships under lib/ and every folder below it, each once, in name
-    order, found by the reader's search, which judges each link entry from its own metadata and its text; or
-    `Unreadable` when something other than a folder stands at lib/, whether one is there cannot be told, a folder below
-    it cannot be listed or an entry examined, or a link at lib/ or below it, a symbolic link or a junction alike, leads
-    outside the reader's tree, which is never listed or stat. A folder link that stays inside the tree is not entered,
-    as the search enters none, a Windows junction among them, nor a folder holding a `.git` entry, which the search
-    takes for a nested checkout, and the assemblies below either are not named. An assembly is a file
-    `is_assembly_name` accepts."""
-    lib = package_dir / "lib"
-    if (refused := reader.refusal(lib)) is not None:
-        raise Unreadable(lib, refused)
+def package_assemblies(package_dir: Path, reader: TreeReader) -> tuple[str, ...] | None:
+    """The stems of the assemblies a package folder ships in ASSEMBLY_FOLDERS and every folder below them, each once, in
+    name order, found by the reader's search, which judges each link entry from its own metadata and its text; or
+    `Unreadable` when something other than a folder stands at one of them, whether one is there cannot be told, a folder
+    below it cannot be listed or an entry examined, or a link at one or below it, a symbolic link or a junction alike,
+    leads outside the reader's tree, which is never listed or stat. A folder link that stays inside the tree is not
+    entered, as the search enters none, a Windows junction among them, nor a folder holding a `.git` entry, which the
+    search takes for a nested checkout, and the assemblies below either are not named: None when it names none and
+    passed over such a folder. An assembly is a file `is_assembly_name` accepts."""
+    stems: set[str] = set()
+    passed_over = False
+    for name in ASSEMBLY_FOLDERS:
+        folder = package_dir / name
+        found, entered = folder_assemblies(folder, reader)
+        passed_over = passed_over or not entered
+        for path in found:
+            if name == "runtimes" and not is_runtime_library(path.relative_to(folder)):
+                continue
+            if (refused := reader.refusal(path)) is not None:
+                raise Unreadable(path, refused)
+            stems.add(path.stem)
+    return None if passed_over and not stems else tuple(sorted(stems, key=ordinal_fold))
+
+
+def folder_assemblies(folder: Path, reader: TreeReader) -> tuple[list[Path], bool]:
+    """The assemblies below one folder of a package, and whether the search entered every folder there; `Unreadable` as
+    `package_assemblies` says."""
+    if (refused := reader.refusal(folder)) is not None:
+        raise Unreadable(folder, refused)
     try:
-        if not reader.folder(lib):
-            return ()
-        walk = reader.search(lib, is_assembly_name, skipped=frozenset())
+        if not reader.folder(folder):
+            return [], True
+        walk = reader.search(folder, is_assembly_name, skipped=frozenset())
     except OSError as error:
-        raise os_unreadable(error, lib) from None
+        raise os_unreadable(error, folder) from None
     for entry in walk.not_entered:
         if entry.error is not None:
             raise os_unreadable(entry.error, entry.path)
         if entry.reason == LINKED_OUT_REASON:
             raise Unreadable(entry.path, entry.reason)
-    for found in walk.files:
-        if (refused := reader.refusal(found)) is not None:
-            raise Unreadable(found, refused)
-    return tuple(sorted({path.stem for path in walk.files}, key=ordinal_fold))
+    return list(walk.files), not walk.not_entered
+
+
+def is_runtime_library(below: Path) -> bool:
+    """Whether a file, by its path below a package's `runtimes`, is in a runtime's `lib`, beside its native files."""
+    return len(below.parts) > 2 and ordinal_fold(below.parts[1]) == "lib"
 
 
 def assets_assemblies(entry: dict[str, Any], path: Path, where: str) -> tuple[str, ...]:
-    """The assembly stems a restored package's compile entries name, each once; `where` names the package in the
-    assets file at `path`, whose compile section of another kind than an object is Unreadable."""
-    compile_entries = mapping(entry, "compile", path, f"{where}.compile")
-    stems = {Path(key).stem for key in compile_entries if is_assembly_name(key)}
-    return tuple(sorted(stems, key=ordinal_fold))
+    """The assembly stems a restored package's entry gives a build or a run, each once: its compile and runtime entries,
+    a dependency kept from the compiler being in the second alone, and the runtime ones of its runtimeTargets, those for
+    one runtime; `where` names the package in the assets file at `path`, a section of which of another kind than an
+    object is Unreadable."""
+    names = [key for section in ("compile", "runtime") for key in mapping(entry, section, path, f"{where}.{section}")]
+    targets = mapping(entry, "runtimeTargets", path, f"{where}.runtimeTargets")
+    names += [
+        key
+        for key in targets
+        if mapping(targets, key, path, f"{where}.runtimeTargets.{key}").get("assetType") == "runtime"
+    ]
+    return tuple(sorted({Path(key).stem for key in names if is_assembly_name(key)}, key=ordinal_fold))
 
 
 def mapping(document: dict[str, Any], key: str, path: Path, where: str) -> dict[str, Any]:
