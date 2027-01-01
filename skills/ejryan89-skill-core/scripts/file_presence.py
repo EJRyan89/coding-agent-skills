@@ -199,12 +199,18 @@ def is_occupied(path: Path) -> bool:
     this counts it as occupying its place. A writer asks it before creating there, so it never writes through the
     link to create its target, and a reader asks it where its question is whether the place is taken, as MSBuild's
     file search does, not whether something it can read is there."""
+    return own_entry(path) is not None
+
+
+def own_entry(path: Path) -> os.stat_result | None:
+    """What is at `path` itself, a link never followed: its own stat result, or None when nothing is, and the stat's
+    `OSError` when it cannot tell. A caller that acts on the entry `is_occupied` finds asks this instead, one look for
+    both, since a name may be gone at a second look, as Windows hides one for a moment while it is replaced."""
     _refuse_nul(path)
     try:
-        path.stat(follow_symlinks=False)
+        return path.stat(follow_symlinks=False)
     except ABSENT:
-        return False
-    return True
+        return None
 
 
 def link_to_nothing_on(path: Path) -> Path | None:

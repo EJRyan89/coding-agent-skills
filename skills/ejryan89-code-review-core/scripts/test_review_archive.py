@@ -10,6 +10,7 @@ import ntpath
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -41,7 +42,7 @@ from review_archive import (
 from review_config import ConfigurationError
 from review_io import PersistenceError, ResourceLock
 from review_records import ReviewRecord, build_record, validate_adapter_result, write_record_pair
-from test_atomic_file import link_folder
+from test_atomic_file import hidden_at_look, link_folder
 from test_permission_denial import makes_file_links
 from test_review_io import assert_locks_folder_judged, deployed_skill
 from test_review_records import valid_adapter_result, valid_request
@@ -224,9 +225,9 @@ class ArchiveTests(unittest.TestCase):
             taken: list[Path] = []
             original = ResourceLock
 
-            def recording(path: Path, *, place: str) -> Any:
+            def recording(path: Path, **options: Any) -> Any:
                 taken.append(path)
-                return original(path, place=place)
+                return original(path, **options)
 
             with mock.patch.object(review_archive, "ResourceLock", recording):
                 commit_record(root, "Example/One", 3, self._record("example/one", 3, 1), expected_latest_version=None)
@@ -675,6 +676,55 @@ class UnrecordableTests(unittest.TestCase):
                             self.ask(None, mirror=True)
                     blocked.unlink()
                     root.rmdir()
+
+    def test_what_stands_in_the_way_is_to_be_moved_and_what_refuses_a_write_to_be_made_writable(self) -> None:
+        # Pinned against literals: no permission lets a review replace a folder, a link, or a file in a folder's place.
+        move = "; move what stands in the way, or name another in the configuration"
+        grant = "; make it writable, or name another in the configuration"
+        kept, nothing = self.home / "kept.md", self.home / "nothing"
+        for name, root in (("review archive", self.root), ("local mirror", self.mirror)):
+            json_path, report = record_paths(pull_directory(root, "example/one", 12), 1)
+            lock = root / ".locks" / "example__one#12.lock.held"
+            cases: dict[str, tuple[Path, Callable[[Path], object], str]] = {
+                "a folder as the report": (report, Path.mkdir, move),
+                "a folder as the lock's file": (lock, Path.mkdir, move),
+                "a file as the lock's folder": (lock.parent, Path.touch, move),
+                "a read-only report": (report, lambda path: path.touch(stat.S_IRUSR), grant),
+            }
+            if root == self.root:  # one in the mirror is refused as its versions are read
+                cases["a folder as the record"] = (json_path, Path.mkdir, move)
+            if makes_file_links():
+                cases["a link as the report"] = (report, lambda path: path.symlink_to(kept), move)
+                cases["a link to nothing as the record"] = (json_path, lambda path: path.symlink_to(nothing), move)
+                cases["a link to nothing as the lock's folder"] = (
+                    lock.parent,
+                    lambda path: path.symlink_to(nothing),
+                    move,
+                )
+            for case, (place, stand, step) in cases.items():
+                with self.subTest(name, case=case):
+                    place.parent.mkdir(parents=True, exist_ok=True)
+                    stand(place)
+                    message = self.refusal(None, mirror=True)
+                    self.assertTrue(
+                        message.startswith(f"The {name} {root} cannot take the next review of example/one#12: "),
+                        message,
+                    )
+                    self.assertTrue(message.endswith(step), message)
+                    self.assertIn(str(place), message)
+                shutil.rmtree(root)
+
+    def test_a_report_hidden_at_a_look_is_read_as_not_there(self) -> None:
+        # Another run may replace a report left with no record while this one looks, which Windows may hide.
+        report = record_paths(pull_directory(self.root, "example/one", 12), 1)[1]
+        report.parent.mkdir(parents=True)
+        report.write_text("left with no record", encoding="utf-8")
+        looked = 0
+        for hidden in range(1, 6):
+            with self.subTest(hidden=hidden), hidden_at_look(report, hidden) as looks:
+                self.ask(None)
+            looked += len(looks) >= hidden
+        self.assertGreater(looked, 0, "no look at the report was ever hidden")
 
     def test_a_linked_locks_folder_of_the_archive_or_the_mirror_is_judged_by_the_check_and_the_write(self) -> None:
         for name, root in (("review archive", self.root), ("local mirror", self.mirror)):

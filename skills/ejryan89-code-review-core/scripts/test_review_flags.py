@@ -130,7 +130,7 @@ class FlagStoreReplacedForAMomentTests(unittest.TestCase):
                 self.subTest(change=name),
                 store_lock(kept),
                 mock.patch.object(review_flags, "ResourceLock", functools.partial(ResourceLock, timeout_seconds=0)),
-                self.assertRaisesRegex(PersistenceError, "another review holds it"),
+                self.assertRaisesRegex(PersistenceError, "another change to the flag store holds it$"),
             ):
                 change()
             self.assertEqual(before, kept.read_bytes())
