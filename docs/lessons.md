@@ -351,7 +351,8 @@ or removed fails validation until its pattern follows it.
 - **Search for:** a callback passed to `update_state(` or another locked read-modify-write whose caller prints or
   returns the value it handed the callback; `if existing is None or new >` or `setdefault(` in such a callback
   with no result recorded beside the write; a status line formatted from a candidate, a plan, or a request rather
-  than from what the write returned.
+  than from what the write returned; `!=` between a recorded commit, path, or version and a lookup that answers None
+  for one that is gone, whose branch says it moved or stays.
 - **Examples:** #2595
 
 ### A caller catches the whole error family its callee raises on content
