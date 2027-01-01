@@ -46,6 +46,7 @@ from test_atomic_file import hidden_at_look, link_folder
 from test_permission_denial import makes_file_links
 from test_review_io import assert_locks_folder_judged, deployed_skill
 from test_review_records import valid_adapter_result, valid_request
+from tree_removal import remove_tree
 
 # Leaves out a test that makes a symbolic link where Windows lets the account make none.
 LINKABLE = unittest.skipUnless(makes_file_links(), "Windows withholds the privilege a link needs")
@@ -711,8 +712,9 @@ class UnrecordableTests(unittest.TestCase):
                         message,
                     )
                     self.assertTrue(message.endswith(step), message)
-                    self.assertIn(str(place), message)
-                shutil.rmtree(root)
+                    # An OSError quotes its path, which doubles each backslash; the place may be a folder on that path.
+                    self.assertTrue(str(place) in message or repr(str(place))[:-1] in message, message)
+                remove_tree(root)  # the read-only report too, which Windows keeps from shutil.rmtree
 
     def test_a_report_hidden_at_a_look_is_read_as_not_there(self) -> None:
         # Another run may replace a report left with no record while this one looks, which Windows may hide.
