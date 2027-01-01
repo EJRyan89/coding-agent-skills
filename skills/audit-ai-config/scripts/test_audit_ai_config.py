@@ -2227,7 +2227,14 @@ class McpTests(unittest.TestCase):
         types: tuple[dict[str, Any], ...] = ({}, *({"type": kind} for kind in ("stdio", "http", "ws", "local", "X", 1)))
         places: tuple[dict[str, Any], ...] = ({"command": "a"}, {"url": "https://example.test/"})
         refused: dict[str, Any] = {"args": "x", "env": {"A": 1}, "headers": [], "timeout": "5", "alwaysLoad": 1}
-        fields: tuple[dict[str, Any], ...] = ({}, *({key: value} for key, value in refused.items()), refused)
+        # An `oauth` that is no object has no members to judge, even where it is text or a list holding a member's name.
+        oauth = (None, True, 5, "scopes", ["clientId"], {"clientId": None, "scopes": ""})
+        fields: tuple[dict[str, Any], ...] = (
+            {},
+            *({key: value} for key, value in refused.items()),
+            *({"oauth": value} for value in oauth),
+            refused | {"oauth": 5},
+        )
         for name in ("s", "workspace"):
             for kind, place, field in itertools.product(types, places, fields):
                 entry = {**kind, **place, **field}
@@ -8811,10 +8818,12 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         ("docs/design.md", "docs/Makefile,", "docs/a.quux", "docs/a.png"), "x"
     )
 
-    def _assert_judged_as_relative(self, real: Path, named: Path, written: str) -> None:
-        """Each import written with the absolute path `written` is judged as the relative one is, in an audit of `real`
-        started through `named`."""
-        for name in self.IMPORTS:
+    def _assert_judged_as_relative(
+        self, real: Path, named: Path, written: str, names: tuple[str, ...] = IMPORTS
+    ) -> None:
+        """Each of `names` written with the absolute path `written` is judged as the relative import is, in an audit of
+        `real` started through `named`."""
+        for name in names:
             with self.subTest(name=name, written=written):
                 (real / "CLAUDE.md").write_text(f"See @{name} now\n", encoding="utf-8")
                 relative = import_rows(audit.audit(named))
@@ -8837,6 +8846,53 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             link.symlink_to(real, target_is_directory=True)
             self._assert_judged_as_relative(real, link, link.as_posix())
             self._assert_judged_as_relative(real, link, real.resolve().as_posix())
+
+    @LINKABLE
+    def test_an_absolute_import_in_a_conforming_repository_is_judged_through_the_link_the_audit_was_given(self) -> None:
+        with plainly_named_folder() as folder:
+            real, link = folder / "real", folder / "link"
+            _setup_conforming_repo(real)
+            _write_fixture(real, self.IMPORTED)
+            link.symlink_to(real, target_is_directory=True)
+            self._assert_judged_as_relative(real, link, link.as_posix())
+            self.assertEqual("conforming", audit.audit(link).authority)
+
+    @LINKABLE
+    def test_an_absolute_import_that_climbs_back_from_a_link_is_judged_as_the_relative_one_is(self) -> None:
+        # `..` after a link steps back from where the link leads, so it is never dropped with the name before it.
+        with plainly_named_folder() as folder:
+            real, link = folder / "real", folder / "link"
+            _write_fixture(real, {"a.md,": "x", "sub/b.md": "x", "sub/deep/c.md": "x"})
+            (folder / "outside").mkdir()
+            (real / "out").symlink_to(folder / "outside", target_is_directory=True)
+            (real / "in").symlink_to(real / "sub/deep", target_is_directory=True)
+            link.symlink_to(real, target_is_directory=True)
+            names = ("out/../a.md,", "in/../b.md", "in/../a.md,", "in/../none.md", "../a.md,", "../real/a.md,")
+            for named, written in ((real, real), (link, link), (link, real.resolve())):
+                self._assert_judged_as_relative(real, named, written.as_posix(), names)
+
+    @LINKABLE
+    def test_an_absolute_import_by_another_spelling_of_the_repository_is_judged_or_said_not_to_be(self) -> None:
+        with plainly_named_folder() as folder:
+            real, link = folder / "real", folder / "link"
+            _write_fixture(real, self.IMPORTED)
+            link.symlink_to(real, target_is_directory=True)
+            resolved = real.resolve()
+            for named in (real, link):
+                climbing = f"{resolved.parent.as_posix()}/none/../{real.name}"
+                (real / "CLAUDE.md").write_text(f"See @{climbing}/docs/design.md, now\n", encoding="utf-8")
+                (row,) = import_rows(audit.audit(named))
+                self.assertIn(f"ends in ',' and {self.NOT_BELOW}", row[2])
+                (real / "CLAUDE.md").write_text(f"See @{climbing}/docs now\n", encoding="utf-8")
+                self.assertEqual(["INFO"], [row[0] for row in import_rows(audit.audit(named))])
+            # Another letter case is the repository's own path where the file system takes it so, and else another's.
+            written = f"{resolved.parent.as_posix()}/REAL"
+            if (resolved.parent / "REAL").exists():
+                self._assert_judged_as_relative(real, link, written)
+            else:
+                (real / "CLAUDE.md").write_text(f"See @{written}/docs/design.md, now\n", encoding="utf-8")
+                (row,) = import_rows(audit.audit(link))
+                self.assertIn(f"ends in ',' and {self.NOT_BELOW}", row[2])
 
     @LINKABLE
     def test_an_absolute_import_through_another_link_is_said_not_to_be_examined(self) -> None:
@@ -8869,7 +8925,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         with plainly_named_folder() as folder:
             root = folder / "repo"
             _write_fixture(folder, {"repo2/a.md,": "x", "a.md,": "x"})
-            for path in (f"{root.as_posix()}2/a.md,", f"{root.as_posix()}/../a.md,", f"{folder.as_posix()}/a.md,"):
+            for path in (f"{root.as_posix()}2/a.md,", f"{folder.as_posix()}/a.md,"):
                 with self.subTest(path=path):
                     _write_fixture(root, {"CLAUDE.md": f"See @{path} now\n"})
                     (row,) = import_rows(audit.audit(root))

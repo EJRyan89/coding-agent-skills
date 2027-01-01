@@ -78,7 +78,7 @@ from check_provenance import Source
 from dotnet_solution import FileRefused
 from file_presence import NotAFile
 from flat_text import LINE_UNSAFE, fact_line, flat_text, prints_as_is, single_line
-from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMINED, UNLISTABLE
+from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMINED, UNLISTABLE, names_below
 from frontmatter import (
     BLANKS,
     COMMENT,
@@ -109,7 +109,7 @@ from markdown_sections import (
 )
 from module_assignments import assigned_names, sole_assignment
 from name_lists import listed_names
-from path_containment import posix_within, relative_within, resolved_path
+from path_containment import posix_within, resolved_path
 from text_lines import text_lines
 from tree_reader import TreeReader
 from typed_fields import FieldError, FieldReader
@@ -3063,8 +3063,8 @@ def _skipped_shapes(entry: dict[str, Any], has: dict[str, bool]) -> Iterator[str
         if kind not in rule.types:
             continue
         parent, _, member = key.rpartition(".")
-        fields = entry.get(parent, {}) if parent else entry
-        if member in fields and not rule.accepts(fields[member]):
+        fields = entry.get(parent) if parent else entry
+        if isinstance(fields, dict) and member in fields and not rule.accepts(fields[member]):
             yield f"'{key}' must {rule.must}, or Claude Code skips the server"
 
 
@@ -5370,7 +5370,7 @@ def _claude_memory(root: Path, named: Path | None = None) -> list[Finding]:
             continue
         findings.extend(_length_finding(rel, claude_injected_text(text)))
         read = read_claude_imports(text)
-        imports = [name for name in read.loaded if not _names_folder(root, rel, _below_root(root, named, name))]
+        imports = [name for name in read.loaded if not _names_folder(root, _import_place(root, named, rel, name))]
         if read.unknown:
             findings.append(Finding("INFO", "limitation", rel, message=_unknown_imports_message(read.unknown)))
         if imports:
@@ -5388,7 +5388,7 @@ def _claude_memory(root: Path, named: Path | None = None) -> list[Finding]:
                 f"Import {_as_written(name)} loads nothing: Claude Code never loads a file whose name ends in "
                 f"'{_escaped(_import_ending(name))}'{_punctuation_note(name)}"
             )
-            if _names_folder(root, rel, _below_root(root, named, name)):
+            if _names_folder(root, _import_place(root, named, rel, name)):
                 message = _folder_message(name)
             findings.append(Finding("WARNING", "claude-memory", rel, message=message))
         findings.extend(_missing_imports(root, rel, read.loaded, named=named))
@@ -5441,22 +5441,26 @@ def _punctuation_note(name: str) -> str:
     return f"; the '{mark}' is part of the path, so put a space before it"
 
 
-def _below_root(root: Path, named: Path, name: str) -> str:
-    """An import's path, an absolute one below the repository's path as `named` written as the one below `root` it leads
-    to. It is compared as text, so nothing is looked up at a path a file names."""
+def _import_place(root: Path, named: Path, rel: str, name: str) -> Path | None:
+    """Where the import `name` of the file `rel` is judged: from that file's folder, or, for an absolute path whose
+    leading parts name the repository, as `named` or as `root`, below `root`, with what follows kept as written, `..`
+    included. None for any other absolute path, one starting `~`, and one that cannot be examined, which are not looked
+    at."""
     path = Path(name)
-    if LINE_UNSAFE.search(name) or not path.is_absolute() or (below := relative_within(path, named)) is None:
-        return name
-    return (root / below).as_posix()
-
-
-def _names_folder(root: Path, rel: str, name: str) -> bool:
-    """Whether a folder of the repository is at the path of an import `rel` holds: not for one outside it, which is not
-    looked at, nor for one that cannot be examined."""
     if name.startswith("~") or LINE_UNSAFE.search(name):
-        return False
-    path = (root / rel).parent / name
-    return not leaves_root(root, path) and found_folder(root, path)
+        return None
+    if not path.anchor:
+        return (root / rel).parent / path
+    for known in (root, named.absolute()):
+        if (below := names_below(path, known)) is not None:
+            return root.joinpath(*below)
+    return None
+
+
+def _names_folder(root: Path, path: Path | None) -> bool:
+    """Whether a folder of the repository is at an import's `path` (`_import_place`): not for one that leads outside it,
+    which is not looked at."""
+    return path is not None and not leaves_root(root, path) and found_folder(root, path)
 
 
 def _folder_message(name: str) -> str:
@@ -5526,20 +5530,19 @@ def _missing_imports(
     a folder is at it; a space comes only from an escaped one, which only a path holds. A path holding a control
     character or a line separator, such as NUL, which no file name can hold and the probe would raise on, or ESC, is
     reported as not examined before anything looks for it, its characters escaped."""
-    base = (root / rel).parent
     named = named or root
 
-    def there(path: str) -> bool | str:
-        path = _below_root(root, named, path)
-        if path.startswith("~") or (Path(path).anchor and relative_within(base / path, root) is None):
+    def there(name: str) -> bool | str:
+        path = _import_place(root, named, rel, name)
+        if path is None:
             return "is not written below the repository's path as it was audited, so it was not examined"
-        if leaves_root(root, base / path):
+        if leaves_root(root, path):
             return "leads outside the repository, so it was not examined"
-        return anything_at(root, base / path) and not _names_folder(root, rel, path)
+        return anything_at(root, path) and not _names_folder(root, path)
 
     findings: list[Finding] = []
     for name in imports:
-        folder = _names_folder(root, rel, _below_root(root, named, name))
+        folder = _names_folder(root, _import_place(root, named, rel, name))
         if not (folder or "/" in name or "." in name or " " in name):
             continue
         message: str | None = (
