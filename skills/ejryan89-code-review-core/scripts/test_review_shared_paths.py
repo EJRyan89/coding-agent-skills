@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -24,6 +25,20 @@ GATE = (
     "+    if (order.Region == Region.Eu)\n"
     "+        return false;\n"
     "     return open;\n"
+)
+
+
+STATEMENT_WORDS = (
+    "and assert await by case delete elif else exec execute extends for foreach from if implements in insert into is"
+    " join not or permits print raise return select throw unless until when where while with yield"
+)
+PROSE_WORDS = "a an of that the to"
+NEVER_A_NAME = (
+    "abstract const export extern import internal let override private protected public readonly sealed static unsafe"
+    " var virtual param Param AND AS BY EXISTS FROM IN KEY NOT ON OR TABLE VALUES WHERE"
+)
+TUPLE_MODIFIERS = (
+    "abstract extern internal new override partial private protected public readonly ref sealed static unsafe virtual"
 )
 
 
@@ -222,6 +237,7 @@ def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(hea
         ("def delegate(call):", "delegate"),
         # A generic function is named before its type parameters.
         ("public async Task<T> GetAsync<T>(string key)", "GetAsync"),
+        ("public T Find<T> (string key)", "Find"),
         ("func Map[K comparable, V any](values map[K]V) {", "Map"),
         ("func (s *Store[T]) Get(key string) T {", "Get"),
         ("def first[T](items: list[T]) -> T:", "first"),
@@ -271,6 +287,285 @@ def test_a_type_s_header_names_no_function_whatever_its_bases_or_constructor(hea
 )
 def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: str, name: str) -> None:
     assert review_shared_paths.function_name(header) == name
+
+
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        # C#: a tuple return type's parentheses come before the name.
+        ("public (int a, int b) Split(string s)", "Split"),
+        ("private static (string Name, int Count) Tally(IEnumerable<string> names)", "Tally"),
+        ("static (int, int)[] Pairs(int count)", "Pairs"),
+        *((f"{modifier} (int, int) Split(string s)", "Split") for modifier in TUPLE_MODIFIERS.split()),
+        ("internal static (int Id, (int, int) Range)? Find<T>(T key)", "Find"),
+        ("[Fact] public (int a, int b) Split(string s)", "Split"),
+        ("(int a, int b) Split(string s);", "Split"),
+        ("(int a, int b)?[] Split<T>(T value, int count);", "Split"),
+        # PowerShell: a name holds hyphens and can follow its scope.
+        ("function Get-Foo {", "Get-Foo"),
+        ("function Get-Foo", "Get-Foo"),
+        ("function Get-FooBar($Name) {", "Get-FooBar"),
+        *((f"function {scope}:Get-Foo {{", "Get-Foo") for scope in ("global", "local", "private", "script")),
+        ("filter Get-Foo {", "Get-Foo"),
+        # MATLAB: the outputs come before the name.
+        ("function out = foo(x)", "foo"),
+        ("function out = foo", "foo"),
+        ("function [a, b] = foo(x)", "foo"),
+        ("function foo(x)", "foo"),
+        ("function foo % opens the gate", "foo"),
+        # A routine's kind in other languages.
+        ("function my-func {", "my-func"),
+        ("function foo --description 'opens the gate'", "foo"),
+        ("function foo # opens the gate", "foo"),
+        ("function ns::foo {", "foo"),
+        ("function M:cancel(order)", "cancel"),
+        ("function M.cancel(order)", "cancel"),
+        ("function Now:TDateTime;", "Now"),
+        ("class procedure TGate.Open;", "Open"),
+        ("PROCEDURE cancel_order IS", "cancel_order"),
+        ("PROCEDURE cancel_order AS", "cancel_order"),
+        ("FUNCTION total RETURN NUMBER", "total"),
+        ("proc foo {order} {", "foo"),
+        ("export declare async function cancel<Order extends { id: number; op", "cancel"),
+        ("export default function cancel<Order extends { id: number; op", "cancel"),
+        ("var cancel = function cancelOrder(order) {", "cancelOrder"),
+        ("const cancel = async function cancelOrder(order) {", "cancelOrder"),
+        ("Gate.prototype.cancel = function cancelOrder(order) {", "cancelOrder"),
+        ("recursive integer(kind=8) function total(n)", "total"),
+        *(
+            (f"{kind}(kind=8) pure function total(n)", "total")
+            for kind in ("character", "class", "complex", "integer", "logical", "real", "type")
+        ),
+        ("CREATE DEFINER=`root`@`%` PROCEDURE `cancel_order`(id int)", "cancel_order"),
+        ("CREATE TRIGGER IF NOT EXISTS trg_Orders AFTER INSERT ON Orders", "trg_Orders"),
+        ("CREATE PROCEDURE [my db].[dbo].[usp-Cancel]", "usp-Cancel"),
+        ('CREATE PROCEDURE "my db"."usp_Cancel"', "usp_Cancel"),
+        ("CREATE PROCEDURE `my db`.`cancel_order`()", "cancel_order"),
+        ("CREATE OR REPLACE TEMPORARY FUNCTION total(x INT)", "total"),
+        # C++: a type a template's parameter holds, and a type named by one capital letter.
+        ("typename T::type convert(T value)", "convert"),
+        ("typename Gate<T>::type Gate<T>::find(int id) {", "find"),
+        ("public A Make(int id)", "Make"),
+        # A parameter's type is no routine's kind.
+        ("public void map(Function mapper)", "map"),
+        ("void attach(Trigger trigger)", "attach"),
+        # A specifier or an attribute with an argument comes before the name.
+        ("export template <class T> requires (sizeof(T) > 4) T convert(T value)", "convert"),
+        ("template <class T> requires (sizeof(T) > 4) && (sizeof(T) < 9) T convert(T value)", "convert"),
+        ("explicit(sizeof(int) > 2) Gate(int value)", "Gate"),
+        ('@GetMapping("/orders") public Order find(String id) {', "find"),
+        ("@objc(openGate) func open(id: Int) {", "open"),
+        # A name keeps its letters past ASCII, and its own marks are left out of it.
+        ("public void \u00d6deme(int id)", "\u00d6deme"),
+        ("def self.open?(order)", "open"),
+        ("def total=(value)", "total"),
+        ("#[inline] pub(crate) fn open(id: u32) {", "open"),
+        ("def save!(order)", "save"),
+        ("$cancel(order) {", "cancel"),
+        ("#cancel(order) {", "cancel"),
+        ("partial(call, order) {", "partial"),
+        ("Gate::~Gate()", "Gate"),
+        ("Gate& Gate::find(int id)", "find"),
+        ("String^ Name(int id)", "Name"),
+        ("operator fun plus(other: Gate): Gate {", "plus"),
+        ("public new void Open(int id)", "Open"),
+        ("const cancel = async (order) => {", "cancel"),
+        ("export const cancel = (", "cancel"),
+        ("exports.cancel = (order) => {", "cancel"),
+        ("export const cancel: Handler = async (order) => {", "cancel"),
+        ("Order *find(int id)", "find"),
+        ("def total(*items):", "total"),
+        ("def total(*items", "total"),
+        ("const total = (order, count", "total"),
+        ("const total = (order?: Order", "total"),
+        ("const total = (order = first", "total"),
+        ("const total = ({ id", "total"),
+        ("const total = ([first", "total"),
+        ("const total = (...orders", "total"),
+        ("total (", "total"),
+        ("let total = (order, count", "total"),
+        ("var total = (order, count", "total"),
+        ("let sum = function total(items) {", "total"),
+        ("CREATE PROC total", "total"),
+        ("ALTER PROCEDURE dbo.total @id int", "total"),
+        ("public Cooperator total(int id)", "total"),
+        ("cancelPoint (", "cancelPoint"),
+        *((f"let {word} total (items)", "total") for word in ("inline", "internal", "mutable", "private", "public")),
+        ("def total(\udcff", "total"),  # a byte of no UTF-8 text, as git's output is decoded
+        *((f"{kind} export(order)", "export") for kind in ("def", "fn", "fun", "func", "function", "sub")),
+        ("def param(value, marks=()):", "param"),
+        ("public void Import(string path)", "Import"),
+        ("fn open(&self) {", "open"),
+        ("let cancel (order: Order) =", "cancel"),
+        ("let rec cancel (order: Order) =", "cancel"),
+    ],
+)
+def test_a_function_is_named_whole_past_its_return_type_outputs_scope_and_attributes(header: str, name: str) -> None:
+    assert review_shared_paths.function_name(header) == name
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        # A type's header whose base, constraint, or body holds the first parenthesis.
+        "Public Class Gate : Inherits List(Of String)",
+        "Public Interface IGate : Inherits IList(Of String)",
+        "export template <class T> requires (sizeof(T) > 4) struct Gate {",
+        "export template <class T> requires (sizeof(T) > 4) && (sizeof(T) < 9) class Gate {",
+        "protocol Gate { func open(id: Int) }",
+        "public protocol Gate: Clock { func open(id: Int) }",
+        "actor Counter { func add(by: Int) {} }",
+        "distributed actor Counter { func add(by: Int) {} }",
+        "actor Counter where Key == (Int, Int) {",
+        "Public Interface IGate(Of T)",
+        "Public Structure Gate(Of T)",
+        "Public Delegate Sub Handler(sender As Object)",
+        "Public Property Names As New List(Of String)",
+        "struct alignas(16) Gate {",
+        "alignas(16) char buffer[64];",
+        "@interface Gate (Private)",
+        "public delegate (int Id, string Name) Handler(string key);",
+        "typedef int (Compare)(int a, int b);",
+        # A tuple that is a field's, a property's, or cut by git.
+        "private readonly (int, int) _range = Pick(1);",
+        "public (int X, int Y) Point => (1, 2);",
+        "private static (string Name, int Count, string Regi",
+        # A SQL statement that defines no routine, or whose name cannot be searched for as one word.
+        "CREATE TABLE dbo.Orders (",
+        "create index ix_orders on dbo.Orders (Id)",
+        "ALTER TABLE Orders ENABLE TRIGGER trg_Orders",
+        "ALTER TABLE Orders (Id)",
+        "CREATE PROCEDURE [dbo].[my proc]",
+        "CREATE PROCEDURE cancel$order",
+        "INSERT INTO dbo.Orders (Id, Name)",
+        "insert into dbo.orders (id, name)",
+        "SELECT COUNT(*) FROM dbo.Orders",
+        "WHERE Region IN (1, 2)",
+        "VALUES (1, 2)",
+        "declare @orders table (id int)",
+        # A statement, a call's result, a constant, or a group of declarations.
+        "for index in range(10):",
+        "with open(path) as source:",
+        "return total(items)",
+        "raise Refused(text)",
+        "new Gate(clock).open()",
+        "sys.path.insert(0, str(SCRIPTS))",
+        "except (TypeError, ValueError):",
+        "elseif ($script:IsCore) {",
+        "elsif (order)",
+        "const total = sum(items);",
+        "MASK: Final = (",
+        "let mask: Int = (size & 1",
+        "(void) foo(x);",
+        "(a, b) = foo(x)",
+        "const ratio = (a + b) / 2;",
+        "NAMES = (",
+        "private(set) var total = pick(1)",
+        "import (",
+        "const (",
+        "var (",
+        "width: calc(1px + 2px);",
+        # An operator, which no caller names, and a pointer to a function, whose name is inside the parentheses.
+        "public static Money operator +(Money a, Money b)",
+        "public static explicit operator Money(decimal value)",
+        "operator bool() const",
+        "void (*signal(int number, void (*call)(int)))(int)",
+        "static int (*handler)(void);",
+        "void (^handler)(int);",
+        "int (&pick(int index))[3]",
+        "static int (*const handlers[])(void) = {",
+        # A name cut short at a mark the search for callers would split.
+        "cancel$order(order) {",
+        # A function of several curried parameters, the last before the parenthesis no name.
+        "let cancel order (clock: Clock) =",
+        # Prose, as a Markdown file's header is.
+        "This function returns true when the gate is open",
+        "Function returns are checked",
+        "Run the tests (see below) before a push",
+        "The gate (see below) opens",
+        "A gate (see below) opens",
+        # A value's group, and the type before a function pointer, that the next line goes on with.
+        "const total = (price + surcharge",
+        "const total = (await load",
+        "const total = (price == surcharge",
+        *(f"static {word} (" for word in ("bool", "char", "double", "float", "int", "long", "short", "void")),
+        *(f"static {word} (" for word in ("signed", "unsigned")),
+        "An order (see below) closes",
+        # A word of a statement, a type's clause, SQL, or prose, and a modifier or a word of SQL before a parenthesis.
+        *(f"{spelled} total (items)" for word in STATEMENT_WORDS.split() for spelled in (word, word.upper())),
+        *(f"{word} total (items)" for word in PROSE_WORDS.split()),
+        *(f"{word}{space}(items)" for word in NEVER_A_NAME.split() for space in ("", " ")),
+    ],
+)
+def test_a_header_that_reads_as_no_declaration_of_a_function_names_none(header: str) -> None:
+    assert review_shared_paths.function_name(header) is None
+
+
+# A header of each form that names a function, the name's place marked, and one that names none.
+CUT_HEADERS = (
+    "public async Task<Dictionary<string, (int Id, string Name)>> {}(string key, int count)",
+    "private static (string Region, int Count) {}(IEnumerable<string> names, int count)",
+    "export template <class T> requires (sizeof(T) > 4) T {}(T value, int count)",
+    "static int {}(const char *name, void (*done)(int), int count)",
+    "export async function {}<Order extends {{ id: number }}>(order: Order, count: number) {{",
+    "export const {} = async (order: Order, count: number): Promise<void> => {{",
+    "func (s *Server[K]) {}(w http.ResponseWriter, r *http.Request) error {{",
+    "pub(crate) async fn {}<F: Fn(u32) -> u32>(&self, call: F, count: usize) -> u32 {{",
+    "def {}(*orders, count: int = 0) -> bool:",
+    '@GetMapping("/orders") public Order {}(String id, int count) {{',
+    "function script:{} {{",
+    "function [done, left] = {}(order, count)",
+    "function done = {}",
+    "CREATE OR ALTER PROCEDURE [dbo].[{}] @id int, @count int",
+    "create or replace function shop.{}(id int, count int) returns int",
+)
+NAMELESS_CUT_HEADERS = (
+    "static int (*{})(const char *name, int count);",
+    "static Order{} (*handler)(const char *name, int count);",
+    "export const total{} = (basePrice + surcharge) * rate;",
+    "export const total{} = (await prices.load(order)) * rate;",
+    "Public Class {}(Of TOrder, TRegion)",
+    "Public Class {} : Inherits List(Of String)",
+    "public sealed record {}(string Name, int Count) : Entity(Name)",
+    "export template <class T> requires (sizeof(T) > 4) struct {} {{ int open(int id); }}",
+    "protocol {} {{ func open(id: Int) -> Bool }}",
+)
+
+
+def cuts(header: str) -> list[tuple[str, str]]:
+    """The header as git writes it, cut to 80 bytes and its end trimmed, with names that move the cut to each of its
+    places, each with the name."""
+    names = ["cancel" + "x" * extra for extra in range(75)]
+    return [(header.format(name).encode()[:80].decode().strip(), name) for name in names]
+
+
+@pytest.mark.parametrize("header", CUT_HEADERS)
+def test_a_header_git_cuts_short_gives_the_whole_name_or_none(header: str) -> None:
+    named = [(review_shared_paths.function_name(cut), name) for cut, name in cuts(header)]
+    assert [pair for pair in named if pair[0] not in (None, pair[1])] == []
+    assert named[0] == ("cancel", "cancel")
+
+
+@pytest.mark.parametrize("header", NAMELESS_CUT_HEADERS)
+def test_a_header_that_names_no_function_names_none_wherever_git_cuts_it(header: str) -> None:
+    assert [cut for cut, _ in cuts(header) if review_shared_paths.function_name(cut) is not None] == []
+
+
+def test_a_name_as_long_as_git_s_cut_is_kept_where_the_header_goes_on_past_it() -> None:
+    whole = "cancel" + "x" * 50
+    assert review_shared_paths.function_name(f"function {whole} {{ # opens the gate") == whole
+    # A header that ends with its name is cut only where it is as long as git leaves one: 80 bytes, or 79 where the cut
+    # fell after a space, as here before MATLAB's `= cancel(order)`, which would leave an output as the name.
+    assert review_shared_paths.function_name("function " + "x" * 69) == "x" * 69
+    assert review_shared_paths.function_name("function " + "x" * 70) is None
+    assert review_shared_paths.function_name("function " + "x" * 71) is None
+
+
+def test_a_name_with_a_hyphen_is_searched_for_whole() -> None:
+    pattern = re.compile(review_shared_paths.search_pattern("Get-Foo"))
+    assert pattern.search("$foo = Get-Foo -Name x")
+    assert not pattern.search("Get-FooBar")
+    assert not pattern.search("Get Foo")
 
 
 @pytest.mark.parametrize(
@@ -434,6 +729,18 @@ def test_a_run_searches_at_most_its_limit_and_lists_the_rest_and_a_failed_search
     assert len(searched) == review_shared_paths.MAX_CHECKED_PER_RUN
     assert len(leads["leads"]) == review_shared_paths.MAX_CHECKED_PER_RUN - 1
     assert leads["unchecked"] == ["src/F1.cs", *(f"src/F{index}.cs" for index in range(40, 45))]
+
+
+def test_a_hunk_whose_header_names_no_function_is_neither_searched_nor_listed_as_unchecked() -> None:
+    searched: list[str] = []
+
+    def search(pattern: str) -> tuple[Sequence[tuple[str, str, str]], bool]:
+        searched.append(pattern)
+        raise SearchError("timed out")
+
+    block = GATE.replace("public bool CanCancel(Order order)", "Public Class Gate : Inherits List(Of String)")
+    leads = review_shared_paths.gather({"src/Gate.vb": block}, new_files=(), reviewed=None, search=search)
+    assert (leads, searched) == ({"leads": [], "unchecked": []}, [])
 
 
 def test_a_role_is_given_its_own_leads_to_its_limit_and_counts_the_rest() -> None:

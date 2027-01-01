@@ -54,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import atomic_file
 import audit_ai_config
@@ -64,6 +65,7 @@ import json_reader
 import json_writer
 import python_reader
 import remote_url
+import review_shared_paths
 from text_lines import text_lines
 
 from tools.checkout import checkout_root
@@ -426,7 +428,228 @@ def remote_url_output(text: str) -> list[str]:
     return [as_json(shown)] + (["the token stays"] if "TOKEN" in shown or "KEN" in shown else [])
 
 
+# review_shared_paths.function_name: the plain declarations of each language, whose names must stay, then the types, the
+# statements, and the prose that name none, one header to a line under the kind its `==` line names.
+SHARED_PATH_HEADERS = r"""
+== C
+static int cancel_order(int id)
+cancel_order(int id)
+unsigned long long cancel_order (int id)
+const char *cancel_order(void)
+struct order *cancel_order(int id)
+struct order cancel_order(int id)
+enum state cancel_order(int id)
+static inline __attribute__((always_inline)) int cancel_order(int id)
+extern ORDER_API int cancel_order(int id)
+void cancel_order(void (*done)(int))
+== C++
+void Gate::CancelOrder(int id) const {
+CancelOrder::CancelOrder(int id) : id_(id) {
+CancelOrder::~CancelOrder() {
+void Gate<T>::CancelOrder(int id) {
+template <typename T> void CancelOrder(T id)
+auto CancelOrder(int id) -> int {
+constexpr int CancelOrder(int id) noexcept {
+[[nodiscard]] int CancelOrder(int id) {
+std::vector<int> CancelOrder(const Gate& gate) {
+typename T::type CancelOrder(T id)
+typename Gate<T>::type Gate<T>::CancelOrder(int id) {
+extern "C" int CancelOrder(int id) {
+virtual void CancelOrder(int id) = 0;
+Gate&& CancelOrder(Gate&& gate) {
+A CancelOrder(int id) {
+== C#
+public bool CancelOrder(Order order)
+protected internal virtual async Task<Order?> CancelOrder(int id)
+public CancelOrder(IClock clock) : base(clock)
+~CancelOrder()
+void IGate.CancelOrder(int id)
+public static T[] CancelOrder<T>(this T[] orders)
+public int? CancelOrder(int id) => 1;
+[HttpGet("{id}")] public IActionResult CancelOrder(int id)
+public partial void CancelOrder(int id);
+public static extern int CancelOrder(int id);
+unsafe int* CancelOrder(int id)
+public ref readonly int CancelOrder(int id)
+public Type CancelOrder(string name)
+public A CancelOrder(int id)
+global::Shop.Order CancelOrder(int id)
+(int Id, string Name) CancelOrder(int id);
+public (int Id, string Name) CancelOrder(int id)
+public override string CancelOrder() => "x";
+== Java
+public static void CancelOrder(String[] args) {
+public <T extends Comparable<T>> T CancelOrder(List<? extends T> all) {
+@Override public String CancelOrder() {
+protected abstract void CancelOrder();
+public CancelOrder(Clock clock) {
+public List<Order> CancelOrder(int id) throws IOException {
+default void CancelOrder(int id) {
+public synchronized Function CancelOrder(int id) {
+public static Function<A, B> CancelOrder(int id) {
+== Go
+func CancelOrder(id int) error {
+func (s *Server) CancelOrder(id int) error {
+func (Server) CancelOrder(id int) error {
+func CancelOrder[K comparable, V any](m map[K]V) {
+func (s *Store[K, V]) CancelOrder(id K) (V, error) {
+func CancelOrder() func(int) int {
+== Rust
+fn cancel_order(id: u32) {
+pub async fn cancel_order<'a>(id: &'a str) -> u32 {
+pub const unsafe extern "C" fn cancel_order(id: u32) {
+fn cancel_order<const N: usize>(ids: [u32; N]) {
+pub(in crate::gate) fn cancel_order(id: u32) {
+#[test] fn cancel_order() {
+fn cancel_order<F: Fn(u32) -> u32>(call: F) {
+== JavaScript
+function cancelOrder(order) {
+async function* cancelOrder(order) {
+export default async function cancelOrder(order) {
+cancelOrder(order) {
+async cancelOrder(order) {
+static async *cancelOrder(order) {
+get cancelOrder() {
+set cancelOrder(order) {
+#cancelOrder(order) {
+const cancelOrder = (order) => {
+export const cancelOrder = async ({ id }) => {
+== TypeScript
+export async function cancelOrder<T>(order: T): Promise<T> {
+private async cancelOrder<T>(order: T): Promise<T> {
+abstract cancelOrder(order: Order): void;
+public get cancelOrder(): string {
+cancelOrder?(order: Order): void;
+const cancelOrder = <T,>(order: T): T => order;
+export const cancelOrder: Handler = async (order) => {
+const cancelOrder = (order: Order): order is Open => true;
+== Python
+def cancel_order(order: Order) -> bool:
+async def cancel_order(*orders, **options):
+def cancel_order[T: (int, str)](order: T) -> T:
+def cancel_order(
+== PowerShell
+function Cancel-Order {
+function Cancel-Order([int] $Id) {
+Function Cancel-Order
+function script:Cancel-Order {
+[void] CancelOrder([int] $Id) {
+hidden static [string] CancelOrder([int] $Id) {
+== SQL
+CREATE PROCEDURE [dbo].[CancelOrder]
+CREATE OR ALTER PROCEDURE dbo.CancelOrder @id int,
+ALTER FUNCTION dbo.CancelOrder(@id int)
+create or replace function shop.CancelOrder(id int) returns int as $$
+CREATE TRIGGER dbo.CancelOrder ON dbo.Orders
+CREATE PROC CancelOrder -- cancels an order
+== Swift
+func cancelOrder(_ id: Int) -> Bool {
+public static func cancelOrder<T: Order>(_ order: T) async throws {
+@objc func cancelOrder(id: Int) {
+@available(iOS 17, *) private func cancelOrder(id: Int) {
+mutating func cancelOrder(id: Int) {
+override class func cancelOrder(id: Int) {
+== Kotlin
+fun cancelOrder(id: Int): Boolean {
+private suspend fun cancelOrder(id: Int) {
+inline fun <reified T> cancelOrder(order: T) {
+fun Order.cancelOrder(id: Int) {
+fun <T> List<T>.cancelOrder(id: Int) {
+@Composable fun cancelOrder(id: Int) {
+@Throws(IOException::class) fun cancelOrder(id: Int) {
+== Visual Basic
+Public Function CancelOrder(id As Integer) As Boolean
+Public Overrides Async Function CancelOrder(Of T)(order As T) As Task
+Private Shared Sub CancelOrder(id As Integer)
+== Ruby
+def cancel_order(order)
+def self.cancel_order(order)
+== Scala
+def cancelOrder[A <: Order](order: A): Boolean = {
+override protected def cancelOrder(id: Int): Unit = {
+== PHP
+public static function cancelOrder(int $id): bool {
+function &cancelOrder($id) {
+== shell
+cancel_order() {
+function cancel_order {
+function cancel-order() {
+== MATLAB
+function done = cancelOrder(id)
+function [done, left] = cancelOrder(id)
+function cancelOrder(id)
+== a type
+class Gate(Base):
+public class Gate(IClock clock) : Base(clock)
+public sealed record Gate(string Name)
+public readonly record struct Gate(int X);
+pub struct Gate(u32);
+struct Gate { int (*run)(int); };
+enum class Gate(val id: Int) {
+data class Gate(val id: Int)
+case class Gate(id: Int) extends Base(id)
+object Gate : Base() {
+type Gate struct {
+type Gate interface{ Open() bool }
+export class Gate extends mixin(Base) {
+export type Gate = (id: number) => void;
+interface Gate { open(id: number): void }
+extension Gate where Item == (Int, Int) {
+using Gate = void (*)(int);
+typedef void (*gate_t)(int);
+Public Class Gate(Of T)
+@interface Gate (Private)
+public delegate void Gate(object sender);
+== a statement
+if (order.IsOpen)
+for index in range(10):
+with open(path) as source:
+return total(items)
+console.log(total)
+const total = sum(items);
+const total = (a + b) / 2;
+TOTALS = (
+from orders import (
+import (
+static int (*handler)(void);
+public static Gate operator +(Gate a, Gate b)
+== a SQL statement
+CREATE TABLE dbo.Orders (
+CREATE INDEX ix_orders ON dbo.Orders (Id)
+CREATE TYPE dbo.Ids AS TABLE (Id int)
+INSERT INTO dbo.Orders (Id, Name)
+SELECT COUNT(*) FROM dbo.Orders
+WHERE Region IN (1, 2)
+== prose
+Run the tests (see below) before a push
+This function returns true (see below)
+A gate (see below) opens
+"""
+
+
+def shared_path_grid() -> dict[str, str]:
+    """Each header whole, and cut just inside its first parenthesis where something follows that."""
+    forms: dict[str, str] = {}
+    kind = ""
+    for line in SHARED_PATH_HEADERS.strip().split("\n"):
+        if line.startswith(FORM_MARK):
+            kind = line.removeprefix(FORM_MARK)
+            continue
+        forms[f"{kind}: {line}"] = line
+        opened = line.find("(") + 1
+        if 0 < opened < len(line):
+            forms[f"{kind}, cut: {line[:opened]}"] = line[:opened]
+    return forms
+
+
+def shared_path_output(text: str) -> list[str]:
+    """The function the header names, or that it names none."""
+    name = review_shared_paths.function_name(text)
+    return [as_json(name) if name is not None else "no name"]
+
+
 AUDIT_AI_CONFIG_SCRIPTS = "skills/audit-ai-config/scripts/"
+CODE_REVIEW_CORE_SCRIPTS = "skills/ejryan89-code-review-core/scripts/"
 SKILL_CORE_SCRIPTS = "skills/ejryan89-skill-core/scripts/"
 RECORDED: tuple[Recorded, ...] = (
     Recorded(
@@ -462,6 +685,12 @@ RECORDED: tuple[Recorded, ...] = (
         (f"{SKILL_CORE_SCRIPTS}python_reader.py", f"{SKILL_CORE_SCRIPTS}nesting_depth.py"),
     ),
     Recorded("remote_url.redacted", remote_url_grid, remote_url_output, (f"{SKILL_CORE_SCRIPTS}remote_url.py",)),
+    Recorded(
+        "review_shared_paths.function_name",
+        shared_path_grid,
+        shared_path_output,
+        (f"{CODE_REVIEW_CORE_SCRIPTS}review_shared_paths.py",),
+    ),
 )
 
 

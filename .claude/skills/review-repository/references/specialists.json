@@ -575,6 +575,7 @@
       "profile": ".claude/skills/review-repository/references/reader-change.md",
       "include": [
         "(?i)^skills/audit-ai-config/scripts/audit_ai_config\\.py$",
+        "(?i)^skills/ejryan89-code-review-core/scripts/review_shared_paths\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/catalogue_tests\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/frontmatter\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/hidden_comments\\.py$",
