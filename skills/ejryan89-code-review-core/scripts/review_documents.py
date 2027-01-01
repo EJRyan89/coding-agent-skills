@@ -233,8 +233,12 @@ def extract(form: str, content: bytes) -> bytes:
         raise ExtractionRefused(f"its text could not be read ({type(exc).__name__})") from exc
     text = "".join(f"[{label}] {line}\n" for label, line in lines).encode("utf-8")
     if len(text) > MAX_EXTRACTED_BYTES:
-        raise ExtractionRefused(f"its text is over {_size(MAX_EXTRACTED_BYTES)}")
+        raise _too_long()
     return text
+
+
+def _too_long() -> ExtractionRefused:
+    return ExtractionRefused(f"its text is over {_size(MAX_EXTRACTED_BYTES)}")
 
 
 def _extracted_lines(form: str, content: bytes) -> list[tuple[str, str]]:
@@ -315,7 +319,7 @@ def _pdftotext(content: bytes) -> bytes:
                 running.stdin.close()
                 output = running.read(MAX_EXTRACTED_BYTES + 1)
                 if len(output) > MAX_EXTRACTED_BYTES:
-                    raise ExtractionRefused(f"its text is over {_size(MAX_EXTRACTED_BYTES)}")
+                    raise _too_long()
                 status = running.wait()
         except subprocess.TimeoutExpired as exc:
             raise ExtractionRefused(f"{PDFTOTEXT} did not finish within {PDF_EXTRACTION_SECONDS:g} seconds") from exc
@@ -852,6 +856,7 @@ class _Body:
         # For each tracked change open around it, where in the stack the properties it marks stand, past any tracked
         # change around it, or 0 for a change to what a line shows.
         self.marked: list[int] = []
+        self.shown = 0  # the characters that tracked changes to a whole mark, cell, row, or part of an equation show
         self.runs: list[int] = []  # for each run of an equation open around it, the brackets its properties opened
         self.fields = _Fields()
         self.block: _Block | None = None
@@ -983,23 +988,32 @@ class _Body:
         equation is shown in it; one to anything else, such as a run's formatting or a paragraph's numbering, is not
         shown."""
         properties, holder = self.stack[owner], self.stack[owner - 1]
+        opening, closing = CHANGES[name]
         if properties in {WORD + "tcPr", WORD + "trPr"} or (properties, holder) == (WORD + "rPr", WORD + "pPr"):
+            self._count_marks(opening + closing)
             self.changes[-1].append(name)
         elif properties == MATH + "ctrlPr" and self.equations:
-            opening, closing = CHANGES[name]
             part = holder.removeprefix(MATH).removesuffix("Pr")
             parts = self.fields.parts(block)
             gap = "" if parts and parts[-1].endswith("(") else " "
-            self._show(f"{gap}{opening}{part}(){closing} ")
+            shown = f"{gap}{opening}{part}(){closing} "
+            self._count_marks(shown.strip())
+            self._show(shown)
+
+    def _count_marks(self, shown: str) -> None:
+        """Refuses the document as soon as what such changes show is past the limit by itself, since each shows more
+        than the document spends on it: the name of a part of an equation again for each change to it."""
+        self.shown += len(shown)
+        if self.shown > MAX_EXTRACTED_BYTES:
+            raise _too_long()
 
     def _ended(self, local: str) -> str:
         """What the tracked changes to the whole paragraph, cell, or row that ends here show, the first outermost."""
         names = self.changes.pop()
-        text = WHOLES[local] if names else ""
-        for name in reversed(names):
-            opening, closing = CHANGES[name]
-            text = opening + text + closing
-        return text
+        if not names:
+            return ""
+        openings, closings = zip(*(CHANGES[name] for name in names), strict=True)
+        return "".join([*openings, WHOLES[local], *reversed(closings)])
 
     def end(self, name: str) -> None:
         self.stack.pop()
@@ -1121,7 +1135,7 @@ def unlabeled(text: str) -> list[str]:
 
 def locations(text: str) -> list[str]:
     """Each extracted line's place in the source document, for a report: its paragraph, its table row, and the
-    nearest heading above it, or a PDF's page and line."""
+    nearest heading above it that has text, or a PDF's page and line."""
     places: list[str] = []
     heading = ""
     for line in text_lines(text):
@@ -1135,14 +1149,25 @@ def locations(text: str) -> list[str]:
         place = f"paragraph {match.group(1)}" + (f", table row {match.group(2)}" if match.group(2) else "")
         body = line[match.end() :]
         marker = HEADING_MARKER.match(body) if match.group(2) is None else None
-        if marker is not None:
-            heading = body[marker.end() :]
+        named = "" if marker is None else _without_mark(body[marker.end() :])
+        if named:
+            heading = named
             if len(heading) > MAX_HEADING_CHARACTERS:
                 heading = heading[: MAX_HEADING_CHARACTERS - 3].rstrip() + "..."
             places.append(place)
             continue
         places.append(place + (f', under the heading "{heading}"' if heading else ""))
     return places
+
+
+def _without_mark(heading: str) -> str:
+    """A heading's text without the tracked change to the mark that ends its paragraph, which `_Body` shows last."""
+    text, mark, closings = heading.rpartition(WHOLES["p"])
+    openings = text[len(text) - len(closings) :]
+    tracked = mark and closings and not closings.replace("+}", "").replace("-]", "")
+    if not tracked or openings.replace("{+", "").replace("[-", ""):
+        return heading
+    return text[: len(text) - len(closings)]
 
 
 def quoted_path(prefix: str, path: str) -> str:

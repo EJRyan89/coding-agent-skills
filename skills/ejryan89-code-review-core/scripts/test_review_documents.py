@@ -523,6 +523,73 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(f"a{'{+' * depth}¶{'+}' * depth}", body.lines[0][1])
         self.assertLess(len(read), 20 * depth)
 
+    def test_many_tracked_changes_to_one_mark_cost_no_more_than_the_text_they_show(self) -> None:
+        built: list[int] = []
+
+        class Counted(str):
+            """Text that records the length of each text made from it."""
+
+            __slots__ = ()
+
+            @override
+            def __add__(self, other: str) -> Counted:
+                return self.made(str(self) + str(other))
+
+            def __radd__(self, other: str) -> Counted:
+                return self.made(str(other) + str(self))
+
+            @override
+            def __format__(self, form: str) -> str:
+                return self.made(str(self))
+
+            def made(self, text: str) -> Counted:
+                built.append(len(text))
+                return Counted(text)
+
+        count = 2000
+        changes = {name: (Counted(opening), Counted(closing)) for name, (opening, closing) in documents.CHANGES.items()}
+        wholes = {name: Counted(mark) for name, mark in documents.WHOLES.items()}
+        marks = '<w:del w:id="1" w:author="a"/>' * count
+        for name, block, shown in (
+            ("paragraph", f"<w:p><w:pPr><w:rPr>{marks}</w:rPr></w:pPr></w:p>", "¶"),
+            (
+                "cell",
+                f"<w:tbl><w:tr><w:tc><w:tcPr>{marks.replace('w:del', 'w:cellDel')}</w:tcPr></w:tc></w:tr></w:tbl>",
+                "[cell]",
+            ),
+            ("row", f"<w:tbl><w:tr><w:trPr>{marks}</w:trPr></w:tr></w:tbl>", "[row]"),
+        ):
+            built.clear()
+            with (
+                self.subTest(name),
+                mock.patch.object(documents, "CHANGES", changes),
+                mock.patch.object(documents, "WHOLES", wholes),
+            ):
+                [line] = lines(word_document(block))
+                self.assertIn("[-" * count + shown + "-]" * count, line)
+                self.assertLess(sum(built), 20 * len(line))
+
+    def test_tracked_marks_past_the_text_limit_are_refused_as_they_are_read(self) -> None:
+        change = '<w:del w:id="1" w:author="a"/>'
+        name = "n" * 2000
+        part = f"<m:{name}><m:{name}Pr><m:ctrlPr>{{}}</m:ctrlPr></m:{name}Pr></m:{name}>"
+        for form, block in (
+            ("paragraph marks", "<w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr></w:p>"),
+            ("an equation part's name", paragraph("x", inner=math(part))),
+        ):
+            with self.subTest(form), mock.patch.object(documents, "MAX_EXTRACTED_BYTES", 8192):
+                body = documents._Body(documents._Styles())
+                read: list[str] = []
+
+                def start(element: str, attributes: dict[str, str], body: Any = body, read: list[str] = read) -> None:
+                    read.append(element)
+                    body.start(element, attributes)
+
+                content = body_xml(block.replace("{}", change * 9000))
+                with self.assertRaisesRegex(ExtractionRefused, "^its text is over 8,192 bytes$"):
+                    documents._parse(content, documents.MAIN_PART, start, body.end, body.text)
+                self.assertLess(len(read), 2200)
+
     def test_a_tracked_change_to_a_part_of_an_equation_shows_in_that_part(self) -> None:
         def fraction(mark: str) -> str:
             control = f"<m:ctrlPr>{mark}</m:ctrlPr>"
@@ -951,6 +1018,18 @@ class ExtractionTests(unittest.TestCase):
             with self.subTest(default=default):
                 self.assertEqual(["[P1] - item", "[P2] body"], lines(content))
 
+        heading = style("Normal", '<w:outlineLvl w:val="1"/>', default=' w:default="1"')
+        content = word_document(
+            paragraph("item"),
+            paragraph("body", style="Body"),
+            styles=f"<w:styles {NAMESPACES}>{heading}{style('Body')}</w:styles>",
+        )
+        self.assertEqual(["[P1] ## item", "[P2] body"], lines(content))
+        for own, expected in ((numbered(level=1), "  - item"), (numbered(), "- item")):
+            with self.subTest("in no style", own=own):
+                block = f"<w:p><w:pPr>{own}</w:pPr>{text_run('item')}</w:p>"
+                self.assertEqual([f"[P1] {expected}"], lines(word_document(block)))
+
     def numbered_document(self, numbering: str | bytes, number: int = 1, stated: str = "") -> bytes:
         """A document of one paragraph of a style `S` and one of `Child`, based on it, where `S` has numbering `number`
         and states the level `stated` holds, with `numbering` as its numbering part."""
@@ -979,6 +1058,8 @@ class ExtractionTests(unittest.TestCase):
             return f'<w:lvlOverride w:ilvl="{at}">{inner}</w:lvlOverride>'
 
         two = definition("7", level(0), level(1, "S"))
+        unnumbered = '<w:lvl><w:pStyle w:val="S"/></w:lvl>'
+        unread = unnumbered.replace("<w:lvl>", '<w:lvl w:ilvl="first">')
         link, base = '<w:numStyleLink w:val="L"/>'.format, '<w:styleLink w:val="L"/>'
         stated = '<w:ilvl w:val="2"/>'
         for form, parts, states, depth in (
@@ -995,6 +1076,14 @@ class ExtractionTests(unittest.TestCase):
                 0,
             ),
             ("a level past Word's nine", definition("7", level(9, "S")) + number(1, "7"), "", 0),
+            ("beside a level with no number", definition("7", unnumbered, level(1, "S")) + number(1, "7"), "", 1),
+            ("beside one whose number is none", definition("7", unread, level(1, "S")) + number(1, "7"), "", 1),
+            (
+                "beside an override with no number",
+                two + number(1, "7", f"<w:lvlOverride>{level(3, 'S')}</w:lvlOverride>"),
+                "",
+                1,
+            ),
             ("two levels", definition("7", level(3, "S"), level(1, "S")) + number(1, "7"), "", 1),
             ("overridden", two + number(1, "7", override(3, level(3, "S")), override(1, level(1))), "", 3),
             ("overridden in its start alone", two + number(1, "7", override(1, '<w:startOverride w:val="4"/>')), "", 1),
@@ -1250,6 +1339,26 @@ class ExtractionTests(unittest.TestCase):
                 "",
             ],
         )
+
+    def test_a_tracked_paragraph_mark_is_no_part_of_a_heading_a_finding_stands_under(self) -> None:
+        def heading(mark: str, text: str) -> str:
+            properties = f'<w:pStyle w:val="Titre1"/><w:rPr>{mark}</w:rPr>'
+            return f"<w:p><w:pPr>{properties}</w:pPr>{text_run(text) if text else ''}</w:p>"
+
+        gone, new = '<w:del w:id="1" w:author="a"/>', '<w:ins w:id="1" w:author="a"/>'
+        for mark in (gone, new, new + gone):
+            content = word_document(heading(mark, "Scope"), paragraph("a"), heading(mark, ""), paragraph("b"))
+            with self.subTest(mark=mark):
+                under = ', under the heading "Scope"'
+                self.assertEqual(
+                    ["paragraph 1", f"paragraph 2{under}", f"paragraph 3{under}", f"paragraph 4{under}"],
+                    locations(extract("docx", content).decode("utf-8")),
+                )
+        # A heading whose own text ends as such a mark does in part keeps it.
+        for text in ("Scope ¶", "¶", "[-old-]", "a¶[-b-]", "Scope ¶-]"):
+            with self.subTest(text=text):
+                places = locations(extract("docx", word_document(heading("", text), paragraph("a"))).decode("utf-8"))
+                self.assertEqual(["paragraph 1", f'paragraph 2, under the heading "{text}"'], places)
 
     def test_a_long_heading_is_cut_in_the_location_of_what_is_under_it(self) -> None:
         limit = documents.MAX_HEADING_CHARACTERS
