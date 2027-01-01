@@ -8,7 +8,8 @@ as the parser reaches it; see `ExtractionRefused`.
 Each extracted line starts with its place in the document, `[P<n>]` for the body's n-th block (a paragraph or a
 whole table, every paragraph counted, empty ones included) and `[P<n> R<r>]` for a table's r-th row, so a finding on
 a line points back into the document. Tracked changes stay in the line of the paragraph or row that holds them, as
-`{+inserted+}` and `[-deleted-]`. A symbol is shown as its character code and font, an equation as its text and its
+`{+inserted+}` and `[-deleted-]`, one to the mark that ends a paragraph as `¶`, and one to a whole table cell or row as
+`[cell]` or `[row]`. A symbol is shown as its character code and font, an equation as its text and its
 structure, and a field that draws either as its code, each in the line that holds it; any of them, or text that is not
 blank, outside every paragraph and table cell refuses the document.
 
@@ -38,6 +39,7 @@ import zlib
 from array import array
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import override
 from xml.parsers import expat
@@ -80,6 +82,7 @@ DIFF_CONTEXT = 3
 MATCH_STEPS = 2_000_000
 MAIN_PART = "word/document.xml"
 STYLES_PART = "word/styles.xml"
+NUMBERING_PART = "word/numbering.xml"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main "
 MATH = "http://schemas.openxmlformats.org/officeDocument/2006/math "
 # The namespaces Strict Open XML, one of the formats Word saves, gives the same names, each read as its usual one.
@@ -88,7 +91,21 @@ STRICT_NAMESPACES = {
     "http://purl.oclc.org/ooxml/officeDocument/math ": MATH,
 }
 # The root element of each part the reader takes.
-ROOTS = {MAIN_PART: WORD + "document", STYLES_PART: WORD + "styles"}
+ROOTS = {MAIN_PART: WORD + "document", STYLES_PART: WORD + "styles", NUMBERING_PART: WORD + "numbering"}
+# The levels a list has; a numbering part's level past them is no level of a list.
+LIST_LEVELS = 9
+# Each element that tracks a change, and the markers its text stands between.
+CHANGES = {
+    WORD + "ins": ("{+", "+}"),
+    WORD + "moveTo": ("{+", "+}"),
+    WORD + "cellIns": ("{+", "+}"),
+    WORD + "del": ("[-", "-]"),
+    WORD + "moveFrom": ("[-", "-]"),
+    WORD + "cellDel": ("[-", "-]"),
+}
+# What a tracked change to each of these as a whole shows, which its properties hold and no run does: the mark that ends
+# a paragraph, whose deletion joins it to the next one, and a table's cell or row, whatever its text is marked as.
+WHOLES = {"p": "¶", "tc": "[cell]", "tr": "[row]"}
 RUNS = frozenset({WORD + "r", MATH + "r"})
 TEXTS = frozenset({WORD + "t", WORD + "delText", MATH + "t"})
 INSTRUCTIONS = frozenset({WORD + "instrText", WORD + "delInstrText"})
@@ -141,12 +158,14 @@ DECLARATION = re.compile(rb"<!(?:doctype|entity)", re.IGNORECASE)
 EXTRACTED_NOTES = {
     "docx": (
         "extracted: the text of this Word document, one line per paragraph or table row, each starting with its "
-        "place in the document: [P<paragraph>] or [P<paragraph> R<table row>]; tracked changes show as {{+inserted+}} "
-        "and [-deleted-], a symbol as [symbol <code> of font <name>], its character code in that font, an equation "
-        "as [equation ...], its text and its structure by Office Math's element names, and a field that draws either "
-        "as [field <code>], its code; not extracted: headers, footers, footnotes, endnotes, comments, link targets, "
-        "images, charts, diagrams, drawn text outside a text box, the code of any other field, what a field shows but "
-        "stores no result for, such as a button's text or a form field's choice, and embedded objects and files"
+        "place in the document: [P<paragraph>] or [P<paragraph> R<table row>]; tracked changes show as "
+        "{{+inserted+}} and [-deleted-], one to the mark that ends a paragraph as ¶, one to a whole table cell or "
+        "row as [cell] or [row], and one to a part of an equation as its name and (), a symbol as [symbol <code> of"
+        " font <name>], its character code in that font, an equation as [equation ...], its text and its structure "
+        "by Office Math's element names, and a field that draws either as [field <code>], its code; not extracted: "
+        "headers, footers, footnotes, endnotes, comments, link targets, images, charts, diagrams, drawn text "
+        "outside a text box, the code of any other field, what a field shows but stores no result for, such as a "
+        "button's text or a form field's choice, and embedded objects and files"
     ),
     "pdf": (
         "extracted: the text of this PDF as pdftotext reads it, one line per line of text in the order the PDF draws "
@@ -214,8 +233,12 @@ def extract(form: str, content: bytes) -> bytes:
         raise ExtractionRefused(f"its text could not be read ({type(exc).__name__})") from exc
     text = "".join(f"[{label}] {line}\n" for label, line in lines).encode("utf-8")
     if len(text) > MAX_EXTRACTED_BYTES:
-        raise ExtractionRefused(f"its text is over {_size(MAX_EXTRACTED_BYTES)}")
+        raise _too_long()
     return text
+
+
+def _too_long() -> ExtractionRefused:
+    return ExtractionRefused(f"its text is over {_size(MAX_EXTRACTED_BYTES)}")
 
 
 def _extracted_lines(form: str, content: bytes) -> list[tuple[str, str]]:
@@ -233,12 +256,11 @@ def extract_docx(content: bytes) -> list[tuple[str, str]]:
         document = _read_part(package, MAIN_PART)
         if document is None:
             raise ExtractionRefused(f"the package has no {MAIN_PART}")
+        # Each part is checked before it is parsed, and the document before any other part is.
+        document = _checked(document, MAIN_PART)
         styles = _read_part(package, STYLES_PART)
-    # Both parts are checked before either is parsed, so a declaration in one never reaches the parser by the other.
-    document = _checked(document, MAIN_PART)
-    styles = None if styles is None else _checked(styles, STYLES_PART)
-    headings = {} if styles is None else _heading_styles(styles)
-    body = _Body(headings)
+        numbering = partial(_read_part, package, NUMBERING_PART)
+        body = _Body(_Styles() if styles is None else _paragraph_styles(_checked(styles, STYLES_PART), numbering))
     _parse(document, MAIN_PART, body.start, body.end, body.text)
     return body.lines
 
@@ -297,7 +319,7 @@ def _pdftotext(content: bytes) -> bytes:
                 running.stdin.close()
                 output = running.read(MAX_EXTRACTED_BYTES + 1)
                 if len(output) > MAX_EXTRACTED_BYTES:
-                    raise ExtractionRefused(f"its text is over {_size(MAX_EXTRACTED_BYTES)}")
+                    raise _too_long()
                 status = running.wait()
         except subprocess.TimeoutExpired as exc:
             raise ExtractionRefused(f"{PDFTOTEXT} did not finish within {PDF_EXTRACTION_SECONDS:g} seconds") from exc
@@ -422,12 +444,26 @@ def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> Non
         raise ExtractionRefused(f"{part} is not well-formed XML") from exc
 
 
-def _heading_styles(data: bytes) -> dict[str, int]:
-    """Each paragraph style's heading level: 1 for a title, n for `heading n`, or one more than its outline level,
-    through the styles it is based on."""
+@dataclass
+class _Styles:
+    """What a paragraph takes from its style, by the style's id, each through the styles it is based on: its heading
+    level, and the numbering and list level it names. `default` is the style of a paragraph that names none."""
+
+    headings: dict[str, int] = field(default_factory=dict)
+    numbers: dict[str, int] = field(default_factory=dict)
+    list_levels: dict[str, int] = field(default_factory=dict)
+    default: str | None = None
+
+
+def _paragraph_styles(data: bytes, numbering: Callable[[], bytes | None]) -> _Styles:
+    """The paragraph styles of `word/styles.xml`. A heading level is 1 for a title, n for `heading n`, or one more than
+    the style's outline level. A list level is the one the style's numbering links to the style, else the one the style
+    states. `numbering` reads `word/numbering.xml`, and is called only when a style names a numbering."""
     named: dict[str, str] = {}
     outline: dict[str, int] = {}
     based: dict[str, str] = {}
+    styles = _Styles()
+    numbers = {"outlineLvl": outline, "numId": styles.numbers, "ilvl": styles.list_levels}
     current: list[str | None] = [None]
     former = 0  # former properties open around the current element
 
@@ -438,17 +474,20 @@ def _heading_styles(data: bytes) -> dict[str, int]:
             return
         if name == WORD + "style":
             current[0] = attributes.get(WORD + "styleId") if attributes.get(WORD + "type") == "paragraph" else None
+            if current[0] is not None and attributes.get(WORD + "default") in {"1", "true", "on"}:
+                styles.default = current[0]
             return
         style = current[0]
         value = attributes.get(WORD + "val", "")
         if style is None:
             return
-        if name == WORD + "name":
+        local = name.removeprefix(WORD)
+        if local == "name":
             named[style] = value.casefold()
-        elif name == WORD + "basedOn":
+        elif local == "basedOn":
             based[style] = value
-        elif name == WORD + "outlineLvl" and (level := _number(value)) is not None:
-            outline[style] = level
+        elif local in numbers and (number := _number(value)) is not None:
+            numbers[local][style] = number
 
     def end(name: str) -> None:
         nonlocal former
@@ -457,7 +496,98 @@ def _heading_styles(data: bytes) -> dict[str, int]:
             current[0] = None
 
     _parse(data, STYLES_PART, start, end, lambda _: None)
-    return _style_levels(named, outline, based)
+    styles.headings = _style_levels(named, outline, based)
+    styles.numbers = _inherited(styles.numbers, based)
+    if any(styles.numbers.values()) and (part := numbering()) is not None:
+        read = _numbering_levels(_checked(part, NUMBERING_PART))
+        linked = ((style, read.level(number, style)) for style, number in styles.numbers.items())
+        styles.list_levels |= {style: level for style, level in linked if level is not None}
+    styles.list_levels = _inherited(styles.list_levels, based)
+    return styles
+
+
+@dataclass
+class _Numbering:
+    """The style each list level names, by the level, as a numbering part holds it."""
+
+    levels: dict[str, dict[int, str]]  # a definition's levels, by its id
+    definitions: dict[int | None, str]  # the definition each numbering takes
+    overrides: dict[int | None, dict[int, str]]  # the levels a numbering replaces
+
+    def level(self, number: int, style: str) -> int | None:
+        """The first level of a numbering that names `style`, or None."""
+        levels = self.levels.get(self.definitions.get(number, ""), {}) | self.overrides.get(number, {})
+        return min((level for level, named in levels.items() if named == style), default=None)
+
+
+def _numbering_levels(data: bytes) -> _Numbering:
+    """The list levels of `word/numbering.xml` that name a style. A definition that holds no level takes those of the
+    one that defines the numbering style it points to."""
+    read = _Numbering({}, {}, {})
+    links: dict[str, str] = {}  # the numbering style a definition points to
+    bases: dict[str, str] = {}  # the definition of each numbering style
+    path: list[str] = [""]
+    definition, number, level = "", None, None
+    held: dict[int, str] = {}  # the levels of the definition or numbering being read
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        nonlocal definition, number, level, held
+        parent = path[-1]
+        local = name.removeprefix(WORD)
+        path.append(local)
+        value = attributes.get(WORD + "val", "")
+        match parent, local:
+            case "numbering", "abstractNum":
+                definition = attributes.get(WORD + "abstractNumId", "")
+                held = read.levels.setdefault(definition, {})
+            case "numbering", "num":
+                number = _number(attributes.get(WORD + "numId", ""))
+                held = read.overrides.setdefault(number, {})
+            case "abstractNum", "numStyleLink":
+                links[definition] = value
+            case "abstractNum", "styleLink":
+                bases[value] = definition
+            case "num", "abstractNumId":
+                read.definitions[number] = value
+            case ("abstractNum", "lvl") | ("num", "lvlOverride"):
+                level = _number(attributes.get(WORD + "ilvl", ""))
+                if local == "lvl":
+                    hold("")
+            case "lvlOverride", "lvl":
+                hold("")
+            case "lvl", "pStyle":
+                hold(value)
+            case _:
+                pass
+
+    def end(_: str) -> None:
+        path.pop()
+
+    def hold(style: str) -> None:
+        if level is not None and level < LIST_LEVELS:
+            held[level] = style
+
+    _parse(data, NUMBERING_PART, start, end, lambda _: None)
+    pointed = {name: bases[style] for name, style in links.items() if style in bases}
+    read.levels = _inherited({name: own for name, own in read.levels.items() if own}, pointed)
+    return read
+
+
+def _inherited[T](own: dict[str, T], based: dict[str, str]) -> dict[str, T]:
+    """The value of each style that reaches one, its own or that of the nearest style it is based on."""
+    reached = dict(own)
+    seen = set(own)
+    for style in based:
+        # Each style is looked at once, so that styles based on one another in a long chain cost no more.
+        chain: list[str] = []
+        current: str | None = style
+        while current is not None and current not in seen:
+            seen.add(current)
+            chain.append(current)
+            current = based.get(current)
+        if current in reached:
+            reached.update(dict.fromkeys(chain, reached[current]))
+    return reached
 
 
 INT_PARSE_ALLOWED = {
@@ -468,29 +598,13 @@ INT_PARSE_ALLOWED = {
 def _style_levels(named: dict[str, str], outline: dict[str, int], based: dict[str, str]) -> dict[str, int]:
     """The heading level of each style that has a name or an outline level and reaches one, its own or that of the
     nearest style it is based on."""
-    # Each style's answer is kept, so that styles based on one another in a long chain are each looked at once.
-    found: dict[str, int | None] = {}
-    for style in {*named, *outline}:
-        chain: list[str] = []
-        current: str | None = style
-        level: int | None = None
-        while current is not None:
-            if current in found:
-                level = found[current]
-                break
-            found[current] = None  # what a chain that comes back to it reaches
-            chain.append(current)
-            name = named.get(current, "")
-            match = HEADING_STYLE.fullmatch(name)
-            if match or name == "title":
-                level = int(match.group(1)) if match else 1
-                break
-            if current in outline:
-                level = _outline_level(outline[current])
-                break
-            current = based.get(current)
-        found.update(dict.fromkeys(chain, level))
-    return {style: level for style in {*named, *outline} if (level := found[style]) is not None}
+    own: dict[str, int | None] = {style: _outline_level(level) for style, level in outline.items()}
+    for style, name in named.items():
+        match = HEADING_STYLE.fullmatch(name)
+        if match or name == "title":
+            own[style] = int(match.group(1)) if match else 1
+    found = _inherited(own, based)
+    return {style: level for style in {*named, *outline} if (level := found.get(style)) is not None}
 
 
 def _number(value: str) -> int | None:
@@ -506,13 +620,15 @@ def _outline_level(value: int) -> int | None:
 
 @dataclass
 class _Block:
-    """The line being collected: its label, its text, and, for a paragraph, its style, outline level, and list
-    level."""
+    """The line being collected: its label, its text, and, for a paragraph, what its own properties say of its style,
+    its outline level, and its place in a list."""
 
     label: str
     parts: list[str] = field(default_factory=list)
     style: str | None = None
     outline: int | None = None
+    numbered: bool = False  # it has numbering properties of its own, whatever they name
+    number: int | None = None  # the numbering they name, 0 for none
     list_level: int | None = None
     cells: list[str] | None = None
     # A paragraph inside the line (in a table cell or a text box) began after text, so the next text is set off.
@@ -711,19 +827,19 @@ def _set_property(block: _Block, local: str, parent: str, value: str) -> None:
         elif local == "outlineLvl" and (level := _number(value)) is not None:
             block.outline = level
         elif local == "numPr":
-            block.list_level = block.list_level or 0
+            block.numbered = True
     elif parent == WORD + "numPr":
         if local == "ilvl":
-            block.list_level = _number(value) or 0
-        elif local == "numId" and value == "0":
-            block.list_level = None  # numbering zero takes a paragraph out of a list
+            block.list_level = _number(value)
+        elif local == "numId":
+            block.number = _number(value)
 
 
 class _Body:
     """The expat handlers that read `word/document.xml` into labelled lines."""
 
-    def __init__(self, headings: dict[str, int]) -> None:
-        self.headings = headings
+    def __init__(self, styles: _Styles) -> None:
+        self.styles = styles
         self.lines: list[tuple[str, str]] = []
         self.stack: list[str] = []
         self.number = 0
@@ -735,6 +851,12 @@ class _Body:
         self.equations = 0  # equations open around it
         self.inserted = 0  # tracked insertions open around it, in its line
         self.deleted = 0  # tracked deletions open around it, in its line
+        # For each paragraph, table cell, and table row open around it, the tracked changes to it as a whole.
+        self.changes: list[list[str]] = []
+        # For each tracked change open around it, where in the stack the properties it marks stand, past any tracked
+        # change around it, or 0 for a change to what a line shows.
+        self.marked: list[int] = []
+        self.shown = 0  # the characters that tracked changes to a whole mark, cell, row, or part of an equation show
         self.runs: list[int] = []  # for each run of an equation open around it, the brackets its properties opened
         self.fields = _Fields()
         self.block: _Block | None = None
@@ -773,6 +895,11 @@ class _Body:
             self._start_word(name[len(WORD) :], parent, attributes)
 
     def _start_word(self, local: str, parent: str, attributes: dict[str, str]) -> None:
+        if local in WHOLES:
+            self.changes.append([])
+        elif WORD + local in CHANGES:
+            properties = len(self.stack) - 2 if parent.endswith("Pr") else 0
+            self.marked.append(self.marked[-1] if parent in CHANGES else properties)
         if local in {"fldChar", "fldSimple"}:
             self._start_field(local, attributes)
         elif local == "tbl":
@@ -839,7 +966,9 @@ class _Body:
     def _mark(self, block: _Block, local: str, parent: str, value: str) -> None:
         """What an element inside the line adds to it: a paragraph property of a top-level paragraph, a tracked
         change's opening marker, or the text a tab, break, or hyphen stands for."""
-        if parent.endswith("Pr"):
+        if WORD + local in CHANGES and self.marked[-1]:
+            self._mark_whole(block, WORD + local, self.marked[-1])
+        elif parent.endswith("Pr"):
             # A property, such as a change to a run's formatting, adds no text.
             if self.paragraphs == 1 and not self.tables:
                 _set_property(block, local, parent, value)
@@ -853,6 +982,38 @@ class _Body:
             self.fields.add(block, " ")
         elif local == "noBreakHyphen" and parent in RUNS:
             self.fields.add(block, "-")
+
+    def _mark_whole(self, block: _Block, name: str, owner: int) -> None:
+        """A tracked change to a whole paragraph mark, cell, or row is kept until that ends, and one to a part of an
+        equation is shown in it; one to anything else, such as a run's formatting or a paragraph's numbering, is not
+        shown."""
+        properties, holder = self.stack[owner], self.stack[owner - 1]
+        opening, closing = CHANGES[name]
+        if properties in {WORD + "tcPr", WORD + "trPr"} or (properties, holder) == (WORD + "rPr", WORD + "pPr"):
+            self._count_marks(opening + closing)
+            self.changes[-1].append(name)
+        elif properties == MATH + "ctrlPr" and self.equations:
+            part = holder.removeprefix(MATH).removesuffix("Pr")
+            parts = self.fields.parts(block)
+            gap = "" if parts and parts[-1].endswith("(") else " "
+            shown = f"{gap}{opening}{part}(){closing} "
+            self._count_marks(shown.strip())
+            self._show(shown)
+
+    def _count_marks(self, shown: str) -> None:
+        """Refuses the document as soon as what such changes show is past the limit by itself, since each shows more
+        than the document spends on it: the name of a part of an equation again for each change to it."""
+        self.shown += len(shown)
+        if self.shown > MAX_EXTRACTED_BYTES:
+            raise _too_long()
+
+    def _ended(self, local: str) -> str:
+        """What the tracked changes to the whole paragraph, cell, or row that ends here show, the first outermost."""
+        names = self.changes.pop()
+        if not names:
+            return ""
+        openings, closings = zip(*(CHANGES[name] for name in names), strict=True)
+        return "".join([*openings, WHOLES[local], *reversed(closings)])
 
     def end(self, name: str) -> None:
         self.stack.pop()
@@ -870,6 +1031,8 @@ class _Body:
             self._end_word(name[len(WORD) :], self.block)
 
     def _end_word(self, local: str, block: _Block | None) -> None:
+        whole = self._ended(local) if local in WHOLES else ""
+        marked = self.marked.pop() if WORD + local in CHANGES else 0
         if local == "tbl":
             self.tables -= 1
         elif local == "fldSimple" and block is not None:
@@ -878,37 +1041,53 @@ class _Body:
             self.fields.leave_paragraph(block)
             self.paragraphs -= 1
             if block is not None and not self.paragraphs and not self.tables:
-                self._emit_paragraph(block)
+                self._emit_paragraph(block, whole)
+            elif block is not None and whole:
+                block.add(whole)
         elif local == "tc" and block is not None and block.cells is not None and self.tables == 1:
-            block.cells.append(block.take_cell())
+            block.cells.append(block.take_cell() + whole)
         elif local == "tr" and block is not None and block.cells is not None and self.tables == 1:
             if block.take_cell():  # what follows the last cell
                 raise _outside()
-            if any(block.cells):
-                self.lines.append((block.label, "| " + " | ".join(block.cells) + " |"))
+            if any(block.cells) or whole:
+                self.lines.append((block.label, f"| {' | '.join(block.cells)} |" + (f" {whole}" if whole else "")))
             self.block = None
-        elif block is not None and local in {"ins", "moveTo"} and not self._parent().endswith("Pr"):
+        elif block is not None and whole:
+            self.fields.add(block, whole)
+        elif block is not None and local in {"ins", "moveTo"} and not marked:
             self.inserted -= 1
             self.fields.add(block, "+}")
-        elif block is not None and local in {"del", "moveFrom"} and not self._parent().endswith("Pr"):
+        elif block is not None and local in {"del", "moveFrom"} and not marked:
             self.deleted -= 1
             self.fields.add(block, "-]")
 
-    def _emit_paragraph(self, block: _Block) -> None:
+    def _emit_paragraph(self, block: _Block, mark: str) -> None:
         self.block = None
-        text = _flat("".join(block.parts))
+        text = _flat("".join(block.parts)) + mark
         if not text:
             return
+        style = self.styles.default if block.style is None else block.style
         level = None if block.outline is None else _outline_level(block.outline)
-        if level is None and block.style is not None:
-            level = self.headings.get(block.style)
+        if level is None and style is not None:
+            level = self.styles.headings.get(style)
         if level is not None:
             text = "#" * min(level, 6) + " " + text
-        elif block.list_level is not None:
-            text = "  " * min(block.list_level, 8) + "- " + text
+        elif (listed := self._list_level(block, style)) is not None:
+            text = "  " * min(listed, 8) + "- " + text
         elif HASH_FIRST.match(text):
             text = "\\" + text
         self.lines.append((block.label, text))
+
+    def _list_level(self, block: _Block, style: str | None) -> int | None:
+        """A paragraph's level in its list, or None outside one. Its own numbering and level come before its style's,
+        each alone, and numbering zero takes it out of a list."""
+        number, level = block.number, block.list_level
+        if style is not None:
+            number = self.styles.numbers.get(style) if number is None else number
+            level = self.styles.list_levels.get(style) if level is None else level
+        if number == 0 or (number is None and not block.numbered):
+            return None
+        return level or 0
 
     def text(self, data: str) -> None:
         parent = self._parent()
@@ -956,7 +1135,7 @@ def unlabeled(text: str) -> list[str]:
 
 def locations(text: str) -> list[str]:
     """Each extracted line's place in the source document, for a report: its paragraph, its table row, and the
-    nearest heading above it, or a PDF's page and line."""
+    nearest heading above it that has text, or a PDF's page and line."""
     places: list[str] = []
     heading = ""
     for line in text_lines(text):
@@ -970,14 +1149,25 @@ def locations(text: str) -> list[str]:
         place = f"paragraph {match.group(1)}" + (f", table row {match.group(2)}" if match.group(2) else "")
         body = line[match.end() :]
         marker = HEADING_MARKER.match(body) if match.group(2) is None else None
-        if marker is not None:
-            heading = body[marker.end() :]
+        named = "" if marker is None else _without_mark(body[marker.end() :])
+        if named:
+            heading = named
             if len(heading) > MAX_HEADING_CHARACTERS:
                 heading = heading[: MAX_HEADING_CHARACTERS - 3].rstrip() + "..."
             places.append(place)
             continue
         places.append(place + (f', under the heading "{heading}"' if heading else ""))
     return places
+
+
+def _without_mark(heading: str) -> str:
+    """A heading's text without the tracked change to the mark that ends its paragraph, which `_Body` shows last."""
+    text, mark, closings = heading.rpartition(WHOLES["p"])
+    openings = text[len(text) - len(closings) :]
+    tracked = mark and closings and not closings.replace("+}", "").replace("-]", "")
+    if not tracked or openings.replace("{+", "").replace("[-", ""):
+        return heading
+    return text[: len(text) - len(closings)]
 
 
 def quoted_path(prefix: str, path: str) -> str:
