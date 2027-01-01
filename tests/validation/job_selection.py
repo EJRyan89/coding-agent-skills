@@ -1,6 +1,6 @@
-"""Which jobs a run selects: every job, or on the documentation path the fence checks and the suites that name a
-changed file, with --changed the static checks and suites a change reaches, and -k's name patterns; and which of them
-one leg of a run split across CI runners takes.
+"""Which jobs a run selects: every job, or on the documentation path the fence checks and the suites that name or
+read a changed file, with --changed the static checks and suites a change reaches, and -k's name patterns; and which of
+them one leg of a run split across CI runners takes.
 """
 
 from __future__ import annotations
@@ -50,14 +50,15 @@ FORMAT_JOB = "static format check (ruff format --check)"
 LINT_JOB = "static lint check (ruff check)"
 # The suites that read the whole tree by a walk or a glob, which CHANGE_REACHES adds for a change they read: the review
 # routing suite reads every tracked file and each trust-boundary module's imports, the cross-skill suite every
-# skill's SKILL.md, agent, skill's metadata, and validation policy, the reader and refusal scans the syntax tree of
-# each module under SCANNED_CODE, which tests/malformed_input/reader_scan.py's code_files walks and the refusal scan
-# shares, and the change-places scan that of each shipped skill's script module under SKILL_SCRIPTS and each module
-# tools/ holds, which tests/malformed_input/change_scan.py walks; the worktrees, checkout-trust, and checkout suites
-# read the syntax tree of each module tools/ holds, the first for a command a tool starts itself, the second for a
-# deployment
-# into a canary home, and the third for a tool's root argument, and the runner's suite imports each module beside the
-# policies to hold the runner's list of them; the runtime-needs suite runs audit-skill's tools on every shipped skill,
+# skill's SKILL.md, agent, skill's metadata, validation policy, and document under docs/ and skills/, the
+# outside-review suite each file WHOLE_PARTS in tools/outside_review_runs.py names, for whether it is there, the reader
+# and refusal scans the syntax tree of each module under SCANNED_CODE, which tests/malformed_input/reader_scan.py's
+# code_files walks and the refusal scan shares, and the change-places scan that of each shipped skill's script module
+# under SKILL_SCRIPTS and each module tools/ holds, which tests/malformed_input/change_scan.py walks; the worktrees,
+# checkout-trust, and checkout suites read the syntax tree of each module tools/ holds, the first for a command a tool
+# starts itself, the second for a deployment into a canary home, and the third for a tool's root argument, and the
+# runner's suite imports each module beside the policies to hold the runner's list of them; the runtime-needs suite runs
+# audit-skill's tools on every shipped skill,
 # which reads every file of the skill and of each skill it depends on, and derives each one's needs from its SKILL.md,
 # scripts, and metadata and the agents it names; the source-tree audit suite runs audit-skill's scan and tools on every
 # skill this source ships or keeps, each of which reads every file of the skill, its metadata, the agents it names, and
@@ -74,6 +75,7 @@ LINT_JOB = "static lint check (ruff check)"
 # skills' files their rows in CHANGE_REACHES name.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
+OUTSIDE_REVIEW_SUITE = "tests/tools/test_outside_review_runs.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
 REFUSAL_SCAN_SUITE = "tests/malformed_input/test_write_refusals.py"
 CHANGE_SCAN_SUITE = "tests/malformed_input/test_change_places.py"
@@ -122,6 +124,7 @@ SCANNED_CODE = (
 WHOLE_TREE_SUITES = (
     ROUTING_SUITE,
     CROSS_SKILL_SUITE,
+    OUTSIDE_REVIEW_SUITE,
     READER_SCAN_SUITE,
     REFUSAL_SCAN_SUITE,
     CHANGE_SCAN_SUITE,
@@ -170,7 +173,7 @@ REVIEW_PIPELINE_MODULES = tuple(
 # suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, the runner's suite
 # for the policy modules, the runtime-needs, source-tree audit, sanction-table, and validation-module suites, and the
 # captured-sample, corpus, runtime-canary, and skill-evaluation suites, reads a changed file it never names. --changed
-# adds them, so no contributor has to remember them.
+# and a documentation-only run add them, so no contributor has to remember them.
 CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("skills/*",), ("tests/deployer/test_rendering_locking.py",)),
     (
@@ -206,7 +209,9 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("*",), (ROUTING_SUITE,)),
     (
         (
-            "skills/*/SKILL.md",
+            # Every document under docs/ and skills/, each SKILL.md among them, which a * crossing folders takes.
+            "docs/*.md",
+            "skills/*.md",
             ".claude/skills/*/SKILL.md",
             "agents/*.md",
             "deploy-meta/*.json",
@@ -216,6 +221,13 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             *REVIEW_PIPELINE_MODULES,
         ),
         (CROSS_SKILL_SUITE,),
+    ),
+    # The outside-review suite looks for each risky file tools/outside_review_runs.py names, all in these folders.
+    (("deployer/*.py", SKILL_SCRIPTS), (OUTSIDE_REVIEW_SUITE,)),
+    # tools/audit_areas.py loads this script from its file, so no import leads from it to the suites that run it there.
+    (
+        (".claude/skills/audit-repository/scripts/audit_repository.py",),
+        ("tests/tools/test_audit_areas.py", "tests/tools/test_outside_review.py", OUTSIDE_REVIEW_SUITE),
     ),
     (SCANNED_CODE, (READER_SCAN_SUITE, REFUSAL_SCAN_SUITE)),
     ((SKILL_SCRIPTS,), (CHANGE_SCAN_SUITE,)),
@@ -315,9 +327,11 @@ def markdown_jobs(root: Path) -> list[Job]:
 
 
 def documentation_jobs(root: Path, paths: list[str], suites: list[Path]) -> list[Job]:
-    """What a documentation-only change runs: the fence checks when Markdown changed, and the suites naming a file."""
+    """What a documentation-only change runs: the fence checks when Markdown changed, the suites naming a file, and the
+    suites CHANGE_REACHES adds for one."""
     fences = markdown_jobs(root) if any(path.casefold().endswith(".md") for path in paths) else []
-    return [*fences, *suite_jobs(suites_naming(paths, suites))]
+    named, reached = suites_naming(paths, suites), reached_suite_patterns(paths)
+    return [*fences, *suite_jobs([suite for suite in suites if suite in named or is_reached(root, suite, reached)])]
 
 
 def static_jobs() -> list[Job]:
@@ -421,6 +435,11 @@ def reached_suite_patterns(paths: list[str], *, whole_tree: bool = True) -> set[
     }
 
 
+def is_reached(root: Path, suite: Path, patterns: Iterable[str]) -> bool:
+    label = suite.relative_to(root).as_posix()
+    return any(fnmatch.fnmatchcase(label, pattern) for pattern in patterns)
+
+
 def changed_suites(
     root: Path, paths: list[str], suites: list[Path], files: list[str], *, whole_tree: bool = True
 ) -> list[Path]:
@@ -439,7 +458,7 @@ def changed_suites(
             label in affected
             or suite in named
             or any(posix_within(label, folder, strict=True) for folder in skills)
-            or any(fnmatch.fnmatchcase(label, pattern) for pattern in reached)
+            or is_reached(root, suite, reached)
         ):
             selected.append(suite)
     return selected
@@ -500,7 +519,7 @@ def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], fil
         suite
         for suite in suites
         if labels[suite] in paths
-        or any(fnmatch.fnmatchcase(labels[suite], pattern) for pattern in kept)
+        or is_reached(root, suite, kept)
         or suite in named
         or imports.get(labels[suite], set()) & changed
         or labels[suite] in within_skill

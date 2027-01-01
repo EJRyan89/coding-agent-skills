@@ -92,7 +92,7 @@ def outside_review(fixture: Fixture) -> None:
     head = (hub / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
     folder = fixture.work / "prompted" / ".outside-review"
     folder.mkdir()
-    run = {"from": {"deployer": start}, "carried": {}, "to": head, "whole": None, "repeat": False}
+    run = {"from": {"deployer": start}, "carried": {}, "to": head, "whole": None, "repeat": False, "id": "0" * 32}
     (folder / "scope.json").write_text(json.dumps({**run, "files": ["deployer/plan.py"]}), encoding="utf-8")
     (folder / "report.md").write_text('COVERAGE read "deployer/plan.py"\n', encoding="utf-8")
 

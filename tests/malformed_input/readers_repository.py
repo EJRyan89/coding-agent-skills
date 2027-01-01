@@ -285,6 +285,15 @@ def _closed_issues(path: Path) -> object:
     return pull_request.closed_issues(text_of(path))
 
 
+def _runs_held(path: Path) -> object:
+    """How many runs a release's copy of the record lists, whose bytes the case is."""
+    try:
+        held = path.read_bytes()
+    except OSError as error:
+        raise NotText(f"{type(error).__name__}: {error}") from error
+    return outside_review_runs.runs_held(held, "v0.1.0")
+
+
 def _covered(path: Path) -> object:
     found = outside_review_runs.covered(text_of(path))
     if not found:
@@ -660,10 +669,19 @@ READERS = [
         (outside_review_runs.ReviewError,),
     ),
     Reader(
+        "tools.outside_review_runs.runs_held",
+        "json",
+        json.dumps({"runs": [OUTSIDE_RUN]}).encode(),
+        _runs_held,
+        (outside_review_runs.ReviewError,),
+        open_fields="it counts the runs a release holds and judges none, so runs of an earlier shape still count",
+    ),
+    Reader(
         "tools.outside_review_runs.read_run",
         "json",
         json.dumps(
-            {key: OUTSIDE_RUN[key] for key in ("from", "carried", "to", "whole", "repeat")} | {"files": ["a.py"]}
+            {key: OUTSIDE_RUN[key] for key in ("from", "carried", "to", "whole", "repeat")}
+            | {"files": ["a.py"], "id": "0" * 32}
         ).encode(),
         outside_review_runs.read_run,
         (outside_review_runs.ReviewError,),
