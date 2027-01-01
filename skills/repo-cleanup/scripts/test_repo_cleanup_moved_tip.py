@@ -4,6 +4,7 @@ or whose settings outlive it, is handled as git branch -D handles it."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import os
 import subprocess
@@ -404,7 +405,7 @@ class GoneBranchWorktreeTests(MovedTipCase):
         for name, moment in (("checked", lists_ignored), ("removed", removes_worktree)):
             with self.subTest(name):
                 tree = self.finished_worktree()
-                ran = self.before(moment, lambda tree=tree: self.take_away(tree))  # type: ignore[misc]
+                ran = self.before(moment, functools.partial(self.take_away, tree))
                 code, lines = self.apply()
                 self.assertTrue(ran)
                 self.assert_branch_stays(tree, code, lines)
