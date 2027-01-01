@@ -29,6 +29,7 @@ from file_presence import (
     is_there,
     link_to_nothing_on,
     matching,
+    own_entry,
     read_regular,
     read_regular_text,
     refusal_reason,
@@ -287,6 +288,21 @@ class OccupiedTests(unittest.TestCase):
         self.assertTrue(is_occupied(self.root / "file"))
         self.assertTrue(is_occupied(self.root / "folder"))
         self.assertFalse(is_occupied(self.root / "file" / "entry"))
+
+    def test_the_entry_itself_is_answered_in_one_look_and_none_only_where_nothing_is(self) -> None:
+        file = self.root / "file"
+        file.write_text("", encoding="utf-8")
+        entry = own_entry(file)
+        assert entry is not None
+        self.assertTrue(os.path.samestat(entry, file.lstat()))
+        for absent in (self.root / "missing", file / "entry"):
+            self.assertIsNone(own_entry(absent))
+        link = os.stat_result((0o120777, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(Path, "stat", return_value=link) as made:
+            self.assertIs(link, own_entry(file))
+        made.assert_called_once_with(follow_symlinks=False)
+        with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")), self.assertRaises(PermissionError):
+            own_entry(file)
 
     def test_the_place_is_read_without_following_a_link(self) -> None:
         with mock.patch.object(

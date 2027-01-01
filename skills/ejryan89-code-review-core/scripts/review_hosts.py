@@ -174,7 +174,7 @@ def _outcome_path(run: Path, attempt: int) -> Path:
 
 def host_lock(run: Path) -> ResourceLock:
     """Held around every read-decide-write of a run's claim, its promotion, and check's set-aside."""
-    return ResourceLock(run / HOST_LOCK, place=HOST_LOCK_PLACE)
+    return ResourceLock(run / HOST_LOCK, place=HOST_LOCK_PLACE, work="step of this review run")
 
 
 def read_claim(run: Path) -> dict[str, Any] | None:

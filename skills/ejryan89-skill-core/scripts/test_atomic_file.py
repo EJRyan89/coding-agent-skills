@@ -204,6 +204,7 @@ class UnwritableTests(unittest.TestCase):
             with (
                 self.subTest(path=str(path)),
                 mock.patch.object(atomic_file, "is_occupied", return_value=False),
+                mock.patch.object(atomic_file, "own_entry", return_value=None),
                 mock.patch.object(tempfile, "mkstemp", side_effect=AssertionError("a file was made")),
             ):
                 refuse_unwritable(path)
@@ -422,15 +423,12 @@ class ReplaceTrackedTests(unittest.TestCase):
         # Windows marks a link made to a folder as one; its metadata stands in on every platform.
         link = self.root / "to-folder.md"
         link.symlink_to(self.outside, target_is_directory=True)
-        real = Path.lstat
-
-        def lstat(path: Path) -> Any:
-            if path != link:
-                return real(path)
-            marked = stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
-            return types.SimpleNamespace(st_mode=real(path).st_mode, st_file_attributes=marked)
-
-        with mock.patch.object(Path, "lstat", lstat), self.assertRaises(IsADirectoryError) as raised:
+        marked = stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
+        entry = types.SimpleNamespace(st_mode=link.lstat().st_mode, st_file_attributes=marked)
+        with (
+            mock.patch.object(atomic_file, "own_entry", return_value=entry),
+            self.assertRaises(IsADirectoryError) as raised,
+        ):
             refuse_unreplaceable(self.root, Path("to-folder.md"))
         self.assertEqual(("a link to a folder is in the file's place", str(link)), self.reason(raised.exception))
 
@@ -1908,6 +1906,23 @@ class LinkAtTheTargetTests(unittest.TestCase):
                 self.assertFalse(self.leads_to.exists(), "nothing is made where the link leads")
                 self.assertTrue(self.path.is_symlink())
 
+    def test_a_clean_up_whose_target_s_name_is_gone_at_any_one_look_finds_nothing_to_remove(self) -> None:
+        self.prepare()
+        clean_ups: dict[str, Callable[[os.stat_result], None]] = {
+            "reservation": lambda _reserved: atomic_file._remove_reservation(self.path, self.failure),
+            "followed": lambda reserved: atomic_file._remove_followed(self.path, reserved),
+        }
+        for name, clean_up in clean_ups.items():
+            looked = 0
+            for hidden in range(1, 9):
+                with self.subTest(name, hidden=hidden):
+                    self.path.touch()
+                    reserved = self.path.lstat()
+                    with hidden_at_look(self.path, hidden) as looks:
+                        clean_up(reserved)
+                    looked += len(looks) >= hidden
+            self.assertGreater(looked, 0, "no look at the target was ever hidden")
+
     def test_create_exclusive_opens_what_it_made_with_the_flags_given(self) -> None:
         self.prepare()
         descriptor = atomic_file.create_exclusive(self.path, os.O_RDWR)
@@ -2200,6 +2215,26 @@ class RealFileSystemWithoutHardLinksTests(unittest.TestCase):
         self.assertEqual(before | {"report.md"}, names(), "no copy beside it")
 
 
+@contextlib.contextmanager
+def hidden_at_look(path: Path, number: int) -> Iterator[list[str]]:
+    """Hide the name `path` from the look at it of that number, counted from 1, as a name another process is replacing
+    is hidden on Windows, yielding the looks made, one entry for each."""
+    looks: list[str] = []
+
+    def hiding(look: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
+        def looked(asked: Any, *arguments: Any, **options: Any) -> os.stat_result:
+            if isinstance(asked, (str, os.PathLike)) and Path(asked) == path:
+                looks.append(str(asked))
+                if len(looks) == number:
+                    raise FileNotFoundError(errno.ENOENT, "hidden", str(path))
+            return look(asked, *arguments, **options)
+
+        return looked
+
+    with mock.patch.object(os, "stat", hiding(os.stat)), mock.patch.object(os, "lstat", hiding(os.lstat)):
+        yield looks
+
+
 class ReadOnlyTargetTests(unittest.TestCase):
     """A read-only target is refused before a copy exists, the same way on every platform: Windows cannot replace
     one, and Linux would replace it silently. TemporaryDirectory removes a read-only file it holds."""
@@ -2249,6 +2284,28 @@ class ReadOnlyTargetTests(unittest.TestCase):
                 self.assertIs(expected, is_read_only(Path("entry")))
         with tempfile.TemporaryDirectory() as temporary:
             self.assertFalse(is_read_only(Path(temporary) / "missing"))
+
+    def test_a_writable_target_whose_name_is_hidden_at_any_one_look_is_still_replaced(self) -> None:
+        # Windows may hide the name of a file another process is replacing, for a moment.
+        asks: tuple[tuple[str, Callable[[Path], object]], ...] = (
+            ("replace", lambda path: replace_bytes(path, b"next\n")),
+            ("replace of the entry itself", lambda path: replace_bytes(path, b"next\n", follow_link=False)),
+            ("check", refuse_unwritable),
+            ("check of the entry itself", lambda path: refuse_unwritable(path, follow_link=False)),
+        )
+        for name, ask in asks:
+            hidden, reached = 0, True
+            while reached:
+                hidden += 1
+                with self.subTest(name, hidden=hidden), tempfile.TemporaryDirectory() as temporary:
+                    path = Path(temporary) / "state.json"
+                    path.write_bytes(b"previous\n")
+                    with hidden_at_look(path, hidden) as looks:
+                        ask(path)
+                    reached = len(looks) >= hidden
+                    self.assertEqual(b"next\n" if name.startswith("replace") else b"previous\n", path.read_bytes())
+                    self.assertEqual(["state.json"], names_in(temporary))
+            self.assertGreater(hidden, 1, "no look at the target was ever hidden")
 
     def test_a_copy_given_a_read_only_mode_is_made_writable_and_removed_when_the_replace_fails(self) -> None:
         # Linux removes a read-only file as readily as any other and Windows refuses to, so the mode the copy has as

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import stat
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -20,6 +21,7 @@ from review_io import (
     InsideSkillsDirectory,
     PersistenceError,
     ResourceLock,
+    in_the_way,
     refuse_inside_skills_directory,
     require_folder_above,
 )
@@ -178,17 +180,18 @@ def _refuse_taken(json_path: Path, markdown_path: Path) -> None:
     refuse_inside_skills_directory(json_path, ARCHIVE_PLACE)
     if file_presence.is_occupied(json_path):
         raise PersistenceError(f"Review destination already exists: {json_path}")
-    if file_presence.is_occupied(markdown_path) and (
-        is_link_or_junction(markdown_path) or not file_presence.is_present(markdown_path)
-    ):
+    report = file_presence.own_entry(markdown_path)
+    if report is not None and is_link_or_junction(markdown_path, report):
         raise PersistenceError(f"Review destination already exists: {markdown_path}")
+    if report is not None and not stat.S_ISREG(report.st_mode):
+        raise file_presence.NotAFile(markdown_path, directory=stat.S_ISDIR(report.st_mode))
 
 
 def _archive_lock(root: Path, repository: str, pull_number: int) -> ResourceLock:
     """The lock a write of a pull request's records holds, named from the folders the records live in, so every
     spelling of one identity takes one lock."""
     lock_key = "__".join(repository_folders(repository)) + f"#{pull_number}.lock"
-    return ResourceLock(root / ".locks" / lock_key, place=ARCHIVE_PLACE)
+    return ResourceLock(root / ".locks" / lock_key, place=ARCHIVE_PLACE, work="save of this pull request's review")
 
 
 def version_name(version: Any) -> str:
@@ -232,12 +235,14 @@ def refuse_unrecordable(
             except InsideSkillsDirectory as exc:  # whose own words end with the step to take
                 raise ArchiveError(f"The {name} {place} cannot take the next review of {selector}: {exc}") from exc
             except (OSError, PersistenceError) as exc:
+                taken = isinstance(exc, PersistenceError) or in_the_way(exc)
+                step = "move what stands in the way" if taken else "make it writable"
                 raise ArchiveError(
-                    f"The {name} {place} cannot take the next review of {selector}: {exc}; make it writable, or name "
-                    "another in the configuration"
+                    f"The {name} {place} cannot take the next review of {selector}: {exc}; {step}, or name another in "
+                    "the configuration"
                 ) from exc
     except ArchiveError:
-        if not file_presence.is_present(recorded):
+        if not file_presence.is_present(recorded, other_is_absent=True):
             raise
 
 

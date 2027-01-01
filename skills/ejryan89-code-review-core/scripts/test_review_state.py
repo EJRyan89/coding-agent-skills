@@ -31,6 +31,10 @@ import file_lock
 import file_presence
 import process_identity
 import refusing_rename
+import review_archive
+import review_config
+import review_flags
+import review_hosts
 import review_io
 import review_state
 from process_identity import ProcessStatus
@@ -176,7 +180,7 @@ class StateReplacedForAMomentTests(unittest.TestCase):
         atomic_write_json(kept, empty_state())
         update_state(kept, update)
         self.assertEqual(1, len(refused))
-        self.assertIn("another review holds it", refused[0])
+        self.assertTrue(refused[0].endswith(": another change to the review state holds it"), refused[0])
         self.assertEqual(self.REPOSITORIES, load_state(kept)["repositories"])
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
@@ -341,6 +345,19 @@ class StateAndLockTests(unittest.TestCase):
             self.assertTrue(str(caught.exception).endswith("; make its folder writable to record the batch"))
             self.assertEqual(["state.json"], [item.name for item in folder.iterdir()])
 
+    def test_a_state_whose_lock_has_something_else_in_its_place_is_refused_with_the_step_to_move_it(self) -> None:
+        for name, stand in (("folder", Path.touch), ("file", lambda path: path.mkdir(parents=True))):
+            with self.subTest(lock=name), tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "state.json"
+                path.write_text(json.dumps(empty_state()), encoding="utf-8")
+                locks = Path(temporary) / ".locks"
+                stand(locks if name == "folder" else locks / "state.lock.held")
+                with self.assertRaises(StateError) as caught:
+                    changeable_state(path)
+                message = str(caught.exception)
+                self.assertTrue(message.startswith(f"The review state {path} cannot be written: "), message)
+                self.assertTrue(message.endswith("; move what stands in the way to record the batch"), message)
+
     def test_a_watermark_must_begin_with_a_calendar_date(self) -> None:
         def state(value: str) -> dict[str, Any]:
             return {"schema_version": 1, "repositories": {"example/one": {"merged_since": value}}}
@@ -475,7 +492,8 @@ class StateAndLockTests(unittest.TestCase):
             with (
                 mock.patch.object(review_io, "time", clock),
                 self.assertRaisesRegex(
-                    PersistenceError, re.escape(f"Timed out waiting for lock {path}; delete it if no review is running")
+                    PersistenceError,
+                    re.escape(f"Timed out waiting for lock {path}; delete it if nothing is using it") + "$",
                 ),
                 ResourceLock(path, place=PLACE, timeout_seconds=0.2, probe=reporting(ProcessStatus(True, 1))),
             ):
@@ -586,7 +604,7 @@ class StateAndLockTests(unittest.TestCase):
             self.assertEqual(taken, read_json(moved / "owner.json"))
             message = str(raised.exception)
             self.assertIn(f"was moved to {moved} and could not be moved back to {path}", message)
-            self.assertTrue(message.endswith("; delete it once no review is running"), message)
+            self.assertTrue(message.endswith("; delete it once nothing is using it"), message)
 
     def test_a_move_back_where_no_rename_refuses_an_existing_folder_moves_nothing_back(self) -> None:
         # On macOS and Linux without the no-replace rename, as on a file system that refuses its flag, rename(2) could
@@ -618,7 +636,7 @@ class StateAndLockTests(unittest.TestCase):
             message = str(raised.exception)
             self.assertIn(f"was moved to {moved} and could not be moved back to {path}", message)
             self.assertIn("no rename here refuses an existing destination", message)
-            self.assertTrue(message.endswith("; delete it once no review is running"), message)
+            self.assertTrue(message.endswith("; delete it once nothing is using it"), message)
 
     def test_release_succeeds_while_a_waiter_reads_the_owner_file(self) -> None:
         # A waiter reading the owner file made the holder's release fail, and the lock outlived both sessions.
@@ -967,10 +985,59 @@ class ResourceFileLockTests(unittest.TestCase):
             self.assertEqual(self.folder / "resource.lock.held", lock.file_lock_path)
             self.assertIsNone(file_lock.take(lock.file_lock_path))
             with self.assertRaisesRegex(
-                PersistenceError, f"^Timed out waiting for lock {re.escape(str(self.path))}: another review holds it$"
+                PersistenceError, f"^Timed out waiting for lock {re.escape(str(self.path))}: another process holds it$"
             ):
                 ResourceLock(self.path, place=PLACE, timeout_seconds=0.01).__enter__()
         self.assertEqual([], kept_out(self.folder.iterdir()))
+
+    def test_each_lock_s_time_out_names_what_holds_it_and_when_it_may_be_deleted(self) -> None:
+        # Pinned against literals: a user looks for what the message names, so a lock no review holds never names one.
+        for lock, holder, idle in (
+            (
+                review_config.config_lock(self.folder / "config.json"),
+                "another change to the code-review configuration",
+                "no change to the code-review configuration is running",
+            ),
+            (
+                review_flags.store_lock(self.folder / "flags.json"),
+                "another change to the flag store",
+                "no change to the flag store is running",
+            ),
+            (
+                review_state._state_lock(self.folder / "state.json"),
+                "another change to the review state",
+                "no change to the review state is running",
+            ),
+            (
+                review_archive._archive_lock(self.folder, "example/one", 12),
+                "another save of this pull request's review",
+                "no save of this pull request's review is running",
+            ),
+            (
+                review_hosts.host_lock(self.folder),
+                "another step of this review run",
+                "no step of this review run is running",
+            ),
+        ):
+            lock.timeout_seconds = 0
+            lock.directory.parent.mkdir(exist_ok=True)
+            with self.subTest(lock=lock.directory.name):
+                held = file_lock.take(lock.file_lock_path)
+                assert held is not None
+                try:
+                    with self.assertRaises(PersistenceError) as raised:
+                        lock.__enter__()
+                finally:
+                    file_lock.release(held, lock.file_lock_path)
+                self.assertEqual(
+                    f"Timed out waiting for lock {lock.directory}: {holder} holds it", str(raised.exception)
+                )
+                lock.directory.mkdir()  # as a holder from before the file lock that has written no owner file yet
+                with self.assertRaises(PersistenceError) as raised:
+                    lock.__enter__()
+                self.assertEqual(
+                    f"Timed out waiting for lock {lock.directory}; delete it if {idle}", str(raised.exception)
+                )
 
     def test_a_release_whose_ownership_changed_still_lets_the_file_lock_go(self) -> None:
         lock = ResourceLock(self.path, place=PLACE)
@@ -1115,7 +1182,7 @@ class ResourceFileLockTests(unittest.TestCase):
         with (
             mock.patch.object(ResourceLock, "_reclaim_stale", older_holder_takes_it),
             self.assertRaisesRegex(
-                PersistenceError, f"^Timed out waiting for lock {re.escape(str(self.path))}; delete it if no review"
+                PersistenceError, f"^Timed out waiting for lock {re.escape(str(self.path))}; delete it if nothing is"
             ),
         ):
             ResourceLock(self.path, place=PLACE, timeout_seconds=0.01, probe=self.probe).__enter__()

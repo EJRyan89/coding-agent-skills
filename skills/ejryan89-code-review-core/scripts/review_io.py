@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import os
 import secrets
@@ -414,6 +415,17 @@ def _remove_made(made: list[Path]) -> None:
             return
 
 
+# The errnos a write, or the probe of its folder, is refused with because something else stands where its file or a
+# folder on the way to it goes: a folder, a file, or a link, one to nothing or to itself included.
+IN_THE_WAY_ERRNOS = frozenset({errno.EISDIR, errno.ENOTDIR, errno.ENOENT, errno.EEXIST, errno.ELOOP})
+
+
+def in_the_way(refusal: OSError) -> bool:
+    """Whether what `atomic_file.refuse_unwritable` or a check of a file's place raised means that something else
+    stands there, which the user moves away, rather than that a permission or the disk refuses the write."""
+    return isinstance(refusal, file_presence.NotAFile) or refusal.errno in IN_THE_WAY_ERRNOS
+
+
 def locks_folder(path: Path) -> Path:
     """The folder for the lock of a file the user keeps, such as a flag store: beside the file a change of `path` writes
     (`atomic_file.replaced_file`), so a link to the file and the file's own path take one lock. A link that function
@@ -443,6 +455,9 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     `place` names what the caller's user keeps on a local disk when the file system refuses the lock: the folder the
     lock directory sits in, by the name the user knows it by, so the refusal's step points at the folder refused.
 
+    `work` names what the caller holds the lock for, as it reads after "another", such as "change to the flag store",
+    so a time-out tells the user what to look for. A caller that names none gets a message that names no work.
+
     A lock that leads into a skills directory, as through a linked `.locks` folder, is refused as it is made rather
     than as it is taken (`refuse_inside_skills_directory`), since a caller may probe its folder before it takes it.
     """
@@ -452,6 +467,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         directory: Path,
         *,
         place: str,
+        work: str | None = None,
         timeout_seconds: float = 10.0,
         owner_grace_seconds: float = OWNER_GRACE_SECONDS,
         probe: Callable[[int], ProcessStatus] | None = None,
@@ -459,12 +475,18 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         refuse_inside_skills_directory(directory, place)
         self.directory = directory
         self.place = place
+        self.work = work
         self.probe = probe or process_status
         self.timeout_seconds = timeout_seconds
         self.owner_grace_seconds = owner_grace_seconds
         self.token = secrets.token_hex(16)
         self._held = False
         self._handle: int | None = None
+
+    @property
+    def _unused(self) -> str:
+        """What is true once no holder is left, as a message's step to delete a lock says it."""
+        return f"no {self.work} is running" if self.work else "nothing is using it"
 
     @property
     def owner_path(self) -> Path:
@@ -512,10 +534,9 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
                 file_lock.release(handle, self.file_lock_path)
             if time.monotonic() >= deadline:
                 if handle is None:
-                    raise PersistenceError(f"Timed out waiting for lock {self.directory}: another review holds it")
-                raise PersistenceError(
-                    f"Timed out waiting for lock {self.directory}; delete it if no review is running"
-                )
+                    holder = f"another {self.work or 'process'}"
+                    raise PersistenceError(f"Timed out waiting for lock {self.directory}: {holder} holds it")
+                raise PersistenceError(f"Timed out waiting for lock {self.directory}; delete it if {self._unused}")
             time.sleep(0.05)
 
     def _take_file_lock(self) -> int | None:
@@ -653,7 +674,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         refuses an existing folder (`refusing_rename.rename_or_refuse`): such a holder may make the directory again
         after the move aside, which a rename replacing its empty folder would let two writers hold. When the directory
         is there again, or macOS or Linux cannot make that rename here, nothing is moved back, and the PersistenceError
-        names the lock left aside and that it is deleted once no review is running.
+        names the lock left aside and when to delete it.
         """
         inspected = self._inspect(self.directory)
         if inspected is None:
@@ -676,7 +697,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
             except OSError as exc:
                 raise PersistenceError(
                     f"A lock taken during a stale-lock reclaim was moved to {stale} and could not be moved back to "
-                    f"{self.directory}: {exc}; delete it once no review is running"
+                    f"{self.directory}: {exc}; delete it once {self._unused}"
                 ) from exc
             return False
         print(f"WARNING: Reclaimed the stale lock {self.directory}: {reason}.", file=sys.stderr)
