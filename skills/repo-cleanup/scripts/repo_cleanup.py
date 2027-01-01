@@ -1931,20 +1931,20 @@ def still_at(services: Services, plan: dict[str, Any], path: str, sha: str, bran
     return False
 
 
-def is_gone(path: str) -> bool:
-    """Whether nothing is at `path`; what cannot be told is not gone."""
+def may_be_there(path: str) -> bool:
+    """Whether something is at `path`, or that cannot be told."""
     try:
-        return not file_presence.is_occupied(Path(path))
+        return file_presence.is_occupied(Path(path))
     except OSError:
-        return False
+        return True
 
 
 def record_gone_path(plan: dict[str, Any], path: str) -> bool:
-    """Whether nothing is at `path`, which a fact then says."""
-    gone = is_gone(path)
-    if gone:
-        record(plan, "ALREADY_REMOVED", path)
-    return gone
+    """Whether nothing is at `path`, which a fact then says; what cannot be told is not gone."""
+    if may_be_there(path):
+        return False
+    record(plan, "ALREADY_REMOVED", path)
+    return True
 
 
 def record_gone_worktree(
@@ -1953,7 +1953,7 @@ def record_gone_worktree(
     """Whether the worktree at `path` is gone: Git lists none there and nothing is there. Facts then say that it is
     already removed and, for the worktree of a `branch` judged at `sha`, what became of the branch, which stays when it
     is still there, since nobody was asked about it without its worktree. What cannot be told is not gone."""
-    if not is_gone(path) or registered(services, plan, path):
+    if may_be_there(path) or registered(services, plan, path):
         return False
     record(plan, "ALREADY_REMOVED", path)
     if branch is not None and still_at_tip(services, plan, branch, sha):
