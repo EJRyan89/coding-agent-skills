@@ -14,7 +14,10 @@ untracked files through `GitClient`, and both leave out each untracked AppleDoub
 a FAT, exFAT, or SMB volume, and each `.DS_Store` Finder writes into a folder it opens, which no ignore rule names, as
 `file_presence.untracked_sidecars` finds them.
 
-Every call passes `--no-optional-locks`: a status otherwise refreshes the checkout's index and writes it back under
+`distance` counts how far one commit is from another, and gives no number a shallow clone, whose history is cut, would
+get wrong; `is_shallow` says whether a clone is one.
+
+Every listing passes `--no-optional-locks`: a status otherwise refreshes the checkout's index and writes it back under
 its lock, and the checkouts read are often ones another session is committing in. A git that exits nonzero raises the
 client's classified `GitError` with its `returncode`, so an unreadable checkout is never read as one with nothing
 changed; one that cannot run or finish raises it without one.
@@ -27,6 +30,7 @@ from pathlib import Path
 
 import file_presence
 import versions
+import whole_number
 from flat_text import reason_line
 from git_client import GitClient, GitError, nul_fields, output_line
 
@@ -71,6 +75,36 @@ class Change:
     code: str
     path: str
     original: str | None = None
+
+
+@dataclass(frozen=True)
+class Distance:
+    """How many commits a commit holds that another lacks, and how many it lacks. In a shallow clone only a 0 is sure:
+    None beside a 0 is at least 1, by a number git cannot tell, and None for both leaves open whether either is 0."""
+
+    ahead: int | None
+    behind: int | None
+
+
+def is_shallow(client: GitClient, directory: str | Path) -> bool:
+    """Whether the repository holding `directory` is a shallow clone, whose history git shows cut at some commits."""
+    answer = output_line(client.output(["rev-parse", "--is-shallow-repository"], directory=directory))
+    if answer not in ("true", "false"):
+        raise GitError(f"git answered {answer!r} for whether {directory} is a shallow clone")
+    return answer == "true"
+
+
+def distance(client: GitClient, directory: str | Path, commit: str, other: str) -> Distance:
+    """How far `commit` is from `other`. A cut history can hide that one commit holds another, and so add to a count,
+    but never shows one holding what it lacks, so a 0 stands in a shallow clone too."""
+    compared = ["rev-list", "--left-right", "--count", f"{commit}...{other}"]
+    counts = output_line(client.output(compared, directory=directory))
+    unread = GitError(f"git rev-list answered {counts!r} for how far {commit} is from {other}, not two")
+    left, _, right = counts.partition("\t")
+    ahead, behind = whole_number.read(left, unread), whole_number.read(right, unread)
+    if not (ahead or behind) or not is_shallow(client, directory):
+        return Distance(ahead, behind)
+    return Distance(None if ahead else 0, None if behind else 0)
 
 
 def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:

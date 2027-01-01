@@ -75,7 +75,7 @@ from double_quotes import pass_back_refusal
 from flat_text import flat_text, reason_line, single_line
 from folder_walk import is_ds_store_entry
 from git_client import GitClient, GitResult
-from git_worktrees import Worktree
+from git_worktrees import Distance, Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
 from github_client import Runner as GhRunner
 from github_remote import SeveralUrls, remote_repository
@@ -192,6 +192,8 @@ NAMED_PATHS = 5
 # named as git_worktrees.STATUS_ARGUMENTS names the untracked-files mode of every reading of a worktree's changes.
 SHOW_UNTRACKED = ("-c", "status.showUntrackedFiles=normal")
 KEPT_STATES = {"OPEN": "pr-open", "UNMATCHED": "pr-unmatched", "UNKNOWN": "pr-unknown"}
+# The step that lets a later sweep compare what a shallow clone's cut history leaves open.
+UNSHALLOW = "run git fetch --unshallow, then sweep again"
 WORKTREE_AREA = "Worktrees"
 # Every fetched branch of every remote, as `reachable` reads a ref ending in `/`.
 REMOTE_REFS = "refs/remotes/"
@@ -425,13 +427,6 @@ def unheld(services: Services, root: str | Path, commit: str) -> bool:
     return bool(commit.strip("0")) and not reachable(services, root, commit, *KEEPING_REFS)
 
 
-def ahead_behind(services: Services, root: str | Path, local: str, upstream: str) -> tuple[int, int]:
-    ahead, behind = git_client.output_line(
-        git_output(services, root, "rev-list", "--left-right", "--count", f"{local}...{upstream}")
-    ).split("\t")
-    return int(ahead), int(behind)
-
-
 def read_worktree(  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     services: Services, directory: str | Path, subcommand: str, reader: Callable[..., T], *options: str
 ) -> T:
@@ -449,6 +444,10 @@ def read_worktree(  # noqa: UP047 - an entry point compiles as the oldest gramma
 def list_worktrees(services: Services, root: str | Path) -> list[Worktree]:
     """Every worktree of the repository; the first is the main worktree."""
     return read_worktree(services, root, "worktree", git_worktrees.list_worktrees)
+
+
+def distance(services: Services, root: str | Path, local: str, upstream: str) -> Distance:
+    return read_worktree(services, root, "rev-list", git_worktrees.distance, local, upstream)
 
 
 def checkouts(services: Services, root: str | Path) -> dict[str, Worktree]:
@@ -588,7 +587,11 @@ def pull_state(
         if head != sha:
             return "UNKNOWN", "branch moved while planning"
         bases = pr_status.fetched_bases(str(root), services.git)
-        return pr_status.classify(nwo, branch, head, upstream, services.gh, bases, default), ""
+        state = pr_status.classify(nwo, branch, head, upstream, services.gh, bases, default)
+        # A cut history can hide that the base holds the work, so there a failed match proves nothing.
+        if state == "UNMATCHED" and read_worktree(services, root, "rev-parse", git_worktrees.is_shallow):
+            return "UNKNOWN", f"this clone is shallow, so what landed cannot be told; {UNSHALLOW}"
+        return state, ""
     except pr_status.QueryError as exc:
         return "UNKNOWN", str(exc)
 
@@ -747,19 +750,27 @@ def prune_records(services: Services, root: str) -> None:
 
 
 def fast_forward_default(services: Services, root: str, default: str) -> tuple[tuple[Any, ...], int]:
-    """The FF_DEFAULT outcome, and how far the default branch was behind origin before it."""
+    """The FF_DEFAULT outcome, and how far the default branch was behind origin before it, 0 where it was not or a
+    shallow clone cannot tell the number."""
     local = branch_tip(services, root, default)
     target = resolve(services, root, f"refs/remotes/origin/{default}")
     if local is None or target is None:
         return ("skipped", f"no {'local branch' if local is None else 'origin/' + default}"), 0
-    ahead, behind = ahead_behind(services, root, local, target)
-    if behind == 0:
+    apart = distance(services, root, local, target)
+    behind = apart.behind or 0
+    if apart.behind == 0:
         return ("current",), 0
-    if ahead:
-        return ("diverged", ahead, behind), behind
+    if apart.ahead is None:
+        return ("skipped", uncompared(f"origin/{default}")), 0
+    if apart.ahead:
+        return ("diverged", apart.ahead, behind), behind
     tree = checkouts(services, root).get(default)
     error = fast_forward(services, root, default, local, target, tree.path if tree else None)
     return (("forwarded", target) if not error else ("failed", error)), behind
+
+
+def uncompared(upstream: str) -> str:
+    return f"not at {upstream}, and a shallow clone cannot tell which is ahead; {UNSHALLOW}"
 
 
 def fetch_failed_summary(name: str, error: str) -> list[str]:
@@ -961,18 +972,23 @@ def follow_upstream(
     tree: Worktree | None,
     moves: dict[str, list[dict[str, Any]]],
 ) -> None:
-    """Plan a kept branch behind its upstream: a fast-forward, a skip when its worktree has changes, or divergence."""
+    """Plan a kept branch behind its upstream: a fast-forward, a skip when its worktree has changes or a shallow clone
+    cannot tell which is ahead, or divergence. A skip's count is 0 where a shallow clone cannot tell it."""
     target = resolve(services, root, upstream)
     if target is None or target == sha:
         return
-    ahead, behind = ahead_behind(services, root, sha, target)
-    if ahead:
-        if behind:
-            moves["diverged"].append({"branch": name, "ahead": ahead, "behind": behind})
+    apart = distance(services, root, sha, target)
+    if apart.ahead is None and apart.behind is None:
+        why = uncompared("its upstream's commit")
+        moves["fastforward_skipped"].append({"branch": name, "behind": 0, "reason": why})
+        return
+    if apart.ahead != 0:
+        if apart.behind:
+            moves["diverged"].append({"branch": name, "ahead": apart.ahead, "behind": apart.behind})
         return
     held = uncommitted(services, tree.path) if tree else ""
     if held:
-        moves["fastforward_skipped"].append({"branch": name, "behind": behind, "reason": held})
+        moves["fastforward_skipped"].append({"branch": name, "behind": apart.behind or 0, "reason": held})
     else:
         moves["fastforward"].append(
             {"branch": name, "sha": sha, "target": target, "worktree": tree.path if tree else None}
@@ -986,11 +1002,16 @@ def default_status(services: Services, root: str, default: str) -> str:
         return "no local branch"
     if remote is None:
         return f"no origin/{default}"
-    ahead, behind = ahead_behind(services, root, local, remote)
-    if ahead and behind:
-        return f"diverged: ahead {ahead}, behind {behind}"
-    if ahead or behind:
-        return f"ahead {ahead}" if ahead else f"behind {behind}"
+    apart = distance(services, root, local, remote)
+    if apart.ahead is None and apart.behind is None:
+        return uncompared(f"origin/{default}")
+    if apart.ahead is None or apart.behind is None:
+        side = "ahead of" if apart.ahead is None else "behind"
+        return f"{side} origin/{default} by a number a shallow clone cannot tell; {UNSHALLOW}"
+    if apart.ahead and apart.behind:
+        return f"diverged: ahead {apart.ahead}, behind {apart.behind}"
+    if apart.ahead or apart.behind:
+        return f"ahead {apart.ahead}" if apart.ahead else f"behind {apart.behind}"
     return "up to date"
 
 
@@ -2474,11 +2495,10 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
     ]
     unmatched = [branch["name"] for branch in plan["branches"] if branch["pr"] == "UNMATCHED"]
     synced = plan.get("sync") or {}  # absent from a plan built outside a sweep
-    skipped = [
-        f"{entry['branch']} (behind {entry['behind']}; {entry['reason']})" for entry in plan["fastforward_skipped"]
-    ]
+    kept_back = [(entry["branch"], entry["behind"], entry["reason"]) for entry in plan["fastforward_skipped"]]
     if synced.get("fast_forward", [""])[0] == "failed":
-        skipped.insert(0, f"{plan['default']['name']} (behind {synced['behind']}; {synced['fast_forward'][1]})")
+        kept_back.insert(0, (plan["default"]["name"], synced["behind"], synced["fast_forward"][1]))
+    skipped = [f"{name} ({f'behind {behind}; ' if behind else ''}{why})" for name, behind, why in kept_back]
     return {
         "Branches deleted": [fields[0] for fields in events(plan, "DELETED")],
         "Worktrees removed": [f"{path} ({'; '.join(rest)})" for path, *rest in events(plan, "REMOVED")],

@@ -15,7 +15,17 @@ from typing import override
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from git_client import GitClient, GitError, GitResult
-from git_worktrees import NO_OPTIONAL_LOCKS, Change, Worktree, changed_paths, changes, list_worktrees, untracked_files
+from git_worktrees import (
+    NO_OPTIONAL_LOCKS,
+    Change,
+    Distance,
+    Worktree,
+    changed_paths,
+    changes,
+    distance,
+    list_worktrees,
+    untracked_files,
+)
 
 
 def answering(output: str, returncode: int = 0, stderr: str = "") -> tuple[GitClient, list[list[str]]]:
@@ -49,6 +59,40 @@ class RepositoryTestCase(unittest.TestCase):
         return subprocess.run(
             ["git", "-C", str(directory), *arguments], capture_output=True, text=True, encoding="utf-8", check=True
         ).stdout.strip()
+
+
+class DistanceTests(unittest.TestCase):
+    """A count is given only where git holds the history it counts."""
+
+    def distance(self, counts: str, shallow: str) -> tuple[Distance, list[str]]:
+        """The distance where git answers these, and the commands asked."""
+        asked: list[str] = []
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            asked.append(command[3])
+            return GitResult(0, counts if command[3] == "rev-list" else shallow, "")
+
+        return distance(GitClient(run), "/hub", "a", "b"), asked
+
+    def test_a_whole_history_gives_both_counts(self) -> None:
+        self.assertEqual((Distance(3, 2), ["rev-list", "rev-parse"]), self.distance("3\t2\n", "false\n"))
+
+    def test_two_commits_that_are_one_need_no_history(self) -> None:
+        self.assertEqual((Distance(0, 0), ["rev-list"]), self.distance("0\t0\n", "true\n"))
+
+    def test_a_shallow_clone_keeps_a_zero_and_no_other_count(self) -> None:
+        for counts, expected in {
+            "0\t5\n": Distance(0, None),
+            "5\t0\n": Distance(None, 0),
+            "1\t1\n": Distance(None, None),
+        }.items():
+            with self.subTest(counts=counts):
+                self.assertEqual(expected, self.distance(counts, "true\n")[0])
+
+    def test_an_answer_git_does_not_give_raises(self) -> None:
+        for counts, shallow in (("x\n", "false\n"), ("1\t\n", "false\n"), ("1\t2\n", "--is-shallow-repository\n")):
+            with self.subTest(counts=counts, shallow=shallow), self.assertRaises(GitError):
+                self.distance(counts, shallow)
 
 
 class WorktreeListingTests(RepositoryTestCase):

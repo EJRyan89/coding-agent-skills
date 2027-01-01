@@ -252,6 +252,43 @@ class DifferenceTests(HubTestCase):
             self.found(),
         )
 
+    def shallow_hub(self) -> None:
+        """The hub as a clone of origin's latest commit alone, whose history starts there."""
+        for name in ("a.txt", "b.txt"):
+            self.commit(self.seed, name, name)
+        self.git(self.seed, "push", "-q", "origin", "main")
+        self.hub = self.root / "shallow hub"
+        self.git(self.root, "clone", "-q", "--depth", "1", self.origin.as_uri(), str(self.hub))
+        self.assertEqual([], self.found(), "a shallow hub at origin's commit differs in nothing")
+
+    def test_a_shallow_hub_says_it_is_ahead_or_behind_without_a_number(self) -> None:
+        self.shallow_hub()
+        # A branch older than the clone's one commit, merged: git counts that branch's whole history as behind.
+        self.git(self.seed, "switch", "-q", "-c", "old", "main~2")
+        self.commit(self.seed, "side.txt", "side")
+        self.git(self.seed, "switch", "-q", "main")
+        self.git(self.seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-edit", "old")
+        self.git(self.seed, "push", "-q", "origin", "main")
+        self.git(self.hub, "fetch", "-q", "origin")
+        uncounted = "by a number of commits a shallow clone cannot tell; run git fetch --unshallow to count them"
+        self.assertEqual([Difference("behind", f"it is behind origin/main, {uncounted}")], self.found())
+        self.git(self.hub, "merge", "-q", "--ff-only", "origin/main")
+        self.commit(self.hub, "stray.txt", "a commit made in the hub")
+        self.assertEqual([Difference("ahead", f"it is ahead of origin/main, {uncounted}")], self.found())
+
+    def test_a_hub_fetched_to_one_commit_is_never_called_ahead(self) -> None:
+        self.shallow_hub()
+        self.commit(self.seed, "c.txt", "third")
+        self.git(self.seed, "push", "-q", "origin", "main")
+        self.git(self.hub, "fetch", "-q", "--depth", "1", "origin")
+        said = (
+            "it is not at the commit of origin/main, and a shallow clone cannot tell whether it is ahead or behind; "
+            "run git fetch --unshallow to compare them"
+        )
+        self.assertEqual([Difference("unknown", said)], self.found())
+        self.git(self.hub, "fetch", "-q", "--unshallow", "origin")
+        self.assertEqual([Difference("behind", "it is 1 commit behind origin/main")], self.found())
+
     def test_a_hub_with_no_remote_tracking_ref_says_so(self) -> None:
         self.git(self.hub, "update-ref", "-d", "refs/remotes/origin/main")
         self.assertEqual([Difference("unknown", "git holds no origin/main to compare it with")], self.found())

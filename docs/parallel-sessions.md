@@ -41,7 +41,7 @@ The kind is a pull request title type, which the title check then holds the bran
 | Column | Meaning |
 |---|---|
 | state | `hub`, `in progress`, `no commits`, `missing`, `not a folder` when a file stands in the worktree's place, `unreadable` when git cannot read the checkout, or `unknown` when git cannot count its commits against `main` |
-| ahead/behind | Relative to `main`; `?` when git cannot count them. |
+| ahead/behind | Relative to `main`; `?` when git cannot count them, or a shallow clone cannot tell a count other than 0. |
 | dirty | Number of paths with uncommitted changes, untracked files included and a rename counted once. |
 
 The survey reads each checkout as `repo-cleanup` does, through ejryan89-skill-core's `git_worktrees`, and never writes a
