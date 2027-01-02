@@ -1,13 +1,13 @@
 ---
 name: review-document
 description: "Review one document from its file path, such as a design draft on disk or a document with uncommitted edits, or the documents a pull request changes, through the code-review pipeline's design reviewer, and write a validated report and record. Use it when asked to review a document by its path or file name, before finding, reading, or diffing it yourself: a design document, a Word or PDF draft, my uncommitted edits or changes to a document, or another text file; or only the documents a pull request changes, not its code."
-argument-hint: "<path> | owner/repo#number [--document PATH] [--base none|committed] [--stage draft|review|final] [--output DIR]"
+argument-hint: "(PATH | owner/repo#number [--document PATH]) [--base none|committed] [--stage draft|review|final] [--output DIR]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/review_document.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/review_document.py\" *)", "Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/review_pipeline.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/review_pipeline.py\" *)", "Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/review_source.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/review_source.py\" *)", "Agent", "Read"]
 ---
 
 # Review a document
 
-A pull request is named as `owner/repo#number` or by its URL, open or merged: each Markdown, plain-text, Word, or PDF document it changes is read from GitHub, with no checkout, and reviewed on its own, or only the one `--document` names.
+A pull request is named as `owner/repo#number` or by its URL, open or merged: each Markdown, plain-text, Word, or PDF document it changes is read from GitHub, with no checkout, and reviewed on its own, or only the one `--document` names. When the user named neither a document nor a pull request, ask which to review. Refuse any option but `--document`, `--base`, `--stage`, `--output`, and `--inline` by name before running anything.
 
 Every step is one command, run exactly as shown, in the turn that invoked the skill; do not import the core modules or read the core scripts. Commands print one fact per line; act on the lines, not the exit code, and report a `FAILED <reason>` line as the result rather than improvising. Never end the turn or schedule a wakeup while a prepared run is not finalized.
 
