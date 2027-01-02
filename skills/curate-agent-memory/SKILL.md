@@ -14,7 +14,7 @@ Memory is for facts about the user and their work that nothing else records. Rul
 Everything later deletes or rewrites files, so the target must be the store Claude Code actually uses.
 
 - **Repository**: the folder the user names, else the current Git repository root. Worktrees of one repository share a single store.
-- **Options**: refuse any but `--memory-dir`, and `--repo`, which means the folder after it, by name before running anything.
+- **Options**: refuse any but `--memory-dir`, `--repo`, and `--file` by name before running anything. `--repo` means the folder after it, and `--file` the source file a move to a skill edits (Step 3).
 - **Memory directory**: use `--memory-dir` when given. Otherwise resolve it. The command below resolves it for the current repository; when the user named another repository, add `--repo "<repository>"`:
 
   ```bash

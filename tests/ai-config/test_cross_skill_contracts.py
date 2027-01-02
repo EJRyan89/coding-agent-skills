@@ -1530,7 +1530,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # An option the usage line names and this sentence does not is one the agent would refuse. So is one only the
         # script takes, which a message of the script may have told the user to pass.
         for name, scripts_own in (
-            ("curate-agent-memory", {"--repo"}),
+            ("curate-agent-memory", {"--repo", "--file"}),
             ("flag-review-finding", {"--repository", "--pull", "--review-version"}),
             ("github-activity-report", {"--org", "--user"}),
             ("review-insights", {"--repository"}),
@@ -1538,7 +1538,8 @@ class CrossSkillContractTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
                 usage = skill_frontmatter.parse(text).string("argument-hint") or ""
-                refusals = [line for line in text.splitlines() if "by name before running anything" in line]
+                # The sentence alone: its paragraph names the same options again, which would hide one it leaves out.
+                refusals = re.findall(r"[^.\n]*\bby name before running anything", text)
                 self.assertEqual(1, len(refusals))
                 named = set(re.findall(r"--[a-z-]+", usage))
                 self.assertTrue(named, "the usage line names an option")

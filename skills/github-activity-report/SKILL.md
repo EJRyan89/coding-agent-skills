@@ -7,7 +7,7 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/github_activit
 
 # GitHub activity report
 
-Produce a calendar-month contribution table in the GitHub organization `ORG`, covering the last `N` months (default 12, at most 36) and ending with the current, partial month, for one `USER`, several users, or the current members of the organization team `SLUG`. `ORG` and at least one user or a team are required; if either is missing, ask for it rather than guessing. Pass `--history` and `--metric` only when the user asks for them, and refuse any option but those, `--team`, `--months`, and `--org` and `--user`, which mean the name after them, by name before running anything.
+Produce a calendar-month contribution table in the GitHub organization `ORG`, covering the last `N` months (default 12, at most 36) and ending with the current, partial month, for one `USER`, several users, or the current members of the organization team `SLUG`. `ORG` and at least one user or a team are required; if either is missing, ask for it rather than guessing. Pass `--history` and `--metric` only when the user asks for them. Refuse any option but `--team`, `--months`, `--history`, `--metric`, `--org`, and `--user` by name before running anything; `--org` and `--user` mean the name after them.
 
 ## Run
 
