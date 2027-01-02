@@ -1,7 +1,7 @@
 ---
 name: dotnet-dependencies
 description: "Answer why a package or assembly is in a legacy or SDK-style C# solution, which projects reference an assembly, and where versions and binding redirects conflict, from a read-only dependency graph of the solution's project files. Use it when asked why a package is referenced, what pulls a dependency in, which projects use an assembly, or whether versions or binding redirects disagree, and not to restore, build, or change references."
-argument-hint: "<why <name>...|where <assembly>|conflicts|graph> [--project <path>]"
+argument-hint: "(why NAME ... | why --all --project PATH | where ASSEMBLY | conflicts | graph [--format dot|mermaid] [--output PATH]) [--project PATH] [--root PATH]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/dependency_graph.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/dependency_graph.py\" *)"]
 ---
 
@@ -15,7 +15,9 @@ Answer a dependency question about the .NET solution in the current directory fr
 | Everything one project depends on, direct and transitive | `why --all --project "<project>"` |
 | Which projects use this assembly, and through what | `where <assembly>` |
 | Do versions or binding redirects disagree, is an upgrade safe | `conflicts` |
-| A diagram of the solution's dependencies | `graph` |
+| A diagram of the solution's dependencies | `graph`, with `--format dot` for Graphviz rather than Mermaid, and `--output "<file>"` when the user says where to write it |
+
+When the user gave no question, ask which of these they want answered. Refuse any option but `--all`, `--project`, `--root`, `--format`, and `--output` by name before running anything.
 
 Run the chosen query from the solution's directory, adding `--root "<solution or directory>"` when the solution is elsewhere or the directory holds more than one, and `--project "<project>"` to narrow any query to one project:
 

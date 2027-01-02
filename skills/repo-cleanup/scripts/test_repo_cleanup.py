@@ -626,13 +626,47 @@ class DiscoverTests(Fixture):
             with self.subTest(target=target):
                 self.assertEqual([self.clone.as_posix()], self.discover(target))
 
+    def test_target_by_a_path_from_the_working_directory(self) -> None:
+        inside = self.clone / "src"
+        inside.mkdir()
+        for folder, target in (
+            (self.clone, "."),
+            (self.clone, "./"),
+            (inside, ".."),
+            (self.repos, "./my repo"),
+            (inside, "../../my repo"),
+        ):
+            with self.subTest(target=target), contextlib.chdir(folder):
+                self.assertEqual([self.clone.resolve().as_posix()], self.discover(target))
+        # A name that starts with a dot is a repository's, whatever folder the session stands in.
+        dotted = self.repos / ".github"
+        git(self.repos, "init", "--quiet", str(dotted))
+        with contextlib.chdir(inside):
+            self.assertEqual([dotted.as_posix()], self.discover(".github"))
+
+    def test_a_path_from_the_working_directory_that_is_no_repository_is_refused_in_full(self) -> None:
+        # Never the repository around it: the user named a folder, and a linked worktree is not its main checkout.
+        inside = self.clone / "src"
+        inside.mkdir()
+        linked = self.repos / "linked worktree"
+        git(self.clone, "worktree", "add", "--quiet", "-b", "linked", str(linked))
+        for folder in (inside, linked):
+            with (
+                self.subTest(folder=folder.name),
+                contextlib.chdir(folder),
+                self.assertRaisesRegex(
+                    rc.CleanupError, f"^{re.escape(folder.resolve().as_posix())} is not a git repository$"
+                ),
+            ):
+                self.discover(".")
+
     def test_rejects_targets_that_are_not_repositories_or_names(self) -> None:
         (self.repos / "plain folder").mkdir()
         for target, message in (
             ("plain folder", "plain folder is not a git repository"),
             ("missing", "missing is not a git repository"),
-            ("../my repo", "is not a repository name or an absolute path"),
-            ("..", "is not a repository name or an absolute path"),
+            ("group/my repo", "group/my repo is not a repository name, an absolute path, or a path starting with ./"),
+            ("C:my repo", "C:my repo is not a repository name, an absolute path, or a path starting with ./"),
         ):
             with self.subTest(target=target), self.assertRaisesRegex(rc.CleanupError, re.escape(message)):
                 self.discover(target)

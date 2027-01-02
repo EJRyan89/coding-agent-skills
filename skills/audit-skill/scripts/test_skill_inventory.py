@@ -142,6 +142,9 @@ class LocateTests(TemporaryTestCase):
         body = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
         step = body.partition("## Step 1 ")[2].partition("## Step 2 ")[0]
         self.assertIn("For a request in words, such as `alpha: why is it slow?`, pass only the name", step)
+        # Codex and Copilot CLI read the skill through its adapter, which fills no placeholder in.
+        self.assertNotIn("$ARGUMENTS", body)
+        self.assertIn("When the user named no skill, ask which one to audit", step)
 
     def test_a_skill_at_a_path_a_line_cannot_print_as_it_is_fails_naming_it(self) -> None:
         # Every later command takes SKILL_FILE and SKILL_DIR as printed, which would name another folder.
@@ -364,8 +367,7 @@ class LocateTests(TemporaryTestCase):
         )
 
     def test_an_empty_name_and_no_name_both_stop_with_the_usage_and_search_nothing(self) -> None:
-        # OPTION_DEFAULT_ALLOWED's reason for locate's name: SKILL.md renders "<SKILL_NAME>" empty when the user
-        # named no skill, and that is the name left out, never a search.
+        # OPTION_DEFAULT_ALLOWED's reason for locate's name: an empty name is the name left out, never a search.
         write(self.user_skills / "alpha" / "SKILL.md", "x")
         for name in (("",), (" ",), ()):
             with self.subTest(name=name), mock.patch.object(skill_inventory, "search_roots") as searched:
@@ -399,7 +401,10 @@ class LocateTests(TemporaryTestCase):
             with self.subTest(arguments=arguments):
                 code, lines, error = run("locate", *arguments, "--home", str(self.home), "--repo", str(self.repo))
                 self.assertEqual((1, ""), (code, error))
-                self.assertEqual(["STOP usage: audit-skill [<plugin>:]<SkillName> [<plugin folder>]"], lines)
+                self.assertEqual(
+                    ["STOP usage: audit-skill SKILL [PLUGIN_DIR], where SKILL is a skill's name or <plugin>:<name>"],
+                    lines,
+                )
 
     def test_invalid_names_are_rejected(self) -> None:
         for name in ("../alpha", "a/b", "a:b:c", "plug/in:alpha"):
