@@ -4,14 +4,28 @@ Audit one area of this repository read-only: do not edit, commit, deploy, or ope
 
 This area is read whole: every file below as it is at <head-commit>, not only what changed lately. Read each one beside the contracts, documents, and tests that describe it, and any carried issues named after this brief.
 
+This brief is part 1 of 2 of the area, split by directory: other readers read the other parts, so read the files listed here.
+
 Ask whether the area keeps what it says: no contract or document contradicts the code it describes, every behavior a document promises has its test, and nothing is left that no caller reaches.
 
 ## Files
 
 Each path and ref in this brief is a JSON string in code formatting: unquote it before you use it, and quote it again for the shell.
 
-- `"deploy.py"`
-- `"deployer/plan.py"`
+- 1: `"deploy.py"`
+- 2 (no lines): `"deployer/py.typed"`
+
+## Coverage
+
+As you finish files, tell the script the last line you read of each, by the file's number under Files:
+
+```bash
+python -B .claude/skills/audit-repository/scripts/audit_repository.py coverage '<path of this brief>' 1=412 2=88 3=skimmed 4=unread
+```
+
+This is the one thing you may write, and it writes only beside this brief. Give `skimmed` for a file you only searched or read in part, `unread` for one you did not open, and 0 for one marked `no lines` once you know what it holds. Run it as often as you like, each time with any of the files.
+
+It prints an UNCOVERED line for each file not yet read whole. `short` means the file goes on after the line you gave, most often because your tool cut the read: read on from there. `past-end` means it has no such line. Never give a line you did not reach, and read a line your tool cut short another way. If you cannot run the command, give the same list in your report's Coverage section.
 
 ## Read beside them
 
@@ -50,13 +64,17 @@ Each path and ref in this brief is a JSON string in code formatting: unquote it 
 
 Confirm it against both sides: open the line that makes the statement and the line that breaks it, and quote both. Run the code or its test when reading cannot settle it. A suspicion you cannot confirm goes under Unconfirmed, never under Findings.
 
+## After each confirmed finding
+
+Do not stop at the first instance: read on for the next one in the rest of the same function, in the command it is paired with, and in every other reader and writer of the same record. Report each as a finding of its own, and say in the first one's evidence which of these you read.
+
 ## Report
 
 Report these sections in this order:
 
 - **Findings**: each finding confirmed against both sides, as the TEMPLATE fields.
 - **Unconfirmed**: each suspicion not confirmed against both sides, and why.
-- **Coverage**: each file: read whole, skimmed, or not read.
+- **Coverage**: the lines the coverage command last printed, and for each UNCOVERED file why it was not read whole.
 
 Give each finding these fields:
 

@@ -291,7 +291,14 @@ def audit_repository(directory: Path) -> dict[str, str]:
     tracked = {path for path, _ in module.RUNTIME_FACTS["claude-code"]}
     return {
         "release": module.release_brief(area, changes, "v1.1.0", base, head),
-        "rotation": module.rotation_brief(area, ["deploy.py", "deployer/plan.py"], head, [module.Issue(1, "A title")]),
+        "rotation": module.rotation_brief(
+            area,
+            ["deploy.py", "deployer/py.typed"],
+            head,
+            [module.Issue(1, "A title")],
+            module.Part(1, 2),
+            empty={"deployer/py.typed"},
+        ),
         "guidance": module.guidance_brief(
             "Claude Code", pages, module.subject_facts("claude-code", tracked), head, changelog
         ),

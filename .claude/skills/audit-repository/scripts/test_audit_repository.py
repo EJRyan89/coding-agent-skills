@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 
 import audit_repository as audit
 import file_lock
+import file_presence
 import json_writer
 from fixture_template import FixtureTemplate, repository_shape
 from git_client import GitClient, GitError, GitResult, subprocess_runner
@@ -160,6 +161,13 @@ INTRODUCED = (
 )
 
 
+LOOK_ON = (
+    "Do not stop at the first instance: read on for the next one in the rest of the same function, in the command it "
+    "is paired with, and in every other reader and writer of the same record. Report each as a finding of its own, "
+    "and say in the first one's evidence which of these you read."
+)
+
+
 def assert_questions(test: unittest.TestCase, brief: str) -> None:
     """That a release or rotation brief asks each question in its own section, between the kinds of drift and the
     advice on confirming a finding, each block ended by a blank line, and asks a finding to name the question that
@@ -178,6 +186,10 @@ def assert_questions(test: unittest.TestCase, brief: str) -> None:
         ]
     )
     test.assertIn(block + "\n## Before you report a finding\n", brief)
+    # A defect's twin is most often beside it, and a reader that reports the first one stops short of the second.
+    look_on = markdown_section(brief, "## After each confirmed finding")
+    assert look_on is not None
+    test.assertEqual(LOOK_ON, look_on.strip())
     test.assertIn("- **question**: the question that found it, by its name, or none.", brief)
 
 
@@ -255,7 +267,7 @@ def write(root: Path, files: dict[str, str]) -> None:
         path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def record_text(audits: list[dict[str, str]]) -> str:
+def record_text(audits: Sequence[Mapping[str, object]]) -> str:
     return json.dumps({"audits": audits}, indent=2) + "\n"
 
 
@@ -307,10 +319,21 @@ class Fixture(AuditTestCase):
     def commit(self, message: str) -> None:
         commit(self.root, message)
 
-    def record_two_at_once(self, command: str, record: str) -> None:
+    def covered_briefs(self, linked: Path) -> list[str]:
+        """The options naming the briefs of a rotation run in `linked` whose every file, each of one line, is reported
+        read whole."""
+        code, lines = self.run_main("rotation", repository=linked)
+        self.assertEqual(0, code, lines)
+        brief = next(line.split(" ", 2)[2].strip('"') for line in lines if line.startswith("BRIEF "))
+        files = next(int(line.split(" ")[1]) for line in lines if line.startswith("FILES "))
+        self.run_main("coverage", brief, *(f"{number}=1" for number in range(1, files + 1)), repository=linked)
+        return ["--briefs", str(Path(brief).parent)]
+
+    def record_two_at_once(self, command: str, record: str, options: Callable[[Path], Sequence[str]]) -> None:
         """Check that `command` recording a tag refuses a second run started just before its write, whose retry then
-        keeps the first run's tag beside its own."""
+        keeps the first run's tag beside its own. `options` gives what else a run in the linked worktree needs."""
         linked = self.linked_worktree()
+        given = options(linked)
         git(self.root, "tag", "v0.3.0", "v0.2.0")
         write_json = audit.write_json
         beside: list[tuple[int, list[str]]] = []
@@ -318,15 +341,15 @@ class Fixture(AuditTestCase):
         def interrupted(top: Path, relative: str, document: object) -> None:
             if not beside:
                 beside.append((0, []))
-                beside[0] = self.run_main(command, "--record", "v0.3.0", repository=linked)
+                beside[0] = self.run_main(command, "--record", "v0.3.0", *given, repository=linked)
             write_json(top, relative, document)
 
         with mock.patch.object(audit, "write_json", interrupted):
-            self.assertEqual(0, self.run_main(command, "--record", "v0.2.0", repository=linked)[0])
+            self.assertEqual(0, self.run_main(command, "--record", "v0.2.0", *given, repository=linked)[0])
         top = git(linked, "rev-parse", "--show-toplevel")
         reason = f"FAILED another run is writing a record of {top}; run this again once it has ended"
         self.assertEqual([(1, [reason])], beside)
-        self.assertEqual(0, self.run_main(command, "--record", "v0.3.0", repository=linked)[0])
+        self.assertEqual(0, self.run_main(command, "--record", "v0.3.0", *options(linked), repository=linked)[0])
         written = (linked / record).read_text(encoding="utf-8")
         self.assertIn('"v0.2.0"', written)
         self.assertIn('"v0.3.0"', written)
@@ -728,15 +751,14 @@ class RotationTests(Fixture):
         )
         briefs = self.briefs(lines)
         self.assertEqual(["code-review"], list(briefs))
-        listed = [line for line in briefs["code-review"].splitlines() if line.startswith('- `"')]
         self.assertEqual(
             [
-                '- `"docs/code-review-operations.md"`',
-                '- `"skills/review-prs/SKILL.md"`',
-                '- `"skills/review-prs/scripts/new tool.py"`',
-                '- `"tools/skill_evals.py"`',
+                "docs/code-review-operations.md",
+                "skills/review-prs/SKILL.md",
+                "skills/review-prs/scripts/new tool.py",
+                "tools/skill_evals.py",
             ],
-            listed[:4],
+            listed_paths(briefs["code-review"], "## Files"),
         )
         self.assertIn("# Rotation audit: the code review skills", briefs["code-review"])
         self.assertIn('- `"agents/code-review-reviewer.md"`', briefs["code-review"])
@@ -755,9 +777,9 @@ class RotationTests(Fixture):
 
     def test_record_appends_the_next_area_for_a_tag_and_writes_no_brief(self) -> None:
         linked = self.linked_worktree()
-        github = StubGitHub()
+        briefs, github = self.covered_briefs(linked), StubGitHub()
         code, lines = self.run_main(
-            "rotation", "--record", "v0.2.0", today=date(2026, 3, 4), github=github, repository=linked
+            "rotation", "--record", "v0.2.0", *briefs, today=date(2026, 3, 4), github=github, repository=linked
         )
         self.assertEqual(0, code)
         self.assertEqual(["NEXT code-review", "RECORDED v0.2.0 code-review 2026-03-04"], lines[-2:])
@@ -768,7 +790,7 @@ class RotationTests(Fixture):
             record_text(
                 [
                     {"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer"},
-                    {"date": "2026-03-04", "tag": "v0.2.0", "area": "code-review"},
+                    {"date": "2026-03-04", "tag": "v0.2.0", "area": "code-review", "unread": []},
                 ]
             ),
             written,
@@ -779,6 +801,7 @@ class RotationTests(Fixture):
 
     def test_record_refuses_a_recorded_or_unknown_tag_and_leaves_the_record(self) -> None:
         linked = self.linked_worktree()
+        briefs = self.covered_briefs(linked)
         before = (linked / RECORD).read_bytes()
         cases = (
             ("v0.1.0", "v0.1.0 is already in the rotation record"),
@@ -787,7 +810,7 @@ class RotationTests(Fixture):
         )
         for tag, reason in cases:
             with self.subTest(tag=tag):
-                code, lines = self.run_main("rotation", "--record", tag, repository=linked)
+                code, lines = self.run_main("rotation", "--record", tag, *briefs, repository=linked)
                 self.assertEqual(1, code)
                 self.assertTrue(lines[-1].startswith("FAILED ") and reason in lines[-1], lines)
                 self.assertEqual(before, (linked / RECORD).read_bytes())
@@ -795,7 +818,7 @@ class RotationTests(Fixture):
     def test_record_refuses_the_main_checkout_and_leaves_the_record(self) -> None:
         self.linked_worktree()
         before = (self.root / RECORD).read_bytes()
-        code, lines = self.run_main("rotation", "--record", "v0.2.0")
+        code, lines = self.run_main("rotation", "--record", "v0.2.0", "--briefs", "none")
         self.assertEqual(1, code)
         top = git(self.root, "rev-parse", "--show-toplevel")
         self.assertEqual(1, len(lines), lines)
@@ -805,17 +828,18 @@ class RotationTests(Fixture):
         self.assertEqual("", git(self.root, "status", "--porcelain"))
 
     def test_a_tag_recorded_while_another_is_being_written_is_refused_and_neither_is_lost(self) -> None:
-        self.record_two_at_once("rotation", RECORD)
+        self.record_two_at_once("rotation", RECORD, self.covered_briefs)
 
     def test_a_lock_the_file_system_refuses_leaves_the_record_and_says_what_to_do(self) -> None:
         linked = self.linked_worktree()
+        briefs = self.covered_briefs(linked)
         before = (linked / RECORD).read_bytes()
         for error, step in (
             (file_lock.FileLockError(errno.ENOTSUP, "no locks here"), "keep the checkout on a local disk"),
             (PermissionError(errno.EACCES, "the folder is closed"), ""),
         ):
             with self.subTest(error=error), mock.patch.object(file_lock, "take", side_effect=error):
-                code, lines = self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+                code, lines = self.run_main("rotation", "--record", "v0.2.0", *briefs, repository=linked)
                 self.assertEqual(1, code)
                 self.assertRegex(lines[-1], rf"^FAILED cannot lock .*/records\.lock: {error.strerror}")
                 self.assertTrue(lines[-1].endswith(step), lines)
@@ -832,11 +856,12 @@ class RotationTests(Fixture):
     )
     def test_a_link_at_the_record_s_folder_fails_the_record_and_nothing_is_written_through_it(self) -> None:
         linked = self.linked_worktree()
+        briefs = self.covered_briefs(linked)
         folder, moved = (linked / RECORD).parent, self.temporary / "elsewhere"
         folder.rename(moved)
         folder.symlink_to(moved, target_is_directory=True)
         before = (moved / Path(RECORD).name).read_bytes()
-        code, lines = self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+        code, lines = self.run_main("rotation", "--record", "v0.2.0", *briefs, repository=linked)
         self.assertEqual(1, code)
         refusal = f"{folder} is a link, which a write of a tracked file never goes through"
         self.assertEqual(f"FAILED cannot write the rotation record {RECORD}, which is unchanged: {refusal}", lines[-1])
@@ -844,6 +869,7 @@ class RotationTests(Fixture):
 
     def test_a_failed_record_write_leaves_the_record_unchanged_and_no_copy_beside_it(self) -> None:
         linked = self.linked_worktree()
+        briefs = self.covered_briefs(linked)
         record = linked / RECORD
         before, beside = record.read_bytes(), sorted(path.name for path in record.parent.iterdir())
         for name, failure in (
@@ -856,7 +882,7 @@ class RotationTests(Fixture):
         ):
             with self.subTest(name=name):
                 with failure:
-                    code, lines = self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+                    code, lines = self.run_main("rotation", "--record", "v0.2.0", *briefs, repository=linked)
                 self.assertEqual(1, code)
                 self.assertTrue(lines[-1].startswith("FAILED cannot write the rotation record "), lines)
                 self.assertTrue(lines[-1].endswith("rotation.json, which is unchanged: disk full"), lines)
@@ -866,7 +892,7 @@ class RotationTests(Fixture):
             mock.patch("pathlib.Path.replace", side_effect=OSError("disk full")),
             mock.patch("pathlib.Path.unlink", side_effect=OSError("removal denied")),
         ):
-            code, lines = self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+            code, lines = self.run_main("rotation", "--record", "v0.2.0", *briefs, repository=linked)
         self.assertEqual(1, code)
         left = [path for path in record.parent.iterdir() if path.name not in beside]
         self.assertEqual(1, len(left), lines)
@@ -877,13 +903,14 @@ class RotationTests(Fixture):
 
     def test_an_interrupted_record_write_leaves_the_record_unchanged_and_no_copy_beside_it(self) -> None:
         linked = self.linked_worktree()
+        briefs = self.covered_briefs(linked)
         record = linked / RECORD
         before, beside = record.read_bytes(), sorted(path.name for path in record.parent.iterdir())
         with (
             mock.patch("pathlib.Path.replace", side_effect=KeyboardInterrupt),
             self.assertRaises(KeyboardInterrupt),
         ):
-            self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+            self.run_main("rotation", "--record", "v0.2.0", *briefs, repository=linked)
         self.assertEqual(before, record.read_bytes())
         self.assertEqual(beside, sorted(path.name for path in record.parent.iterdir()))
 
@@ -1072,14 +1099,14 @@ class MilestoneTests(Fixture):
 class ReaderSplitTests(AuditTestCase):
     def test_an_area_that_fits_one_reader_is_one_part_in_its_own_order(self) -> None:
         paths = [f"z/{index}.md" for index in range(audit.MAX_FILES_PER_READER)][::-1]
-        self.assertEqual([paths], audit.split_for_readers(paths))
+        self.assertEqual([paths], audit.split_for_readers(dict.fromkeys(paths, 1)))
 
     def test_a_larger_area_splits_by_directory_into_parts_no_larger_than_one_reader_reads(self) -> None:
         paths = [f"docs/{index:02}.md" for index in range(40)]
         paths += [f"tests/deployer/{index:02}.py" for index in range(70)]
         paths += [f"tools/{index:02}.py" for index in range(30)]
-        parts = audit.split_for_readers(paths)
-        self.assertEqual(sorted(paths), [path for part in parts for path in part])
+        parts = audit.split_for_readers(dict.fromkeys(paths, 1))
+        self.assertEqual(sorted(paths), sorted(path for part in parts for path in part))
         self.assertTrue(all(len(part) <= audit.MAX_FILES_PER_READER for part in parts), [len(p) for p in parts])
         homes = [{audit.parent_of(path) for path in part} for part in parts]
         # docs and tools each fit a part, so each stays in one; only tests/deployer, larger than a part, is split.
@@ -1091,10 +1118,34 @@ class ReaderSplitTests(AuditTestCase):
         root = [".editorconfig", ".gitattributes", ".gitignore"]
         paths = [*root, *(f".github/workflows/{index:02}.yml" for index in range(70))]
         paths += [f".claude/skills/{index:02}.md" for index in range(20)]
-        parts = audit.split_for_readers(paths)
+        parts = audit.split_for_readers(dict.fromkeys(paths, 1))
         self.assertGreater(len(parts), 1)
         self.assertEqual(sorted(paths), sorted(path for part in parts for path in part))
         self.assertEqual(1, sum(any(path in root for path in part) for part in parts), parts)
+
+    def test_few_files_split_where_their_bytes_are_more_than_one_reader_is_given(self) -> None:
+        # Two files that fill a reader to the byte stay together, and one byte more splits them.
+        half = audit.MAX_BYTES_PER_READER // 2
+        fits = {"a/one.py": half, "a/two.py": audit.MAX_BYTES_PER_READER - half}
+        self.assertEqual([["a/one.py", "a/two.py"]], audit.split_for_readers(fits))
+        over = fits | {"a/two.py": fits["a/two.py"] + 1}
+        self.assertEqual([["a/one.py"], ["a/two.py"]], audit.split_for_readers(over))
+
+    def test_a_file_larger_than_a_reader_is_given_is_a_part_alone_and_no_other_part_is_over(self) -> None:
+        most = audit.MAX_BYTES_PER_READER
+        sizes = {"a/big.md": most + 1, "a/small.md": 1, "b/empty.md": 0, "b/full.md": most, "c/last.md": 1}
+        parts = audit.split_for_readers(sizes)
+        self.assertEqual(sorted(sizes), sorted(path for part in parts for path in part))
+        over = [part for part in parts if sum(sizes[path] for path in part) > most]
+        self.assertEqual([["a/big.md"]], over)
+        # An empty file fits beside any other, but never beside the one that is over on its own.
+        self.assertIn(["b/empty.md", "b/full.md"], parts)
+
+    def test_a_directory_goes_to_the_first_reader_with_room_for_it(self) -> None:
+        # Packed in order alone, the small folders on each side of the large one would each be a reader's whole brief.
+        most = audit.MAX_BYTES_PER_READER
+        sizes = {"a/small.md": 1, "b/full.md": most, "c/small.md": 1}
+        self.assertEqual([["a/small.md", "c/small.md"], ["b/full.md"]], audit.split_for_readers(sizes))
 
 
 class SplitTests(Fixture):
@@ -1110,6 +1161,514 @@ class SplitTests(Fixture):
         self.assertIn("This brief is part 1 of 2 of the area", briefs["code-review-1"])
         self.assertIn('- A `"skills/review-prs/scripts/new tool.py"`', briefs["code-review-1"])
         self.assertIn('- M `"tools/skill_evals.py"`', briefs["code-review-2"])
+
+    def test_a_release_area_splits_by_the_sizes_at_head_and_a_deleted_file_s_at_the_base(self) -> None:
+        # docs/old guide.md, 4 bytes at the base and deleted since, and README.md, 16 bytes at HEAD.
+        for most, parts in ((20, 1), (19, 2)):
+            with self.subTest(most=most), mock.patch.object(audit, "MAX_BYTES_PER_READER", most):
+                code, lines = self.run_main("release", "--since", "v0.1.0")
+                self.assertEqual(0, code, lines)
+                self.assertIn(f"READERS infrastructure {parts}", lines)
+
+    def test_a_rotation_area_splits_by_size_and_a_file_over_the_limit_is_read_in_parts(self) -> None:
+        write(self.root, {"tools/skill_evals.py": "x" * 200 + "\n"})
+        self.commit("a large file")
+        with mock.patch.object(audit, "MAX_BYTES_PER_READER", 100):
+            code, lines = self.run_main("rotation")
+        self.assertEqual(0, code)
+        self.assertIn("READERS code-review 2", lines)
+        alone = "larger than one reader is given, 201 bytes: read it in consecutive parts, to its last line"
+        briefs = self.briefs(lines)
+        self.assertEqual(
+            [["tools/skill_evals.py"]],
+            [listed_paths(text, "## Files") for text in briefs.values() if alone in text],
+        )
+
+    def test_a_rotation_from_a_folder_of_the_checkout_briefs_the_whole_area(self) -> None:
+        code, lines = self.run_main("rotation", repository=self.root / "tools")
+        self.assertEqual(0, code)
+        self.assertIn("FILES 4", lines)
+
+    def test_a_tree_listing_of_another_shape_ends_the_run(self) -> None:
+        for listing in (
+            "100644 blob abc 12 no-tab\0",
+            "100644 blob abc twelve\tREADME.md\0",
+            "100644 blob\tREADME.md\0",
+        ):
+            with self.subTest(listing=listing):
+                client = mock.Mock()
+                client.output.return_value = listing
+                with self.assertRaisesRegex(audit.AuditError, "^git ls-tree printed a listing this cannot read: "):
+                    audit.file_sizes(client, self.root, "HEAD")
+
+    def test_a_submodule_has_no_size_to_read(self) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{head},vendor")
+        git(self.root, "commit", "--quiet", "-m", "a submodule")
+        self.assertEqual(0, audit.file_sizes(GitClient(), self.root, "HEAD")["vendor"])
+
+
+class LineCountTests(Fixture):
+    def test_a_listing_of_another_shape_ends_the_run(self) -> None:
+        for listing in ("HEAD:a.md\0001", "HEAD:a.md\0one\n", "a.md\0001\n", "HEAD:a.md\0001\nHEAD:b.md"):
+            with self.subTest(listing=listing):
+                client = mock.Mock()
+                client.quiet_output.return_value = listing
+                with self.assertRaisesRegex(audit.AuditError, "^git grep printed a listing this cannot read: "):
+                    audit.line_counts(client, self.root, "HEAD")
+
+    def test_a_path_holding_a_newline_keeps_its_count(self) -> None:
+        client = mock.Mock()
+        client.quiet_output.return_value = "HEAD:a\nb.md\0003\nHEAD:c.md\00012\n"
+        self.assertEqual({"a\nb.md": 3, "c.md": 12}, audit.line_counts(client, self.root, "HEAD"))
+
+    def test_a_tree_with_no_line_of_text_counts_none(self) -> None:
+        git(self.root, "rm", "--quiet", "-r", ".")
+        write(self.root, {"empty.md": ""})
+        commit(self.root, "one empty file")
+        self.assertEqual({}, audit.line_counts(GitClient(), self.root, "HEAD"))
+
+    def test_a_submodule_s_files_are_not_counted_whatever_git_is_set_to(self) -> None:
+        source = self.temporary / "vendored"
+        source.mkdir()
+        git(source, "init", "--quiet")
+        write(source, {"inside.md": "one\n"})
+        commit(source, "a file")
+        git(self.root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source.as_posix(), "vendor")
+        commit(self.root, "a submodule")
+        git(self.root, "config", "submodule.recurse", "true")
+        counted = audit.line_counts(GitClient(), self.root, "HEAD")
+        self.assertIn(".gitmodules", counted)
+        self.assertEqual([], [path for path in counted if path.startswith("vendor")])
+
+    def test_a_commit_git_cannot_read_fails_with_its_reason(self) -> None:
+        with self.assertRaisesRegex(audit.AuditError, "^git grep: "):
+            audit.line_counts(GitClient(), self.root, "0" * 40)
+
+
+# What a file of the code-review area holds in the coverage fixture, with the last line a reader of it reaches.
+COVERED_FILES: Mapping[str, tuple[bytes, int]] = MappingProxyType(
+    {
+        "docs/code-review-operations.md": (b"operations\n", 1),
+        "skills/review-prs/SKILL.md": (b"one\ntwo\nthree\n", 3),
+        "skills/review-prs/crlf.md": (b"one\r\ntwo\r\n", 2),
+        "skills/review-prs/empty.md": (b"", 0),
+        "skills/review-prs/image.png": (b"\x89PNG\r\n\x00\x01\n\n", 0),
+        "skills/review-prs/scripts/new tool.py": (b"tool\n", 1),
+        "skills/review-prs/unended.md": (b"one\ntwo", 2),
+        "tools/skill_evals.py": (b"evals, changed\n", 1),
+    }
+)
+
+
+def build_coverage_fixture(root: Path) -> None:
+    """The audited fixture whose next area, code-review, holds COVERED_FILES."""
+    build_fixture(root)
+    for name, (content, _) in COVERED_FILES.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    git(root, "config", "core.autocrlf", "false")
+    commit(root, "files to cover")
+
+
+COVERAGE_FIXTURE = FixtureTemplate("covered repo", build_coverage_fixture)
+
+
+class CoverageFixture(Fixture):
+    """A linked worktree of the coverage fixture, whose rotation briefs are written."""
+
+    template: ClassVar[FixtureTemplate] = COVERAGE_FIXTURE
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.linked = self.linked_worktree()
+        self.brief, self.directory = self.rotate()
+        # As a refusal prints it, resolved, where a run prints the directory as Windows gave it, perhaps a short name.
+        self.shown = self.directory.resolve().as_posix()
+
+    def rotate(self, repository: Path | None = None) -> tuple[Path, Path]:
+        """The first brief of a rotation run, and its directory."""
+        code, lines = self.run_main("rotation", repository=repository or self.linked)
+        self.assertEqual(0, code, lines)
+        brief = next(Path(line.split(" ", 2)[2].strip('"')) for line in lines if line.startswith("BRIEF "))
+        return brief, brief.parent
+
+    def cover(self, *items: str, path: Path | None = None) -> tuple[int, list[str]]:
+        return self.run_main("coverage", str(path or self.brief), *items, repository=self.linked)
+
+    def record(self, *options: str, tag: str = "v0.2.0", directory: Path | None = None) -> tuple[int, list[str]]:
+        arguments = ["rotation", "--record", tag, "--briefs", str(directory or self.directory), *options]
+        return self.run_main(*arguments, repository=self.linked)
+
+    def entries(self) -> list[dict[str, object]]:
+        found = json.loads((self.linked / RECORD).read_text(encoding="utf-8"))["audits"]
+        assert isinstance(found, list)
+        return found
+
+
+# Each file's last line, as the brief numbers the files.
+ALL_READ = [f"{number}={last}" for number, (_, last) in enumerate(COVERED_FILES.values(), start=1)]
+
+
+class CoverageTests(CoverageFixture):
+    def test_the_brief_numbers_its_files_and_gives_the_command_that_reports_them(self) -> None:
+        text = self.brief.read_text(encoding="utf-8")
+        self.assertEqual(list(COVERED_FILES), listed_paths(text, "## Files"))
+        self.assertIn('\n- 1: `"docs/code-review-operations.md"`\n', text)
+        self.assertIn('\n- 4 (no lines): `"skills/review-prs/empty.md"`\n', text)
+        self.assertIn('\n- 5 (no lines): `"skills/review-prs/image.png"`\n', text)
+        section = markdown_section(text, "## Coverage")
+        assert section is not None
+        self.assertIn(
+            "python -B .claude/skills/audit-repository/scripts/audit_repository.py coverage '<path of this brief>' "
+            "1=412 2=88 3=skimmed 4=unread\n",
+            section,
+        )
+        self.assertIn("the one thing you may write", section)
+
+    def test_each_file_read_to_its_last_line_is_covered_whatever_its_line_endings(self) -> None:
+        self.assertEqual((0, ["COVERED code-review 8 8"]), self.cover(*ALL_READ))
+
+    def test_a_reader_that_counts_the_empty_line_after_the_last_newline_read_the_file(self) -> None:
+        # Claude Code's Read numbers that line too.
+        lines = self.cover("2=4", "3=3")[1]
+        self.assertEqual("COVERED code-review 2 8", lines[0])
+
+    def test_each_file_not_read_whole_is_named_with_why_and_never_with_its_length(self) -> None:
+        code, lines = self.cover("1=0", "2=2", "3=4", "4=1", "6=skimmed", "7=unread", "8=1")
+        self.assertEqual(
+            (
+                0,
+                [
+                    "COVERED code-review 1 8",
+                    'UNCOVERED code-review 1 "docs/code-review-operations.md" short',
+                    'UNCOVERED code-review 2 "skills/review-prs/SKILL.md" short',
+                    'UNCOVERED code-review 3 "skills/review-prs/crlf.md" past-end',
+                    'UNCOVERED code-review 4 "skills/review-prs/empty.md" past-end',
+                    'UNCOVERED code-review 5 "skills/review-prs/image.png" not-reported',
+                    'UNCOVERED code-review 6 "skills/review-prs/scripts/new tool.py" skimmed',
+                    'UNCOVERED code-review 7 "skills/review-prs/unended.md" unread',
+                ],
+            ),
+            (code, lines),
+        )
+
+    def test_a_later_report_adds_to_the_ones_before_it_and_takes_nothing_back(self) -> None:
+        self.cover("1=1", "2=1")
+        self.cover("2=3", "3=unread")
+        self.assertEqual("COVERED code-review 2 8", self.cover("1=skimmed")[1][0])
+
+    def test_a_file_given_two_reasons_is_named_with_the_one_that_says_what_to_read(self) -> None:
+        self.cover("2=skimmed")
+        self.cover("2=unread")
+        self.assertIn('UNCOVERED code-review 2 "skills/review-prs/SKILL.md" short', self.cover("2=1")[1])
+
+    def test_two_readers_reporting_at_once_lose_neither_report(self) -> None:
+        write_json = json_writer.write
+        beside: list[tuple[int, list[str]]] = []
+
+        def interrupted(path: Path, value: object) -> None:
+            if not beside:
+                beside.append((0, []))
+                beside[0] = self.cover("2=3")
+            write_json(path, value)
+
+        with mock.patch.object(json_writer, "write", interrupted):
+            lines = self.cover("1=1")[1]
+        self.assertEqual("COVERED code-review 1 8", beside[0][1][0])
+        self.assertEqual("COVERED code-review 2 8", lines[0])
+
+    def test_items_may_come_from_standard_input(self) -> None:
+        with mock.patch.object(audit, "read_utf8_input", return_value="\n".join(ALL_READ) + "\n"):
+            self.assertEqual((0, ["COVERED code-review 8 8"]), self.cover("-"))
+
+    def test_without_items_it_reports_what_is_left_and_writes_nothing(self) -> None:
+        before = sorted(self.directory.iterdir())
+        self.assertEqual("COVERED code-review 0 8", self.cover()[1][0])
+        self.assertEqual("COVERED code-review 0 8", self.cover(path=self.directory)[1][0])
+        self.assertEqual(before, sorted(self.directory.iterdir()))
+
+    def test_an_item_it_cannot_read_is_refused_and_saves_no_report(self) -> None:
+        cases = {
+            "9=1": "9=1 names no file of code-review, which holds 8",
+            "0=1": "0=1 names no file of code-review, which holds 8",
+            "1": "1 is not <number>=<last line>, <number>=skimmed, or <number>=unread",
+            "1=all": "1=all is not <number>=<last line>, <number>=skimmed, or <number>=unread",
+            "1=-1": "1=-1 is not <number>=<last line>, <number>=skimmed, or <number>=unread",
+            "one=1": "one=1 is not <number>=<last line>, <number>=skimmed, or <number>=unread",
+            "2=3": "file 2 is given twice",
+        }
+        for item, reason in cases.items():
+            with self.subTest(item=item):
+                self.assertEqual((1, [f"FAILED {reason}"]), self.cover("2=3", item))
+                self.assertEqual("COVERED code-review 0 8", self.cover()[1][0])
+
+    def test_items_for_a_whole_directory_are_refused(self) -> None:
+        self.assertEqual(
+            (1, ["FAILED a report names one brief's files: give the brief's path, not its directory"]),
+            self.cover("1=1", path=self.directory),
+        )
+
+    def test_it_writes_only_in_a_directory_a_rotation_run_marked(self) -> None:
+        elsewhere = self.temporary / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "code-review.md").write_text("x", encoding="utf-8")
+        code, lines = self.cover("1=1", path=elsewhere / "code-review.md")
+        self.assertEqual(1, code)
+        self.assertIn("is not a briefs directory this script made in", lines[-1])
+        self.assertEqual(["code-review.md"], [entry.name for entry in elsewhere.iterdir()])
+        _, lines = self.run_main("release", "--since", "v0.1.0")
+        brief = next(Path(line.split(" ", 2)[2].strip('"')) for line in lines if line.startswith("BRIEF "))
+        code, lines = self.cover("1=1", path=brief)
+        shown = brief.parent.resolve().as_posix()
+        self.assertEqual(
+            (1, [f"FAILED {shown} holds no rotation audit's briefs, which alone are covered"]), (code, lines)
+        )
+
+    def test_a_path_that_is_no_brief_of_its_directory_is_refused(self) -> None:
+        self.assertEqual(
+            (1, [f"FAILED {self.shown} holds no brief named deployer"]),
+            self.cover("1=1", path=self.directory / "deployer.md"),
+        )
+
+    def test_a_report_that_cannot_be_written_fails_with_the_reason(self) -> None:
+        with mock.patch.object(json_writer, "write", side_effect=OSError("disk full")):
+            code, lines = self.cover("1=1")
+        self.assertEqual((1, [f"FAILED cannot write a coverage report in {self.shown}: disk full"]), (code, lines))
+
+    def test_a_directory_whose_reports_cannot_be_listed_ends_the_run(self) -> None:
+        with mock.patch.object(file_presence, "matching", side_effect=OSError("refused")):
+            self.assertEqual((1, [f"FAILED cannot list the coverage reports in {self.shown}: refused"]), self.cover())
+
+    def test_a_report_it_cannot_read_ends_the_run_naming_it(self) -> None:
+        report = self.directory / "code-review.0.coverage.json"
+        shape = "is not a coverage report of these briefs"
+        for text in (
+            "[]",
+            "{}",
+            '{"brief": "deployer", "read": {"1": 1}}',
+            '{"brief": ["code-review"], "read": {"1": 1}}',
+            '{"brief": "code-review", "read": {"9": 1}}',
+            '{"brief": "code-review", "read": {"x": 1}}',
+            '{"brief": "code-review", "read": {"1": true}}',
+            '{"brief": "code-review", "read": {"1": -1}}',
+            '{"brief": "code-review", "read": {"1": "whole"}}',
+            '{"brief": "code-review", "read": [1]}',
+            '{"brief": "code-review", "read": {"1": 1}, "more": 1}',
+            '{"brief": "code-review"',
+        ):
+            with self.subTest(text=text):
+                report.write_text(text, encoding="utf-8")
+                code, lines = self.cover()
+                self.assertEqual(1, code)
+                self.assertTrue(lines[-1].startswith(f"FAILED {self.shown}/{report.name} {shape}"), lines)
+
+    def test_a_marker_whose_plan_is_malformed_is_refused(self) -> None:
+        marker = self.directory / ".audit-repository-briefs.json"
+        whole = json.loads(marker.read_text(encoding="utf-8"))
+        for key, value in (
+            ("head", 1),
+            ("head", "--all"),
+            ("area", "elsewhere"),
+            ("briefs", []),
+            ("briefs", {}),
+            ("briefs", {"code-review": []}),
+            ("briefs", {"code-review": [1]}),
+            ("briefs", {"code-review": ["a.md", "a.md"]}),
+            ("briefs", {"code-review": "a.md"}),
+        ):
+            with self.subTest(key=key, value=value):
+                marker.write_text(json.dumps(whole | {key: value}), encoding="utf-8")
+                self.assertEqual(
+                    (1, [f"FAILED {self.shown}/{marker.name} does not describe a rotation audit's briefs"]),
+                    self.cover(),
+                )
+
+    def test_remove_briefs_deletes_the_reports_with_the_briefs(self) -> None:
+        self.cover("1=1")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(0, audit.main(["remove-briefs", str(self.directory)]), output.getvalue())
+        self.assertFalse(self.directory.exists())
+
+    def test_git_s_settings_change_no_file_s_length(self) -> None:
+        for name, value in (("grep.column", "true"), ("grep.fullName", "false"), ("color.ui", "always")):
+            git(self.root, "config", name, value)
+        self.assertEqual((0, ["COVERED code-review 8 8"]), self.cover(*ALL_READ))
+
+
+class RecordCoverageTests(CoverageFixture):
+    def test_an_area_read_whole_is_recorded_with_nothing_unread(self) -> None:
+        self.cover(*ALL_READ)
+        code, lines = self.record()
+        self.assertEqual((0, "RECORDED v0.2.0 code-review 2026-03-04"), (code, lines[-1]))
+        self.assertEqual(
+            {"date": "2026-03-04", "tag": "v0.2.0", "area": "code-review", "unread": []}, self.entries()[-1]
+        )
+
+    def test_an_area_with_a_file_not_read_whole_is_not_recorded_and_the_file_is_named(self) -> None:
+        before = (self.linked / RECORD).read_bytes()
+        self.cover(*ALL_READ[:-1], "8=0")
+        code, lines = self.record()
+        self.assertEqual(
+            (
+                1,
+                [
+                    'UNCOVERED code-review 8 "tools/skill_evals.py" short',
+                    "FAILED 1 of 8 files were not read whole: start a reader on the files named above, or record them "
+                    "as unread with --unread; the rotation record is unchanged",
+                ],
+            ),
+            (code, lines[-2:]),
+        )
+        self.assertEqual(before, (self.linked / RECORD).read_bytes())
+
+    def test_unread_records_the_files_left_and_the_next_rotation_reads_them_first(self) -> None:
+        self.cover(*ALL_READ[:-1])
+        code, lines = self.record("--unread")
+        self.assertEqual(0, code)
+        self.assertIn('UNCOVERED code-review 8 "tools/skill_evals.py" not-reported', lines)
+        self.assertEqual(["tools/skill_evals.py"], self.entries()[-1]["unread"])
+        code, lines = self.run_main("rotation", repository=self.linked)
+        self.assertEqual(0, code)
+        self.assertIn("NEXT other-skills", lines)
+        self.assertIn('LEFT "tools/skill_evals.py"', lines)
+        self.assertIn("READERS code-review-unread 1", lines)
+        briefs = self.briefs(lines)
+        self.assertEqual(["code-review-unread", "other-skills"], list(briefs))
+        self.assertEqual(["tools/skill_evals.py"], listed_paths(briefs["code-review-unread"], "## Files"))
+        self.assertIn("the last rotation audit left these files unread", briefs["code-review-unread"])
+        self.assertIn("# Rotation audit: the code review skills", briefs["code-review-unread"])
+
+    def test_a_file_left_twice_stays_recorded_until_it_is_read(self) -> None:
+        self.cover(*ALL_READ[:-1])
+        self.record("--unread")
+        git(self.root, "tag", "v0.3.0", "v0.2.0")
+        left, directory = self.rotate()
+        self.cover("1=1", "2=1", path=directory / "other-skills.md")
+        code, lines = self.record("--unread", tag="v0.3.0", directory=directory)
+        self.assertEqual((0, "RECORDED v0.3.0 other-skills 2026-03-04"), (code, lines[-1]))
+        self.assertEqual(["tools/skill_evals.py"], self.entries()[-1]["unread"])
+        git(self.root, "tag", "v0.4.0", "v0.2.0")
+        left, directory = self.rotate()
+        self.assertEqual("code-review-unread.md", left.name)
+        self.cover("1=1", path=left)
+        self.record("--unread", tag="v0.4.0", directory=directory)
+        unread = self.entries()[-1]["unread"]
+        assert isinstance(unread, list)
+        self.assertNotIn("tools/skill_evals.py", unread)
+        self.assertIn("README.md", unread)
+
+    def test_a_file_left_unread_that_is_gone_is_named_never_dropped_in_silence(self) -> None:
+        self.cover(*ALL_READ[:-1])
+        self.record("--unread")
+        git(self.linked, "mv", "tools/skill_evals.py", "tools/renamed.py")
+        self.commit_linked("a rename")
+        code, lines = self.run_main("rotation", repository=self.linked)
+        self.assertEqual(0, code)
+        self.assertIn('LEFT_GONE "tools/skill_evals.py"', lines)
+        self.assertFalse([line for line in lines if line.startswith("LEFT ")])
+        self.assertEqual(["other-skills"], list(self.briefs(lines)))
+        git(self.root, "tag", "v0.3.0", "v0.2.0")
+        directory = next(Path(line.split(" ", 1)[1].strip('"')) for line in lines if line.startswith("BRIEFS "))
+        self.assertEqual(0, self.record("--unread", tag="v0.3.0", directory=directory)[0])
+        unread = self.entries()[-1]["unread"]
+        assert isinstance(unread, list)
+        self.assertNotIn("tools/skill_evals.py", unread)
+
+    def test_a_file_renamed_after_the_audited_commit_is_covered_as_that_commit_holds_it(self) -> None:
+        git(self.linked, "mv", "tools/skill_evals.py", "tools/renamed.py")
+        self.commit_linked("a rename")
+        self.assertEqual((0, ["COVERED code-review 8 8"]), self.cover(*ALL_READ))
+        self.assertEqual(0, self.record()[0])
+
+    def test_the_area_s_own_unread_files_are_read_with_the_area(self) -> None:
+        entries = [
+            {"date": "2026-01-02", "tag": f"v0.{number}.0", "area": area}
+            for number, area in enumerate(("code-review", "other-skills", "infrastructure", "deployer"), start=1)
+        ]
+        audits = [*entries[:3], {**entries[3], "unread": ["tools/skill_evals.py"]}]
+        write(self.linked, {RECORD: json.dumps({"audits": audits})})
+        code, lines = self.run_main("rotation", repository=self.linked)
+        self.assertEqual(0, code)
+        self.assertIn("NEXT code-review", lines)
+        self.assertEqual(["code-review"], list(self.briefs(lines)))
+
+    def test_briefs_of_another_area_or_of_other_files_are_not_recorded(self) -> None:
+        self.cover(*ALL_READ)
+        marker = self.directory / ".audit-repository-briefs.json"
+        whole = json.loads(marker.read_text(encoding="utf-8"))
+        before = (self.linked / RECORD).read_bytes()
+        cases = (
+            ({"area": "deployer"}, "its briefs are for the deployer area, and the next area is code-review"),
+            (
+                {"briefs": {"code-review": list(COVERED_FILES)[:-1]}},
+                'its briefs leave out "tools/skill_evals.py", which the code-review area holds at',
+            ),
+            (
+                {"briefs": {"code-review": [*COVERED_FILES, "README.md"]}},
+                'its briefs name "README.md", which the code-review area does not hold at',
+            ),
+        )
+        for changed, reason in cases:
+            with self.subTest(reason=reason):
+                marker.write_text(json.dumps(whole | changed), encoding="utf-8")
+                code, lines = self.record()
+                self.assertEqual(1, code)
+                self.assertTrue(lines[-1].startswith(f"FAILED {self.shown}: {reason}"), lines)
+                self.assertEqual(before, (self.linked / RECORD).read_bytes())
+
+    def test_record_needs_briefs_and_briefs_and_unread_need_record(self) -> None:
+        for arguments in (
+            ("--record", "v0.2.0"),
+            ("--briefs", str(self.directory)),
+            ("--unread",),
+            ("--unread", "--briefs", str(self.directory)),
+        ):
+            with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as ended:
+                    self.run_main("rotation", *arguments, repository=self.linked)
+                self.assertEqual(2, ended.exception.code)
+                self.assertIn("--record and --briefs go together, and --unread with them", errors.getvalue())
+
+    def commit_linked(self, message: str) -> None:
+        commit(self.linked, message)
+
+
+def test_the_files_left_unread_are_those_of_the_latest_release_s_audit_wherever_it_stands() -> None:
+    latest = audit.Entry("2026-01-03", "v0.10.0", "deployer", ("b.md",))
+    older = audit.Entry("2026-01-02", "v0.9.0", "code-review", ("a.md",))
+    unsaid = audit.Entry("2026-01-04", "v0.11.0", "infrastructure")
+    assert audit.left_unread([latest, older]) == audit.left_unread([older, latest]) == ("b.md",)
+    assert audit.left_unread([latest, unsaid]) == ("b.md",)
+    assert audit.left_unread([unsaid]) == audit.left_unread([]) == ()
+
+
+def test_two_files_that_together_pass_600_000_bytes_go_to_two_readers() -> None:
+    assert len(audit.split_for_readers({"a.md": 300_000, "b.md": 300_000})) == 1
+    assert len(audit.split_for_readers({"a.md": 300_000, "b.md": 300_001})) == 2
+
+
+def test_an_entry_s_unread_files_are_read_back_and_an_entry_without_them_says_none_were_recorded(
+    tmp_path: Path,
+) -> None:
+    entry = {"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer"}
+    path = tmp_path / "rotation.json"
+    path.write_text(json.dumps({"audits": [entry, {**entry, "tag": "v0.2.0", "unread": ["a b.md"]}]}), encoding="utf-8")
+    assert [found.unread for found in audit.read_record(path)] == [None, ("a b.md",)]
+
+
+@pytest.mark.parametrize(
+    "unread", ["a.md", [1], [""], ["a.md", "a.md"], None], ids=["text", "number", "empty", "repeated", "null"]
+)
+def test_an_entry_whose_unread_is_no_list_of_paths_is_refused(tmp_path: Path, unread: object) -> None:
+    path = tmp_path / "rotation.json"
+    entry = {"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer", "unread": unread}
+    path.write_text(json.dumps({"audits": [entry]}), encoding="utf-8")
+    with pytest.raises(audit.AuditError, match=r"audit 1 has unread files that are not a list of paths, each once$"):
+        audit.read_record(path)
 
 
 class DuplicateTests(Fixture):
@@ -1856,7 +2415,7 @@ class GuidanceTests(Fixture):
         self.assertIn("SUBJECT alpha 2 v0.2.0", lines)
 
     def test_a_tag_recorded_while_another_is_being_written_is_refused_and_neither_is_lost(self) -> None:
-        self.record_two_at_once("guidance", GUIDANCE)
+        self.record_two_at_once("guidance", GUIDANCE, lambda _linked: ())
 
     def test_a_link_at_the_guidance_record_s_folder_fails_the_record_and_nothing_is_written_through_it(self) -> None:
         linked = self.linked_worktree()
@@ -2471,6 +3030,15 @@ class TwinTests(Fixture):
             [f"HITS {self.first_fix} 1", f"HITS {self.second_fix} 0"], [x for x in lines if x.startswith("HITS ")]
         )
         self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
+
+    def test_a_sweep_from_a_folder_of_the_checkout_finds_what_one_from_its_top_does(self) -> None:
+        # git reads a pathspec, and searches a tree, from the folder it runs in.
+        found = self.run_main("twins")[1]
+        from_folder = self.run_main("twins", repository=self.root / "tools")[1]
+        self.assertEqual(
+            [line for line in found if line.startswith(("FIX", "CONSTRUCT", "HITS"))],
+            [line for line in from_folder if line.startswith(("FIX", "CONSTRUCT", "HITS"))],
+        )
 
     def test_since_a_ref_reads_its_fixes_and_none_is_no_failure(self) -> None:
         code, lines = self.run_main("twins", "--since", self.second_fix)
