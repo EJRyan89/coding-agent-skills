@@ -114,10 +114,11 @@ TUPLE_MODIFIERS = frozenset(
 )
 
 # A routine's name after its kind, whole: past its schema, its type, or a scope, perhaps bracketed or quoted, and with
-# the hyphens a PowerShell or a shell name holds.
+# the hyphens a PowerShell or a shell name holds. A colon parts a Lua method from its table, whose header opens no brace
+# after the parameters; where one does, the colon is in a shell function's name.
 ROUTINE_NAME = (
     r"(?:(?:\[[^\]]+\]|\"[^\"]+\"|`[^`]+`|[^\W\d]\w*)(?:\.|::|(?i:(?<=global)|(?<=local)|(?<=private)|(?<=script)):"
-    r"|:(?=\w+\s*\()))*+"
+    r"|:(?=\w+\s*\((?!\s*\)\s*\{))))*+"
     r"(?P<quote>[\[\"`])?(?P<name>[^\W\d]\w*+(?:-\w++)*+)(?(quote)[\]\"`])"
 )
 # The header of a SQL statement that creates or alters what it names, and of one that does so to a routine. Up to two
@@ -130,12 +131,12 @@ SQL_ROUTINE = re.compile(
 )
 # A header that opens with a routine's kind, past JavaScript's modifiers, Pascal's `class`, or Fortran's type with an
 # argument, and past the outputs MATLAB writes before the name. What follows the name tells a declaration from prose
-# about a function.
+# about a function, and a colon that parts it from its type from one in a shell function's name.
 ROUTINE = re.compile(
     r"(?:class\s+|(?:(?:async|declare|default|export)\s+)+"
     r"|(?:\w+\s+)*?(?:character|class|complex|integer|logical|real|type)\s*\([^()]*\)\s*(?:\w+\s+)*?)?"
     r"(?:FILTER|FUNCTION|PROC|PROCEDURE)\s+(?:(?:\w+|\[[^\]]*\])\s*=\s*(?=\w))?"
-    rf"{ROUTINE_NAME}\s*(?:\Z|[({{;:<#%]|(?<=\s)(?:--?\w|(?:AS|IS|RETURN)\b))",
+    rf"{ROUTINE_NAME}(?!:[\w:.-]++\s*(?:[({{#]|\Z))\s*(?:\Z|[({{;:<#%]|(?<=\s)(?:--?\w|(?:AS|IS|RETURN)\b))",
     re.IGNORECASE,
 )
 

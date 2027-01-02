@@ -706,6 +706,34 @@ def test_a_name_as_long_as_git_s_cut_is_kept_where_the_header_goes_on_past_it() 
     assert review_shared_paths.function_name("function " + "x" * 71) is None
 
 
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        # A shell function's name may hold a colon, which the contract's names do not.
+        ("function docker:build {", None),
+        ("function docker:build{", None),
+        ("function docker:build", None),
+        ("function docker:build # the image", None),
+        ("function docker:build() {", None),
+        ("function docker:build ( ) {", None),
+        ("function docker:build:all {", None),
+        ("function docker:build-all {", None),
+        ("function docker:build-all() {", None),
+        ("docker:build() {", None),
+        # A colon elsewhere in a header parts the name from what it is a member of, or from its type.
+        ("function docker::build() {", "build"),
+        ("function Gate:cancel(order)", "cancel"),
+        ("function Gate:cancel()", "cancel"),
+        ("function global:Get-Order {", "Get-Order"),
+        ("function Now:TDateTime;", "Now"),
+        ("function Total: Integer;", "Total"),
+        ("function TGate.Total: Integer;", "Total"),
+    ],
+)
+def test_a_shell_function_whose_name_holds_a_colon_is_named_whole_or_not_at_all(header: str, name: str | None) -> None:
+    assert review_shared_paths.function_name(header) == name
+
+
 def test_a_name_with_a_hyphen_is_searched_for_whole() -> None:
     pattern = re.compile(review_shared_paths.search_pattern("Get-Foo"))
     assert pattern.search("$foo = Get-Foo -Name x")
