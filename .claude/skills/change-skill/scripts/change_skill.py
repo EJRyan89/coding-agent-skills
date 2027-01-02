@@ -148,6 +148,7 @@ READER_OUTPUT_SOURCES = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
     "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
     "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+    "skills/ejryan89-skill-core/scripts/diff_paths.py",
     "skills/ejryan89-skill-core/scripts/frontmatter.py",
     "skills/ejryan89-skill-core/scripts/hidden_comments.py",
     "skills/ejryan89-skill-core/scripts/json_reader.py",
@@ -157,6 +158,7 @@ READER_OUTPUT_SOURCES = (
     "skills/ejryan89-skill-core/scripts/python_reader.py",
     "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
+    "skills/ejryan89-skill-core/scripts/whole_number.py",
     "tests/fixtures/reader-outputs/",
     "tools/reader_outputs.py",
 )

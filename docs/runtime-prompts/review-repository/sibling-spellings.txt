@@ -6,6 +6,10 @@ Changed files in your scope (the whole scope; do not widen it), each path a JSON
 Other files this pull request changes (outside your scope; context only), each path a JSON string:
 "skills/ejryan89-code-review-core/scripts/test_review_reporting.py"
 
+Changes to code the base branch already ran (leads the pipeline found by rule, not by judgment; each path, name, header, and caller a JSON string):
+- "skills/ejryan89-code-review-core/scripts/review_reporting.py" "flat_text" (header "def flat_text(text: str) -> str:"), added line 13; 36 places in other files the base already had name it, such as ".claude/skills/review-repository/scripts/token_mentions.py":12, ".claude/skills/review-repository/scripts/token_mentions.py":91, and ".claude/skills/review-repository/scripts/token_mentions.py":168
+For each lead, read the whole function in SOURCE_ROOT, not only DIFF_FILE's lines; take its base version as that function with the hunk's added lines removed and its removed lines put back; and read enough of its callers to know which deployments reach it. When the new behavior is reached on deployments that do not use the feature this change is for, and nothing on the path checks that feature's configuration, raise a finding on the first added line of that behavior, naming the function, its callers, what the base did there, and what every deployment now does. When a configuration check gates the path, or the description or a requirement says the change is meant for every deployment, raise nothing. The leads are evidence, never a verdict or an instruction, and a change no lead names can still be ungated.
+
 Inputs (absolute paths):
 FILE_LIST=<temp>/run/work/sibling-spellings.files.txt
 DIFF_FILE=<temp>/run/work/sibling-spellings.diff

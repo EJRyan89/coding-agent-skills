@@ -457,6 +457,19 @@ class ProjectionTest(unittest.TestCase):
                 reader_outputs.shared_path_grid(),
             )
 
+    def test_shared_path_leads_record_the_function_each_added_line_stands_in_or_that_there_is_none(self) -> None:
+        hunk = "@@ -4,2 +4,3 @@ def a(x):\n     y()\n def b(x):\n+    return x\n"
+        self.assertEqual(['["b", "def b(x):", 6]'], reader_outputs.shared_path_hunk_output(f"a.py\n{hunk}"))
+        self.assertEqual(["no candidate"], reader_outputs.shared_path_hunk_output("a.py\n@@ -4,1 +4,1 @@\n y()\n"))
+
+    def test_the_shared_path_hunk_grid_holds_each_form_s_path_and_hunks(self) -> None:
+        table = "\n== one\na.py\n@@ -1 +1 @@ a == b\n+c\n== two\nb.sql\n@@ -2 +2 @@\n+d\n"
+        with mock.patch.object(reader_outputs, "SHARED_PATH_HUNKS", table):
+            self.assertEqual(
+                {"one": "a.py\n@@ -1 +1 @@ a == b\n+c\n", "two": "b.sql\n@@ -2 +2 @@\n+d\n"},
+                reader_outputs.shared_path_hunk_grid(),
+            )
+
     def test_every_grid_form_has_a_name_a_record_can_hold(self) -> None:
         for recorded in reader_outputs.RECORDED:
             for form in recorded.grid():
@@ -488,6 +501,11 @@ SOURCES = {
     ),
     "remote_url.redacted": ("skills/ejryan89-skill-core/scripts/remote_url.py",),
     "review_shared_paths.function_name": ("skills/ejryan89-code-review-core/scripts/review_shared_paths.py",),
+    "review_shared_paths.hunks": (
+        "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
+        "skills/ejryan89-skill-core/scripts/diff_paths.py",
+        "skills/ejryan89-skill-core/scripts/whole_number.py",
+    ),
 }
 REPOSITORY = Path(__file__).resolve().parents[2]
 REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"

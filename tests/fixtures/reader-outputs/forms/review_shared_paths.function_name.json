@@ -16,5 +16,9 @@
   "#4899 an exported template of a type": "export template <class T> requires (sizeof(T) > 4) struct Gate {",
   "#4899 an exported template of a function": "export template <class T> requires (sizeof(T) > 4) T convert(T value)",
   "#4899 a Swift protocol with its body": "protocol Gate { func open(id: Int) }",
-  "#4899 a Swift actor with its body": "actor Counter { func add(by: Int) {} }"
+  "#4899 a Swift actor with its body": "actor Counter { func add(by: Int) {} }",
+  "#5085 a shell function with a colon in its name": "function docker:build {",
+  "#5085 a shell function with a colon in its name and parentheses": "function docker:build() {",
+  "#5085 a Lua method": "function Gate:cancel(order)",
+  "#5085 a Pascal function with its type": "function Now:TDateTime;"
 }

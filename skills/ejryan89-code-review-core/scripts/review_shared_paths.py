@@ -2,12 +2,18 @@
 
 A change that adds a condition, a return, or a write inside a function every deployment already runs changes what
 every deployment does, whether or not it uses the feature the change is for. `prepare` finds such changes by rule and
-gives each to the reviewer whose scope holds it as a lead: a hunk of a file the change modifies, which keeps lines the
-base had, whose header names the function git found around it, one of whose added lines holds a word or an operator
-that adds behavior, and whose function's name another file the base already had also holds. A lead is never a
-verdict, and a change no lead names can still be ungated: a hunk whose header does not read as a function's
-declaration, such as one in a language whose functions git does not find, or a function no other file names, is never a
-lead.
+gives each to the reviewer whose scope holds it as a lead: a function the base had, in a file the change modifies, to
+which a hunk adds a line that holds a word or an operator that adds behavior, and whose name another file the base
+already had also holds.
+
+The function is the one git's hunk header names, until a line of the hunk that git would take as a header declares
+another or declares none, or a decorator or an attribute stands at the left margin. A hunk whose header repeats the last
+such line read goes on from where that line's hunk ended. A comment or a preprocessor's line at the margin ends no
+function and is credited to none.
+
+A lead is never a verdict, and a change no lead names can still be ungated: a line under no function's declaration git
+finds, as in a class whose methods are indented or after a line of text at the margin, or in a function the change
+renames or no other file names, gives none.
 
 Every name, header, and path here is the pull request author's text, which the prompt quotes as JSON strings.
 """
@@ -17,13 +23,14 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import whole_number
 from diff_paths import HUNK_HEADER
+from prose_files import is_prose
 
 # The request's key for the leads, present only when there is one, or one the run left unchecked.
 SHARED_PATH_LEADS: Final = "shared_path_leads"
@@ -35,13 +42,14 @@ MAX_CALLER_LOCATIONS = 3
 # The longest header a lead quotes, and the longest name it searches for.
 MAX_HEADER_CHARACTERS = 200
 MAX_NAME_CHARACTERS = 100
-# The words and operators an added line holds when it adds behavior: control flow and conditions, matched as written,
-# and the statements that write data, matched in any case, as SQL takes them.
-CONTROL_WORDS = frozenset(
-    {"if", "else", "elif", "when", "case", "switch", "return", "throw", "raise", "continue", "break", "goto", "yield"}
+# The words and operators an added line holds when it adds behavior: control flow, conditions, and the statements that
+# write data, matched in any case, as SQL takes them and as Visual Basic and PowerShell write them.
+BEHAVIOR_WORDS = frozenset(
+    {
+        *("if", "else", "elif", "when", "case", "switch", "return", "throw", "raise", "continue", "break", "goto"),
+        *("yield", "not", "and", "or", "update", "delete", "insert", "merge", "set", "where", "exec"),
+    }
 )
-CONDITION_WORDS = frozenset({"not"})
-WRITE_WORDS = frozenset({"update", "delete", "insert", "merge", "set", "where", "and", "or", "exec"})
 OPERATORS = ("&&", "||", "!", "?")
 # A word a header can hold before its first parenthesis that names no function: a statement's keyword, a declaration's,
 # or an anonymous function's.
@@ -112,10 +120,11 @@ TUPLE_MODIFIERS = frozenset(
 )
 
 # A routine's name after its kind, whole: past its schema, its type, or a scope, perhaps bracketed or quoted, and with
-# the hyphens a PowerShell or a shell name holds.
+# the hyphens a PowerShell or a shell name holds. A colon parts a Lua method from its table, whose header opens no brace
+# after the parameters; where one does, the colon is in a shell function's name.
 ROUTINE_NAME = (
     r"(?:(?:\[[^\]]+\]|\"[^\"]+\"|`[^`]+`|[^\W\d]\w*)(?:\.|::|(?i:(?<=global)|(?<=local)|(?<=private)|(?<=script)):"
-    r"|:(?=\w+\s*\()))*+"
+    r"|:(?=\w+\s*\((?!\s*\)\s*\{))))*+"
     r"(?P<quote>[\[\"`])?(?P<name>[^\W\d]\w*+(?:-\w++)*+)(?(quote)[\]\"`])"
 )
 # The header of a SQL statement that creates or alters what it names, and of one that does so to a routine. Up to two
@@ -128,12 +137,12 @@ SQL_ROUTINE = re.compile(
 )
 # A header that opens with a routine's kind, past JavaScript's modifiers, Pascal's `class`, or Fortran's type with an
 # argument, and past the outputs MATLAB writes before the name. What follows the name tells a declaration from prose
-# about a function.
+# about a function, and a colon that parts it from its type from one in a shell function's name.
 ROUTINE = re.compile(
     r"(?:class\s+|(?:(?:async|declare|default|export)\s+)+"
     r"|(?:\w+\s+)*?(?:character|class|complex|integer|logical|real|type)\s*\([^()]*\)\s*(?:\w+\s+)*?)?"
     r"(?:FILTER|FUNCTION|PROC|PROCEDURE)\s+(?:(?:\w+|\[[^\]]*\])\s*=\s*(?=\w))?"
-    rf"{ROUTINE_NAME}\s*(?:\Z|[({{;:<#%]|(?<=\s)(?:--?\w|(?:AS|IS|RETURN)\b))",
+    rf"{ROUTINE_NAME}(?!:[\w:.-]++\s*(?:[({{#]|\Z))\s*(?:\Z|[({{;:<#%]|(?<=\s)(?:--?\w|(?:AS|IS|RETURN)\b))",
     re.IGNORECASE,
 )
 
@@ -219,8 +228,59 @@ BRACKET = re.compile(r"[-=]>|[()<>\[\]]")
 OPENERS = {")": "(", ">": "<", "]": "["}
 
 
+# A line git takes as the header of the hunks after it, by its rule where no attribute names a language.
+HEADER_LINE = re.compile(r"[A-Za-z_$]")
+# A comment or a preprocessor's line at the left margin. It may stand inside a function or above the next one, so it
+# ends none and is credited to none.
+COMMENT = re.compile(r"#|//|/\*|--|<#")
+# A later line of a block comment that opens at the margin, where each starts with a star. SQL selects all columns so.
+COMMENT_STAR = re.compile(r" \*\s")
+# What opens a block of them, what ends it, and the suffixes of the files that hold one, where another language's
+# comment can look the same: a block comment, a macro of several lines, or an attribute written behind a comment's mark.
+C_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".m", ".mm"})
+COMMENT_BLOCKS = (
+    (re.compile(r"/\*(?!.*\*/)"), re.compile(r"\*/"), None),
+    (re.compile(r"<#(?!.*#>)"), re.compile(r"#>"), frozenset({".ps1", ".psm1"})),
+    (re.compile(r"--\[\[(?!.*\]\])"), re.compile(r"\]\]"), frozenset({".lua"})),
+    (re.compile(r"#\s*define\b.*\\\Z"), re.compile(r"(?<!\\)\Z"), C_SUFFIXES),
+    (re.compile(r"#!?\[(?!.*\])"), re.compile(r"\]"), frozenset({".php", ".rs"})),
+)
+# A decorator or an attribute at the margin, which stands above what it describes and not in the function before it.
+ATTRIBUTE_MARK = re.compile(r"[@\[]")
+# The suffixes of a file that holds SQL.
+SQL_SUFFIXES = frozenset(
+    {
+        *(".sql", ".tsql", ".ddl", ".mysql", ".prc", ".udf", ".psql", ".pgsql", ".plsql", ".pls", ".pck", ".pkb"),
+        *(".pks", ".plb", ".bdy", ".spc", ".fnc", ".trg", ".tpb", ".tps"),
+    }
+)
+# SQL's body can stand at the margin whole, so only these lines end a routine: a batch's end, a change of the delimiter,
+# a package's next routine, and a statement that defines or drops something other than a temporary table or its index.
+SQL_END = re.compile(r"(?:ALTER|CREATE|DELIMITER|DROP|GO)\b|(?:FUNCTION|PROC|PROCEDURE)\s|/\s*\Z", re.IGNORECASE)
+TEMPORARY_TABLE = re.compile(
+    r"(?:ALTER|CREATE|DROP)\s+(?:(?:LOCAL\s+)?TEMP(?:ORARY)?\s+TABLE\b"
+    r"|(?:TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?|(?:\w+\s+)*?INDEX\s+\S+\s+ON\s+)[\w.\[\"]*#)",
+    re.IGNORECASE,
+)
+# The mark PostgreSQL puts before and after a routine's body, where it opens one; and the end of the statement that
+# holds the body, which the second mark opens, perhaps with the routine's last clauses after it.
+QUOTE_OPENS = re.compile(r"(?:\A\s*|\bAS\s+)(\$(?:[^\W\d]\w*)?\$)", re.IGNORECASE)
+QUOTED_END = re.compile(
+    r"\$(?:[^\W\d]\w*)?\$\s*(?:;|(?:CALLED|COST|IMMUTABLE|LANGUAGE|LEAKPROOF|NOT|PARALLEL|ROWS|SECURITY|SET|STABLE"
+    r"|STRICT|VOLATILE|WINDOW)\b)|\ALANGUAGE\b[^;]*;",
+    re.IGNORECASE,
+)
+
+
+class Declaration(NamedTuple):
+    """A function and the line that declares it, as git writes that line in a hunk header."""
+
+    function: str
+    header: str
+
+
 class Hunk(NamedTuple):
-    """A candidate hunk: its file, the function its header names, the header, and the lines it adds."""
+    """A candidate: its file, the function, the header that declares it, and the lines the function's hunks add."""
 
     path: str
     function: str
@@ -376,56 +436,138 @@ def function_name(header: str) -> str | None:
 
 def adds_behavior(text: str) -> bool:
     """Whether an added line holds a word or an operator that adds behavior."""
-    words = WORD.findall(text)
-    if any(word in CONTROL_WORDS or word in CONDITION_WORDS for word in words):
-        return True
-    if any(word.casefold() in WRITE_WORDS for word in words):
-        return True
-    return any(operator in text for operator in OPERATORS)
+    return any(word.casefold() in BEHAVIOR_WORDS for word in WORD.findall(text)) or any(
+        operator in text for operator in OPERATORS
+    )
+
+
+def declaration(header: str) -> Declaration | None:
+    name = function_name(header)
+    return None if name is None else Declaration(name, header[:MAX_HEADER_CHARACTERS])
+
+
+def as_header(line: str) -> str:
+    """A file's line as git writes it in a hunk header."""
+    return line.encode(errors="replace")[:GIT_HEADER_BYTES].decode(errors="replace").strip()
+
+
+class _Walk:
+    """The function each line of one file's diff block stands in, as its hunks are read in order."""
+
+    def __init__(self, path: str, lines: Iterable[str]) -> None:
+        suffix = PurePosixPath(path).suffix.lower()
+        self.sql = suffix in SQL_SUFFIXES
+        self.comment_blocks = [(opens, end) for opens, end, files in COMMENT_BLOCKS if files is None or suffix in files]
+        # The functions whose declaration the change takes out of the file, and may put back elsewhere or rewritten.
+        self.removed = {
+            function_name(as_header(line[1:])) for line in lines if line[:1] == "-" and self._ends(line[1:])
+        }
+        self.function: Declaration | None = None
+        # The base file's last line that git would take as a header.
+        self.base_header = ""
+        # What ends the comment the next line stands in, if it stands in one.
+        self.comment_end: re.Pattern[str] | None = None
+        # The mark that ends the SQL body the next line stands in, where a line read or a header opened it.
+        self.quote: str | None = None
+
+    def _ends(self, text: str) -> bool:
+        """Whether a line ends the function above it, and may declare the next."""
+        if self.sql:
+            return SQL_END.match(text) is not None and TEMPORARY_TABLE.match(text) is None
+        return HEADER_LINE.match(text) is not None
+
+    def _comments(self, text: str) -> bool:
+        """Whether the next line stands in a comment, or a preprocessor's line, that opens at the margin."""
+        if self.comment_end is not None:
+            if self.comment_end.search(text):
+                self.comment_end = None
+            return True
+        self.comment_end = next((end for opens, end in self.comment_blocks if opens.match(text)), None)
+        return COMMENT.match(text) is not None or (not self.sql and COMMENT_STAR.match(text) is not None)
+
+    def _ends_quoted(self, text: str) -> bool:
+        """Whether a routine whose body PostgreSQL quotes ends on the next line of SQL."""
+        rest = text
+        if self.quote is None:
+            if QUOTED_END.search(text):
+                return True
+            opens = QUOTE_OPENS.search(text)
+            if opens is None:
+                return False
+            self.quote, rest = opens[1], text[opens.end() :]
+        return self.quote in rest
+
+    def _declare(self, function: Declaration | None) -> None:
+        self.function = function
+        self.quote = None
+
+    def start(self, header: str) -> None:
+        """Starts a hunk. git takes its header from the base file, so one that repeats the last such line read stands
+        where that line's hunk ended, in a function the change may have renamed or split."""
+        self.comment_end = None
+        if header != self.base_header:
+            self.base_header = header
+            self._declare(declaration(header))
+            if self.sql and self._ends_quoted(header):
+                self.function = None
+
+    def read(self, side: str, text: str) -> Declaration | None:
+        """The function the next line of a hunk stands in, if the base had it."""
+        ends = self._ends(text)
+        if ends and side != "+":
+            self.base_header = as_header(text)
+        if side == "-" or self._comments(text):
+            return None
+        if ends:
+            found = declaration(as_header(text))
+            new = side == "+" and found is not None and found.function not in self.removed
+            self._declare(None if new else found)
+        elif not self.sql and ATTRIBUTE_MARK.match(text):
+            self.function = None
+        function = self.function
+        if self.sql and self._ends_quoted(text):
+            self.function = None
+        return function
 
 
 def hunks(path: str, block: str) -> list[Hunk]:
-    """The candidate hunks of one modified file's diff block, in order: each keeps a line the base had, names a
-    function in its header, and adds a line that adds behavior. Hunks of one function are joined."""
+    """The candidates of one modified file's diff block, in order: each function the base had to which a hunk adds a
+    line that adds behavior, with every line such a hunk adds to it. A function's hunks are joined."""
+    lines = [raw.removesuffix("\r") for raw in block.split("\n")]
+    walk = _Walk(path, lines)
     found: dict[str, Hunk] = {}
-    header: str | None = None
-    kept = behaves = False
-    added: list[int] = []
+    added: dict[Declaration, list[int]] = {}
+    behaves: set[Declaration] = set()
+    reading = False
     new_line = 0
 
     def finish() -> None:
-        name = function_name(header) if header is not None else None
-        if header is None or name is None or not kept or not behaves or not added:
-            return
-        earlier = found.get(name)
-        lines = (*earlier.added, *added) if earlier is not None else tuple(added)
-        found[name] = Hunk(path, name, earlier.header if earlier else header[:MAX_HEADER_CHARACTERS], lines)
+        for function, numbers in added.items():
+            if function in behaves:
+                earlier = found.get(function.function, Hunk(path, function.function, function.header, ()))
+                found[function.function] = earlier._replace(added=(*earlier.added, *numbers))
+        added.clear()
+        behaves.clear()
 
-    for raw in block.split("\n"):
-        line = raw.removesuffix("\r")
+    for line in lines:
         match = HUNK_HEADER.match(line)
         if match is not None:
             finish()
-            header = line[match.end() :].strip()
-            kept = behaves = False
-            added = []
-            start = whole_number.parse(match.group(1))
-            if start is None:  # git numbers a hunk in ASCII digits; one it did not write names no line to read
-                header = None
-                continue
-            new_line = start
+            first = whole_number.parse(match.group(1))
+            # git numbers a hunk in ASCII digits; one it did not write names no line to read.
+            reading, new_line = first is not None, first or 0
+            walk.start(line[match.end() :].strip())
             continue
-        if header is None:
+        side, text = line[:1], line[1:]
+        if not reading or side not in {"+", "-", " ", ""}:
             continue
-        if line.startswith("+"):
-            added.append(new_line)
-            behaves = behaves or adds_behavior(line[1:])
+        function = walk.read(side, text)
+        if side == "+" and function is not None:
+            added.setdefault(function, []).append(new_line)
+            if adds_behavior(text):
+                behaves.add(function)
+        if side != "-":
             new_line += 1
-        elif line.startswith(" ") or line == "":
-            kept = kept or line.startswith(" ")
-            new_line += 1
-        elif line.startswith("-"):
-            kept = True
     finish()
     return list(found.values())
 
@@ -445,19 +587,20 @@ def gather(
     search: Search,
     held: Mapping[str, str] | None = None,
 ) -> SharedPathLeads:
-    """The leads of a change, from each modified file's diff block in `blocks`, in diff order: a file in `new_files`,
-    which the change adds, has none, and on an incremental re-review only the files in `reviewed` give them. Each
-    candidate's function is searched for, as `source-search` searches the head, until MAX_CHECKED_PER_RUN searches; a
-    lead is one another file names, past the hunk's own file and the files the change adds. A search may name a file by
-    its repository path or, for one in `held`, by the path `held` gives, where the snapshot holds it. A candidate not
-    searched, at the limit or because its search failed, is listed by path under `unchecked`."""
+    """The leads of a change, from each modified file's diff block in `blocks`, in diff order. A file in `new_files`,
+    which the change adds, has none, nor does a document, and on an incremental re-review only the files in `reviewed`
+    give them. Each candidate's function is searched for, as `source-search` searches the head, until
+    MAX_CHECKED_PER_RUN searches; a lead is one another file names, past the hunk's own file and the files the change
+    adds. A search may name a file by its repository path or, for one in `held`, by the path `held` gives, where the
+    snapshot holds it. A candidate not searched, at the limit or because its search failed, is listed by path under
+    `unchecked`."""
     held = held or {}
     leads: list[SharedPathLead] = []
     unchecked: list[str] = []
     checked = 0
     added = {*new_files, *(held[path] for path in new_files if path in held)}
     for path, block in blocks.items():
-        if path in new_files or (reviewed is not None and path not in reviewed):
+        if path in new_files or is_prose(path) or (reviewed is not None and path not in reviewed):
             continue
         for hunk in hunks(path, block):
             if checked >= MAX_CHECKED_PER_RUN:

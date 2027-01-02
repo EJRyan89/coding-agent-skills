@@ -293,6 +293,7 @@ OUTSIDE_THE_BOUNDARY = {
         "splits text it is given into its content words, opening and starting nothing; the routed review_specialists' "
         "same_issue decides which findings are one, and its assemble what a merged finding keeps"
     ),
+    f"{SKILL_CORE}/prose_files.py": "reads a path's name, opening and starting nothing",
     f"{SKILL_CORE}/removed_statements.py": (
         "takes the added lines of a diff unified_diff has already read, opening and starting nothing"
     ),
@@ -430,6 +431,7 @@ READER_SOURCES = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
     "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
     "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+    "skills/ejryan89-skill-core/scripts/diff_paths.py",
     "skills/ejryan89-skill-core/scripts/frontmatter.py",
     "skills/ejryan89-skill-core/scripts/hidden_comments.py",
     "skills/ejryan89-skill-core/scripts/json_reader.py",
@@ -439,6 +441,7 @@ READER_SOURCES = (
     "skills/ejryan89-skill-core/scripts/python_reader.py",
     "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
+    "skills/ejryan89-skill-core/scripts/whole_number.py",
 )
 # The scripts the threat model names that another route holds, each with its reason.
 NAMED_ELSEWHERE = {
