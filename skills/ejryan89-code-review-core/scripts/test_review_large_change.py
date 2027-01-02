@@ -45,7 +45,6 @@ from test_review_pipeline_prepare import (
     request,
 )
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
-from unified_diff import read_files
 
 # gh's answer to the diff of a pull request over the diff endpoint's file limit.
 REFUSAL = CommandResult(
@@ -357,37 +356,6 @@ class FilesApiTests(LargeChangeFixture):
             (lead["callers"], lead["caller_locations"]),
             "only the file the change modifies was there before it",
         )
-
-    def test_a_block_says_its_patch_was_left_out_only_where_github_counts_changed_lines(self) -> None:
-        def entry(status: str, path: str, changes: int, **more: str) -> dict[str, Any]:
-            listed = {"previous_filename": None, "patch": None, "sha": "4" * 40, "additions": changes}
-            return {**listed, "filename": path, "status": status, "changes": changes, **more}
-
-        note = "GitHub gives no patch for this file's changed lines\n"
-        before = {"previous_filename": "app/old.py"}
-        for listed, left_out in (
-            (entry("modified", "app/large.py", 900), True),
-            (entry("added", "app/large.py", 900), True),
-            (entry("removed", "app/large.py", 900), True),
-            (entry("renamed", "app/large.py", 900, **before), True),
-            (entry("copied", "app/large.py", 900, **before), True),
-            (entry("modified", "docs/plan.docx", 900), True),
-            (entry("modified", "app/small.py", 1, patch="@@ -1 +1 @@\n-a\n+b"), False),
-            (entry("changed", "app/mode.py", 0), False),
-            (entry("added", "app/empty.py", 0, sha="e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"), False),
-            (entry("renamed", "app/moved.py", 0, **before), False),
-            (entry("copied", "app/copied.py", 0, **before), False),
-            (entry("modified", "app/logo.png", 0), False),
-            # A PDF takes git's binary line, whose text the review extracts in its place.
-            (entry("modified", "docs/plan.pdf", 900), False),
-        ):
-            with self.subTest(status=listed["status"], path=listed["filename"], changes=listed["changes"]):
-                text, _ = review_snapshot.files_diff([listed])
-                self.assertEqual(left_out, text.endswith("\n" + note), text)
-                [file], refused = read_files(text, self.root)
-                given = (*listed["patch"].split("\n"), "") if listed["patch"] else ()
-                self.assertEqual(([], left_out, given), (refused, file.left_out, file.lines))
-                self.assertEqual([listed["filename"]], list(parse_unified_diff(text)))
 
     def test_a_copied_file_github_gives_no_patch_for_is_read_by_its_new_name(self) -> None:
         # Names of different lengths leave the block's `diff --git` line ambiguous, so only its copy lines name it.

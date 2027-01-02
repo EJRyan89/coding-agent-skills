@@ -153,39 +153,6 @@ class ReadFilesTests(unittest.TestCase):
         files, _ = unified_diff.read_files(diff, self.root)
         self.assertEqual([(), ("@@ -1 +1 @@", "-x", "+y", "")], [file.lines for file in files])
 
-    def test_only_the_header_line_files_diff_writes_marks_a_file_s_patch_as_left_out(self) -> None:
-        note = "GitHub gives no patch for this file's changed lines"
-        self.assertEqual(note, unified_diff.PATCH_LEFT_OUT_NOTE)
-        for title, block, left_out in (
-            ("modified", f"diff --git a/x.py b/x.py\n{note}\n", True),
-            ("CRLF", f"diff --git a/x.py b/x.py\r\n{note}\r\n", True),
-            ("added", f"diff --git a/x.py b/x.py\nnew file mode 100644\n{note}\n", True),
-            ("deleted", f"diff --git a/x.py b/x.py\ndeleted file mode 100644\n{note}\n", True),
-            ("renamed", f"diff --git a/o.py b/x.py\nrename from o.py\nrename to x.py\n{note}\n", True),
-            ("copied", f"diff --git a/o.py b/x.py\ncopy from o.py\ncopy to x.py\n{note}\n", True),
-            # What a header alone says otherwise.
-            ("empty", "diff --git a/x.py b/x.py\nnew file mode 100644\n", False),
-            ("mode change", "diff --git a/x.py b/x.py\nold mode 100644\nnew mode 100755\n", False),
-            ("pure rename", "diff --git a/o.py b/x.py\nrename from o.py\nrename to x.py\n", False),
-            ("binary", "diff --git a/x.py b/x.py\nBinary files a/x.py and b/x.py differ\n", False),
-            # The author writes a file's lines and its name, which never make a header line of the note's own.
-            ("content", f"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-{note}\n+{note}\n", False),
-            ("bare content", f"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n{note}\n", False),
-            ("name", f"diff --git a/{note} b/{note}\nnew file mode 100644\n", False),
-            ("new name", f"diff --git a/o b/{note}\nrename from o\nrename to {note}\n", False),
-            ("quoted name", f'diff --git "a/x\\n{note}\\n" "b/x\\n{note}\\n"\nnew file mode 100644\n', False),
-            ("longer line", f"diff --git a/x.py b/x.py\n{note}, and more\n", False),
-        ):
-            with self.subTest(title):
-                # A file after it is read on its own.
-                files, refused = unified_diff.read_files(
-                    block + "diff --git a/z.py b/z.py\nnew file mode 100644\n", self.root
-                )
-                refusable = title == "quoted name"  # no snapshot holds a name with a line break
-                self.assertEqual(
-                    [*([] if refusable else [left_out]), False], [file.left_out for file in files], refused
-                )
-
     def test_a_file_any_of_whose_paths_could_land_outside_the_root_is_left_out_and_refused_once(self) -> None:
         sections = [
             "diff --git a/x b/x\nrename from ../outside.py\nrename to tools/inside.py\n",

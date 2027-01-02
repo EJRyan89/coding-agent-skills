@@ -18,7 +18,7 @@ Each skill starts with `SKILL <folder> added|changed`, `added` when this change 
 - `OMITTED <folder> <count> lines: <WORD>=<n>,...`, and `OMITTED <n> more skills`: lines or whole skills cut to fit the file. Say in your `summary` that the audit is partial and of which skills.
 - `OUTSIDE_UNREAD <path>:<line> <reference> <reason>`: a file the skill names outside its folder that the review did not read, because the snapshot leaves it out or it lies outside the repository. Judge nothing that depends on its contents.
 
-A line is in the file only because the place it names is an added line of this change, or may be one, in a file whose changed lines DIFF_FILE leaves out. That place is where you anchor:
+A line is in the file only because the place it names is an added line of this change. That place is where you anchor:
 
 - `<path> <line>` after the word, as `CUE`, `BASH_UNREADABLE`, `AGENT_UNDEFINED`, `AGENT_UNDECLARED`, `UNGUARDED_SUBAGENT`, `RUNTIME_PROMPT`, `RUNTIME_PROMPT_UNSAMPLED`, `SUBAGENT_MODEL`, `SUBAGENT_EFFORT`, and `PINNED_SUBAGENT` print: that line of that file.
 - `<path>:<line>` after the word, as `NESTED_REFERENCE`, `DUPLICATE_BLOCK`, `INLINED_HELPER`, and the `OUTSIDE_*` words print: that line of that file, below the skill's folder.
