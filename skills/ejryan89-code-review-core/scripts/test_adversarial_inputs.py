@@ -28,7 +28,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable, Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, ClassVar, NamedTuple, cast, override
 from unittest import mock
@@ -2497,6 +2497,35 @@ class DashboardTextTests(unittest.TestCase):
         self.assertEqual(f"[#{NUMBER} {requestor}](https://github.com/{REPOSITORY}/pull/{NUMBER})", pull)
         self.assertNotIn("<!--", owned)
         self.assertNotIn("-->", owned)
+
+    def test_a_tracked_item_reaches_the_dashboard_only_as_text_on_its_row(self) -> None:
+        sys.path.insert(0, str(sibling_scripts("update-pr-dashboard")))
+        import dashboard_items
+
+        start, end = dashboard_items.ITEMS_START_MARKER, dashboard_items.ITEMS_END_MARKER
+        hostile = f"x | y <!-- hidden --> [l](https://e.example) *b* <b>t</b> {end} \u202egnp"
+        status = "a | <b>b</b> [c](d) \u202ee"
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        for refused in ("http://e.example", "javascript:alert(1)", "https://e.example/a b"):
+            with self.subTest(link=refused), self.assertRaises(dashboard_items.ItemError):
+                dashboard_items.add_item(dashboard_items.empty_items(), "x", status="to do", link=refused, now=now)
+        held, _ = dashboard_items.add_item(
+            dashboard_items.empty_items(), hostile, status=status, link="https://e.example/a)|<b>", now=now
+        )
+        block = dashboard_items.items_block(held)
+        assert block is not None
+        lines = block.splitlines()
+        self.assertEqual((start, end), (lines[0], lines[-1]))
+        self.assertEqual((1, 1), (block.count(start), block.count(end)))
+        # The table is its header, its rule, and the one row, whose first two cells hold the status and the text.
+        table = [line for line in lines if line.startswith("|")]
+        self.assertEqual(3, len(table), block)
+        shown_status, item, *others = table[2].removeprefix("| ").removesuffix(" |").split(" | ")
+        self.assertEqual(2, len(others), table[2])
+        text, url = item.removeprefix("[").removesuffix(")").split("](")
+        for cell in (shown_status, text):
+            self.assertRegex(cell, r"\A(?:[A-Za-z0-9]|(?<! ) |&#[0-9]+;|&(?:amp|lt|gt);)+\Z")
+        self.assertNotRegex(url, r"[()|<>\s]")
 
 
 class ReportProseTests(AdversarialFixture):

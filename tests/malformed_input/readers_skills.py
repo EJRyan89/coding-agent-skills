@@ -41,6 +41,7 @@ sys.path.insert(0, str(sibling_scripts("github-activity-report")))
 import audit_ai_config
 import cleanup_policy
 import csharp_layout
+import dashboard_items
 import dashboard_pipeline
 import dotnet_format_targets
 import dotnet_process
@@ -600,6 +601,15 @@ READERS = [
             "truncated": TEXT,
             "long_line": TEXT,
         },
+    ),
+    Reader(
+        "dashboard_items.read_items",
+        "json",
+        b'{"schema_version": 1, "next_id": 1, "items": []}',
+        dashboard_items.read_items,
+        (PersistenceError, dashboard_items.ItemError),
+        filename="items.json",
+        accepts={"bom": UTF8_SIG},
     ),
     Reader(
         "dashboard_pipeline.read_tracker_record",
