@@ -3925,7 +3925,7 @@ class ManifestSafetyTests(unittest.TestCase):
         self.assertNotEqual("conforming", cls)
 
     def test_manifest_invalid_schema_types(self) -> None:
-        """Manifest with wrong field types produces schema WARNING."""
+        """Manifest with wrong field types produces schema ERROR."""
         manifest = {
             "generatedBy": "ai_config.py",
             "canonicalSource": "CLAUDE.md",
@@ -4246,7 +4246,7 @@ class SchemaVersionTests(unittest.TestCase):
         self.assertEqual("conforming", cls, "Should be conforming via 2 non-manifest signals")
         self.assertTrue(
             any("schema" in f.message.lower() for f in findings),
-            "Should have schema warning",
+            "Should have schema error",
         )
         temp.cleanup()
 

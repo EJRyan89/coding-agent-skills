@@ -1844,7 +1844,18 @@ GIT_2_56_COMMANDS = frozenset(
 # The commands of that list git added after 2.31, from each release's notes, which an older git may lack, so an alias
 # or a `git-<name>` program there could take the name.
 COMMANDS_AFTER_2_31 = frozenset(
-    {"backfill", "diff-pairs", "history", "last-modified", "refs", "replay", "repo", "survey"}
+    {
+        "backfill",
+        "diff-pairs",
+        "format-rev",
+        "history",
+        "last-modified",
+        "refs",
+        "replay",
+        "repo",
+        "survey",
+        "url-parse",
+    }
 )
 # Every key of git 2.56's `git help --config` whose value is a command, a program, or names one, with a name for each
 # placeholder: a `<driver>`, `<tool>`, or `<name>` as `x`, a `<url>` as `https://example.invalid`.
