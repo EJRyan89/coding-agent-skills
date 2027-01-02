@@ -352,6 +352,12 @@ def _write_fixture(folder: Path) -> object:
     return outcome, fixture.exists()
 
 
+def _document_main(folder: Path) -> object:
+    document = folder / "notes.md"
+    document.write_text("notes\n", encoding="utf-8")
+    return ended(lambda: review_document.main(["build", str(document), "--output", str(folder / "out")], environ={}))
+
+
 def _report(folder: Path) -> object:
     """A fixture's pull.json and a recorded report whose record names its review, so report reaches the pair's check;
     the row makes that check refuse, and nothing is copied beside the fixture."""
@@ -702,6 +708,12 @@ REFUSALS: tuple[Row, ...] = (
         "flag_review_finding.main",
         "flag_review_finding.run",
         lambda _: ended(lambda: flag_review_finding.main(["list"])),
+        (1, f"FAILED {REASON}\n", ""),
+    ),
+    Row(
+        "review_document.main",
+        "review_document.write_fixture",
+        _document_main,
         (1, f"FAILED {REASON}\n", ""),
     ),
     Row(
