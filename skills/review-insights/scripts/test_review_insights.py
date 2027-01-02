@@ -3559,15 +3559,88 @@ class ScopeTests(InsightFixture):
         self.commit("owner/repo", 9, ["Security"], reviewed_at="2026-02-01T09:00:00+00:00")
         self.assertEqual("NEXT_START named 2026-02-01", self.named()[1])
 
-    def test_a_review_recorded_late_for_a_day_before_the_last_listed_review_is_named_by_no_line(self) -> None:
-        # The stated limit: the period run again is what includes it.
+    def test_a_review_recorded_late_for_a_day_before_the_last_listed_one_names_the_period_to_run_again(self) -> None:
         self.commit("owner/repo", 7, ["Correctness"], reviewed_at="2026-02-20T09:00:00+00:00")
         self.recorded("primary", ("2026-02-01", "2026-02-28"))
-        expected = ["LAST_PERIOD named 2026-02-01 2026-02-28", "NEXT_START named 2026-03-01"]
-        self.commit("owner/repo", 8, ["Security"], reviewed_at="2026-02-19T09:00:00+00:00")
-        self.assertEqual(expected, self.named())
-        code, out, _ = self.run_main("report", "--start", "2026-03-01", "--repository-set", "primary")
-        self.assertEqual((0, False), (code, "GAP " in out), out)
+        complete = ["LAST_PERIOD named 2026-02-01 2026-02-28", "NEXT_START named 2026-03-01"]
+        self.assertEqual(complete, self.named())
+        for number in (8, 9):
+            self.commit("owner/repo", number, ["Security"], reviewed_at="2026-02-19T09:00:00+00:00")
+        self.assertEqual([*complete, "LATE_REVIEWS named 2026-02-01 2026-02-28 2"], self.named())
+        self.recorded("primary", ("2026-02-01", "2026-02-28"))
+        self.assertEqual(complete, self.named())
+
+    def test_a_review_recorded_after_its_report_is_named_once_a_later_report_passed_its_day(self) -> None:
+        # The state the offer of the day after a report left behind, and that of a report whose end was ahead.
+        self.today("2026-02-04")
+        self.commit("owner/repo", 7, ["Correctness"], reviewed_at="2026-01-31T09:00:00+00:00")
+        self.recorded("primary", ("2026-01-01", "2026-01-31"))
+        self.commit("owner/repo", 8, ["Security"], reviewed_at="2026-01-31T18:00:00+00:00")
+        self.assertEqual(["LAST_PERIOD named 2026-01-01 2026-01-31", "NEXT_START named 2026-01-31"], self.named())
+        self.recorded("primary", ("2026-02-01", "2026-02-03"))
+        passed = ["LAST_PERIOD named 2026-02-01 2026-02-03", "NEXT_START named 2026-02-04"]
+        late = "LATE_REVIEWS named 2026-01-01 2026-01-31 1"
+        self.assertEqual([*passed, late], self.named())
+        self.today("2026-02-03")
+        self.assertEqual([passed[0], "NOTHING_NEW named", late], self.named())
+        self.recorded("primary", ("2026-01-01", "2026-01-31"))
+        self.assertEqual([passed[0], "NOTHING_NEW named"], self.named())
+
+    def test_each_period_to_run_again_is_named_once_with_the_reviews_no_report_lists(self) -> None:
+        self.commit("owner/repo", 7, ["Correctness"], reviewed_at="2026-01-31T09:00:00+00:00")
+        self.recorded(
+            "primary", ("2026-01-15", "2026-01-31"), ("2026-02-10", "2026-02-28"), ("2026-01-01", "2026-01-31")
+        )
+        # In both January periods, in the days no report holds, before every period, and in February's.
+        for number, day in ((8, "2026-01-20"), (9, "2026-02-05"), (10, "2025-12-20"), (11, "2026-02-12")):
+            self.commit("owner/repo", number, ["Security"], reviewed_at=f"{day}T09:00:00+00:00")
+        self.recorded("primary", ("2026-03-01", "2026-03-04"))
+        self.assertEqual(
+            [
+                "LAST_PERIOD named 2026-03-01 2026-03-04",
+                "NEXT_START named 2026-03-05",
+                "LATE_REVIEWS named 2026-01-01 2026-01-31 1",
+                "LATE_REVIEWS named 2026-02-10 2026-02-28 1",
+            ],
+            self.named(),
+        )
+        # One report of the two that hold the day lists the review, so it is in a report.
+        self.recorded("primary", ("2026-01-15", "2026-01-31"))
+        self.assertEqual("LATE_REVIEWS named 2026-02-10 2026-02-28 1", self.named()[2])
+
+    def test_a_damaged_older_report_costs_the_late_reviews_line_alone_and_gives_its_reason(self) -> None:
+        self.recorded("primary", ("2026-01-01", "2026-01-31"), ("2026-02-01", "2026-02-28"))
+        path = self.summary / "primary" / "2026-01-01--2026-01-31" / "insights.json"
+        path.write_text("{}", encoding="utf-8")
+        self.assertEqual(
+            [
+                "LAST_PERIOD named 2026-02-01 2026-02-28",
+                "NEXT_START named 2026-03-01",
+                f"LATE_UNREADABLE named {path} is not a supported insights report",
+            ],
+            self.named(),
+        )
+
+    def test_a_report_whose_archive_is_absent_is_unreadable_never_nothing_new(self) -> None:
+        self.commit("owner/repo", 7, ["Correctness"], reviewed_at="2026-02-20T09:00:00+00:00")
+        self.recorded("primary", ("2026-02-01", "2026-03-05"))
+        self.assertEqual("NOTHING_NEW named", self.named()[1])
+        shutil.rmtree(self.archive)
+        lines = self.named()
+        self.assertEqual(2, len(lines), lines)
+        self.assertRegex(lines[1], "^PERIOD_UNREADABLE named .* was made from reviews of owner/repo, and the archive ")
+        reason = lines[1].removeprefix("PERIOD_UNREADABLE named ")
+        result = self.run_main("report", "--start", "2026-03-06", "--end", "2026-03-07", "--repository-set", "primary")
+        self.assertEqual((1, f"FAILED {reason}\n", ""), result)
+
+    def test_an_absent_folder_of_a_repository_the_scope_no_longer_holds_is_no_absent_archive(self) -> None:
+        self.commit("owner/other", 7, ["Correctness"], reviewed_at="2026-02-20T09:00:00+00:00")
+        self.recorded("both", ("2026-02-01", "2026-02-28"))
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["repository_sets"]["both"] = ["owner/repo"]
+        write_config(config, self.config_path)
+        shutil.rmtree(self.archive / "owner" / "other")
+        self.assertEqual("NEXT_START named 2026-03-01", self.named("--repository-set", "both")[1])
 
     def test_another_report_that_covers_a_later_review_s_day_is_the_one_the_next_start_follows(self) -> None:
         self.commit("owner/repo", 7, ["Correctness"], reviewed_at="2026-01-10T09:00:00+00:00")
@@ -3575,25 +3648,6 @@ class ScopeTests(InsightFixture):
         self.commit("owner/repo", 8, ["Security"], reviewed_at="2026-01-20T09:00:00+00:00")
         self.recorded("primary", ("2026-01-20", "2026-01-31"))
         self.assertEqual(["LAST_PERIOD named 2026-01-01 2026-02-28", "NEXT_START named 2026-02-01"], self.named())
-
-    def test_the_last_day_covered_is_the_latest_of_any_period_and_one_that_ends_before_it_is_not_read(self) -> None:
-        def period(start: str, end: str) -> review_synthesis.Period:
-            return review_synthesis.Period(date.fromisoformat(start), date.fromisoformat(end), Path(end))
-
-        covered = {
-            period("2026-01-01", "2026-03-31"): date(2026, 2, 10),
-            period("2026-01-01", "2026-02-28"): date(2026, 1, 15),
-            period("2026-01-01", "2026-02-10"): date(2026, 2, 10),
-        }
-        read: list[review_synthesis.Period] = []
-
-        def covers(found: review_synthesis.Period) -> date:
-            read.append(found)
-            return covered[found]
-
-        self.assertEqual(date(2026, 2, 10), ri.last_covered(list(covered)[::-1], covers))
-        self.assertEqual(list(covered)[:2], read)
-        self.assertIsNone(ri.last_covered([], covers))
 
     def test_an_unreadable_period_s_reason_is_printed_on_one_line(self) -> None:
         self.recorded("primary", ("2026-02-01", "2026-02-28"))
@@ -3609,7 +3663,7 @@ class ScopeTests(InsightFixture):
         write_config(config, self.config_path)
         for name, why in (("primary", "added to the set since"), ("both", "taken out of the set since")):
             with self.subTest(why):
-                self.assertEqual("NEXT_START named 2026-03-01", self.named("--repository-set", name)[1])
+                self.assertEqual(["NEXT_START named 2026-03-01"], self.named("--repository-set", name)[1:])
 
     def test_a_choice_whose_period_cannot_be_read_says_why_and_the_other_choice_is_still_printed(self) -> None:
         self.recorded("primary", ("2026-02-01", "2026-02-28"))
@@ -3808,6 +3862,14 @@ class ReportPeriodTests(InsightFixture):
                 self.assertEqual(
                     [("2026-01-01", "2026-01-31", {"Correctness": 1})], self.previous("2026-01-31--2026-02-03")
                 )
+
+    def test_a_report_is_compared_with_the_one_that_covers_the_latest_day_not_the_one_that_ends_last(self) -> None:
+        self.run_report("2026-01-01", "2026-01-31")
+        self.commit("owner/repo", 8, ["Security"], reviewed_at="2026-01-16T09:00:00+00:00")
+        self.commit("owner/repo", 9, ["Style"], reviewed_at="2026-01-22T09:00:00+00:00")
+        self.run_report("2026-01-16", "2026-01-20")
+        self.run_report("2026-01-21", "2026-02-03")
+        self.assertEqual([("2026-01-16", "2026-01-20", {"Security": 1})], self.previous("2026-01-21--2026-02-03"))
 
     def test_a_report_is_never_its_own_previous_period(self) -> None:
         # Its first day was reviewed after it was made, so it covers no day, its first one included.
