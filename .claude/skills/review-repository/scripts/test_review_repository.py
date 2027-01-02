@@ -428,6 +428,7 @@ PROFILE_SECTIONS = {
 # which tests/tools/test_reader_outputs.py holds to the readers' declared sources.
 READER_SOURCES = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
+    "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
     "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
     "skills/ejryan89-skill-core/scripts/frontmatter.py",
     "skills/ejryan89-skill-core/scripts/hidden_comments.py",

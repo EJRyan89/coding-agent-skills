@@ -241,9 +241,10 @@ class ScratchGitHub(GitHubClient):
             return super().get_pull_diff(repository, number)
         if self.diff is not None:
             return self.diff, 0
-        # No textconv or external diff a user configures: GitHub serves git's own diff.
+        # No textconv or external diff a user configures, and no replace ref: GitHub serves git's own diff.
         raw = git(
             self.server,
+            "--no-replace-objects",
             "diff",
             "--no-color",
             "--no-ext-diff",
@@ -269,7 +270,7 @@ class ScratchGitHub(GitHubClient):
     @override
     def get_merge_base(self, repository: str, base: str, head: str) -> str:
         self.merge_bases.append((repository, base, head))
-        return git_text(self.server, "merge-base", base, head).strip()
+        return git_text(self.server, "--no-replace-objects", "merge-base", base, head).strip()
 
     @override
     def get_file_blob(self, repository: str, commit: str, path: str, *, maximum: int) -> tuple[str, bytes | None]:
@@ -1624,6 +1625,53 @@ class AttributeTests(AdversarialFixture):
         self.assert_prepare_fails(
             r"GitHub's tarball of example/one@\w{12} is not the commit's exact tree: \"app/x\.py\" differ\..*"
         )
+
+
+class ReplacedObjectTests(AdversarialFixture):
+    """A checkout whose git reads another object in an object's place, by a replace ref, which a mirror clone fetches
+    with every other ref."""
+
+    PATH = "app/service.py"
+    HEAD = b"def total(items):\n    return max(items)\n"
+    KINDS: ClassVar = {"commit": "", "tree": "^{tree}", "blob": f":{PATH}"}
+
+    def replaced(self, kind: str) -> tuple[str, str]:
+        """The base and the head of a pull request that changes PATH, the head's `kind` replaced by the base's."""
+        for earlier in git_text(self.checkout, "replace", "--list").split():
+            git(self.checkout, "replace", "--delete", earlier)
+        base, head = self.pull_request({**BASE, self.PATH.encode(): ("100644", self.HEAD)})
+        mine, other = (git_text(self.checkout, "rev-parse", f"{commit}{self.KINDS[kind]}") for commit in (head, base))
+        git(self.checkout, "replace", mine, other)
+        self.assertNotEqual(self.HEAD, git(self.checkout, "show", f"{head}:{self.PATH}"), "git reads the replacement")
+        return base, head
+
+    def test_a_replaced_object_never_stands_in_for_the_head_s_own_source(self) -> None:
+        for kind in self.KINDS:
+            with self.subTest(replaced=kind):
+                _, head = self.replaced(kind)
+                ready = self.prepare()
+                source = ready["run"] / "source"
+                self.assertEqual(self.HEAD, source.joinpath(*self.PATH.split("/")).read_bytes())
+                found = review_runtime.search_source(
+                    self.checkout, source, "max\\(", repository=REPOSITORY, commit=head
+                )
+                self.assertEqual(([(self.PATH, "2", "    return max(items)")], False), found)
+                shutil.rmtree(ready["run"])
+
+    def test_a_replaced_object_never_changes_the_diff_read_from_the_checkout(self) -> None:
+        for kind in self.KINDS:
+            with self.subTest(replaced=kind):
+                base, head = self.replaced(kind)
+                pull = {"headRefOid": head, "baseRefOid": base}
+                text, _ = review_snapshot._checkout_diff(self.checkout, REPOSITORY, NUMBER, pull, self.services, "over")
+                self.assertIn("-    return sum(items)\n+    return max(items)\n", text)
+
+    def test_a_replaced_object_never_stands_in_for_a_reviewer_s_own_file(self) -> None:
+        for kind in self.KINDS:
+            with self.subTest(replaced=kind):
+                _, trusted = self.replaced(kind)
+                held = review_runtime._read_git_file(self.checkout, trusted, self.PATH, subprocess_runner)
+                self.assertEqual(self.HEAD, held)
 
 
 class SymbolicLinkTests(AdversarialFixture):

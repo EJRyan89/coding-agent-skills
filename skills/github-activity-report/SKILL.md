@@ -1,13 +1,13 @@
 ---
 name: github-activity-report
 description: "Report GitHub contributions in one organization month by month for a user, several users, or a team: pull requests authored and merged, commits, and reviews, optionally kept in a history file. Use it when asked what someone or a group contributed or reviewed over recent months."
-argument-hint: "ORG USER ... | --team SLUG [--months N] [--history PATH] [--metric METRIC]"
+argument-hint: "ORG (USER ... | --team SLUG) [--months N] [--history PATH] [--metric METRIC]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/github_activity_report.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/github_activity_report.py\" *)"]
 ---
 
 # GitHub activity report
 
-Produce a calendar-month contribution table in the GitHub organization `ORG`, covering the last `N` months (default 12, at most 36) and ending with the current, partial month, for one `USER`, several users, or the current members of the organization team `SLUG`. `ORG` and at least one user or a team are required; if either is missing, ask for it rather than guessing. Pass `--history` and `--metric` only when the user asks for them.
+Produce a calendar-month contribution table in the GitHub organization `ORG`, covering the last `N` months (default 12, at most 36) and ending with the current, partial month, for one `USER`, several users, or the current members of the organization team `SLUG`. `ORG` and at least one user or a team are required; if either is missing, ask for it rather than guessing. Pass `--history` and `--metric` only when the user asks for them. Refuse any option but `--team`, `--months`, `--history`, `--metric`, `--org`, and `--user` by name before running anything; `--org` and `--user` mean the name after them.
 
 ## Run
 

@@ -1,0 +1,20 @@
+{
+  "#4563 a type with a base": "class Foo(Base):",
+  "#4563 a record with a constructor": "public sealed record Person(string Name) : Entity(Name)",
+  "#4563 a generic function": "public async Task<T> GetAsync<T>(string key)",
+  "#4563 a tuple inside a type argument": "public async Task<(int Id, string Name)> GetAsync(string key)",
+  "#4896 a method that returns a tuple": "public (int a, int b) Split(string s)",
+  "#4896 a static method that returns a named tuple": "private static (string Name, int Count) Tally(IEnumerable<string> names)",
+  "#4896 an interface's method that returns a tuple": "(int Id, string Name) Find<T>(int id);",
+  "#4898 a PowerShell function": "function Get-Foo {",
+  "#4898 a PowerShell function with a scope": "function global:Get-Foo {",
+  "#4898 a MATLAB function with an output": "function out = foo(x)",
+  "#4898 a MATLAB function with several outputs": "function [a, b] = foo(x)",
+  "#4898 a routine's kind among the parameters": "public void map(Function mapper)",
+  "#4898 a name git cut": "function Get-FooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFooFoo",
+  "#4899 a Visual Basic class with a base": "Public Class Gate : Inherits List(Of String)",
+  "#4899 an exported template of a type": "export template <class T> requires (sizeof(T) > 4) struct Gate {",
+  "#4899 an exported template of a function": "export template <class T> requires (sizeof(T) > 4) T convert(T value)",
+  "#4899 a Swift protocol with its body": "protocol Gate { func open(id: Int) }",
+  "#4899 a Swift actor with its body": "actor Counter { func add(by: Int) {} }"
+}

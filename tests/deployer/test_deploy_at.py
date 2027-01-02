@@ -1751,6 +1751,16 @@ class DeployAtTests(DeployerTestCase):
         self.assertFalse(exported.exists())
         self.assertEqual({index / "index"}, {index_file for _, _, index_file in calls if index_file is not None})
 
+    def test_an_export_holds_the_commit_s_own_tree_whatever_replace_ref_stands_in_for_it(self) -> None:
+        self.commit_tree("replacement", {"skills/alpha/SKILL.md": "Another commit's text\n"})
+        git(self.source, "replace", self.release, git(self.source, "rev-parse", "replacement"))
+        skill = f"{self.release}:skills/alpha/SKILL.md"
+        self.assertEqual("Another commit's text", git(self.source, "show", skill), "git reads the replacement")
+        export = source_ref.export(self.source, self.release)
+        exported = (export / "tree" / "skills" / "alpha" / "SKILL.md").read_text(encoding="utf-8")
+        source_ref.remove(export)
+        self.assertEqual(git(self.source, "--no-replace-objects", "show", skill), exported.strip())
+
     def test_a_submodule_is_asked_for_its_attributes_with_a_slash_as_git_archive_asks(self) -> None:
         # A pattern for a folder, which only a path ending in a slash matches, reaches a submodule's entry too.
         git(self.source, "switch", "-q", "-c", "submodule")

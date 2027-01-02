@@ -489,7 +489,8 @@ def _shared_path_leads(
     head: str,
 ) -> SharedPathLeads:
     """The change's shared-path leads, from the files a reviewer is given whole: on an incremental re-review only those
-    changed since the last review, and never one the snapshot could not hold, whose function no reviewer can read.
+    changed since the last review, and never one of `gaps`, such as one the snapshot could not hold, whose function no
+    reviewer can read. A file the change adds is no caller the base already had, one of `gaps` too.
     Callers are searched as `source-search` searches the head: in the checkout's commit when the snapshot is lazy."""
 
     def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
@@ -499,7 +500,7 @@ def _shared_path_leads(
             raise SharedPathSearchError(str(exc)) from exc
 
     blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
-    added = {path for path, block in blocks.items() if adds_file(block)}
+    added = {path for path, entry in parsed.items() if adds_file(entry["block"])}
     return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search, held=held)
 
 
@@ -538,6 +539,7 @@ def _binary_facts(
         github = services.github
         return github_deletions(
             paths,
+            head=head,
             pull_commits=lambda: github.list_pull_commit_ids(review.repository, review.number),
             path_commits=lambda path: github.list_path_commit_ids(review.repository, head, path),
             removed_in=lambda commit: github.removed_paths(review.repository, commit),

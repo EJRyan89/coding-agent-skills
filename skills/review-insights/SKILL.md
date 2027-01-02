@@ -1,7 +1,7 @@
 ---
 name: review-insights
 description: "Analyze structured code-review findings and open flags for an explicit date range and repository set, and recommend guidance, reviewer, and analyzer changes. Use it when asked what reviews keep flagging, which findings were accepted or rejected, or what to change in review guidance."
-argument-hint: "START_DATE END_DATE [owner/repo ... | --repository-set NAME]"
+argument-hint: "[owner/repo ... | --repository-set NAME] --since DATE [--until DATE]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/review_insights.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/review_insights.py\" *)", "Agent", "AskUserQuestion"]
 ---
 
@@ -9,12 +9,14 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/review_insight
 
 Run the commands below exactly as shown; do not read the archive, the flag store, the synthesis input (unless step 2 has you follow the prompt yourself), or the scripts yourself, and never edit a report, a synthesis result, or a flag by hand. Commands print one fact per line and exit 0 on success; a last line `FAILED <reason>` is an expected failure to report.
 
-0. **Scope**, every time, before the range is asked for. When the user named repositories or a set, add their `--repository owner/repo` (repeatable) or `--repository-set NAME`, and it prints only that scope's period lines, as `named`:
+The user names repositories as `owner/repo` or one configured set as `--repository-set NAME`, and the days to analyze as `--since DATE` and `--until DATE`, the first and the last, both counted; words that say the same will do. Refuse any option but `--repository-set`, `--since`, `--until`, and `--repository`, which means the repository after it, by name before running anything. Two bare dates, the earlier form, mean the same as `--since` and `--until`: go on with them, and say once in your report that the range is now given as `--since DATE --until DATE`.
+
+0. **Scope**, every time, before the range is asked for. When the user named repositories or a set, add `--repository "<owner/repo>"` for each repository or `--repository-set "<name>"`, and it prints only that scope's period lines, as `named`:
    ```bash
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/review_insights.py" scope
    ```
    On `CURRENT_REPOSITORY <repo> set=<name or none>`, ask the user with AskUserQuestion whether to analyze `<repo>`, the directory they started in, or the `DEFAULT_SET <name> <repos>` line's set, offering them in that order; they can name other repositories or a set instead. Each is followed by its `SCOPE_ARGUMENTS current <arguments>` or `SCOPE_ARGUMENTS default <arguments>` line, which step 1 passes as printed for the one chosen. On `NO_CURRENT_REPOSITORY`, ask nothing and pass neither. After each `SCOPE_ARGUMENTS` line, and alone for a named scope, it prints `LAST_PERIOD <choice> <start> <end>`, the latest period that scope has a report for, and `NEXT_START <choice> <date>`, the day after it, or `NO_PERIOD <choice>` when it has none, where `<choice>` is `current`, `default`, or `named`.
-1. **Report.** Require an explicit inclusive ISO date range; never guess one. When asking for it, offer the chosen scope's `NEXT_START` date as the start, through today, so no days go unanalyzed. Pass the user's `--repository owner/repo` (repeatable) or `--repository-set NAME`, or the `SCOPE_ARGUMENTS` step 0 chose, or neither for the configured `review-insights` set:
+1. **Report.** The start is the user's, an ISO date; never guess one. When they gave none, ask for it, offering the chosen scope's `NEXT_START` date, so no days go unanalyzed. Pass the first day as `--start` and the last as `--end`, leaving `--end` out when they gave none: the range then runs through today. Pass the user's repositories or set as in step 0, or the `SCOPE_ARGUMENTS` step 0 chose, or neither for the configured `review-insights` set:
    ```bash
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/review_insights.py" report --start "<YYYY-MM-DD>" --end "<YYYY-MM-DD>"
    ```

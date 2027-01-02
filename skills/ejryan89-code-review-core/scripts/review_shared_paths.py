@@ -5,8 +5,9 @@ every deployment does, whether or not it uses the feature the change is for. `pr
 gives each to the reviewer whose scope holds it as a lead: a hunk of a file the change modifies, which keeps lines the
 base had, whose header names the function git found around it, one of whose added lines holds a word or an operator
 that adds behavior, and whose function's name another file the base already had also holds. A lead is never a
-verdict, and a change no lead names can still be ungated: a hunk whose header names no function, such as one in a
-language whose functions git does not find, or a function no other file names, is never a lead.
+verdict, and a change no lead names can still be ungated: a hunk whose header does not read as a function's
+declaration, such as one in a language whose functions git does not find, or a function no other file names, is never a
+lead.
 
 Every name, header, and path here is the pull request author's text, which the prompt quotes as JSON strings.
 """
@@ -69,47 +70,150 @@ NOT_A_NAME = frozenset(
         "with",
         "else",
         "elif",
+        "elseif",
+        "elsif",
+        "except",
         "when",
         "case",
         "class",
     }
 )
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# A SQL routine's header names it after its kind, perhaps schema-qualified and bracketed or quoted.
+# A word that stands before a parenthesis and is never the name a header declares, as written: a modifier, the keyword
+# of a group or of PowerShell's parameters, an operator C++ spells as a word, or one of SQL's. Written otherwise, as in
+# C#'s `Import(`, or after a function's keyword, as in Python's `def export(`, it is a name.
+RESERVED = frozenset(
+    {
+        *(
+            "abstract",
+            "const",
+            "default",
+            "export",
+            "extern",
+            "import",
+            "internal",
+            "let",
+            "override",
+            "private",
+            "protected",
+        ),
+        *("public", "readonly", "sealed", "static", "unsafe", "var", "virtual", "param", "Param"),
+        *("and", "not", "or"),
+        *("AND", "AS", "BY", "EXISTS", "FROM", "IN", "KEY", "NOT", "ON", "OR", "TABLE", "VALUES", "WHERE"),
+    }
+)
+FUNCTION_KEYWORD = re.compile(r"\b(?:def|fn|fun|func|function|sub)\s")
+# The modifiers C# lets stand before the parentheses of a tuple a method returns.
+TUPLE_MODIFIERS = frozenset(
+    {
+        *("abstract", "extern", "internal", "new", "override", "partial", "private", "protected", "public", "readonly"),
+        *("ref", "sealed", "static", "unsafe", "virtual"),
+    }
+)
+
+# A routine's name after its kind, whole: past its schema, its type, or a scope, perhaps bracketed or quoted, and with
+# the hyphens a PowerShell or a shell name holds.
+ROUTINE_NAME = (
+    r"(?:(?:\[[^\]]+\]|\"[^\"]+\"|`[^`]+`|[^\W\d]\w*)(?:\.|::|(?i:(?<=global)|(?<=local)|(?<=private)|(?<=script)):"
+    r"|:(?=\w+\s*\()))*+"
+    r"(?P<quote>[\[\"`])?(?P<name>[^\W\d]\w*+(?:-\w++)*+)(?(quote)[\]\"`])"
+)
+# The header of a SQL statement that creates or alters what it names, and of one that does so to a routine. Up to two
+# words stand between, such as `OR REPLACE`'s `TEMPORARY`; `ALTER TABLE Orders ENABLE TRIGGER` has more.
+SQL_STATEMENT = re.compile(r"(?:ALTER|CREATE)\s+\w", re.IGNORECASE)
 SQL_ROUTINE = re.compile(
-    r"\b(?:PROCEDURE|PROC|FUNCTION|TRIGGER)\s+((?:[\[\"`]?[^\W\d]\w*[\]\"`]?\.)*[\[\"`]?([^\W\d]\w*))",
+    r"(?:ALTER|CREATE)\s+(?:OR\s+(?:ALTER|REPLACE)\s+)?(?:DEFINER\s*=\s*\S+\s+)?(?:\w+\s+){0,2}?"
+    rf"(?:FUNCTION|PROC|PROCEDURE|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?{ROUTINE_NAME}(?=[\s(;]|\Z)",
+    re.IGNORECASE,
+)
+# A header that opens with a routine's kind, past JavaScript's modifiers, Pascal's `class`, or Fortran's type with an
+# argument, and past the outputs MATLAB writes before the name. What follows the name tells a declaration from prose
+# about a function.
+ROUTINE = re.compile(
+    r"(?:class\s+|(?:(?:async|declare|default|export)\s+)+"
+    r"|(?:\w+\s+)*?(?:character|class|complex|integer|logical|real|type)\s*\([^()]*\)\s*(?:\w+\s+)*?)?"
+    r"(?:FILTER|FUNCTION|PROC|PROCEDURE)\s+(?:(?:\w+|\[[^\]]*\])\s*=\s*(?=\w))?"
+    rf"{ROUTINE_NAME}\s*(?:\Z|[({{;:<#%]|(?<=\s)(?:--?\w|(?:AS|IS|RETURN)\b))",
     re.IGNORECASE,
 )
 
-# The header of a SQL statement that creates or alters what it names, whose words after that name are no declaration.
-SQL_STATEMENT = re.compile(r"\s*(?:ALTER|CREATE)\b", re.IGNORECASE)
+# The most bytes of a line git writes in a hunk header; it then trims the spaces the cut leaves at the end.
+GIT_HEADER_BYTES = 80
 
-# A type's name, qualified or not, and a type's declaration in what a header holds up to its first parenthesis, with the
-# lists before it taken out. A keyword that only declares a type does so whatever follows it, apart from a method Pascal
-# or Swift declares with `class` and C++'s `class Gate *make(int value)`. C's `struct`, `enum`, and `union` also stand
-# before the type a function returns, as in `struct node *new_node(int value)`, and `object` is also a C# type, so those
-# declare a type only before what can follow its name. Contextual words need a capital, as a variable's type may be one.
+# What a name holds, which the search for its callers reads as it is: no character that means another in an expression.
+NAME = re.compile(r"[^\W\d]\w*+(?:-\w++)*+")
+
+# What may stand before a function's parameters, once the lists and the specifiers' arguments before them are out:
+# words, perhaps qualified, and the marks of a pointer, a reference, a nullable type, or an annotation, then the name,
+# perhaps with Ruby's or Scala's mark. Any other mark opens a base, a body, a value, or a second declaration.
+DECLARATION = re.compile(
+    r"(?:\"[^\"]*\"|::|[\w\s$.@*&?^~#])*?(?<![\w$])\$?(?P<name>[^\W\d]\w*+)(?:[?!]?\s*|(?<=\w)=)\Z"
+)
+# A function that a name is given, as JavaScript writes one: the mark that gives it, then the function's keyword, an
+# arrow function's one parameter, or the parenthesis its parameters open with. An object's property is given one by a
+# colon, which a type's member also has, so only `async`, the keyword, or a body tells it.
+ASSIGNED = re.compile(
+    r"=\s*(?:(?:async\s+)?(?P<keyword>function)(?![\w$.])(?:\s*\*?\s*(?P<own>[\w$]++)\s*(?:[(<]|\Z))?"
+    r"|async\s+[\w$]++\s*=?\Z|(?P<waits>async\b\s*)?(?:[\w$]++\s*=>|(?:<[^()]*>\s*)?(?P<opens>\()))"
+)
+PROPERTY = re.compile(
+    r"\$?(?P<name>[^\W\d]\w*+)\s*:\s*(?:(?:async\s+)?function(?![\w$.])|async\s*\(|(?:async\s+)?[\w$]++\s*=>\s*\{"
+    r"|\((?:[^()]|\([^()]*\))*+\)[^=]*=>\s*\{)"
+)
+# What a function is given to: a name, past its modifiers, its decorators, a type before it, what it is a member of, and
+# the targets before it, perhaps with its own type.
+TARGET = re.compile(
+    r"(?:@[\w.$]++(?:\([^()]*\))?\s+)*(?P<words>(?:[\w$]++\s+)*(?:[\w$.]++(?:<[^()=]*>)?[\[\]?]*\s+)?)"
+    r"(?:[\w$.]++\s*=\s*)*(?:[\w$]++\.)*#?\$?(?P<name>[^\W\d]\w*+)[?!]?(?P<type>\s*:(?!:).*)?"
+)
+# The first of an arrow function's parameters, which tells it from a value's group where the parenthesis does not close.
+FIRST_PARAMETER = re.compile(r"\s*(?:\Z|[{\[]|\.{3}|[\w$]+\s*(?:,|\??\s*:|=(?![=>])))")
+# What stands for a module and not a name its callers write, as in `module.exports = (order) => {`.
+MODULE_NAMES = frozenset({"default", "exports"})
+# The declarator of a function pointer, or of a function that returns one, whose name is inside the parentheses, or as
+# much of it as git left, and the type before one that stands on the next line.
+POINTED_TYPE = re.compile(r"\b(?:bool|char|double|float|int|long|short|signed|unsigned|void)\s+\Z")
+POINTER = re.compile(r"\s*[*^&][\s*]*(?:const\b\s*)?\w*\s*(?:\)\s*(?:\(|\Z)|[(\[]|\Z)")
+
+# A type's declaration in what stands before a header's parameters, where no other rule refuses it. A keyword that only
+# declares a type does so whatever word follows it, apart from Swift's `class func` and C++'s
+# `class Gate *make(int value)`. C's `struct`, `enum`, and `union` also stand before the type a function returns, as in
+# `struct node *new_node(int value)`, so those declare a type only when its name ends the declaration. Haskell's
+# `instance` needs a capital, as a variable's type may be one.
 TYPE_NAME = r"[^\W\d][\w$.]*+(?:::[\w$]++)*+"
 TYPE_HEADER = re.compile(
-    r"(?<![\w@$.-])(?:(?:delegate|interface|record|trait|type|typealias|typedef)\s+\w"
-    rf"|class\s+(?!(?:constructor|destructor|func|function|operator|procedure|var)\b|{TYPE_NAME}\s*[*&])\w"
-    r"|(?:contract|extension|instance|newtype)\s+[A-Z]"
-    rf"|(?:enum|struct|union)\s+{TYPE_NAME}\s*"
-    r"(?:[(={]|:(?!:)|(?:derives|extends|final|implements|private|protected|where|with)\b)"
-    rf"|object\s*:(?!:)|object\s+{TYPE_NAME}\s*(?:\{{|:(?!:)|(?:extends|with)\b)"
-    r"|using\s+\w++\s*=)"
-    r"|@(?:implementation|interface|protocol)\b"
-    r"|=\s*(?:extern\s+|packed\s+)?(?:enum|interface|object|record|struct|union)\s*\("
-    r"|\A(?:data\s+[A-Z]|type\s*,|(?:default\s+|unsafe\s+)*impl\s)"
-    r"|(?i:\bCREATE\s+(?:OR\s+REPLACE\s+)?TYPE\b)"
+    r"(?<![\w@$.:-])(?:(?:delegate|record|trait|type|typedef)\s+\w"
+    rf"|class\s+(?!func\b|{TYPE_NAME}\s*[*&])\w|instance\s+[A-Z]|(?:enum|struct|union)\s+{TYPE_NAME}\s*\Z)"
+    r"|@(?:implementation|interface)\b"
 )
-# A header that opens with a type's keyword and a parenthesis: Go's group of types, OCaml's type parameters, Haskell's
-# constraint, MATLAB's attributes, or the receiver of C#'s and Scala's extensions.
-OPENING_TYPE = re.compile(r"\A(?:classdef|extension|instance|type)\s+\Z")
+# A header whose type's keyword stands right before a parenthesis: Go's group of types, OCaml's type parameters,
+# Haskell's constraint, MATLAB's attributes, the receiver of C#'s and Scala's extensions, or a delegate's tuple.
+OPENING_TYPE = re.compile(r"(?:\A(?:classdef|extension|instance|type)|\bdelegate)\s+\Z")
 # Visual Basic's generic type, whose type parameters stand in the header's first parentheses, and its delegate.
-VISUAL_BASIC_TYPE = re.compile(r"\b(?:Class|Interface|Structure)\s+\w+\s*\(\s*Of\b|\bDelegate\s+(?:Function|Sub)\b")
-# C's and C++'s specifiers whose parentheses hold an argument and come before what the header declares.
-SPECIFIERS = frozenset({"__attribute__", "__declspec", "alignas", "decltype"})
+VISUAL_BASIC_TYPE = re.compile(
+    r"\b(?:Class|Interface|Structure)\s+\w+\s*\(\s*(?:Of\b|O?\Z)|\bDelegate\s+(?:Function|Sub)\b"
+)
+# What no function's declaration holds before its name: a word of a statement, of a type's clause, or of SQL, in lower
+# or in upper case, as `Select` may be a type; an article or another word of prose, whose `A` may be a type where no
+# space stands before the parenthesis; an operator's keyword, whose operator is no name a caller writes, apart from
+# Kotlin's modifier; the parameters F# and OCaml write without parentheses; and nothing but a name past a dot, which
+# calls a method.
+STATEMENT_WORDS = (
+    "and|assert|await|by|case|delete|elif|else|exec|execute|extends|for|foreach|from|if|implements|in|insert|into|is"
+    "|join|not|or|permits|print|raise|return|select|throw|unless|until|when|where|while|with|yield"
+)
+NOT_A_DECLARATION = re.compile(
+    rf"(?<![\w$.@])(?:(?:{STATEMENT_WORDS}|{STATEMENT_WORDS.upper()}|a|an|of|that|the|to|As|The)\s+[\w$@\"]"
+    r"|operator\b(?!\s+(?:\w+\s+)*?fun\b))"
+    r"|\A(?:new\s|An?\s.*\s\Z|(?i:declare)\s+@|let\s+(?:(?:inline|internal|mutable|private|public|rec)\s+)*+\w+\s+\w"
+    r"|[\w$]+(?:\.[\w$]+)+\s*\Z)"
+)
+# A specifier, or an attribute, whose parentheses hold an argument and come before what the header declares.
+SPECIFIERS = frozenset({"__attribute__", "__declspec", "alignas", "decltype", "explicit"})
+# A tuple a C# method with no modifier returns, as an interface declares one.
+BARE_TUPLE = re.compile(r"\A\([^(),]*,[^()]*\)[?\[\]]*\s*(?=\w)")
+ATTRIBUTE = re.compile(r"@[\w.]+\s*\Z")
+TEMPLATE = re.compile(r"(?:export\s+)?template\b")
 # A bracket, or an arrow, whose `>` closes no list.
 BRACKET = re.compile(r"[-=]>|[()<>\[\]]")
 OPENERS = {")": "(", ">": "<", "]": "["}
@@ -151,15 +255,16 @@ class SearchError(Exception):
     """A caller search that could not finish."""
 
 
-def opens_an_argument(text: str, before: str, first: bool) -> bool:
-    """Whether the parenthesis after `before`, the text since the last list, holds a specifier's argument: one of
-    SPECIFIERS, Rust's `pub` where it opens the header, or a C++ template's constraint."""
+def opens_an_argument(text: str, before: str) -> bool:
+    """Whether the parenthesis after `before`, the text since the last list, comes before what the header declares: it
+    holds the argument of one of SPECIFIERS, of an attribute, or of Rust's `pub`, a C++ template's constraint, or a
+    tuple a C# method returns."""
     words = WORD.findall(before)
-    if words[-1:] and words[-1] in SPECIFIERS:
+    if (words[-1:] and words[-1] in SPECIFIERS) or ATTRIBUTE.search(before):
         return True
-    if text.startswith("template"):
+    if TEMPLATE.match(text):
         return words[-1:] == ["requires"] or before.strip() in {"&&", "||"}
-    return first and words == ["pub"]
+    return words == ["pub"] or (bool(words) and before[-1:].isspace() and TUPLE_MODIFIERS.issuperset(words))
 
 
 def split_at_parenthesis(text: str) -> tuple[str, str | None]:
@@ -175,7 +280,7 @@ def split_at_parenthesis(text: str) -> tuple[str, str | None]:
             if not opened:
                 part = text[start : match.start()]
                 if bracket == "(":
-                    if not opens_an_argument(text, part, not before):
+                    if not opens_an_argument(text, part):
                         return " ".join([*before, part]), text[match.end() :]
                     part = part[: part.rfind(WORD.findall(part)[-1])] if WORD.search(part) else ""
                 before.append(part)
@@ -190,29 +295,83 @@ def split_at_parenthesis(text: str) -> tuple[str, str | None]:
     return " ".join(before if opened else [*before, text[start:]]), None
 
 
+def opens_an_arrow(text: str, cut: bool, declared: bool) -> bool:
+    """Whether `text`, which follows a parenthesis a value opens with, goes on as an arrow function: its parameters
+    close before an arrow or its return type, or, where the header ends first and a `declared` variable takes the
+    value, the first of them is one."""
+    depth = 1
+    for match in re.finditer(r"[()]", text):
+        depth += 1 if match.group() == "(" else -1
+        if depth == 0 and not (cut and match.end() == len(text)):
+            return re.match(r"\s*(?:=>|:)", text[match.end() :]) is not None
+    return declared and FIRST_PARAMETER.match(text) is not None and (bool(text.strip()) or not cut)
+
+
+def assigned_name(header: str, cut: bool) -> tuple[bool, str | None]:
+    """Whether the header gives a value to a name, and the name when the value is a function. A function's own name is
+    known only inside it, so it counts only where a module takes the function."""
+    value = ASSIGNED.search(header)
+    if value is None:
+        member = PROPERTY.match(header)
+        return member is not None, member["name"] if member is not None else None
+    left = header[: value.start()].rstrip()
+    target = TARGET.fullmatch(left)
+    if target is None:
+        # A default stands past the mark that opens a function's parameters or a template's.
+        return "(" not in left and left.count("<") <= left.count(">"), None
+    if value["opens"]:
+        declared = re.search(r"\b(?:const|let|var)\s", target["words"]) is not None and target["type"] is None
+        if not opens_an_arrow(header[value.end() :], cut, declared or bool(value["waits"])):
+            return FUNCTION_KEYWORD.match(header) is None, None  # Ruby's `def total=(value)` is a method
+    whole = not cut or value.end() < len(header)
+    if TYPE_HEADER.search(target["words"] + "x") or NOT_A_DECLARATION.search(target["words"] + "x"):
+        return True, None
+    if target["name"] in MODULE_NAMES:
+        return True, value["own"] if whole else None
+    return True, target["name"] if whole or value["keyword"] is None or value["own"] else None
+
+
+def declared_name(header: str, cut: bool) -> str | None:
+    """The function a header names before its parameters, past a specifier's argument, a returned tuple, and a Go
+    method's receiver; None when what stands before them does not read as a function's declaration, or when git may have
+    cut what would tell."""
+    before, rest = split_at_parenthesis(BARE_TUPLE.sub("", header))
+    if WORD.findall(before)[-1:] == ["func"] and rest is not None and ")" in rest:
+        before, rest = split_at_parenthesis(rest.partition(")")[2])  # a Go method, whose receiver precedes its name
+    if rest is None or OPENING_TYPE.search(before):
+        return None
+    if TYPE_HEADER.search(before) or NOT_A_DECLARATION.search(before):
+        return None
+    if POINTER.match(rest) and not FUNCTION_KEYWORD.search(before):  # Python's `def total(*items` is no pointer
+        return None
+    if not rest.strip() and (POINTED_TYPE.search(before) or (cut and before[-1:].isspace())):
+        return None  # a function pointer's declarator may follow
+    declaration = DECLARATION.match(before)
+    return declaration["name"] if declaration is not None else None
+
+
 def function_name(header: str) -> str | None:
-    """The function a hunk header names: a SQL routine's name after its kind, else the last word before the header's
-    first parenthesis outside a type parameter list, past a specifier's argument and a Go method's receiver; None when
-    it names none, such as a type's header, whatever stands between its keyword, its name, and its body, a statement's,
-    or one git cut inside a type parameter list."""
-    before, rest = split_at_parenthesis(header)
-    routine = SQL_ROUTINE.search(header)
-    statement = routine is not None and SQL_STATEMENT.match(header) is not None
-    declared = before if rest is None else f"{before}("
-    if VISUAL_BASIC_TYPE.search(header) or (not statement and TYPE_HEADER.search(declared)):
+    """The function a hunk header names, whole: a routine's name after its kind, hyphens included, else the name before
+    the header's parameters. None when the header does not read as a function's declaration, such as a type's, whatever
+    its base, its constraints, or its body holds, or one git cut inside or before the name: a missing name costs a
+    reviewer a lead, and a wrong one sends them to other code. A statement or a line of prose gives none only where its
+    words or marks show it is one: a call on its own, such as `register(loader)`, and a short line of prose with a
+    parenthesis read as a declaration does, and give the word before the parenthesis."""
+    if VISUAL_BASIC_TYPE.search(header):
         return None
+    cut = len(header.encode(errors="replace")) >= GIT_HEADER_BYTES - 1
+    routine = SQL_ROUTINE.match(header) or ROUTINE.match(header)
+    name: str | None = None
     if routine is not None:
-        name = routine.group(2)
-    else:
-        if WORD.findall(before)[-1:] == ["func"] and rest is not None and ")" in rest:
-            before, rest = split_at_parenthesis(rest.partition(")")[2])  # a Go method, whose receiver precedes its name
-        words = WORD.findall(before)
-        if rest is None or not words or OPENING_TYPE.match(before):
-            return None
-        name = words[-1]
-    if name.casefold() in NOT_A_NAME or len(name) > MAX_NAME_CHARACTERS:
+        name = None if cut and routine.end("name") == len(header) else routine["name"]
+    elif not SQL_STATEMENT.match(header):
+        assigned, name = assigned_name(header, cut)
+        name = name if assigned else declared_name(header, cut)
+    if name is None or NAME.fullmatch(name) is None or len(name) > MAX_NAME_CHARACTERS:
         return None
-    return name
+    if name.casefold() in NOT_A_NAME:
+        return None
+    return None if name in RESERVED and not FUNCTION_KEYWORD.search(header) else name
 
 
 def adds_behavior(text: str) -> bool:
@@ -272,8 +431,10 @@ def hunks(path: str, block: str) -> list[Hunk]:
 
 
 def search_pattern(name: str) -> str:
-    """An extended regular expression matching `name` as a whole word; a name is letters, digits, and underscores."""
-    return f"(^|[^A-Za-z0-9_]){name}([^A-Za-z0-9_]|$)"
+    """An extended regular expression matching `name` as a whole word; a name is letters, digits, underscores, and
+    hyphens, and one that holds a hyphen does not end at another."""
+    other = "[^A-Za-z0-9_-]" if "-" in name else "[^A-Za-z0-9_]"
+    return f"(^|{other}){name}({other}|$)"
 
 
 def gather(
