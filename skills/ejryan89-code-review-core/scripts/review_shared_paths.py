@@ -4,10 +4,16 @@ A change that adds a condition, a return, or a write inside a function every dep
 every deployment does, whether or not it uses the feature the change is for. `prepare` finds such changes by rule and
 gives each to the reviewer whose scope holds it as a lead: a function the base had, in a file the change modifies, to
 which a hunk adds a line that holds a word or an operator that adds behavior, and whose name another file the base
-already had also holds. The function is the one git's hunk header names, until a line of the hunk that git would take as
-a header declares another. A lead is never a verdict, and a change no lead names can still be ungated: a line under no
-function's declaration git finds, as in a class whose methods are indented, or in a function the change renames or no
-other file names, gives none.
+already had also holds.
+
+The function is the one git's hunk header names, until a line of the hunk that git would take as a header declares
+another or declares none, or a decorator or an attribute stands at the left margin. A hunk whose header repeats the last
+such line read goes on from where that line's hunk ended. A comment or a preprocessor's line at the margin ends no
+function and is credited to none.
+
+A lead is never a verdict, and a change no lead names can still be ungated: a line under no function's declaration git
+finds, as in a class whose methods are indented or after a line of text at the margin, or in a function the change
+renames or no other file names, gives none.
 
 Every name, header, and path here is the pull request author's text, which the prompt quotes as JSON strings.
 """
@@ -17,7 +23,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -222,16 +228,48 @@ BRACKET = re.compile(r"[-=]>|[()<>\[\]]")
 OPENERS = {")": "(", ">": "<", "]": "["}
 
 
-# A line git takes as the header of the hunks after it, by the rule it applies where no attribute names a language.
+# A line git takes as the header of the hunks after it, by its rule where no attribute names a language.
 HEADER_LINE = re.compile(r"[A-Za-z_$]")
-# A comment or an attribute at the left margin, which stands before what it describes and not in the function above it.
-MARGIN_MARK = re.compile(r"#|//|/\*|--|<#|@|\[")
-# A preprocessor's line, which stands at the margin inside a function too.
-DIRECTIVE = re.compile(r"#(?:elif|else|endif|endregion|if|ifdef|ifndef|pragma|region)\b")
-# SQL's body can stand at the margin whole, so only these lines end a routine: a batch's end, the end of a quoted body,
-# a change of the delimiter, and a statement that defines or drops something.
-SQL_SUFFIX = ".sql"
-SQL_END = re.compile(r"(?:GO|DELIMITER|ALTER|CREATE|DROP)\b|\$|/\s*\Z", re.IGNORECASE)
+# A comment or a preprocessor's line at the left margin. It may stand inside a function or above the next one, so it
+# ends none and is credited to none.
+COMMENT = re.compile(r"#|//|/\*|--|<#")
+# A later line of a block comment that opens at the margin, where each starts with a star. SQL selects all columns so.
+COMMENT_STAR = re.compile(r" \*\s")
+# What opens a block of them, what ends it, and the suffixes of the files that hold one, where another language's
+# comment can look the same: a block comment, a macro of several lines, or an attribute written behind a comment's mark.
+C_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".m", ".mm"})
+COMMENT_BLOCKS = (
+    (re.compile(r"/\*(?!.*\*/)"), re.compile(r"\*/"), None),
+    (re.compile(r"<#(?!.*#>)"), re.compile(r"#>"), frozenset({".ps1", ".psm1"})),
+    (re.compile(r"--\[\[(?!.*\]\])"), re.compile(r"\]\]"), frozenset({".lua"})),
+    (re.compile(r"#\s*define\b.*\\\Z"), re.compile(r"(?<!\\)\Z"), C_SUFFIXES),
+    (re.compile(r"#!?\[(?!.*\])"), re.compile(r"\]"), frozenset({".php", ".rs"})),
+)
+# A decorator or an attribute at the margin, which stands above what it describes and not in the function before it.
+ATTRIBUTE_MARK = re.compile(r"[@\[]")
+# The suffixes of a file that holds SQL.
+SQL_SUFFIXES = frozenset(
+    {
+        *(".sql", ".tsql", ".ddl", ".mysql", ".prc", ".udf", ".psql", ".pgsql", ".plsql", ".pls", ".pck", ".pkb"),
+        *(".pks", ".plb", ".bdy", ".spc", ".fnc", ".trg", ".tpb", ".tps"),
+    }
+)
+# SQL's body can stand at the margin whole, so only these lines end a routine: a batch's end, a change of the delimiter,
+# a package's next routine, and a statement that defines or drops something other than a temporary table or its index.
+SQL_END = re.compile(r"(?:ALTER|CREATE|DELIMITER|DROP|GO)\b|(?:FUNCTION|PROC|PROCEDURE)\s|/\s*\Z", re.IGNORECASE)
+TEMPORARY_TABLE = re.compile(
+    r"(?:ALTER|CREATE|DROP)\s+(?:(?:LOCAL\s+)?TEMP(?:ORARY)?\s+TABLE\b"
+    r"|(?:TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?|(?:\w+\s+)*?INDEX\s+\S+\s+ON\s+)[\w.\[\"]*#)",
+    re.IGNORECASE,
+)
+# The mark PostgreSQL puts before and after a routine's body, where it opens one; and the end of the statement that
+# holds the body, which the second mark opens, perhaps with the routine's last clauses after it.
+QUOTE_OPENS = re.compile(r"(?:\A\s*|\bAS\s+)(\$(?:[A-Za-z_]\w*)?\$)", re.IGNORECASE)
+QUOTED_END = re.compile(
+    r"\$(?:[A-Za-z_]\w*)?\$\s*(?:;|(?:CALLED|COST|IMMUTABLE|LANGUAGE|LEAKPROOF|NOT|PARALLEL|ROWS|SECURITY|SET|STABLE"
+    r"|STRICT|VOLATILE|WINDOW)\b)|\ALANGUAGE\b[^;]*;",
+    re.IGNORECASE,
+)
 
 
 class Declaration(NamedTuple):
@@ -417,7 +455,9 @@ class _Walk:
     """The function each line of one file's diff block stands in, as its hunks are read in order."""
 
     def __init__(self, path: str, lines: Iterable[str]) -> None:
-        self.sql = path.lower().endswith(SQL_SUFFIX)
+        suffix = PurePosixPath(path).suffix.lower()
+        self.sql = suffix in SQL_SUFFIXES
+        self.comment_blocks = [(opens, end) for opens, end, files in COMMENT_BLOCKS if files is None or suffix in files]
         # The functions whose declaration the change takes out of the file, and may put back elsewhere or rewritten.
         self.removed = {
             function_name(as_header(line[1:])) for line in lines if line[:1] == "-" and self._ends(line[1:])
@@ -425,33 +465,69 @@ class _Walk:
         self.function: Declaration | None = None
         # The base file's last line that git would take as a header.
         self.base_header = ""
+        # What ends the comment the next line stands in, if it stands in one.
+        self.comment_end: re.Pattern[str] | None = None
+        # The mark that ends the SQL body the next line stands in, where a line read or a header opened it.
+        self.quote: str | None = None
 
     def _ends(self, text: str) -> bool:
         """Whether a line ends the function above it, and may declare the next."""
-        return (SQL_END if self.sql else HEADER_LINE).match(text) is not None
+        if self.sql:
+            return SQL_END.match(text) is not None and TEMPORARY_TABLE.match(text) is None
+        return HEADER_LINE.match(text) is not None
+
+    def _comments(self, text: str) -> bool:
+        """Whether the next line stands in a comment, or a preprocessor's line, that opens at the margin."""
+        if self.comment_end is not None:
+            if self.comment_end.search(text):
+                self.comment_end = None
+            return True
+        self.comment_end = next((end for opens, end in self.comment_blocks if opens.match(text)), None)
+        return COMMENT.match(text) is not None or (not self.sql and COMMENT_STAR.match(text) is not None)
+
+    def _ends_quoted(self, text: str) -> bool:
+        """Whether a routine whose body PostgreSQL quotes ends on the next line of SQL."""
+        rest = text
+        if self.quote is None:
+            if QUOTED_END.search(text):
+                return True
+            opens = QUOTE_OPENS.search(text)
+            if opens is None:
+                return False
+            self.quote, rest = opens[1], text[opens.end() :]
+        return self.quote in rest
+
+    def _declare(self, function: Declaration | None) -> None:
+        self.function = function
+        self.quote = None
 
     def start(self, header: str) -> None:
         """Starts a hunk. git takes its header from the base file, so one that repeats the last such line read stands
         where that line's hunk ended, in a function the change may have renamed or split."""
+        self.comment_end = None
         if header != self.base_header:
-            self.function = declaration(header)
             self.base_header = header
+            self._declare(declaration(header))
+            if self.sql and self._ends_quoted(header):
+                self.function = None
 
     def read(self, side: str, text: str) -> Declaration | None:
         """The function the next line of a hunk stands in, if the base had it."""
-        if self._ends(text):
-            header = as_header(text)
-            if side != "+":
-                self.base_header = header
-            if side != "-":
-                found = declaration(header)
-                new = side == "+" and found is not None and found.function not in self.removed
-                self.function = None if new else found
-        elif side != "-" and not self.sql and MARGIN_MARK.match(text):
-            if DIRECTIVE.match(text):
-                return None
+        ends = self._ends(text)
+        if ends and side != "+":
+            self.base_header = as_header(text)
+        if side == "-" or self._comments(text):
+            return None
+        if ends:
+            found = declaration(as_header(text))
+            new = side == "+" and found is not None and found.function not in self.removed
+            self._declare(None if new else found)
+        elif not self.sql and ATTRIBUTE_MARK.match(text):
             self.function = None
-        return self.function
+        function = self.function
+        if self.sql and self._ends_quoted(text):
+            self.function = None
+        return function
 
 
 def hunks(path: str, block: str) -> list[Hunk]:

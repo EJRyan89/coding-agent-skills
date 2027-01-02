@@ -923,15 +923,66 @@ def test_a_later_hunk_of_a_function_a_change_splits_is_credited_to_the_new_part(
 
 
 @pytest.mark.parametrize(
-    "mark", ["# if the order is late", "// if it is late", "/* if late", "-- if late", "<# if", "@given(a if b else c)"]
+    ("path", "above"),
+    [
+        ("orders.py", "# if the order is late"),
+        ("orders.ts", "// if it is late"),
+        ("orders.ts", "/* if late */"),
+        ("orders.py", "-- if late"),
+        ("orders.ps1", "<# if late #>"),
+        ("orders.rs", "#[cfg(late || early)]"),
+        ("orders.ts", "/**\n * Whether it is late, or not.\n */"),
+        ("orders.ts", "/*\n   if it is late\n*/"),
+        ("orders.ts", "/*\nif it is late\n*/"),
+        ("orders.ps1", "<#\n  .SYNOPSIS\n  if it is late\n#>"),
+        ("orders.lua", "--[[\n  if it is late\n]]"),
+        ("orders.rs", "#[cfg(\n    late || early\n)]"),
+        ("orders.c", "#define LATE(x) \\\n    ((x) ? 1 : 0)"),
+        ("orders.c", "#  define LATE(x) \\\n    ((x) ? 1 : \\\n    !early)"),
+        ("orders.py", "@given(a if b else c)"),
+        ("orders.py", "@given(\n    a if b else c,\n)"),
+        ("orders.cs", '[Obsolete("use if late")]'),
+        ("orders.cs", '[Obsolete(\n    "use if late")]'),
+    ],
 )
-def test_a_comment_or_a_decorator_at_the_margin_is_not_credited_to_the_function_before_it(mark: str) -> None:
-    above = (
-        f"@@ -10,5 +10,7 @@ {FIRST}\n     last(order)\n \n+{mark}\n+    or if it is not\n {SECOND}\n     step(order)\n"
-    )
-    assert credited(above) == []
-    kept = above.replace(f"+{mark}", f" {mark}")
-    assert credited(kept) == []
+def test_a_comment_or_an_attribute_above_the_next_function_is_not_credited_to_the_one_before(
+    path: str, above: str
+) -> None:
+    for side in "+ ":
+        lines = "".join(f"{side}{line}\n" for line in above.split("\n"))
+        block = f"@@ -10,5 +10,9 @@ {FIRST}\n     last(order)\n \n{lines} {SECOND}\n{GUARD}     step(order)\n"
+        start = 13 + above.count("\n") + 1
+        assert credited(block, path) == [("second", (start, start + 1))]
+
+
+def test_a_hunk_that_starts_inside_a_block_comment_credits_none_of_it() -> None:
+    block = f"@@ -10,3 +10,4 @@ {FIRST}\n  * Late.\n+ * Or if it is not.\n  */\n {SECOND}\n"
+    assert credited(block) == []
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# EU only, if late",
+        "// EU only, if late",
+        "-- EU only, if late",
+        "/* EU only, if late */",
+        "/*\nif late\n*/",
+        "<# if late #>",
+        *("#if EU", "#ifdef EU", "#elifdef EU", "#else", "#endif", "#pragma once", "#region Guards"),
+        *("#define LATE 1", "#undef LATE", "#error or not", "#warning or not", '#include "or.h"'),
+        *("#  ifdef EU", "# if EU", "#\tendif"),
+    ],
+)
+def test_a_comment_or_a_preprocessor_line_at_the_margin_in_a_body_ends_no_function(comment: str) -> None:
+    count = comment.count("\n") + 1
+    for side in "+ ":
+        lines = "".join(f"{side}{line}\n" for line in comment.split("\n"))
+        block = (
+            f"@@ -10,2 +10,9 @@ {FIRST}\n     step(order)\n{lines}{GUARD}     last(order)\n"
+            f"@@ -30,2 +40,4 @@ {FIRST}\n     step(order)\n{GUARD}     last(order)\n"
+        )
+        assert credited(block) == [("first", (11 + count, 12 + count, 41, 42))]
 
 
 def test_a_hunk_inside_a_decorator_an_earlier_hunk_opened_is_not_credited_to_the_function_before_it() -> None:
@@ -962,33 +1013,182 @@ def test_a_blank_line_whose_leading_space_was_trimmed_is_counted() -> None:
     assert credited(block) == [("first", (12, 13))]
 
 
-@pytest.mark.parametrize("directive", ["#if EU", "#ifdef EU", "#else", "#endif", "#pragma once", "#region Guards"])
-def test_a_preprocessor_line_at_the_margin_ends_no_function_and_is_credited_to_none(directive: str) -> None:
-    guard = "+    if (late)\n+        return 1;\n"
-    block = f"@@ -10,2 +10,5 @@ int first(int id)\n     step(id);\n+{directive}\n{guard}     last(id);\n"
-    assert credited(block, "orders.c") == [("first", (12, 13))]
-    alone = f"@@ -10,2 +10,3 @@ int first(int id)\n }}\n+{directive} && return\n int second(int id)\n"
-    assert credited(alone, "orders.c") == []
-
-
 CANCEL = "CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)"
 
 
-@pytest.mark.parametrize("path", ["orders.sql", "ORDERS.SQL"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        *("orders.sql", "ORDERS.SQL", "orders.tsql", "orders.ddl", "orders.mysql", "orders.prc", "orders.udf"),
+        *("orders.psql", "orders.pgsql", "orders.plsql", "orders.pls", "orders.pck", "orders.pkb", "orders.pks"),
+        *("orders.plb", "orders.bdy", "orders.spc", "orders.fnc", "orders.trg", "orders.tpb", "orders.tps"),
+    ],
+)
 def test_a_sql_body_at_the_margin_belongs_to_its_procedure(path: str) -> None:
-    guard = "+-- The region is closed.\n+IF @Region = 'EU'\n+RETURN;\n"
-    block = f"@@ -10,5 +10,8 @@ GO\n {CANCEL}\n AS\n BEGIN\n{guard} SELECT 1;\n END\n"
-    assert review_shared_paths.hunks(path, block) == [
-        review_shared_paths.Hunk(path, "CancelOrder", CANCEL, (13, 14, 15))
-    ]
+    guard = "+-- If the region is closed.\n+/*\n+or not\n+*/\n+IF @Region = 'EU'\n+RETURN;\n"
+    block = f"@@ -10,5 +10,11 @@ GO\n {CANCEL}\n AS\n BEGIN\n{guard} SELECT 1;\n END\n"
+    assert review_shared_paths.hunks(path, block) == [review_shared_paths.Hunk(path, "CancelOrder", CANCEL, (17, 18))]
 
 
 @pytest.mark.parametrize(
-    "end", ["GO", "go", "/", "$$ LANGUAGE plpgsql;", "DELIMITER ;", "DROP TABLE Old;", "CREATE TABLE New (Id int);"]
+    "end",
+    [
+        *("GO", "go", "/", "DELIMITER ;", "DROP TABLE Old;", "ALTER TABLE Old ADD Id int;"),
+        *("CREATE TABLE New (Id int);", "CREATE INDEX Ix ON New (Id);", "DROP PROCEDURE dbo.Old;"),
+        *("$$ LANGUAGE plpgsql;", "$$;", "$body$ LANGUAGE plpgsql;", "$$ STABLE LANGUAGE sql;"),
+        *("END; $$ LANGUAGE plpgsql;", "  $$;", "LANGUAGE plpgsql;"),
+    ],
 )
 def test_a_sql_procedure_ends_at_its_batch_s_end_or_the_next_definition(end: str) -> None:
     block = f"@@ -10,4 +10,5 @@ {CANCEL}\n SELECT 1;\n {end}\n+RETURN;\n SELECT 2;\n"
     assert credited(block, "orders.sql") == []
+
+
+OPEN = "CREATE FUNCTION is_open(id int) RETURNS int AS"
+
+
+@pytest.mark.parametrize("quote", ["$$", "  $$", "$body$", "$$ BEGIN", "$$ DECLARE late int;"])
+def test_the_mark_that_opens_a_quoted_sql_body_ends_no_routine_and_the_one_that_closes_it_does(quote: str) -> None:
+    guard = "+  IF closed THEN RETURN 0; END IF;\n"
+    for header in (OPEN, "CREATE FUNCTION is_open(id int)\n RETURNS int AS"):
+        declared, _, rest = header.partition("\n")
+        above = f"{rest}\n {quote}\n" if rest else f" {quote}\n"
+        body = f"@@ -10,4 +10,5 @@ {declared}\n{above} BEGIN\n{guard}   RETURN 1;\n"
+        line = 12 + header.count("\n")
+        assert credited(body, "orders.sql") == [("is_open", (line,))]
+    mark = quote.split()[0]
+    closed = f"@@ -10,4 +10,5 @@ {OPEN}\n {quote}\n END;\n {mark}\n LANGUAGE plpgsql\n+RETURN;\n"
+    assert credited(closed, "orders.sql") == []
+    opened = f"@@ -10,4 +10,5 @@ {OPEN} {mark}\n BEGIN\n END;\n {mark}\n+RETURN;\n"
+    assert credited(opened, "orders.sql") == []
+
+
+@pytest.mark.parametrize(
+    "line", ["  EXECUTE $q$ SELECT 1 $q$;", "  EXECUTE $q$", "  $q$;", "  IF $$debug = 1 THEN", "  PERFORM $$late$$;"]
+)
+def test_a_mark_inside_a_quoted_sql_body_ends_no_routine(line: str) -> None:
+    opened = "$$" if "$q$" in line else "$body$"
+    block = f"@@ -10,4 +10,5 @@ {OPEN} {opened}\n BEGIN\n {line}\n+  RETURN 0;\n END;\n"
+    assert credited(block, "orders.sql") == [("is_open", (12,))]
+
+
+def test_an_oracle_inquiry_directive_ends_no_routine() -> None:
+    inquiry = "   log($$PLSQL_UNIT, $$PLSQL_LINE);\n"
+    block = f"@@ -10,4 +10,5 @@ PROCEDURE cancel (id NUMBER) IS\n{inquiry}{inquiry}+  RETURN;\n END cancel;\n"
+    assert credited(block, "orders.pkb") == [("cancel", (12,))]
+
+
+def test_a_sql_line_that_starts_with_a_star_is_no_comment() -> None:
+    block = f"@@ -10,3 +10,4 @@ {CANCEL}\n SELECT\n+ * FROM dbo.Orders WHERE Id = @Id\n ORDER BY Id\n"
+    assert credited(block, "orders.sql") == [("CancelOrder", (11,))]
+
+
+@pytest.mark.parametrize(
+    ("path", "comment"),
+    [
+        *(
+            ("orders.py", "#[late,"),
+            ("orders.py", "#define LATE \\"),
+            ("orders.py", "--[[ late"),
+            ("orders.py", "<# late"),
+        ),
+        *(("orders.c", "#[late,"), ("orders.rs", "--[[ late"), ("orders.sql", "--[[ late"), ("orders.sql", "#[late,")),
+    ],
+)
+def test_a_comment_that_looks_like_another_language_s_block_hides_no_guard(path: str, comment: str) -> None:
+    header = CANCEL if path.endswith(".sql") else FIRST
+    block = f"@@ -10,2 +10,4 @@ {header}\n     step(order)\n+{comment}\n+    RETURN;\n     last(order)\n"
+    assert [lines for _, lines in credited(block, path)] == [(12,)]
+
+
+def test_a_sql_body_s_mark_is_read_afresh_for_each_routine() -> None:
+    block = (
+        f"@@ -10,3 +10,3 @@ GO\n {OPEN}\n $$\n BEGIN\n"
+        f"@@ -40,4 +40,5 @@ CREATE FUNCTION is_late(id int) RETURNS int AS\n $$\n BEGIN\n+  RETURN 1;\n END;\n"
+    )
+    assert credited(block, "orders.sql") == [("is_late", (42,))]
+
+
+def test_a_shell_s_own_process_id_ends_no_function() -> None:
+    block = "@@ -10,2 +10,3 @@ stop() {\n   kill $$;\n+  return 1\n   last\n"
+    assert credited(block, "stop.sh") == [("stop", (11,))]
+
+
+@pytest.mark.parametrize("line", ["[Id],", "@Region"])
+def test_a_sql_name_or_variable_at_the_margin_ends_no_routine(line: str) -> None:
+    block = f"@@ -10,3 +10,4 @@ {CANCEL}\n SELECT\n {line}\n+RETURN;\n SELECT 2;\n"
+    assert credited(block, "orders.sql") == [("CancelOrder", (12,))]
+
+
+def test_a_write_through_a_pointer_is_no_line_of_a_comment() -> None:
+    block = "@@ -10,2 +10,3 @@ int first(int id)\n  step(id);\n+ *count = late ? 1 : 2;\n  last(id);\n"
+    assert credited(block, "orders.c") == [("first", (11,))]
+
+
+def test_a_comment_a_hunk_leaves_open_hides_nothing_in_the_next() -> None:
+    header = "function first(order) {"
+    block = (
+        f"@@ -10,3 +10,3 @@ {header}\n     step(order);\n /*\n    late\n"
+        f"@@ -30,2 +30,3 @@ {header}\n     step(order);\n+    if (late) return;\n     last(order);\n"
+    )
+    assert credited(block, "orders.ts") == [("first", (31,))]
+
+
+def test_a_block_comment_that_closes_on_its_line_hides_nothing_after_it() -> None:
+    block = "@@ -10,2 +10,4 @@ function first(order)\n     step(order)\n+--[[ late ]]\n+    if late then return end\n"
+    assert credited(block, "orders.lua") == [("first", (12,))]
+
+
+def test_a_macro_goes_on_in_the_next_line_of_a_file_with_windows_line_ends() -> None:
+    macro = "+#define LATE(x) \\\r\n+    ((x) ? 1 : 0)\r\n"
+    block = f"@@ -10,2 +10,5 @@ int first(int id)\r\n     step(id);\r\n{macro}+    return 1;\r\n     last(id);\r\n"
+    assert credited(block, "orders.c") == [("first", (13,))]
+
+
+def test_a_sql_function_written_on_one_line_ends_with_it() -> None:
+    line = f"{OPEN} $$ SELECT CASE WHEN id > 0 THEN 1 END $$ LANGUAGE sql;"
+    block = f"@@ -10,2 +10,3 @@ GO\n-{line.replace('0', '1')}\n+{line}\n+RETURN;\n SELECT 2;\n"
+    assert credited(block, "orders.sql") == [("is_open", (10,))]
+    assert credited(f"@@ -12,1 +12,2 @@ {line}\n+RETURN;\n SELECT 2;\n", "orders.sql") == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        *("CREATE TABLE #t (Id int);", "create table #t (Id int);", "DROP TABLE #t;", "DROP TABLE IF EXISTS #t;"),
+        *("ALTER TABLE #t ADD Late int;", "DROP TABLE [#t];", "DROP TABLE tempdb..#t;", "CREATE TABLE ##t (Id int);"),
+        *("CREATE INDEX Ix ON #t (Id);", "CREATE UNIQUE CLUSTERED INDEX Ix ON #t (Id);", "DROP INDEX Ix ON #t;"),
+        *("CREATE TEMP TABLE t (id int);", "CREATE TEMPORARY TABLE IF NOT EXISTS t (id int);"),
+        *("CREATE LOCAL TEMPORARY TABLE t (id int);", "DROP TEMPORARY TABLE t;"),
+    ],
+)
+def test_a_temporary_table_at_the_margin_ends_no_sql_routine(statement: str) -> None:
+    block = f"@@ -10,4 +10,5 @@ GO\n {CANCEL}\n AS\n {statement}\n+RETURN;\n SELECT 2;\n"
+    assert credited(block, "orders.sql") == [("CancelOrder", (13,))]
+
+
+def test_a_sql_routine_that_reads_a_temporary_table_is_still_a_definition() -> None:
+    late = "CREATE PROCEDURE dbo.Late AS SELECT Id INTO #t FROM dbo.Orders;"
+    block = f"@@ -10,3 +10,4 @@ {CANCEL}\n SELECT 1;\n {late}\n+RETURN;\n SELECT 2;\n"
+    assert credited(block, "orders.sql") == [("Late", (12,))]
+
+
+@pytest.mark.parametrize(
+    "header", ["PROCEDURE late (id NUMBER) IS", "FUNCTION late (id NUMBER) RETURN NUMBER IS", "procedure late IS"]
+)
+def test_a_routine_of_a_package_body_at_the_margin_ends_the_one_before_it(header: str) -> None:
+    block = (
+        f"@@ -10,4 +10,5 @@ PROCEDURE cancel (id NUMBER) IS\n END cancel;\n {header}\n BEGIN\n+RETURN;\n END late;\n"
+    )
+    assert credited(block, "orders.pkb") == [("late", (13,))]
+
+
+def test_the_mark_of_a_file_with_no_last_line_end_is_counted_as_no_line() -> None:
+    block = (
+        f"@@ -10,2 +10,4 @@ {FIRST}\n     step(order)\n-    last(order)\n\\ No newline at end of file\n"
+        f"{GUARD}+    last(order)\n\\ No newline at end of file\n"
+    )
+    assert credited(block) == [("first", (11, 12, 13))]
 
 
 def test_a_sql_hunk_under_a_word_two_procedures_share_is_not_credited_to_the_first() -> None:

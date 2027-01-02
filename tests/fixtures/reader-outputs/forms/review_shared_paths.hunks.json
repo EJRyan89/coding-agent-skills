@@ -23,5 +23,44 @@
     "+    IF @Region = 'EU'",
     "+        RETURN;",
     "     SELECT @Total;"
+  ],
+  "#5102 a comment at the margin before a guard": [
+    "orders.py",
+    "@@ -10,3 +10,5 @@ def second(order):",
+    "     log(order)",
+    " # EU only",
+    "+    if not order.open:",
+    "+        return",
+    "     step(order)"
+  ],
+  "#5102 a macro removed in a function": [
+    "orders.c",
+    "@@ -10,2 +10,3 @@ int first(int id)",
+    " #undef MAX",
+    "+    if (late) return 1;",
+    "     last(id);"
+  ],
+  "#5102 a spaced preprocessor line in a function": [
+    "orders.c",
+    "@@ -10,2 +10,3 @@ int first(int id)",
+    " #  ifdef LATE",
+    "+    if (late) return 1;",
+    "     last(id);"
+  ],
+  "#5102 a guard in a PostgreSQL function": [
+    "cancel.sql",
+    "@@ -4,4 +4,5 @@ CREATE FUNCTION cancel_order(region text) RETURNS void LANGUAGE plpgsql AS",
+    " $$",
+    " BEGIN",
+    "   PERFORM 1;",
+    "+  IF region = 'EU' THEN RETURN; END IF;",
+    " END"
+  ],
+  "#5102 a guard in a .prc file": [
+    "CancelOrder.prc",
+    "@@ -2,2 +2,3 @@ CREATE PROCEDURE dbo.CancelOrder AS",
+    " BEGIN",
+    "     SET NOCOUNT ON;",
+    "+    IF @Region = 'EU' RETURN;"
   ]
 }

@@ -767,6 +767,44 @@ orders.py
 +@given(late or not late)
  def second(order):
      step(order)
+== a comment at the margin in a function, with a later hunk
+orders.py
+@@ -10,2 +10,5 @@ def first(order):
+     step(order)
++# Only where it is late, or not.
++    if late:
++        return
+     last(order)
+@@ -30,2 +33,4 @@ def first(order):
+     step(order)
++    if late:
++        return
+     last(order)
+== a block comment above the next function
+orders.ts
+@@ -10,3 +10,6 @@ function first(order) {
+ }
++/**
++ * Whether it is late, or not.
++ */
+ function second(order) {
+     step(order);
+== an attribute above the next function
+orders.cs
+@@ -10,3 +10,5 @@ void First(Order order)
+ }
++[Obsolete(
++    "use it if late")]
+ void Second(Order order)
+ {
+== a heredoc's text at the margin
+deploy.sh
+@@ -10,4 +10,5 @@ deploy() {
+   cat <<EOF
+ name: orders
+ EOF
++  if late; then return; fi
+   last
 == a hunk inside a decorator the hunk before opens
 orders.py
 @@ -10,3 +10,4 @@ def first(order):
@@ -787,6 +825,14 @@ orders.c
 +        return 1;
 +#endif
      last(id);
+== a macro defined in a function
+orders.c
+@@ -10,2 +10,5 @@ int first(int id)
+     step(id);
++#  define LATE(x) \
++    ((x) ? 1 : 0)
++    if (LATE(id)) return 1;
+     last(id);
 == a SQL body at the margin
 orders.sql
 @@ -10,4 +10,7 @@ GO
@@ -804,6 +850,55 @@ orders.sql
  GO
 +RETURN;
  SELECT 2;
+== a SQL statement that alters a table after a procedure
+orders.sql
+@@ -10,3 +10,4 @@ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)
+ SELECT 1;
+ ALTER TABLE dbo.Orders ADD Late int;
++RETURN;
+ SELECT 2;
+== a SQL body between two marks, and a statement after it
+orders.sql
+@@ -10,6 +10,8 @@ SELECT 1;
+ CREATE FUNCTION is_open(id int) RETURNS int AS
+ $$
+ BEGIN
++  IF id = 0 THEN RETURN 0; END IF;
+   EXECUTE $q$ SELECT 1 $q$;
++  RETURN 1;
+ END;
+ $$ LANGUAGE plpgsql;
++DELETE FROM orders;
+== temporary tables in a SQL procedure
+orders.sql
+@@ -10,5 +10,7 @@ GO
+ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)
+ AS
+ CREATE TABLE #late (Id int);
++IF @Region = 'EU'
+ DROP TABLE #late;
++RETURN;
+ SELECT 1;
+== two routines of an Oracle package
+orders.pkb
+@@ -10,5 +10,7 @@ PROCEDURE cancel (id NUMBER) IS
+ BEGIN
++  IF id = 0 THEN RETURN; END IF;
+ END cancel;
+ PROCEDURE late (id NUMBER) IS
+ BEGIN
++  IF id = 0 THEN RETURN; END IF;
+ END late;
+== a last line with no line end
+orders.py
+@@ -10,2 +10,4 @@ def first(order):
+     step(order)
+-    last(order)
+\ No newline at end of file
++    if late:
++        return
++    last(order)
+\ No newline at end of file
 """
 
 
