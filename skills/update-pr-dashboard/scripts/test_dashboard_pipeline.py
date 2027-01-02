@@ -381,7 +381,8 @@ class TrackerPipelineFixture(unittest.TestCase):
         self.root.mkdir()
         self.archive = self.root / "archive"
         self.dashboard = self.root / "dash board.md"
-        self.dashboard.write_text(f"# Mine\n{START}\nold rows\n{END}\nNotes stay.\n", encoding="utf-8")
+        # Bytes, so its lines end in line feeds on every platform, as the tests comparing its bytes read them.
+        self.dashboard.write_bytes(f"# Mine\n{START}\nold rows\n{END}\nNotes stay.\n".encode())
         self.input = self.root / "work" / "tracker input.json"
         self.github = FakeGitHub()
         self.flags_path = self.root / "flags" / "flags.json"
