@@ -113,7 +113,13 @@ def covered_briefs(fixture: Fixture) -> None:
     briefs_directory(fixture)
     marker = formatted(fixture, MARKER)
     head = (fixture.work / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
-    plan = {"head": head, "area": "infrastructure", "briefs": {"other": ["tools/sum.py"]}}
+    plan = {
+        "head": head,
+        "area": "infrastructure",
+        "briefs": {"other": ["tools/sum.py"]},
+        "questions": ["absence"],
+        "whole": True,
+    }
     marker.write_text(json.dumps(json.loads(marker.read_text(encoding="utf-8")) | plan), encoding="utf-8")
     write(formatted(fixture, REPORT), json.dumps({"brief": "other", "read": {"1": 2}}))
 

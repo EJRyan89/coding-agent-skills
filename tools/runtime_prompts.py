@@ -262,11 +262,11 @@ def review_repository(directory: Path) -> dict[str, str]:
 
 def audit_repository(directory: Path) -> dict[str, str]:
     """The brief of each audit a reader follows, built by the script's own brief writers from fixed inputs in place of
-    what git, gh, and the guidance record give a run: the release audit's and the rotation audit's for the deployer
-    area, the guidance audit's for Claude Code with the files the script names for it, and the twin sweep's for a fix
-    merged on its own and one a merge train landed. What an area or a runtime adds is the script's own, so a change to
-    it changes the sample; the fixed changes, pages, and fixes stand for a run's, and the commits read as <base-commit>
-    and <head-commit>."""
+    what git, gh, and the guidance record give a run: the release audit's, the rotation audit's, and a question
+    sweep's for the deployer area, the guidance audit's for Claude Code with the files the script names for it, and the
+    twin sweep's for a fix merged on its own and one a merge train landed. What an area or a runtime adds is the
+    script's own, so a change to it changes the sample; the fixed changes, pages, and fixes stand for a run's, and the
+    commits read as <base-commit> and <head-commit>."""
     try:
         module = audit_areas.load()
     except ImportError as exc:
@@ -299,6 +299,7 @@ def audit_repository(directory: Path) -> dict[str, str]:
             module.Part(1, 2),
             empty={"deployer/py.typed"},
         ),
+        "questions": module.sweep_brief(area, ["deploy.py"], head, module.AUDIT_QUESTIONS[:1]),
         "guidance": module.guidance_brief(
             "Claude Code", pages, module.subject_facts("claude-code", tracked), head, changelog
         ),
