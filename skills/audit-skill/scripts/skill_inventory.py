@@ -5575,6 +5575,37 @@ def script_facts(
         raise InputError(f"cannot read {posix(path)}: {python_refusal(exc)}") from exc
 
 
+class ScriptReadings:
+    """What `script_facts` read in each script, kept so that one several skills share, as ejryan89-skill-core's are,
+    is read once. A script's facts rest on its suffix, its text, and what its two lookups answer, so each reading is
+    kept with every answer it took, and a script of the same suffix and text takes it only where its own lookups give
+    the same answers. A script that is refused, or whose lookup raises, raises each time and keeps nothing."""
+
+    def __init__(self) -> None:
+        self._kept: dict[tuple[str, str], list[tuple[dict[tuple[str, str], object], ScriptFacts]]] = {}
+
+    def facts(self, path: Path, text: str, locate: exit_constants.Locate, reads: ModuleRead) -> ScriptFacts:
+        """What `script_facts` gives for the script, which a caller reads and never changes."""
+        lookups: dict[str, Callable[[str], object]] = {"locate": locate, "reads": reads}
+        kept = self._kept.setdefault((path.suffix, text), [])
+        for answers, facts in kept:
+            if all(lookups[lookup](dotted) == answer for (lookup, dotted), answer in answers.items()):
+                return facts
+        taken: dict[tuple[str, str], object] = {}
+
+        def located(dotted: str) -> exit_constants.ModuleConstants | None:
+            found = taken["locate", dotted] = locate(dotted)
+            return found
+
+        def read(dotted: str) -> bool:
+            found = taken["reads", dotted] = reads(dotted)
+            return found
+
+        facts = script_facts(path, text, located, read)
+        kept.append((taken, facts))
+        return facts
+
+
 def unread_script_facts(text: str, suffix: str) -> ScriptFacts:
     """What a script in a language the inventory does not read, one whose suffix is none of STATUS_SCRIPT_SUFFIXES,
     shows it prints and exits with. Where a line starts and what ends it are not read, so each status word its text
@@ -5689,7 +5720,10 @@ def named_scripts(
             resolved[name] = {place for place in places if place in scripts}
         return resolved[name]
 
-    every = {script for script in scripts if any(within(script, folder, strict=True) for folder in folders)}
+    def every() -> set[Path]:
+        """Every script of `folders`, listed only for a script that may reach any of them."""
+        return {script for script in scripts if any(within(script, folder, strict=True) for folder in folders)}
+
     found: set[Path] = set()
     if tree is None:
         for line in text_lines(text):
@@ -5700,7 +5734,7 @@ def named_scripts(
             names = [re.split(r"[\\/]", match.group(0).strip("\"'"))[-1] for match in SCRIPT_FILE.finditer(line)]
             named = {script for name in names for script in by_name(name)}
             if not named and SKILL_CORE in line:
-                return every | found  # a core script by a name the line builds may be any of them
+                return every() | found  # a core script by a name the line builds may be any of them
             found |= named
         return found
     docstrings = docstring_ids(tree)
@@ -5708,7 +5742,7 @@ def named_scripts(
         if isinstance(node, ast.Call) and last_name(node.func) in DYNAMIC_LOADS:
             given = node.args[0] if node.args else None
             if not (isinstance(given, ast.Constant) and isinstance(given.value, str)):
-                return every  # a module or a script by a name no string gives may be any of them
+                return every()  # a module or a script by a name no string gives may be any of them
             module = None if last_name(node.func) == "run_path" else module_path(path, folders, scripts, given.value)
             found |= set() if module is None else {module}
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
@@ -5983,7 +6017,7 @@ def stated_codes(path: Path, lines: list[str], codes: set[int], unread: bool = F
     ]
 
 
-def status_lines(folder: Path) -> list[str]:
+def status_lines(folder: Path, readings: ScriptReadings | None = None) -> list[str]:
     """Compare the status lines and exit codes a skill's Markdown names with what its scripts print and exit with.
 
     The scripts read are the skill's own, every script its commands run and the scripts beside it, and
@@ -5997,7 +6031,8 @@ def status_lines(folder: Path) -> list[str]:
     exit, sorted by script and line, by the script, its line, and the expression as written on one line, which are what
     to read by hand; UNEXPLAINED a line that a script the skill runs, its own or a repository tool, starts with a status
     word the Markdown never names; SCRIPT_MISSING a command naming a script that does not exist. A skill with no script
-    of its own that runs none has nothing else to compare.
+    of its own that runs none has nothing else to compare. A caller that compares several skills gives each the same
+    `readings`, so a script they share is read once; the lines are the same without it.
     """
     markdown = skill_markdown(folder)
     root = repository_root(folder)
@@ -6033,8 +6068,9 @@ def status_lines(folder: Path) -> list[str]:
     modules = python_constants(trees)
     reach = reached(starts, cores, trees, texts)
     unread: list[tuple[str, int, str]] = []
+    readings = ScriptReadings() if readings is None else readings
     for path, text in texts.items():
-        found = script_facts(
+        found = readings.facts(
             path, text, module_locator(path, cores, modules), module_reads(path, cores, trees, frozenset(packages))
         )
         if path in reach:  # only what the skill reaches prints or exits for it

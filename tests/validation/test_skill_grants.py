@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -724,6 +725,37 @@ class SkillGrantsFixtures(unittest.TestCase):
                 ],
                 status_line_problems(root, [root / "skills" / "reach" / "SKILL.md"]),
             )
+
+    def test_status_line_policy_reads_a_script_two_skills_reach_once_for_each_root(self) -> None:
+        # ejryan89-skill-core's scripts are read for every skill, so a run that read them again for each took most of
+        # its time there; a second root's run reads its own.
+        run = '---\nname: {0}\n---\n\n```bash\npython -B "${{CLAUDE_SKILL_DIR}}/scripts/widget.py"\n```\n\nRun it.\n'
+        read: list[str] = []
+        script_facts = skill_inventory.script_facts
+
+        def recording(path: Path, *given: Any) -> skill_inventory.ScriptFacts:
+            read.append(path.name)
+            return script_facts(path, *given)
+
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            for root in (Path(first), Path(second)):
+                write_fixture_tree(
+                    root,
+                    {
+                        "deploy-meta/one.json": "{}",
+                        "deploy-meta/two.json": "{}",
+                        "skills/ejryan89-skill-core/scripts/helper.py": "import json\n\nCODE = 3\n",
+                        "skills/one/scripts/widget.py": "import helper\n\nraise SystemExit(0)\n",
+                        "skills/one/SKILL.md": run.format("one"),
+                        "skills/two/scripts/widget.py": "import helper\n\nraise SystemExit(1)\n",
+                        "skills/two/SKILL.md": run.format("two"),
+                    },
+                )
+            with mock.patch.object(skill_inventory, "script_facts", recording):
+                for root in (Path(first), Path(second)):
+                    read.clear()
+                    self.assertEqual([], status_line_problems(root))
+                    self.assertEqual(["helper.py", "widget.py", "widget.py"], sorted(read))
 
     def test_a_suite_profile_names_only_the_words_its_owner_prints(self) -> None:
         # A suite profile whose condition audit-skill owns names audit-skill's words as the lines its script writes for
