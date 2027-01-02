@@ -1,12 +1,12 @@
 ---
 name: update-coding-agent-skills
 description: "Fast-forward the coding-agent-skills clone these skills were deployed from to origin/main, then redeploy every skill: at the latest release on origin/main by default, or at main on the main channel. Stops before a release that raises the major version (the minor version before 1.0.0) until the user passes --cross-major, and over a deployment the user pinned with deploy.py --at until the user passes --unpin."
-argument-hint: "[--channel release | main] [--cross-major] [--unpin]"
+argument-hint: "[--channel release|main] [--cross-major] [--unpin]"
 allowed-tools: ["Bash(bash \"${CLAUDE_SKILL_DIR}/scripts/update.sh\" *)", "PowerShell(bash \"${CLAUDE_SKILL_DIR}/scripts/update.sh\" *)"]
 disable-model-invocation: true
 ---
 
-Update the clone at `{{SOURCE_ROOT}}` and redeploy it. Fixes land on `main` and reach users at the next release tag, so by default the update follows releases: the release channel deploys the highest release tag on `origin/main`, a release marked as a pre-release included, with `deploy.py --at refs/tags/<tag>`, which pins the installation there until a later release. The main channel, which the user opts into with `UPDATE_CHANNEL=main` in the deployer's `configure` command or for one run with `--channel main`, deploys `main` itself. Either way the clone is fast-forwarded to `origin/main` and stays on `main`. Run the update script once, without piping it, through the Bash tool when there is one (in PowerShell, `bash` can be WSL's rather than Git Bash), and report what it printed. Pass after the configured channel each of `--channel <release or main>`, `--cross-major`, and `--unpin` that the user started the skill with, and nothing else.
+Update the clone at `{{SOURCE_ROOT}}` and redeploy it. The release channel deploys the highest release tag on `origin/main`, a release marked as a pre-release included. The main channel, which the user opts into with `UPDATE_CHANNEL=main` in the deployer's `configure` command or for one run with `--channel main`, deploys `main` itself. Run the update script once, without piping it, through the Bash tool when there is one (in PowerShell, `bash` can be WSL's rather than Git Bash), and report what it printed. Pass after the configured channel each of `--channel <release or main>`, `--cross-major`, and `--unpin` that the user started the skill with, and nothing else. Refuse any option but `--channel`, `--cross-major`, and `--unpin` by name before running anything.
 
 ```bash
 bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" "{{SOURCE_ROOT}}" "{{UPDATE_CHANNEL}}"

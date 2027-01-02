@@ -425,7 +425,13 @@ def _coverage(folder: Path) -> object:
     )
     marker = directory / audit_repository.BRIEFS_MARKER
     try:
-        plan = {"head": "0" * 40, "area": "deployer", "briefs": {"deployer": ["deploy.py"]}}
+        plan = {
+            "head": "0" * 40,
+            "area": "deployer",
+            "briefs": {"deployer": ["deploy.py"]},
+            "questions": ["absence"],
+            "whole": True,
+        }
         marker.write_text(json.dumps({"directory": directory.as_posix(), **plan}), encoding="utf-8")
         outcome = raised(
             audit_repository.AuditError,
