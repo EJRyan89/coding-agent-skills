@@ -5735,11 +5735,11 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
                 shutil.rmtree(work)
 
     def enter(self, entries: Any, text: str = "", name: str = "entering") -> dict[str, Any]:
-        """A plan whose condition gives `entries` as data and writes `text`, and its role's fields."""
+        """A plan whose condition gives `entries` as data and writes `text` with the line ends it has."""
         self.use_condition(
             "import os\nfrom pathlib import Path\n"
             f"Path(os.environ['CODE_REVIEW_CONDITION_ENTRIES']).write_text({json.dumps(entries)!r}, encoding='utf-8')\n"
-            f"Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT']).write_text({text!r}, encoding='utf-8')\n",
+            f"Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT']).write_bytes({text.encode()!r})\n",
             name,
         )
         return self.plan()
@@ -5776,9 +5776,9 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         role = self.compat(plan)
         self.assertEqual(["E1", "E2"], [given["id"] for given in role["entries"]["given"]])
         self.assertEqual(
-            "REFUSED x\nE9 UNTESTED src/A.cs:9 M9\n\nE1 UNTESTED src/A.cs:1 M1\n+ x\n\n"
-            "E2 UNTESTED src/A.cs:2 M2\n+ x\n",
-            Path(role["condition"]["file"]).read_text(encoding="utf-8"),
+            b"REFUSED x\nE9 UNTESTED src/A.cs:9 M9\n\nE1 UNTESTED src/A.cs:1 M1\n+ x\n\n"
+            b"E2 UNTESTED src/A.cs:2 M2\n+ x\n",
+            Path(role["condition"]["file"]).read_bytes(),
         )
         prompt = flat_text(self.prompt(plan, "compat-review"))
         self.assertIn(
@@ -5790,6 +5790,22 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         self.assertIn('"answers": [ {"entry": "<E1>"', prompt)
         for other in ("db-review", "csharp-review"):
             self.assertNotIn("`answers`", self.prompt(plan, other))
+
+    def test_a_script_that_ends_its_lines_as_windows_does_is_counted_and_joined_by_its_own_bytes(self) -> None:
+        # What a script writes through a text stream on Windows, and an entry that quotes a file with such lines.
+        quoting = {**self.entry(1), "text": "UNTESTED src/A.cs:1 M1\r\n+ x\r\n"}
+        plan = self.enter([quoting, self.entry(2)], "REFUSED x\r\nE9 UNTESTED src/A.cs:9 M9\r\n")
+        role = self.compat(plan)
+        self.assertEqual(
+            b"REFUSED x\r\nE9 UNTESTED src/A.cs:9 M9\r\n\nE1 UNTESTED src/A.cs:1 M1\r\n+ x\r\n\n"
+            b"E2 UNTESTED src/A.cs:2 M2\n+ x\n",
+            Path(role["condition"]["file"]).read_bytes(),
+        )
+        self.assertIn(
+            "The file holds the 38 bytes of its other lines, then all 2 entries the script found, each opening with "
+            "its ID, E1 to E2.",
+            flat_text(self.prompt(plan, "compat-review")),
+        )
 
     def test_a_condition_that_gives_no_entries_leaves_the_prompt_and_the_plan_without_them(self) -> None:
         self.use_condition(self.WRITING_CONDITION.format(exit=0), "writing")
