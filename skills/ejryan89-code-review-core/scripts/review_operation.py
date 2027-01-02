@@ -75,6 +75,22 @@ PULL_FIELDS = {
 }
 
 
+# A pull request's URL, as GitHub shows it; anything after its number, such as /files, is refused.
+PULL_URL = re.compile(r"(?ai:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
+PULL_URL_FORM = "https://github.com/<owner>/<repo>/pull/<number>"
+
+
+def pull_selector(argument: str) -> str:
+    """The owner/repo#number a pull request a user named stands for, given so or by its URL. An argument that is
+    neither is returned as it is, for parse_pull_selector to refuse; any other URL raises a ReviewOperationError."""
+    url = PULL_URL.fullmatch(argument)
+    if url is not None:
+        return f"{url.group(1)}#{url.group(2)}"
+    if argument.casefold().startswith(("http://", "https://")):
+        raise ReviewOperationError(f"{argument} is not a pull request URL; name one as {PULL_URL_FORM}")
+    return argument
+
+
 def parse_pull_selector(value: str) -> tuple[str, int]:
     refused = ReviewOperationError("Pull selector must be owner/repository#number")
     match = re.fullmatch(r"([^#]+)#([1-9][0-9]*)", READ.string(value, "pull selector"))
