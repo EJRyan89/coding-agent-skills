@@ -105,6 +105,8 @@ here and pinned there:
 - A `for` or `select` loop whose body is a `{ }` group rather than `do ... done`, arithmetic or not, which Bash reads,
   raises NotRead.
 - A function's name holding a tilde, as `~f () { :; }`, which Bash defines, is read as one Bash refuses (None).
+- A number too large for a descriptor right before a redirection, as `echo 2147483648>out`, is read as a word, as Bash
+  4 and later read it, where Bash 3.2 reads it as the redirection's descriptor.
 - A function whose last token is a here-document's operator, after its body as `f() { cat; } <<EOF` or inside it on
   its closing line as `f() { cat <<EOF; }`, ends on that operator's line, not on the delimiter line, since a
   here-document's body keeps no line of its own, though the body's lines belong to the function.
@@ -165,6 +167,8 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+import whole_number
+
 # Characters that end an unquoted word.
 METACHARACTERS = frozenset(" \t\r\n|&;()<>")
 # Why a word starting with a `#` right after a CR outside quotes is refused (Lexer.after_cr).
@@ -199,7 +203,11 @@ OPERATORS = (
 REDIRECTIONS = frozenset({"<", ">", ">>", ">|", "<>", "<&", ">&", "&>", "&>>", "<<", "<<-", "<<<"})
 HERE_DOCUMENTS = frozenset({"<<", "<<-"})
 # A word written right before a redirection that names the file descriptor it redirects, as 2 in 2>&1.
-DESCRIPTOR = re.compile(r"[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\}")
+DESCRIPTOR = re.compile(r"0*(?P<number>[0-9]{1,10})|\{[A-Za-z_][A-Za-z0-9_]*\}")
+# The largest number Bash reads as a descriptor; it reads a larger one before a redirection as a word.
+LARGEST_DESCRIPTOR = 2**31 - 1
+# The redirections whose target may be a descriptor's number, which Bash reads as the target whatever follows it.
+DUPLICATIONS = frozenset({"<&", ">&"})
 CASE_ENDS = frozenset({";;", ";&", ";;&"})
 # Words Bash reads as reserved at the start of a command, where each one that does not start a compound command is
 # refused. tests/tools/test_bash_syntax.py holds every word Bash's `compgen -k` prints to being one of these, refused
@@ -801,8 +809,9 @@ class Lexer:
                     return self.tokens
             else:
                 word = self.word(subscripts=self.command_start and not self.redirecting)
-                if self.peek() and self.peek() in "<>" and DESCRIPTOR.fullmatch(word.raw):
-                    self.descriptor, self.descriptor_line = word.raw, word.line
+                descriptor = self.descriptor_of(word)
+                if descriptor:
+                    self.descriptor, self.descriptor_line = descriptor, word.line
                 else:
                     self.case_word(word)
                     self.follow_word(word)
@@ -811,6 +820,23 @@ class Lexer:
             raise BashSyntaxError("a command substitution is not closed")
         self.read_here_documents()
         return self.tokens
+
+    def descriptor_of(self, word: Word) -> str:
+        """The descriptor Bash reads word, which ends at the index, as naming for the redirection right after it; ""
+        for none, as where word is the number a `>&` or `<&` duplicates, in `2>&1>out`."""
+        if not self.peek() or self.peek() not in "<>":
+            return ""
+        raw = word.raw.replace("\\\n", "")
+        match = DESCRIPTOR.fullmatch(raw)
+        if match is None:
+            return ""
+        number = match["number"]
+        if number is None:
+            return raw
+        last = self.tokens[-1] if self.tokens else None
+        duplicated = isinstance(last, Operator) and last.text in DUPLICATIONS
+        value = whole_number.parse(number)
+        return "" if duplicated or value is None or value > LARGEST_DESCRIPTOR else raw
 
     def comment(self) -> None:
         """Reads past the comment the `#` at the index starts, up to the newline that ends it."""
@@ -952,6 +978,8 @@ class Lexer:
             raise BashSyntaxError(f"{operator} names no delimiter")
         start = self.index
         delimiter = self.word()
+        if self.descriptor_of(delimiter):
+            raise BashSyntaxError(f"{operator} names no delimiter")
         raw = self.text[start : self.index]
         quoted = any(character in raw for character in "'\"\\")
         text = "".join(part.text for part in delimiter.parts)

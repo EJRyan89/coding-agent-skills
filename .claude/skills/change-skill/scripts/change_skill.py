@@ -17,18 +17,16 @@ declares. The reference is regenerated after a shipped skill's frontmatter or me
 repository skill's frontmatter changes, the runtime prompt samples after a file they are rendered from changes, the
 copies of audit-skill's rules after a rule file or a copy changes, and the reader output records after a file that
 decides what a recorded reader returns, or a record or its forms, changes.
-The audit is owed for each touched skill still present: always when a file of it outside its scripts, Markdown among
-its scripts, or an agent it declares changed; on a condition the agent judges when only its scripts did; and never for
-a suite alone. The runtime canary is owed for each present shipped skill that is new, changes a frontmatter key its
+The audit is owed for each touched skill still present: always when a file of it outside its scripts, Markdown among its
+scripts, or an agent it declares changed; on a condition the agent judges when only its scripts did; and never for a
+suite alone. The runtime canary is owed for each present shipped skill that is new, changes a frontmatter key its
 runtime adapter or grants read, changes the `${CLAUDE_SKILL_DIR}` paths it names its own files by, changes the metadata
 its agents, guidance, or declared runtime support come from or whether it is selectable, which decides whether it has a
-runtime adapter, or declares a changed agent; the evaluation for each
-skill with a review scenario, any scenario but a trigger one, whose skill_deps reach a touched skill; and the trigger
-evaluation for each present shipped skill the model may start whose description is new or changed, since the
-description is all the model reads when deciding whether to start it. Metadata that cannot be read, or whose
-skill_deps or agent_deps is not a list of names, may declare anything, so a gate it could decide is owed: the
-canary of a skill whose metadata cannot be read when an agent changed, and the evaluation of a skill whose reach
-holds one while any skill is touched.
+runtime adapter, or declares a changed agent; the evaluation for each skill with a review scenario, any scenario but a
+trigger one, whose skill_deps reach a touched skill; and the trigger evaluation for each present shipped skill the model
+may start whose description is new or changed. Metadata that cannot be read, or whose skill_deps or agent_deps is not a
+list of names, may declare anything, so a gate it could decide is owed: the canary of a skill whose metadata cannot be
+read when an agent changed, and the evaluation of a skill whose reach holds one while any skill is touched.
 
 Every line is one fact:
 

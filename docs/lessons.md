@@ -1988,7 +1988,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
-  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
+  by its name and its header, which the deployer's tree hash applies to a regular file, and
   `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
   `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A regression suite lists
   the checkout through the last two as well. A checkout's untracked files, which git lists sidecars among, are read

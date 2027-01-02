@@ -3,9 +3,9 @@ fails validation until every output it moved is written again and explained.
 
 Usage:
   python tools/reader_outputs.py           report each missing, stale, or extra record, each on a STALE <problem> line
-  python tools/reader_outputs.py --write   write every record again and remove the extra ones, printing a MOVED
-                                           <summary> line for each record it changed, then report each record still
-                                           not current on a STALE <problem> line
+  python tools/reader_outputs.py --write   write each record that differs again and remove the extra ones, printing a
+                                           MOVED <summary> line for each record it changed, then report each record
+                                           still not current on a STALE <problem> line
 
 Exit status:
   0  every record is current, with or without --write
@@ -658,7 +658,9 @@ def write(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[str]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--write", action="store_true", help="write every record again and remove the extra ones")
+    parser.add_argument(
+        "--write", action="store_true", help="write each record that differs again and remove the extra ones"
+    )
     parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     try:

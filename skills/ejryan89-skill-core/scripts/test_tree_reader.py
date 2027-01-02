@@ -1,6 +1,6 @@
-"""Regression tests for the one reader of a tree the .NET skills promise to read only inside: each call judges its path
-by its text and its links before touching it, refuses one leading outside the tree with nothing outside reached, and
-reads the rest as file_presence and dotnet_solution read them."""
+"""Regression tests for the one reader of a tree a skill promises to read only inside: each call judges its path by its
+text and its links before touching it, refuses one leading outside the tree with nothing outside reached, and reads the
+rest as file_presence and dotnet_solution read them."""
 
 from __future__ import annotations
 

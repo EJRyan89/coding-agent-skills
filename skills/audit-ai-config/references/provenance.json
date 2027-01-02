@@ -79,7 +79,7 @@
       },
       {
         "page": "https://code.claude.com/docs/en/memory",
-        "passage": "Every .md file under .claude/rules is discovered recursively; a rule is scoped to files by a paths frontmatter list of globs, rules without a paths field are loaded unconditionally, and the frontmatter is removed before a rule is loaded into context."
+        "passage": "Every .md file under .claude/rules is discovered recursively; a rule is scoped to files by the globs of its paths frontmatter, a YAML list or a comma-separated string, rules without a paths field are loaded unconditionally, and the frontmatter is removed before a rule is loaded into context."
       }
     ],
     "claude-settings": [

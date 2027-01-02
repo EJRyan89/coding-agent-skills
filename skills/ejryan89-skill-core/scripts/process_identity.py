@@ -40,8 +40,8 @@ from ctypes_bindings import ntdll as _ntdll
 from typed_fields import FieldReader
 
 # Where Linux reports each process: /proc/<pid>/stat, whose fields after the command name, in parentheses, start with
-# the state and hold the start time, in clock ticks since boot, as the twentieth (field 22 of the whole line). It is
-# ejryan89-skill-core's one reader of /proc: job_tree imports PROC, ENDED_STATES, and stat_fields from here.
+# the state and hold the start time, in clock ticks since boot, as the twentieth (field 22 of the whole line). job_tree,
+# which lists a group's processes there, imports PROC, ENDED_STATES, and stat_fields from here.
 PROC = Path("/proc")
 STAT_START_TIME = 19
 # The states of a process that has ended: a zombie waits only to be reaped by its parent, and a dead one is going.

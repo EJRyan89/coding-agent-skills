@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import dataclasses
 import errno
+import functools
 import io
 import os
 import re
@@ -12,7 +14,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 from unittest import mock
 
 import pytest
@@ -26,7 +28,6 @@ import csharp_layout as layout
 import dotnet_format_targets as targets
 import dotnet_solution
 import tree_reader
-import whole_number
 from flat_text import flat_text
 from test_dotnet_format_targets import link_folder, recording_reaches, remove_link
 from test_folder_walk import reached
@@ -83,6 +84,26 @@ def recording_paths(*methods: str) -> Iterator[list[str]]:
         for method in methods:
             stack.enter_context(mock.patch.object(Path, method, recording(getattr(Path, method))))
         yield touched
+
+
+GLOBAL_CONFIG_FILE = "it is a global analyzer config, where a [*.cs] section applies to no file"
+CHANGED_SINCE_READ = "it changed after this run read it, so it is left as it now is"
+
+
+@contextlib.contextmanager
+def during_the_first_write(change: Callable[[], object]) -> Iterator[None]:
+    """Make `change` once, as another program would, while the run writes its first file's copy to disk."""
+    synced = os.fsync
+    pending = [change]
+
+    def sync(descriptor: int) -> None:
+        while pending:
+            pending.pop()()
+        synced(descriptor)
+
+    with mock.patch.object(os, "fsync", side_effect=sync):
+        yield
+    assert not pending, "the run wrote no file, so the change was never made"
 
 
 def source(*lines: str) -> str:
@@ -607,10 +628,10 @@ class FileTests(unittest.TestCase):
         replace = atomic_file.replace_bytes
         full = OSError(28, "No space left on device")
 
-        def failing_on_b(path: Path, data: bytes, *, mode: int) -> None:
+        def failing_on_b(path: Path, data: bytes, *, mode: int, check: Callable[[], object]) -> None:
             if path.name == "B.cs":
                 raise full
-            replace(path, data, mode=mode)
+            replace(path, data, mode=mode, check=check)
 
         with mock.patch.object(layout, "replace_bytes", side_effect=failing_on_b):
             status, lines = self.main(
@@ -623,6 +644,150 @@ class FileTests(unittest.TestCase):
         self.assertEqual(b"#region A\n\n#endregion\n", (self.root / "A.cs").read_bytes())
         self.assertEqual(original, (self.root / "B.cs").read_bytes())
         self.assertEqual(original, (self.root / "C.cs").read_bytes())
+
+    def test_a_fix_keeps_what_another_program_saved_after_the_file_was_read(self) -> None:
+        original, fixed = b"#region A\n\n#endregion A\n", b"#region A\n\n#endregion\n"
+        saved = original + b"// saved by the IDE\n"
+        names = ("A.cs", "B.cs", "C.cs")
+        # The first file changes while its own copy is ready, and the second while the one before it is written.
+        for victim, fixes in (("A.cs", ("B.cs", "C.cs")), ("B.cs", ("A.cs", "C.cs"))):
+            with self.subTest(victim=victim):
+                for name in names:
+                    (self.root / name).write_bytes(original)
+                changed = self.root / victim
+                with during_the_first_write(functools.partial(changed.write_bytes, saved)):
+                    status, lines = self.main(
+                        "check", "--repo-root", str(self.root), "--file-list", str(self.file_list(*names)), "--fix"
+                    )
+                self.assertEqual(1, status, "a file left unfixed is a finding")
+                expected = [
+                    ["REFUSED", name, CHANGED_SINCE_READ]
+                    if name == victim
+                    else ["FIXED", name, "3", "endregion-description"]
+                    for name in names
+                ]
+                self.assertEqual([*expected, ["SUMMARY", "0", "0", "-"]], lines)
+                self.assertEqual(saved, changed.read_bytes())
+                self.assertEqual([fixed, fixed], [(self.root / name).read_bytes() for name in fixes])
+                self.assertEqual([*names, "files.txt"], sorted(path.name for path in self.root.iterdir()))
+
+    def test_a_changed_file_is_given_no_violation_read_before_the_change(self) -> None:
+        # The region closes outside the class, which no fix moves, so what was read still holds a violation.
+        for name in ("A.cs", "B.cs"):
+            (self.root / name).write_bytes(b"class A\n{\n#region A\n}\n#endregion A\n")
+        with during_the_first_write(functools.partial((self.root / "B.cs").write_bytes, b"class B;\n")):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("A.cs", "B.cs")), "--fix"
+            )
+        self.assertEqual(1, status)
+        self.assertIn(["REFUSED", "B.cs", CHANGED_SINCE_READ], lines)
+        self.assertEqual([["VIOLATION", "A.cs"]], [line[:2] for line in lines if line[0] == "VIOLATION"])
+        self.assertEqual(["SUMMARY", "1", "1", "region-scope"], lines[-1])
+
+    def test_a_fix_never_brings_back_a_file_removed_after_it_was_read(self) -> None:
+        for name in ("A.cs", "B.cs"):
+            (self.root / name).write_bytes(b"#region A\n\n#endregion A\n")
+        with during_the_first_write((self.root / "B.cs").unlink):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("A.cs", "B.cs")), "--fix"
+            )
+        self.assertEqual((1, ["REFUSED", "B.cs", CHANGED_SINCE_READ]), (status, lines[1]))
+        self.assertEqual(["A.cs", "files.txt"], sorted(path.name for path in self.root.iterdir()))
+
+    def test_a_fix_over_the_same_bytes_saved_again_is_written(self) -> None:
+        original = b"#region A\n\n#endregion A\n"
+        for name in ("A.cs", "B.cs"):
+            (self.root / name).write_bytes(original)
+
+        def save_again() -> None:
+            (self.root / "B.cs").write_bytes(original)
+            os.utime(self.root / "B.cs", (1, 1))
+
+        with during_the_first_write(save_again):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("A.cs", "B.cs")), "--fix"
+            )
+        self.assertEqual((0, ["FIXED", "FIXED", "SUMMARY"]), (status, [line[0] for line in lines]))
+        self.assertEqual(b"#region A\n\n#endregion\n", (self.root / "B.cs").read_bytes())
+
+    def test_a_folder_in_the_place_of_a_file_read_before_ends_the_fix_and_is_kept(self) -> None:
+        for name in ("A.cs", "B.cs", "C.cs"):
+            (self.root / name).write_bytes(b"#region A\n\n#endregion A\n")
+        folder = self.root / "B.cs"
+
+        def replace_with_a_folder() -> None:
+            folder.unlink()
+            folder.mkdir()
+            (folder / "kept.txt").write_bytes(b"kept")
+
+        with during_the_first_write(replace_with_a_folder):
+            status, lines = self.main(
+                "check",
+                "--repo-root",
+                str(self.root),
+                "--file-list",
+                str(self.file_list("A.cs", "B.cs", "C.cs")),
+                "--fix",
+            )
+        self.assertEqual((1, ["FIXED", "A.cs"]), (status, lines[0][:2]))
+        self.assertEqual(2, len(lines))
+        self.assertTrue(lines[1][0].startswith(f"FAILED {folder} "), lines[1])
+        self.assertEqual(b"kept", (folder / "kept.txt").read_bytes())
+        self.assertEqual(b"#region A\n\n#endregion A\n", (self.root / "C.cs").read_bytes())
+
+    @LINKABLE
+    def test_a_link_in_the_place_of_a_file_read_before_is_kept_and_never_written_through(self) -> None:
+        original = b"#region A\n\n#endregion A\n"
+        outside = outside_directory(self)
+        for place in (self.root, outside):
+            for holds in (original, b"// another file\n"):
+                with self.subTest(outside=place == outside, same_bytes=holds == original):
+                    target = place / "Target.cs"
+                    target.write_bytes(holds)
+                    link = self.root / "B.cs"
+                    link.unlink(missing_ok=True)
+                    for name in ("A.cs", "B.cs"):
+                        (self.root / name).write_bytes(original)
+
+                    def replace_with_a_link(link: Path = link, target: Path = target) -> None:
+                        link.unlink()
+                        link.symlink_to(target)
+
+                    with during_the_first_write(replace_with_a_link):
+                        status, lines = self.main(
+                            "check",
+                            "--repo-root",
+                            str(self.root),
+                            "--file-list",
+                            str(self.file_list("A.cs", "B.cs")),
+                            "--fix",
+                        )
+                    self.assertEqual((1, ["REFUSED", "B.cs", CHANGED_SINCE_READ]), (status, lines[1]))
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(holds, target.read_bytes())
+
+    def test_a_file_another_process_holds_as_it_is_compared_is_waited_for(self) -> None:
+        # Windows refuses an open of a file another process holds without sharing it, for a moment.
+        fixable = self.root / "Fixable.cs"
+        fixable.write_bytes(b"#region A\n\n#endregion A\n")
+        contents = tree_reader.TreeReader.contents
+        denied = PermissionError(13, "Permission denied")
+        reads: list[Path] = []
+
+        def held_at_the_second_read(reader: tree_reader.TreeReader, path: Path) -> bytes:
+            reads.append(path)
+            if len(reads) == 2:
+                raise dotnet_solution.FileRefused(path, "Permission denied", denied)
+            return contents(reader, path)
+
+        with (
+            mock.patch.object(tree_reader.TreeReader, "contents", held_at_the_second_read),
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", (0.0,)),
+        ):
+            status, lines = self.main(
+                "check", "--repo-root", str(self.root), "--file-list", str(self.file_list("Fixable.cs")), "--fix"
+            )
+        self.assertEqual((0, "FIXED", 3), (status, lines[0][0], len(reads)))
 
     def test_a_fix_keeps_a_lone_surrogate_a_file_with_a_byte_order_mark_holds(self) -> None:
         # The bytes ED A0 80 encode U+D800, which only surrogatepass reads and writes back.
@@ -1172,6 +1337,48 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertTrue(layout.AnalyzerConfig(Path("src/.GlobalConfig"), {}, []).named_global)
 
+    def test_apply_adds_nothing_to_a_global_config_and_a_second_run_says_the_same(self) -> None:
+        config = self.root / ".editorconfig"
+        original = b"is_global = true\ndotnet_diagnostic.CA1822.severity = warning\n"
+        config.write_bytes(original)
+        for run in ("first", "second"):
+            with self.subTest(run=run):
+                status, grouped = self.run_config("--apply")
+                self.assertEqual(1, status, "the settings are still missing")
+                self.assertEqual([[".editorconfig", GLOBAL_CONFIG_FILE]], grouped["REFUSED"])
+                self.assertNotIn("ADDED", grouped)
+                self.assertEqual(original, config.read_bytes())
+
+    def test_apply_adds_to_an_ordinary_editorconfig_beside_a_global_one(self) -> None:
+        (self.root / ".editorconfig").write_bytes(b"is_global = true\n")
+        nested = self.root / "src" / ".editorconfig"
+        nested.write_bytes(b"[*.cs]\nindent_size = 4\n")
+        for names, refused in (
+            (("src/App/Program.cs",), None),
+            (("src/App/Program.cs", "tools/Tool.cs"), [[".editorconfig", GLOBAL_CONFIG_FILE]]),
+        ):
+            with self.subTest(names=names):
+                nested.write_bytes(b"[*.cs]\nindent_size = 4\n")
+                self.changed(*names)
+                status, grouped = self.run_config("--apply")
+                self.assertEqual(0 if refused is None else 1, status)
+                self.assertEqual(refused, grouped.get("REFUSED"))
+                self.assertEqual({"src/.editorconfig"}, {target for target, _, _ in grouped["ADDED"]})
+                self.assertEqual(len(layout.SETTINGS), len(grouped["ADDED"]))
+                self.assertEqual(b"is_global = true\n", (self.root / ".editorconfig").read_bytes())
+                self.changed("src/App/Program.cs")
+                self.assertEqual({"present"}, set(self.states(self.config()).values()))
+
+    def test_apply_adds_to_an_editorconfig_that_sets_is_global_only_in_a_section(self) -> None:
+        # The compiler reads is_global in the preamble alone, so this is an ordinary .editorconfig.
+        config = self.root / ".editorconfig"
+        config.write_bytes(b"[*.md]\nis_global = true\n")
+        self.assertEqual({".editorconfig"}, {target for target, _, _ in self.added()})
+        self.assertEqual({"present"}, set(self.states(self.config()).values()))
+        written = config.read_bytes()
+        self.assertEqual([], self.config("--apply").get("ADDED", []))
+        self.assertEqual(written, config.read_bytes())
+
     def test_a_global_configs_section_applies_only_to_the_file_whose_absolute_path_it_names(self) -> None:
         program = (self.root / "src" / "App" / "Program.cs").as_posix()
         (self.root / ".globalconfig").write_text(
@@ -1201,6 +1408,44 @@ class ConfigTests(unittest.TestCase):
         nested.write_text("root = true\n\n[*.cs]\nindent_size = 4\n", encoding="utf-8")
         self.assertEqual("missing", self.severity("RCS0063"))
         self.assertEqual({"src/.editorconfig"}, {target for target, _, _ in self.added()})
+
+    def test_apply_keeps_what_another_program_saved_in_an_editorconfig_after_it_was_read(self) -> None:
+        for name in ("a", "b"):
+            (self.root / name).mkdir()
+            (self.root / name / ".editorconfig").write_bytes(b"root = true\n")
+        self.changed("a/C.cs", "b/C.cs")
+        config = self.root / "b" / ".editorconfig"
+        saved = b"root = true\n\n[*.cs]\nindent_size = 2\n"
+        with during_the_first_write(functools.partial(config.write_bytes, saved)):
+            status, grouped = self.run_config("--apply")
+        self.assertEqual(1, status, "the settings are still missing there")
+        self.assertEqual([["b/.editorconfig", CHANGED_SINCE_READ]], grouped["REFUSED"])
+        self.assertEqual({"a/.editorconfig"}, {target for target, _, _ in grouped["ADDED"]})
+        self.assertEqual(saved, config.read_bytes())
+
+    def test_apply_keeps_an_editorconfig_another_program_makes_where_none_was_read(self) -> None:
+        config = self.root / ".editorconfig"
+        with during_the_first_write(functools.partial(config.write_bytes, b"root = true\n")):
+            status, grouped = self.run_config("--apply")
+        self.assertEqual((1, [[".editorconfig", CHANGED_SINCE_READ]]), (status, grouped["REFUSED"]))
+        self.assertNotIn("ADDED", grouped)
+        self.assertEqual(b"root = true\n", config.read_bytes())
+
+    def test_apply_compares_an_editorconfig_with_the_bytes_its_settings_were_judged_from(self) -> None:
+        # Saved between the judging of the settings and the first write, so a second read would agree with itself.
+        config = self.root / ".editorconfig"
+        config.write_bytes(b"root = true\n")
+        saved = b"root = true\n\n[*.cs]\ninsert_final_newline = false\n"
+        judged = targets.write_refusal
+
+        def saved_as_it_is_judged(root: Path, path: Path) -> str | None:
+            config.write_bytes(saved)
+            return judged(root, path)
+
+        with mock.patch.object(layout, "write_refusal", side_effect=saved_as_it_is_judged):
+            status, grouped = self.run_config("--apply")
+        self.assertEqual((1, [[".editorconfig", CHANGED_SINCE_READ]]), (status, grouped["REFUSED"]))
+        self.assertEqual(saved, config.read_bytes())
 
     def test_apply_reports_an_editorconfig_it_cannot_decode_and_writes_nothing_there(self) -> None:
         editorconfig = self.root / ".editorconfig"
@@ -1508,135 +1753,268 @@ def test_usage_errors_exit_2_with_usage_on_stderr(arguments: list[str]) -> None:
     assert "usage:" in errors.getvalue()
 
 
+# What the C# compiler answers for each section name: the files the section applies to, then those asked about that it
+# does not. Each answer is the compiler's own, never one typed from a specification. To make the table again, reference
+# the installed SDK's Roslyn/bincore/Microsoft.CodeAnalysis.dll from a console project and, for each name and path, ask
+#
+#     var config = AnalyzerConfig.Parse("[" + name + "]\nprobe_key = hit\n", "/r/.editorconfig");
+#     var options = AnalyzerConfigSet.Create(ImmutableArray.Create(config)).GetOptionsForSourcePath("/r/" + path);
+#     options.AnalyzerOptions.ContainsKey("probe_key")
+#
+# A real build agrees: give the section `dotnet_diagnostic.CS0219.severity = error` over files that each hold an unused
+# variable, and see which `dotnet build` names.
+COMPILER_ANSWERS: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
+    ("src/**/*.cs", ("src/sub/B.cs", "src/a/b/C.cs"), ("src/A.cs",)),
+    ("**/*.cs", ("src/A.cs", "src/sub/B.cs"), ("C.cs",)),
+    ("/**/A.cs", ("x/A.cs", "x/y/A.cs"), ("A.cs",)),
+    ("**/A.cs", ("x/A.cs",), ("A.cs",)),
+    ("src/**.cs", ("src/A.cs", "src/d/A.cs"), ("x/src/A.cs",)),
+    ("a/**/b/**/c.cs", ("a/x/b/y/c.cs",), ("a/b/c.cs",)),
+    ("**", ("A.cs", "x/A.cs"), ()),
+    ("**.cs", ("A.cs", "x/A.cs"), ()),
+    ("***.cs", ("A.cs", "x/A.cs"), ()),
+    ("src/***/A.cs", ("src/x/A.cs", "src/x/y/A.cs"), ("src/A.cs",)),
+    ("src/**", ("src/A.cs", "src/a/b.cs"), ()),
+    ("a**b.cs", ("a/x/b.cs", "ab.cs"), ()),
+    ("*.{cs}", ("C.cs", "src/A.cs"), ()),
+    ("{single}.cs", ("single.cs",), ("{single}.cs",)),
+    ("{a,b}.cs", ("a.cs", "b.cs"), ("c.cs",)),
+    ("{a,{b,c}}.cs", ("c.cs",), ("d.cs",)),
+    ("{,a}.cs", (".cs", "a.cs"), ()),
+    ("*.{cs,}", ("A.cs", "A."), ()),
+    ("{}.cs", (".cs",), ("{}.cs",)),
+    ("{{a}}.cs", ("a.cs",), ("{a}.cs", "{{a}}.cs")),
+    ("{src/A,B}.cs", ("src/A.cs", "B.cs"), ("deep/B.cs",)),
+    ("{**/A,B}.cs", ("x/A.cs", "B.cs"), ("x/B.cs", "A.cs")),
+    ("a,b.cs", (), ("a,b.cs", "a.cs", "b.cs")),
+    ("a}.cs", (), ("a}.cs", "a.cs")),
+    ("{.cs", (), ("{.cs",)),
+    ("{a.cs", (), ("{a.cs", "a.cs")),
+    ("{a,b.cs", (), ("a", "b.cs", "{a,b.cs")),
+    ("a\\,b.cs", ("a,b.cs",), ()),
+    ("\\{a\\}.cs", ("{a}.cs",), ()),
+    ("{a\\,b,c}.cs", ("a,b.cs", "c.cs"), ("a.cs",)),
+    ("{a\\}b}.cs", ("a}b.cs",), ()),
+    ("?.cs", ("A.cs", "src/A.cs"), ("AB.cs",)),
+    ("src?A.cs", ("src/A.cs", "srcxA.cs"), ()),
+    ("a?b/c.cs", ("a/b/c.cs", "axb/c.cs"), ()),
+    ("??.cs", ("AB.cs",), ("A.cs", "src/A.cs")),
+    ("[AB].cs", ("A.cs",), ("C.cs",)),
+    ("[!AB].cs", ("C.cs",), ("A.cs",)),
+    ("x[!a]y", ("xby", "x/y"), ("xay",)),
+    ("x/a[!b]c", ("x/a/c", "x/adc"), ()),
+    ("[a-c].cs", ("b.cs",), ("d.cs",)),
+    ("[b-b].cs", ("b.cs",), ("a.cs", "-.cs")),
+    ("[*].cs", ("*.cs",), ("A.cs",)),
+    ("[.cs", (), ("[.cs",)),
+    ("[a.cs", (), ("[a.cs", "a.cs")),
+    ("[]a].cs", ("].cs", "a.cs"), ("[]a].cs",)),
+    ("[!]a].cs", ("b.cs",), ("a.cs", "].cs")),
+    ("[a/b].cs", ("a.cs", "b.cs"), ("x/[a/b].cs", "x/b.cs")),
+    ("[!/]x", ("ax",), ("y/[!/]x",)),
+    ("x[/]y", ("x/y",), ("x[/]y",)),
+    ("[!!].cs", ("a.cs",), ("!.cs",)),
+    ("[\\!a].cs", ("!.cs", "a.cs"), ("b.cs",)),
+    ("[!\\]].cs", ("a.cs",), ("].cs",)),
+    ("[\\]].cs", ("].cs",), ()),
+    ("[a-].cs", ("a.cs", "-.cs"), ("b.cs",)),
+    ("[-a].cs", ("a.cs", "-.cs"), ("b.cs",)),
+    ("[a^].cs", ("^.cs", "a.cs"), ("b.cs",)),
+    ("[^a].cs", ("^.cs", "a.cs"), ("b.cs",)),
+    ("[a!].cs", ("!.cs", "a.cs"), ()),
+    ("[{a,b}].cs", ("a.cs", "{.cs", ",.cs", "}.cs"), ("c.cs",)),
+    ("{[a,b],c}.cs", ("a.cs", ",.cs", "c.cs"), ("b].cs",)),
+    ("[a[b].cs", ("[.cs", "a.cs", "b.cs"), ()),
+    ("[a-z-9].cs", ("b.cs", "-.cs", "9.cs"), ()),
+    ("[&&].cs", ("&.cs",), ()),
+    ("[~~].cs", ("~.cs",), ()),
+    ("File{1..3}.cs", ("File1.cs", "File2.cs", "File02.cs"), ("File4.cs", "File+2.cs", "File-2.cs")),
+    # A range takes ASCII digits alone, so another script's digit is left to what follows it.
+    ("File{1..3}*.cs", ("File1\u0661.cs", "File1x.cs"), ("File\u0661.cs", "File12.cs")),
+    ("File{1..30}.cs", (), ("File1\u0661.cs",)),
+    ("File{3..1}.cs", ("File1.cs",), ("File4.cs",)),
+    ("File{-3..-1}.cs", ("File-2.cs",), ("File-4.cs",)),
+    ("File{+1..3}.cs", ("File+1..3.cs",), ("File2.cs", "File{+1..3}.cs")),
+    ("File{1..+3}.cs", ("File1..+3.cs",), ("File2.cs",)),
+    ("{a{1..2},b}.cs", ("a1.cs",), ("b.cs", "a3.cs")),
+    ("{{1..3}}.cs", ("2.cs",), ("{2}.cs", "5.cs")),
+    ("{a{1..3}}.cs", ("a2.cs",), ("{a2}.cs",)),
+    ("File{1..99999999999}.cs", (), ("File2.cs",)),
+    ("File{1..2147483647}.cs", ("File2.cs", "File2147483647.cs"), ("File2147483648.cs", "File99999999999.cs")),
+    ("File{1..}.cs", (), ("File1..cs", "File{1..}.cs")),
+    ("File{..3}.cs", ("File..3.cs",), ("File2.cs",)),
+    ("File{a..c}.cs", ("Filea..c.cs",), ("Fileb.cs",)),
+    ("File{1...3}.cs", ("File1...3.cs",), ("File2.cs",)),
+    ("File{ 1..3}.cs", (), ("File2.cs",)),
+    ("File{\u0661..\u0663}.cs", (), ("File2.cs", "File\u0662.cs", "File\u0661..\u0663.cs")),
+    ("File{1..3}{1..3}.cs", ("File22.cs",), ("File29.cs", "File222.cs")),
+    ("File{0..0}.cs", ("File-0.cs", "File0.cs", "File00.cs"), ()),
+    ("\\*.cs", ("*.cs",), ("A.cs",)),
+    ("src\\/A.cs", ("src/A.cs",), ("x/src/A.cs",)),
+    ("/A.cs", ("A.cs",), ("src/A.cs",)),
+    ("src/A.cs", ("src/A.cs",), ("other/src/A.cs",)),
+    ("./A.cs", (), ("A.cs",)),
+    ("//A.cs", (), ("A.cs",)),
+    ("src/", (), ("src/A.cs",)),
+    ("src/*", ("src/A.cs",), ("src/x/A.cs",)),
+    ("*", ("A.cs", "src/A.cs"), ()),
+    ("*.CS", (), ("A.cs",)),
+    ("*.cs", ("A.cs",), ("A.CS",)),
+    ("A B.cs", ("A B.cs",), ()),
+    (" *.cs", (), ("A.cs",)),
+    ("*.cs ", (), ("A.cs",)),
+    ("a.b", ("a.b",), ("axb",)),
+    ("a+b.cs", ("a+b.cs",), ("aab.cs",)),
+    ("(a|b).cs", ("(a|b).cs",), ("a.cs",)),
+    ("$.cs", ("$.cs",), ()),
+    ("{src,test}/**/*.cs", ("src/x/A.cs",), ("src/A.cs", "test/A.cs")),
+    ("{src,test}/**.cs", ("src/A.cs", "test/x/A.cs"), ()),
+    ("a\\", (), ("a",)),
+    ("src\\A.cs", ("srcA.cs",), ("src/A.cs",)),
+    ("{{a,b},{c,d}}.cs", ("a.cs", "d.cs"), ("e.cs",)),
+    ("{a*b,c?d}/*.cs", ("axb/A.cs", "c/d/A.cs"), ("cd/A.cs",)),
+    ("File{1..3}{1..30}.cs", ("File12.cs",), ("File123.cs",)),
+    ("File{1..30}{1..3}.cs", ("File123.cs",), ("File45.cs",)),
+    ("{1..3,x}.cs", ("x.cs", "1..3.cs"), ("2.cs",)),
+    ("{File{1..3},File*}.cs", ("File2.cs",), ("File7.cs", "FileX.cs")),
+    ("{File*,File{1..3}}.cs", (), ("File2.cs", "FileX.cs")),
+    ("{**/,}A.cs", ("A.cs", "x/A.cs"), ()),
+    ("{,**/}A.cs", ("A.cs", "x/A.cs"), ()),
+    ("{src,test}/{*,**/*}.cs", ("src/A.cs", "test/x/A.cs"), ("x/A.cs",)),
+    ("[!/]*.cs", ("A.cs",), ("x/A.cs",)),
+    ("a]b.cs", ("a]b.cs",), ()),
+    ("*{.cs,.vb}", ("A.cs", "x/A.vb"), ("A.fs",)),
+    ("-*.cs", ("-a.cs",), ("a.cs",)),
+    ("[a\\-z].cs", ("-.cs", "z.cs"), ("b.cs",)),
+]
+# The names the compiler throws RegexParseException on, which ends its build, so the section applies to no file.
+COMPILER_THROWS: list[tuple[str, tuple[str, ...]]] = [
+    ("[c-a].cs", ("b.cs", "c-a.cs")),
+    ("[].cs", ("[].cs", "].cs", ".cs", "c.cs")),
+    ("[!].cs", ("[!].cs", "a.cs")),
+    ("[a-[b]].cs", ("a].cs", "b].cs", "c].cs")),
+]
+
+
 @pytest.mark.parametrize(
-    ("section", "path", "expected"),
-    [
-        ("*", "A.cs", True),
-        ("*.{cs,vb}", "src/A.cs", True),
-        ("*.vb", "A.cs", False),
-        ("*.cs", "src/deep/A.cs", True),
-        # `*` never crosses a path separator; `**` does.
-        ("src/*.cs", "src/A.cs", True),
-        ("src/*.cs", "src/deep/A.cs", False),
-        ("src/**.cs", "src/deep/A.cs", True),
-        ("tests/**.cs", "src/A.cs", False),
-        ("**/A.cs", "A.cs", True),
-        ("**/A.cs", "src/deep/A.cs", True),
-        ("src/**/A.cs", "src/A.cs", True),
-        ("src/**/A.cs", "src/deep/A.cs", True),
-        # A separator anywhere, including a leading one, anchors the glob to the .editorconfig directory.
-        ("/A.cs", "A.cs", True),
-        ("/A.cs", "src/A.cs", False),
-        ("src/A.cs", "other/src/A.cs", False),
-        ("?.cs", "src/A.cs", True),
-        ("src?A.cs", "src/A.cs", False),
-        ("[AB].cs", "B.cs", True),
-        ("[AB].cs", "C.cs", False),
-        ("[!AB].cs", "C.cs", True),
-        ("[!AB].cs", "A.cs", False),
-        ("[a-c].cs", "b.cs", True),
-        ("[a-c].cs", "d.cs", False),
-        ("[*].cs", "*.cs", True),
-        ("[*].cs", "A.cs", False),
-        ("[a/b].cs", "x/[a/b].cs", True),  # a bracket holding a separator is literal and anchors nothing
-        ("[a/b].cs", "a.cs", False),
-        ("{a,{b,c}}.cs", "c.cs", True),
-        ("{a,{b,c}}.cs", "d.cs", False),
-        ("{single}.cs", "{single}.cs", True),
-        ("{single}.cs", "single.cs", False),
-        ("{src/A,B}.cs", "src/A.cs", True),
-        ("{src/A,B}.cs", "deep/B.cs", False),
-        ("File{1..3}.cs", "File2.cs", True),
-        ("File{1..3}.cs", "File4.cs", False),
-        ("File{3..1}.cs", "File1.cs", True),
-        ("File{-3..-1}.cs", "File-2.cs", True),
-        ("File{-3..-1}.cs", "File-4.cs", False),
-        ("{a{1..2},b}.cs", "b.cs", True),
-        ("{a{1..2},b}.cs", "a3.cs", False),
-        (r"\*.cs", "*.cs", True),
-        (r"\*.cs", "A.cs", False),
-        ("[.cs", "[.cs", True),
-        ("{.cs", "{.cs", True),
-        ("*.CS", "A.cs", False),
-    ],
+    ("section", "applies", "passes_over"), COMPILER_ANSWERS, ids=[ascii(row[0]) for row in COMPILER_ANSWERS]
 )
-def test_section_matching_follows_the_editorconfig_glob_specification(section: str, path: str, expected: bool) -> None:
-    assert expected == layout.section_matches(section, path)
+def test_a_section_applies_to_the_files_the_compiler_applies_it_to(
+    section: str, applies: tuple[str, ...], passes_over: tuple[str, ...]
+) -> None:
+    assert applies == tuple(path for path in (*applies, *passes_over) if layout.section_matches(section, path))
 
 
-def test_a_numeric_range_bound_past_the_digit_limit_fails_by_name() -> None:
-    refusal = f"an .editorconfig section's numeric range has a bound of more than {whole_number.DIGIT_LIMIT} digits"
-    for section in ("*.{1..1" + "0" * 5000 + "}", "*.{-" + "9" * 5000 + "..1}"):
-        with pytest.raises(layout.Failed) as raised:
-            layout.section_glob(section)
-        assert refusal == str(raised.value)
+@pytest.mark.parametrize(("section", "paths"), COMPILER_THROWS, ids=[row[0] for row in COMPILER_THROWS])
+def test_a_section_the_compiler_cannot_read_applies_to_no_file(section: str, paths: tuple[str, ...]) -> None:
+    assert not any(layout.section_matches(section, path) for path in paths)
 
 
-def test_a_numeric_range_inside_literal_braces_is_read_into_the_globs_ranges() -> None:
-    # Braces without a comma are literal, and the range inside them is still the glob's one capturing group.
-    pattern, ranges = layout.section_glob("{a{1..3}}.cs")
-    assert ranges == ((1, 3),)
-    assert layout.section_matches("{a{1..3}}.cs", "{a2}.cs")
-    assert not layout.section_matches("{a{1..3}}.cs", "{a4}.cs")
-    assert pattern.fullmatch("{a2}.cs") is not None
+@pytest.mark.parametrize("digits", ["2147483648", "-2147483649", "9" * 5000])
+def test_a_numeric_range_bound_past_32_bits_applies_to_no_file(digits: str) -> None:
+    for section in (f"File{{1..{digits}}}.cs", f"File{{{digits}..1}}.cs"):
+        assert not layout.section_matches(section, "File1.cs")
+
+
+def test_a_numeric_range_reads_each_32_bit_bound() -> None:
+    section = "{-2147483648..2147483647}"
+    for number in ("-2147483648", "0", "2147483647"):
+        assert layout.section_matches(section, number)
+    for number in ("-2147483649", "2147483648", "9" * 5000):
+        assert not layout.section_matches(section, number)
 
 
 def test_braces_nested_past_the_shared_depth_limit_fail_by_name() -> None:
-    # The limit is pinned as a literal: a glob of 100 nested braces reads, and one of 101 fails, never in a
-    # RecursionError, whether the braces hold alternatives or are literal.
+    # The limit is pinned as a literal: a name of 100 nested braces reads, and one of 101 fails.
     assert layout.section_matches("{a," * 100 + "b" + "}" * 100, "b")
-    assert layout.section_matches("{" * 100 + "x" + "}" * 100, "{" * 100 + "x" + "}" * 100)
+    assert layout.section_matches("{" * 100 + "x" + "}" * 100, "x")
     for section in ("{a," * 101 + "b" + "}" * 101, "{" * 101 + "x" + "}" * 101, "{a," * 2000 + "b" + "}" * 2000):
         with pytest.raises(layout.Failed) as raised:
             layout.section_glob(section)
         assert str(raised.value) == "an .editorconfig section's braces nest more than 100 deep"
+    # Braces side by side nest no deeper than one.
+    assert layout.section_matches("{a}" * 101, "a" * 101)
 
 
-@pytest.mark.parametrize(
-    ("section", "bounds"),
-    [("File{+2..-3}.cs", ((-3, 2),)), ("{1..1}{-0..07}", ((1, 1), (0, 7)))],
-)
-def test_a_numeric_range_reads_each_bound_with_its_sign(section: str, bounds: tuple[tuple[int, int], ...]) -> None:
-    assert bounds == layout.section_glob(section)[1]
+class CountedPattern:
+    """A step's pattern that counts the characters it is asked about."""
+
+    def __init__(self, pattern: re.Pattern[str], asked: list[int]) -> None:
+        self.pattern = pattern
+        self.asked = asked
+
+    def match(self, path: str, position: int) -> re.Match[str] | None:
+        self.asked.append(position)
+        return self.pattern.match(path, position)
 
 
 @pytest.mark.parametrize(
     ("section", "path", "expected"),
     [
-        # `**/` matches zero or more whole directories; `**` elsewhere matches across separators.
-        ("**/*.cs", "A.cs", True),
-        ("**/*.cs", "x/y/A.cs", True),
-        ("**/*.cs", "x/y/A.vb", False),
-        ("/**/A.cs", "x/A.cs", True),
-        ("src/**/A.cs", "srcx/A.cs", False),
-        ("src/**/A.cs", "x/src/A.cs", False),
-        ("a/**/b/**/c.cs", "a/b/c.cs", True),
-        ("a/**/b/**/c.cs", "a/x/b/y/z/c.cs", True),
-        ("a/**/b/**/c.cs", "a/x/c.cs", False),
-        ("a**b.cs", "a/x/b.cs", True),
-        ("src/**", "src/a/b.cs", True),
-        ("*/**/A.cs", "A.cs", False),
-        ("*/**/A.cs", "x/y/A.cs", True),
-        ("{**/A,B}.cs", "x/y/A.cs", True),
-        ("{**/A,B}.cs", "x/B.cs", False),
-        # `[!seq]` matches one character outside seq, never a separator.
-        ("[!a-c].cs", "d.cs", True),
-        ("[!a-c].cs", "b.cs", False),
-        ("x[!a]y", "xby", True),
-        ("x[!a]y", "x/y", False),
-        (r"[!\]].cs", "a.cs", True),
-        (r"[!\]].cs", "].cs", False),
-        ("[!!].cs", "a.cs", True),
-        ("[!!].cs", "!.cs", False),
-        (r"[\!a].cs", "!.cs", True),  # an escaped `!` is a member, not a negation
-        (r"[\!a].cs", "b.cs", False),
-        ("[!].cs", "[!].cs", True),  # an empty bracket is literal
-        ("[!].cs", "a.cs", False),
-        ("[!/]x", "y/[!/]x", True),  # a negated bracket holding a separator is literal too
+        ("**/" * 200 + "x.cs", "a/" * 400 + "y.cs", False),
+        ("**/" * 200 + "y.cs", "a/" * 400 + "y.cs", True),
+        ("*" * 400 + "x", "a" * 800, False),
+        ("*a" * 200 + "x", "a" * 800, False),
+        ("*?" * 200 + "x", "a" * 800, False),
+        ("{*a,**a}" * 200 + "x", "a" * 800, False),
+        ("{a,{*a," * 50 + "b" + "}}" * 50 + "x", "a" * 800, False),
+        ("{*,{1..9}}" * 100 + "x", "1" * 400, False),
     ],
+    ids=["folders", "folders-match", "stars", "star-letter", "star-any", "choices", "nested-braces", "ranges"],
 )
-def test_double_star_and_negated_bracket_globs(section: str, path: str, expected: bool) -> None:
-    assert expected == layout.section_matches(section, path)
+def test_a_long_section_name_asks_about_each_character_once_a_step(section: str, path: str, expected: bool) -> None:
+    # Backtracking over these asks about more characters than a run could finish; each step asks once at a position.
+    glob = layout.section_glob(section)
+    assert glob is not None
+    asked: list[int] = []
+    steps = [
+        dataclasses.replace(
+            step, takes=None if step.takes is None else cast("re.Pattern[str]", CountedPattern(step.takes, asked))
+        )
+        for step in glob.steps
+    ]
+    assert expected == layout.SectionGlob(steps, glob.ranges).matches(f"/{path}")
+    assert asked
+    assert len(asked) <= len(steps) * (len(path) + 2)
+    assert len(steps) <= 8 * len(section)
+
+
+# What the compiler answers for a section of a global config, asked as COMPILER_ANSWERS says with `is_global = true`
+# before the section: the one file it applies to, or None for a name it reports as no absolute path and passes over.
+GLOBAL_SECTIONS: list[tuple[str, str | None]] = [
+    ("A.cs", "A.cs"),
+    (r"\{a\}.cs", "{a}.cs"),
+    (r"\[x\].cs", "[x].cs"),
+    (r"a\,b.cs", "a,b.cs"),
+    (r"\A.cs", "A.cs"),
+    ("*.cs", None),
+    ("{a}.cs", None),
+    ("[x].cs", None),
+    ("a,b.cs", None),
+    ("a?.cs", None),
+    ("a\\", None),
+]
+
+
+@pytest.mark.parametrize(("name", "file"), GLOBAL_SECTIONS, ids=[row[0] for row in GLOBAL_SECTIONS])
+def test_a_global_configs_section_names_the_file_the_compiler_reads_in_it(
+    name: str, file: str | None, tmp_path: Path
+) -> None:
+    reader = TreeReader(tmp_path)
+    section = f"{tmp_path.as_posix()}/{name}"
+    named = [
+        candidate
+        for candidate in ("A.cs", "{a}.cs", "a.cs", "[x].cs", "x.cs", "a,b.cs", "ab.cs")
+        if layout.names_file(reader, section, tmp_path / candidate)
+    ]
+    # A file system that ignores case compares A.cs and a.cs alike, as the reader's key does.
+    assert ([] if file is None else [file]) == [name for name in named if name != "a.cs"]
+
+
+def test_a_global_configs_section_written_with_backslashes_names_no_file(tmp_path: Path) -> None:
+    # The compiler reads each backslash as an escape, never as a separator.
+    section = (tmp_path / "A.cs").as_posix().replace("/", "\\")
+    assert not layout.names_file(TreeReader(tmp_path), section, tmp_path / "A.cs")
 
 
 # Every character `str.splitlines()` breaks a line at, read from Python rather than typed, and the tab a fact line

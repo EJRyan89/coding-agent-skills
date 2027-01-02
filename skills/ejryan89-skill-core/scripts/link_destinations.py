@@ -10,7 +10,9 @@ both a backslash before an ASCII punctuation character escapes it, and a backsla
 `references\\win.md` keeps its backslash, which a path reads as the platform does: a separator on Windows, part of the
 name elsewhere; an entity or numeric character reference, such as `&amp;` or `&#32;`, stands for its character. A
 link's text is not read, and neither is anything inside a code span or a code block, fenced or indented, which
-CommonMark reads as code rather than as a link.
+CommonMark reads as code rather than as a link. Code spans are read one line at a time and HTML comments not at all, so
+a link inside a span that crosses a line, or inside a comment, is given as any other, though CommonMark reads neither
+as a link.
 
 The `url` this gives is the destination after its escapes and references, which CommonMark percent-encodes into the
 rendered `href`; `path` and `fragment` are what a reader opening the destination as a URL reaches, each percent-decoded,

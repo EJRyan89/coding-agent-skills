@@ -93,6 +93,7 @@ from frontmatter import (
     document_lines,
     is_delimiter,
     is_null,
+    non_printable,
     user_only_value,
 )
 from frontmatter import split as split_frontmatter
@@ -734,7 +735,7 @@ def is_redirecting_agents_md(content: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Check 1: Inventory
+# Inventory
 # ---------------------------------------------------------------------------
 
 # The project configuration Copilot CLI's pages say it loads beside its instructions, agents, skills, and .github MCP
@@ -1148,7 +1149,35 @@ class Unset(str):
     `""`."""
 
 
+class NotText(str):
+    """The text of a value YAML does not read as text, kept as written, and why: a form the shared reader refuses, or
+    a plain scalar a YAML reader may resolve to another type."""
+
+    reason: str
+
+    def __new__(cls, written: str, reason: str) -> NotText:
+        value = super().__new__(cls, written)
+        value.reason = reason
+        return value
+
+
 UNSET = Unset()
+# What a plain scalar is when it is no text, by the spellings YAML 1.1 and 1.2 give each type beside null, since
+# readers differ in the version they follow.
+YAML_BOOLEANS = ("true", "false", "yes", "no", "on", "off", "y", "n")
+PLAIN_TYPES = {
+    "a boolean": re.compile("|".join(f"{word}|{word.capitalize()}|{word.upper()}" for word in YAML_BOOLEANS)),
+    "a number": re.compile(
+        r"[-+]?(?:0b[01_]+|0o[0-7_]+|0x[0-9a-fA-F_]+"
+        r"|[0-9][0-9_]*+(?:(?::[0-5]?[0-9])+(?:\.[0-9_]*)?|(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?)"
+        r"|\.[0-9][0-9_]*(?:[eE][-+]?[0-9]+)?|\.(?:inf|Inf|INF))|\.(?:nan|NaN|NAN)"
+    ),
+    "a date": re.compile(
+        r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
+        r"(?:(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?"
+        r"(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::?[0-9]{2})?))?)?"
+    ),
+}
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
 # A frontmatter entry's line: its key, a colon, and its value without the spaces and tabs around it. The value is read
@@ -1163,13 +1192,14 @@ FRONTMATTER_ENTRY = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*+((?:.*[^ \t\n]
 # reports each frontmatter problem at its line number, which the shared reader does not give. The walk finds each
 # entry's lines and hands quoted values, lists, continued scalars, and block scalars to the shared reader, so both read
 # them alike. What the walk still reads itself: a one-line plain value, kept as written even where YAML would refuse
-# it (references/known-limitations.md), and the two block scalar shapes the shared reader refuses rather than guess at
-# for the deployer (an explicit indentation indicator, and a folded scalar with more-indented lines), which are valid
-# YAML a repository's skills and agents may use.
+# it (references/known-limitations.md), a NotText then saying why, and the two block scalar shapes the shared reader
+# refuses rather than guess at for the deployer (an explicit indentation indicator, and a folded scalar with
+# more-indented lines), which are valid YAML a repository's skills and agents may use.
 def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], list[Finding]]:
     """Read YAML frontmatter line by line without executing or loading YAML tags.
 
-    A one-line plain value is kept as written, without the trailing comment YAML ends it at. A block scalar (| or >),
+    A one-line plain value is kept as written, without the trailing comment YAML ends it at, as a NotText where YAML
+    does not read it as text. A block scalar (| or >),
     a quoted value, a list, or a scalar continued on indented lines is read by ejryan89-skill-core's reader, a block
     scalar it refuses is read here as YAML reads it, and a nested mapping is accepted without reading its entries.
     """
@@ -1205,8 +1235,8 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
         if not match:
             findings.append(Finding("ERROR", "copilot-config", rel, number, UNREADABLE_ENTRY))
             continue
-        key, inline = match.groups()
-        inline = _without_comment(inline)
+        key, written = match.groups()
+        inline = _without_comment(written)
         value: FrontmatterValue
         header = BLOCK_SCALAR_HEADER.fullmatch(inline)
         if header:
@@ -1214,7 +1244,7 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
             value = _block_scalar(key, inline, body, header)
         else:
             body = _entry_lines(lines[index:end], listed=not inline)
-            value, problem = _entry_value(key, inline, body)
+            value, problem = _entry_value(key, inline, body, written)
             if problem:
                 offset, message = problem
                 findings.append(Finding("ERROR", "copilot-config", rel, number + offset, message))
@@ -1252,8 +1282,12 @@ def _indentation(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterValue, tuple[int, str] | None]:
-    """An entry's value, and the offset from its key line and the message of the problem that makes it an ERROR."""
+def _entry_value(
+    key: str, inline: str, body: list[str], commented: str
+) -> tuple[FrontmatterValue, tuple[int, str] | None]:
+    """An entry's value, and the offset from its key line and the message of the problem that makes it an ERROR.
+    `commented` is its inline text with any comment after it, which ends a plain value, so lines after one are refused
+    as YAML refuses them."""
     content = [
         (offset, line)
         for offset, line in enumerate(body, start=1)
@@ -1263,7 +1297,10 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
     if not written or (len(written) == 1 and is_null(written[0])):
         return UNSET, None
     if not content and inline[0] not in "\"'[":
-        return inline, None
+        try:
+            return _resolved(inline, _shared_value(key, inline, [])), None
+        except FrontmatterError as error:
+            return NotText(inline, str(error)), None
     if not inline:
         first = content[0][1]
         indent = _indentation(first)
@@ -1282,13 +1319,34 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
             stray = next((offset for offset, line in content if _indentation(line) < indent), None)
             return NESTED, (stray, UNREADABLE_ENTRY) if stray else None
     try:
-        value = Frontmatter([f"{key}: {inline}", *(line for _, line in content)]).value(key)
+        value = _shared_value(key, commented, [line for _, line in content])
     except FrontmatterError as error:
         if inline.startswith("[") and not content:
             # Kept as text, as Claude Code reads an argument-hint such as [pr-number] [priority].
-            return inline, None
-        return inline or NESTED, (0, f"Frontmatter entry cannot be read as YAML: {error}")
-    return (UNSET if value is None else value), None
+            return NotText(inline, str(error)), None
+        problem = (0, f"Frontmatter entry cannot be read as YAML: {error}")
+        return (NotText(inline, str(error)) if inline else NESTED), problem
+    return _resolved(written[0], value), None
+
+
+def _shared_value(key: str, inline: str, lines: list[str]) -> str | list[str] | None:
+    """An entry's value as ejryan89-skill-core's reader gives it, a character YAML forbids refused here, since that
+    reader would name the line by its place in the entry."""
+    for line in (inline, *lines):
+        if found := non_printable(line):
+            raise FrontmatterError(f"{key}: a line holds U+{ord(found):04X}, which YAML forbids")
+    return Frontmatter([f"{key}: {inline}", *lines]).value(key)
+
+
+def _resolved(first: str, value: str | list[str] | None) -> str | list[str]:
+    """An entry's value, whose first written line is `first`, as a NotText where it is a plain scalar a YAML reader may
+    resolve to another type. A quoted scalar is text whatever it holds."""
+    if value is None:
+        return UNSET
+    if isinstance(value, list) or first.strip(BLANKS).startswith(('"', "'")):
+        return value
+    kind = next((kind for kind, spelled in PLAIN_TYPES.items() if spelled.fullmatch(value)), None)
+    return value if kind is None else NotText(value, f"a YAML reader may read it as {kind}")
 
 
 # A block scalar header: | (literal) or > (folded), then a chomping and an indentation indicator in either order.
@@ -2258,7 +2316,7 @@ def check_scope_and_roles(root: Path, manifest: dict[str, Any]) -> tuple[str, li
 
 
 # ---------------------------------------------------------------------------
-# Check 2: Authority classification
+# Authority classification
 # ---------------------------------------------------------------------------
 
 
@@ -2558,7 +2616,7 @@ def classify_authority(root: Path) -> tuple[str, dict[str, Any], list[Finding]]:
 
 
 # ---------------------------------------------------------------------------
-# Check 3: Parity validation
+# Parity validation
 # ---------------------------------------------------------------------------
 
 DEFAULT_COPILOT_SECTIONS: list[str] = [
@@ -2746,7 +2804,7 @@ def check_parity(
 
 
 # ---------------------------------------------------------------------------
-# Check 4: Orphan detection
+# Orphan detection
 # ---------------------------------------------------------------------------
 
 
@@ -2807,7 +2865,7 @@ def check_orphans(root: Path, manifest: dict[str, Any] | None = None) -> list[Fi
 
 
 # ---------------------------------------------------------------------------
-# Check 5: MCP configuration
+# MCP configuration
 # ---------------------------------------------------------------------------
 
 
@@ -3303,7 +3361,7 @@ def check_mcp(root: Path, manifest: dict[str, Any]) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Check 6: Instruction layering
+# Instruction layering
 # ---------------------------------------------------------------------------
 
 
@@ -5571,7 +5629,7 @@ def _missing_imports(
 
 def _claude_rules(root: Path) -> list[Finding]:
     """Each rule under .claude/rules, found recursively as the memory page says: unconditional, or scoped by the
-    globs its paths frontmatter lists."""
+    globs its paths frontmatter gives."""
     base = root / CLAUDE_RULES
     try:
         if not folder_at(root, base):
@@ -5594,8 +5652,64 @@ def _claude_rules(root: Path) -> list[Finding]:
     return findings
 
 
+def _split_globs(text: str) -> list[str] | None:
+    """The globs of a comma-separated string, or None where a comma stands inside braces or brackets, or after a
+    backslash, since the memory page does not say whether such a comma separates two. A backslash takes the next
+    character as text."""
+    depth = 0
+    escaped = False
+    for character in text:
+        if character == "," and (escaped or depth):
+            return None
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character in "{[":
+            depth += 1
+        elif character in "}]":
+            depth = max(depth - 1, 0)
+    return [glob.strip() for glob in text.split(",")]
+
+
+def _paths_scope(rel: str, paths: FrontmatterValue) -> Finding:
+    """What a rule's paths value, as `_frontmatter` reads it, scopes the rule to: a YAML list's globs, or a
+    comma-separated string's."""
+    if isinstance(paths, NotText):
+        return Finding(
+            "WARNING",
+            "claude-memory",
+            rel,
+            message="The audit could not read paths as YAML text, so the rule's scope was not checked: "
+            f"{paths.reason}; quote each glob pattern YAML does not read as text",
+        )
+    globs = paths if isinstance(paths, list) else []
+    string = paths.strip() if isinstance(paths, str) else ""
+    if string and "\n" not in string:
+        split = _split_globs(string)
+        if split is None:
+            return Finding(
+                "INFO",
+                "claude-memory",
+                rel,
+                message=f"Rule scoped by the string {listed_names([string], line=str)}; the memory page does not say "
+                "how a comma inside braces or brackets, or after a backslash, is split in a string, so its globs are "
+                "not named; write them as a YAML list",
+            )
+        globs = split
+    if globs and all(globs):
+        return Finding("INFO", "claude-memory", rel, message=f"Rule scoped to {listed_names(globs, line=str)}")
+    return Finding(
+        "WARNING",
+        "claude-memory",
+        rel,
+        message="paths should be a YAML list or a comma-separated string of glob patterns on one line, each of them "
+        "named, as the memory page gives it",
+    )
+
+
 def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
-    """Whether a rule loads at launch or by the globs its paths frontmatter lists. A frontmatter line a lone carriage
+    """Whether a rule loads at launch or by the globs its paths frontmatter gives. A frontmatter line a lone carriage
     return ends is reported unchecked: the memory page states no line-ending rule and loads a rule whose frontmatter
     it cannot parse as one with no paths, so whether Claude Code reads those paths is unknown, and Codex, whose
     reading the frontmatter reader's refusal names, does not read .claude/rules."""
@@ -5624,21 +5738,7 @@ def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
             problem.path, problem.check = rel, "claude-memory"
     if "paths" not in values:
         return [*problems, Finding("INFO", "claude-memory", rel, message="Rule without paths: loads at launch")]
-    globs = values["paths"]
-    if isinstance(globs, list) and globs and all(globs):
-        return [
-            *problems,
-            Finding("INFO", "claude-memory", rel, message=f"Rule scoped to {listed_names(globs, line=str)}"),
-        ]
-    return [
-        *problems,
-        Finding(
-            "WARNING",
-            "claude-memory",
-            rel,
-            message="paths should be a YAML list of glob patterns, as the memory page gives it",
-        ),
-    ]
+    return [*problems, _paths_scope(rel, values["paths"])]
 
 
 # ---------------------------------------------------------------------------
@@ -5942,7 +6042,7 @@ def _prefix_rule_problems(call: ast.Call) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# Check 14: Copilot CLI hooks
+# Copilot CLI hooks
 # ---------------------------------------------------------------------------
 
 # Hook events: the table of "every supported event", each with the PascalCase name a heading or the Claude-format
@@ -6226,7 +6326,7 @@ def _copilot_matcher_problems(rules: HookRules, event: str, matcher: object) -> 
 
 
 # ---------------------------------------------------------------------------
-# Check 7: Behavioral constraints
+# Behavioral constraints
 # ---------------------------------------------------------------------------
 
 QUALITY_GATE_PATTERNS = (
@@ -6300,7 +6400,7 @@ def check_behavioral_constraints(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Check 8: Ownership tracking
+# Ownership tracking
 # ---------------------------------------------------------------------------
 
 
@@ -6332,7 +6432,7 @@ def check_ownership(
 
 
 # ---------------------------------------------------------------------------
-# Check 9: User-authored collisions
+# User-authored collisions
 # ---------------------------------------------------------------------------
 
 

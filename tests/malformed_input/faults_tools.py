@@ -74,7 +74,7 @@ def tagged_checkout(fixture: Fixture) -> None:
 
 
 def outside_review(fixture: Fixture) -> None:
-    """A hub, a linked worktree of it holding an outside-review record, and a clone of it one commit ahead. The clone
+    """A hub, a linked worktree of it holding an outside-review record, and two clones of it at its commit, of which
     `prompted` was given a prompt for a run whose report covers its one file."""
     hub, linked = fixture.work / "hub", fixture.work / "linked"
     files = {"source.json": "{}\n", ".claude/skills/alpha/SKILL.md": "alpha\n", "deployer/plan.py": "plan = 1\n"}

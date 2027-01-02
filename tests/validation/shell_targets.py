@@ -1162,10 +1162,11 @@ def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
     Limits, each a form no repository script writes: a Bash 4 feature outside BASH_4_EXPANSION, BASH_4_OPERATORS,
     BASH_4_BUILTINS, and BASH_4_DECLARATION_LETTERS, such as a negative array subscript, `[[ -v NAME ]]`, or `wait -n`,
     is not read; an expansion in an array assignment's value, an assigned element's subscript, or an arithmetic
-    expression is not read; a form in a here-document is named at the line of the redirection that opens it; a `${ }`
-    expansion nested in another's default is read as written, even inside quotes Bash removes; a GNU-only option outside
-    GNU_ONLY_OPTIONS is not read, nor a long one abbreviated, as `date --dat=@0`, nor one in a script eval, a trap, or a
-    shell's -c runs, nor one a word only running settles, which is passed."""
+    expression is not read; an expansion in a here-document's own text, outside a command substitution there, is named
+    at the line of the redirection that opens it; a `${ }` expansion nested in another's default is read as written,
+    even inside quotes Bash removes; a GNU-only option outside GNU_ONLY_OPTIONS is not read, nor a long one abbreviated,
+    as `date --dat=@0`, nor one in a script eval, a trap, or a shell's -c runs, nor one a word only running settles,
+    which is passed."""
     problems: list[str] = []
     scripts = sorted(
         (

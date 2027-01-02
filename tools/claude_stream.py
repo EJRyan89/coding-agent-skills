@@ -1,6 +1,5 @@
-"""Claude Code's `--output-format stream-json` output, read as the events it holds: the one reader of that stream for
-tools/runtime_canary.py, tools/plugin_canary.py, tools/skill_evals_runs.py, and tools/claude_import_records.py, whose
-command line `context_command` builds.
+"""Claude Code's `--output-format stream-json` output, read as the events it holds: the one reader of that stream
+for the repository's tools.
 
 Claude Code writes one JSON object to a line, so the stream is split on a newline alone, as ejryan89-skill-core's
 `text_lines.program_lines` splits a program's output: never on the other characters str.splitlines() breaks on, such

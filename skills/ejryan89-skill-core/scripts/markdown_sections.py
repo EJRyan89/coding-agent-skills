@@ -1,9 +1,9 @@
 """The Markdown readers shared by skills, repository tools, the deployer, and validation: the second-level section
 reader and the reader of a level's top-level sections, the fenced code block reader, the shell session reader of a
 console fence's commands, the block walker and the readers of the lines its containers hold and of the list items that
-hold each line, the labels of a fence in an executable language, the inline code span reader, the HTML comment pattern,
-and the block rules every reader of Markdown's structure reads as CommonMark does: the whitespace of block structure,
-list markers, and which list item may interrupt a paragraph."""
+hold each line, the labels of a fence in an executable language, the inline code span reader, and the block rules every
+reader of Markdown's structure reads as CommonMark does: the whitespace of block structure, list markers, and which list
+item may interrupt a paragraph."""
 
 from __future__ import annotations
 

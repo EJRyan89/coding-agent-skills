@@ -26,7 +26,7 @@ Each call judges its path before it touches it (`refusal`), from the path's text
   refused wherever it runs, and so is one whose `..` climbs above the tree once the links before it are followed.
 
 A refused path raises `TreeRefused`, an `OSError` naming the path and the reason as `<path> cannot be examined:
-<reason>`, the words both skills use for a path they do not touch, so a caller that turns an `OSError` into its own
+<reason>`, the words its callers use for a path they do not touch, so a caller that turns an `OSError` into its own
 refusal refuses this one alike, and a caller that words its own refusal takes `reason`. A path the reader lets through
 is then read as `file_presence` and `dotnet_solution` read one: presence lets a failed stat through, and a file's bytes
 are read within `dotnet_solution.READ_LIMIT_BYTES` from a regular file only.
