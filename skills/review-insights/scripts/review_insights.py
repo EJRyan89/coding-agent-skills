@@ -64,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 from console import run_main
 
 import argparse
+import functools
 import hashlib
 import os
 import re
@@ -72,7 +73,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from skill_roots import sibling_scripts
 
@@ -370,25 +371,46 @@ def report_set_root(summary_root: Path, repository_set: str) -> Path:
     return outside_skill_directories(summary_root) / repository_set
 
 
-def period_lines(config: dict[str, Any], repository_set: str, choice: str) -> list[str]:
-    """`LAST_PERIOD <choice> <start> <end>`, the latest period the set has a report for, and `NEXT_START <choice>
-    <date>`, the day after it where there is one; or `NO_PERIOD <choice>` when it has none."""
-    found = synthesis_stage.latest(
-        synthesis_stage.recorded_periods(report_set_root(Path(config["summary_root"]), repository_set))
-    )
+def current_day(services: Services) -> date:
+    """Today in UTC: the last day of a report given no end, and the last a next start is offered for."""
+    return services.now().date()
+
+
+def period_lines(
+    config: dict[str, Any],
+    repository_set: str,
+    repositories: list[str],
+    choice: str,
+    *,
+    today: date,
+    pairs: RecordPairs,
+) -> list[str]:
+    """`NO_PERIOD <choice>` when the set has no report. Otherwise `LAST_PERIOD <choice> <start> <end>`, the latest
+    period it has one for, and `NEXT_START <choice> <date>`, the day after the last one its reports cover (see
+    covered_through), or `NOTHING_NEW <choice>` when that day is after today. A report or a review record that cannot
+    be read gives `PERIOD_UNREADABLE <choice> <reason>` in their place, so it stops no other choice."""
+    periods = synthesis_stage.recorded_periods(report_set_root(Path(config["summary_root"]), repository_set))
+    found = synthesis_stage.latest(periods)
     if found is None:
         return [f"NO_PERIOD {choice}"]
-    lines = [f"LAST_PERIOD {choice} {found.start.isoformat()} {found.end.isoformat()}"]
-    if found.end < date.max:
-        lines.append(f"NEXT_START {choice} {(found.end + timedelta(days=1)).isoformat()}")
-    return lines
+    line = f"LAST_PERIOD {choice} {found.start.isoformat()} {found.end.isoformat()}"
+    try:
+        reviews = dated_records(Path(config["archive_root"]), repositories, pairs)
+        covered = last_covered(periods, lambda period: covered_through(period, reviews))
+    except EXPECTED_ERRORS as exc:
+        return [line, single_line(f"PERIOD_UNREADABLE {choice} {exc}")]
+    if covered is None or covered >= today:
+        return [line, f"NOTHING_NEW {choice}"]
+    return [line, f"NEXT_START {choice} {(covered + timedelta(days=1)).isoformat()}"]
 
 
-def named_scope(config_path: Path | None, *, repositories: list[str] | None, repository_set: str | None) -> list[str]:
+def named_scope(
+    config_path: Path | None, services: Services, *, repositories: list[str] | None, repository_set: str | None
+) -> list[str]:
     """`scope` given the scope a report will name: only that scope's period lines, as the choice `named`."""
     config = load_config(config_path)
-    name, _ = report_set_name(config, repositories=repositories, repository_set=repository_set)
-    return period_lines(config, name, "named")
+    name, selected = report_set_name(config, repositories=repositories, repository_set=repository_set)
+    return period_lines(config, name, selected, "named", today=current_day(services), pairs=RecordPairs())
 
 
 def working_scope(config_path: Path | None, services: Services) -> list[str]:
@@ -400,10 +422,11 @@ def working_scope(config_path: Path | None, services: Services) -> list[str]:
     name = selected_repository_set(config, repository_set=None, operation="review-insights")
     members = resolve_repositories(config, explicit=None, repository_set=None, operation="review-insights")
     current = current_repository(config, services)
+    today, pairs = current_day(services), RecordPairs()
     default = [
         f"DEFAULT_SET {name} {','.join(members)}",
         f'SCOPE_ARGUMENTS default --repository-set "{name}"',
-        *period_lines(config, name, "default"),
+        *period_lines(config, name, members, "default", today=today, pairs=pairs),
     ]
     if current is None:
         return ["NO_CURRENT_REPOSITORY", *default]
@@ -415,7 +438,7 @@ def working_scope(config_path: Path | None, services: Services) -> list[str]:
         if [item.lower() for item in repositories] == [current.lower()]
     )
     chosen = f'--repository-set "{alone[0][1]}"' if alone else f'--repository "{current}"'
-    folder, _ = (
+    folder, selected = (
         report_set_name(config, repositories=None, repository_set=alone[0][1])
         if alone
         else report_set_name(config, repositories=[current], repository_set=None)
@@ -423,7 +446,7 @@ def working_scope(config_path: Path | None, services: Services) -> list[str]:
     return [
         f"CURRENT_REPOSITORY {current} set={alone[0][1] if alone else 'none'}",
         f"SCOPE_ARGUMENTS current {chosen}",
-        *period_lines(config, folder, "current"),
+        *period_lines(config, folder, selected, "current", today=today, pairs=pairs),
         *default,
     ]
 
@@ -448,17 +471,21 @@ class RecordPairs:
         return self.validated[json_path]
 
 
-def collect_records(
-    archive_root: Path, repositories: list[str], start: date, end: date, pairs: RecordPairs
-) -> list[tuple[Path, ReviewRecord]]:
-    """The records reviewed in the range. Every pair of the repositories is validated, in range or not, so `pairs`
-    holds them all for the stages after this one."""
-    if start > end:
-        raise InsightError("Start date must not be after end date")
+class DatedRecord(NamedTuple):
+    """A review record of the archive, with the day it was reviewed on, in UTC."""
+
+    day: date
+    path: Path
+    record: ReviewRecord
+
+
+def dated_records(archive_root: Path, repositories: list[str], pairs: RecordPairs) -> list[DatedRecord]:
+    """Every review record of the repositories, each pair validated, so `pairs` holds them all for the stages after
+    this one."""
     normalized = [validate_repository_identity(value) for value in repositories]
     if not normalized or len(set(normalized)) != len(normalized):
         raise InsightError("Repositories must be a non-empty unique list")
-    records: list[tuple[Path, ReviewRecord]] = []
+    records = []
     for repository in normalized:
         for json_path in record_files(archive_root, repository):
             try:
@@ -466,9 +493,47 @@ def collect_records(
                 reviewed = calendar_date.required_moment(record["review"]["reviewed_at"]).date()
             except (KeyError, ValueError, OSError, RecordError, PersistenceError) as exc:
                 raise InsightError(f"Invalid review pair {json_path}: {exc}") from exc
-            if start <= reviewed <= end:
-                records.append((json_path, record))
+            records.append(DatedRecord(reviewed, json_path, record))
+    return records
+
+
+def collect_records(reviews: Iterable[DatedRecord], start: date, end: date) -> list[tuple[Path, ReviewRecord]]:
+    """The records reviewed in the range."""
+    records = [(path, record) for day, path, record in reviews if start <= day <= end]
     return sorted(records, key=lambda item: path_order(item[0]))
+
+
+def covered_through(period: synthesis_stage.Period, reviews: Iterable[DatedRecord]) -> date:
+    """The last day the period's report covers: its own last day, or the day before the first review of `reviews`
+    recorded after the report was made, which is the day before the period for a review on its first day. A review was
+    recorded later when the report does not list it and its day is no earlier than that of the last review the report
+    lists, so one recorded late for an earlier day is not seen. A review of a repository the report was not made of
+    does not count."""
+    report = load_report(period.report)
+    repositories = {repository.lower() for repository in report["repositories"]}
+    listed = {_record_key(record) for record in report["records"]}
+    dated = [
+        (day, _review_identity(record) in listed)
+        for day, _, record in reviews
+        if period.start <= day <= period.end and record["repository"].lower() in repositories
+    ]
+    last_listed = max((day for day, is_listed in dated if is_listed), default=period.start)
+    later = [day for day, is_listed in dated if not is_listed and day >= last_listed]
+    return min(later) - timedelta(days=1) if later else period.end
+
+
+def last_covered(
+    periods: Iterable[synthesis_stage.Period], covers: Callable[[synthesis_stage.Period], date]
+) -> date | None:
+    """The latest day any of the periods covers, or None for no period. A period that ends no later than a day already
+    found covered is not read."""
+    found: date | None = None
+    for period in sorted(periods, key=lambda period: period.end, reverse=True):
+        if found is not None and period.end <= found:
+            break
+        covered = covers(period)
+        found = covered if found is None else max(found, covered)
+    return found
 
 
 def _finding_key(record: ReviewRecord, finding: Finding) -> FindingKey:
@@ -681,6 +746,11 @@ def _record_key(record: dict[str, Any]) -> tuple[str, int, int, str]:
     return record["repository"].lower(), record["pull_number"], record["review_version"], record["payload_sha256"]
 
 
+def _review_identity(record: ReviewRecord) -> tuple[str, int, int, str]:
+    """An archived record as `_record_key` names a report's entry for it."""
+    return (*review_key(record), artifact_hashes(record)["payload_sha256"])
+
+
 def refuse_absent_archive(json_path: Path, archive_root: Path, named: Iterable[dict[str, Any]]) -> None:
     """Refuse a report whose earlier run was made from reviews of a repository the archive has no folder for, as an
     archive on a disk that is not mounted has none: it would be written again from nothing. A folder that is there but
@@ -695,7 +765,7 @@ def refuse_absent_archive(json_path: Path, archive_root: Path, named: Iterable[d
 
 def missing_records(named: Iterable[dict[str, Any]], held: Iterable[ReviewRecord]) -> list[dict[str, Any]]:
     """The records of `named`, the entries of an earlier run of the report, that name no review of `held`, each once."""
-    present = {(*review_key(record), artifact_hashes(record)["payload_sha256"]) for record in held}
+    present = {_review_identity(record) for record in held}
     missing = {_record_key(record): record for record in named if _record_key(record) not in present}
     return [missing[key] for key in sorted(missing)]
 
@@ -1430,7 +1500,10 @@ def create_report(
     set_root = report_set_root(summary_root, repository_set)
     json_path = set_root / f"{start.isoformat()}--{end.isoformat()}" / "insights.json"
     pairs = RecordPairs()
-    records = collect_records(archive_root, repositories, start, end, pairs)
+    if start > end:
+        raise InsightError("Start date must not be after end date")
+    reviews = dated_records(archive_root, repositories, pairs)
+    records = collect_records(reviews, start, end)
     # Refused before the lock makes its folder beside the report: the synthesis files are those a pending synthesis
     # stages there, which write_report checks again, as the report stages them, under the lock.
     refuse_unchangeable(json_path, *(json_path.parent / name for name in SYNTHESIS_FILES))
@@ -1472,12 +1545,13 @@ def create_report(
         }
         report["not_raised"] = not_raised(previous, report["recommendations"])
         periods = synthesis_stage.recorded_periods(set_root)
+        covers = functools.cache(lambda period: covered_through(period, reviews))
         guidance = review_guidance.read_guidance(
             report["repositories"], pairs.validated, checkouts or {}, services.guidance_reader
         )
         budget = review_guidance.CANDIDATE_BUDGET
         if notices is not None:
-            notices += period_gap(periods, start)
+            notices += period_gap(periods, start, covers)
             if report["missing_records"]:
                 notices.append(f"RECORDS_MISSING {len(report['missing_records'])}")
             notices += guidance.unreadable
@@ -1511,7 +1585,7 @@ def create_report(
             flags=flags or [],
             anchored=anchored_flags(flags or [], report["repositories"], ledgers, archive_root, pairs),
             guidance=guidance,
-            previous=(previous_report := synthesis_stage.previous_period(set_root, start, load_report)),
+            previous=(previous_report := synthesis_stage.previous_period(set_root, start, load_report, covers)),
             script=SCRIPT,
         )
         _carry_synthesis(report, staged.synthesis, earlier)
@@ -1523,18 +1597,17 @@ def create_report(
         return json_path, markdown_path, report
 
 
-def period_gap(periods: list[synthesis_stage.Period], start: date) -> list[str]:
+def period_gap(
+    periods: list[synthesis_stage.Period], start: date, covers: Callable[[synthesis_stage.Period], date]
+) -> list[str]:
     """`GAP <first> <last>`: the days just before `start` that no recorded period covers, back to the latest day one
-    does, where any period starting before `start` covers its days, an overlapping one included. A set with no period
-    starting before `start` has covered no day, so it has no gap."""
-    covered = [period.end for period in periods if period.start < start]
-    if not covered:
-        return []
+    does, where `covers` gives the last day a period covers and any period starting before `start` counts, an
+    overlapping one included. A set with no period starting before `start` has covered no day, so it has no gap."""
+    covered = last_covered((period for period in periods if period.start < start), covers)
     day_before = start - timedelta(days=1)
-    last_covered = min(max(covered), day_before)
-    if last_covered == day_before:
+    if covered is None or covered >= day_before:
         return []
-    return [f"GAP {(last_covered + timedelta(days=1)).isoformat()} {day_before.isoformat()}"]
+    return [f"GAP {(covered + timedelta(days=1)).isoformat()} {day_before.isoformat()}"]
 
 
 def no_previous_period(periods: list[synthesis_stage.Period], start: date) -> str:
@@ -1589,7 +1662,7 @@ def report_from_config(
         repository_set=name,
         repositories=selected,
         start=start,
-        end=end or services.now().date(),
+        end=end or current_day(services),
         flags=load_store(services.flags_path())["flags"],
         checkouts={
             identity.lower(): Path(entry["checkout_path"])
@@ -2214,7 +2287,12 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
             return _run_decide_custom(args, services)
         if args.command == "scope":
             lines = (
-                named_scope(args.config, repositories=args.repositories, repository_set=args.repository_set)
+                named_scope(
+                    args.config,
+                    services or Services(),
+                    repositories=args.repositories,
+                    repository_set=args.repository_set,
+                )
                 if args.repositories is not None or args.repository_set is not None
                 else working_scope(args.config, services or Services())
             )

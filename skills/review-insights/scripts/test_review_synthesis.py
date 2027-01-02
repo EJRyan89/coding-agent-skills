@@ -197,6 +197,11 @@ def _lines(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def whole(period: rs.Period) -> date:
+    """A period whose report no review was recorded after covers its last day."""
+    return period.end
+
+
 class ScreeningTests(unittest.TestCase):
     def test_a_value_is_flattened_to_one_line_and_each_character_a_shell_expands_is_marked(self) -> None:
         self.assertEqual("a b ?x? ? ?", rs.screened(' a\n\t b $x" \x1b `\u2028'))
@@ -1740,15 +1745,46 @@ class StageTests(unittest.TestCase):
 
         period("2025-12-01--2025-12-24")  # eight days before 2026-01-01
         period("2026-01-01--2026-01-31")  # this period itself
-        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
         week = period("2025-12-01--2025-12-25")
-        found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        found = rs.previous_period(set_root, date(2026, 1, 1), load, whole)
         self.assertEqual((week, "2025-12-25"), (found[0], found[1]["end"]) if found else None)
         # A set folder or report it cannot stat is refused, never read as no earlier period.
         for path in (set_root, week):
             with self.subTest(path=path.name), unstatable(path), self.assertRaises(PermissionError) as raised:
-                rs.previous_period(set_root, date(2026, 1, 1), load)
+                rs.previous_period(set_root, date(2026, 1, 1), load, whole)
             self.assertEqual(str(path), raised.exception.filename)
+
+    def test_a_period_ending_on_the_start_day_or_later_is_previous_only_when_it_covers_no_day_from_there(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        set_root = Path(temporary.name)
+        for name in ("2025-12-01--2026-01-31", "2026-01-01--2026-01-31", "2025-12-01--2025-12-30"):
+            (set_root / name).mkdir()
+            (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
+
+        def load(path: Path) -> dict[str, Any]:
+            start, end = path.parent.name.split("--")
+            return {
+                "start_date": start,
+                "end_date": end,
+                "category_counts": {},
+                "synthesis": None,
+                "recommendations": [],
+            }
+
+        for last, expected in ((date(2025, 12, 31), "2026-01-31"), (date(2026, 1, 1), "2025-12-30")):
+            read: list[str] = []
+
+            def covers(period: rs.Period, last: date = last, read: list[str] = read) -> date:
+                read.append(period.report.parent.name)
+                return last
+
+            with self.subTest(covered=last):
+                found = rs.previous_period(set_root, date(2026, 1, 1), load, covers)
+                self.assertEqual(("2025-12-01", expected), (found[1]["start"], found[1]["end"]) if found else None)
+                # A period that ends before this one starts is one whatever it covers, and this one is not read.
+                self.assertEqual(["2025-12-01--2026-01-31"], read)
 
     def test_a_period_ending_on_the_start_day_is_no_previous_period(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -1768,10 +1804,10 @@ class StageTests(unittest.TestCase):
                 "recommendations": [],
             }
 
-        found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        found = rs.previous_period(set_root, date(2026, 1, 1), load, whole)
         self.assertEqual("2025-12-31", found[1]["end"] if found else None)
         (set_root / "2025-12-01--2025-12-31" / "insights.json").unlink()
-        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
 
     def test_the_latest_period_is_the_one_ending_last_and_of_those_the_one_starting_first(self) -> None:
         ends_last = rs.Period(date(2026, 1, 1), date(2026, 1, 31), Path("a"))
@@ -1818,12 +1854,12 @@ class StageTests(unittest.TestCase):
                 set_root = base / str(index)
                 (set_root / name).mkdir(parents=True)
                 (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
-                self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+                self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
         # A one-day period is a period.
         (base / "day" / "2025-12-30--2025-12-30").mkdir(parents=True)
         day = base / "day" / "2025-12-30--2025-12-30" / "insights.json"
         day.write_text("{}", encoding="utf-8")
-        found = rs.previous_period(base / "day", date(2026, 1, 1), load)
+        found = rs.previous_period(base / "day", date(2026, 1, 1), load, whole)
         self.assertEqual(day, found[0] if found else None)
 
     def test_a_previous_report_hidden_for_a_while_is_found_never_taken_for_no_previous_period(self) -> None:
@@ -1846,7 +1882,7 @@ class StageTests(unittest.TestCase):
             }
 
         with hidden_for_a_moment(report, 2) as waits:
-            found = rs.previous_period(set_root, date(2026, 1, 1), load)
+            found = rs.previous_period(set_root, date(2026, 1, 1), load, whole)
         self.assertEqual(report, found[0] if found else None)
         self.assertEqual(BACK_OFF[:2], waits)
 
@@ -1858,7 +1894,7 @@ class StageTests(unittest.TestCase):
         def load(path: Path) -> dict[str, Any]:
             self.fail(f"read {path} under a set root that does not exist")
 
-        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
 
     def test_the_recorded_periods_are_the_folders_named_for_a_period_that_hold_a_report(self) -> None:
         # The one reader of a set's periods, which `scope`, `report`'s gap, and the previous period all read.

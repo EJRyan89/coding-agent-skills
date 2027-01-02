@@ -449,15 +449,18 @@ def latest(periods: Sequence[Period]) -> Period | None:
 
 
 def previous_period(
-    set_root: Path, start: date, load: Callable[[Path], dict[str, Any]]
+    set_root: Path, start: date, load: Callable[[Path], dict[str, Any]], covers: Callable[[Period], date]
 ) -> tuple[Path, dict[str, Any]] | None:
     """The report for the period that ends within a week before this one starts, the latest such, of the periods
-    `recorded_periods` reads."""
+    `recorded_periods` reads. A period that starts earlier and ends on this one's first day or later is one too when the
+    last day it covers, which `covers` gives, is before this one starts."""
     found = latest(
         [
             period
             for period in recorded_periods(set_root)
-            if period.end < start and (start - period.end).days <= ADJACENT_DAYS
+            if period.start < start
+            and (start - period.end).days <= ADJACENT_DAYS
+            and (period.end < start or covers(period) < start)
         ]
     )
     if found is None:
