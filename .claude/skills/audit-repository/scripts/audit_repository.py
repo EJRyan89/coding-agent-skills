@@ -5,11 +5,20 @@ the readers, confirms what they find, and files it.
                    from it as ejryan89-skill-core's release_tags.py defines one (or --since REF), into the four areas
                    and write the briefs for each area that changed, for the release audit before tagging
     rotation       name the area the rotation record shows read whole least recently and write its whole-area briefs,
-                   naming in each the open issues the next milestone carries, for the rotation audit after tagging;
-                   with --record TAG, append that area to the record for TAG instead, which is refused in the main
+                   and first those of the files the last audit left unread, naming in each the open issues the next
+                   milestone carries, for the rotation audit after tagging;
+                   with --record TAG --briefs DIR, append that area to the record for TAG instead, once the coverage
+                   reported in DIR, the directory its BRIEFS line named, shows every file of the area read whole, or
+                   with --unread, with each file left recorded as unread; this is refused when DIR's briefs are not
+                   those of the area, whole, at their commit, and in the main
                    checkout, so it lands through a worktree's pull request: it writes a copy beside the record and
                    replaces the record with it, so a write that fails leaves the record as it was, and it is refused
                    while another run writes a record of the same checkout, as guidance --record is
+    coverage       save the last line a reader read of each file of its rotation BRIEF, as <number>=<last line>,
+                   <number>=skimmed, or <number>=unread, or from standard input when the one item is -, in a new file
+                   beside the brief, and print what is not read whole yet; with no item, or with the briefs directory
+                   in place of a brief, only print it. It takes a reader's word for the line, so it cannot tell a file
+                   searched from one read, nor a line the reader's tool cut short
     guidance       write one brief per runtime the deployer supports and for Python, naming the pages of its published
                    guidance the guidance record lists, the files of this repository that state facts about it, and
                    the questions a reader answers for each page, and for a runtime the changelog the
@@ -28,7 +37,8 @@ the readers, confirms what they find, and files it.
     duplicates     search the open issues for each QUERY, so a finding already filed is not filed twice
     remove-briefs  delete a briefs directory a release, rotation, guidance, or twins run printed as BRIEFS, and nothing
                    else:
-                   one holding the BRIEFS_MARKER file the run wrote before its first brief, naming the directory
+                   one holding the BRIEFS_MARKER file the run wrote before its first brief, naming the directory, and
+                   beside it only briefs and coverage reports
 
 Both records hold release tags only, as release_tags.py defines them, and a read's recency is its tag's place among
 releases, whatever order a record lists its reads in: an area's last read and a page's are those of the latest
@@ -56,6 +66,12 @@ Every line is one fact:
     UNREAD <area>                      rotation: an area no recorded audit has read whole
     NEXT <area>                        rotation: the area to read whole now
     FILES <count>                      rotation: the files in that area at HEAD
+    LEFT "<path>"                      rotation: a file the last audit left unread, which its own brief asks for
+    LEFT_GONE "<path>"                 rotation: one HEAD no longer holds, which no brief asks for
+    COVERED <brief> <read> <count>     coverage: how many of a brief's files are read whole
+    UNCOVERED <brief> <number> "<path>" <why>
+                                       coverage and rotation --record: a file that is not: short or past-end of its
+                                       last line, skimmed, unread, or not-reported
     RECORDED <tag> <area> <date>       rotation --record: the entry appended to the record
     GUIDANCE_RECORD "<file>"           guidance: the guidance record read, from the top of the repository
     SUBJECT <subject> <pages> <tag>    guidance: a runtime, or python, with its pages and the oldest of their last
@@ -71,10 +87,12 @@ Every line is one fact:
                                        finding names in its question field when it found the finding
     TEMPLATE <field> <what it holds>   each field of a finding the briefs ask for
     SECTION <name> <what it holds>     each section of the report, in order
-    READERS <area> <count>             the briefs, one per reader, an area's files, or twins' fixes, are split into
+    READERS <area> <count>             the briefs, one per reader, an area's files, or twins' fixes, are split into;
+                                       <area>-unread for the files of it the last rotation audit left
     BRIEFS "<directory>"               the new directory holding the briefs
     BRIEF <name> "<file>"              one brief, the whole prompt for one read-only reader: <area> for a whole
-                                       area, <area>-<part> for one part of it, <subject> for a guidance brief,
+                                       area, <area>-<part> for one part of it, <area>-unread, split the same way,
+                                       for the files of it left unread, <subject> for a guidance brief,
                                        twins or twins-<part> for the twin sweep
     FIXES <count>                      twins: the fixes merged since the base
     FIX <commit> <pull> "<title>"      twins: one fix, oldest first, with its pull request's number, or none; a merge
@@ -95,8 +113,9 @@ given, such as a whole construct line; a ref is reported as naming no commit onl
 repository with no release reachable from HEAD only when git lists no release tag reaching it.
 
 Exit status:
-  0  the briefs were written, the entry or the reads recorded, the search run, or the directory deleted
-  1  a last line FAILED <reason>
+  0  the briefs were written, the entry or the reads recorded, the coverage saved or printed, whatever is left to
+     read, the search run, or the directory deleted
+  1  a last line FAILED <reason>, among them rotation --record over a file not read whole, after its UNCOVERED lines
   2  a usage error
 """
 
