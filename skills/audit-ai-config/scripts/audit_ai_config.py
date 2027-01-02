@@ -4281,8 +4281,9 @@ class HookRules:
     matcherless_events: frozenset[str]
     # Events the page gives no matcher support without saying what becomes of a matcher set on them.
     matcher_unstated_events: frozenset[str]
-    # Events whose mcp_tool hooks the page says are skipped when the session starts, continues, or resumes.
-    launch_skipped_mcp_events: frozenset[str]
+    # Events whose mcp_tool hooks the page says are skipped when the session starts, continues, or resumes: each value
+    # the event's matcher takes, with what the page says such a hook runs after on that value, or None.
+    launch_skipped_mcp_events: dict[str, dict[str, str | None]]
     flat: bool = False
     # The type of a handler that names none, where the page gives one.
     default_type: str | None = None
@@ -4461,7 +4462,11 @@ CLAUDE_HOOKS = HookRules(
     matcher_unstated_events=frozenset(),
     # Events that fire before MCP servers are available: "SessionStart at launch, including with --continue or
     # --resume ... Claude Code skips their mcp_tool hooks without calling the tool"; Setup supports no mcp_tool hook.
-    launch_skipped_mcp_events=frozenset({"SessionStart"}),
+    # "When SessionStart fires again later in the session, after /clear or a compaction, its mcp_tool hooks run." The
+    # matcher table gives the event these values.
+    launch_skipped_mcp_events={
+        "SessionStart": {"startup": None, "resume": None, "clear": "/clear", "compact": "a compaction", "fork": None}
+    },
 )
 ON_FAILURE_VALUES = ("continue", "block")
 # The hooks page: "set "onFailure": "block" on a command, http, or mcp_tool hook"; mcp_tool from Claude Code v2.1.328.
@@ -4590,7 +4595,7 @@ def _hook_group_problems(rules: HookRules, event: str, group: Any) -> list[tuple
     elif matcher not in ("", "*") and event in rules.matcher_unstated_events:
         problems.append(_matcher_unstated(rules, event, matcher, "the group's hooks run"))
     for handler in handlers:
-        problems.extend(_hook_handler_problems(rules, event, handler))
+        problems.extend(_hook_handler_problems(rules, event, handler, matcher))
     return problems
 
 
@@ -4611,8 +4616,8 @@ def _positive_seconds(value: object) -> bool:
         return False
 
 
-def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[tuple[str, str]]:
-    """The severity and message of each problem one hook handler has."""
+def _hook_handler_problems(rules: HookRules, event: str, handler: Any, matcher: object = "") -> list[tuple[str, str]]:
+    """The severity and message of each problem one hook handler has, in a group whose matcher is `matcher`."""
     if not isinstance(handler, dict):
         return [("ERROR", f"Hook on '{event}': each handler must be an object")]
     kind = handler.get("type", rules.default_type)
@@ -4636,6 +4641,7 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
     return [
         *problems,
         *_hook_scope_problems(rules, event, kind, handler, background),
+        *(_launch_skip_problems(rules, event, matcher) if kind == "mcp_tool" else ()),
         *_hook_timeout_problems(rules, event, kind, limit, handler.get(limit)),
         *_hook_on_failure_problems(rules, event, kind, handler.get("onFailure"), background),
     ]
@@ -4645,8 +4651,8 @@ def _hook_scope_problems(
     rules: HookRules, event: str, kind: str, handler: dict[str, Any], background: str | None
 ) -> list[tuple[str, str]]:
     """A handler the page says runs other than its author meant: in the background on an event whose hooks guard the
-    operation (`background`, the field that sets it, or None), an mcp_tool hook skipped at launch, or one whose if
-    field its event does not evaluate, which never runs."""
+    operation (`background`, the field that sets it, or None), or one whose if field its event does not evaluate, which
+    never runs."""
     problems: list[tuple[str, str]] = []
     if background is not None and event in rules.guard_events:
         problems.append(
@@ -4654,15 +4660,6 @@ def _hook_scope_problems(
                 "WARNING",
                 f"Hook on '{event}' runs in the background ({background}), so it cannot block or control the "
                 "operation; a guard must run synchronously",
-            )
-        )
-    if kind == "mcp_tool" and event in rules.launch_skipped_mcp_events:
-        problems.append(
-            (
-                "WARNING",
-                f"Hook on '{event}': {rules.runtime} skips an mcp_tool hook when the session starts, continues, or "
-                "resumes, since the session's MCP servers are not yet available, and runs it only after /clear or a "
-                "compaction; use a command hook for what the session needs at launch",
             )
         )
     if rules.if_events is not None and handler.get("if") is not None and event not in rules.if_events:
@@ -4675,6 +4672,72 @@ def _hook_scope_problems(
             )
         )
     return problems
+
+
+# The page's "Matcher patterns": a matcher of these characters alone is an exact string, or a list of them.
+EXACT_MATCHER = re.compile(r"[A-Za-z0-9_\-,| ]*")
+# The regular expressions whose matches are read without running one: alternatives in one group or none, each literal
+# text with an anchor or `.*` before or after it.
+GROUPED_MATCHER = re.compile(r"(?P<before>\^?(?:\.\*)?)\((?:\?:)?(?P<body>[^()]*)\)(?P<after>(?:\.\*)?\$?)")
+MATCHER_ALTERNATIVE = re.compile(
+    r"(?P<start>\^?)(?P<lead>(?:\.\*)?)(?P<text>[A-Za-z0-9_-]*)(?P<trail>(?:\.\*)?)(?P<end>\$?)"
+)
+
+
+def _matched_values(matcher: str, values: Collection[str]) -> list[str] | None:
+    """The values a matcher takes in, or None for a regular expression this does not read: a repository's own
+    expression is never run, since one can be written to take without end."""
+    if matcher in ("", "*"):
+        return list(values)
+    if EXACT_MATCHER.fullmatch(matcher):
+        names = {name.strip() for name in matcher.replace(",", "|").split("|")}
+        return [value for value in values if value in names]
+    group = GROUPED_MATCHER.fullmatch(matcher)
+    before, body, after = group.group("before", "body", "after") if group else ("", matcher, "")
+    alternatives = [MATCHER_ALTERNATIVE.fullmatch(f"{before}{text}{after}") for text in body.split("|")]
+    read = [alternative for alternative in alternatives if alternative is not None]
+    if len(read) < len(alternatives):
+        return None
+    return [value for value in values if any(_alternative_matches(alternative, value) for alternative in read)]
+
+
+def _alternative_matches(alternative: re.Match[str], value: str) -> bool:
+    text = alternative["text"]
+    starts = bool(alternative["start"]) and not alternative["lead"]
+    ends = bool(alternative["end"]) and not alternative["trail"]
+    if starts and ends:
+        return value == text
+    return value.startswith(text) if starts else value.endswith(text) if ends else text in value
+
+
+def _launch_skip_problems(rules: HookRules, event: str, matcher: object) -> list[tuple[str, str]]:
+    """An mcp_tool hook the page says is skipped when the session starts, continues, or resumes, unless its group's
+    matcher takes in only what it runs after. A matcher that is not text, an ERROR already, takes in nothing."""
+    if event not in rules.launch_skipped_mcp_events or not isinstance(matcher, str):
+        return []
+    sources = rules.launch_skipped_mcp_events[event]
+    every = " or ".join(after for after in sources.values() if after)
+    matched = _matched_values(matcher, sources)
+    advice = "use a command hook for what the session needs at launch"
+    if matched is None:
+        names = " or ".join(name for name, after in sources.items() if after)
+        runs = (
+            f"{every}; the audit does not read the regular expression {matcher!r}, so check that it takes in {names} "
+            f"alone, and {advice}"
+        )
+    elif later := [after for name in matched if (after := sources[name])]:
+        if len(later) == len(matched):
+            return []
+        runs = f"{' or '.join(later)}; {advice}"
+    else:
+        runs = f"{every}, which the matcher {matcher!r} leaves out; {advice}"
+    return [
+        (
+            "WARNING",
+            f"Hook on '{event}': {rules.runtime} skips an mcp_tool hook when the session starts, continues, or "
+            f"resumes, since the session's MCP servers are not yet available, and runs it only after {runs}",
+        )
+    ]
 
 
 def _hook_timeout_problems(
@@ -5792,7 +5855,7 @@ CODEX_HOOKS = HookRules(
     matcherless_events=frozenset({"UserPromptSubmit", "Stop", "Interrupt"}),
     # The table gives the model-request events "not supported" too, without that note.
     matcher_unstated_events=frozenset({"PreModelRequest", "PostModelRequest"}),
-    launch_skipped_mcp_events=frozenset(),
+    launch_skipped_mcp_events={},
 )
 # The fields Codex's subagents page requires of a custom agent file, and the session settings it says such a file
 # cannot override.
@@ -6109,7 +6172,7 @@ COPILOT_FILE_HOOKS = HookRules(
     matcher_unstated_events=frozenset(
         name for name, event in COPILOT_EVENT_OF.items() if event not in COPILOT_MATCHER_EVENTS
     ),
-    launch_skipped_mcp_events=frozenset(),
+    launch_skipped_mcp_events={},
     flat=True,
     default_type="command",
     timeout_fields=("timeoutSec", "timeout"),
