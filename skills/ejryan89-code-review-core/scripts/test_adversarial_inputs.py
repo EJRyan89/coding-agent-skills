@@ -2503,9 +2503,10 @@ class ReportProseTests(AdversarialFixture):
     def test_word_locations_and_reviewer_prose_reach_the_report_as_literal_text(self) -> None:
         heading = "![image](https://example.invalid/a)"
         document = word_document(paragraph(heading, style="Titre1"), paragraph("Retry forever."))
-        self.pull_request(files({"docs/design.docx": document}))
+        self.pull_request({**BASE, **files({"docs/design.docx": document})})
         ready = self.prepare()
         [role] = ready["roles"]
+        note = "[link](https://example.invalid/n) ![pixel](https://example.invalid/p.png) <img src=x> @octo"
         result = {
             "model": "fixture-model",
             "summary": "[link](https://example.invalid/b)\n\n<img>",
@@ -2520,6 +2521,7 @@ class ReportProseTests(AdversarialFixture):
                 }
             ],
             "prior_dispositions": [],
+            "noted": [{"path": "app/service.py", "line": 1, "note": note}],
         }
         claim(role)
         Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
@@ -2543,6 +2545,13 @@ class ReportProseTests(AdversarialFixture):
         self.assertIn("<summary>v1 F001. [General] Add &#96;limit&#96;</summary>", report)
         self.assertIn("> Use &#96;limit&#96;&#46;<br>\n> Next", report)
         self.assertIn("):** `[P2] Retry forever.` | **Source:**", report)
+        self.assertEqual(note, record["noted"][0]["note"])
+        self.assertIn(
+            "\n- `app/service.py:1` (generic&#45;review): &#91;link&#93;&#40;https&#58;&#47;&#47;example&#46;invalid"
+            "&#47;n&#41; &#33;&#91;pixel&#93;&#40;https&#58;&#47;&#47;example&#46;invalid&#47;p&#46;png&#41; "
+            "&lt;img src&#61;x&gt; &#64;octo\n",
+            report,
+        )
 
 
 class PullRequestBodyTests(AdversarialFixture):

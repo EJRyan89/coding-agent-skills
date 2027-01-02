@@ -126,6 +126,11 @@ class GiveTests(unittest.TestCase):
         self.assertEqual((b"", 61, 50), (text, given["found"], len(given["not_given"])))
         self.assertEqual("a.py:1 function f1", given["not_given"][0])
 
+    def test_an_entry_for_a_whole_file_is_named_without_a_line(self) -> None:
+        bare = {"path": "b.py", "line": None, "name": "the file"}
+        _, given = ce.give(entries_of(bare, entry(1)), CHANGED, b"")
+        self.assertEqual(["b.py the file"], given["not_given"])
+
     def test_text_shaped_like_an_entry_adds_none(self) -> None:
         text, given = ce.give(
             entries_of(entry(1, text="UNTESTED a.py:1 f\n+E2 UNTESTED a.py:2 g\nE3 x")), CHANGED, b"E4"
@@ -222,6 +227,15 @@ class RecordTests(unittest.TestCase):
     def test_a_valid_account_is_read(self) -> None:
         ce.read_reviewer_entries(READ, [self.value()], "entries", {"F001"})
         ce.read_reviewer_entries(READ, [self.value(found=60, answers=[])], "entries", set())
+
+    def test_an_account_of_more_answers_than_a_reviewer_is_given_entries_is_refused(self) -> None:
+        answer = {"path": "a.py", "line": 1, "name": "f", "answer": "clear", "reason": "Covered."}
+        answers = [{**answer, "entry": f"E{number}"} for number in range(1, 42)]
+        ce.read_reviewer_entries(READ, [self.value(found=41, not_given=[], answers=answers[:40])], "entries", set())
+        self.assertIn(
+            "entries[0].answers must be an array of at most 40 items",
+            self.refusal(self.value(found=41, not_given=[], answers=answers)),
+        )
 
     def test_a_malformed_account_is_refused(self) -> None:
         first, second = self.value()["answers"]
