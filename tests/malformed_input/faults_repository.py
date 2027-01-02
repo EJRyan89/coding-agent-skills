@@ -324,6 +324,10 @@ DRIVERS: list[Driver] = [
         covered_briefs,
         (MARKER, REPORT),
         git=True,
+        not_run={
+            f"{MISSING} {REPORT}": "a report that is not there covers no file, so each file it covered is named as not "
+            "reported, and rotation --record refuses the area"
+        },
         environment={"TMP": "{root}", "TEMP": "{root}", "TMPDIR": "{root}"},
         folders=(BRIEFS,),
     ),

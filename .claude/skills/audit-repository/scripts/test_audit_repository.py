@@ -1329,7 +1329,7 @@ class CoverageTests(CoverageFixture):
                 beside[0] = self.cover("2=3")
             write_json(path, value)
 
-        with mock.patch.object(audit.json_writer, "write", interrupted):
+        with mock.patch.object(json_writer, "write", interrupted):
             lines = self.cover("1=1")[1]
         self.assertEqual("COVERED code-review 1 8", beside[0][1][0])
         self.assertEqual("COVERED code-review 2 8", lines[0])
@@ -1388,7 +1388,7 @@ class CoverageTests(CoverageFixture):
         )
 
     def test_a_report_that_cannot_be_written_fails_with_the_reason(self) -> None:
-        with mock.patch.object(audit.json_writer, "write", side_effect=OSError("disk full")):
+        with mock.patch.object(json_writer, "write", side_effect=OSError("disk full")):
             code, lines = self.cover("1=1")
         self.assertEqual(
             (1, [f"FAILED cannot write a coverage report in {self.directory.as_posix()}: disk full"]), (code, lines)
