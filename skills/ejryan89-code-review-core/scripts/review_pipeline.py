@@ -1645,7 +1645,7 @@ def _build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument(
         "--scope",
         choices=RE_REVIEW_SCOPES,
-        help="how much a re-review covers; required with --re-review, and auto otherwise",
+        help="how much a re-review covers; required with --re-review, and otherwise auto, or full under --force",
     )
     prepare_parser.add_argument("--force", action="store_true")
     prepare_parser.add_argument(

@@ -612,6 +612,7 @@ class PrepareTests(RunListCase):
         cases = {
             "initial": ([], None),
             "re-review": (["--re-review", "--prior", "prior record.json"], Path("prior record.json")),
+            "re-review by its prior record alone": (["--prior", "prior record.json"], Path("prior record.json")),
         }
         for name, (extra, prior) in cases.items():
             with self.subTest(name):
@@ -642,6 +643,8 @@ class PrepareTests(RunListCase):
                 }
                 self.assertEqual([((Path("fixture dir"),), expected)], prepare.calls)
                 self.assertEqual([((Path("run three"),), {})], dispatched.calls)
+                listed = json.loads(self.run_list.read_text(encoding="utf-8"))
+                self.assertEqual(None if prior is None else str(prior), listed["options"]["prior"])
 
     def test_a_failed_fixture_canary_is_one_line_naming_its_directory(self) -> None:
         self.stub("prepare_fixture", effect=raising(FixtureError("pull.json number must be a positive integer")))
