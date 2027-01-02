@@ -3160,7 +3160,7 @@ class PriorReviewTests(PipelineTestCase):
                 f"DOCUMENT {self.DOCUMENT}",
                 f"PRIOR v1 {records[0]}",
             ],
-            [line for line in lines if line.startswith(("DOCUMENT ", "PRIOR ", "RENAMED_FROM "))],
+            [line for line in lines if line.startswith(("DOCUMENT ", "PRIOR ", "RENAMED_FROM ", "SAME_DOCUMENT "))],
         )
         runs, _ = self.prepare_runs(*(self.output / str(index) / "fixture" for index in (1, 2, 3)))
         self.assertEqual(
@@ -3175,7 +3175,7 @@ class PriorReviewTests(PipelineTestCase):
         second = self.recorded_review(self.output / "2" / "fixture", [], {"v1:F001": "addressed"})
         lines = self.built(selector, "--document", moved, "--prior", str(second), stub=later)
         self.assertIn(f"PRIOR v2 {second}", lines)
-        self.assertFalse([line for line in lines if line.startswith("RENAMED_FROM ")])
+        self.assertFalse([line for line in lines if line.startswith(("RENAMED_FROM ", "SAME_DOCUMENT "))])
 
         self.assertEqual(
             f"{records[1]} and {second} both review {moved}; give one record for each document",
