@@ -1207,6 +1207,44 @@ class SplitTests(Fixture):
         self.assertEqual(0, audit.file_sizes(GitClient(), self.root, "HEAD")["vendor"])
 
 
+class LineCountTests(Fixture):
+    def test_a_listing_of_another_shape_ends_the_run(self) -> None:
+        for listing in ("HEAD:a.md\0001", "HEAD:a.md\0one\n", "a.md\0001\n", "HEAD:a.md\0001\nHEAD:b.md"):
+            with self.subTest(listing=listing):
+                client = mock.Mock()
+                client.quiet_output.return_value = listing
+                with self.assertRaisesRegex(audit.AuditError, "^git grep printed a listing this cannot read: "):
+                    audit.line_counts(client, self.root, "HEAD")
+
+    def test_a_path_holding_a_newline_keeps_its_count(self) -> None:
+        client = mock.Mock()
+        client.quiet_output.return_value = "HEAD:a\nb.md\0003\nHEAD:c.md\00012\n"
+        self.assertEqual({"a\nb.md": 3, "c.md": 12}, audit.line_counts(client, self.root, "HEAD"))
+
+    def test_a_tree_with_no_line_of_text_counts_none(self) -> None:
+        git(self.root, "rm", "--quiet", "-r", ".")
+        write(self.root, {"empty.md": ""})
+        commit(self.root, "one empty file")
+        self.assertEqual({}, audit.line_counts(GitClient(), self.root, "HEAD"))
+
+    def test_a_submodule_s_files_are_not_counted_whatever_git_is_set_to(self) -> None:
+        source = self.temporary / "vendored"
+        source.mkdir()
+        git(source, "init", "--quiet")
+        write(source, {"inside.md": "one\n"})
+        commit(source, "a file")
+        git(self.root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source.as_posix(), "vendor")
+        commit(self.root, "a submodule")
+        git(self.root, "config", "submodule.recurse", "true")
+        counted = audit.line_counts(GitClient(), self.root, "HEAD")
+        self.assertIn(".gitmodules", counted)
+        self.assertEqual([], [path for path in counted if path.startswith("vendor")])
+
+    def test_a_commit_git_cannot_read_fails_with_its_reason(self) -> None:
+        with self.assertRaisesRegex(audit.AuditError, "^git grep: "):
+            audit.line_counts(GitClient(), self.root, "0" * 40)
+
+
 # What a file of the code-review area holds in the coverage fixture, with the last line a reader of it reaches.
 COVERED_FILES: Mapping[str, tuple[bytes, int]] = MappingProxyType(
     {
@@ -1318,6 +1356,11 @@ class CoverageTests(CoverageFixture):
         self.cover("1=1", "2=1")
         self.cover("2=3", "3=unread")
         self.assertEqual("COVERED code-review 2 8", self.cover("1=skimmed")[1][0])
+
+    def test_a_file_given_two_reasons_is_named_with_the_one_that_says_what_to_read(self) -> None:
+        self.cover("2=skimmed")
+        self.cover("2=unread")
+        self.assertIn('UNCOVERED code-review 2 "skills/review-prs/SKILL.md" short', self.cover("2=1")[1])
 
     def test_two_readers_reporting_at_once_lose_neither_report(self) -> None:
         write_json = json_writer.write
@@ -1522,6 +1565,12 @@ class RecordCoverageTests(CoverageFixture):
         self.assertIn('LEFT_GONE "tools/skill_evals.py"', lines)
         self.assertFalse([line for line in lines if line.startswith("LEFT ")])
         self.assertEqual(["other-skills"], list(self.briefs(lines)))
+        git(self.root, "tag", "v0.3.0", "v0.2.0")
+        directory = next(Path(line.split(" ", 1)[1].strip('"')) for line in lines if line.startswith("BRIEFS "))
+        self.assertEqual(0, self.record("--unread", tag="v0.3.0", directory=directory)[0])
+        unread = self.entries()[-1]["unread"]
+        assert isinstance(unread, list)
+        self.assertNotIn("tools/skill_evals.py", unread)
 
     def test_a_file_renamed_after_the_audited_commit_is_covered_as_that_commit_holds_it(self) -> None:
         git(self.linked, "mv", "tools/skill_evals.py", "tools/renamed.py")
@@ -1580,6 +1629,20 @@ class RecordCoverageTests(CoverageFixture):
 
     def commit_linked(self, message: str) -> None:
         commit(self.linked, message)
+
+
+def test_the_files_left_unread_are_those_of_the_latest_release_s_audit_wherever_it_stands() -> None:
+    latest = audit.Entry("2026-01-03", "v0.10.0", "deployer", ("b.md",))
+    older = audit.Entry("2026-01-02", "v0.9.0", "code-review", ("a.md",))
+    unsaid = audit.Entry("2026-01-04", "v0.11.0", "infrastructure")
+    assert audit.left_unread([latest, older]) == audit.left_unread([older, latest]) == ("b.md",)
+    assert audit.left_unread([latest, unsaid]) == ("b.md",)
+    assert audit.left_unread([unsaid]) == audit.left_unread([]) == ()
+
+
+def test_two_files_that_together_pass_600_000_bytes_go_to_two_readers() -> None:
+    assert len(audit.split_for_readers({"a.md": 300_000, "b.md": 300_000})) == 1
+    assert len(audit.split_for_readers({"a.md": 300_000, "b.md": 300_001})) == 2
 
 
 def test_an_entry_s_unread_files_are_read_back_and_an_entry_without_them_says_none_were_recorded(

@@ -730,11 +730,9 @@ def file_sizes(git: GitClient, repository: Path, commit: str) -> dict[str, int]:
 def line_counts(git: GitClient, repository: Path, commit: str) -> dict[str, int]:
     """Each path of a commit's tree that holds a line of text, with how many: what ends with a newline, and what follows
     the last one. An empty file and one git reads as binary hold none and are left out."""
-    # -I passes a binary file over, and the empty pattern is on every line; the rest keeps a setting from shaping it.
-    arguments = [
-        *("grep", "-c", "-I", "-F", "-z", "--full-name", "--no-color", "--no-column", "--no-recurse-submodules"),
-        *("-e", "", commit, "--"),
-    ]
+    # -I passes a binary file over, and the empty pattern is on every line; the two last options keep a setting from
+    # colouring the listing or reading a submodule.
+    arguments = ["grep", "-c", "-I", "-F", "-z", "--no-color", "--no-recurse-submodules", "-e", "", commit, "--"]
     try:
         listing = git.quiet_output(arguments, directory=repository)
     except GitError as exc:
@@ -915,10 +913,10 @@ def last_reads(entries: list[Entry]) -> dict[str, Entry]:
 
 
 def left_unread(entries: list[Entry]) -> tuple[str, ...]:
-    """Every file still unread after the audit of the latest release, which carries what the ones before it left."""
-    if not entries:
-        return ()
-    return max(entries, key=lambda entry: release_key(entry.tag)).unread or ()
+    """Every file still unread after the audit of the latest release whose entry says, which carries what the ones
+    before it left."""
+    unread = {entry.tag: entry.unread for entry in entries if entry.unread is not None}
+    return unread[max(unread, key=release_key)] if unread else ()
 
 
 def next_area(entries: list[Entry]) -> Area:
