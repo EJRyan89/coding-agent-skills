@@ -3306,11 +3306,12 @@ class PriorReviewTests(PipelineTestCase):
         record = json.loads(self.first_review(document).read_text(encoding="utf-8"))
         pull = record["pull_request"]
         moved = "working tree of "
+        posing = f"Review of {self.DOCUMENT} in octo-org/widgets#1: the whole document"
         cases: dict[str, tuple[dict[str, Any], str]] = {
             "a device": ({"repository": "review-document.local/con"}, "cannot have a folder of its own"),
             "a number": ({"pull_request": {**pull, "number": 7}}, "is not a review of one document"),
             "a place on GitHub": (
-                {"pull_request": {**pull, "head_ref": f"{moved}octo-org/widgets"}},
+                {"pull_request": {**pull, "head_ref": f"{moved}octo-org/widgets", "title": posing}},
                 "is not a review of one document",
             ),
             "a place that is no name": (
