@@ -4,7 +4,7 @@ description: >-
   Run this repository's audits per release: before tagging, the release audit of the diff since the last tag and
   the twin sweep of each fix since it; after it, the rotation audit of one area read whole and the guidance audit
   of each runtime's published guidance. Writes the briefs for read-only readers, then files what they confirm.
-argument-hint: "release [--since REF] | twins [--since REF] | rotation [--record TAG --briefs DIR [--unread]] | guidance [--record TAG]"
+argument-hint: "release [--since REF] | twins [--since REF] | rotation [--ask AREA] [--record TAG --briefs DIR [--unread]] | guidance [--record TAG]"
 disable-model-invocation: true
 allowed-tools: ["Bash(python -B .claude/skills/audit-repository/scripts/audit_repository.py *)", "PowerShell(python -B .claude/skills/audit-repository/scripts/audit_repository.py *)"]
 ---
@@ -34,6 +34,7 @@ Add `--since '<ref>'` to `release` or `twins` to start from another base. Keep t
 
 - `MILESTONE <severity> "<title>"`, or `none` for the title, and `PROVENANCE "<sentence>"`: step 5 files with both.
 - `BRIEFS "<directory>"`, then one `BRIEF <name> "<file>"` per reader, each its whole prompt.
+- `UNASKED <area> <question>`: a question that area has not been asked, most often because it is newer than the area's last whole read. Name each such area to the user with its questions, and when they choose one, run `rotation --ask '<area>'`, which briefs readers to search it for those questions alone. Its findings are confirmed and filed as the rotation audit's are.
 - `FIX <commit> <pull> "<title>"`: twins' fixes, oldest first, a merge train's members at their reviewed heads. `FIXES 0` means no fix merged since the base: the sweep is done, with nothing to brief.
 - `MECHANISM <name> <what>`: twins' mechanisms, one of which each pattern proposes.
 - `DRIFT <kind> <what>`, `QUESTION <name> <what>`, `TEMPLATE <field> <what>`, and `SECTION <name> <what>`: the kinds of drift the briefs ask the readers to look for, the questions a release or rotation brief asks of every file, the fields of a finding or a twin, and the sections of a reader's report: what a finding step 4 confirms holds, and the fields step 5 files it with.
@@ -46,7 +47,7 @@ A `FAILED` line is the last line and names its own reason, what stopped the run.
 
 Start one subagent per `BRIEF` line, in batches as large as the runtime allows, of a type that cannot edit where the runtime has one. A guidance brief's must be able to fetch the pages it names, as Claude Code's `Plan` type can. Give each this prompt: `Read <file> and follow it.`
 
-A rotation brief also has its reader report, file by file, the last line it read, through the `coverage` command. Once its readers end, ask what is left:
+A rotation brief also has its reader report, file by file, the last line it read, through the `coverage` command. A question sweep's brief, named for its area with `-questions`, has nothing to report there: its reader answers each question under Answers, and one that leaves a question out is asked it again. Once a rotation brief's readers end, ask what is left:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py coverage '<directory>'
@@ -83,7 +84,11 @@ The filed issues are the audit's record, so no milestone gets a line. After a ro
 python -B .claude/skills/audit-repository/scripts/audit_repository.py rotation --record '<tag>' --briefs '<directory>'
 ```
 
-It refuses while a file is not read whole, naming each on an `UNCOVERED` line. Have those read, or, when the user agrees to leave them, add `--unread`, which records them for the next rotation audit to read first. `RECORDED <tag> <area> <date>` confirms the entry it appended to `.claude/skills/audit-repository/references/rotation.json`. If the write fails, the `FAILED` line says the record is unchanged and names any copy left beside it to delete; fix the cause and run the command again.
+It refuses while a file is not read whole, naming each on an `UNCOVERED` line. Have those read, or, when the user agrees to leave them, add `--unread`, which records them for the next rotation audit to read first. `RECORDED <tag> <area> <date>` confirms the entry it appended to `.claude/skills/audit-repository/references/rotation.json`.
+
+Record a question sweep with the same command and its own directory, once its readers answered every question, which the script cannot check. `RECORDED_QUESTIONS <tag> <area> <count>` confirms it, and the area keeps its turn to be read whole.
+
+If a write fails, the `FAILED` line says the record is unchanged and names any copy left beside it to delete; fix the cause and run the command again.
 
 After a guidance audit, record the tag the same way, in the same kind of pull request, which also gives each moved page its new address in that audit's `guidance.json` and moves each of its changelogs' `read_through` to the latest release whose entries the readers read; `RECORDED_PAGES <tag> <count>` confirms the pages the tag was appended to:
 

@@ -13,7 +13,11 @@ the readers, confirms what they find, and files it.
                    those of the area, whole, at their commit, and in the main
                    checkout, so it lands through a worktree's pull request: it writes a copy beside the record and
                    replaces the record with it, so a write that fails leaves the record as it was, and it is refused
-                   while another run writes a record of the same checkout, as guidance --record is
+                   while another run writes a record of the same checkout, as guidance --record is. The entry names the
+                   questions the briefs asked. With --ask AREA, write instead the briefs of a question sweep, which
+                   search AREA for the questions neither its last whole read nor a sweep asked, and nothing else, and
+                   which --record TAG --briefs DIR records as asked, never as a whole read. Nothing checks that a
+                   sweep's readers answered
     coverage       save the last line a reader read of each file of its rotation BRIEF, as <number>=<last line>,
                    <number>=skimmed, or <number>=unread, or from standard input when the one item is -, in a new file
                    beside the brief, and print what is not read whole yet; with no item, or with the briefs directory
@@ -65,7 +69,9 @@ Every line is one fact:
     READ <area> <tag> <date>           rotation: the last audit that read each area whole
     UNREAD <area>                      rotation: an area no recorded audit has read whole
     NEXT <area>                        rotation: the area to read whole now
-    FILES <count>                      rotation: the files in that area at HEAD
+    UNASKED <area> <question>          rotation: a question neither the last whole read of an area nor a sweep asked,
+                                       for each area but the next, which is read with every question
+    FILES <count>                      rotation: the files in that area at HEAD, or with --ask in the area given
     LEFT "<path>"                      rotation: a file the last audit left unread, which its own brief asks for
     LEFT_GONE "<path>"                 rotation: one HEAD no longer holds, which no brief asks for
     COVERED <brief> <read> <count>     coverage: how many of a brief's files are read whole
@@ -73,6 +79,8 @@ Every line is one fact:
                                        coverage and rotation --record: a file that is not: short or past-end of its
                                        last line, skimmed, unread, or not-reported
     RECORDED <tag> <area> <date>       rotation --record: the entry appended to the record
+    RECORDED_QUESTIONS <tag> <area> <count>
+                                       rotation --record: the questions of a sweep appended to the record
     GUIDANCE_RECORD "<file>"           guidance: the guidance record read, from the top of the repository
     SUBJECT <subject> <pages> <tag>    guidance: a runtime, or python, with its pages and the oldest of their last
                                        reads, or never when a page has none
@@ -88,11 +96,13 @@ Every line is one fact:
     TEMPLATE <field> <what it holds>   each field of a finding the briefs ask for
     SECTION <name> <what it holds>     each section of the report, in order
     READERS <area> <count>             the briefs, one per reader, an area's files, or twins' fixes, are split into;
-                                       <area>-unread for the files of it the last rotation audit left
+                                       <area>-unread for the files of it the last rotation audit left, and
+                                       <area>-questions for a question sweep's
     BRIEFS "<directory>"               the new directory holding the briefs
     BRIEF <name> "<file>"              one brief, the whole prompt for one read-only reader: <area> for a whole
                                        area, <area>-<part> for one part of it, <area>-unread, split the same way,
-                                       for the files of it left unread, <subject> for a guidance brief,
+                                       for the files of it left unread, <area>-questions, split the same way, for a
+                                       question sweep, <subject> for a guidance brief,
                                        twins or twins-<part> for the twin sweep
     FIXES <count>                      twins: the fixes merged since the base
     FIX <commit> <pull> "<title>"      twins: one fix, oldest first, with its pull request's number, or none; a merge
@@ -134,7 +144,7 @@ import re
 import secrets
 import tempfile
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard
@@ -323,6 +333,8 @@ FINDING_FIELDS = (
 )
 # The questions every release and rotation brief asks beside the kinds of drift, each drawn from defects that kept
 # shipping past the briefs' own question; a finding names the one that found it, so later audits can count them.
+# The rotation record names the questions an area was asked, so one that gains a form takes a new name: under the old
+# one, an area asked before would read as asked about that form too.
 AUDIT_QUESTIONS = (
     (
         "absence",
@@ -384,6 +396,43 @@ AUDIT_QUESTIONS = (
         "rerun with --unpin repeated its stop over a user's pin showed; tests/deployer/test_installed_update.py, "
         "which runs the latest release's installed update against a clone of the current tree, holds the answer",
     ),
+    (
+        "finished-write",
+        "for each handler that cleans up after a failure or an interrupt, what it undoes when the write it guards had "
+        "already taken place; for each pair of files that must agree, what holds them together when the second write "
+        "fails or another run lands between; and for each check made before a write that is tried again, whether the "
+        "check is made again too",
+    ),
+    (
+        "overlapping-runs",
+        "for each record a command loads, changes, and saves, and each key two runs may write: started twice at once, "
+        "or with a long step between the load and the save, which value wins, and is it the right one? A lock that "
+        "orders two writes does not choose between them",
+    ),
+    (
+        "stale-target",
+        "for each path, branch, commit, or name that is checked, offered, or confirmed and then acted on or read by, "
+        "whether it can stand for something else by then, and whether the step that acts compares its content or "
+        "commit, not only its name",
+    ),
+    (
+        "reach-past-check",
+        "for each command that changes files, what it overwrites or deletes by default that the check before it leaves "
+        "out; for each checked path, which other paths are built from it and written, a lock among them; and for each "
+        "rule that leaves out the thing at hand, which others of its kind it should leave out",
+    ),
+    (
+        "two-answers",
+        "where a document, a docstring, or a printed line says one command shows what another does, whether one "
+        "function gives both answers or a test runs both on each kind of input either treats specially; and where two "
+        "parts of one tool decide the same thing, such as which files are read or which values are accepted, whether "
+        "they decide it in one place",
+    ),
+    (
+        "short-answer",
+        "for each answer built from evidence that can be cut short (a shallow history, a page of a longer list, a file "
+        "cut at a limit, an entry dropped earlier, a read that failed), what it says when part is missing",
+    ),
 )
 # A release or rotation finding's fields: the shared ones, and the question that found it.
 AUDIT_FINDING_FIELDS = (*FINDING_FIELDS, ("question", "the question that found it, by its name, or none"))
@@ -398,6 +447,16 @@ REPORT_SECTIONS = (
 ROTATION_SECTIONS = (
     *REPORT_SECTIONS[:2],
     ("coverage", "the lines the coverage command last printed, and for each UNCOVERED file why it was not read whole"),
+)
+
+# A question sweep's reader searches rather than reads, so its report says what it did for each question.
+SWEEP_SECTIONS = (
+    *REPORT_SECTIONS[:2],
+    (
+        "answers",
+        "each question by its name: what you searched for, each place it applies to and what that place does, or that "
+        "it applies to none",
+    ),
 )
 
 # The status letters `git diff --name-status --no-renames` prints between two commits: added, deleted, modified, and
@@ -598,13 +657,32 @@ class Change:
 
 @dataclass(frozen=True)
 class Entry:
-    """One rotation audit. `unread` holds the files of any area it left unread, or is None for an audit recorded before
-    the record held them, which says nothing of its files."""
+    """One rotation audit. `unread` holds the files of any area it left unread, and `questions` the names of those it
+    asked; each is None for an audit recorded before the record held it, which says nothing of it."""
 
     date: str
     tag: str
     area: str
     unread: tuple[str, ...] | None = None
+    questions: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Asked:
+    """One sweep that asked an area the questions alone, by name, which is no whole read of it."""
+
+    date: str
+    tag: str
+    area: str
+    questions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Record:
+    """The rotation record: the audits that read an area whole, and the sweeps that asked one newer questions."""
+
+    audits: list[Entry]
+    asked: list[Asked]
 
 
 def area_of(path: str) -> Area:
@@ -863,8 +941,8 @@ def milestone_lines(release_milestone: str | None, next_milestone: str | None) -
 # --- the rotation record --------------------------------------------------------------------------
 
 
-def read_record(path: Path) -> list[Entry]:
-    """The record's entries, in the order it lists them, or AuditError naming what is wrong with it."""
+def read_record(path: Path) -> Record:
+    """The record, each list in the order the file gives it, or AuditError naming what is wrong with it."""
     name = path.as_posix()
     try:
         document = json_reader.read_file(path)
@@ -873,42 +951,72 @@ def read_record(path: Path) -> list[Entry]:
     # ValueError covers the decode errors, a repeated key, nesting too deep, and an over-long integer.
     except (OSError, ValueError) as exc:
         raise AuditError(f"cannot read the rotation record {name}: {exc}") from exc
-    audits = document.get("audits") if isinstance(document, dict) else None
-    if not isinstance(audits, list):
-        raise AuditError(f"{name} must be an object whose audits is a list")
-    entries = [record_entry(name, number, item) for number, item in enumerate(audits, start=1)]
+    # A write gives back these two lists alone, so a third would be lost.
+    if (
+        not isinstance(document, dict)
+        or document.keys() - {"asked"} != {"audits"}
+        or not all(isinstance(held, list) for held in document.values())
+    ):
+        raise AuditError(f"{name} must be an object of audits and, optionally, asked, each a list")
+    entries = [record_entry(f"{name} audit {number}", item) for number, item in enumerate(document["audits"], start=1)]
     tags = [entry.tag for entry in entries]
     repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
     if repeated:
         raise AuditError(f"{name} records {', '.join(repeated)} more than once")
-    return entries
+    sweeps = [
+        sweep_entry(f"{name} sweep {number}", item) for number, item in enumerate(document.get("asked", []), start=1)
+    ]
+    return Record(entries, sweeps)
 
 
-def record_entry(name: str, number: int, item: object) -> Entry:
-    if not isinstance(item, dict) or set(item) - {"unread"} != {"date", "tag", "area"}:
+def record_entry(name: str, item: object) -> Entry:
+    if not isinstance(item, dict) or set(item) - {"unread", "questions"} != {"date", "tag", "area"}:
         raise AuditError(
-            f"{name} audit {number} must have exactly a date, a tag, and an area, and may have its unread files"
+            f"{name} must have exactly a date, a tag, and an area, and may have its unread files and its questions"
         )
+    unread = item.get("unread", [])
+    if not is_name_list(unread):
+        raise AuditError(f"{name} has unread files that are not a list of paths, each once")
+    return Entry(
+        *read_of(name, item),
+        tuple(unread) if "unread" in item else None,
+        question_names(name, item["questions"]) if "questions" in item else None,
+    )
+
+
+def sweep_entry(name: str, item: object) -> Asked:
+    if not isinstance(item, dict) or set(item) != {"date", "tag", "area", "questions"}:
+        raise AuditError(f"{name} must have exactly a date, a tag, an area, and questions")
+    questions = question_names(name, item["questions"])
+    if not questions:
+        raise AuditError(f"{name} asks no question")
+    return Asked(*read_of(name, item), questions)
+
+
+def read_of(name: str, item: Mapping[str, object]) -> tuple[str, str, str]:
+    """The date, release tag, and area an audit or a sweep gives."""
     when, tag, area = item["date"], item["tag"], item["area"]
     if not isinstance(when, str) or calendar_date.parse(when) is None:
-        raise AuditError(f"{name} audit {number} has a date that is not YYYY-MM-DD")
+        raise AuditError(f"{name} has a date that is not YYYY-MM-DD")
     if not isinstance(tag, str) or not is_release_tag(tag):
-        raise AuditError(f"{name} audit {number} has a tag that is not a release tag vX.Y.Z")
-    if area not in AREA_NAMES:
-        raise AuditError(f"{name} audit {number} names area {area!r}, not one of {', '.join(AREA_NAMES)}")
-    if "unread" not in item:
-        return Entry(when, tag, area)
-    unread = item["unread"]
-    if not is_path_list(unread):
-        raise AuditError(f"{name} audit {number} has unread files that are not a list of paths, each once")
-    return Entry(when, tag, area, tuple(unread))
+        raise AuditError(f"{name} has a tag that is not a release tag vX.Y.Z")
+    if not isinstance(area, str) or area not in AREA_NAMES:
+        raise AuditError(f"{name} names area {area!r}, not one of {', '.join(AREA_NAMES)}")
+    return when, tag, area
 
 
-def is_path_list(value: object) -> TypeGuard[list[str]]:
-    """Whether a value read from JSON is a list of paths, each there once."""
+def question_names(name: str, questions: object) -> tuple[str, ...]:
+    """The questions an entry names, each of which the script may have renamed or dropped since."""
+    if not is_name_list(questions):
+        raise AuditError(f"{name} has questions that are not a list of names, each once")
+    return tuple(questions)
+
+
+def is_name_list(value: object) -> TypeGuard[list[str]]:
+    """Whether a value read from JSON is a list of paths or other names, each there once."""
     return (
         isinstance(value, list)
-        and all(isinstance(path, str) and path for path in value)
+        and all(isinstance(name, str) and name for name in value)
         and len(set(value)) == len(value)
     )
 
@@ -948,17 +1056,28 @@ def next_area(entries: list[Entry]) -> Area:
     )
 
 
-def write_record(top: Path, entries: list[Entry]) -> None:
-    """Replace the rotation record under the checkout's top folder with `entries` through a copy written beside it, so
+def unasked(record: Record, area: Area) -> list[str]:
+    """The questions briefs ask now that neither the area's last whole read nor any sweep of it asked, by name. A read
+    that names none of its questions is taken to have asked none."""
+    last = last_reads(record.audits).get(area.name)
+    asked = set(last.questions or ()) if last is not None else set()
+    asked.update(name for sweep in record.asked if sweep.area == area.name for name in sweep.questions)
+    return [name for name, _ in AUDIT_QUESTIONS if name not in asked]
+
+
+def write_record(top: Path, record: Record) -> None:
+    """Replace the rotation record under the checkout's top folder with `record` through a copy written beside it, so
     a write that fails leaves the record as it was and removes the copy. Raises OSError, naming the copy too when it
     cannot be removed."""
-    write_json(top, RECORD_PATH, {"audits": [entry_document(entry) for entry in entries]})
+    document = {"audits": [entry_document(entry) for entry in record.audits]}
+    if record.asked:
+        document["asked"] = [entry_document(sweep) for sweep in record.asked]
+    write_json(top, RECORD_PATH, document)
 
 
-def entry_document(entry: Entry) -> dict[str, object]:
-    """An entry as the record holds it: one that says nothing of its unread files keeps saying nothing."""
-    document: dict[str, object] = {"date": entry.date, "tag": entry.tag, "area": entry.area}
-    return document if entry.unread is None else {**document, "unread": list(entry.unread)}
+def entry_document(entry: Entry | Asked) -> dict[str, object]:
+    """An audit or a sweep as the record holds it: an audit keeps saying nothing of what it does not say."""
+    return {field: value for field, value in asdict(entry).items() if value is not None}
 
 
 def write_json(top: Path, relative: str, document: object) -> None:
@@ -1132,11 +1251,14 @@ def oldest_read(pages: Sequence[Page]) -> str:
 
 @dataclass(frozen=True)
 class Plan:
-    """What a rotation run briefed: the commit, the area, and each brief's files in the order it numbers them."""
+    """What a rotation run briefed: the commit, the area, each brief's files in the order it numbers them, the questions
+    they ask, and whether they ask for the files to be read whole or, in a question sweep, for the questions alone."""
 
     head: str
     area: str
     briefs: dict[str, list[str]]
+    questions: tuple[str, ...]
+    whole: bool
 
 
 def briefs_directory(directory: Path) -> Path:
@@ -1166,16 +1288,20 @@ def read_plan(marker: Path) -> Plan:
     if not isinstance(record, dict) or not record.keys() & {"head", "area", "briefs"}:
         raise AuditError(f"{marker.parent.as_posix()} holds no rotation audit's briefs, which alone are covered")
     head, area, briefs = record.get("head"), record.get("area"), record.get("briefs")
+    questions, whole = record.get("questions"), record.get("whole")
     if (
         not isinstance(head, str)
         or not OBJECT_NAME.fullmatch(head)
         or area not in AREA_NAMES
         or not isinstance(briefs, dict)
         or not briefs
-        or not all(files and is_path_list(files) for files in briefs.values())
+        or not all(files and is_name_list(files) for files in briefs.values())
+        or not questions
+        or not is_name_list(questions)
+        or not isinstance(whole, bool)
     ):
         raise AuditError(f"{marker.as_posix()} does not describe a rotation audit's briefs")
-    return Plan(head, area, briefs)
+    return Plan(head, area, briefs, tuple(questions), whole)
 
 
 def read_items(items: Sequence[str], brief: str, count: int) -> dict[str, int | str]:
@@ -1267,6 +1393,8 @@ def coverage(git: GitClient, repository: Path, path: Path, items: Sequence[str])
     named = path.suffix == ".md"
     directory = briefs_directory(path.parent if named else path)
     plan = read_plan(directory / BRIEFS_MARKER)
+    if not plan.whole:
+        raise AuditError(f"{directory.as_posix()} holds a question sweep's briefs, whose files are not counted")
     briefs = [path.stem] if named else list(plan.briefs)
     if named and path.stem not in plan.briefs:
         raise AuditError(f"{directory.as_posix()} holds no brief named {path.stem}")
@@ -1289,31 +1417,23 @@ def coverage(git: GitClient, repository: Path, path: Path, items: Sequence[str])
     return lines
 
 
-def unread_files(
-    git: GitClient, repository: Path, directory: Path, entries: list[Entry], area: Area
-) -> tuple[list[str], int, list[str]]:
-    """The files the readers of a briefs directory have not read whole, how many they were given, and the UNCOVERED
-    lines that name them; or AuditError when the briefs are not those of `area`, whole, at their commit."""
-    resolved = briefs_directory(directory)
-    plan = read_plan(resolved / BRIEFS_MARKER)
-    if plan.area != area.name:
-        raise AuditError(
-            f"{resolved.as_posix()}: its briefs are for the {plan.area} area, and the next area is {area.name}"
-        )
+def briefed_files(
+    git: GitClient, repository: Path, directory: Path, plan: Plan, left: Collection[str] = ()
+) -> set[str]:
+    """The files a plan's briefs hold, or AuditError when they are not its area's at its commit, with those of `left`,
+    the files an earlier audit left unread, that the commit still holds."""
     commit = commit_of(git, repository, plan.head)
-    sizes = file_sizes(git, repository, commit)
-    owed = {path for path in sizes if area_of(path) is area} | (sizes.keys() & set(left_unread(entries)))
+    paths = file_sizes(git, repository, commit).keys()
+    owed = {path for path in paths if area_of(path).name == plan.area} | (paths & set(left))
     briefed = {path for files in plan.briefs.values() for path in files}
     for stray, says in (
         (owed - briefed, "leave out {}, which the {} area holds at {}"),
         (briefed - owed, "name {}, which the {} area does not hold at {}"),
     ):
         if stray:
-            what = says.format(json_writer.dumps(min(stray)), area.name, short(commit))
-            raise AuditError(f"{resolved.as_posix()}: its briefs {what}; run rotation again and have its briefs read")
-    left = uncovered_files(git, repository, resolved, plan)
-    lines = [line for brief in plan.briefs for line in uncovered_lines(plan, brief, left[brief])]
-    return sorted(plan.briefs[brief][number - 1] for brief in left for number in left[brief]), len(briefed), lines
+            what = says.format(json_writer.dumps(min(stray)), plan.area, short(commit))
+            raise AuditError(f"{directory.as_posix()}: its briefs {what}; run rotation again and have its briefs read")
+    return briefed
 
 
 # --- briefs ---------------------------------------------------------------------------------------
@@ -1342,12 +1462,16 @@ def json_escape(char: str) -> str:
     return "".join(f"\\u{units[index] << 8 | units[index + 1]:04x}" for index in range(0, len(units), 2))
 
 
-def common_sections(area: Area, sections: Sequence[tuple[str, str]] = REPORT_SECTIONS) -> list[str]:
+def common_sections(
+    area: Area,
+    sections: Sequence[tuple[str, str]] = REPORT_SECTIONS,
+    questions: Sequence[tuple[str, str]] = AUDIT_QUESTIONS,
+) -> list[str]:
     lines = ["", "## Read beside them", "", *(f"- {code_literal(path)}" for path in area.consult)]
     lines += ["", "## Kinds of drift", ""]
     lines += [f"- **{kind}**: {what}." for kind, what in DRIFT_KINDS]
     lines += ["", "## Questions to ask of every file", ""]
-    lines += [f"- **{name}**: {what}." for name, what in AUDIT_QUESTIONS]
+    lines += [f"- **{name}**: {what}." for name, what in questions]
     lines += [
         "",
         "## Before you report a finding",
@@ -1508,6 +1632,32 @@ def rotation_brief(
     return "\n".join(lines) + "\n"
 
 
+def sweep_brief(
+    area: Area, files: list[str], head: str, questions: Sequence[tuple[str, str]], part: Part = WHOLE_AREA
+) -> str:
+    """The brief for one reader of a question sweep, which asks an area the questions its last whole read did not."""
+    lines = [
+        f"# Question sweep: {area.title}",
+        "",
+        "Audit one area of this repository read-only: do not edit, commit, deploy, or open issues. Report what you "
+        "find.",
+        "",
+        f"The area's last whole read did not ask the questions below. Take them one at a time: search the files below "
+        f"at {head} for every place the question applies to, and read there as much as answering it needs. Leave the "
+        "rest unread.",
+        # A search needs no file in consecutive parts to its last line.
+        *part_note(replace(part, oversized=None)),
+        "",
+        "## Files",
+        "",
+        QUOTING_NOTE,
+        "",
+        *(f"- {code_literal(path)}" for path in files),
+        *common_sections(area, SWEEP_SECTIONS, questions),
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def parent_of(path: str) -> str:
     return path.rpartition("/")[0]
 
@@ -1595,7 +1745,7 @@ def mark(directory: Path, plan: Plan | None = None) -> None:
     rotation run that made it."""
     described: dict[str, object] = {"directory": directory.as_posix()}
     if plan is not None:
-        described |= {"head": plan.head, "area": plan.area, "briefs": plan.briefs}
+        described |= asdict(plan)
     json_writer.write(directory / BRIEFS_MARKER, described)
 
 
@@ -1687,6 +1837,7 @@ def subject_facts(subject: str, tracked: set[str]) -> list[tuple[str, str]]:
 def guidance_lines(
     kinds: Sequence[tuple[str, str]] = DRIFT_KINDS,
     sections: Sequence[tuple[str, str]] = REPORT_SECTIONS,
+    questions: Sequence[tuple[str, str]] = AUDIT_QUESTIONS,
     *,
     guidance_audit: bool = False,
 ) -> list[str]:
@@ -1694,7 +1845,7 @@ def guidance_lines(
     `guidance_audit` the guidance kinds and the shared fields, then the report's sections."""
     lines = [f"DRIFT {kind} {what}" for kind, what in kinds]
     if not guidance_audit:
-        lines += [f"QUESTION {name} {what}" for name, what in AUDIT_QUESTIONS]
+        lines += [f"QUESTION {name} {what}" for name, what in questions]
     fields = FINDING_FIELDS if guidance_audit else AUDIT_FINDING_FIELDS
     lines += [f"TEMPLATE {field} {what}" for field, what in fields]
     return lines + [f"SECTION {section} {what}" for section, what in sections]
@@ -2180,11 +2331,11 @@ def release(
     return lines + (write_briefs(briefs) if briefs else [])
 
 
-def rotation_state(git: GitClient, repository: Path) -> tuple[list[Entry], Area, list[str]]:
-    """The rotation record's entries, the area to read whole next, and the lines that say so."""
+def rotation_state(git: GitClient, repository: Path) -> tuple[Record, Area, list[str]]:
+    """The rotation record, the area to read whole next, and the lines that say so."""
     head = commit_of(git, repository, "HEAD")
-    entries = read_record(repository / RECORD_PATH)
-    reads = last_reads(entries)
+    record = read_record(repository / RECORD_PATH)
+    reads = last_reads(record.audits)
     lines = [f'RECORD "{RECORD_PATH}"', f"HEAD {head}"]
     for area in AREAS:
         if area.name in reads:
@@ -2192,47 +2343,96 @@ def rotation_state(git: GitClient, repository: Path) -> tuple[list[Entry], Area,
             lines.append(f"READ {area.name} {entry.tag} {entry.date}")
         else:
             lines.append(f"UNREAD {area.name}")
-    following = next_area(entries)
-    return entries, following, [*lines, f"NEXT {following.name}"]
+    following = next_area(record.audits)
+    return record, following, [*lines, f"NEXT {following.name}"]
 
 
 def record_rotation(
     git: GitClient, repository: Path, tag: str, briefs: Path, unread: bool, today: Callable[[], date]
 ) -> list[str]:
+    """Record what the briefs of a rotation run asked for, for a tag: a whole read, or a sweep's questions."""
+    directory = briefs_directory(briefs)
+    plan = read_plan(directory / BRIEFS_MARKER)
+    if plan.whole:
+        return record_read(git, repository, tag, directory, plan, unread, today)
+    if unread:
+        raise AuditError(f"{directory.as_posix()}: its briefs ask questions alone, so no file of theirs is left unread")
+    return record_sweep(git, repository, tag, directory, plan, today)
+
+
+def record_read(
+    git: GitClient,
+    repository: Path,
+    tag: str,
+    directory: Path,
+    plan: Plan,
+    unread: bool,
+    today: Callable[[], date],
+) -> list[str]:
     """Record the next area for a tag once its briefs' readers read every file of it, or, with `unread`, with each file
     they did not."""
-    entries, area, lines = rotation_state(git, repository)
-    left, count, uncovered = unread_files(git, repository, briefs, entries, area)
-    lines += uncovered
+    record, area, lines = rotation_state(git, repository)
+    if plan.area != area.name:
+        raise AuditError(
+            f"{directory.as_posix()}: its briefs are for the {plan.area} area, and the next area is {area.name}"
+        )
+    count = len(briefed_files(git, repository, directory, plan, left_unread(record.audits)))
+    missing = uncovered_files(git, repository, directory, plan)
+    lines += [line for brief in plan.briefs for line in uncovered_lines(plan, brief, missing[brief])]
+    left = sorted(plan.briefs[brief][number - 1] for brief in missing for number in missing[brief])
     if left and not unread:
         raise AuditError(
             f"{len(left)} of {count} files were not read whole: start a reader on the files named above, or record "
             "them as unread with --unread; the rotation record is unchanged",
             lines,
         )
-    entry = Entry(today().isoformat(), tag, area.name, tuple(left))
-    return [*lines, append_entry(git, repository, repository, entries, entry)]
+    entry = Entry(today().isoformat(), tag, area.name, tuple(left), plan.questions)
+    return [*lines, append_entry(git, repository, repository, record, entry)]
+
+
+def record_sweep(
+    git: GitClient, repository: Path, tag: str, directory: Path, plan: Plan, today: Callable[[], date]
+) -> list[str]:
+    """Record that an area was asked a sweep's questions, which leaves its last whole read as it was. That each was
+    answered is the word of whoever records it."""
+    briefed_files(git, repository, directory, plan)
+    record = read_record(repository / RECORD_PATH)
+    area = next(area for area in AREAS if area.name == plan.area)
+    if not set(plan.questions) & set(unasked(record, area)):
+        raise AuditError(f"{directory.as_posix()}: the record already holds its questions for the {area.name} area")
+    refuse_unreleased(git, repository, tag)
+    sweep = Asked(today().isoformat(), tag, area.name, plan.questions)
+    save_record(repository, replace(record, asked=[*record.asked, sweep]))
+    return [f"RECORDED_QUESTIONS {tag} {area.name} {len(plan.questions)}"]
+
+
+def next_milestone(github: GitHubClient, released: str | None) -> str | None:
+    """The title of the open milestone a rotation audit's findings are filed into, or None when none is open."""
+    return next(iter(open_milestones_after(github, released)), None)
+
+
+def rotation_provenance(audit: str, released: str | None, area: Area, how: str, head: str, today: date) -> str:
+    """The line holding the sentence that opens each issue a rotation audit or a question sweep files."""
+    after = f" after {released}" if released is not None else ""
+    what = f"the {area.name} area {how} at commit {short(head)}"
+    return f"PROVENANCE {json_text(f'Found by the {audit}{after}, {what}, on {today}.')}"
 
 
 def rotation(git: GitClient, github: GitHubClient, repository: Path, today: Callable[[], date]) -> list[str]:
-    entries, area, lines = rotation_state(git, repository)
+    record, area, lines = rotation_state(git, repository)
+    # The next area is read whole with every question, so only the others are behind on any.
+    lines += [f"UNASKED {other.name} {name}" for other in AREAS if other is not area for name in unasked(record, other)]
     head = commit_of(git, repository, "HEAD")
     sizes = file_sizes(git, repository, head)
-    files = {file: size for file, size in sizes.items() if area_of(file) is area}
-    if not files:
-        raise AuditError(f"HEAD tracks no file of the {area.name} area, so its reader would read nothing")
+    files = area_files(sizes, area)
     released = released_tag(git, repository, head)
-    milestones = open_milestones_after(github, released)
-    following = milestones[0] if milestones else None
+    following = next_milestone(github, released)
     carried = carried_issues(github, following) if following is not None else []
     lines += [f"FILES {len(files)}", *milestone_lines(following, following)]
     lines += [f"CARRIED {issue.number} {json_text(issue.title)}" for issue in carried]
-    after = f" after {released}" if released is not None else ""
-    sentence = (
-        f"Found by the rotation audit{after}, the {area.name} area read whole at commit {short(head)}, on {today()}."
-    )
-    lines += [f"PROVENANCE {json_text(sentence)}", *guidance_lines(sections=ROTATION_SECTIONS)]
-    outstanding = [path for path in left_unread(entries) if path not in files]
+    lines.append(rotation_provenance("rotation audit", released, area, "read whole", head, today()))
+    lines += guidance_lines(sections=ROTATION_SECTIONS)
+    outstanding = [path for path in left_unread(record.audits) if path not in files]
     lines += [f"{'LEFT' if path in sizes else 'LEFT_GONE'} {json_writer.dumps(path)}" for path in outstanding]
     empty = sizes.keys() - line_counts(git, repository, head).keys()
     # What the last audit left unread comes first, each file with the area that owns it.
@@ -2254,7 +2454,44 @@ def rotation(git: GitClient, github: GitHubClient, repository: Path, today: Call
             planned[brief] = paths
             text = rotation_brief(owner, paths, head, carried, part, empty=empty, left=given is not files)
             briefs.append((brief, text))
-    return lines + write_briefs(briefs, Plan(head, area.name, planned))
+    questions = tuple(name for name, _ in AUDIT_QUESTIONS)
+    return lines + write_briefs(briefs, Plan(head, area.name, planned, questions, whole=True))
+
+
+def area_files(sizes: Mapping[str, int], area: Area) -> dict[str, int]:
+    """Each file of an area with its size, or AuditError when HEAD holds none."""
+    files = {file: size for file, size in sizes.items() if area_of(file) is area}
+    if not files:
+        raise AuditError(f"HEAD tracks no file of the {area.name} area, so its reader would read nothing")
+    return files
+
+
+def question_sweep(
+    git: GitClient, github: GitHubClient, repository: Path, name: str, today: Callable[[], date]
+) -> list[str]:
+    """Brief the area `name` with the questions it was not asked, and nothing else."""
+    area = next(area for area in AREAS if area.name == name)
+    names = unasked(read_record(repository / RECORD_PATH), area)
+    if not names:
+        raise AuditError(f"the {name} area was asked every question, at its last whole read or since")
+    questions = [(question, what) for question, what in AUDIT_QUESTIONS if question in names]
+    head = commit_of(git, repository, "HEAD")
+    files = area_files(file_sizes(git, repository, head), area)
+    released = released_tag(git, repository, head)
+    following = next_milestone(github, released)
+    parts = numbered_parts(f"{name}-questions", files)
+    lines = [
+        f'RECORD "{RECORD_PATH}"',
+        f"HEAD {head}",
+        f"FILES {len(files)}",
+        *milestone_lines(following, following),
+        rotation_provenance("question sweep", released, area, "searched", head, today()),
+        *guidance_lines(sections=SWEEP_SECTIONS, questions=questions),
+        f"READERS {name}-questions {len(parts)}",
+    ]
+    briefs = [(brief, sweep_brief(area, paths, head, questions, part)) for brief, part, paths in parts]
+    plan = Plan(head, name, {brief: paths for brief, _, paths in parts}, tuple(names), whole=False)
+    return lines + write_briefs(briefs, plan)
 
 
 def guidance(
@@ -2360,17 +2597,26 @@ def record_reads(git: GitClient, repository: Path, top: Path, record: GuidanceRe
     return f"RECORDED_PAGES {tag} {len(pages)}"
 
 
-def append_entry(git: GitClient, repository: Path, top: Path, entries: list[Entry], entry: Entry) -> str:
-    if not is_release_tag(entry.tag):
-        raise AuditError(f"{entry.tag} is not a release tag vX.Y.Z")
-    if any(existing.tag == entry.tag for existing in entries):
+def append_entry(git: GitClient, repository: Path, top: Path, record: Record, entry: Entry) -> str:
+    if any(existing.tag == entry.tag for existing in record.audits):
         raise AuditError(f"{entry.tag} is already in the rotation record")
-    commit_of(git, repository, f"refs/tags/{entry.tag}")
+    refuse_unreleased(git, repository, entry.tag)
+    save_record(top, replace(record, audits=[*record.audits, entry]))
+    return f"RECORDED {entry.tag} {entry.area} {entry.date}"
+
+
+def refuse_unreleased(git: GitClient, repository: Path, tag: str) -> None:
+    """Raise AuditError unless `tag` is a release tag the repository holds."""
+    if not is_release_tag(tag):
+        raise AuditError(f"{tag} is not a release tag vX.Y.Z")
+    commit_of(git, repository, f"refs/tags/{tag}")
+
+
+def save_record(top: Path, record: Record) -> None:
     try:
-        write_record(top, [*entries, entry])
+        write_record(top, record)
     except OSError as exc:
         raise AuditError(f"cannot write the rotation record {RECORD_PATH}, which is unchanged: {exc}") from exc
-    return f"RECORDED {entry.tag} {entry.area} {entry.date}"
 
 
 def duplicates(github: GitHubClient, queries: Sequence[str]) -> list[str]:
@@ -2459,6 +2705,9 @@ def build_parser() -> argparse.ArgumentParser:
     rotation_parser.add_argument(
         "--unread", action="store_true", help="with --record: record each file not read whole as unread"
     )
+    rotation_parser.add_argument(
+        "--ask", choices=AREA_NAMES, metavar="AREA", help="brief AREA with the questions it was not asked, and no more"
+    )
     coverage_parser = commands.add_parser("coverage", parents=[common], help="report what a reader read of its files")
     coverage_parser.add_argument("path", type=Path, metavar="BRIEF", help="a rotation brief, or the directory of them")
     coverage_parser.add_argument(
@@ -2496,6 +2745,8 @@ def audit_lines(
     with recording(git, repository, options.command, options.record):
         if options.command == "guidance":
             return guidance(git, github, repository, options.record, today)
+        if options.ask is not None:
+            return question_sweep(git, github, repository, options.ask, today)
         if options.record is None:
             return rotation(git, github, repository, today)
         return record_rotation(git, repository, options.record, options.briefs, options.unread, today)
@@ -2514,6 +2765,8 @@ def main(
         (options.record is None) != (options.briefs is None) or (options.unread and options.record is None)
     ):
         parser.error("--record and --briefs go together, and --unread with them")
+    if options.command == "rotation" and options.ask is not None and options.record is not None:
+        parser.error("--ask takes no --record: record a sweep by its briefs, with --record and --briefs")
     client = git or GitClient()
     try:
         if options.command == "remove-briefs":
