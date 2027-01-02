@@ -574,7 +574,7 @@ The result the bundled generic reviewer and each specialist write to their role'
 | `model` | string | yes | The model ID the reviewer's system prompt names, or `unknown`: one trimmed line of at most 200 characters. |
 | `summary` | string | yes | A short assessment. Not blank. |
 | `findings` | array | yes | Its findings, each on an added line of its own files, at line 1 of a binary among them the review cannot read, or on any line of one among them whose `request.coverage.unavailable_reasons` is `patch-left-out`. Empty for a role that only gives dispositions. |
-| `noted` | array | no | What the reviewer noticed that its scope keeps out of its findings, at most 3. Absent reads as empty. A role that only gives dispositions, or reviews a document, is not asked for any and may give none. |
+| `noted` | array | no | What the reviewer noticed that its scope keeps out of its findings, at most 3. Absent reads as empty. A role that only gives dispositions, or reviews a design document for `review-document`, is not asked for any and may give none. |
 | `answers` | array | when the role was given entries | Exactly one for each entry of its condition it was given, in any order. `check` refuses a result that leaves one out, naming its ID. It cannot tell whether the answer is right. Empty or absent when the role was given none. |
 | `prior_dispositions` | array | yes | Exactly one for each prior finding the role was given; empty when it was given none. |
 | `comment_dispositions` | array | when the role was given review comments | Exactly one for each. |
