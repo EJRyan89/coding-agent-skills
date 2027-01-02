@@ -49,7 +49,7 @@
       },
       {
         "page": "https://code.claude.com/docs/en/hooks",
-        "passage": "async and asyncRewake are command hook fields that run a hook in the background, and async hooks can't block or control Claude's behavior; onFailure has no effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks or on command hooks that set async or asyncRewake; and Claude Code skips the mcp_tool hooks of SessionStart at launch, including with --continue or --resume, running them only when SessionStart fires again after /clear or a compaction, so a command hook should do what the session needs at launch."
+        "passage": "async and asyncRewake are command hook fields that run a hook in the background, and async hooks can't block or control Claude's behavior; onFailure has no effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks or on command hooks that set async or asyncRewake; and Claude Code skips the mcp_tool hooks of SessionStart at launch, including with --continue or --resume, running them only when SessionStart fires again after /clear or a compaction, so a command hook should do what the session needs at launch; SessionStart's matcher filters how the session started, startup, resume, clear, compact, or fork; and a matcher of *, empty, or omitted matches all, one of letters, digits, _, -, spaces, commas, and | alone is an exact string or a list of them, and any other is an unanchored JavaScript regular expression."
       },
       {
         "page": "https://code.claude.com/docs/en/hooks",

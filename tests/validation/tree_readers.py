@@ -572,9 +572,12 @@ SHELL_SCRIPTS = frozenset({".sh", ".bash", ".ps1"})
 # it, with the bytes it promises: one of PROMISES.
 TREE_READERS: dict[str, dict[str, str]] = {
     # The files a range changes, by status; a fix's removed lines, a diff of its commit against its parent; and the
-    # names and messages of a range's commits, a log's listing; and an object's type.
+    # names and messages of a range's commits, a log's listing; an object's type; a commit's files with their sizes, a
+    # tree's listing; and how many lines each file holds, git grep's count of its committed bytes.
     ".claude/skills/audit-repository/scripts/audit_repository.py": {
         "tracked_files": ENTRIES,
+        "file_sizes": ENTRIES,
+        "line_counts": COMMITTED,
         "search_construct": COMMITTED,
         "changes": ENTRIES,
         "construct_of": COMMITTED,

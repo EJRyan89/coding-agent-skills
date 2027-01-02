@@ -417,6 +417,27 @@ def _remove_briefs(folder: Path) -> object:
         resolved.rmdir()
 
 
+def _coverage(folder: Path) -> object:
+    """A reader's report no write can save, which leaves the briefs directory as it was."""
+    del folder  # coverage takes only a folder directly in the temporary directory
+    directory = audit_repository.resolved_path(
+        Path(tempfile.mkdtemp(prefix=audit_repository.BRIEFS_PREFIX, dir=tempfile.gettempdir()))
+    )
+    marker = directory / audit_repository.BRIEFS_MARKER
+    try:
+        plan = {"head": "0" * 40, "area": "deployer", "briefs": {"deployer": ["deploy.py"]}}
+        marker.write_text(json.dumps({"directory": directory.as_posix(), **plan}), encoding="utf-8")
+        outcome = raised(
+            audit_repository.AuditError,
+            lambda: audit_repository.coverage(mock.Mock(), directory, directory / "deployer.md", ["1=1"]),
+        )
+        return outcome.replace(directory.as_posix(), "<briefs>"), sorted(entry.name for entry in directory.iterdir())
+    finally:
+        for entry in directory.iterdir():
+            entry.unlink()
+        directory.rmdir()
+
+
 def _write_json(folder: Path) -> object:
     path = folder / "record.json"
     return raised(OSError, lambda: audit_repository.write_json(folder, path.name, {})), path.exists()
@@ -718,6 +739,15 @@ REFUSALS: tuple[Row, ...] = (
         DUMPS,
         _write_briefs,
         f"AuditError: cannot write the briefs marker <tmp>/briefs/{audit_repository.BRIEFS_MARKER}: {REASON}",
+    ),
+    Row(
+        "audit_repository.coverage",
+        DUMPS,
+        _coverage,
+        (
+            f"AuditError: cannot write a coverage report in <briefs>: {REASON}",
+            [audit_repository.BRIEFS_MARKER],
+        ),
     ),
     Row(
         "audit_repository.remove_briefs",

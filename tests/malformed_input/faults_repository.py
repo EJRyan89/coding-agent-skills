@@ -45,6 +45,7 @@ CATALOGUE = "{checkout}/skills/ejryan89-skill-core/scripts/runtime_support.py"
 BRIEFS = "{root}/audit-repository-fixture"
 KNOWN_FAILURES = "{checkout}/tests/malformed_input/known_failures.json"
 MARKER = f"{BRIEFS}/.audit-repository-briefs.json"
+REPORT = f"{BRIEFS}/other.0.coverage.json"
 # A review condition's snapshot, its diff, and the file it writes.
 SNAPSHOT = "{root}/snapshot"
 DIFF = "{root}/change.diff"
@@ -104,6 +105,17 @@ def briefs_directory(fixture: Fixture) -> None:
     write(directory / "area.md", "# Brief\n")
     marker = formatted(fixture, MARKER)
     marker.write_text(json.dumps({"directory": directory.resolve().as_posix()}), encoding="utf-8")
+
+
+def covered_briefs(fixture: Fixture) -> None:
+    """A repository, and the briefs directory of a rotation run on its commit holding one reader's report."""
+    two_commits(fixture)
+    briefs_directory(fixture)
+    marker = formatted(fixture, MARKER)
+    head = (fixture.work / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
+    plan = {"head": head, "area": "infrastructure", "briefs": {"other": ["tools/sum.py"]}}
+    marker.write_text(json.dumps(json.loads(marker.read_text(encoding="utf-8")) | plan), encoding="utf-8")
+    write(formatted(fixture, REPORT), json.dumps({"brief": "other", "read": {"1": 2}}))
 
 
 def snapshot(fixture: Fixture, documents: bool = True) -> None:
@@ -305,6 +317,20 @@ DRIVERS: list[Driver] = [
         from_checkout=True,
     ),
     Driver(AUDIT, "duplicates", ("duplicates", "--repository", "{work}", "audit finding"), gh=True),
+    Driver(
+        AUDIT,
+        "coverage",
+        ("coverage", "--repository", "{work}", f"{BRIEFS}/other.md", "1=1"),
+        covered_briefs,
+        (MARKER, REPORT),
+        git=True,
+        not_run={
+            f"{MISSING} {REPORT}": "a report that is not there covers no file, so each file it covered is named as not "
+            "reported, and rotation --record refuses the area"
+        },
+        environment={"TMP": "{root}", "TEMP": "{root}", "TMPDIR": "{root}"},
+        folders=(BRIEFS,),
+    ),
     Driver(
         AUDIT,
         "remove-briefs",

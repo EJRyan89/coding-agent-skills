@@ -59,7 +59,10 @@ AREAS = audit_repository.AREA_NAMES
 def test_the_rotation_record_reads_back_every_entry_written(tmp_path: Path, size: int) -> None:
     entries = [
         audit_repository.Entry(
-            f"2026-{index % 12 + 1:02d}-{index % 28 + 1:02d}", f"v0.{index}.0", AREAS[index % len(AREAS)]
+            f"2026-{index % 12 + 1:02d}-{index % 28 + 1:02d}",
+            f"v0.{index}.0",
+            AREAS[index % len(AREAS)],
+            (None, (), ("a b.md", "日本語.md"))[index % 3],
         )
         for index in range(size)
     ]

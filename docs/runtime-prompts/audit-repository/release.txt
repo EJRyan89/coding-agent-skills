@@ -50,6 +50,10 @@ Each path and ref in this brief is a JSON string in code formatting: unquote it 
 
 Confirm it against both sides: open the line that makes the statement and the line that breaks it, and quote both. Run the code or its test when reading cannot settle it. A suspicion you cannot confirm goes under Unconfirmed, never under Findings.
 
+## After each confirmed finding
+
+Do not stop at the first instance: read on for the next one in the rest of the same function, in the command it is paired with, and in every other reader and writer of the same record. Report each as a finding of its own, and say in the first one's evidence which of these you read.
+
 ## Report
 
 Report these sections in this order:
