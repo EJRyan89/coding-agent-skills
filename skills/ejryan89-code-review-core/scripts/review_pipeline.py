@@ -1583,6 +1583,14 @@ def _first_duplicate(selectors: list[str]) -> str | None:
     return None
 
 
+def _pull_argument(value: str) -> str:
+    """The selector of a pull request argument, as an argparse type, which refuses any other URL."""
+    try:
+        return pull_selector(value)
+    except ReviewOperationError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _add_runs(parser: argparse.ArgumentParser) -> None:
     """The runs a command works on: run directories, or the run list prepare printed, never both."""
     runs = parser.add_mutually_exclusive_group(required=True)
@@ -1609,6 +1617,7 @@ def _build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument(
         "targets",
         nargs="*",
+        type=_pull_argument,
         metavar="pull-request",
         help="owner/repo#number or its URL: a re-review when it has a review, and its first review otherwise",
     )
@@ -1616,13 +1625,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "--fresh", action="store_true", help="review each pull request given with no option as if for the first time"
     )
     prepare_parser.add_argument(
-        "--pull", action="append", default=[], dest="pulls", help="owner/repo#number to review; repeatable"
+        "--pull",
+        action="append",
+        type=_pull_argument,
+        default=[],
+        dest="pulls",
+        help="owner/repo#number to review; repeatable",
     )
     prepare_parser.add_argument(
         "--re-review",
         action="append",
         nargs="?",
         const="",
+        type=_pull_argument,
         default=[],
         dest="re_reviews",
         help="owner/repo#number to re-review; repeatable. Bare, with --fixture: re-review the fixture against --prior",
@@ -1638,6 +1653,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         nargs="?",
         const="",
+        type=_pull_argument,
         default=[],
         dest="canaries",
         help="owner/repo#number to review in isolation; repeatable. Bare: the others given, or fixtures, are canaries",
@@ -1750,13 +1766,6 @@ def _check_prepare(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.fixtures:
         _check_prepare_fixtures(parser, args)
         return
-    try:
-        args.targets = [pull_selector(target) for target in args.targets]
-        args.pulls = [pull_selector(target) for target in args.pulls]
-        args.re_reviews = [pull_selector(target) for target in args.re_reviews]
-        args.canaries = [pull_selector(target) for target in args.canaries]
-    except ReviewOperationError as exc:
-        parser.error(str(exc))
     if args.prior is not None or "" in args.re_reviews:
         parser.error("--prior and a bare --re-review are taken only with --fixture")
     canary_selectors = [selector for selector in args.canaries if selector]

@@ -1487,7 +1487,7 @@ class PrepareTests(RunListCase):
                 ["example/app#1", "--pull", "https://github.com/example/app/pull/1"],
             ),
             (
-                "https://github.com/example/app/issues/1 is not a pull request URL; name one as "
+                "argument pull-request: https://github.com/example/app/issues/1 is not a pull request URL; name one as "
                 "https://github.com/<owner>/<repo>/pull/<number>",
                 ["https://github.com/example/app/issues/1"],
             ),
