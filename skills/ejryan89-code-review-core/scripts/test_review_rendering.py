@@ -179,6 +179,54 @@ class LiteralReportTests(unittest.TestCase):
         )
         self.assertLess(report.index("## Findings"), report.index("## Noted"))
 
+    def test_an_unreported_entry_is_listed_as_noted_and_one_not_given_is_named_above(self) -> None:
+        result = valid_adapter_result()
+        answer = {"path": "src/a`b.py", "line": 7, "name": "function <b>", "answer": "unreported"}
+        result["entries"] = [
+            {
+                "reviewer": "one-review",
+                "found": 60,
+                "not_given": ["src/c.py:3 function `x`", "src/d.py the file"],
+                "answers": [
+                    {**answer, "entry": "E1", "reason": "No added **line**."},
+                    {**answer, "entry": "E2", "answer": "clear", "reason": "Covered."},
+                ],
+            },
+            {
+                "reviewer": "two-review",
+                "found": 1,
+                "not_given": [],
+                "answers": [{**answer, "entry": "E1", "reason": "x"}],
+            },
+        ]
+        record = records.validate_record(records.build_record(valid_request(), result, version=1, policy={}))
+        report = records.render_markdown(record, record_payload_hash="0" * 64)
+        self.assertIn(
+            "> **Entries not reviewed:** `one-review` was given 2 of the 60 entries found for it. Not reviewed: "
+            "`` src/c.py:3 function `x` ``, `src/d.py the file`, and 56 more.\n\n",
+            report,
+        )
+        self.assertNotIn("`two-review` was given", report)
+        self.assertIn(
+            "## Noted\n\nReviewers were asked about these and could not raise a finding, because no added line can "
+            "hold it or they could not judge it. They do not count toward the verdict.\n\n"
+            "- ``src/a`b.py:7 function <b>`` (one&#45;review): No added &#42;&#42;line&#42;&#42;&#46;\n"
+            "- ``src/a`b.py:7 function <b>`` (two&#45;review): x\n\n",
+            report,
+        )
+        self.assertNotIn("Covered", report)
+        # What finalize's RECORDED line gives is the number of items this section lists, notes and answers alike.
+        self.assertEqual(2, records.noted_count(record))
+        note: records.RecordedNote = {
+            "path": "src/c.cs",
+            "line": 1,
+            "note": "Never closed.",
+            "evidence": "x",
+            "source": "one-review",
+        }
+        self.assertEqual(3, records.noted_count({**record, "noted": [note]}))
+        self.assertLess(report.index("Entries not reviewed"), report.index("## Findings"))
+
     def test_each_specialist_summary_is_literal_under_its_bold_role(self) -> None:
         request = valid_request()
         run = {"category": "Style", "files": 1, "findings": 0, "retries": 0, "dispositions_only": False}

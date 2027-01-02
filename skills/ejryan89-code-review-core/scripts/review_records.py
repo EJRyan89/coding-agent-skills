@@ -18,6 +18,7 @@ import calendar_date
 import file_presence
 import json_writer
 import whole_number
+from condition_entries import RecordedAnswer, ReviewerEntries, entry_label, read_reviewer_entries
 from flat_text import flat_text
 from markdown_literal import markdown_line as _text
 from markdown_literal import markdown_literal as _literal
@@ -310,6 +311,7 @@ class AdapterResult(TypedDict):
     comment_dispositions: NotRequired[list[CommentDisposition]]
     ci_dispositions: NotRequired[list[CiDisposition]]
     noted: NotRequired[list[RecordedNote]]
+    entries: NotRequired[list[ReviewerEntries]]
     usage: NotRequired[dict[str, object] | None]
 
 
@@ -583,6 +585,7 @@ class ReviewRecord(TypedDict):
     comment_dispositions: NotRequired[list[CommentDisposition]]
     ci_dispositions: NotRequired[list[CiDisposition]]
     noted: NotRequired[list[RecordedNote]]
+    entries: NotRequired[list[ReviewerEntries]]
     artifacts: NotRequired[Artifacts | None]
     ledger: NotRequired[list[LedgerEntry]]
 
@@ -796,6 +799,7 @@ ADAPTER_RESULT_FIELDS = frozenset(
         "comment_dispositions",
         "ci_dispositions",
         "noted",
+        "entries",
         "usage",
     }
 )
@@ -834,6 +838,9 @@ def validate_adapter_result(
         _validate_ci_dispositions(result["ci_dispositions"], "adapter-result.ci_dispositions", keys, None, RESULT)
     if "noted" in result:
         RESULT.array(result["noted"], "adapter-result.noted", partial(read_recorded_note, RESULT))
+    if "entries" in result:
+        keys = {finding["candidate_key"] for finding in findings}
+        read_reviewer_entries(RESULT, result["entries"], "adapter-result.entries", keys)
     RESULT.optional(RESULT.json_object, result.get("usage"), "adapter-result.usage")
     # Every field the shape gives a type was read above.
     return cast(AdapterResult, result)
@@ -1466,6 +1473,8 @@ def build_record(
         record["pull_request"]["ci"] = copy.deepcopy(request["ci"])
     if adapter_result.get("ci_dispositions"):
         record["ci_dispositions"] = _record_ci_dispositions(adapter_result["ci_dispositions"], identifiers)
+    if adapter_result.get("entries"):
+        record["entries"] = _record_entries(adapter_result["entries"], identifiers)
     if request.get("closing_issues") is not None:
         closing = request["closing_issues"]
         record["pull_request"]["closing_issues"] = {
@@ -1515,6 +1524,16 @@ def _record_ci_dispositions(accounts: list[CiDisposition], identifiers: dict[str
         if "rationale" in account:
             entry["rationale"] = account["rationale"]
         kept.append(entry)
+    return kept
+
+
+def _record_entries(reviewers: list[ReviewerEntries], identifiers: dict[str, str]) -> list[ReviewerEntries]:
+    """The reviewers' entries as the record keeps them, each reported answer naming the record's ID of its finding."""
+    kept = copy.deepcopy(reviewers)
+    for reviewer in kept:
+        for answer in reviewer["answers"]:
+            if "finding" in answer:
+                answer["finding"] = identifiers[answer["finding"]]
     return kept
 
 
@@ -2226,6 +2245,7 @@ RECORD_FIELDS = frozenset(
         "comment_dispositions",
         "ci_dispositions",
         "noted",
+        "entries",
         "artifacts",
         "ledger",
     }
@@ -2569,6 +2589,8 @@ def validate_record(value: object) -> ReviewRecord:
         _validate_ci_dispositions(record["ci_dispositions"], "record.ci_dispositions", identifiers, failing)
     if "noted" in record:
         READ.array(record["noted"], "record.noted", partial(read_recorded_note, READ))
+    if "entries" in record:
+        read_reviewer_entries(READ, record["entries"], "record.entries", {finding["id"] for finding in findings})
     _validate_ledger(record, review["version"], review["mode"])
     _validate_set_aside(review, record.get("ledger"), version)
     _validate_artifacts(record.get("artifacts"))
@@ -2751,25 +2773,70 @@ def _note_place(note: Note) -> str:
     return code_span(cited_place({"path": note["path"], "line": note["line"]}))
 
 
+def _unreported_answers(record: ReviewRecord) -> list[tuple[str, RecordedAnswer]]:
+    """Each entry a reviewer answered as unreported, with that reviewer."""
+    return [
+        (reviewer["reviewer"], answer)
+        for reviewer in record.get("entries", [])
+        for answer in reviewer["answers"]
+        if answer["answer"] == "unreported"
+    ]
+
+
 def noted_count(record: ReviewRecord) -> int:
     """How many items the report lists under **Noted**."""
-    return len(record.get("noted", []))
+    return len(record.get("noted", [])) + len(_unreported_answers(record))
 
 
 def _noted_section(record: ReviewRecord) -> list[str]:
-    """The report's list of what reviewers noticed outside what they were asked to report; none when they noted
-    nothing, or for a record written before they could."""
+    """The report's list of what reviewers noticed outside what they were asked to report, and of each entry a
+    reviewer answered as unreported; none when there is neither, or for a record written before they could."""
     notes = record.get("noted", [])
-    if not notes:
-        return []
-    return [
-        "## Noted",
-        "",
-        "Reviewers noticed these outside what they were asked to report. They do not count toward the verdict.",
-        "",
-        *(f"- {_note_place(note)} ({_text(note['source'])}): {_text(note['note'])}" for note in notes),
-        "",
+    unreported = [
+        f"- {code_span(entry_label(answer))} ({_text(reviewer)}): {_text(answer['reason'])}"
+        for reviewer, answer in _unreported_answers(record)
     ]
+    lines = ["## Noted", ""] if notes or unreported else []
+    if notes:
+        lines.extend(
+            [
+                "Reviewers noticed these outside what they were asked to report. They do not count toward the verdict.",
+                "",
+                *(f"- {_note_place(note)} ({_text(note['source'])}): {_text(note['note'])}" for note in notes),
+                "",
+            ]
+        )
+    if unreported:
+        lines.extend(
+            [
+                "Reviewers were asked about these and could not raise a finding, because no added line can hold it or "
+                "they could not judge it. They do not count toward the verdict.",
+                "",
+                *unreported,
+                "",
+            ]
+        )
+    return lines
+
+
+def _entries_notes(record: ReviewRecord) -> list[str]:
+    """The report's note for each reviewer given only some of the entries found for it, naming those it was not."""
+    lines: list[str] = []
+    for reviewer in record.get("entries", []):
+        given, found, named = len(reviewer["answers"]), reviewer["found"], reviewer["not_given"]
+        if found == given:
+            continue
+        unnamed = found - given - len(named)
+        lines.extend(
+            [
+                f"> **Entries not reviewed:** {code_span(reviewer['reviewer'])} was given {given:,} of the {found:,} "
+                f"entries found for it. Not reviewed: {', '.join(code_span(name) for name in named)}"
+                + (f", and {unnamed:,} more" if unnamed else "")
+                + ".",
+                "",
+            ]
+        )
+    return lines
 
 
 def _closing_issues_row(pull: PullRequest) -> list[str]:
@@ -3104,6 +3171,7 @@ def render_markdown(
                 "",
             ]
         )
+    lines.extend(_entries_notes(record))
     lines.extend(_dispatch_notes(review))
     lines.extend(_diff_notes(review))
     lines.extend(_unread_source(review, unread_source_lines))

@@ -264,6 +264,9 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
     if result.get("noted"):
         reason = "The result gives noted, which the entrypoint protocol does not take; leave noted out"
         return {role["id"]: reason}
+    if result.get("entries"):
+        reason = "The result gives entries, which the entrypoint protocol does not take; leave entries out"
+        return {role["id"]: reason}
     # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes, and its
     # analyzer coverage is held to the run's analyzer listing as a specialist's is. Its protocol takes no `cited`, which
     # only a specialist whose manifest sets `cites` gives.

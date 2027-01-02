@@ -462,6 +462,48 @@ class RecordTests(unittest.TestCase):
                 ):
                     validate_record({**record, "noted": [note, bad]})
 
+    def test_the_record_keeps_each_entry_s_answer_with_its_finding_s_id_and_one_without_entries_is_still_valid(
+        self,
+    ) -> None:
+        def validate(result: object) -> AdapterResult:
+            return validate_adapter_result(
+                result, expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+            )
+
+        answer = {"entry": "E1", "path": "a.py", "line": 1, "name": "f"}
+        given = valid_adapter_result()
+        key = given["findings"][0]["candidate_key"]
+        entries: list[dict[str, Any]] = [
+            {
+                "reviewer": "generic",
+                "found": 1,
+                "not_given": [],
+                "answers": [{**answer, "answer": "reported", "finding": key}],
+            }
+        ]
+        plain = build_record(valid_request(), validate(given), version=1, policy={}, reviewed_at=REVIEWED)
+        self.assertNotIn("entries", validate_record(plain))
+        record = build_record(
+            valid_request(), validate({**given, "entries": entries}), version=1, policy={}, reviewed_at=REVIEWED
+        )
+        kept = validate_record(record)["entries"]
+        self.assertEqual("F001", kept[0]["answers"][0]["finding"])
+        self.assertEqual(key, entries[0]["answers"][0]["finding"], "the result is left as it was")
+        self.assertEqual(plain, {name: value for name, value in record.items() if name != "entries"})
+        unknown = [{**entries[0], "answers": [{**answer, "answer": "reported", "finding": "SECRET"}]}]
+        for root, read in (
+            ("adapter-result", lambda: validate({**given, "entries": unknown})),
+            ("record", lambda: validate_record({**record, "entries": unknown})),
+        ):
+            with (
+                self.subTest(root=root),
+                self.assertRaisesRegex(
+                    RecordFieldError, rf"{root}\.entries\[0\]\.answers\[0\]\.finding must be a finding listed beside it"
+                ) as raised,
+            ):
+                read()
+            self.assertEqual(root == "record", "SECRET" in str(raised.exception))
+
     def test_published_adapter_fixture_satisfies_protocol(self) -> None:
         result = json.loads(
             (SCRIPT_DIRECTORY.parent / "references" / "fixtures" / "adapter-result.json").read_text(encoding="utf-8")

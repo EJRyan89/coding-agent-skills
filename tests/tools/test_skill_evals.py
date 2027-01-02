@@ -4614,6 +4614,8 @@ class Pipeline:
         # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
         # guard logs each read as the snapshot spells it.
         held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
+        # A reviewer given entries answers for each, as check holds it to.
+        entries = {role["id"]: role["entries"]["given"] for role in planned if "entries" in role}
         snapshot = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8")) if held else {}
         placed = snapshot.get("held", {})
         for role in review_run.load_run(run)["roles"]:
@@ -4650,6 +4652,11 @@ class Pipeline:
             ]
             if accounts := stub_accounts(spec, result["findings"]):
                 result["ci_dispositions"] = accounts
+            if role["id"] in entries:
+                result["answers"] = [
+                    {"entry": given["id"], "answer": "clear", "reason": "A test reaches it."}
+                    for given in entries[role["id"]]
+                ]
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         return run, pull
 

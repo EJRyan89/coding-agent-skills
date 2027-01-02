@@ -535,6 +535,7 @@ class RuntimePromptsTestCase(unittest.TestCase):
                 "review-prs/skill-audit.txt",
                 "review-repository/reader-change.txt",
                 "review-repository/sibling-spellings.txt",
+                "review-repository/untested-changes.txt",
             ],
             samples,
         )
@@ -557,6 +558,12 @@ class RuntimePromptsTestCase(unittest.TestCase):
             'each path a JSON string:\n  "skills/audit-ai-config/scripts/audit_ai_config.py"\n',
             reader,
         )
+
+        # The role whose condition gives entries is asked for an answer for each.
+        untested = (self.root / "docs" / "runtime-prompts" / "review-repository" / "untested-changes.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("`answers` must contain exactly one item for each entry of CONDITION_FILE, here E1;", untested)
 
     def test_copilot_sample_pins_the_real_host_contract_and_staging_destination(self) -> None:
         text = runtime_prompts.normalized(runtime_prompts.copilot_entrypoint(self.root / "copilot"), self.root)

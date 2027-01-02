@@ -62,12 +62,14 @@ import review_shared_paths
 import review_signals
 import review_specialists
 import review_synthesis
+from condition_entries import read_entries
 from review_archive import commit_record, current_ledger, pull_directory, pull_records
 from review_canary import validate_fixture_pull
 from review_config import validate_config
 from review_flags import add_flag, load_store, validate_store
 from review_operation import legacy_index
 from review_records import (
+    READ,
     CarriedFinding,
     CiResults,
     ClosingIssues,
@@ -711,6 +713,7 @@ def record_fixtures() -> list[ReviewRecord]:
                     "source": "generic-review",
                 }
             ],
+            entries=reviewer_entries("a"),
         ),
         version=1,
         policy={"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3},
@@ -1607,6 +1610,11 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "result_file": str(scratch / "generic-review.json"),
         "prior_ids": [],
         "comment_ids": [],
+        "entries": {
+            "found": 3,
+            "given": [{"id": f"E{n}", "path": "src/app.py", "line": n, "name": f"function f{n}"} for n in (1, 2, 3)],
+            "not_given": [],
+        },
     }
 
     source = CitedSource(root=scratch, checkout=None, repository="example/one", commit=SHA, staging=scratch)
@@ -1676,6 +1684,11 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "summary": "One defect.",
         "findings": [finding(6, "SUGGESTION", body="Unused import.")],
         "noted": [{"path": "src/other.py", "line": 2, "note": "The sibling divides by zero too."}],
+        "answers": [
+            {"entry": "E1", "answer": "reported", "finding": 0},
+            {"entry": "E2", "answer": "clear", "reason": "test_app.py covers it."},
+            {"entry": "E3", "answer": "unreported", "reason": "No added line."},
+        ],
         "prior_dispositions": [],
     }
     return [
@@ -1815,6 +1828,42 @@ def request_fixtures(scratch: Path, prior: list[CarriedFinding]) -> list[Adapter
     return [full, plain, renamed, *stated]
 
 
+def condition_entry_fixtures(scratch: Path) -> list[Fixture]:
+    """Two items of the list a condition's script writes, each judged by reading a list of it alone as `prepare`
+    does."""
+    file = scratch / "condition.entries.json"
+
+    def read(value: Any) -> None:
+        file.write_text(json.dumps([value]), encoding="utf-8")
+        read_entries(file, {"src/app.py"}, READ, "condition-entries")
+
+    return [
+        Fixture(
+            "a definition's entry",
+            {"path": "src/app.py", "line": 4, "name": "function total", "text": "UNTESTED src/app.py:4 total"},
+            _judge(read),
+        ),
+        Fixture("a whole file's entry", {"path": "src/app.py", "line": None, "name": "the whole file"}, _judge(read)),
+    ]
+
+
+def reviewer_entries(finding: str) -> list[dict[str, Any]]:
+    """What a result and a record hold of one reviewer's entries, one of each answer, `finding` the one reported."""
+    answer = {"path": "src/app.py", "line": 4, "name": "function total"}
+    return [
+        {
+            "reviewer": "app-review",
+            "found": 4,
+            "not_given": ["src/app.py:90 function last"],
+            "answers": [
+                {**answer, "entry": "E1", "answer": "reported", "finding": finding},
+                {**answer, "entry": "E2", "answer": "clear", "reason": "test_app.py covers it."},
+                {**answer, "entry": "E3", "line": None, "answer": "unreported", "reason": "No added line."},
+            ],
+        }
+    ]
+
+
 def adapter_fixtures() -> list[Fixture]:
     published = json.loads((REFERENCES / "fixtures" / "adapter-result.json").read_text(encoding="utf-8"))
     prior = [{"id": "v1:F001", "severity": "MUST_FIX"}, {"id": "v1:F002", "severity": "SHOULD_FIX"}]
@@ -1858,6 +1907,7 @@ def adapter_fixtures() -> list[Fixture]:
                 "source": "generic-review",
             }
         ],
+        entries=reviewer_entries("a"),
         usage={"input_tokens": 1200, "output_tokens": 300},
     )
 
@@ -1923,6 +1973,11 @@ def schema_tables(schema: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         ("adapter-result.comment_dispositions[]", schema["properties"]["comment_dispositions"]["items"]),
         ("adapter-result.ci_dispositions[]", schema["properties"]["ci_dispositions"]["items"]),
         ("adapter-result.noted[]", schema["properties"]["noted"]["items"]),
+        ("adapter-result.entries[]", schema["properties"]["entries"]["items"]),
+        (
+            "adapter-result.entries[].answers[]",
+            schema["properties"]["entries"]["items"]["properties"]["answers"]["items"],
+        ),
     ]
 
 
@@ -1959,6 +2014,8 @@ STRING_PROBES = (
     "a" * 101,
     "a" * 120,
     "a" * 121,
+    "a" * 200,
+    "a" * 201,
     "a" * 300,
     "a" * 301,
     "b" * 40,
@@ -2060,9 +2117,18 @@ INTEGER_PROBES = (-1, 0, 1, 2)
 REQUEST_CHECKED = frozenset({"repository", "pull_number", "head_sha"})
 # The adapter-result fields the validator also checks against the request or the other findings, each of which says
 # so in its description: those above must be the request's, a candidate key must be unique, a repeats must name a
-# finding, a disposition must answer one of the request's prior findings or comments, and a CI disposition's finding
-# must name a finding of the result, and a cited range's last line must be no earlier than its first.
-CROSS_CHECKED = REQUEST_CHECKED | {"candidate_key", "repeats", "finding_id", "comment_id", "finding", "end_line"}
+# finding, a disposition must answer one of the request's prior findings or comments, the finding of a CI
+# disposition or an answer must name one of the result, a cited range's last line must be no earlier than its first, and
+# a reviewer's entries found must be no fewer than those its answers and names account for.
+CROSS_CHECKED = REQUEST_CHECKED | {
+    "candidate_key",
+    "repeats",
+    "finding_id",
+    "comment_id",
+    "finding",
+    "end_line",
+    "found",
+}
 
 
 def schema_accepts(described: dict[str, Any], name: str, target: dict[str, Any], value: Any) -> bool:
@@ -2174,6 +2240,7 @@ class FormatContractTest(unittest.TestCase):
                 Fixture(f"tracker {index}", value, _judge(validate_tracker_record))
                 for index, value in enumerate(tracker_fixtures())
             ],
+            "condition-entry": condition_entry_fixtures(scratch),
             "specialist-result": specialist_fixtures(scratch),
             "legacy-index": [Fixture("legacy index", LEGACY_INDEX, legacy_accepts(scratch))],
             "language-map": [
