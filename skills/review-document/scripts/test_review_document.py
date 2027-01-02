@@ -3339,6 +3339,14 @@ class PriorReviewTests(PipelineTestCase):
                 reason = self.refused(document, "--base", "none", "--same-document", "--prior", str(path))
                 self.assertIn("is not a review of one document", reason)
 
+    def test_a_record_holding_half_of_a_surrogate_pair_is_refused_by_name_before_anything_is_written(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        record = json.loads(self.first_review(document, (3, "No format")).read_text(encoding="utf-8"))
+        record["findings"][0]["body"] = "Half of a pair: \ud800"
+        path = self.root / "half.json"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertIn(str(path), self.refused(document, "--base", "none", "--prior", str(path)))
+
     def test_the_option_on_a_record_of_the_same_path_changes_nothing(self) -> None:
         document = self.checkout() / self.DOCUMENT
         first = self.first_review(document, (3, "No format"))

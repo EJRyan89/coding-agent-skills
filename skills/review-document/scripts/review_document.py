@@ -1749,7 +1749,16 @@ def main(
             lines = resolve(args.name, Path.cwd())
         else:
             lines = report_command(parser, args)
-    except (DocumentError, ConfigurationError, PipelineError, PersistenceError, GitError, GitHubError, OSError) as exc:
+    except (
+        DocumentError,
+        ConfigurationError,
+        PipelineError,
+        PersistenceError,
+        GitError,
+        GitHubError,
+        json_writer.JsonWriteRefused,
+        OSError,
+    ) as exc:
         print(f"FAILED {flat_text('; '.join([str(exc), *getattr(exc, '__notes__', [])]))}")
         return 1
     except KeyboardInterrupt as exc:
