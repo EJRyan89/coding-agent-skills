@@ -2,12 +2,12 @@
 
 A change that adds a condition, a return, or a write inside a function every deployment already runs changes what
 every deployment does, whether or not it uses the feature the change is for. `prepare` finds such changes by rule and
-gives each to the reviewer whose scope holds it as a lead: a hunk of a file the change modifies, which keeps lines the
-base had, whose header names the function git found around it, one of whose added lines holds a word or an operator
-that adds behavior, and whose function's name another file the base already had also holds. A lead is never a
-verdict, and a change no lead names can still be ungated: a hunk whose header does not read as a function's
-declaration, such as one in a language whose functions git does not find, or a function no other file names, is never a
-lead.
+gives each to the reviewer whose scope holds it as a lead: a function the base had, in a file the change modifies, to
+which a hunk adds a line that holds a word or an operator that adds behavior, and whose name another file the base
+already had also holds. The function is the one git's hunk header names, until a line of the hunk that git would take as
+a header declares another. A lead is never a verdict, and a change no lead names can still be ungated: a line under no
+function's declaration git finds, as in a class whose methods are indented, or in a function the change renames or no
+other file names, gives none.
 
 Every name, header, and path here is the pull request author's text, which the prompt quotes as JSON strings.
 """
@@ -222,8 +222,27 @@ BRACKET = re.compile(r"[-=]>|[()<>\[\]]")
 OPENERS = {")": "(", ">": "<", "]": "["}
 
 
+# A line git takes as the header of the hunks after it, by the rule it applies where no attribute names a language.
+HEADER_LINE = re.compile(r"[A-Za-z_$]")
+# A comment or an attribute at the left margin, which stands before what it describes and not in the function above it.
+MARGIN_MARK = re.compile(r"#|//|/\*|--|<#|@|\[")
+# A preprocessor's line, which stands at the margin inside a function too.
+DIRECTIVE = re.compile(r"#(?:elif|else|endif|endregion|if|ifdef|ifndef|pragma|region)\b")
+# SQL's body can stand at the margin whole, so only these lines end a routine: a batch's end, the end of a quoted body,
+# a change of the delimiter, and a statement that defines or drops something.
+SQL_SUFFIX = ".sql"
+SQL_END = re.compile(r"(?:GO|DELIMITER|ALTER|CREATE|DROP)\b|\$|/\s*\Z", re.IGNORECASE)
+
+
+class Declaration(NamedTuple):
+    """A function and the line that declares it, as git writes that line in a hunk header."""
+
+    function: str
+    header: str
+
+
 class Hunk(NamedTuple):
-    """A candidate hunk: its file, the function its header names, the header, and the lines it adds."""
+    """A candidate: its file, the function, the header that declares it, and the lines the function's hunks add."""
 
     path: str
     function: str
@@ -384,48 +403,96 @@ def adds_behavior(text: str) -> bool:
     )
 
 
+def declaration(header: str) -> Declaration | None:
+    name = function_name(header)
+    return None if name is None else Declaration(name, header[:MAX_HEADER_CHARACTERS])
+
+
+def as_header(line: str) -> str:
+    """A file's line as git writes it in a hunk header."""
+    return line.encode(errors="replace")[:GIT_HEADER_BYTES].decode(errors="replace").strip()
+
+
+class _Walk:
+    """The function each line of one file's diff block stands in, as its hunks are read in order."""
+
+    def __init__(self, path: str, lines: Iterable[str]) -> None:
+        self.sql = path.lower().endswith(SQL_SUFFIX)
+        # The functions whose declaration the change takes out of the file, and may put back elsewhere or rewritten.
+        self.removed = {
+            function_name(as_header(line[1:])) for line in lines if line[:1] == "-" and self._ends(line[1:])
+        }
+        self.function: Declaration | None = None
+        # The base file's last line that git would take as a header.
+        self.base_header = ""
+
+    def _ends(self, text: str) -> bool:
+        """Whether a line ends the function above it, and may declare the next."""
+        return (SQL_END if self.sql else HEADER_LINE).match(text) is not None
+
+    def open(self, header: str) -> None:
+        """Starts a hunk. git takes its header from the base file, so one that repeats the last such line read stands
+        where that line's hunk ended, in a function the change may have renamed or split."""
+        if header != self.base_header:
+            self.function = declaration(header)
+            self.base_header = header
+
+    def read(self, side: str, text: str) -> Declaration | None:
+        """The function the next line of a hunk stands in, if the base had it."""
+        if self._ends(text):
+            header = as_header(text)
+            if side != "+":
+                self.base_header = header
+            if side != "-":
+                found = declaration(header)
+                new = side == "+" and found is not None and found.function not in self.removed
+                self.function = None if new else found
+        elif side != "-" and not self.sql and MARGIN_MARK.match(text):
+            if DIRECTIVE.match(text):
+                return None
+            self.function = None
+        return self.function
+
+
 def hunks(path: str, block: str) -> list[Hunk]:
-    """The candidate hunks of one modified file's diff block, in order: each keeps a line the base had, names a
-    function in its header, and adds a line that adds behavior. Hunks of one function are joined."""
+    """The candidates of one modified file's diff block, in order: each function the base had to which a hunk that
+    keeps a line of the base adds a line that adds behavior. A function's hunks are joined."""
+    lines = [raw.removesuffix("\r") for raw in block.split("\n")]
+    walk = _Walk(path, lines)
     found: dict[str, Hunk] = {}
-    header: str | None = None
-    kept = behaves = False
-    added: list[int] = []
+    added: dict[Declaration, list[int]] = {}
+    behaves: set[Declaration] = set()
+    reading = kept = False
     new_line = 0
 
     def finish() -> None:
-        name = function_name(header) if header is not None else None
-        if header is None or name is None or not kept or not behaves or not added:
-            return
-        earlier = found.get(name)
-        lines = (*earlier.added, *added) if earlier is not None else tuple(added)
-        found[name] = Hunk(path, name, earlier.header if earlier else header[:MAX_HEADER_CHARACTERS], lines)
+        for function, numbers in added.items():
+            if kept and function in behaves:
+                earlier = found.get(function.function, Hunk(path, function.function, function.header, ()))
+                found[function.function] = earlier._replace(added=(*earlier.added, *numbers))
+        added.clear()
+        behaves.clear()
 
-    for raw in block.split("\n"):
-        line = raw.removesuffix("\r")
+    for line in lines:
         match = HUNK_HEADER.match(line)
         if match is not None:
             finish()
-            header = line[match.end() :].strip()
-            kept = behaves = False
-            added = []
             start = whole_number.parse(match.group(1))
-            if start is None:  # git numbers a hunk in ASCII digits; one it did not write names no line to read
-                header = None
-                continue
-            new_line = start
+            # git numbers a hunk in ASCII digits; one it did not write names no line to read.
+            reading, kept, new_line = start is not None, False, start or 0
+            walk.open(line[match.end() :].strip())
             continue
-        if header is None:
+        side, text = line[:1], line[1:]
+        if not reading or side not in {"+", "-", " ", ""}:
             continue
-        if line.startswith("+"):
-            added.append(new_line)
-            behaves = behaves or adds_behavior(line[1:])
+        function = walk.read(side, text)
+        kept = kept or side in {"-", " "}
+        if side == "+" and function is not None:
+            added.setdefault(function, []).append(new_line)
+            if adds_behavior(text):
+                behaves.add(function)
+        if side != "-":
             new_line += 1
-        elif line.startswith(" ") or line == "":
-            kept = kept or line.startswith(" ")
-            new_line += 1
-        elif line.startswith("-"):
-            kept = True
     finish()
     return list(found.values())
 

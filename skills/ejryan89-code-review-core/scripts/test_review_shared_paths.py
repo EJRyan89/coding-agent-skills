@@ -842,6 +842,150 @@ def test_hunks_of_one_function_are_joined_and_the_header_is_cut() -> None:
     assert len(review_shared_paths.hunks("a.cs", long)[0].header) == review_shared_paths.MAX_HEADER_CHARACTERS
 
 
+def credited(block: str, path: str = "orders.py") -> list[tuple[str, tuple[int, ...]]]:
+    return [(hunk.function, hunk.added) for hunk in review_shared_paths.hunks(path, block)]
+
+
+FIRST, SECOND = "def first(order):", "def second(order):"
+GUARD = "+    if not order.open:\n+        return\n"
+
+
+def test_a_guard_at_the_top_of_a_function_is_credited_to_it_and_quotes_its_declaration() -> None:
+    block = f"@@ -10,6 +10,8 @@ {FIRST}\n     last(order)\n \n \n {SECOND}\n{GUARD}     step(order)\n"
+    assert review_shared_paths.hunks("orders.py", block) == [
+        review_shared_paths.Hunk("orders.py", "second", SECOND, (14, 15))
+    ]
+
+
+def test_a_hunk_that_changes_two_functions_gives_each_its_own_lines() -> None:
+    block = (
+        f"@@ -10,5 +10,9 @@ {FIRST}\n     last(order)\n{GUARD} \n \n {SECOND}\n"
+        "+    if order.late:\n+        raise Late\n     step(order)\n"
+    )
+    assert credited(block) == [("first", (11, 12)), ("second", (16, 17))]
+    # Each needs a line of its own that adds behavior.
+    assert credited(block.replace(GUARD, "+    log(order)\n+    log(order)\n")) == [("second", (16, 17))]
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        f"+def third(order):\n{GUARD}",
+        f"+class Gate:\n+    def open(self, order):\n{GUARD}",
+        "+LIMIT = 3 if FAST else 9\n",
+        "+if FAST:\n+    LIMIT = 3\n",
+        "+# The limit, if the order is late.\n+LIMIT = 3\n",
+    ],
+)
+def test_what_a_change_adds_after_a_function_is_not_credited_to_it(new: str) -> None:
+    assert credited(f"@@ -10,3 +10,9 @@ {FIRST}\n     last(order)\n \n \n{new}") == []
+    # A function after it that the base had is credited with its own lines only.
+    guarded = f"@@ -10,5 +10,9 @@ {FIRST}\n     last(order)\n \n{new} \n {SECOND}\n{GUARD}     step(order)\n"
+    start = 14 + new.count("\n")
+    assert credited(guarded) == [("second", (start, start + 1))]
+
+
+def test_an_indented_call_ends_no_function() -> None:
+    block = f"@@ -10,3 +10,5 @@ {FIRST}\n     cancel(order)\n     step(order)\n{GUARD}     last(order)\n"
+    assert credited(block) == [("first", (12, 13))]
+
+
+def test_a_function_whose_declaration_a_change_rewrites_or_moves_is_one_the_base_had() -> None:
+    changed = f"@@ -10,4 +10,6 @@ {FIRST}\n \n \n-{SECOND}\n+def second(order, late=False):\n{GUARD}     step(order)\n"
+    assert review_shared_paths.hunks("orders.py", changed) == [
+        review_shared_paths.Hunk("orders.py", "second", "def second(order, late=False):", (12, 13, 14))
+    ]
+    moved = (
+        f"@@ -1,3 +1,8 @@\n+{SECOND}\n{GUARD}+\n+\n {FIRST}\n     step(order)\n"
+        f"@@ -20,5 +25,1 @@ {FIRST}\n     last(order)\n-\n-\n-{SECOND}\n-    step(order)\n"
+    )
+    assert credited(moved) == [("second", (1, 2, 3, 4, 5))]
+
+
+def test_a_renamed_function_gives_no_lead_in_the_hunk_that_renames_it_or_in_a_later_one() -> None:
+    # git names a later hunk by the base file's line, here the declaration the first hunk takes out.
+    renamed = (
+        f"@@ -10,4 +10,6 @@ {FIRST}\n \n \n-{SECOND}\n+def second_order(order):\n{GUARD}     step(order)\n"
+        f"@@ -30,2 +32,4 @@ {SECOND}\n     step(order)\n{GUARD}     last(order)\n"
+    )
+    assert credited(renamed) == []
+    # Under another header the later hunk is credited by it.
+    third = renamed.replace(f"+32,4 @@ {SECOND}", "+32,4 @@ def third(order):")
+    assert credited(third) == [("third", (33, 34))]
+
+
+def test_a_later_hunk_of_a_function_a_change_splits_is_credited_to_the_new_part() -> None:
+    split = (
+        f"@@ -10,3 +10,7 @@ {FIRST}\n {SECOND}\n     step(order)\n+\n+\n+def third(order):\n     step(order)\n"
+        f"@@ -30,2 +34,4 @@ {SECOND}\n     step(order)\n{GUARD}     last(order)\n"
+    )
+    assert credited(split) == []
+
+
+@pytest.mark.parametrize(
+    "mark", ["# if the order is late", "// if it is late", "/* if late", "-- if late", "<# if", "@given(a if b else c)"]
+)
+def test_a_comment_or_a_decorator_at_the_margin_is_not_credited_to_the_function_before_it(mark: str) -> None:
+    above = (
+        f"@@ -10,5 +10,7 @@ {FIRST}\n     last(order)\n \n+{mark}\n+    or if it is not\n {SECOND}\n     step(order)\n"
+    )
+    assert credited(above) == []
+    kept = above.replace(f"+{mark}", f" {mark}")
+    assert credited(kept) == []
+
+
+def test_a_hunk_inside_a_decorator_an_earlier_hunk_opened_is_not_credited_to_the_function_before_it() -> None:
+    block = (
+        f"@@ -10,4 +10,5 @@ {FIRST}\n     last(order)\n \n @given(\n     a,\n+    b,\n"
+        f"@@ -30,2 +31,3 @@ {FIRST}\n     c,\n+    d if e else f,\n     g,\n"
+    )
+    assert credited(block) == []
+
+
+@pytest.mark.parametrize("directive", ["#if EU", "#ifdef EU", "#else", "#endif", "#pragma once", "#region Guards"])
+def test_a_preprocessor_line_at_the_margin_ends_no_function_and_is_credited_to_none(directive: str) -> None:
+    guard = "+    if (late)\n+        return 1;\n"
+    block = f"@@ -10,2 +10,5 @@ int first(int id)\n     step(id);\n+{directive}\n{guard}     last(id);\n"
+    assert credited(block, "orders.c") == [("first", (12, 13))]
+    alone = f"@@ -10,2 +10,3 @@ int first(int id)\n }}\n+{directive} && return\n int second(int id)\n"
+    assert credited(alone, "orders.c") == []
+
+
+CANCEL = "CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)"
+
+
+@pytest.mark.parametrize("path", ["orders.sql", "ORDERS.SQL"])
+def test_a_sql_body_at_the_margin_belongs_to_its_procedure(path: str) -> None:
+    guard = "+-- The region is closed.\n+IF @Region = 'EU'\n+RETURN;\n"
+    block = f"@@ -10,5 +10,8 @@ GO\n {CANCEL}\n AS\n BEGIN\n{guard} SELECT 1;\n END\n"
+    assert review_shared_paths.hunks(path, block) == [
+        review_shared_paths.Hunk(path, "CancelOrder", CANCEL, (13, 14, 15))
+    ]
+
+
+@pytest.mark.parametrize(
+    "end", ["GO", "go", "/", "$$ LANGUAGE plpgsql;", "DELIMITER ;", "DROP TABLE Old;", "CREATE TABLE New (Id int);"]
+)
+def test_a_sql_procedure_ends_at_its_batch_s_end_or_the_next_definition(end: str) -> None:
+    block = f"@@ -10,4 +10,5 @@ {CANCEL}\n SELECT 1;\n {end}\n+RETURN;\n SELECT 2;\n"
+    assert credited(block, "orders.sql") == []
+
+
+def test_a_sql_hunk_under_a_word_two_procedures_share_is_not_credited_to_the_first() -> None:
+    block = (
+        f"@@ -10,3 +10,4 @@ GO\n {CANCEL}\n AS\n+RETURN;\n SELECT 1;\n"
+        "@@ -40,2 +41,3 @@ AS\n SELECT 2;\n+RETURN;\n SELECT 3;\n"
+    )
+    assert credited(block, "orders.sql") == [("CancelOrder", (12,))]
+
+
+def test_a_declaration_in_a_hunk_is_read_to_where_git_cuts_a_header() -> None:
+    long = "def second(" + "order, " * 30 + "late):"
+    block = f"@@ -10,3 +10,5 @@ {FIRST}\n \n {long}\n{GUARD}     step(order)\n"
+    [hunk] = review_shared_paths.hunks("orders.py", block)
+    assert (hunk.function, hunk.header) == ("second", long[:80].rstrip())
+
+
 def test_a_candidate_whose_function_a_file_outside_the_change_names_is_a_lead() -> None:
     patterns: list[str] = []
 
