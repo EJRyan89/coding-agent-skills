@@ -786,8 +786,19 @@ def cleanup_repository(fixture: Fixture) -> Path:
 
 
 def repositories(fixture: Fixture) -> None:
-    """The work folder as the root of the repositories a sweep cleans, holding one."""
-    cleanup_repository(fixture)
+    """The work folder as the root of the repositories a sweep cleans, holding one that is clean, with an origin beside
+    it and a linked worktree of its feature branch."""
+    root = cleanup_repository(fixture)
+    (root / ".gitignore").write_text(".claude/\n", encoding="utf-8")
+    fixture.git("add", ".gitignore", folder=root)
+    fixture.git("commit", "-q", "-m", "ignore the worktrees", folder=root)
+    origin = fixture.root / "origin.git"
+    fixture.git("clone", "-q", "--bare", str(root), str(origin))
+    fixture.git("remote", "add", "origin", str(origin), folder=root)
+    fixture.git("fetch", "-q", "origin", folder=root)
+    fixture.git("remote", "set-head", "origin", "main", folder=root)
+    linked = root.joinpath(*repo_cleanup.REPOSITORY_AREA, "feature")
+    fixture.git("worktree", "add", "-q", str(linked), "feature", folder=root)
 
 
 def offered_branch(fixture: Fixture) -> None:
@@ -1567,6 +1578,7 @@ DRIVERS: list[Driver] = [
         ("fetch", "{work}"),
         prepare=repository_with_origin,
         git=True,
+        unsaid_git={"for-each-ref": "it lists the tags once the fetch is done, and its refusal names the tags alone"},
     ),
     # release tags, flag-review-finding, github-activity-report, and repo-cleanup
     Driver(
@@ -1698,7 +1710,10 @@ DRIVERS: list[Driver] = [
         ("sweep", "--repos-root", "{work}"),
         prepare=repositories,
         inputs=(CLEANUP_POLICY,),
+        git=True,
         gh=True,
+        # The sweep asks whether it may read GitHub at all before its first git command.
+        gh_answers={"rate_limit": "{}"},
         from_checkout=True,
     ),
     Driver(
@@ -1737,13 +1752,24 @@ DRIVERS: list[Driver] = [
         ),
     ),
     Driver(
-        INSIGHTS,
+        "skills/review-insights/scripts/review_insights.py",
         "report",
         REPORT_ARGUMENTS,
         prepare=restaged,
         inputs=(CONFIG,),
         outputs=REPORT_OUTPUTS,
         changes=(SYNTHESIS_CONTEXT, SYNTHESIS_INPUT, INSIGHTS_REPORT, INSIGHTS_MARKDOWN),
+        refusal_gaps={
+            "write_fails {root}/summary/both/2026-01-01--2026-01-31/synthesis-input.jsonl": (
+                "#5006 a line naming the report's files it had already changed"
+            ),
+            "write_fails {root}/summary/both/2026-01-01--2026-01-31/insights.json": (
+                "#5006 a line naming the report's files it had already changed"
+            ),
+            "write_fails {root}/summary/both/2026-01-01--2026-01-31/insights.md": (
+                "#5006 a line naming the report's files it had already changed"
+            ),
+        },
     ),
     Driver(
         INSIGHTS,
@@ -1774,7 +1800,7 @@ DRIVERS: list[Driver] = [
         outputs=REPORT_OUTPUTS,
     ),
     Driver(
-        INSIGHTS,
+        "skills/review-insights/scripts/review_insights.py",
         "decide",
         (
             "decide",
@@ -1791,6 +1817,11 @@ DRIVERS: list[Driver] = [
         inputs=(INSIGHTS_REPORT, FLAG_STORE),
         outputs=("{root}/summary",),
         changes=(INSIGHTS_REPORT, INSIGHTS_MARKDOWN, FLAG_STORE),
+        refusal_gaps={
+            "write_fails {root}/summary/both/2026-01-01--2026-01-31/insights.md": (
+                "#5006 a line naming the report's files it had already changed"
+            ),
+        },
         folders=(
             CODE_REVIEW,
             SUMMARY,
@@ -1799,13 +1830,18 @@ DRIVERS: list[Driver] = [
         ),
     ),
     Driver(
-        INSIGHTS,
+        "skills/review-insights/scripts/review_insights.py",
         "decide-custom",
         ("decide-custom", "--report", INSIGHTS_REPORT, "--rules", "REC-002", "--flags", "RF-000001", "accepted"),
         prepare=insights_fixture,
         inputs=(INSIGHTS_REPORT, FLAG_STORE),
         outputs=("{root}/summary",),
         changes=(INSIGHTS_REPORT, INSIGHTS_MARKDOWN, FLAG_STORE),
+        refusal_gaps={
+            "write_fails {root}/summary/both/2026-01-01--2026-01-31/insights.md": (
+                "#5006 a line naming the report's files it had already changed"
+            ),
+        },
         folders=(
             CODE_REVIEW,
             SUMMARY,
@@ -1822,12 +1858,17 @@ DRIVERS: list[Driver] = [
         outputs=("{root}/summary",),
     ),
     Driver(
-        INSIGHTS,
+        "skills/review-insights/scripts/review_insights.py",
         "synthesize",
         ("synthesize", "--report", INSIGHTS_REPORT, "--result", SYNTHESIS_RESULT, "--host", "codex"),
         prepare=synthesized,
         outputs=("{root}/summary",),
         changes=(INSIGHTS_REPORT, INSIGHTS_MARKDOWN),
+        refusal_gaps={
+            "write_fails {root}/summary/both/2026-01-01--2026-01-31/insights.md": (
+                "#5006 a line naming the report's files it had already changed"
+            ),
+        },
         folders=(
             SUMMARY,
             REPORT_LOCK,
@@ -1880,7 +1921,7 @@ DRIVERS: list[Driver] = [
         outputs=(DASHBOARD_FILE,),
     ),
     Driver(
-        DASHBOARD,
+        "skills/update-pr-dashboard/scripts/dashboard_pipeline.py",
         "update",
         ("update", "--input", TRACKER_INPUT),
         prepare=dashboard_fixture,
@@ -1892,6 +1933,11 @@ DRIVERS: list[Driver] = [
         handed_to_writer=(TRACKER,),
         outputs=(DASHBOARD_FILE,),
         changes=(DASHBOARD_FILE, TRACKER),
+        refusal_gaps={
+            "write_fails {home}/.coding-agent-skills/code-review/tracker.json": (
+                "#5094 a line naming the dashboard it had already changed"
+            ),
+        },
         folders=(CODE_REVIEW,),
     ),
     Driver(

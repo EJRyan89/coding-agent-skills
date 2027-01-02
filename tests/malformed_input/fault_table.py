@@ -30,6 +30,8 @@ FILE_FOR_FOLDER = "file_for_folder"
 GIT_EXIT = "git_exit_128"
 GIT_TIMEOUT = "git_timeout"
 GH_FAILURE = "gh_failure"
+LATER_GIT = "later_git_exit_128"
+WRITE_FAILS = "write_fails"
 READ_ONLY = "read_only"
 READ_ONLY_FOLDER = "read_only_folder"
 FILE_FAULTS = (UNREADABLE, DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING, STAT_RAISES)
@@ -45,7 +47,10 @@ FILE_FAULTS = (UNREADABLE, DIRECTORY, FIFO, MISSING, LINK_TO_NOTHING, STAT_RAISE
 CHANGE_FAULTS = (READ_ONLY, READ_ONLY_FOLDER, DIRECTORY)
 # The fault placed at each folder a driver names.
 FOLDER_FAULTS = (FILE_FOR_FOLDER,)
-GIT_FAULTS = (GIT_EXIT, GIT_TIMEOUT)
+# The fault placed at each file a command changes but the first, once the earlier ones are changed: no check before the
+# first change can tell it, so the command says what it had already changed.
+WRITE_FAULTS = (WRITE_FAILS,)
+GIT_FAULTS = (GIT_EXIT, GIT_TIMEOUT, LATER_GIT)
 GH_FAULTS = (GH_FAILURE,)
 FAULTS = {
     UNREADABLE: "a file the command reads, there but not readable: held by a handle that shares nothing on Windows, "
@@ -63,6 +68,10 @@ FAULTS = {
     GIT_EXIT: "every git command exits 128 with the reason git gives for a broken checkout",
     GIT_TIMEOUT: "every git command runs past its time limit",
     GH_FAILURE: "every gh command fails with an answer GitHub gives for a request it refuses",
+    LATER_GIT: "one git command after the first exits 128 with the reason git gives for a broken checkout, each in a "
+    "run of its own, while every other runs",
+    WRITE_FAILS: "the disk is full when the command replaces or removes a file it changes, after the earlier ones it "
+    "changes, whose changes stand",
     READ_ONLY: "a file the command changes, made read-only: its owner's write permission cleared, which Windows "
     "reads as the read-only attribute; every platform refuses a replace of it through atomic_file, and Windows a "
     "delete, where Linux and macOS delete it unless the command refuses it first",
@@ -144,7 +153,8 @@ class Driver:
     `{checkout}`, the copy of this checkout a `from_checkout` driver runs from. `prepare` builds the fixture before each
     run; `inputs` are the files below the fixture root the command reads, each run under every file fault; `changes` are
     the files it deletes, renames, or rewrites in place, in the order it changes them, each but the first, or the one
-    file of a command that changes one, run under every change fault, and watched with the rest; `folders` are the
+    file of a command that changes one, run under every change fault, and watched with the rest, and each but the first
+    under the fault of a full disk; `folders` are the
     folders it reads, locks, or removes, each run with a regular file in its place; `git` and `gh` say it
     runs that program, so it is run under its faults. `not_run` names each fault of its kinds it is not run under, or
     `<fault> <input>` for one input or changed file alone, with the reason. A driver `from_checkout` runs the entry
@@ -192,6 +202,14 @@ class Driver:
     # lacks>`, in a literal dict that tests/validation/known_failures.py reads from the source to hold the issue
     # open, so it is given by keyword alone.
     refusal_gaps: Mapping[str, str] = field(default_factory=dict, kw_only=True)
+    # What gh answers under a git fault, by the last word of its command, for a command that asks GitHub before git:
+    # any other gh command fails as GH_FAILURE's does.
+    gh_answers: Mapping[str, str] = field(default_factory=dict, kw_only=True)
+    # Each git subcommand whose failure after the first command the output does not name the reason of, and each whose
+    # failure leaves a change the output does not say, with why. A run that needs neither fails as long as its entry
+    # stays.
+    unnamed_git: Mapping[str, str] = field(default_factory=dict, kw_only=True)
+    unsaid_git: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
     @property
     def name(self) -> str:
@@ -238,6 +256,12 @@ class Driver:
             for folder in self.folders
             for fault in FOLDER_FAULTS
             if fault not in self.not_run and f"{fault} {folder}" not in self.not_run
+        ]
+        found += [
+            (fault, place)
+            for place in self.changes[1:]
+            for fault in WRITE_FAULTS
+            if fault not in self.not_run and f"{fault} {place}" not in self.not_run
         ]
         found += [(fault, None) for fault in GIT_FAULTS if self.git and fault not in self.not_run]
         found += [(fault, None) for fault in GH_FAULTS if self.gh and fault not in self.not_run]
