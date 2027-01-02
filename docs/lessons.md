@@ -1088,16 +1088,23 @@ or removed fails validation until its pattern follows it.
   preview of a run that writes, made without asking whether it can write there.
 - **Examples:** #2293, #2313, #3377, #3387
 
-### Two commands said to agree share the code that answers
+### Two answers that must agree come from one place
 
 - **Rule:** Where a document, a docstring, or a printed line says one command shows what another does, one function
-  gives both answers, or a test runs both on each kind of input either treats specially.
-- **Why:** Each command passes its own tests while the one a user asks first promises what the other does not do.
+  gives both answers, or a test runs both on each kind of input either treats specially. Where two parts of one tool
+  decide the same thing, such as which files are read or which values are accepted, they decide it in one place.
+- **Why:** Each part passes its own tests while the two disagree: the command a user asks first promises what the other
+  does not do, or a tool names a file as a source that its reading step never read.
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::SnapshotSizeTests::test_the_measurement_matches_the_snapshot_prepare_writes`
   and `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::ReviewerSourceTests::test_validation_shows_a_title_route_as_a_review_takes_it`,
-  each of which holds one pair of commands. Nothing finds a new pair, so a review asks for its function or its test.
+  each of which holds one pair of commands;
+  `skills/audit-ai-config/scripts/test_mcp_handshake.py::HandshakeTests::test_a_server_only_claude_code_skips_is_a_config_error_and_still_started`
+  and `skills/audit-ai-config/scripts/test_audit_ai_config.py::LayoutsOutsideTheSchemeTests::test_a_nested_file_a_copilot_surface_reads_and_cannot_is_an_inventory_error`,
+  which hold two parts of one tool to one list of server types and one reading of each file. Nothing finds a new pair,
+  so a review asks for its function or its test.
 - **Search for:** `rg -n "as .?(prepare|check|finalize|the (deployment|run)).? (does|reads|refuses|takes|would)"` in a
-  document, a docstring, or a comment, with neither a function both call nor a test that runs both.
+  document, a docstring, or a comment, with neither a function both call nor a test that runs both; in one tool, a
+  second list of the file names or values another of its functions reads or accepts.
 - **Examples:** #4953, #4954, #4955, #4962
 
 ### A re-check compares with the first read its answer rests on
