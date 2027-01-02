@@ -429,6 +429,34 @@ class ProjectionTest(unittest.TestCase):
                 reader_outputs.claude_imports_output("x\n"),
             )
 
+    def test_shared_path_leads_record_the_function_a_header_names_or_that_it_names_none(self) -> None:
+        self.assertEqual(['"cancel"'], reader_outputs.shared_path_output("def cancel(order):"))
+        self.assertEqual(["no name"], reader_outputs.shared_path_output("class Gate(Base):"))
+
+    def test_every_shared_path_name_recorded_holds_only_the_characters_the_contract_allows(self) -> None:
+        # Literal: the `function` row of a shared-path lead in docs/code-review-operations-contract.md. The search for
+        # callers puts the name in an expression as it is.
+        allowed = re.compile(r"[\w-]{1,100}")
+        name = "review_shared_paths.function_name"
+        recorded = next(recorded for recorded in reader_outputs.RECORDED if recorded.name == name)
+        forms = {**recorded.grid(), **reader_outputs.reproductions(reader_outputs.REPOSITORY_ROOT, name)}
+        names = [json.loads(line) for text in forms.values() for line in recorded.output(text) if line != "no name"]
+        self.assertTrue(names)
+        self.assertEqual([], [found for found in names if not allowed.fullmatch(found)])
+
+    def test_the_shared_path_grid_holds_each_header_whole_and_cut_inside_its_first_parenthesis(self) -> None:
+        headers = "\n== Go\nfunc a(b int) {\nfunc a(\n== a type\ntype Gate struct {\n"
+        with mock.patch.object(reader_outputs, "SHARED_PATH_HEADERS", headers):
+            self.assertEqual(
+                {
+                    "Go: func a(b int) {": "func a(b int) {",
+                    "Go, cut: func a(": "func a(",
+                    "Go: func a(": "func a(",
+                    "a type: type Gate struct {": "type Gate struct {",
+                },
+                reader_outputs.shared_path_grid(),
+            )
+
     def test_every_grid_form_has_a_name_a_record_can_hold(self) -> None:
         for recorded in reader_outputs.RECORDED:
             for form in recorded.grid():
@@ -459,6 +487,7 @@ SOURCES = {
         "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     ),
     "remote_url.redacted": ("skills/ejryan89-skill-core/scripts/remote_url.py",),
+    "review_shared_paths.function_name": ("skills/ejryan89-code-review-core/scripts/review_shared_paths.py",),
 }
 REPOSITORY = Path(__file__).resolve().parents[2]
 REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"

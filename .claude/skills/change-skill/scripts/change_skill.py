@@ -146,6 +146,7 @@ AUDIT_RULE_SOURCES = (
 # and the records with their forms. The suite holds this list to that module's RECORDED.
 READER_OUTPUT_SOURCES = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
+    "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
     "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
     "skills/ejryan89-skill-core/scripts/frontmatter.py",
     "skills/ejryan89-skill-core/scripts/hidden_comments.py",

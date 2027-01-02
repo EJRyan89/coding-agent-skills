@@ -1,0 +1,785 @@
+# What review_shared_paths.function_name returns on each of its forms. Written by python tools/reader_outputs.py --write.
+== C: static int cancel_order(int id)
+"cancel_order"
+== C, cut: static int cancel_order(
+"cancel_order"
+== C: cancel_order(int id)
+"cancel_order"
+== C, cut: cancel_order(
+"cancel_order"
+== C: unsigned long long cancel_order (int id)
+"cancel_order"
+== C, cut: unsigned long long cancel_order (
+"cancel_order"
+== C: const char *cancel_order(void)
+"cancel_order"
+== C, cut: const char *cancel_order(
+"cancel_order"
+== C: struct order *cancel_order(int id)
+"cancel_order"
+== C, cut: struct order *cancel_order(
+"cancel_order"
+== C: struct order cancel_order(int id)
+"cancel_order"
+== C, cut: struct order cancel_order(
+"cancel_order"
+== C: enum state cancel_order(int id)
+"cancel_order"
+== C, cut: enum state cancel_order(
+"cancel_order"
+== C: static inline __attribute__((always_inline)) int cancel_order(int id)
+"cancel_order"
+== C, cut: static inline __attribute__(
+no name
+== C: extern ORDER_API int cancel_order(int id)
+"cancel_order"
+== C, cut: extern ORDER_API int cancel_order(
+"cancel_order"
+== C: void cancel_order(void (*done)(int))
+"cancel_order"
+== C, cut: void cancel_order(
+"cancel_order"
+== C++: void Gate::CancelOrder(int id) const {
+"CancelOrder"
+== C++, cut: void Gate::CancelOrder(
+"CancelOrder"
+== C++: CancelOrder::CancelOrder(int id) : id_(id) {
+"CancelOrder"
+== C++, cut: CancelOrder::CancelOrder(
+"CancelOrder"
+== C++: CancelOrder::~CancelOrder() {
+"CancelOrder"
+== C++, cut: CancelOrder::~CancelOrder(
+"CancelOrder"
+== C++: void Gate<T>::CancelOrder(int id) {
+"CancelOrder"
+== C++, cut: void Gate<T>::CancelOrder(
+"CancelOrder"
+== C++: template <typename T> void CancelOrder(T id)
+"CancelOrder"
+== C++, cut: template <typename T> void CancelOrder(
+"CancelOrder"
+== C++: auto CancelOrder(int id) -> int {
+"CancelOrder"
+== C++, cut: auto CancelOrder(
+"CancelOrder"
+== C++: constexpr int CancelOrder(int id) noexcept {
+"CancelOrder"
+== C++, cut: constexpr int CancelOrder(
+"CancelOrder"
+== C++: [[nodiscard]] int CancelOrder(int id) {
+"CancelOrder"
+== C++, cut: [[nodiscard]] int CancelOrder(
+"CancelOrder"
+== C++: std::vector<int> CancelOrder(const Gate& gate) {
+"CancelOrder"
+== C++, cut: std::vector<int> CancelOrder(
+"CancelOrder"
+== C++: typename T::type CancelOrder(T id)
+"CancelOrder"
+== C++, cut: typename T::type CancelOrder(
+"CancelOrder"
+== C++: typename Gate<T>::type Gate<T>::CancelOrder(int id) {
+"CancelOrder"
+== C++, cut: typename Gate<T>::type Gate<T>::CancelOrder(
+"CancelOrder"
+== C++: extern "C" int CancelOrder(int id) {
+"CancelOrder"
+== C++, cut: extern "C" int CancelOrder(
+"CancelOrder"
+== C++: virtual void CancelOrder(int id) = 0;
+"CancelOrder"
+== C++, cut: virtual void CancelOrder(
+"CancelOrder"
+== C++: Gate&& CancelOrder(Gate&& gate) {
+"CancelOrder"
+== C++, cut: Gate&& CancelOrder(
+"CancelOrder"
+== C++: A CancelOrder(int id) {
+"CancelOrder"
+== C++, cut: A CancelOrder(
+"CancelOrder"
+== C#: public bool CancelOrder(Order order)
+"CancelOrder"
+== C#, cut: public bool CancelOrder(
+"CancelOrder"
+== C#: protected internal virtual async Task<Order?> CancelOrder(int id)
+"CancelOrder"
+== C#, cut: protected internal virtual async Task<Order?> CancelOrder(
+"CancelOrder"
+== C#: public CancelOrder(IClock clock) : base(clock)
+"CancelOrder"
+== C#, cut: public CancelOrder(
+"CancelOrder"
+== C#: ~CancelOrder()
+"CancelOrder"
+== C#, cut: ~CancelOrder(
+"CancelOrder"
+== C#: void IGate.CancelOrder(int id)
+"CancelOrder"
+== C#, cut: void IGate.CancelOrder(
+"CancelOrder"
+== C#: public static T[] CancelOrder<T>(this T[] orders)
+"CancelOrder"
+== C#, cut: public static T[] CancelOrder<T>(
+"CancelOrder"
+== C#: public int? CancelOrder(int id) => 1;
+"CancelOrder"
+== C#, cut: public int? CancelOrder(
+"CancelOrder"
+== C#: [HttpGet("{id}")] public IActionResult CancelOrder(int id)
+"CancelOrder"
+== C#, cut: [HttpGet(
+no name
+== C#: public partial void CancelOrder(int id);
+"CancelOrder"
+== C#, cut: public partial void CancelOrder(
+"CancelOrder"
+== C#: public static extern int CancelOrder(int id);
+"CancelOrder"
+== C#, cut: public static extern int CancelOrder(
+"CancelOrder"
+== C#: unsafe int* CancelOrder(int id)
+"CancelOrder"
+== C#, cut: unsafe int* CancelOrder(
+"CancelOrder"
+== C#: public ref readonly int CancelOrder(int id)
+"CancelOrder"
+== C#, cut: public ref readonly int CancelOrder(
+"CancelOrder"
+== C#: public Type CancelOrder(string name)
+"CancelOrder"
+== C#, cut: public Type CancelOrder(
+"CancelOrder"
+== C#: public A CancelOrder(int id)
+"CancelOrder"
+== C#, cut: public A CancelOrder(
+"CancelOrder"
+== C#: global::Shop.Order CancelOrder(int id)
+"CancelOrder"
+== C#, cut: global::Shop.Order CancelOrder(
+"CancelOrder"
+== C#: (int Id, string Name) CancelOrder(int id);
+"CancelOrder"
+== C#, cut: (
+no name
+== C#: public (int Id, string Name) CancelOrder(int id)
+"CancelOrder"
+== C#, cut: public (
+no name
+== C#: public override string CancelOrder() => "x";
+"CancelOrder"
+== C#, cut: public override string CancelOrder(
+"CancelOrder"
+== Java: public static void CancelOrder(String[] args) {
+"CancelOrder"
+== Java, cut: public static void CancelOrder(
+"CancelOrder"
+== Java: public <T extends Comparable<T>> T CancelOrder(List<? extends T> all) {
+"CancelOrder"
+== Java, cut: public <T extends Comparable<T>> T CancelOrder(
+"CancelOrder"
+== Java: @Override public String CancelOrder() {
+"CancelOrder"
+== Java, cut: @Override public String CancelOrder(
+"CancelOrder"
+== Java: protected abstract void CancelOrder();
+"CancelOrder"
+== Java, cut: protected abstract void CancelOrder(
+"CancelOrder"
+== Java: public CancelOrder(Clock clock) {
+"CancelOrder"
+== Java, cut: public CancelOrder(
+"CancelOrder"
+== Java: public List<Order> CancelOrder(int id) throws IOException {
+"CancelOrder"
+== Java, cut: public List<Order> CancelOrder(
+"CancelOrder"
+== Java: default void CancelOrder(int id) {
+"CancelOrder"
+== Java, cut: default void CancelOrder(
+"CancelOrder"
+== Java: public synchronized Function CancelOrder(int id) {
+"CancelOrder"
+== Java, cut: public synchronized Function CancelOrder(
+"CancelOrder"
+== Java: public static Function<A, B> CancelOrder(int id) {
+"CancelOrder"
+== Java, cut: public static Function<A, B> CancelOrder(
+"CancelOrder"
+== Go: func CancelOrder(id int) error {
+"CancelOrder"
+== Go, cut: func CancelOrder(
+"CancelOrder"
+== Go: func (s *Server) CancelOrder(id int) error {
+"CancelOrder"
+== Go, cut: func (
+no name
+== Go: func (Server) CancelOrder(id int) error {
+"CancelOrder"
+== Go: func CancelOrder[K comparable, V any](m map[K]V) {
+"CancelOrder"
+== Go, cut: func CancelOrder[K comparable, V any](
+"CancelOrder"
+== Go: func (s *Store[K, V]) CancelOrder(id K) (V, error) {
+"CancelOrder"
+== Go: func CancelOrder() func(int) int {
+"CancelOrder"
+== Rust: fn cancel_order(id: u32) {
+"cancel_order"
+== Rust, cut: fn cancel_order(
+"cancel_order"
+== Rust: pub async fn cancel_order<'a>(id: &'a str) -> u32 {
+"cancel_order"
+== Rust, cut: pub async fn cancel_order<'a>(
+"cancel_order"
+== Rust: pub const unsafe extern "C" fn cancel_order(id: u32) {
+"cancel_order"
+== Rust, cut: pub const unsafe extern "C" fn cancel_order(
+"cancel_order"
+== Rust: fn cancel_order<const N: usize>(ids: [u32; N]) {
+"cancel_order"
+== Rust, cut: fn cancel_order<const N: usize>(
+"cancel_order"
+== Rust: pub(in crate::gate) fn cancel_order(id: u32) {
+"cancel_order"
+== Rust, cut: pub(
+no name
+== Rust: #[test] fn cancel_order() {
+"cancel_order"
+== Rust, cut: #[test] fn cancel_order(
+"cancel_order"
+== Rust: fn cancel_order<F: Fn(u32) -> u32>(call: F) {
+"cancel_order"
+== Rust, cut: fn cancel_order<F: Fn(
+no name
+== JavaScript: function cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: function cancelOrder(
+"cancelOrder"
+== JavaScript: async function* cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: async function* cancelOrder(
+"cancelOrder"
+== JavaScript: export default async function cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: export default async function cancelOrder(
+"cancelOrder"
+== JavaScript: cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: cancelOrder(
+"cancelOrder"
+== JavaScript: async cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: async cancelOrder(
+"cancelOrder"
+== JavaScript: static async *cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: static async *cancelOrder(
+"cancelOrder"
+== JavaScript: get cancelOrder() {
+"cancelOrder"
+== JavaScript, cut: get cancelOrder(
+"cancelOrder"
+== JavaScript: set cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: set cancelOrder(
+"cancelOrder"
+== JavaScript: #cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: #cancelOrder(
+"cancelOrder"
+== JavaScript: const cancelOrder = (order) => {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = (
+"cancelOrder"
+== JavaScript: export const cancelOrder = async ({ id }) => {
+"cancelOrder"
+== JavaScript, cut: export const cancelOrder = async (
+"cancelOrder"
+== JavaScript: const cancelOrder = order => {
+"cancelOrder"
+== JavaScript: const cancelOrder = async order => {
+"cancelOrder"
+== JavaScript: const cancelOrder = function (order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = function (
+"cancelOrder"
+== JavaScript: const cancelOrder = async function (order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = async function (
+"cancelOrder"
+== JavaScript: const cancelOrder = function* (order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = function* (
+"cancelOrder"
+== JavaScript: const cancelOrder = function cancel(order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = function cancel(
+"cancelOrder"
+== JavaScript: exports.cancelOrder = async (order) => {
+"cancelOrder"
+== JavaScript, cut: exports.cancelOrder = async (
+"cancelOrder"
+== JavaScript: exports.cancelOrder = function (order) {
+"cancelOrder"
+== JavaScript, cut: exports.cancelOrder = function (
+"cancelOrder"
+== JavaScript: module.exports = function cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: module.exports = function cancelOrder(
+"cancelOrder"
+== JavaScript: Gate.prototype.cancelOrder = function (order) {
+"cancelOrder"
+== JavaScript, cut: Gate.prototype.cancelOrder = function (
+"cancelOrder"
+== JavaScript: cancelOrder = (order) => {
+"cancelOrder"
+== JavaScript, cut: cancelOrder = (
+no name
+== JavaScript: static cancelOrder = async order => {
+"cancelOrder"
+== JavaScript: #cancelOrder = (order) => {
+"cancelOrder"
+== JavaScript, cut: #cancelOrder = (
+no name
+== JavaScript: cancelOrder: function (order) {
+"cancelOrder"
+== JavaScript, cut: cancelOrder: function (
+"cancelOrder"
+== JavaScript: cancelOrder: async (order) => {
+"cancelOrder"
+== JavaScript, cut: cancelOrder: async (
+"cancelOrder"
+== TypeScript: export async function cancelOrder<T>(order: T): Promise<T> {
+"cancelOrder"
+== TypeScript, cut: export async function cancelOrder<T>(
+"cancelOrder"
+== TypeScript: private async cancelOrder<T>(order: T): Promise<T> {
+"cancelOrder"
+== TypeScript, cut: private async cancelOrder<T>(
+"cancelOrder"
+== TypeScript: abstract cancelOrder(order: Order): void;
+"cancelOrder"
+== TypeScript, cut: abstract cancelOrder(
+"cancelOrder"
+== TypeScript: public get cancelOrder(): string {
+"cancelOrder"
+== TypeScript, cut: public get cancelOrder(
+"cancelOrder"
+== TypeScript: cancelOrder?(order: Order): void;
+"cancelOrder"
+== TypeScript, cut: cancelOrder?(
+"cancelOrder"
+== TypeScript: const cancelOrder = <T,>(order: T): T => order;
+"cancelOrder"
+== TypeScript, cut: const cancelOrder = <T,>(
+"cancelOrder"
+== TypeScript: export const cancelOrder: Handler = async (order) => {
+"cancelOrder"
+== TypeScript, cut: export const cancelOrder: Handler = async (
+"cancelOrder"
+== TypeScript: const cancelOrder = (order: Order): order is Open => true;
+"cancelOrder"
+== TypeScript, cut: const cancelOrder = (
+"cancelOrder"
+== TypeScript: const cancelOrder: (order: Order) => void = (order) => {
+"cancelOrder"
+== TypeScript, cut: const cancelOrder: (
+no name
+== TypeScript: private readonly cancelOrder: Handler<Order, void> = async (order) => {
+"cancelOrder"
+== TypeScript, cut: private readonly cancelOrder: Handler<Order, void> = async (
+"cancelOrder"
+== TypeScript: const cancelOrder = function <T>(order: T) {
+"cancelOrder"
+== TypeScript, cut: const cancelOrder = function <T>(
+"cancelOrder"
+== Python: def cancel_order(order: Order) -> bool:
+"cancel_order"
+== Python, cut: def cancel_order(
+"cancel_order"
+== Python: async def cancel_order(*orders, **options):
+"cancel_order"
+== Python, cut: async def cancel_order(
+"cancel_order"
+== Python: def cancel_order[T: (int, str)](order: T) -> T:
+"cancel_order"
+== Python, cut: def cancel_order[T: (
+no name
+== Python: def cancel_order(
+"cancel_order"
+== PowerShell: function Cancel-Order {
+"Cancel-Order"
+== PowerShell: function Cancel-Order([int] $Id) {
+"Cancel-Order"
+== PowerShell, cut: function Cancel-Order(
+"Cancel-Order"
+== PowerShell: Function Cancel-Order
+"Cancel-Order"
+== PowerShell: function script:Cancel-Order {
+"Cancel-Order"
+== PowerShell: [void] CancelOrder([int] $Id) {
+"CancelOrder"
+== PowerShell, cut: [void] CancelOrder(
+"CancelOrder"
+== PowerShell: hidden static [string] CancelOrder([int] $Id) {
+"CancelOrder"
+== PowerShell, cut: hidden static [string] CancelOrder(
+"CancelOrder"
+== SQL: CREATE PROCEDURE [dbo].[CancelOrder]
+"CancelOrder"
+== SQL: CREATE OR ALTER PROCEDURE dbo.CancelOrder @id int,
+"CancelOrder"
+== SQL: ALTER FUNCTION dbo.CancelOrder(@id int)
+"CancelOrder"
+== SQL, cut: ALTER FUNCTION dbo.CancelOrder(
+"CancelOrder"
+== SQL: create or replace function shop.CancelOrder(id int) returns int as $$
+"CancelOrder"
+== SQL, cut: create or replace function shop.CancelOrder(
+"CancelOrder"
+== SQL: CREATE TRIGGER dbo.CancelOrder ON dbo.Orders
+"CancelOrder"
+== SQL: CREATE PROC CancelOrder -- cancels an order
+"CancelOrder"
+== Swift: func cancelOrder(_ id: Int) -> Bool {
+"cancelOrder"
+== Swift, cut: func cancelOrder(
+"cancelOrder"
+== Swift: public static func cancelOrder<T: Order>(_ order: T) async throws {
+"cancelOrder"
+== Swift, cut: public static func cancelOrder<T: Order>(
+"cancelOrder"
+== Swift: @objc func cancelOrder(id: Int) {
+"cancelOrder"
+== Swift, cut: @objc func cancelOrder(
+"cancelOrder"
+== Swift: @available(iOS 17, *) private func cancelOrder(id: Int) {
+"cancelOrder"
+== Swift, cut: @available(
+no name
+== Swift: mutating func cancelOrder(id: Int) {
+"cancelOrder"
+== Swift, cut: mutating func cancelOrder(
+"cancelOrder"
+== Swift: override class func cancelOrder(id: Int) {
+"cancelOrder"
+== Swift, cut: override class func cancelOrder(
+"cancelOrder"
+== Kotlin: fun cancelOrder(id: Int): Boolean {
+"cancelOrder"
+== Kotlin, cut: fun cancelOrder(
+"cancelOrder"
+== Kotlin: private suspend fun cancelOrder(id: Int) {
+"cancelOrder"
+== Kotlin, cut: private suspend fun cancelOrder(
+"cancelOrder"
+== Kotlin: inline fun <reified T> cancelOrder(order: T) {
+"cancelOrder"
+== Kotlin, cut: inline fun <reified T> cancelOrder(
+"cancelOrder"
+== Kotlin: fun Order.cancelOrder(id: Int) {
+"cancelOrder"
+== Kotlin, cut: fun Order.cancelOrder(
+"cancelOrder"
+== Kotlin: fun <T> List<T>.cancelOrder(id: Int) {
+"cancelOrder"
+== Kotlin, cut: fun <T> List<T>.cancelOrder(
+"cancelOrder"
+== Kotlin: @Composable fun cancelOrder(id: Int) {
+"cancelOrder"
+== Kotlin, cut: @Composable fun cancelOrder(
+"cancelOrder"
+== Kotlin: @Throws(IOException::class) fun cancelOrder(id: Int) {
+"cancelOrder"
+== Kotlin, cut: @Throws(
+no name
+== Visual Basic: Public Function CancelOrder(id As Integer) As Boolean
+"CancelOrder"
+== Visual Basic, cut: Public Function CancelOrder(
+"CancelOrder"
+== Visual Basic: Public Overrides Async Function CancelOrder(Of T)(order As T) As Task
+"CancelOrder"
+== Visual Basic, cut: Public Overrides Async Function CancelOrder(
+"CancelOrder"
+== Visual Basic: Private Shared Sub CancelOrder(id As Integer)
+"CancelOrder"
+== Visual Basic, cut: Private Shared Sub CancelOrder(
+"CancelOrder"
+== Ruby: def cancel_order(order)
+"cancel_order"
+== Ruby, cut: def cancel_order(
+"cancel_order"
+== Ruby: def self.cancel_order(order)
+"cancel_order"
+== Ruby, cut: def self.cancel_order(
+"cancel_order"
+== Scala: def cancelOrder[A <: Order](order: A): Boolean = {
+"cancelOrder"
+== Scala, cut: def cancelOrder[A <: Order](
+"cancelOrder"
+== Scala: override protected def cancelOrder(id: Int): Unit = {
+"cancelOrder"
+== Scala, cut: override protected def cancelOrder(
+"cancelOrder"
+== PHP: public static function cancelOrder(int $id): bool {
+"cancelOrder"
+== PHP, cut: public static function cancelOrder(
+"cancelOrder"
+== PHP: function &cancelOrder($id) {
+"cancelOrder"
+== PHP, cut: function &cancelOrder(
+"cancelOrder"
+== shell: cancel_order() {
+"cancel_order"
+== shell, cut: cancel_order(
+"cancel_order"
+== shell: function cancel_order {
+"cancel_order"
+== shell: function cancel-order() {
+"cancel-order"
+== shell, cut: function cancel-order(
+"cancel-order"
+== MATLAB: function done = cancelOrder(id)
+"cancelOrder"
+== MATLAB, cut: function done = cancelOrder(
+"cancelOrder"
+== MATLAB: function [done, left] = cancelOrder(id)
+"cancelOrder"
+== MATLAB, cut: function [done, left] = cancelOrder(
+"cancelOrder"
+== MATLAB: function cancelOrder(id)
+"cancelOrder"
+== MATLAB, cut: function cancelOrder(
+"cancelOrder"
+== a type: class Gate(Base):
+no name
+== a type, cut: class Gate(
+no name
+== a type: public class Gate(IClock clock) : Base(clock)
+no name
+== a type, cut: public class Gate(
+no name
+== a type: public sealed record Gate(string Name)
+no name
+== a type, cut: public sealed record Gate(
+no name
+== a type: public readonly record struct Gate(int X);
+no name
+== a type, cut: public readonly record struct Gate(
+no name
+== a type: pub struct Gate(u32);
+no name
+== a type, cut: pub struct Gate(
+no name
+== a type: struct Gate { int (*run)(int); };
+no name
+== a type, cut: struct Gate { int (
+no name
+== a type: enum class Gate(val id: Int) {
+no name
+== a type, cut: enum class Gate(
+no name
+== a type: data class Gate(val id: Int)
+no name
+== a type, cut: data class Gate(
+no name
+== a type: case class Gate(id: Int) extends Base(id)
+no name
+== a type, cut: case class Gate(
+no name
+== a type: object Gate : Base() {
+no name
+== a type, cut: object Gate : Base(
+no name
+== a type: type Gate struct {
+no name
+== a type: type Gate interface{ Open() bool }
+no name
+== a type, cut: type Gate interface{ Open(
+no name
+== a type: export class Gate extends mixin(Base) {
+no name
+== a type, cut: export class Gate extends mixin(
+no name
+== a type: export type Gate = (id: number) => void;
+no name
+== a type, cut: export type Gate = (
+no name
+== a type: interface Gate { open(id: number): void }
+no name
+== a type, cut: interface Gate { open(
+no name
+== a type: extension Gate where Item == (Int, Int) {
+no name
+== a type, cut: extension Gate where Item == (
+no name
+== a type: using Gate = void (*)(int);
+no name
+== a type, cut: using Gate = void (
+no name
+== a type: typedef void (*gate_t)(int);
+no name
+== a type, cut: typedef void (
+no name
+== a type: export template <class T> requires (sizeof(T) > 4) and (sizeof(T) < 9) struct Gate {
+no name
+== a type, cut: export template <class T> requires (
+no name
+== a type: export template <class T> requires not (sizeof(T) > 4) struct Gate {
+no name
+== a type, cut: export template <class T> requires not (
+no name
+== a type: Public Class Gate(Of T)
+no name
+== a type, cut: Public Class Gate(
+no name
+== a type: @interface Gate (Private)
+no name
+== a type, cut: @interface Gate (
+no name
+== a type: public delegate void Gate(object sender);
+no name
+== a type, cut: public delegate void Gate(
+no name
+== a statement: if (order.IsOpen)
+no name
+== a statement, cut: if (
+no name
+== a statement: for index in range(10):
+no name
+== a statement, cut: for index in range(
+no name
+== a statement: with open(path) as source:
+no name
+== a statement, cut: with open(
+no name
+== a statement: return total(items)
+no name
+== a statement, cut: return total(
+no name
+== a statement: console.log(total)
+no name
+== a statement, cut: console.log(
+no name
+== a statement: const total = sum(items);
+no name
+== a statement, cut: const total = sum(
+no name
+== a statement: const total = (a + b) / 2;
+no name
+== a statement, cut: const total = (
+"total"
+== a statement: const total = (a || b).filter((item) => item);
+no name
+== a statement: const total = (() => {
+no name
+== a statement: const total = items.map(item => {
+no name
+== a statement, cut: const total = items.map(
+no name
+== a statement: module.exports = (order) => {
+no name
+== a statement, cut: module.exports = (
+no name
+== a statement: module.exports = function $(selector) {
+no name
+== a statement, cut: module.exports = function $(
+no name
+== a statement: module.exports = function cancel$order(order) {
+no name
+== a statement, cut: module.exports = function cancel$order(
+no name
+== a statement: export default async (order) => {
+no name
+== a statement, cut: export default async (
+no name
+== a statement: handlers[key] = (event) => {
+no name
+== a statement, cut: handlers[key] = (
+no name
+== a statement: TOTALS = (
+no name
+== a statement: from orders import (
+no name
+== a statement: import (
+no name
+== a statement: static int (*handler)(void);
+no name
+== a statement, cut: static int (
+no name
+== a statement: public static Gate operator +(Gate a, Gate b)
+no name
+== a statement, cut: public static Gate operator +(
+no name
+== a SQL statement: CREATE TABLE dbo.Orders (
+no name
+== a SQL statement: CREATE INDEX ix_orders ON dbo.Orders (Id)
+no name
+== a SQL statement, cut: CREATE INDEX ix_orders ON dbo.Orders (
+no name
+== a SQL statement: CREATE TYPE dbo.Ids AS TABLE (Id int)
+no name
+== a SQL statement, cut: CREATE TYPE dbo.Ids AS TABLE (
+no name
+== a SQL statement: INSERT INTO dbo.Orders (Id, Name)
+no name
+== a SQL statement, cut: INSERT INTO dbo.Orders (
+no name
+== a SQL statement: SELECT COUNT(*) FROM dbo.Orders
+no name
+== a SQL statement, cut: SELECT COUNT(
+no name
+== a SQL statement: WHERE Region IN (1, 2)
+no name
+== a SQL statement, cut: WHERE Region IN (
+no name
+== prose: Run the tests (see below) before a push
+no name
+== prose, cut: Run the tests (
+no name
+== prose: This function returns true (see below)
+"true"
+== prose, cut: This function returns true (
+"true"
+== prose: A gate (see below) opens
+no name
+== prose, cut: A gate (
+no name
+== #4563 a type with a base
+no name
+== #4563 a record with a constructor
+no name
+== #4563 a generic function
+"GetAsync"
+== #4563 a tuple inside a type argument
+"GetAsync"
+== #4896 a method that returns a tuple
+"Split"
+== #4896 a static method that returns a named tuple
+"Tally"
+== #4896 an interface's method that returns a tuple
+"Find"
+== #4898 a PowerShell function
+"Get-Foo"
+== #4898 a PowerShell function with a scope
+"Get-Foo"
+== #4898 a MATLAB function with an output
+"foo"
+== #4898 a MATLAB function with several outputs
+"foo"
+== #4898 a routine's kind among the parameters
+"map"
+== #4898 a name git cut
+no name
+== #4899 a Visual Basic class with a base
+no name
+== #4899 an exported template of a type
+no name
+== #4899 an exported template of a function
+"convert"
+== #4899 a Swift protocol with its body
+no name
+== #4899 a Swift actor with its body
+no name
