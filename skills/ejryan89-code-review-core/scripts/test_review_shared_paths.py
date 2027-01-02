@@ -1047,7 +1047,7 @@ def test_a_sql_procedure_ends_at_its_batch_s_end_or_the_next_definition(end: str
 OPEN = "CREATE FUNCTION is_open(id int) RETURNS int AS"
 
 
-@pytest.mark.parametrize("quote", ["$$", "  $$", "$body$", "$$ BEGIN", "$$ DECLARE late int;"])
+@pytest.mark.parametrize("quote", ["$$", "  $$", "$body$", "$K\u00f6rper$", "$$ BEGIN", "$$ DECLARE late int;"])
 def test_the_mark_that_opens_a_quoted_sql_body_ends_no_routine_and_the_one_that_closes_it_does(quote: str) -> None:
     guard = "+  IF closed THEN RETURN 0; END IF;\n"
     for header in (OPEN, "CREATE FUNCTION is_open(id int)\n RETURNS int AS"):

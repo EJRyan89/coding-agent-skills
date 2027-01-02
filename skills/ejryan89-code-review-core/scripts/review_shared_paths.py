@@ -264,9 +264,9 @@ TEMPORARY_TABLE = re.compile(
 )
 # The mark PostgreSQL puts before and after a routine's body, where it opens one; and the end of the statement that
 # holds the body, which the second mark opens, perhaps with the routine's last clauses after it.
-QUOTE_OPENS = re.compile(r"(?:\A\s*|\bAS\s+)(\$(?:[A-Za-z_]\w*)?\$)", re.IGNORECASE)
+QUOTE_OPENS = re.compile(r"(?:\A\s*|\bAS\s+)(\$(?:[^\W\d]\w*)?\$)", re.IGNORECASE)
 QUOTED_END = re.compile(
-    r"\$(?:[A-Za-z_]\w*)?\$\s*(?:;|(?:CALLED|COST|IMMUTABLE|LANGUAGE|LEAKPROOF|NOT|PARALLEL|ROWS|SECURITY|SET|STABLE"
+    r"\$(?:[^\W\d]\w*)?\$\s*(?:;|(?:CALLED|COST|IMMUTABLE|LANGUAGE|LEAKPROOF|NOT|PARALLEL|ROWS|SECURITY|SET|STABLE"
     r"|STRICT|VOLATILE|WINDOW)\b)|\ALANGUAGE\b[^;]*;",
     re.IGNORECASE,
 )
