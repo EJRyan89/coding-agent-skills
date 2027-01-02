@@ -7309,6 +7309,13 @@ def test_a_trap_s_action_runs_its_programs_and_exits_with_its_codes(tmp_path: Pa
     assert skill_inventory.status_lines(folder) == []
 
 
+def test_a_script_that_duplicates_a_descriptor_right_before_another_redirection_is_scanned(tmp_path: Path) -> None:
+    folder = tmp_path / "alpha"
+    write(folder / "SKILL.md", '---\nname: alpha\n---\nRun `bash "${CLAUDE_SKILL_DIR}/scripts/run.sh"`.\n')
+    script = write(folder / "scripts" / "run.sh", "#!/usr/bin/env bash\necho hi 2>&1>/dev/null\necho READY\n")
+    assert run("scan", str(folder)) == (0, [f"UNEXPLAINED {script.as_posix()} 3 READY"], "")
+
+
 def test_a_partly_consumed_tab_keeps_its_columns_so_an_unstripped_delimiter_leaves_the_body_open(
     tmp_path: Path,
 ) -> None:

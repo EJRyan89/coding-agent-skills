@@ -72,6 +72,34 @@ class WordTests(unittest.TestCase):
         self.assertEqual(["git", "switch", "main"], [word.raw for word in command.words])
         self.assertEqual([">&", ">", ">"], [redirect.operator for redirect in command.redirects])
 
+    def test_a_number_after_a_duplication_is_its_target_even_right_before_another_redirection(self) -> None:
+        for text in ("echo hi 2>&1>/dev/null", "echo hi 2>& 1>/dev/null", "echo hi 2>&1\\\n>/dev/null"):
+            command = first_simple(text)
+            self.assertEqual(["echo", "hi"], [word.raw for word in command.words], text)
+            found = [(one.descriptor, one.operator, one.target and one.target.literal) for one in command.redirects]
+            self.assertEqual([("2", ">&", "1"), ("", ">", "/dev/null")], found, text)
+        chained = first_simple("echo <&3<&4>&5 2>x")
+        found = [(one.descriptor, one.operator, one.target and one.target.literal) for one in chained.redirects]
+        self.assertEqual([("", "<&", "3"), ("", "<&", "4"), ("", ">&", "5"), ("2", ">", "x")], found)
+
+    def test_a_number_is_a_descriptor_only_where_it_fits_one_and_right_before_the_redirection(self) -> None:
+        texts = {
+            "echo 2147483647>out": (["echo"], "2147483647"),
+            "echo 0002>out": (["echo"], "0002"),
+            "echo 2\\\n>out": (["echo"], "2"),
+            "echo 2147483648>out": (["echo", "2147483648"], ""),
+            f"echo {'9' * 5000}>out": (["echo", "9" * 5000], ""),
+            "echo 2 >out": (["echo", "2"], ""),
+            "echo '2'>out": (["echo", "'2'"], ""),
+        }
+        for text, (words, descriptor) in texts.items():
+            command = first_simple(text)
+            self.assertEqual(words, [word.raw for word in command.words], text[:40])
+            self.assertEqual([descriptor], [one.descriptor for one in command.redirects], text[:40])
+        # Bash 3.2 refuses this text, as it reads the number as the second redirection's descriptor.
+        (command,) = bash_syntax.simple_commands("echo >2147483648>out")
+        self.assertEqual(["2147483648", "out"], [one.target and one.target.literal for one in command.redirects])
+
     def test_a_substitution_says_when_a_case_pattern_no_paren_opened_closes_in_it(self) -> None:
         # Bash 3.2 ends the substitution at such a pattern's `)`, so a reader can tell the Bashes apart there; a
         # pattern opened with `(`, a backquote, which Bash 3.2 reads as Bash 4 does, and a case outside any
@@ -863,6 +891,13 @@ def test_time_after_a_pipe_and_more_than_one_newline_is_the_keyword_bash_refuses
         "x=1 2>&1 declare a=(1)",
         "2>",
         ">out <",
+        # A number right before a redirection is its descriptor, so the redirection or here-document before it has no
+        # target; only a duplication takes it as one.
+        "echo hi >1>out",
+        "echo hi >1\\\n>out",
+        "echo hi <<<1>out",
+        "cat <<1>out\n1",
+        "cat <<-1 <<2<in\n1\n2",
         # A function's name is never an assignment, and the function keyword names one.
         "a=b () { :; }",
         "function",
