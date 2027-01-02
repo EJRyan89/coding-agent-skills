@@ -634,7 +634,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | `review` | object | yes | This review version. |
 | `findings` | array | yes | This review's findings. |
 | `prior_dispositions` | array | yes | One per prior finding the review was given; empty for an initial review. |
-| `ledger` | array | when a finding has `repeats` | Every problem raised on the pull request since its latest initial review, one entry each, ordered by version and finding ID. Absent from records written before ledgers, whose ledger is computed from the pull request's records. |
+| `ledger` | array | when a finding has `repeats` | One entry for every finding raised on the pull request since its latest initial review, except one linked as a repeat, which joins the entry it repeats. Ordered by version and finding ID. Absent from records written before ledgers, whose ledger is computed from the pull request's records. |
 | `github_comments` | array | with `comment_dispositions` | The open review comments the reviewers were given, at least one. |
 | `comment_dispositions` | array | with `github_comments` | Exactly one per comment. |
 | `ci_dispositions` | array | no | Each reviewer's account of each failing check `pull_request.ci` lists, which needs it. Absent when no reviewer was given one. The report shows them under **CI Failures**. |
