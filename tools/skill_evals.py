@@ -16,8 +16,8 @@ so its result is a pass count of several runs wherever one run could not tell a 
 A scenario is a directory tests/fixtures/skill-evals/<skill>/<scenario>/, which never ships, holding a scenario.json.
 A fixture scenario is a code-review fixture, which `review_pipeline.py prepare --canary --fixture <scenario>` reviews
 in place of a pull request: the change as two trees, base/ and head/, and the pull request in pull.json (see
-review_canary.py in ejryan89-code-review-core). A re-review scenario's run adds `--re-review --prior
-<scenario>/<prior>`, its prior a plain relative path inside the scenario's folder. A
+review_canary.py in ejryan89-code-review-core). A re-review scenario's run adds
+`--prior <scenario>/<prior>`, its prior a plain relative path inside the scenario's folder. A
 document scenario names a document instead, for a skill started on one file's path, as review-document is: the run
 writes it under its own file name into a new folder and starts the skill with that path alone. With a base, that
 folder is in the run's folder and is a new git checkout whose one commit holds the base under the same name, and the

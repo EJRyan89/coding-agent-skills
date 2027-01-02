@@ -402,7 +402,7 @@ def _review_history(
     selector = f"{repository}#{number}"
     reviewed = reviewed_head(archive_root, repository, number)
     if re_review and reviewed is None:
-        raise PipelineError(f"{selector} has no review yet; run review-prs --pull {selector}")
+        raise PipelineError(f"{selector} has no review yet; run review-prs {selector}")
     re_review = re_review or (follow and reviewed is not None)
     passed_over = _passed_over(archive_root, repository, number, reviewed) if follow else []
     if reviewed is not None and not force:

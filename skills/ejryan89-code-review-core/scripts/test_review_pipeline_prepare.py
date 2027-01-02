@@ -1938,7 +1938,7 @@ class RefusalTests(PrepareFixture):
     def test_a_selector_is_reported_as_normalized(self) -> None:
         self.assert_refused(
             review_run.PipelineError,
-            "example/one#12 has no review yet; run review-prs --pull example/one#12",
+            "example/one#12 has no review yet; run review-prs example/one#12",
             reads=[("get_pull", REPOSITORY, NUMBER)],
             selector="Example/One#12",
             re_review=True,
@@ -2513,7 +2513,7 @@ class HistoryTests(PrepareFixture):
 
     def test_a_re_review_needs_an_earlier_review(self) -> None:
         self.assertEqual(
-            (review_run.PipelineError, "example/one#12 has no review yet; run review-prs --pull example/one#12", ""),
+            (review_run.PipelineError, "example/one#12 has no review yet; run review-prs example/one#12", ""),
             self.refused(re_review=True, scope="full"),
         )
         self.assertEqual([("get_pull", REPOSITORY, NUMBER)], self.github.calls)
@@ -2686,7 +2686,7 @@ class HistoryTests(PrepareFixture):
                 self.assertEqual(
                     (
                         review_run.PipelineError,
-                        "example/one#12 has no review yet; run review-prs --pull example/one#12",
+                        "example/one#12 has no review yet; run review-prs example/one#12",
                         "",
                     ),
                     self.refused(re_review=True, scope="full", force=True),
@@ -2730,7 +2730,7 @@ class HistoryTests(PrepareFixture):
             )
         self.assertEqual((1, ""), (code, err.getvalue()))
         self.assertEqual(
-            "FAILED example/one#12 example/one#12 has no review yet; run review-prs --pull example/one#12\n",
+            "FAILED example/one#12 example/one#12 has no review yet; run review-prs example/one#12\n",
             checked_run_list(self, ["prepare"], out.getvalue()),
         )
         self.assertFalse(self.run_dir.exists())
