@@ -183,11 +183,11 @@ TREE_READ_ALLOWED = {
     ),
     "RecordPairs.read": (
         "reads a review record pair under the configured archive_root: the pipeline's own store. It is reached through "
-        "an instance, so its callers are not read; collect_records and _review_history call it with a pair they found"
+        "an instance, so its callers are not read; dated_records and _review_history call it with a pair they found"
     ),
-    "collect_records": (
+    "dated_records": (
         "lists a repository's review records under the configured archive_root: the pipeline's own store",
-        ("create_report",),
+        ("create_report", "period_lines"),
     ),
     "refuse_absent_archive": (
         "asks whether a repository's folder of reviews is under the configured archive_root: the pipeline's own store",
@@ -200,7 +200,7 @@ TREE_READ_ALLOWED = {
     "load_report": (
         "reads an insights report the skill wrote under the configured summary_root, or one the user names: the "
         "skill's own output",
-        ("_run_synthesize", "create_report", "decide", "decide_custom", "synthesize"),
+        ("_run_synthesize", "covered_through", "create_report", "decide", "decide_custom", "synthesize"),
     ),
     "report_from_config": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
@@ -398,7 +398,7 @@ def period_lines(
         reviews = dated_records(Path(config["archive_root"]), repositories, pairs)
         covered = last_covered(periods, lambda period: covered_through(period, reviews))
     except EXPECTED_ERRORS as exc:
-        return [line, single_line(f"PERIOD_UNREADABLE {choice} {exc}")]
+        return [line, f"PERIOD_UNREADABLE {choice} {exc}"]
     if covered is None or covered >= today:
         return [line, f"NOTHING_NEW {choice}"]
     return [line, f"NEXT_START {choice} {(covered + timedelta(days=1)).isoformat()}"]
