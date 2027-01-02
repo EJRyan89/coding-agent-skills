@@ -336,6 +336,10 @@ REPOSITORY_NAME = "example/inventory"
 CHECKOUT = "{work}"
 DESIGN = "{work}/docs/design.md"
 RECORDED = "{root}/archive/design.md"
+# The record of the design document's second review, which build --prior follows, and its first beside it.
+PRIOR_RECORD = "{root}/archive/review-v2.json"
+FIRST_RECORD = "{root}/archive/review.json"
+FOLLOWED_OUTPUT = "{root}/followed"
 OUTPUT = "{root}/out"
 # The run list review-document's report --runs reads, naming the one recorded run of the fixture at OUTPUT.
 REPORT_RUNS = "{root}/runs/runs.json"
@@ -593,6 +597,16 @@ def recorded_report(fixture: Fixture) -> None:
         capture_output=True,
     )
     write_finalized(Path(RECORDED.format(**values)), Path(OUTPUT.format(**values), "fixture"))
+
+
+def recorded_reviews(fixture: Fixture) -> None:
+    """A fixture review-document built of the design document, and the records of two reviews of it, the second beside
+    the first as finalize leaves them."""
+    recorded_report(fixture)
+    values = fixture.values()
+    for version, record in enumerate((FIRST_RECORD, PRIOR_RECORD), start=1):
+        recorded = Path(record.format(**values)).with_suffix(".md")
+        write_finalized(recorded, Path(OUTPUT.format(**values), "fixture"), "docs/design.md", version)
 
 
 def recorded_run_list(fixture: Fixture) -> None:
@@ -1529,6 +1543,16 @@ DRIVERS: list[Driver] = [
         git=True,
         outputs=(OUTPUT,),
         folders=("{work}/docs",),
+    ),
+    Driver(
+        DOCUMENT,
+        "build",
+        ("build", DESIGN, "--output", FOLLOWED_OUTPUT, "--prior", PRIOR_RECORD),
+        prepare=recorded_reviews,
+        inputs=(PRIOR_RECORD, FIRST_RECORD),
+        git=True,
+        outputs=(FOLLOWED_OUTPUT,),
+        folders=(ARCHIVE,),
     ),
     Driver(
         DOCUMENT,

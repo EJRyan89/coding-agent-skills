@@ -914,9 +914,11 @@ class PriorRecordTests(unittest.TestCase):
         }
         for index, (name, (records, swapped)) in enumerate(cases.items()):
             with self.subTest(name):
-                for version, record in enumerate(records, start=1):
-                    last = self.write(f"swap-{index}/{record_paths(Path(), version)[0]}", record)
-                named = record_paths(last.parent, swapped)[0]
+                written = [
+                    self.write(f"swap-{index}/{record_paths(Path(), version)[0]}", record)
+                    for version, record in enumerate(records, start=1)
+                ]
+                named, last = written[swapped - 1], written[-1]
                 self.assertIn(
                     f"The prior record {named} is not the review version {swapped + 1} follows", self.refused(last)
                 )

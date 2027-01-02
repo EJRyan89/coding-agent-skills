@@ -10396,7 +10396,9 @@ class FixtureCanaryTests(PipelineFixture):
         arguments = [part for directory in [*named, str(fresh)] for part in ("--fixture", directory)]
         code, lines = self.fixture_main("prepare", "--host", "claude-code", "--canary", *arguments)
         self.assertEqual(0, code, lines)
-        states = [review_run.load_run(Path(line.split(" ", 2)[2])) for line in lines if line.startswith("RUN ")]
+        states: list[Any] = [
+            review_run.load_run(Path(line.split(" ", 2)[2])) for line in lines if line.startswith("RUN ")
+        ]
         self.assertEqual(
             [*((directory, "re-review", [title]) for directory, title in named.items()), (str(fresh), "initial", [])],
             [
