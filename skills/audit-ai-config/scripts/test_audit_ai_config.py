@@ -9097,78 +9097,180 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ),
         )
 
-    def test_a_comma_separated_paths_string_scopes_a_rule_to_each_of_its_globs(self) -> None:
+    # Each style YAML writes a one-line text in, given the text. The first two are plain, whose text YAML may read as
+    # another type, and the rest are text whatever they hold.
+    PLAIN_STYLES: ClassVar[dict[str, str]] = {"plain": "{}", "plain on the next line": "\n  {}"}
+    TEXT_STYLES: ClassVar[dict[str, str]] = {
+        "single-quoted": "'{}'",
+        "double-quoted": '"{}"',
+        "double-quoted on the next line": '\n  "{}"',
+        **{
+            f"block {header}": f"{header}\n  {{}}" for header in ("|", "|-", "|+", "|2", "|2-", "|-2", ">", ">-", ">2-")
+        },
+    }
+    PATHS_NEITHER_FORM = (
+        "paths should be a YAML list or a comma-separated string of glob patterns on one line, each of them named, as "
+        "the memory page gives it"
+    )
+
+    def paths_row(self, written: str) -> tuple[str, str]:
+        """The severity and message of the one finding on a rule whose paths value is `written`."""
+        ((severity, check, path, message),) = claude_code_rows(
+            {".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}
+        )
+        self.assertEqual(("claude-memory", ".claude/rules/ui.md"), (check, path))
+        return severity, message
+
+    def test_a_comma_separated_paths_string_scopes_a_rule_to_each_of_its_globs_in_every_style(self) -> None:
+        for text, shown in (
+            ("src/ui/**, lib/*.ts", "src/ui/**, lib/*.ts"),
+            ("src/ui/**,lib/*.ts", "src/ui/**, lib/*.ts"),
+            ("src/ui/**", "src/ui/**"),
+            ("src/*.{ts}, lib/**", "src/*.{ts}, lib/**"),
+            ("a}, lib/**", "a}, lib/**"),
+            ("true, 42", "true, 42"),
+        ):
+            for style, form in (self.PLAIN_STYLES | self.TEXT_STYLES).items():
+                with self.subTest(text=text, style=style):
+                    self.assertEqual(("INFO", f"Rule scoped to {shown}"), self.paths_row(form.replace("{}", text)))
         for written in (
-            "src/ui/**, lib/*.ts",
             "src/ui/**,lib/*.ts  # both",
-            '"src/ui/**, lib/*.ts"',
             "src/ui/**,\n  lib/*.ts",
             ">\n  src/ui/**,\n  lib/*.ts",
+            ">2-\n  src/ui/**,\n  lib/*.ts",
         ):
             with self.subTest(written=written):
-                self.assertEqual(
-                    [("INFO", "claude-memory", ".claude/rules/ui.md", "Rule scoped to src/ui/**, lib/*.ts")],
-                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
-                )
+                self.assertEqual(("INFO", "Rule scoped to src/ui/**, lib/*.ts"), self.paths_row(written))
+        for written, shown in (
+            ("'photos \\[2024/**, lib/**'", "photos \\[2024/**, lib/**"),
+            ("'docs/a\\\\,lib/**'", "docs/a\\\\, lib/**"),
+        ):
+            with self.subTest(written=written):
+                self.assertEqual(("INFO", f"Rule scoped to {shown}"), self.paths_row(written))
 
-    def test_a_paths_string_with_a_comma_inside_a_group_is_named_whole(self) -> None:
+    def test_a_paths_string_whose_comma_may_separate_nothing_is_named_whole_in_every_style(self) -> None:
         # The memory page does not say whether such a comma separates two globs, so neither reading is claimed.
         unsaid = (
-            "; the memory page does not say how a comma inside braces or brackets is split in a string, so its globs "
-            "are not named; write them as a YAML list"
+            "; the memory page does not say how a comma inside braces or brackets, or after a backslash, is split in a "
+            "string, so its globs are not named; write them as a YAML list"
         )
-        for written, shown in (
-            ("src/*.{ts,tsx}", '"src/*.{ts,tsx}"'),
-            ("lib/**, src/{{a},b}/**", '"lib/**, src/{{a},b}/**"'),
-            ('"[a,b]*.md"', '"[a,b]*.md"'),
-        ):
-            with self.subTest(written=written):
-                self.assertEqual(
-                    [("INFO", "claude-memory", ".claude/rules/ui.md", f"Rule scoped by the string {shown}{unsaid}")],
-                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
-                )
-        for written, shown in (
-            ("src/*.{ts}, lib/**", "src/*.{ts}, lib/**"),
-            ("'photos \\[2024/**, lib/**'", "photos \\[2024/**, lib/**"),
-            ("a}, lib/**", "a}, lib/**"),
-        ):
-            with self.subTest(written=written):
-                self.assertEqual(
-                    [("INFO", "claude-memory", ".claude/rules/ui.md", f"Rule scoped to {shown}")],
-                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
-                )
+        for text in ("src/*.{ts,tsx}", "lib/**, src/{{a},b}/**", "src/[a,b]*.md", "docs/a\\,b.md", "docs/{a\\,b}.md"):
+            for style, form in (self.PLAIN_STYLES | self.TEXT_STYLES).items():
+                # A backslash starts an escape in a double-quoted text.
+                written = form.replace("{}", text.replace("\\", "\\\\") if "double" in style else text)
+                shown = text.replace("\\", "\\\\")  # as listed_names quotes a name that holds a comma
+                with self.subTest(text=text, style=style):
+                    self.assertEqual(("INFO", f'Rule scoped by the string "{shown}"{unsaid}'), self.paths_row(written))
 
-    def test_paths_that_name_no_glob_or_hold_an_empty_entry_are_warned_of(self) -> None:
-        message = (
-            "paths should be a YAML list or a comma-separated string of glob patterns, each of them named, as the "
-            "memory page gives it"
-        )
-        empty = ("", '""', "[]", "src/**,", "src/**, , lib/**", '["src/**", ""]')
-        for written in (*empty, "\n  a: b", "|\n  a/**\n  b/**"):
+    def test_paths_that_name_no_glob_or_hold_an_empty_entry_are_warned_of_in_every_style(self) -> None:
+        for text in ("src/**,", "src/**, , lib/**", "src/**,,lib/**"):
+            for style, form in (self.PLAIN_STYLES | self.TEXT_STYLES).items():
+                with self.subTest(text=text, style=style):
+                    self.assertEqual(("WARNING", self.PATHS_NEITHER_FORM), self.paths_row(form.replace("{}", text)))
+        for style, form in self.TEXT_STYLES.items():
+            for text in ("", ",", ", lib/**"):
+                with self.subTest(text=text, style=style):
+                    self.assertEqual(("WARNING", self.PATHS_NEITHER_FORM), self.paths_row(form.replace("{}", text)))
+        for written in ("", "[]", '["src/**", ""]', "\n  a: b"):
             with self.subTest(written=written):
-                self.assertEqual(
-                    [("WARNING", "claude-memory", ".claude/rules/ui.md", message)],
-                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
-                )
+                self.assertEqual(("WARNING", self.PATHS_NEITHER_FORM), self.paths_row(written))
 
-    def test_a_paths_string_yaml_does_not_read_as_text_is_given_no_scope(self) -> None:
+    def test_a_paths_string_that_keeps_a_line_break_is_warned_of(self) -> None:
+        for body in ("a/**\n  b/**", "a/**,\n  b/**", "a/{b,\n  c}/**"):
+            for header in ("|", "|-", "|+", "|2-"):
+                with self.subTest(header=header, body=body):
+                    self.assertEqual(("WARNING", self.PATHS_NEITHER_FORM), self.paths_row(f"{header}\n  {body}"))
+
+    def test_plain_paths_yaml_reads_as_another_type_name_no_glob_and_the_same_text_quoted_does(self) -> None:
+        for kind, texts in {
+            "a boolean": ("true", "False", "TRUE", "yes", "No", "on", "OFF", "y", "N"),
+            "a number": (
+                *("0", "42", "-1", "+7", "1_000", "0b101", "0o17", "017", "0xFF", "1:30", "1.5", "1.", ".5", "-1.5e3"),
+                *("1e3", "1:30.5", ".inf", "-.INF", ".nan"),
+            ),
+            "a date": ("2026-01-02", "2026-1-2", "2026-01-02T03:04:05Z", "2026-01-02 03:04:05.5 +01:00"),
+        }.items():
+            for text in texts:
+                for style, form in self.PLAIN_STYLES.items():
+                    with self.subTest(text=text, style=style):
+                        self.assertEqual(
+                            (
+                                "WARNING",
+                                "The audit could not read paths as YAML text, so the rule's scope was not checked: a "
+                                f"YAML reader may read it as {kind}; quote each glob pattern YAML does not read as "
+                                "text",
+                            ),
+                            self.paths_row(form.replace("{}", text)),
+                        )
+            for style, form in self.TEXT_STYLES.items():
+                with self.subTest(text=texts[0], style=style):
+                    self.assertEqual(
+                        ("INFO", f"Rule scoped to {texts[0]}"), self.paths_row(form.replace("{}", texts[0]))
+                    )
+        for text in (
+            "truely",
+            "TrUe",
+            "42a",
+            "1.2.3",
+            ".",
+            "..",
+            "v1",
+            "0xG",
+            "2026-01",
+            "2026-01-02-notes",
+            "_",
+            "e3",
+            "yes/**",
+        ):
+            for style, form in self.PLAIN_STYLES.items():
+                with self.subTest(text=text, style=style):
+                    self.assertEqual(("INFO", f"Rule scoped to {text}"), self.paths_row(form.replace("{}", text)))
+
+    def test_plain_paths_yaml_reads_as_null_name_no_glob_and_the_same_text_quoted_does(self) -> None:
+        for text in ("null", "Null", "NULL", "~"):
+            for style, form in self.PLAIN_STYLES.items():
+                with self.subTest(text=text, style=style):
+                    self.assertEqual(("WARNING", self.PATHS_NEITHER_FORM), self.paths_row(form.replace("{}", text)))
+        for style, form in self.TEXT_STYLES.items():
+            with self.subTest(style=style):
+                self.assertEqual(("INFO", "Rule scoped to null"), self.paths_row(form.replace("{}", "null")))
+
+    def test_a_paths_value_yaml_does_not_read_as_text_is_given_no_scope(self) -> None:
         for written, reason in (
             ("**/*.ts", "an alias is not supported"),
+            ("**/*.ts, lib/**", "an alias is not supported"),
             ("{src,lib}/**", "a flow mapping is not supported"),
+            ("!src/**", "a tag is not supported"),
             ("[src/**, {a}]", "a flow sequence item is not a scalar"),
+            ("src/\a**", "a line holds U+0007, which YAML forbids"),
         ):
             with self.subTest(written=written):
                 self.assertEqual(
+                    (
+                        "WARNING",
+                        f"The audit could not read paths as YAML text, so the rule's scope was not checked: paths: "
+                        f"{reason}; quote each glob pattern YAML does not read as text",
+                    ),
+                    self.paths_row(written),
+                )
+        # A value no reading of its lines gives as text is the ERROR every frontmatter entry has, and names no scope.
+        for written, reason in (
+            ("src/** # one\n  lib/**", "a comment ends a plain value, so the lines after it belong to no key"),
+            ("src/**,\n  lib: x", "a plain value holding ': ' or ending in ':' is a mapping; quote it"),
+            ('"src/**', "a double-quoted value is not closed"),
+        ):
+            with self.subTest(written=written):
+                rows = claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"})
+                self.assertEqual(
                     [
+                        ("ERROR", f"Frontmatter entry cannot be read as YAML: paths: {reason}"),
                         (
                             "WARNING",
-                            "claude-memory",
-                            ".claude/rules/ui.md",
-                            f"The audit could not read paths as YAML text, so the rule's scope was not checked: paths: "
-                            f"{reason}; quote a glob pattern that starts with *, {{, [, or !",
-                        )
+                            "The audit could not read paths as YAML text, so the rule's scope was not checked: "
+                            f"paths: {reason}; quote each glob pattern YAML does not read as text",
+                        ),
                     ],
-                    claude_code_rows({".claude/rules/ui.md": f"---\npaths: {written}\n---\n\nUse tabs.\n"}),
+                    [(severity, message) for severity, _, _, message in rows],
                 )
 
     def test_a_glob_holding_a_comma_reads_as_one_of_a_rule_s_paths(self) -> None:
