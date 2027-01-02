@@ -9282,11 +9282,12 @@ class StubSynthesis:
         assert environment.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS") == "1"
         assert environment.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1"
         words = [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', arguments[2])]
-        assert words[0] == "/review-insights"
+        assert (words[0], words[2], words[4]) == ("/review-insights", "--since", "--until")
+        repository, start, end = words[1], words[3], words[5]
         run = Path(environment["TMPDIR"]).parent
         assert Path(environment["CODE_REVIEW_CONFIG"]) == run / skill_evals_runs.SYNTHESIS_CONFIG
         insights = Insights(run)
-        lines = insights.main("report", "--start", words[1], "--end", words[2], "--repository", words[3])
+        lines = insights.main("report", "--start", start, "--end", end, "--repository", repository)
         events = [assistant("claude-opus-5-6")]
         if self.recommendations is not None:
             command = insights.record(Path(lines[0].removeprefix("REPORT ")), self.recommendations)
@@ -9317,7 +9318,7 @@ def test_a_synthesis_run_starts_review_insights_on_its_range_and_repository_and_
     sessions = [call for call in claude.calls if call[0][1:] != ["--version"]]
     assert len(sessions) == len(skill_evals_records.MODELS)
     arguments, home, _ = sessions[0]
-    assert arguments[2] == '/review-insights "2026-01-01" "2026-03-31" "example/inventory"'
+    assert arguments[2] == '/review-insights "example/inventory" --since "2026-01-01" --until "2026-03-31"'
     # The synthesis agent's self-check is granted at the deployed script's resolved path, and no review command is.
     script = home / ".claude" / "skills" / "review-insights" / "scripts" / "review_insights.py"
     granted = arguments[arguments.index("--allowedTools") + 1 :]

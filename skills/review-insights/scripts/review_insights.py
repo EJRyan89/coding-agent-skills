@@ -1571,7 +1571,7 @@ def _carry_synthesis(report: dict[str, Any], fresh: dict[str, Any], earlier: dic
 def report_from_config(
     *,
     start: date,
-    end: date,
+    end: date | None,
     repositories: list[str] | None = None,
     repository_set: str | None = None,
     config_path: Path | None = None,
@@ -1579,6 +1579,7 @@ def report_from_config(
     notices: list[str] | None = None,
     synthesis_notices: list[str] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
+    """The report over the configured scope, through today when `end` is None."""
     services = services or Services()
     config = load_config(config_path)
     name, selected = report_set_name(config, repositories=repositories, repository_set=repository_set)
@@ -1588,7 +1589,7 @@ def report_from_config(
         repository_set=name,
         repositories=selected,
         start=start,
-        end=end,
+        end=end or services.now().date(),
         flags=load_store(services.flags_path())["flags"],
         checkouts={
             identity.lower(): Path(entry["checkout_path"])
@@ -2175,7 +2176,7 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     named.add_argument("--repository-set", help="the report's own --repository-set")
     report_parser = commands.add_parser("report")
     report_parser.add_argument("--start", required=True, type=parse_date, help="inclusive ISO date")
-    report_parser.add_argument("--end", required=True, type=parse_date, help="inclusive ISO date")
+    report_parser.add_argument("--end", type=parse_date, help="inclusive ISO date (default: today, in UTC)")
     scope = report_parser.add_mutually_exclusive_group()
     scope.add_argument("--repository", action="append", dest="repositories")
     scope.add_argument("--repository-set")

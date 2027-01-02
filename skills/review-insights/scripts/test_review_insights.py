@@ -946,6 +946,24 @@ class ReportTests(InsightFixture):
                 end=date(2026, 1, 31),
             )
 
+    def test_a_range_with_no_end_runs_through_the_utc_day_the_reviews_are_dated_by(self) -> None:
+        # The clock reads the last UTC minutes of January 31, which a clock east of UTC calls February.
+        self.commit("owner/repo", 7, ["Correctness"])
+        self.services.now = lambda: datetime(2026, 1, 31, 23, 59, tzinfo=UTC)
+        _, expected = self.report()
+        code, out, err = self.run_main("report", "--start", "2026-01-01")
+        self.assertEqual(0, code, err)
+        json_path = Path(out.splitlines()[0].removeprefix("REPORT "))
+        self.assertEqual("2026-01-01--2026-01-31", json_path.parent.name)
+        self.assertEqual(1, len(expected))
+        self.assertIn(expected[0], out.splitlines())
+
+    def test_a_start_after_today_with_no_end_fails(self) -> None:
+        self.services.now = lambda: datetime(2026, 1, 31, 12, tzinfo=UTC)
+        self.assertFailed(
+            self.run_main("report", "--start", "2026-02-01"), "FAILED Start date must not be after end date"
+        )
+
     def test_a_runtime_failure_exits_1_with_failed_on_stdout(self) -> None:
         result = self.execute("report", "--start", "2026-01-01", "--end", "2026-01-31", "--repository-set", "missing")
         self.assertEqual((1, ""), (result.returncode, result.stderr))
@@ -966,7 +984,7 @@ class ReportTests(InsightFixture):
                 self.assertIn("invalid ISO date", result.stderr)
 
     def test_other_usage_errors_exit_2(self) -> None:
-        for arguments in ((), ("unknown",), ("report", "--start", "2026-01-01")):
+        for arguments in ((), ("unknown",), ("report", "--end", "2026-01-31")):
             with self.subTest(arguments=arguments):
                 result = self.execute(*arguments)
                 self.assertEqual((2, ""), (result.returncode, result.stdout))
