@@ -2918,6 +2918,13 @@ def pull_stub(files: list[tuple[str, str, str | None]], head: dict[str, bytes], 
     return StubGitHub([[changed(*file) for file in files]], {MERGE_BASE: base, HEAD: head})
 
 
+# How a refusal names --same-document: as the user's to say, never as the way past it.
+SAME = "pass --same-document only when the user says they are the same document"
+SAME_OF_PULL = (
+    "pass --same-document, with --document, only when the user says the document it names is the one the record reviews"
+)
+
+
 class PriorReviewTests(PipelineTestCase):
     """`build --prior`: a revised document re-reviewed against the record of its earlier review."""
 
@@ -3029,7 +3036,7 @@ class PriorReviewTests(PipelineTestCase):
         here = f"The prior record {first} reviews {self.DOCUMENT} in the checkout design-notes, not "
         stub = pull_stub([(self.DOCUMENT, "modified", None)], {self.DOCUMENT: EDITED}, {self.DOCUMENT: COMMITTED})
         cases: dict[str, tuple[Path | str, StubGitHub | None, str]] = {
-            "a new draft file": (renamed, None, "docs/design/retention-v2.md in the checkout design-notes"),
+            "a new draft file": (renamed, None, f"docs/design/retention-v2.md in the checkout design-notes; {SAME}"),
             "a file outside a checkout": (loose, None, "retention.md outside a checkout"),
             "the same path in another checkout": (
                 moved / self.DOCUMENT,
@@ -3041,6 +3048,12 @@ class PriorReviewTests(PipelineTestCase):
         for name, (target, github, other) in cases.items():
             with self.subTest(name):
                 self.assertEqual(here + other, self.refused(target, "--prior", str(first), stub=github))
+                if target == renamed:
+                    continue
+                # The user's word that two paths are one document settles no other difference.
+                options = ["--prior", str(first), "--same-document"]
+                options += ["--document", self.DOCUMENT] if github is not None else []
+                self.assertEqual(here + other, self.refused(target, *options, stub=github))
 
     def test_a_record_that_is_no_document_review_or_does_not_say_which_document_is_refused(self) -> None:
         document = self.checkout() / self.DOCUMENT
@@ -3089,7 +3102,7 @@ class PriorReviewTests(PipelineTestCase):
         beside = second.with_name("review.json")
         beside.write_bytes(swapped.read_bytes())
         self.assertEqual(
-            f"The prior record {beside} reviews other.md outside a checkout, not notes.md outside a checkout",
+            f"The prior record {beside} reviews other.md outside a checkout, not notes.md outside a checkout; {SAME}",
             self.refused(notes, "--prior", str(second)),
         )
         beside.write_text("{}", encoding="utf-8")
@@ -3170,7 +3183,7 @@ class PriorReviewTests(PipelineTestCase):
         )
         self.assertEqual(
             f"The prior record {records[0]} reviews {self.DOCUMENT} in {selector}, which is not a document under "
-            f"review; those are: {moved}",
+            f"review; those are: {moved}; {SAME_OF_PULL}",
             self.refused(selector, "--document", moved, "--prior", str(records[0]), stub=later),
         )
 
@@ -3183,6 +3196,113 @@ class PriorReviewTests(PipelineTestCase):
         first = self.recorded_review(self.output / "1" / "fixture", [])
         stub = pull_stub([(copied, "copied", limits)], {copied: edited, limits: LIMITS}, base)
         self.assertIn("which is not a document under review", self.refused(selector, "--prior", str(first), stub=stub))
+
+    def test_a_moved_document_the_user_says_is_the_same_follows_its_record_and_the_chain_after_it(self) -> None:
+        checkout = self.checkout()
+        first = self.first_review(checkout / self.DOCUMENT, (3, "No format"))
+        document = checkout / "docs" / "retention-v2.md"
+        document.write_bytes(EDITED)
+        options = ("--base", "none", "--same-document", "--prior")
+        lines = self.built(document, *options, str(first))
+        self.assertEqual(
+            [f"PRIOR v1 {first}", f"SAME_DOCUMENT {self.DOCUMENT}"],
+            [line for line in lines if line.startswith(("PRIOR ", "SAME_DOCUMENT ", "RENAMED_FROM "))],
+        )
+        second = self.recorded_review(self.output / "fixture", [], {"v1:F001": "still_present"})
+        self.assertEqual(2, json.loads(second.read_text(encoding="utf-8"))["review"]["version"])
+
+        # The next review's record names this path, and the version before it the old one, which is the user's to say
+        # again, since a swapped version looks the same.
+        before = second.with_name("review.json")
+        here = "in the checkout design-notes"
+        self.assertEqual(
+            f"The prior record {before} reviews {self.DOCUMENT} {here}, not docs/retention-v2.md {here}; {SAME}",
+            self.refused(document, "--base", "none", "--prior", str(second)),
+        )
+        lines = self.built(document, *options, str(second))
+        self.assertIn(f"PRIOR v2 {second}", lines)
+        self.assertIn(f"SAME_DOCUMENT {self.DOCUMENT}", lines)
+
+        # The chain is still checked: a version the next one does not continue is refused all the same.
+        record = json.loads(before.read_text(encoding="utf-8"))
+        record["findings"], record["ledger"] = [], []
+        record["review"]["counts"] = dict.fromkeys(record["review"]["counts"], 0)
+        record["review"]["verdict"] = "APPROVED"
+        before.write_text(json.dumps(record), encoding="utf-8")
+        reason = self.refused(document, *options, str(second))
+        self.assertIn(f"The prior record {before} is not the review version 2 follows", reason)
+
+    def test_a_record_whose_path_would_break_the_printed_line_is_refused_whatever_the_user_says(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        record = json.loads(self.first_review(document).read_text(encoding="utf-8"))
+        (patch,) = record["review"]["patches"].values()
+        for broken in ("docs/a.md\nFIXTURE /elsewhere", "docs/a.md\u2028FIXTURE /elsewhere", "docs//a.md"):
+            with self.subTest(broken):
+                record["review"]["patches"] = {broken: patch}
+                record["pull_request"]["title"] = f"Review of {broken}: the whole document"
+                path = self.root / "broken.json"
+                path.write_text(json.dumps(record), encoding="utf-8")
+                reason = self.refused(document, "--base", "none", "--same-document", "--prior", str(path))
+                self.assertIn("is not a review of one document", reason)
+
+    def test_the_option_on_a_record_of_the_same_path_changes_nothing(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document, (3, "No format"))
+        lines = self.built(document, "--base", "none", "--same-document", "--prior", str(first))
+        self.assertIn(f"PRIOR v1 {first}", lines)
+        self.assertFalse([line for line in lines if line.startswith("SAME_DOCUMENT ")])
+
+    def test_a_pull_request_s_document_the_user_says_is_the_same_follows_the_record_of_its_old_path(self) -> None:
+        # Git lists a file moved and rewritten as one deleted and one added, so it says nothing of the two.
+        limits, moved = "docs/limits.md", "docs/design/limits.md"
+        selector = f"{REPOSITORY}#7"
+        edited = LIMITS.replace(b"Ten", b"Twelve")
+        self.built(selector, stub=pull_stub([(limits, "modified", None)], {limits: edited}, {limits: LIMITS}))
+        first = self.recorded_review(self.output / "1" / "fixture", [(limits, 3, "No burst")])
+        stub = pull_stub(
+            [(limits, "removed", None), (moved, "added", None), (self.DOCUMENT, "added", None)],
+            {moved: edited, self.DOCUMENT: EDITED},
+            {limits: LIMITS},
+        )
+        given = ("--prior", str(first))
+        self.assertTrue(self.refused(selector, "--document", moved, *given, stub=stub).endswith(f"; {SAME_OF_PULL}"))
+        lines = self.built(selector, "--document", moved, "--same-document", *given, stub=stub)
+        self.assertEqual(
+            [f"DOCUMENT {moved}", f"PRIOR v1 {first}", f"SAME_DOCUMENT {limits}"],
+            [line for line in lines if line.startswith(("DOCUMENT ", "PRIOR ", "SAME_DOCUMENT ", "RENAMED_FROM "))],
+        )
+
+    def test_the_option_without_a_record_or_the_one_document_it_speaks_of_is_refused_before_github_is_read(
+        self,
+    ) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document)
+        stub = pull_stub([], {}, {})
+        alone = "--same-document says the record --prior names is of this document, so give it with --prior"
+        cases: tuple[tuple[Path | str, tuple[str, ...], str], ...] = (
+            (document, (), alone),
+            (f"{REPOSITORY}#7", ("--document", "docs/limits.md"), alone),
+            (
+                f"{REPOSITORY}#7",
+                ("--prior", str(first)),
+                "--same-document speaks of one document; with a pull request, name it with --document",
+            ),
+        )
+        for target, options, reason in cases:
+            with self.subTest(target=target, options=options):
+                self.assertEqual(reason, self.refused(target, "--same-document", *options, stub=stub))
+        self.assertEqual([], stub.commands)
+
+    def test_the_option_is_named_everywhere_as_the_user_s_to_say(self) -> None:
+        skill = Path(__file__).resolve().parents[1] / "SKILL.md"
+        _, _, body = skill.read_text(encoding="utf-8").partition("\n# ")
+        naming = [sentence for sentence in re.split(r"(?<=\.) |\n", body) if "--same-document" in sentence]
+        self.assertTrue(naming)
+        for sentence in naming:
+            with self.subTest(sentence[:80]):
+                held = sentence.startswith(("Refuse any option but ", "Never pass `--same-document` on your own "))
+                self.assertTrue(held or "only when the user" in sentence, sentence)
+        self.assertIn("Never pass `--same-document` on your own judgment", body)
 
     def test_an_earlier_version_of_another_document_of_the_pull_request_is_refused(self) -> None:
         # Neither another document the pull request changes nor the one a document was copied from is its earlier path.
@@ -3199,7 +3319,7 @@ class PriorReviewTests(PipelineTestCase):
         beside = second.with_name("review.json")
         beside.write_bytes(other.read_bytes())
         self.assertEqual(
-            f"The prior record {beside} reviews {limits} in {selector}, not {copied} in {selector}",
+            f"The prior record {beside} reviews {limits} in {selector}, not {copied} in {selector}; {SAME}",
             self.refused(selector, "--document", copied, "--prior", str(second), stub=stub),
         )
 
