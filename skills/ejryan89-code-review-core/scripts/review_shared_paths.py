@@ -35,13 +35,14 @@ MAX_CALLER_LOCATIONS = 3
 # The longest header a lead quotes, and the longest name it searches for.
 MAX_HEADER_CHARACTERS = 200
 MAX_NAME_CHARACTERS = 100
-# The words and operators an added line holds when it adds behavior: control flow and conditions, matched as written,
-# and the statements that write data, matched in any case, as SQL takes them.
-CONTROL_WORDS = frozenset(
-    {"if", "else", "elif", "when", "case", "switch", "return", "throw", "raise", "continue", "break", "goto", "yield"}
+# The words and operators an added line holds when it adds behavior: control flow, conditions, and the statements that
+# write data, matched in any case, as SQL takes them and as Visual Basic and PowerShell write them.
+BEHAVIOR_WORDS = frozenset(
+    {
+        *("if", "else", "elif", "when", "case", "switch", "return", "throw", "raise", "continue", "break", "goto"),
+        *("yield", "not", "and", "or", "update", "delete", "insert", "merge", "set", "where", "exec"),
+    }
 )
-CONDITION_WORDS = frozenset({"not"})
-WRITE_WORDS = frozenset({"update", "delete", "insert", "merge", "set", "where", "and", "or", "exec"})
 OPERATORS = ("&&", "||", "!", "?")
 # A word a header can hold before its first parenthesis that names no function: a statement's keyword, a declaration's,
 # or an anonymous function's.
@@ -376,12 +377,9 @@ def function_name(header: str) -> str | None:
 
 def adds_behavior(text: str) -> bool:
     """Whether an added line holds a word or an operator that adds behavior."""
-    words = WORD.findall(text)
-    if any(word in CONTROL_WORDS or word in CONDITION_WORDS for word in words):
-        return True
-    if any(word.casefold() in WRITE_WORDS for word in words):
-        return True
-    return any(operator in text for operator in OPERATORS)
+    return any(word.casefold() in BEHAVIOR_WORDS for word in WORD.findall(text)) or any(
+        operator in text for operator in OPERATORS
+    )
 
 
 def hunks(path: str, block: str) -> list[Hunk]:

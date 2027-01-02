@@ -749,11 +749,28 @@ def test_a_header_cut_inside_a_type_parameter_list_names_no_function(header: str
         ("    ok = ready and open", True),
         ("    total = sum(items)", False),
         ("    // a comment", False),
-        ("    If = 1", False),
+        # SQL takes its words in any case, and Visual Basic and PowerShell write them with a capital.
+        ("    IF @Region = 'EU'", True),
+        ("        RETURN;", True),
+        ("    ELSE", True),
+        ("    THROW 50001, 'closed', 1;", True),
+        ("    WHILE @Left > 0 BREAK", True),
+        ("    If Order.IsClosed Then", True),
+        ("    SET_RETURNED = 1", False),
     ],
 )
 def test_an_added_line_adds_behavior_by_a_control_word_a_condition_or_a_write(text: str, adds: bool) -> None:
     assert review_shared_paths.adds_behavior(text) is adds
+
+
+def test_an_uppercase_guard_in_a_sql_procedure_is_a_candidate() -> None:
+    block = (
+        "@@ -8,3 +8,5 @@ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2) AS\n"
+        "     DECLARE @Total int;\n+    IF @Region = 'EU'\n+        RETURN;\n     SELECT @Total;\n"
+    )
+    assert [(hunk.function, hunk.added) for hunk in review_shared_paths.hunks("orders.sql", block)] == [
+        ("CancelOrder", (9, 10))
+    ]
 
 
 def test_a_hunk_that_keeps_base_lines_names_a_function_and_adds_behavior_is_a_candidate() -> None:
