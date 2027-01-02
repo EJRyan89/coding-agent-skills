@@ -114,6 +114,10 @@ def _pull_selector(path: Path) -> object:
     return review_operation.parse_pull_selector(text_of(path))
 
 
+def _named_pull(path: Path) -> object:
+    return review_operation.parse_pull_selector(review_operation.pull_selector(text_of(path)))
+
+
 def _gh_output(path: Path) -> object:
     return json_body(CommandResult(0, text_of(path), ""))
 
@@ -752,6 +756,14 @@ READERS = [
         # A repository part that is not one, such as one behind a byte-order mark, is refused as a configuration error.
         (review_operation.ReviewOperationError, review_config.ConfigurationError),
         number=lambda digits: b"owner/repo#" + digits,
+    ),
+    Reader(
+        "review_operation.pull_selector",
+        "text",
+        b"https://github.com/owner/repo/pull/12",
+        _named_pull,
+        (review_operation.ReviewOperationError, review_config.ConfigurationError),
+        number=lambda digits: b"https://github.com/owner/repo/pull/" + digits,
     ),
     Reader(
         "review_post.file_findings",

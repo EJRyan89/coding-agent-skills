@@ -1489,7 +1489,7 @@ class CrossSkillContractTests(unittest.TestCase):
         pipeline = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn('parser.error("--scope is required with --re-review and taken only with it")', pipeline)
+        self.assertIn('parser.error("--scope is required with --re-review and does not apply to --pull")', pipeline)
 
     def test_a_skill_whose_argument_was_renamed_takes_the_old_form_and_names_the_new_one(self) -> None:
         # The agent alone sees what the user typed, so the skill's own text carries the old form to the next major

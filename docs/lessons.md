@@ -114,7 +114,13 @@ or removed fails validation until its pattern follows it.
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
   which run every command each area's driver table drives, with a file it reads unreadable, a directory, a FIFO, missing,
   or unstatable, with a regular file in the place of a folder the driver names, and with git exiting 128, git
-  timing out, and gh failing, and fail a run that exits 0 or never names what failed; a command a table names in NOT_RUN, with its reason, is not run, and
+  timing out, and gh failing, and fail a run that exits 0 or never names what failed,
+  `tests/malformed_input/test_faults_later_skills.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_repository.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_builders.py::test_each_command_says_what_failed_and_what_it_had_changed`, and
+  `tests/malformed_input/test_faults_later_tools.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  which fail each git command of a run after the first alone and hold the run to naming git's reason even where it exits
+  0, since a command read as nothing to report ends as one that found nothing; a command a table names in NOT_RUN, with its reason, is not run, and
   `tests/malformed_input/test_faults.py::test_every_command_of_every_entry_point_is_driven_or_named_not_run` fails a
   command neither driven nor named
 - **Search for:** `returncode == 0` or `returncode != 0` beside a `git` or `gh` command outside `git_client.py` and
@@ -227,6 +233,12 @@ or removed fails validation until its pattern follows it.
   `skills/repo-cleanup/scripts/test_repo_cleanup_stops.py::StopAndRefusalTests::test_a_branch_a_stopped_apply_never_offered_is_refused_and_the_stop_outlasts_later_commands`,
   `tests/validation/exit_tables.py::ExitTablePolicies::test_each_entry_point_s_exit_table_names_exactly_the_codes_it_can_exit_with`,
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
+  `tests/malformed_input/test_faults_later_skills.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_repository.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_builders.py::test_each_command_says_what_failed_and_what_it_had_changed`, and
+  `tests/malformed_input/test_faults_later_tools.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  which fail a later git command, or fill the disk before a later change, and hold a refusal to naming each file the run
+  had already changed,
   `tests/deployer/test_verify.py::ConverseTests::test_a_codex_answer_json_reader_refuses_fails_the_listing_at_once_never_as_a_timeout`,
   `skills/audit-ai-config/scripts/test_mcp_handshake.py::HandshakeTests::test_a_response_json_reader_refuses_fails_naming_the_refusal_at_once_never_as_a_timeout`,
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::AnswersRequestTests::test_a_response_nested_past_the_recursion_limit_is_told_by_its_id_wherever_the_id_stands`,

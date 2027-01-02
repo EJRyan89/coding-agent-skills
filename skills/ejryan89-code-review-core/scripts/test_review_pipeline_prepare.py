@@ -2394,6 +2394,9 @@ class UnrecordableArchiveTests(PrepareFixture):
         self.assertFalse(self.archive.exists())
 
 
+FIRST_REVIEW_NOTE = "This is a first review, which covers everything, so --scope does not apply."
+
+
 class HistoryTests(PrepareFixture):
     """What the archive decides: a skip, a re-review's prior findings and scope, and a legacy review's supersession."""
 
@@ -2410,6 +2413,103 @@ class HistoryTests(PrepareFixture):
             finding_id="F001",
             review_sha256=payload_hash(record),
         )
+
+    def test_a_review_the_archive_decides_is_a_first_review_when_none_is_recorded(self) -> None:
+        for scope in (None, "incremental"):
+            with self.subTest(scope=scope):
+                self.run_dir = self.root / f"run {scope}"
+                result, _ = self.prepare(follow=True, scope=scope)
+                said = [] if scope is None else [FIRST_REVIEW_NOTE]
+                self.assertEqual(
+                    ("initial", None, [*said, LINK_NOTE]), (result["mode"], result["scope"], result["notes"])
+                )
+
+    def test_a_review_the_archive_decides_follows_the_review_it_records(self) -> None:
+        self.seed_review(patches=current_patches())
+        self.flag_prior()
+        followed, _ = self.prepare(follow=True)
+        followed_request = self.json_file("request.json")
+        self.assertEqual(("re-review", "auto"), (followed["mode"], followed["scope"]["requested"]))
+        self.run_dir = self.root / "second run"
+        named, _ = self.prepare(re_review=True, scope="auto")
+        # The same review as the one a user who knew of the earlier review asked for, its carried findings included.
+        self.assertEqual(named["scope"], followed["scope"])
+        self.assertEqual(self.json_file("request.json")["prior_findings"], followed_request["prior_findings"])
+        self.assertTrue(followed_request["prior_findings"])
+        self.run_dir = self.root / "third run"
+        asked, _ = self.prepare(follow=True, scope="full")
+        self.assertEqual("full", asked["scope"]["requested"])
+        self.assertNotIn(FIRST_REVIEW_NOTE, asked["notes"])
+
+    def test_a_review_the_archive_decides_says_that_it_follows_one_and_how_to_start_over(self) -> None:
+        self.seed_review(patches=current_patches())
+        follows = "This re-review follows review v1 and carries its open findings; --fresh starts over."
+        self.assertEqual(follows, self.prepare(follow=True)[0]["notes"][0])
+        self.run_dir = self.root / "second run"
+        # One the user asked for by name says nothing they do not know.
+        self.assertNotIn(follows, self.prepare(re_review=True, scope="auto")[0]["notes"])
+
+    def test_a_damaged_record_is_refused_and_never_read_as_no_review(self) -> None:
+        self.seed_review(patches=current_patches())
+        record = pull_directory(self.archive, REPOSITORY, NUMBER) / "review.json"
+        whole = json.loads(record.read_text(encoding="utf-8"))
+        for name, content in (
+            ("cut short", record.read_text(encoding="utf-8")[:200]),
+            ("empty", ""),
+            ("a field gone", json.dumps({key: value for key, value in whole.items() if key != "review"})),
+        ):
+            with self.subTest(name):
+                record.write_text(content, encoding="utf-8")
+                _, message, printed = self.refused(follow=True)
+                self.assertTrue(message)
+                self.assertEqual("", printed)
+                self.assertFalse(self.run_dir.exists())
+
+    def test_a_record_missing_below_the_latest_is_refused(self) -> None:
+        self.seed_review(patches=current_patches())
+        directory = pull_directory(self.archive, REPOSITORY, NUMBER)
+        for suffix in (".json", ".md"):
+            (directory / f"review{suffix}").rename(directory / f"review-v2{suffix}")
+        self.assertTrue(self.refused(follow=True)[1])
+        self.assertFalse(self.run_dir.exists())
+
+    def test_a_report_with_no_record_is_named_and_never_passed_over_in_silence(self) -> None:
+        self.seed_review(patches=current_patches())
+        directory = pull_directory(self.archive, REPOSITORY, NUMBER)
+        said = (
+            "{} is in the archive without its record, so that review was interrupted or its record is gone; "
+            "this review carries none of its findings."
+        )
+        (directory / "review-v2.md").write_text("# Review\n", encoding="utf-8")
+        followed, _ = self.prepare(follow=True)
+        self.assertEqual("re-review", followed["mode"])
+        self.assertIn(said.format("review-v2.md"), followed["notes"])
+        (directory / "review-v2.md").unlink()
+        (directory / "review.json").unlink()
+        self.run_dir = self.root / "second run"
+        first, _ = self.prepare(follow=True)
+        self.assertEqual(("initial", [said.format("review.md"), LINK_NOTE]), (first["mode"], first["notes"]))
+
+    def test_a_damaged_legacy_index_is_named_and_never_passed_over_in_silence(self) -> None:
+        self.seed_legacy(verdict=None)
+        result, _ = self.prepare(follow=True)
+        said = "legacy-review.json is not a valid legacy review index, so this first review starts without it."
+        self.assertEqual(("initial", [said, LINK_NOTE]), (result["mode"], result["notes"]))
+
+    def test_a_forced_review_the_archive_decides_covers_everything_unless_told(self) -> None:
+        self.seed_review(head=self.head, patches=current_patches())
+        skip = {"status": "skip", "selector": SELECTOR, "reason": "head <head12> is already reviewed"}
+        self.assertEqual((skip, ""), self.prepare(follow=True))
+        for scope, requested in ((None, "full"), ("auto", "auto")):
+            with self.subTest(scope=scope):
+                self.run_dir = self.root / f"run {scope}"
+                result, _ = self.prepare(follow=True, scope=scope, force=True)
+                self.assertEqual(("re-review", requested), (result["mode"], result["scope"]["requested"]))
+
+    def test_a_review_the_archive_decides_supersedes_a_migrated_one(self) -> None:
+        self.seed_legacy()
+        result, _ = self.prepare(follow=True)
+        self.assertEqual(("initial", [LEGACY_NOTE, LINK_NOTE]), (result["mode"], result["notes"]))
 
     def test_a_re_review_needs_an_earlier_review(self) -> None:
         self.assertEqual(
