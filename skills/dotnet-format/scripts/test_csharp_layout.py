@@ -1829,6 +1829,9 @@ COMPILER_ANSWERS: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
     ("[&&].cs", ("&.cs",), ()),
     ("[~~].cs", ("~.cs",), ()),
     ("File{1..3}.cs", ("File1.cs", "File2.cs", "File02.cs"), ("File4.cs", "File+2.cs", "File-2.cs")),
+    # A range takes ASCII digits alone, so another script's digit is left to what follows it.
+    ("File{1..3}*.cs", ("File1\u0661.cs", "File1x.cs"), ("File\u0661.cs", "File12.cs")),
+    ("File{1..30}.cs", (), ("File1\u0661.cs",)),
     ("File{3..1}.cs", ("File1.cs",), ("File4.cs",)),
     ("File{-3..-1}.cs", ("File-2.cs",), ("File-4.cs",)),
     ("File{+1..3}.cs", ("File+1..3.cs",), ("File2.cs", "File{+1..3}.cs")),

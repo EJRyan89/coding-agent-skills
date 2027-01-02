@@ -521,7 +521,8 @@ READERS = [
         _section_glob,
         (csharp_layout.Failed,),
         accepts={
-            **dict.fromkeys(("empty", "bom", "nul_bytes", "truncated", "long_line"), GLOB),
+            **dict.fromkeys(("empty", "bom", "nul_bytes", "long_line"), GLOB),
+            "truncated": "a name with an unclosed brace applies to no file, as in the compiler",
             "long_integer": "a range bound past 32 bits makes the compiler apply the section to no file",
         },
         nesting=lambda levels: b"{a," * levels + b"b" + b"}" * levels,

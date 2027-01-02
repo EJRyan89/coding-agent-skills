@@ -33,8 +33,8 @@ differs from the EditorConfig specification: `**/` needs a folder, `?` and `[!x]
 choice, one option included, and a name the compiler cannot read, such as one with an unclosed bracket or brace, applies
 to no file. Limits: a global config a project names in `GlobalAnalyzerConfigFiles` is not read; and in a section's name,
 a letter or digit escaped inside a bracket, as in `[\\d]`, is read as itself, where .NET reads some as a class, a
-character beyond 16 bits counts as one, where .NET counts two, and a bracket holding nothing, as in `[]`, never takes
-the glob after it as its members, where .NET reads on to a later `]`.
+character beyond 16 bits counts as one, where .NET counts two, and a bracket that opens with a `]` takes the text up to
+the next `]` as written, so `[]?]` holds a `?`, where .NET holds the `.` the compiler makes of it.
 
 With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig that
 applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED <.editorconfig>
