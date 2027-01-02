@@ -6,9 +6,10 @@ block sits between two marker lines of its own inside the owned section, so a ch
 the pull request rows, which cannot be rendered again without GitHub's answers, as they are.
 
 An item's text, its link, and its status may be copied from a page another party wrote. `dashboard_pipeline.py`'s `item`
-command is the one way in: it refuses what a shell would have changed on the way, and the block writes each as literal
-text, so none adds a line, a cell, or a marker. `update_pr_dashboard.py` puts the block in the dashboard and holds the
-lock a change is made under.
+command is the one way in. It refuses each character a shell would change inside double quotes that still reaches it,
+but it cannot see what the shell ran or changed before it started. The block writes each value as literal text, so none
+adds a line, a cell, or a marker. `update_pr_dashboard.py` puts the block in the dashboard and holds the lock a change
+is made under.
 """
 
 from __future__ import annotations

@@ -822,3 +822,15 @@ class ExcludeTests(ItemsFixture):
                     out.startswith("FAILED Excluded pull request example/one#4 names no collected pull request the "),
                     out,
                 )
+
+    def test_a_malformed_or_repeated_key_is_refused_by_the_option_s_name(self) -> None:
+        self.collect()
+        before = self.dashboard.read_bytes()
+        for keys, reason in (
+            (("example/one",), "Invalid excluded pull-request identity: 'example/one'"),
+            (("example/one#1", "Example/One#1"), "Duplicate excluded pull-request identity: example/one#1"),
+        ):
+            with self.subTest(keys=keys):
+                options = [word for key in keys for word in ("--exclude", key)]
+                self.assertEqual((1, f"FAILED {reason}\n"), self.update(*options))
+                self.assertEqual(before, self.dashboard.read_bytes())

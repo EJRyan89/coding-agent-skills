@@ -3946,12 +3946,13 @@ class RepositoryTests(TrackerPipelineFixture):
                 self.assertEqual(original, self.config_path.read_bytes())
         self.assertEqual([], self.github.calls)
 
-    def test_a_set_named_beside_a_mute_is_a_usage_error_naming_why(self) -> None:
+    def test_a_set_named_beside_a_mute_is_a_usage_error_naming_why_under_the_command_s_own_usage(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
             tp.main(["--config", str(self.config_path), "repository", "--ignore", "o/x", "--repository-set", "primary"])
         self.assertEqual(2, raised.exception.code)
-        self.assertTrue(err.getvalue().endswith(": error: --repository-set is taken only with --add\n"), err.getvalue())
+        self.assertRegex(err.getvalue(), r"\Ausage: \S.* repository \[-h\]")
+        self.assertRegex(err.getvalue(), r"\n\S.* repository: error: --repository-set is taken only with --add\n\Z")
 
     def test_the_repository_help_names_each_option_with_its_argument_and_purpose(self) -> None:
         out = io.StringIO()

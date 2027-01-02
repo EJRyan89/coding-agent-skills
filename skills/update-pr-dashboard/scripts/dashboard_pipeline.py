@@ -1106,6 +1106,8 @@ def _add_item_parsers(item_parser: argparse.ArgumentParser) -> None:
 
 
 def _add_repository_parser(repository_parser: argparse.ArgumentParser) -> None:
+    """The `repository` command's options, and `usage_error`, which refuses a misuse of them under its own usage."""
+    repository_parser.set_defaults(usage_error=repository_parser.error)
     change = repository_parser.add_mutually_exclusive_group(required=True)
     change.add_argument("--add", action="append", dest="additions", metavar="OWNER/REPO", help="repeatable")
     change.add_argument(
@@ -1122,7 +1124,7 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     parser = build_parser()
     args = parser.parse_args(arguments)
     if args.command == "repository" and args.repository_set is not None and args.additions is None:
-        parser.error("--repository-set is taken only with --add")
+        args.usage_error("--repository-set is taken only with --add")
     try:
         if args.command == "override":
             return _override(args.sets, args.clears, args.config)
