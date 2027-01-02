@@ -385,7 +385,8 @@ class FilesApiTests(LargeChangeFixture):
                 text, _ = review_snapshot.files_diff([listed])
                 self.assertEqual(left_out, text.endswith("\n" + note), text)
                 [file], refused = read_files(text, self.root)
-                self.assertEqual(([], left_out, ()), (refused, file.left_out, () if left_out else file.lines[:0]))
+                given = (*listed["patch"].split("\n"), "") if listed["patch"] else ()
+                self.assertEqual(([], left_out, given), (refused, file.left_out, file.lines))
                 self.assertEqual([listed["filename"]], list(parse_unified_diff(text)))
 
     def test_a_copied_file_github_gives_no_patch_for_is_read_by_its_new_name(self) -> None:
@@ -868,13 +869,13 @@ class CheckoutDiffTests(LargeChangeFixture):
         def read() -> str:
             return review_snapshot._checkout_diff(self.checkout, REPOSITORY, NUMBER, pull, self.services, "over")[0]
 
-        unset = read()
+        unset, plain = read(), git(self.checkout, "diff", self.base, head)
         self.assertIn(f"+Subproject commit {self.base}\n", unset)
         self.assertIn("+    if not items:\n", unset)
         for name, value in (("diff.ignoreSubmodules", "all"), ("core.bigFileThreshold", "1")):
             with self.subTest(setting=name):
                 git(self.checkout, "config", name, value)
-                self.assertNotEqual(unset.strip(), git(self.checkout, "diff", self.base, head), "git obeys it")
+                self.assertNotEqual(plain, git(self.checkout, "diff", self.base, head), "git obeys it")
                 self.assertEqual(unset, read())
                 git(self.checkout, "config", "--unset", name)
 
