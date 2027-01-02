@@ -30,13 +30,12 @@ statements are no one's to keep, such as another repository's tree a test reads:
                 the new text cannot be read, or is not the one the hunks were taken against, the tables are read from
                 the hunks alone, so a row whose heading no hunk shows is none
 
-A text states an identifier only where it is not an attribute (`path.read_text` is another thing's), a path only
-where no folder precedes it (`.github/SECURITY.md` is another file than `SECURITY.md`, a link's `../` is none). An
-option, a word, and an exit code are a script's, so a text states one only when it also names that script's file
-name anywhere, and an exit code only where it says `exit <code>`, `exits <code>`, `exit status <code>`, or
-`exit code <code>`. A text names a script by its whole file name, never as the end of a longer one
-(`review_config.py` does not name `config.py`). A changed file whose new text cannot be read gives no option
-and no word.
+A text states an identifier only where it is not an attribute (`path.read_text` is another thing's), a path only where
+no folder precedes it (`.github/SECURITY.md` is another file than `SECURITY.md`, a link's `../` is none). An option, a
+word, and an exit code are a script's, so a text states one only when it also names that script's file name anywhere,
+and an exit code only after an exit word, as in `exits <code>` or `exit status <code>`. A text names a script by its
+whole file name, never as the end of a longer one (`review_config.py` does not name `config.py`). A changed file whose
+new text cannot be read gives no option and no word.
 
 Stated limits, each a form the sweep does not see: a path unified_diff refuses, which its caller names instead, and
 a file name that is not UTF-8, which no text's line matches.

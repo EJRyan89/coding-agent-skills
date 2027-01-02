@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
 
-import ds_store
 import file_presence
 import frontmatter
 import json_writer
@@ -638,7 +637,8 @@ def _discover_agents(paths: Paths) -> dict[str, Path]:
         raise os_error(exc, "read the agents folder") from exc
     _reject_links(root)
     agents: dict[str, Path] = {}
-    # What file_presence.listed leaves out is the system's file, no entry of the folder's.
+    # What file_presence.listed leaves out, the .DS_Store Finder wrote included, is the system's file, no entry of the
+    # folder's; any other .DS_Store is refused below.
     for entry in sorted(file_presence.listed(root), key=lambda path: path.name):
         shown = platform_support.normalize(entry)
         # An entry whose stat fails is refused with its reason, never as something other than an agent definition.
@@ -646,10 +646,6 @@ def _discover_agents(paths: Paths) -> dict[str, Path]:
             is_file = file_presence.is_present(entry, other_is_absent=True)
         except OSError as exc:
             raise os_error(exc, "examine an entry of the agents folder") from exc
-        # The .DS_Store Finder writes on opening the folder, which .gitignore hides from git, is no entry of the
-        # folder's either; its header is read only from a regular file, and any other .DS_Store is refused below.
-        if is_file and ds_store.is_ds_store(entry):
-            continue
         if not is_file or entry.suffix != ".md":
             raise SourceRefusal(
                 f"ERROR: agents may contain only <name>.md agent definitions: {shown}",

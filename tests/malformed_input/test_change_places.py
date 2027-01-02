@@ -202,8 +202,8 @@ NOT_HELD: dict[str, str] = {
     "record_job_seconds.main": ONE_TRACKED,
     "release_notes.main": ONE_TRACKED,
     "runtime_prompts.write": (
-        "rewrites every sample only after rendering them, which starts a program, and the harness stops a run that "
-        "starts any but git; it asks atomic_file.refuse_unreplaceable of each before the first, which "
+        "writes the samples that differ only after rendering every one, which starts a program, and the harness stops "
+        "a run that starts any but git; it asks atomic_file.refuse_unreplaceable of each before the first, which "
         "test_runtime_prompts.py holds with a read-only sample among several"
     ),
     "skill_evals.write_results": ONE_TRACKED,

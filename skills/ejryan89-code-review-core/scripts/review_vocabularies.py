@@ -121,9 +121,9 @@ CoverageGapReason = Literal[
     "patch-and-source-left-out",
     "unsafe-prompt-path",
 ]
-# Each reason with its instruction and its phrase, in the order a report names them; a file with several reasons is
-# given the first. A snapshot exclusion with no entry here, as agent instructions have none, is reviewed from the diff
-# alone and is no gap.
+# Each reason with its instruction and its phrase, in the order a report names them; of several the snapshot gives a
+# file, the first is its reason, and one about its patch or its path comes before them all. A snapshot
+# exclusion with no entry here, as agent instructions have none, is reviewed from the diff alone and is no gap.
 COVERAGE_GAPS: dict[CoverageGapReason, CoverageGap] = {
     "file-size-limit": CoverageGap(
         SOURCE_LEFT_OUT, "too large for the source snapshot, so reviewers saw only their diff"

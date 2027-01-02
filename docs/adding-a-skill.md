@@ -42,13 +42,71 @@ The body keeps what the agent needs to run the skill: the commands, what their o
 
 ### Description
 
-A model-invocable skill's description is all the model reads when deciding whether to start it, so it says what the skill does, then when to use it: `<What it does>. Use it when <the requests and situations that call for it>.` Name the requests the way a user would make them and, where it helps, a near miss the skill should not take. Keep what it does first, and add trigger cues rather than length, since every session loads the description. A user-only skill's description never starts anything, so it needs no such clause.
+Claude Code and Copilot decide whether to start a model-invocable skill from its name and description, and Codex, by default, from its name alone, so give it a name that says what it does without the description. The description says what the skill does, then when to use it: `<What it does>. Use it when <the requests and situations that call for it>.` Name the requests the way a user would make them and, where it helps, a near miss the skill should not take. Keep what it does first, and add trigger cues rather than length, since every session that offers the skill by its description loads it. A user-only skill's description never starts anything, so it needs no such clause.
 
 `tools/new_skill.py` refuses, and validation fails for, a model-invocable skill whose description has no `Use it when`, `Use when`, `Use it before`, or `Use it after` clause.
 
 Write the description and the argument hint you pass to `tools/new_skill.py` without double quotes, straight or curly, backticks, dollar signs, or backslashes. The command gives each inside double quotes, where the shell runs what stands in backticks and expands what follows a dollar sign before the tool sees it. The tool refuses those that reach it.
 
 A model-invocable shipped skill also has a trigger scenario, whose requests come from that clause in a user's words and whose near misses come from its neighbours' clauses and from a request no skill serves; the `evaluate-skill` run judges whether the description starts the skill on each, and "Validation" says what it holds.
+
+### Arguments
+
+A person who has learned one skill's arguments should be able to guess the next one's, so the arguments a user gives follow one convention:
+
+- **The thing worked on comes first, with no option before it**, in the form people paste it: a pull request as `owner/repo#number` or its URL, a GitHub repository as `owner/repo`, a file or a folder as its path, and a skill, an organization, or a person by name. An option says how the work is done. Where the first place holds something else, such as a question, `--root` names the folder to work in.
+- **A skill that does several jobs takes a plain first word for each**: `add` records, `list` shows, `edit` changes, `resolve` closes, and `remove` deletes. The job people mostly want needs no word.
+- **An option name means one thing in every skill.** Take the name from the table below, and add a row only for a meaning it does not hold.
+- **With nothing given, the skill does its usual work for where the session stands, or asks one question.** It never answers with a usage error.
+- **A request in plain words works too**, since no runtime checks a skill's arguments and the agent reads them. An option the skill does not take is refused by name before anything runs, never dropped.
+- **The usage line, `argument-hint`, is written in the notation [Reading the argument syntax](skills.md#reading-the-argument-syntax) gives**, with a value in capitals, as `NAME`. Do not write the skill around `$ARGUMENTS` or `$1`: Codex and Copilot CLI read the skill through its adapter, which fills in neither.
+
+No skill takes both a folder and `owner/repo`, so the two are never confused. Where a skill takes a path and a pull request, a file that exists is the path.
+
+A skill differs where its work calls for it, and its section in [skills.md](skills.md) says why in a line. The convention holds the words a user types, not the options of the scripts beneath, which only a skill types.
+
+A renamed argument keeps working in its old form until the next major release: the skill does what the old form did, and its report names the new form once.
+
+A new skill follows the convention from the start. The skills written before it are being brought to it one at a time, and until one is, its own section in [skills.md](skills.md) says what it takes, whatever the table holds.
+
+| Option | Meaning |
+|---|---|
+| `--all` | Everything the question could name, in place of a name |
+| `--base CHOICE` | What the work is compared with |
+| `--body BODY` | The new text of a record |
+| `--canary` | Run in isolation and keep nothing |
+| `--category CATEGORY` | The kind a record is filed under |
+| `--channel CHOICE` | The release channel to follow |
+| `--cross-major` | Accept an update across a major version |
+| `--document PATH` | One document of a pull request |
+| `--dry-run` | Say what would happen and change nothing |
+| `--exclude THING ...` | Leave these out of this run |
+| `--finding LABEL` | One finding of a review |
+| `--fixture DIR` | A local fixture to work on in place of the real thing |
+| `--force` | Go ahead where the skill would skip |
+| `--format CHOICE` | The format of what is written |
+| `--fresh` | Ignore what earlier runs recorded |
+| `--history PATH` | The file that keeps each run's results |
+| `--memory-dir DIR` | The memory directory |
+| `--metric METRIC` | The figure to compare |
+| `--model NAME ...` | The models to run on |
+| `--months N` | How many calendar months to cover, the current one included |
+| `--no-review` | Offer no review |
+| `--output PATH` | Where to write, a file or a folder |
+| `--prior RECORD` | The record of the earlier review this one follows |
+| `--project PATH` | One project of the solution |
+| `--record TAG` | The release whose record to write |
+| `--repository-set NAME` | A configured set of repositories |
+| `--root PATH` | The folder to work in, where the first place holds something else |
+| `--runs N` | How many times to run |
+| `--runtime NAME ...` | The agent runtimes to run on |
+| `--scenario NAME ...` | The scenarios to run |
+| `--scope CHOICE` | How much a repeated review covers |
+| `--since DATE`, `--since REF` | Where the range starts, a date or a Git reference |
+| `--stage CHOICE` | The stage a document is at |
+| `--team SLUG` | A team, in place of its members' names |
+| `--unpin` | Replace a pinned version |
+| `--until DATE` | Where the range ends, that day included |
 
 ### Granting tools
 
@@ -483,7 +541,7 @@ In a plugin, `tools/plugin_build.py` carries the agent without its `hooks`, whic
 
 Every selectable skill has a section in [Skills](skills.md), the reference users read to start it:
 
-1. If the skill takes arguments, declare them as `argument-hint` in its frontmatter, using the notation that page explains. A skill that reads `$ARGUMENTS` without one fails validation.
+1. If the skill takes arguments, declare them as `argument-hint` in its frontmatter, in the convention [Arguments](#arguments) states and the notation that page explains. A skill that reads `$ARGUMENTS` without one fails validation.
 2. Run `python tools/skill_reference.py --write`. It regenerates the summary table and adds the skill's section, whose first block it fills from the frontmatter and metadata.
 3. Below that block, write what each argument means, what the skill does with none, and an example invocation. For a skill without arguments, say what it acts on instead.
 4. Add a row for the skill, or its bundle, to the "Included skills" table in the README, linking its section here.
