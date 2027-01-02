@@ -3037,23 +3037,17 @@ class PriorReviewTests(PipelineTestCase):
         stub = pull_stub([(self.DOCUMENT, "modified", None)], {self.DOCUMENT: EDITED}, {self.DOCUMENT: COMMITTED})
         cases: dict[str, tuple[Path | str, StubGitHub | None, str]] = {
             "a new draft file": (renamed, None, f"docs/design/retention-v2.md in the checkout design-notes; {SAME}"),
-            "a file outside a checkout": (loose, None, "retention.md outside a checkout"),
+            "a file outside a checkout": (loose, None, f"retention.md outside a checkout; {SAME}"),
             "the same path in another checkout": (
                 moved / self.DOCUMENT,
                 None,
-                f"{self.DOCUMENT} in the checkout other-notes",
+                f"{self.DOCUMENT} in the checkout other-notes; {SAME}",
             ),
             "a pull request's document": (f"{REPOSITORY}#7", stub, f"a document of {REPOSITORY}#7"),
         }
         for name, (target, github, other) in cases.items():
             with self.subTest(name):
                 self.assertEqual(here + other, self.refused(target, "--prior", str(first), stub=github))
-                if target == renamed:
-                    continue
-                # The user's word that two paths are one document settles no other difference.
-                options = ["--prior", str(first), "--same-document"]
-                options += ["--document", self.DOCUMENT] if github is not None else []
-                self.assertEqual(here + other, self.refused(target, *options, stub=github))
 
     def test_a_record_that_is_no_document_review_or_does_not_say_which_document_is_refused(self) -> None:
         document = self.checkout() / self.DOCUMENT
@@ -3205,7 +3199,7 @@ class PriorReviewTests(PipelineTestCase):
         options = ("--base", "none", "--same-document", "--prior")
         lines = self.built(document, *options, str(first))
         self.assertEqual(
-            [f"PRIOR v1 {first}", f"SAME_DOCUMENT {self.DOCUMENT}"],
+            [f"PRIOR v1 {first}", f"SAME_DOCUMENT {self.DOCUMENT} in the checkout design-notes"],
             [line for line in lines if line.startswith(("PRIOR ", "SAME_DOCUMENT ", "RENAMED_FROM "))],
         )
         second = self.recorded_review(self.output / "fixture", [], {"v1:F001": "still_present"})
@@ -3221,7 +3215,7 @@ class PriorReviewTests(PipelineTestCase):
         )
         lines = self.built(document, *options, str(second))
         self.assertIn(f"PRIOR v2 {second}", lines)
-        self.assertIn(f"SAME_DOCUMENT {self.DOCUMENT}", lines)
+        self.assertIn(f"SAME_DOCUMENT {self.DOCUMENT} {here}", lines)
 
         # The chain is still checked: a version the next one does not continue is refused all the same.
         record = json.loads(before.read_text(encoding="utf-8"))
@@ -3231,6 +3225,105 @@ class PriorReviewTests(PipelineTestCase):
         before.write_text(json.dumps(record), encoding="utf-8")
         reason = self.refused(document, *options, str(second))
         self.assertIn(f"The prior record {before} is not the review version 2 follows", reason)
+
+    def followed(self, document: Path, prior: Path, places: list[str], **judged: str) -> tuple[Path, dict[str, Any]]:
+        """Review `document` against `prior` on the user's word that they are one, which the build refuses without it
+        and then names each of `places` for, and return the record's path and the record."""
+        whole = ("--base", "none")
+        self.assertTrue(self.refused(document, *whole, "--prior", str(prior)).endswith(f"; {SAME}"))
+        lines = self.built(document, *whole, "--same-document", "--prior", str(prior))
+        said = [line.removeprefix("SAME_DOCUMENT ") for line in lines if line.startswith("SAME_DOCUMENT ")]
+        self.assertEqual(places, said)
+        path = self.recorded_review(
+            self.output / "fixture", [], {name.replace("_", ":"): value for name, value in judged.items()}
+        )
+        return path, json.loads(path.read_text(encoding="utf-8"))
+
+    def test_a_design_revised_in_another_linked_worktree_follows_its_record_through_a_third_pass(self) -> None:
+        checkout = self.checkout()
+        first = self.first_review(checkout / self.DOCUMENT, (3, "No format"), (5, "No owner"))
+        worktree = self.root / "revision two"
+        git(checkout, "worktree", "add", "--quiet", "--detach", str(worktree))
+        document = worktree / self.DOCUMENT
+        document.write_bytes(EDITED)
+        earlier = f"{self.DOCUMENT} in the checkout design-notes"
+        self.assertEqual(
+            f"The prior record {first} reviews {earlier}, not {self.DOCUMENT} in the checkout revision-two; {SAME}",
+            self.refused(document, "--base", "none", "--prior", str(first)),
+        )
+        second, record = self.followed(document, first, [earlier], v1_F001="addressed", v1_F002="still_present")
+        # The chain stays under the first review's name, and the record and its report say where this one was.
+        self.assertEqual("review-document.local/design-notes", record["repository"])
+        self.assertEqual("working tree of review-document.local/revision-two", record["pull_request"]["head_ref"])
+        report = second.with_suffix(".md").read_text(encoding="utf-8")
+        self.assertIn("| **Branch** | `working tree of review-document.local/revision-two`", report)
+
+        third, record = self.followed(document, second, [earlier], v1_F002="addressed")
+        self.assertEqual((3, "review-v3.json"), (record["review"]["version"], third.name))
+        self.assertEqual({"closed"}, {entry["state"] for entry in record["ledger"]})
+
+        # Back where it began, the version between is the one from elsewhere.
+        home = checkout / self.DOCUMENT
+        home.write_bytes(EDITED)
+        _, record = self.followed(home, second, [f"{self.DOCUMENT} in the checkout revision-two"], v1_F002="addressed")
+        self.assertEqual("working tree", record["pull_request"]["head_ref"])
+
+    def test_a_draft_moved_into_a_checkout_and_back_out_follows_its_record(self) -> None:
+        loose = self.root / "retention.md"
+        loose.write_bytes(COMMITTED)
+        first = self.first_review(loose, (3, "No format"))
+        document = self.checkout() / self.DOCUMENT
+        outside, inside = "retention.md outside a checkout", f"{self.DOCUMENT} in the checkout design-notes"
+        second, record = self.followed(document, first, [outside], v1_F001="still_present")
+        self.assertEqual("review-document.local/document", record["repository"])
+        loose.write_bytes(EDITED)
+        _, record = self.followed(loose, second, [inside], v1_F001="addressed")
+        self.assertEqual(3, record["review"]["version"])
+
+    def test_the_user_s_word_never_makes_a_file_and_a_pull_request_s_document_or_two_pull_requests_one(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        local = self.first_review(document)
+        stub = pull_stub([(self.DOCUMENT, "modified", None)], {self.DOCUMENT: EDITED}, {self.DOCUMENT: COMMITTED})
+        self.built(f"{REPOSITORY}#7", stub=stub)
+        pull = self.recorded_review(self.output / "1" / "fixture", [])
+        here, there = f"{self.DOCUMENT} in the checkout design-notes", f"{self.DOCUMENT} in {REPOSITORY}#7"
+        named = ("--document", self.DOCUMENT)
+        cases: tuple[tuple[Path | str, Path, tuple[str, ...], str], ...] = (
+            (document, pull, (), f"reviews {there}, not {here}"),
+            (f"{REPOSITORY}#7", local, named, f"reviews {here}, not a document of {REPOSITORY}#7"),
+            (f"{REPOSITORY}#8", pull, named, f"reviews {there}, not a document of {REPOSITORY}#8"),
+        )
+        for target, prior, options, reason in cases:
+            for said in ((), ("--same-document",)):
+                with self.subTest(target=target, said=said):
+                    self.assertEqual(
+                        f"The prior record {prior} {reason}",
+                        self.refused(target, *options, *said, "--prior", str(prior), stub=stub),
+                    )
+
+    def test_a_local_record_under_a_name_no_review_could_have_is_refused_before_anything_is_written(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        record = json.loads(self.first_review(document).read_text(encoding="utf-8"))
+        pull = record["pull_request"]
+        moved = "working tree of "
+        cases: dict[str, tuple[dict[str, Any], str]] = {
+            "a device": ({"repository": "review-document.local/con"}, "cannot have a folder of its own"),
+            "a number": ({"pull_request": {**pull, "number": 7}}, "is not a review of one document"),
+            "a place on GitHub": (
+                {"pull_request": {**pull, "head_ref": f"{moved}octo-org/widgets"}},
+                "is not a review of one document",
+            ),
+            "a place that is no name": (
+                {"pull_request": {**pull, "head_ref": f"{moved}review-document.local/a\nFIXTURE /x"}},
+                "cannot be followed: Invalid repository identity: 'review-document.local/a\\nFIXTURE /x'",
+            ),
+        }
+        for name, (fields, reason) in cases.items():
+            with self.subTest(name):
+                path = self.root / "named.json"
+                path.write_text(json.dumps({**record, **fields}), encoding="utf-8")
+                refused = self.refused(document, "--base", "none", "--same-document", "--prior", str(path))
+                self.assertIn(reason, refused)
 
     def test_a_record_whose_path_would_break_the_printed_line_is_refused_whatever_the_user_says(self) -> None:
         document = self.checkout() / self.DOCUMENT
@@ -3268,7 +3361,7 @@ class PriorReviewTests(PipelineTestCase):
         self.assertTrue(self.refused(selector, "--document", moved, *given, stub=stub).endswith(f"; {SAME_OF_PULL}"))
         lines = self.built(selector, "--document", moved, "--same-document", *given, stub=stub)
         self.assertEqual(
-            [f"DOCUMENT {moved}", f"PRIOR v1 {first}", f"SAME_DOCUMENT {limits}"],
+            [f"DOCUMENT {moved}", f"PRIOR v1 {first}", f"SAME_DOCUMENT {limits} in {selector}"],
             [line for line in lines if line.startswith(("DOCUMENT ", "PRIOR ", "SAME_DOCUMENT ", "RENAMED_FROM "))],
         )
 

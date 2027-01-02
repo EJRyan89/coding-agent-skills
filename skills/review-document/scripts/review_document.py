@@ -12,8 +12,8 @@ Every command prints one fact per line:
           ejryan89-code-review-core's prepare takes after --host, passed as printed. Given --prior, each block also
           holds, after its ROUTE line, PRIOR v<version> <record> for the earlier review the document follows, then
           RENAMED_FROM <old path> when that review read it under the path git lists it as renamed from, and
-          SAME_DOCUMENT <old path> for each other path --same-document let a record name it by, or PRIOR none <reason>
-          for a document of the pull request no record given reviews.
+          SAME_DOCUMENT <earlier document> for each other place --same-document let a record have read it in, or PRIOR
+          none <reason> for a document of the pull request no record given reviews.
   resolve Finds the document a user named by its file name alone, under the working directory, by the rule below, and
           prints FOUND <path> for the one file found, CANDIDATE <path> for each of several, or for the one found when a
           folder could not be searched, NOT_FOUND <name> for none, and before them UNSEARCHED <path> <reason> for each
@@ -76,14 +76,17 @@ reads each version before it from beside it, refusing one that is missing, malfo
 continues. Build then holds each to the document under review, by the one path its patches name and the title and
 repository a build records: a record of another document, a new draft file or a moved one included, or of a review that
 is not of one document, is refused, naming both. With a pull request `--prior` is given once for each document, and a
-document git lists as renamed also follows a record of its old path. `--same-document`, the user's word that a record's
-document is the one under review though its path is another, lifts the path check alone, for every version, and each
-path it let through is printed: the repository, the pull request or its absence, and the chain of versions are checked
-all the same. With a pull request it needs `--document`, so it speaks of one document. Two files outside a checkout that
-share a name are recorded alike, so a record of one is taken for the other; the PRIOR line names the record followed.
-The judged records are written into the fixture, in the folder `prior`, which pull.json's `prior_record` names, so
-prepare follows what build judged, whatever becomes of the file named. What a record's findings say is not checked: it
-reaches the reviewer as untrusted data, as every prior finding does.
+document git lists as renamed also follows a record of its old path. `--same-document` is the user's word that a
+record's document is the one under review though it has another path, or was in another checkout or outside any: it
+lifts that check alone, for every version, and each place it let through is printed. A file's record is still never a
+pull request's document's, nor one pull request's another's, and the chain of versions is checked all the same. The new
+review is filed under the earlier record's repository name, so the chain stays one, and its head branch, `working tree
+of <repository>`, says where the document was. With a pull request it needs `--document`, so it speaks of one document.
+Two files outside a checkout that share a name are recorded alike, and so are two at one path in checkouts whose folders
+share a name, so a record of one is taken for the other; the PRIOR line names the record followed. The judged records
+are written into the fixture, in the folder `prior`, which pull.json's `prior_record` names, so prepare follows what
+build judged, whatever becomes of the file named. What a record's findings say is not checked: it reaches the reviewer
+as untrusted data, as every prior finding does.
 
 A Word document or a PDF, a format `review_documents.document_format` names, is written to the fixture as its exact
 bytes, so the fixture canary's snapshot extracts its text as it does a pull request's; one whose text would not be
@@ -187,7 +190,13 @@ from path_keys import name_key
 from review_archive import record_paths
 from review_batches import LISTED_RUN_HASH, load_run_list
 from review_canary import FixtureError, read_prior_records, write_prior_records
-from review_config import LOCAL_OWNER, ConfigurationError, refuse_pi
+from review_config import (
+    LOCAL_OWNER,
+    ConfigurationError,
+    refuse_pi,
+    repository_folders,
+    validate_repository_identity,
+)
 from review_documents import ExtractionRefused, document_format, extract, reviewed_by_design, unlabeled
 from review_github import GitHubClient, NotOneFile
 from review_io import PersistenceError, working_path
@@ -221,6 +230,8 @@ MANIFEST_PATH = ".review-document/specialists.json"
 FINDING_CATEGORIES = ["requirement-gap", "alternative-unstated", "risk", "open-question", "inconsistency", "rollout"]
 # The fixture's repository for a file outside a checkout, under the local owner review_config owns.
 LOOSE_REPOSITORY = f"{LOCAL_OWNER}/document"
+# The number of a local review, whose pull.json needs one.
+LOCAL_NUMBER = 1
 REPORT_NAME = "report.md"
 # The folder of a fixture that holds the earlier review's records, as read_prior_records reads them, which pull.json's
 # `prior_record` names a file of.
@@ -364,7 +375,8 @@ class Document:
 
 @dataclass(frozen=True)
 class Reviewed:
-    """The document a review is of: its path, and the repository and number its fixture's pull.json gives."""
+    """The document a review is of: its path, and the repository and number it is reviewed under, a local one's own
+    place even when its record is kept under the name of an earlier review's."""
 
     relative: str
     repository: str
@@ -374,6 +386,11 @@ class Reviewed:
     def selector(self) -> str | None:
         """The pull request the document is of, or None for one reviewed from its path on disk."""
         return None if self.repository.split("/")[0] == LOCAL_OWNER else f"{self.repository}#{self.number}"
+
+    def head_ref(self, filed: str) -> str:
+        """The head branch a local review is recorded with, which says where the document is when the record is kept
+        under another place's name, `filed`."""
+        return WORKING_TREE if self.repository == filed.lower() else f"{MOVED}{self.repository}"
 
     def title(self, *, whole: bool) -> str:
         """The title the review is recorded under, which `reviewed_document` knows its record by."""
@@ -390,7 +407,11 @@ class Reviewed:
         return f"{self.relative} in the checkout {self.repository.split('/')[1]}"
 
 
-# What a refusal says of --same-document: whose it is to say, since the path is all that tells two documents apart.
+# The head branch of a local review, and how it opens when the document has moved since the review it follows.
+WORKING_TREE = "working tree"
+MOVED = f"{WORKING_TREE} of "
+
+# What a refusal says of --same-document: whose it is to say, since its place is all that tells two documents apart.
 SAME_DOCUMENT = "pass --same-document only when the user says they are the same document"
 SAME_DOCUMENT_OF_PULL = (
     "pass --same-document, with --document, only when the user says the document it names is the one the record reviews"
@@ -411,33 +432,44 @@ class Prior:
         return self.documents[-1]
 
     def refuse_other(self, document: Reviewed, previous: str | None = None, *, same: bool = False) -> None:
-        """Refuse the record, naming both documents, unless it and every version before it reviewed `document`, by its
-        path or by `previous`, the one git lists it as renamed from, or, with `same`, by any path."""
+        """Refuse the record, naming both documents, unless it and every version before it reviewed `document`, where
+        it is or by `previous`, the path git lists it as renamed from, or, with `same`, anywhere of the same kind: a
+        file on disk, or a document of the same pull request."""
         names = {document.relative, previous}
         for record, reviewed in zip(self.records, self.documents, strict=True):
             refused = f"The prior record {self.named(record)} reviews {reviewed}, not {document}"
-            if reviewed != dataclasses.replace(document, relative=reviewed.relative):
+            if reviewed.selector != document.selector:
                 raise DocumentError(refused)
-            if not same and reviewed.relative not in names:
+            if not same and (reviewed.relative not in names or reviewed.repository != document.repository):
                 raise DocumentError(f"{refused}; {SAME_DOCUMENT}")
 
     def named(self, record: ReviewRecord) -> Path:
         """Where `record` was read from: the path given, or a version before it from beside that."""
         return self.path if record is self.records[-1] else beside(self.path, record)
 
-    def lines(self, document: str, previous: str | None = None) -> list[str]:
+    def lines(self, document: Reviewed, previous: str | None = None) -> list[str]:
         """The lines that say `document` follows this review, that it read `document` by `previous`, the path git lists
-        it as renamed from, when it did, and each other path a version read it by, which the user vouched for."""
+        it as renamed from, when it did, and each other place a version read it in, which the user vouched for."""
         lines = [f"PRIOR v{self.records[-1]['review']['version']} {self.path}"]
         if self.latest.relative == previous:
             lines.append(f"RENAMED_FROM {previous}")
-        others = dict.fromkeys(reviewed.relative for reviewed in self.documents)
-        return [*lines, *(f"SAME_DOCUMENT {other}" for other in others if other not in {document, previous})]
+        known = {document, dataclasses.replace(document, relative=previous or document.relative)}
+        return [*lines, *(f"SAME_DOCUMENT {other}" for other in dict.fromkeys(self.documents) if other not in known)]
 
 
 def beside(path: Path, record: ReviewRecord) -> Path:
     """Where `read_prior_records` reads `record`, a version before the one at `path`."""
     return record_paths(path.parent, record["review"]["version"])[0]
+
+
+def reviewed_place(filed: str, pull: Mapping[str, Any]) -> str | None:
+    """The repository of the document a record filed under `filed` reviewed: that one, or, when its head branch says
+    the document had moved, the local one it names. None for a local record no build writes."""
+    if filed.split("/")[0] != LOCAL_OWNER:
+        return filed
+    head = pull.get("head_ref") or ""
+    place = filed if not head.startswith(MOVED) else validate_repository_identity(head.removeprefix(MOVED))
+    return place if pull["number"] == LOCAL_NUMBER and place.split("/")[0] == LOCAL_OWNER else None
 
 
 def reviewed_document(record: ReviewRecord, path: Path) -> Reviewed:
@@ -449,11 +481,17 @@ def reviewed_document(record: ReviewRecord, path: Path) -> Reviewed:
             f"The prior record {path} does not say which document it reviewed: it was written before reviews recorded "
             "the files they read"
         )
-    pull = record["pull_request"]
-    for relative in patches if len(patches) == 1 else ():
+    pull, filed = record["pull_request"], record["repository"].lower()
+    try:
+        # The new review is filed under the record's name, so one the archive could not hold is refused here.
+        repository_folders(filed)
+        place = reviewed_place(filed, pull)
+    except ConfigurationError as exc:
+        raise DocumentError(f"The prior record {path} cannot be followed: {exc}") from exc
+    for relative in patches if len(patches) == 1 and place is not None else ():
         if reviewable_path(relative) is None:
             break  # No build reviews such a path, and one holding a line break would forge a printed line.
-        reviewed = Reviewed(relative, record["repository"].lower(), pull["number"])
+        reviewed = Reviewed(relative, place, pull["number"])
         if pull["title"] in {reviewed.title(whole=True), reviewed.title(whole=False)}:
             return reviewed
     raise DocumentError(f"The prior record {path} is not a review of one document, as review-document records one")
@@ -1066,23 +1104,25 @@ def build(
     location = locate(path, git)
     refuse_unreviewable(location.relative)
     refuse_reserved(location.relative)
-    reviewed = Reviewed(location.relative, repository_name(location).lower(), 1)
+    reviewed = Reviewed(location.relative, repository_name(location).lower(), LOCAL_NUMBER)
     if prior is not None:
         prior.refuse_other(reviewed, same=same)
     base = choose_base(requested, location, git, text=form is None)
     document = Document(location.relative, content, form, base)
     refuse_unchanged(document, "uncommitted change")
     refuse_stage(location.relative, stage)
+    # A review that follows another is filed under its name, so the versions stay one chain wherever the document is.
+    repository = repository_name(location) if prior is None else prior.records[-1]["repository"]
     pull = {
-        "repository": repository_name(location),
+        "repository": repository,
         "number": reviewed.number,
         "title": reviewed.title(whole=base.commit is None),
         "base_ref": f"committed {base.commit}" if base.commit else "none",
-        "head_ref": "working tree",
+        "head_ref": reviewed.head_ref(repository),
     }
     with output_root(directory) as written:
         fixture = written.folder("fixture")
-        followed = [] if prior is None else prior.lines(document.relative)
+        followed = [] if prior is None else prior.lines(reviewed)
         return [*write_fixture(fixture, document, pull, stage, prior, followed), prepare_arguments([fixture])]
 
 
@@ -1330,7 +1370,7 @@ def build_pull(
             prior = followed.get(document.relative)
             said = ["PRIOR none no record given reviews this document"]
             if prior is not None:
-                said = prior.lines(document.relative, previous[document.relative])
+                said = prior.lines(Reviewed(document.relative, repository, number), previous[document.relative])
             written.folder(str(index))
             lines += write_fixture(
                 fixture_folder(root, index),
@@ -1641,8 +1681,8 @@ def build_parser() -> argparse.ArgumentParser:
     build_command.add_argument(
         "--same-document",
         action="store_true",
-        help="the user says the document --prior's record reviewed under another path is this one; with a pull "
-        "request, the one --document names",
+        help="the user says the document --prior's record reviewed under another path, or in another checkout, is "
+        "this one; with a pull request, the one --document names",
     )
     build_command.add_argument("--document", help="with a pull request, the one changed document to review")
     build_command.add_argument(
