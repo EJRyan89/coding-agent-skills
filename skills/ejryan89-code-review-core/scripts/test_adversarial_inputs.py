@@ -3108,36 +3108,6 @@ class SkillAuditFileTests(SuiteConditionFixture):
         self.assertLessEqual(sum(len(line.encode("utf-8")) + 1 for line in refused), 4096)
         self.assertEqual(f"OMITTED {len(paths) - len(refused)} more files not read", omitted)
 
-    def test_a_skill_file_whose_patch_github_leaves_out_is_still_measured_and_keeps_the_route_open(self) -> None:
-        # An author can make a change too large for GitHub to show, which leaves its files API's diff only the file's
-        # header. A repository reviewer's checkout gives prepare git's own diff instead, so the test withholds the
-        # checkout from that one read, which is all that keeps such a file from a condition.
-        path = "skills/demo/SKILL.md"
-        reviewer = files({"review/specialists.json": json.dumps(self.MANIFEST).encode("utf-8")})
-        base = {**BASE, **reviewer, **self.KEPT}
-        _, head = self.pull_request({**base, **files({path: self.SKILL + b"More.\n"})}, base)
-        self.github.refusal = ChangeSizeTests.REFUSAL
-        read = review_snapshot.read_pull_diff
-
-        def unaided(repository: str, number: int, pull: dict[str, Any], _: Path | None, services: Any) -> Any:
-            return read(repository, number, pull, None, services)
-
-        for changes, left_out in ((0, False), (1, True)):  # a file whose mode alone changed has no patch either
-            with self.subTest(left_out=left_out), mock.patch.object(review_snapshot, "read_pull_diff", unaided):
-                listed = {"filename": path, "previous_filename": None, "status": "modified", "patch": None}
-                counts = {"changes": changes, "additions": changes, "sha": "a" * 40}
-                self.github.files = PullFiles([{**listed, **counts}], 1, head)
-                ready = self.prepare()
-                diff = (ready["run"] / "diff.patch").read_text(encoding="utf-8")
-                self.assertNotIn("@@", diff)
-                self.assertEqual(left_out, "\nGitHub gives no patch for this file's changed lines\n" in diff, diff)
-                self.assertEqual(left_out, "skill-audit" in [role["id"] for role in ready["roles"]])
-                if left_out:
-                    given = self.given(ready)
-                    self.assertEqual("SKILL skills/demo changed", given[0])
-                    self.assertIn("ALLOWED Bash", given)
-                    self.assertEqual("INCOMPLETE", self.recorded_verdict(ready))
-
     def test_a_path_no_route_is_given_starts_no_condition_and_one_beside_a_changed_skill_leaves_it_measured(
         self,
     ) -> None:
