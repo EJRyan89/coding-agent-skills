@@ -1498,6 +1498,35 @@ class CrossSkillContractTests(unittest.TestCase):
                 )
                 self.assertEqual(scope, listed["options"]["scope"])
 
+    def test_review_prs_passes_force_to_prepare_in_batch_mode_too(self) -> None:
+        # The batch file holds selectors alone, so a batch enumerated with --force and prepared without it skips every
+        # pull request already reviewed.
+        skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
+        batch, otherwise, named = re.findall(r"in one command: in batch mode (.*?), (and otherwise) (.*?)\. ", skill)[0]
+        self.assertEqual("and otherwise", otherwise)
+        for mode, text in (("batch", batch), ("named", named)):
+            with self.subTest(mode=mode):
+                self.assertIn("`--force`", text)
+                self.assertIn("when given", text)
+        # What both modes take has a sentence of its own, after the two.
+        self.assertIn(". Add `--inline` when this session cannot start subagents,", skill.partition(named)[2])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "batch.json"
+            with mock.patch.object(review_pipeline, "batch_selectors", return_value=["example/app#1"]):
+                for added, forced in (([], False), (["--force"], True)):
+                    with self.subTest(added=added):
+                        parser = review_pipeline._build_parser()
+                        args = parser.parse_args(["prepare", "--host", "claude-code", "--batch", str(path), *added])
+                        review_pipeline._check_prepare(parser, args)
+                        self.assertEqual(forced, review_pipeline._first_run_list(args)["options"]["force"])
+
+    def test_review_prs_says_the_user_s_form_serves_a_first_review_and_a_re_review(self) -> None:
+        skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
+        self.assertIn("with no option, for a first review and a re-review alike;", skill)
+        # How the pipeline tells the two apart is the user's to read, and no step acts on it.
+        reference = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
+        self.assertIn("One with no review gets its first.", reference)
+
     def test_a_re_review_scope_is_asked_for_by_the_tracker_and_never_by_review_prs(self) -> None:
         # The tracker asks once per run. A direct call names a scope or takes the pipeline's, and is asked nothing.
         def read(name: str) -> tuple[list[str], str]:
@@ -1508,9 +1537,7 @@ class CrossSkillContractTests(unittest.TestCase):
             with self.subTest(asks=name):
                 self.assertIn("AskUserQuestion", read(name)[0])
         review_prs = read("review-prs")[1]
-        self.assertIn(
-            "When the user names none, pass none: the pipeline takes `auto`, or `full` under `--force`.", review_prs
-        )
+        self.assertIn("and `auto` picks per pull request. Never ask the user for one.", review_prs)
         self.assertIn(
             "adding `--scope auto`, or `--scope full` with `--force`, when `--re-review` has no `--scope` and no "
             "`--fixture`.",
