@@ -21,10 +21,11 @@
     validate-reviewer  prove a repository reviewer's files, patterns, and routing without running a review
 
 Every command prints machine-readable lines on stdout, an expected failure as a `FAILED <reason>` line.
-`prepare` takes any number of pull requests, or a batch file, prepares them four at a time, and keeps the runs it
-publishes in a run list it names in a `RUNS <file> pending=<n>` line, which ends `unwritten` when a write of the list
-failed; `prepare --runs <file>` prepares the next four, and one that cannot read that list ends
-`RUNS <file> pending=0 unread`.
+`prepare` takes any number of pull requests, each as owner/repo#number or its URL, or a batch file. One given with no
+option is re-reviewed when the archive holds a review of it, and reviewed for the first time otherwise. `prepare`
+prepares them four at a time, and keeps the runs it publishes in a run list it names in a `RUNS <file> pending=<n>`
+line, which ends `unwritten` when a write of the list failed; `prepare --runs <file>` prepares the next four, and one
+that cannot read that list ends `RUNS <file> pending=0 unread`.
 `workflow`, `wait-reviewers`, `check`, `finalize`, and `unfinalized` take that list as `--runs <file>` in place of
 one `--run` per run directory, so the orchestrator never carries run directories from one command to the next. Each
 pull request or run succeeds or fails on its own, and every line names its pull request. A fixture's listed run also
@@ -64,7 +65,7 @@ import whole_number
 from flat_text import single_line
 from github_client import GitHubError
 from path_containment import overlaps, refused_in, resolved_path
-from review_archive import archive_head, commit_record, pull_directory, pull_records, refuse_unrecordable
+from review_archive import archive_head, commit_record, pull_directory, pull_records, record_paths, refuse_unrecordable
 from review_batches import (
     LISTED_RUN_HASH,
     MAX_PREPARE_PULLS,
@@ -133,9 +134,11 @@ from review_operation import (
     PlannedCoverage,
     ReportInputs,
     ReviewedCommits,
+    ReviewOperationError,
     archive_base,
     commit_adapter_result,
     parse_pull_selector,
+    pull_selector,
     reviewed_head,
     validate_canary_pull,
 )
@@ -260,8 +263,8 @@ PRINT_ALLOWED = {
 OPTION_DEFAULT_ALLOWED = {
     "--re-review": "the empty selector is the bare form, which prepare refuses without --fixture and, with one, takes "
     "only beside --prior",
-    "--canary": "the empty selector is the bare form, which makes each --pull or --fixture an isolated canary review "
-    "and names no pull request of its own",
+    "--canary": "the empty selector is the bare form, which makes each other pull request or fixture an isolated "
+    "canary review and names no pull request of its own",
 }
 # Seconds between finalize's attempts to remove a recorded run whose files another process, such as antivirus or the
 # exiting Copilot CLI host, still holds open.
@@ -359,6 +362,28 @@ def _already_reviewed(
     return f"head {head[:12]} is already reviewed, and its changes on base {pull['baseRefOid'][:12]} are unchanged"
 
 
+# The note of a first review given a --scope, which only a re-review has a use for.
+FIRST_REVIEW_NOTE = "This is a first review, which covers everything, so --scope does not apply."
+
+
+def _passed_over(archive_root: Path, repository: str, number: int, reviewed: dict[str, Any] | None) -> list[str]:
+    """A note for each trace the archive holds of a review `reviewed` does not account for, none of which can be read:
+    the next version's report without its record, and a migrated index that is not valid."""
+    directory = pull_directory(archive_root, repository, number)
+    latest = reviewed["version"] if reviewed is not None else None
+    _, report = record_paths(directory, 1 if latest is None else latest + 1)
+    notes = []
+    if file_presence.is_occupied(report):
+        notes.append(
+            f"{report.name} is in the archive without its record, so that review was interrupted or its record is "
+            "gone; this review carries none of its findings."
+        )
+    legacy = directory / "legacy-review.json"
+    if reviewed is None and file_presence.is_occupied(legacy):
+        notes.append(f"{legacy.name} is not a valid legacy review index, so this first review starts without it.")
+    return notes
+
+
 def _review_history(
     archive_root: Path,
     repository: str,
@@ -366,21 +391,30 @@ def _review_history(
     github: GitHubClient,
     *,
     re_review: bool,
+    follow: bool,
     force: bool,
     notes: list[str],
 ) -> tuple[str, ReviewRecord | None, list[CarriedFinding]] | str:
     """What the archive says a review of `pull` starts from: its mode, the previous record, and the prior findings.
+    One that is to `follow` is a re-review when the archive holds a review of it, and an initial review otherwise.
     The reason to skip it instead when `_already_reviewed` gives one and the review is not forced."""
     number = pull["number"]
     selector = f"{repository}#{number}"
     reviewed = reviewed_head(archive_root, repository, number)
     if re_review and reviewed is None:
         raise PipelineError(f"{selector} has no review yet; run review-prs --pull {selector}")
+    re_review = re_review or (follow and reviewed is not None)
+    passed_over = _passed_over(archive_root, repository, number, reviewed) if follow else []
     if reviewed is not None and not force:
         commits = ReviewedCommits(reviewed["head_sha"], reviewed["base_sha"])
         reason = _already_reviewed(github, repository, pull, commits)
         if reason is not None:
             return reason
+    if follow and reviewed is not None and reviewed["source"] == "record":
+        notes.append(
+            f"This re-review follows review v{reviewed['version']} and carries its open findings; --fresh starts over."
+        )
+    notes.extend(passed_over)
     if re_review and reviewed is not None and reviewed["source"] == "legacy":
         notes.append("This initial review supersedes the migrated legacy review.")
         return "initial", None, []
@@ -865,6 +899,7 @@ def prepare(
     selector: str,
     *,
     re_review: bool = False,
+    follow: bool = False,
     scope: str | None = None,
     force: bool = False,
     canary: bool = False,
@@ -876,7 +911,9 @@ def prepare(
 ) -> dict[str, Any]:
     """Everything before semantic review. Returns a skip, or a ready run whose roles need reviewers.
 
-    A re-review names its `scope` (`auto`, `full`, or `incremental`); nothing picks one for it. `host` is the
+    A review that is to `follow` is a re-review of a pull request the archive holds a review of, and its first review
+    otherwise. Its `scope` (`auto`, `full`, or `incremental`) is `auto` when none is given, or `full` when forced,
+    since an unchanged head gives `auto` nothing to judge by. A `re_review` names its scope itself. `host` is the
     runtime the orchestrating session says it runs in, which decides an `auto` runtime. `inline` has the orchestrating
     session work every role itself, as it does on a runtime whose reviewers do not start as subagents.
     """
@@ -885,7 +922,12 @@ def prepare(
     config = load_config(config_path)
     repository, number = parse_pull_selector(selector)
     selector = f"{repository}#{number}"
-    entry = _configured_entry(config, repository, re_review=re_review, scope=scope, force=force, canary=canary)
+    asked = scope
+    if follow and scope is None:
+        scope = "full" if force else "auto"
+    entry = _configured_entry(
+        config, repository, re_review=re_review or follow, scope=scope, force=force, canary=canary
+    )
     pull = validate_canary_pull(services.github.get_pull(repository, number), repository=repository, number=number)
     mode = "re-review" if re_review else "initial"
     prior: list[CarriedFinding] = []
@@ -903,12 +945,15 @@ def prepare(
             pull,
             services.github,
             re_review=re_review,
+            follow=follow,
             force=force,
             notes=notes,
         )
         if isinstance(history, str):
             return _skip(selector, history)
         mode, previous, prior = history
+        if follow and mode == "initial" and asked is not None:
+            notes.append(FIRST_REVIEW_NOTE)
         refuse_unrecordable(
             Path(config["archive_root"]),
             repository,
@@ -1562,6 +1607,15 @@ def _build_parser() -> argparse.ArgumentParser:
     enumerate_parser.add_argument("--output", type=Path, help="batch file; defaults to a new temporary directory")
     prepare_parser = commands.add_parser("prepare")
     prepare_parser.add_argument(
+        "targets",
+        nargs="*",
+        metavar="pull-request",
+        help="owner/repo#number or its URL: a re-review when it has a review, and its first review otherwise",
+    )
+    prepare_parser.add_argument(
+        "--fresh", action="store_true", help="review each pull request given with no option as if for the first time"
+    )
+    prepare_parser.add_argument(
         "--pull", action="append", default=[], dest="pulls", help="owner/repo#number to review; repeatable"
     )
     prepare_parser.add_argument(
@@ -1574,7 +1628,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="owner/repo#number to re-review; repeatable. Bare, with --fixture: re-review the fixture against --prior",
     )
     prepare_parser.add_argument(
-        "--scope", choices=RE_REVIEW_SCOPES, help="how much each --re-review covers; required with --re-review"
+        "--scope",
+        choices=RE_REVIEW_SCOPES,
+        help="how much a re-review covers; required with --re-review, and auto otherwise",
     )
     prepare_parser.add_argument("--force", action="store_true")
     prepare_parser.add_argument(
@@ -1584,7 +1640,7 @@ def _build_parser() -> argparse.ArgumentParser:
         const="",
         default=[],
         dest="canaries",
-        help="owner/repo#number to review in isolation; repeatable. Bare: each --pull or --fixture is a canary",
+        help="owner/repo#number to review in isolation; repeatable. Bare: the others given, or fixtures, are canaries",
     )
     prepare_parser.add_argument(
         "--fixture",
@@ -1595,7 +1651,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="with --canary: a fixture directory to review in place of a pull request; repeatable",
     )
     prepare_parser.add_argument(
-        "--prior", type=Path, help="with --fixture and --re-review: the review record the re-review starts from"
+        "--prior", type=Path, help="with --fixture: the earlier review record to re-review the fixture from"
     )
     prepare_parser.add_argument(
         "--batch", type=Path, help="review every pull request of the batch file enumerate wrote"
@@ -1673,6 +1729,8 @@ def _build_parser() -> argparse.ArgumentParser:
 def _check_prepare(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Refuse a prepare call argparse cannot judge alone, as a usage error that exits 2 before any work."""
     given = {
+        "a pull request": bool(args.targets),
+        "--fresh": args.fresh,
         "--pull": bool(args.pulls),
         "--re-review": bool(args.re_reviews),
         "--scope": args.scope is not None,
@@ -1692,22 +1750,35 @@ def _check_prepare(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.fixtures:
         _check_prepare_fixtures(parser, args)
         return
+    try:
+        args.targets = [pull_selector(target) for target in args.targets]
+        args.pulls = [pull_selector(target) for target in args.pulls]
+        args.re_reviews = [pull_selector(target) for target in args.re_reviews]
+        args.canaries = [pull_selector(target) for target in args.canaries]
+    except ReviewOperationError as exc:
+        parser.error(str(exc))
     if args.prior is not None or "" in args.re_reviews:
         parser.error("--prior and a bare --re-review are taken only with --fixture")
     canary_selectors = [selector for selector in args.canaries if selector]
     if args.batch is not None:
-        if args.pulls or args.re_reviews or args.scope or args.canaries:
+        if args.targets or args.fresh or args.pulls or args.re_reviews or args.scope or args.canaries:
             parser.error("--batch takes no other selector, no --scope, and no --canary")
         return
-    selectors = [*args.pulls, *args.re_reviews, *canary_selectors]
+    selectors = [*args.targets, *args.pulls, *args.re_reviews, *canary_selectors]
     if not selectors:
-        parser.error("prepare takes at least one --pull, --re-review, --canary selector, --batch, or --runs")
+        parser.error("prepare takes at least one pull request, --fixture, --batch, or --runs")
     # A canary is an initial review of each pull request, written under its own temporary root.
-    if args.canaries and (args.re_reviews or args.force):
-        parser.error("--canary takes only --pull selectors and no --force")
-    # The person running the review chooses the scope; nothing picks one for them.
-    if bool(args.re_reviews) != (args.scope is not None):
-        parser.error("--scope is required with --re-review and taken only with it")
+    if args.canaries and (args.re_reviews or args.scope or args.fresh or args.force):
+        parser.error(
+            "--canary takes only pull requests to review for the first time: no --re-review, --scope, --fresh, or "
+            "--force"
+        )
+    if args.fresh and not args.targets:
+        parser.error("--fresh takes a pull request given with no option")
+    if args.fresh and args.scope:
+        parser.error("--fresh starts a first review, so it takes no --scope")
+    if (args.re_reviews and args.scope is None) or (args.scope and not (args.re_reviews or args.targets)):
+        parser.error("--scope is required with --re-review and does not apply to --pull")
     # Two runs of one pull request would race to record the same review version.
     duplicate = _first_duplicate(selectors)
     if duplicate is not None:
@@ -1716,12 +1787,13 @@ def _check_prepare(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
 
 def _check_prepare_fixtures(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """A fixture is one canary, an initial review or, with its prior record, a full re-review; several fixtures are
-    initial reviews."""
+    initial reviews. A bare --re-review beside --prior adds nothing."""
     selectors = [selector for selector in args.canaries if selector]
-    if not args.canaries or selectors or args.pulls or args.scope or args.force or args.batch or any(args.re_reviews):
-        parser.error("--fixture takes --canary, and a bare --re-review with --prior, and no other selector")
-    if args.re_reviews not in ([], [""]) or bool(args.re_reviews) != (args.prior is not None):
-        parser.error("--prior takes one bare --re-review, and a bare --re-review takes --prior")
+    others = (args.targets, args.fresh, args.pulls, args.scope, args.force, args.batch, any(args.re_reviews))
+    if not args.canaries or selectors or any(others):
+        parser.error("--fixture takes --canary, and --prior for a re-review, and no other selector")
+    if args.re_reviews and (len(args.re_reviews) > 1 or args.prior is None):
+        parser.error("a bare --re-review is given once, with --prior")
     if args.prior is not None and len(args.fixtures) > 1:
         parser.error("--prior takes one --fixture")
 
@@ -1843,7 +1915,10 @@ def _first_run_list(args: argparse.Namespace) -> dict[str, Any]:
     elif args.batch is not None:
         pending = [{"kind": "pull", "target": selector} for selector in batch_selectors(args.batch)]
     else:
+        # A canary reads no archive, so each of its pull requests is a first review.
+        bare = "pull" if args.canaries or args.fresh else "review"
         pending = [
+            *({"kind": bare, "target": selector} for selector in args.targets),
             *({"kind": "pull", "target": selector} for selector in args.pulls),
             *({"kind": "pull", "target": selector} for selector in args.canaries if selector),
             *({"kind": "re-review", "target": selector} for selector in args.re_reviews),
@@ -1871,11 +1946,12 @@ def _prepare_item(item: dict[str, str], options: dict[str, Any], services: Servi
             config_path=config_path,
             services=services,
         )
-    re_review = item["kind"] == "re-review"
+    re_review, follow = item["kind"] == "re-review", item["kind"] == "review"
     return prepare(
         item["target"],
         re_review=re_review,
-        scope=options["scope"] if re_review else None,
+        follow=follow,
+        scope=options["scope"] if re_review or follow else None,
         force=options["force"],
         canary=options["canary"],
         host=options["host"],

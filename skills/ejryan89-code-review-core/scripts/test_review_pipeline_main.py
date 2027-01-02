@@ -440,6 +440,7 @@ def prepare_call(
     selector: str,
     *,
     re_review: bool = False,
+    follow: bool = False,
     scope: str | None = None,
     force: bool = False,
     canary: bool = False,
@@ -451,6 +452,7 @@ def prepare_call(
         (selector,),
         {
             "re_review": re_review,
+            "follow": follow,
             "scope": scope,
             "force": force,
             "canary": canary,
@@ -462,7 +464,10 @@ def prepare_call(
     )
 
 
-AT_LEAST_ONE = "prepare takes at least one --pull, --re-review, --canary selector, --batch, or --runs"
+AT_LEAST_ONE = "prepare takes at least one pull request, --fixture, --batch, or --runs"
+CANARY_ALONE = (
+    "--canary takes only pull requests to review for the first time: no --re-review, --scope, --fresh, or --force"
+)
 BATCH_ALONE = "--batch takes no other selector, no --scope, and no --canary"
 RUNS_ALONE = "--runs takes no other option; the run list holds them"
 
@@ -1342,15 +1347,15 @@ class PrepareTests(RunListCase):
             (AT_LEAST_ONE, ["prepare", "--canary", "--force", "--scope", "full"]),
             (AT_LEAST_ONE, ["prepare", "--canary", "--host", "codex", "--inline"]),
             (
-                "--canary takes only --pull selectors and no --force",
+                CANARY_ALONE,
                 ["prepare", "--canary", "--pull", "example/app#1", "--force"],
             ),
             (
-                "--canary takes only --pull selectors and no --force",
+                CANARY_ALONE,
                 ["prepare", "--canary", "--re-review", "example/app#1"],
             ),
             (
-                "--canary takes only --pull selectors and no --force",
+                CANARY_ALONE,
                 ["prepare", "--canary", "example/app#1", "--force"],
             ),
             (
@@ -1373,11 +1378,11 @@ class PrepareTests(RunListCase):
             (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--force"]),
             (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--canary", "--fixture", "fixture"]),
             (
-                "--scope is required with --re-review and taken only with it",
+                "--scope is required with --re-review and does not apply to --pull",
                 ["prepare", "--re-review", "example/app#1"],
             ),
             (
-                "--scope is required with --re-review and taken only with it",
+                "--scope is required with --re-review and does not apply to --pull",
                 ["prepare", "--pull", "example/app#1", "--pull", "example/app#1", "--scope", "full"],
             ),
             (
@@ -1397,9 +1402,102 @@ class PrepareTests(RunListCase):
             with self.subTest(arguments=arguments):
                 self.assert_usage(message, *arguments)
 
+    def test_a_bare_pull_request_is_listed_as_a_review_the_archive_decides(self) -> None:
+        for arguments, pending, options in (
+            (["example/app#1"], [("review", "example/app#1")], {}),
+            (["https://github.com/example/app/pull/1"], [("review", "example/app#1")], {}),
+            (["https://GitHub.com/example/app/pull/1/"], [("review", "example/app#1")], {}),
+            (["example/app#1", "--scope", "full"], [("review", "example/app#1")], {"scope": "full"}),
+            (["example/app#1", "--force"], [("review", "example/app#1")], {"force": True}),
+            (["example/app#1", "--fresh"], [("pull", "example/app#1")], {}),
+            (["example/app#1", "--canary"], [("pull", "example/app#1")], {"canary": True}),
+            (["--canary", "https://github.com/example/app/pull/1"], [("pull", "example/app#1")], {"canary": True}),
+            (
+                ["--re-review", "https://github.com/example/app/pull/1", "--scope", "full"],
+                [("re-review", "example/app#1")],
+                {"scope": "full"},
+            ),
+            (
+                ["--canary", "example/app#1", "example/app#2"],
+                [("pull", "example/app#2"), ("pull", "example/app#1")],
+                {"canary": True},
+            ),
+            (
+                ["example/app#1", "--pull", "example/app#2", "--re-review", "example/app#3", "--scope", "auto"],
+                [("review", "example/app#1"), ("pull", "example/app#2"), ("re-review", "example/app#3")],
+                {"scope": "auto"},
+            ),
+        ):
+            with self.subTest(arguments=arguments):
+                parser = rp._build_parser()
+                args = parser.parse_args(["prepare", *arguments])
+                rp._check_prepare(parser, args)
+                listed = rp._first_run_list(args)
+                self.assertEqual([{"kind": kind, "target": target} for kind, target in pending], listed["pending"])
+                given = {"scope": None, "force": False, "canary": False, **options}
+                self.assertEqual(given, {name: listed["options"][name] for name in given})
+
+    def test_a_bare_pull_request_is_prepared_by_what_the_archive_holds_with_the_scope_given(self) -> None:
+        for arguments, expected in (
+            ([], {"follow": True}),
+            (["--scope", "full"], {"follow": True, "scope": "full"}),
+            (["--force"], {"follow": True, "force": True}),
+            (["--fresh"], {}),
+        ):
+            with self.subTest(arguments=arguments):
+                prepare = self.stub("prepare", {"status": "skip", "selector": "example/app#1", "reason": "reviewed"})
+                code, _, _ = self.run_main("prepare", "example/app#1", *arguments)
+                self.assertEqual(0, code)
+                self.assertEqual([prepare_call("example/app#1", **expected)], prepare.calls)
+
+    def test_a_run_list_written_before_the_review_kind_still_reads(self) -> None:
+        older = {
+            "schema_version": 1,
+            "options": {
+                "config": None,
+                "host": None,
+                "inline": False,
+                "force": False,
+                "canary": False,
+                "scope": "auto",
+                "prior": None,
+            },
+            "pending": [
+                {"kind": "pull", "target": "example/app#1"},
+                {"kind": "re-review", "target": "example/app#2"},
+                {"kind": "fixture", "target": "fixture"},
+            ],
+            "runs": [],
+        }
+        self.run_list.write_text(json.dumps(older), encoding="utf-8")
+        self.assertEqual(older, review_batches.load_run_list(self.run_list))
+
+    def test_usage_errors_of_a_bare_pull_request(self) -> None:
+        for message, arguments in (
+            (BATCH_ALONE, ["example/app#1", "--batch", "batch.json"]),
+            (RUNS_ALONE, ["example/app#1", "--runs", "runs.json"]),
+            (RUNS_ALONE, ["--fresh", "--runs", "runs.json"]),
+            (BATCH_ALONE, ["--fresh", "--batch", "batch.json"]),
+            (CANARY_ALONE, ["example/app#1", "--canary", "--scope", "full"]),
+            (CANARY_ALONE, ["example/app#1", "--canary", "--fresh"]),
+            ("--fresh starts a first review, so it takes no --scope", ["example/app#1", "--fresh", "--scope", "full"]),
+            ("--fresh takes a pull request given with no option", ["--pull", "example/app#1", "--fresh"]),
+            (
+                "example/app#1 is named more than once",
+                ["example/app#1", "--pull", "https://github.com/example/app/pull/1"],
+            ),
+            (
+                "https://github.com/example/app/issues/1 is not a pull request URL; name one as "
+                "https://github.com/<owner>/<repo>/pull/<number>",
+                ["https://github.com/example/app/issues/1"],
+            ),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assert_usage(message, "prepare", *arguments)
+
     def test_fixture_usage_errors(self) -> None:
-        only = "--fixture takes --canary, and a bare --re-review with --prior, and no other selector"
-        paired = "--prior takes one bare --re-review, and a bare --re-review takes --prior"
+        only = "--fixture takes --canary, and --prior for a re-review, and no other selector"
+        paired = "a bare --re-review is given once, with --prior"
         elsewhere = "--prior and a bare --re-review are taken only with --fixture"
         fixture = ["prepare", "--fixture", "fixture"]
         cases = [
@@ -1409,7 +1507,8 @@ class PrepareTests(RunListCase):
             (only, [*fixture, "--canary", "--re-review", "--prior", "prior.json", "--scope", "full"]),
             (only, [*fixture, "--canary", "--force"]),
             (paired, [*fixture, "--canary", "--re-review"]),
-            (paired, [*fixture, "--canary", "--prior", "prior.json"]),
+            (only, [*fixture, "--canary", "--fresh"]),
+            (only, [*fixture, "example/app#1", "--canary"]),
             (paired, [*fixture, "--canary", "--re-review", "--re-review", "--prior", "prior.json"]),
             (only, [*fixture, "--canary", "example/app#1"]),
             (only, [*fixture, "--canary", "--batch", "batch.json"]),
