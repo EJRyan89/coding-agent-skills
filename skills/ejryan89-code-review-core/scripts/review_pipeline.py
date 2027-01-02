@@ -55,7 +55,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 import file_presence
@@ -90,7 +90,13 @@ from review_binaries import (
     gather,
     github_deletions,
 )
-from review_canary import fixture_change, read_fixture_pull, validate_prior_record
+from review_canary import (
+    fixture_change,
+    read_fixture_pull,
+    read_prior_records,
+    require_prior_of,
+    write_prior_records,
+)
 from review_config import PI_HOST, default_config_path, load_config, refuse_pi
 from review_dispatch import (
     MAX_WAIT_SECONDS,
@@ -149,6 +155,7 @@ from review_records import (
     CiResults,
     ClosingIssues,
     Comment,
+    LedgerEntry,
     MeasuredWith,
     ReviewRecord,
     Scope,
@@ -161,7 +168,6 @@ from review_records import (
     noted_count,
     payload_hash,
     snapshot_seconds,
-    validate_record,
     validate_record_pair,
 )
 from review_reporting import _print_ready, _print_settings, reviewer_summaries, stats_lines
@@ -865,7 +871,8 @@ class _Review:
     read_ci: Callable[[], dict[str, Any] | None]
     canary: bool
     fixture: dict[str, Any] | None = None  # run.json's record of a fixture canary
-    prior_record: ReviewRecord | None = None  # a fixture re-review's prior record, which finalize archives first
+    # A fixture re-review's prior records, oldest first, which finalize archives before it.
+    prior_records: list[ReviewRecord] = field(default_factory=list)
     # Whether `source` is a throwaway repository prepare moves into the run, as a fixture's is, so that a lazy
     # snapshot's reviewers can fetch from it until finalize removes the run.
     adopt_source: bool = False
@@ -881,18 +888,17 @@ class _Review:
     document_stage: str | None = None
 
 
-FIXTURE_PRIOR_FILE = "prior.json"
+FIXTURE_PRIOR_FOLDER = "prior"
 
 
 def _run_fixture(review: _Review, run: Path) -> dict[str, Any] | None:
-    """run.json's record of a fixture canary, naming the run's copy of the prior record it was given, which this
-    writes; None for a pull request read from GitHub."""
+    """run.json's record of a fixture canary, naming the run's copy of the latest prior record it was given, which
+    this writes with those before it; None for a pull request read from GitHub."""
     if review.fixture is None:
         return None
     fixture: dict[str, Any] = {**review.fixture, "prior_record": None}
-    if review.prior_record is not None:
-        fixture["prior_record"] = str(run / FIXTURE_PRIOR_FILE)
-        atomic_write_json(run / FIXTURE_PRIOR_FILE, review.prior_record)
+    if review.prior_records:
+        fixture["prior_record"] = str(write_prior_records(run / FIXTURE_PRIOR_FOLDER, review.prior_records))
     return fixture
 
 
@@ -996,6 +1002,14 @@ def prepare(
     )
 
 
+def _latest_ledger(records: list[ReviewRecord]) -> tuple[int | None, list[LedgerEntry]]:
+    """The version and ledger of the last of a fixture's prior records, or none when it has none."""
+    if not records:
+        return None, []
+    version = records[-1]["review"]["version"]
+    return version, ledger_history(records)[version]
+
+
 def prepare_fixture(
     directory: Path,
     *,
@@ -1009,22 +1023,21 @@ def prepare_fixture(
     """A canary of the pull request a fixture directory holds (see review_canary.py), reading nothing from GitHub.
 
     With `prior`, a review record of the same pull request at an earlier head, it is a re-review that carries that
-    record's ledger and covers the full scope; finalize archives the prior record in the canary root first, so the
-    re-review is recorded as a real one is. The suite's generic reviewer reviews a fixture, unless its pull.json names
-    a `manifest_path`, which is read from the fixture's base commit as a configured repository's is.
+    record's ledger and covers the full scope. finalize archives the prior record in the canary root first, with every
+    version before it, which `read_prior_records` reads from beside it, so the re-review is recorded as a real one is.
+    The suite's generic reviewer reviews a fixture, unless its pull.json names a `manifest_path`, which is read from the
+    fixture's base commit as a configured repository's is.
     """
     services = services or Services()
     config_path = resolved_path(config_path or default_config_path())
     config = load_config(config_path)
-    prior_value = None if prior is None else read_json(resolved_path(prior))
     notes: list[str] = []
-    # pull.json and the prior record are validated before the throwaway repository is written.
+    # pull.json and the prior records are validated before the throwaway repository is written.
     fixture_pull = read_fixture_pull(directory)
-    record = None
-    if prior_value is not None:
-        record = validate_prior_record(
-            prior_value, repository=fixture_pull["repository"], number=fixture_pull["number"]
-        )
+    records = [] if prior is None else read_prior_records(prior)
+    if records:
+        require_prior_of(records, repository=fixture_pull["repository"], number=fixture_pull["number"])
+    record = records[-1] if records else None
     with fixture_change(directory, services.git, fixture_pull) as change:
         repository, number, pull = change.name, change.pull["number"], change.pull
         selector = f"{repository}#{number}"
@@ -1035,8 +1048,8 @@ def prepare_fixture(
             pull=validate_canary_pull(pull, repository=repository, number=number),
             mode="initial" if record is None else "re-review",
             previous=record,
-            prior=[] if record is None else carried_findings([record]),  # a fixture reads no flag store
-            base=archive_base(None, []) if record is None else archive_base(1, ledger_history([record])[1]),
+            prior=carried_findings(records),  # a fixture reads no flag store
+            base=archive_base(*_latest_ledger(records)),
             reviewer=GENERIC_REVIEWER if change.manifest_path is None else fixture_reviewer(change.manifest_path),
             checkout=None,
             source=change.repository,
@@ -1052,7 +1065,7 @@ def prepare_fixture(
                 "directory": str(resolved_path(directory)),
                 "prior": None if prior is None else str(resolved_path(prior)),
             },
-            prior_record=record,
+            prior_records=records,
             adopt_source=True,
             document_stage=change.document_stage,
         )
@@ -1501,16 +1514,17 @@ def _archived_review(run: Path, state: RunState) -> tuple[Path, Path, ReviewReco
     )
     prior_record = (state.get("fixture") or {}).get("prior_record")  # absent from runs prepared before fixtures
     if canary_root is not None and prior_record:
-        # A fixture re-review's canary root first holds the review it starts from, as a real archive would.
-        prior = validate_record(read_json(Path(prior_record)))
-        commit_record(
-            canary_root,
-            prior["repository"],
-            prior["pull_request"]["number"],
-            prior,
-            expected_latest_version=None,
-            model_names=config["model_names"],
-        )
+        # A fixture re-review's canary root first holds the reviews it starts from, as a real archive would.
+        for prior in read_prior_records(Path(prior_record)):
+            version = prior["review"]["version"]
+            commit_record(
+                canary_root,
+                prior["repository"],
+                prior["pull_request"]["number"],
+                prior,
+                expected_latest_version=version - 1 if version > 1 else None,
+                model_names=config["model_names"],
+            )
     json_path, markdown_path, record = commit_adapter_result(
         request_path=request_path,
         result_path=result_path,
