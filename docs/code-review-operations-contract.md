@@ -1403,7 +1403,7 @@ The analyst agent's input, `synthesis-input.jsonl` beside the report: JSON Lines
 | --- | --- | --- | --- |
 | `kind` | string | yes | One of `previous`. |
 | `start` | string | yes | The previous period's first day. |
-| `end` | string | yes | Its last day, at most seven days before this range starts. |
+| `end` | string | yes | Its last day: at most seven days before this range starts, or, when reviews recorded since its report was made leave it covering no day of this range, on this range's first day or later. |
 | `category_counts` | object | yes | Its findings keyed by category, each a count. |
 | `themes` | array | yes | Its recorded themes. |
 | `recommendations` | array | yes | Its synthesized recommendations with their decisions. |
