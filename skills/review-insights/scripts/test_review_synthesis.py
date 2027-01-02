@@ -1773,13 +1773,15 @@ class StageTests(unittest.TestCase):
         (set_root / "2025-12-01--2025-12-31" / "insights.json").unlink()
         self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
 
-    def test_the_latest_period_is_the_one_ending_last_not_the_one_starting_last(self) -> None:
+    def test_the_latest_period_is_the_one_ending_last_and_of_those_the_one_starting_first(self) -> None:
         ends_last = rs.Period(date(2026, 1, 1), date(2026, 1, 31), Path("a"))
         starts_last = rs.Period(date(2026, 1, 15), date(2026, 1, 20), Path("b"))
-        ties_later_start = rs.Period(date(2026, 1, 10), date(2026, 1, 31), Path("c"))
+        narrower = rs.Period(date(2026, 1, 10), date(2026, 1, 31), Path("c"))
         self.assertEqual(ends_last, rs.latest([starts_last, ends_last]))
         self.assertEqual(ends_last, rs.latest([ends_last, starts_last]))
-        self.assertEqual(ties_later_start, rs.latest([ties_later_start, starts_last, ends_last]))
+        # A narrower report is left behind when the same last day is reported again from an earlier start.
+        self.assertEqual(ends_last, rs.latest([narrower, starts_last, ends_last]))
+        self.assertEqual(ends_last, rs.latest([ends_last, starts_last, narrower]))
         self.assertIsNone(rs.latest([]))
 
     def test_a_folder_whose_name_is_no_period_the_report_writes_is_passed_over(self) -> None:

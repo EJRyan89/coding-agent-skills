@@ -443,8 +443,9 @@ def recorded_periods(set_root: Path) -> list[Period]:
 
 
 def latest(periods: Sequence[Period]) -> Period | None:
-    """The period that ends last, of those that end on the same day the one that starts last."""
-    return max(periods, key=lambda period: (period.end, period.start), default=None)
+    """The period that ends last, and of those that end on one day the one that starts first, whose range holds each
+    narrower one's."""
+    return max(periods, key=lambda period: (period.end, -period.start.toordinal()), default=None)
 
 
 def previous_period(

@@ -3402,7 +3402,7 @@ class ScopeTests(InsightFixture):
             self.scope(self.checkouts / "repo" / "src"),
         )
 
-    def test_the_latest_period_is_the_one_ending_last_ties_to_the_later_start(self) -> None:
+    def test_the_latest_period_is_the_one_ending_last_ties_to_the_earlier_start(self) -> None:
         self.recorded(
             "both",
             ("2026-01-01", "2026-01-31"),
@@ -3420,7 +3420,7 @@ class ScopeTests(InsightFixture):
         )
         (self.summary / "both" / "2026-02-01--2026-02-10" / "insights.json").unlink()
         self.assertEqual(
-            ["LAST_PERIOD default 2026-01-20 2026-01-31", "NEXT_START default 2026-02-01"],
+            ["LAST_PERIOD default 2026-01-01 2026-01-31", "NEXT_START default 2026-02-01"],
             self.scope(self.root / "elsewhere")[3:],
         )
 
@@ -3608,6 +3608,24 @@ class ReportPeriodTests(InsightFixture):
                 "-> SYNTHESIS_PROMPT"
             ],
             self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_a_report_after_one_run_again_from_its_gap_is_compared_with_the_wider_one(self) -> None:
+        self.commit("owner/repo", 8, ["Security"], reviewed_at="2025-12-20T09:00:00+00:00")
+        self.commit("owner/repo", 9, ["Style"], reviewed_at="2026-02-02T09:00:00+00:00")
+        self.run_report("2025-12-01", "2025-12-10")
+        self.assertIn("GAP 2025-12-11 2026-01-09", self.run_report("2026-01-10", "2026-01-31"))
+        self.run_report("2025-12-11", "2026-01-31")
+        code, out, err = self.run_main("scope", "--repository-set", "both")
+        self.assertEqual(
+            (0, "LAST_PERIOD named 2025-12-11 2026-01-31\nNEXT_START named 2026-02-01\n", ""), (code, out, err)
+        )
+        self.run_report("2026-02-01", "2026-02-03")
+        written = self.summary / "both" / "2026-02-01--2026-02-03" / "synthesis-input.jsonl"
+        lines = [json.loads(line) for line in written.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(
+            [("2025-12-11", "2026-01-31", {"Correctness": 1, "Security": 1})],
+            [(line["start"], line["end"], line["category_counts"]) for line in lines if line["kind"] == "previous"],
         )
 
     def test_a_skipped_synthesis_says_nothing_of_an_earlier_period(self) -> None:
