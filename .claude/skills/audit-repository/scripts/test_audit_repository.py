@@ -1285,6 +1285,8 @@ class CoverageFixture(Fixture):
         super().setUp()
         self.linked = self.linked_worktree()
         self.brief, self.directory = self.rotate()
+        # As a refusal prints it, resolved, where a run prints the directory as Windows gave it, perhaps a short name.
+        self.shown = self.directory.resolve().as_posix()
 
     def rotate(self, repository: Path | None = None) -> tuple[Path, Path]:
         """The first brief of a rotation run, and its directory."""
@@ -1420,29 +1422,25 @@ class CoverageTests(CoverageFixture):
         _, lines = self.run_main("release", "--since", "v0.1.0")
         brief = next(Path(line.split(" ", 2)[2].strip('"')) for line in lines if line.startswith("BRIEF "))
         code, lines = self.cover("1=1", path=brief)
+        shown = brief.parent.resolve().as_posix()
         self.assertEqual(
-            (1, [f"FAILED {brief.parent.as_posix()} holds no rotation audit's briefs, which alone are covered"]),
-            (code, lines),
+            (1, [f"FAILED {shown} holds no rotation audit's briefs, which alone are covered"]), (code, lines)
         )
 
     def test_a_path_that_is_no_brief_of_its_directory_is_refused(self) -> None:
         self.assertEqual(
-            (1, [f"FAILED {self.directory.as_posix()} holds no brief named deployer"]),
+            (1, [f"FAILED {self.shown} holds no brief named deployer"]),
             self.cover("1=1", path=self.directory / "deployer.md"),
         )
 
     def test_a_report_that_cannot_be_written_fails_with_the_reason(self) -> None:
         with mock.patch.object(json_writer, "write", side_effect=OSError("disk full")):
             code, lines = self.cover("1=1")
-        self.assertEqual(
-            (1, [f"FAILED cannot write a coverage report in {self.directory.as_posix()}: disk full"]), (code, lines)
-        )
+        self.assertEqual((1, [f"FAILED cannot write a coverage report in {self.shown}: disk full"]), (code, lines))
 
     def test_a_directory_whose_reports_cannot_be_listed_ends_the_run(self) -> None:
         with mock.patch.object(file_presence, "matching", side_effect=OSError("refused")):
-            self.assertEqual(
-                (1, [f"FAILED cannot list the coverage reports in {self.directory.as_posix()}: refused"]), self.cover()
-            )
+            self.assertEqual((1, [f"FAILED cannot list the coverage reports in {self.shown}: refused"]), self.cover())
 
     def test_a_report_it_cannot_read_ends_the_run_naming_it(self) -> None:
         report = self.directory / "code-review.0.coverage.json"
@@ -1465,7 +1463,7 @@ class CoverageTests(CoverageFixture):
                 report.write_text(text, encoding="utf-8")
                 code, lines = self.cover()
                 self.assertEqual(1, code)
-                self.assertTrue(lines[-1].startswith(f"FAILED {report.as_posix()} {shape}"), lines)
+                self.assertTrue(lines[-1].startswith(f"FAILED {self.shown}/{report.name} {shape}"), lines)
 
     def test_a_marker_whose_plan_is_malformed_is_refused(self) -> None:
         marker = self.directory / ".audit-repository-briefs.json"
@@ -1484,7 +1482,8 @@ class CoverageTests(CoverageFixture):
             with self.subTest(key=key, value=value):
                 marker.write_text(json.dumps(whole | {key: value}), encoding="utf-8")
                 self.assertEqual(
-                    (1, [f"FAILED {marker.as_posix()} does not describe a rotation audit's briefs"]), self.cover()
+                    (1, [f"FAILED {self.shown}/{marker.name} does not describe a rotation audit's briefs"]),
+                    self.cover(),
                 )
 
     def test_remove_briefs_deletes_the_reports_with_the_briefs(self) -> None:
@@ -1618,7 +1617,7 @@ class RecordCoverageTests(CoverageFixture):
                 marker.write_text(json.dumps(whole | changed), encoding="utf-8")
                 code, lines = self.record()
                 self.assertEqual(1, code)
-                self.assertTrue(lines[-1].startswith(f"FAILED {self.directory.as_posix()}: {reason}"), lines)
+                self.assertTrue(lines[-1].startswith(f"FAILED {self.shown}: {reason}"), lines)
                 self.assertEqual(before, (self.linked / RECORD).read_bytes())
 
     def test_record_needs_briefs_and_briefs_and_unread_need_record(self) -> None:
