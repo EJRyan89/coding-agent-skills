@@ -181,6 +181,12 @@ def test_a_file_made_and_removed_between_two_git_commands_is_no_change(entry: An
     assert [command[0] for command in later_faults.run_once(driver, LATER_GIT)[1]["git"]] == ["", ""]
 
 
+def test_a_watched_file_opened_to_write_and_left_as_it_was_is_no_change(entry: Any) -> None:
+    # A program's start opens the null device to write, which Windows names as a file of the folder the run is in.
+    driver = entry(FIRST + SECOND + "Path('first.json').open('a').close()\n" + SECOND)
+    assert [command[0] for command in later_faults.run_once(driver, LATER_GIT)[1]["git"]] == ["", ""]
+
+
 def test_a_streamed_command_runs_and_is_failed_as_any_other(entry: Any) -> None:
     streamed = (
         "with GitClient().stream(['var', 'GIT_AUTHOR_IDENT']) as stream:\n"
