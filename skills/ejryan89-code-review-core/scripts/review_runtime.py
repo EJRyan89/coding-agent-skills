@@ -124,8 +124,10 @@ SNAPSHOT_WRITE_WORKERS = 8
 GIT_WRITER_SECONDS = 10  # how long the id writer gets to finish once git is gone
 MAX_CHANGED_FILE_BYTES = 16 * 1024 * 1024
 # The options of a diff git computes as GitHub's diff endpoint does, so a user's configuration cannot change it: no
-# color, external diff, or textconv, renames found, three lines of context, the a/ and b/ prefixes, and a submodule's
-# change as its commits.
+# color, external diff, or textconv, renames found, three lines of context, the a/ and b/ prefixes, and every
+# submodule's change as its commits. GIT_DIFF_SETTINGS, which git takes before the subcommand, keeps git's own size past
+# which it takes a file for a binary one, which has no option.
+GIT_DIFF_SETTINGS = ("-c", "core.bigFileThreshold=512m")
 GIT_DIFF_OPTIONS = (
     "--no-color",
     "--no-ext-diff",
@@ -133,6 +135,7 @@ GIT_DIFF_OPTIONS = (
     "--find-renames",
     "--unified=3",
     "--submodule=short",
+    "--ignore-submodules=none",
     "--src-prefix=a/",
     "--dst-prefix=b/",
 )

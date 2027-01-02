@@ -622,6 +622,44 @@ class BoundedProcessTests(unittest.TestCase):
                         self.assertEqual(expected, tracing(json.loads(running.read(1 << 20))))
                         self.assertEqual(0, running.wait())
 
+    def test_a_git_reads_each_object_as_itself_whatever_stands_in_for_it(self) -> None:
+        # A replace ref gives an object another's content, and a grafts file gives a commit other parents. git prints a
+        # hint on stderr where it reads a grafts file, even an empty one, which would end its quiet no.
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "a repository"
+
+            def plain(*arguments: str, data: bytes | None = None) -> str:
+                command = ["git", "-C", str(repository), "-c", "user.name=A", "-c", "user.email=a@example.invalid"]
+                done = subprocess.run([*command, *arguments], input=data, capture_output=True, check=True)
+                return done.stdout.decode("utf-8").strip()
+
+            repository.mkdir()
+            plain("init", "--quiet")
+            tree = plain("mktree", data=b"")
+            mine, other = (plain("hash-object", "-w", "--stdin", data=data) for data in (b"mine", b"another"))
+            commits: list[str] = []
+            for message in ("first", "second", "third"):
+                parents = [word for parent in commits[-1:] for word in ("-p", parent)]
+                commits.append(plain("commit-tree", tree, *parents, "-m", message))
+            plain("replace", mine, other)
+            reading = ["git", "-C", str(repository), "cat-file", "blob", mine]
+            listing = ["git", "-C", str(repository), "rev-list", commits[2]]
+            self.assertEqual("another", plain(*reading[3:]), "git reads the replacement")
+            grafts = repository / ".git" / "info" / "grafts"
+            grafts.parent.mkdir(exist_ok=True)
+            grafts.write_text(f"{commits[2]}\n", encoding="ascii")
+            self.assertEqual(commits[2], plain(*listing[3:]), "git reads the graft")
+            history = "".join(f"{commit}\n" for commit in reversed(commits)).encode("ascii")
+            chosen = {"GIT_REPLACE_REF_BASE": "refs/replace/", "GIT_GRAFT_FILE": str(grafts)}
+            for given in (None, {**os.environ, **chosen}, bounded_process.isolated_git_environment()):
+                for command, own in ((reading, b"mine"), (listing, history)):
+                    with self.subTest(command=command[3], given=given is not None):
+                        self.assertEqual(Finished(0, own, b""), run_bounded(command, 60, env=given))
+                        with bounded_process.streaming(command, idle_timeout=60, env=given) as running:
+                            running.end_input()
+                            self.assertEqual(own, running.read(1 << 20))
+                            self.assertEqual((0, b""), (running.wait(), running.errors(1 << 20)))
+
     def test_the_index_file_keyword_alone_names_the_commands_index(self) -> None:
         # index_file is the one way to set GIT_INDEX_FILE: it names the index whatever an environment, given or
         # inherited, holds, and without it none reaches the command.

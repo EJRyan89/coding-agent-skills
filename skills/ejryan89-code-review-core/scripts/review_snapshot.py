@@ -32,6 +32,7 @@ from review_records import DIFF_SOURCES, Comment, DiffFallback
 from review_run import PipelineError, Services
 from review_runtime import (
     GIT_DIFF_OPTIONS,
+    GIT_DIFF_SETTINGS,
     MAX_CHANGED_FILE_BYTES,
     MAX_SOURCE_SNAPSHOT_BYTES,
     SNAPSHOT_EXTRACTED,
@@ -214,7 +215,7 @@ def _checkout_diff(
         raise PipelineError(f"{over}, and its merge base {base[:12]} is not in {checkout}")
     try:
         with GitClient().stream(
-            ["diff", *GIT_DIFF_OPTIONS, "--end-of-options", base, head, "--"], directory=checkout
+            [*GIT_DIFF_SETTINGS, "diff", *GIT_DIFF_OPTIONS, "--end-of-options", base, head, "--"], directory=checkout
         ) as stream:
             stream.stdin.close()
             raw = stream.read(MAX_DIFF_BYTES + 1)

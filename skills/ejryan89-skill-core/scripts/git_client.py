@@ -5,7 +5,8 @@ same thing in every skill and no git command waits on a credential prompt. The r
 its repository-selecting variables (`bounded_process.REPOSITORY_VARIABLES`), so a call reads the repository its
 `directory` names, or the one it runs in, whatever `GIT_DIR` or `GIT_INDEX_FILE` the shell or a git hook exported, and
 without a trace or a moved stream (`bounded_process.command_environment`), so git's quiet no stays one whatever trace
-the environment or the configuration asks for. A
+the environment or the configuration asks for. It reads each object as itself, whatever replace ref or grafts file the
+repository holds (`bounded_process.OWN_OBJECTS`). A
 client sets none of them and takes no keyword that would: `run_bounded`'s `index_file` is the one way to set one, and a
 caller that needs another index, as `deploy.py --at` does, builds the client on a runner of its own that passes it.
 Tests inject the runner.

@@ -49,7 +49,13 @@ from review_config import ConfigurationError, validate_repository_identity
 from review_github import CHECK_RUN_PAGE, read_annotations, read_check_runs
 from review_io import PersistenceError, read_json
 from review_records import Comment, RecordError, ReviewRecord, validate_record
-from review_runtime import DOCUMENT_STAGES, GIT_DIFF_OPTIONS, RuntimeContractError, _safe_relative_path
+from review_runtime import (
+    DOCUMENT_STAGES,
+    GIT_DIFF_OPTIONS,
+    GIT_DIFF_SETTINGS,
+    RuntimeContractError,
+    _safe_relative_path,
+)
 from typed_fields import FieldError, FieldReader
 
 FIXTURE_SCHEMA_VERSION = 1
@@ -331,7 +337,7 @@ def fixture_change(directory: Path, runner: Runner, pull: dict[str, Any] | None 
         store.git("remote", "add", "origin", f"https://github.com/{pull['repository']}.git")
         base = store.commit(directory / "base", "base")
         head = store.commit(directory / "head", "head", parent=base)
-        raw = store.git("diff", *GIT_DIFF_OPTIONS, "--end-of-options", base, head, "--")
+        raw = store.git(*GIT_DIFF_SETTINGS, "diff", *GIT_DIFF_OPTIONS, "--end-of-options", base, head, "--")
         diff, undecodable = replace_undecodable(raw)
         yield FixtureChange(
             name=pull["repository"],

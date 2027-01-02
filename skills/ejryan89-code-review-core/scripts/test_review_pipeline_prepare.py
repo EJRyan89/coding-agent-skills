@@ -318,7 +318,7 @@ class RecordingGitHub(GitHubClient):
         self.threads: list[dict[str, Any]] = list(THREADS)
         # The pull request's commits, the commits that touched each path, and the paths each commit deleted, which
         # the GitHub route reads to say whether the branch deleted an added binary earlier.
-        self.pull_commits: tuple[set[str], bool] = (set(), True)
+        self.pull_commits: tuple[set[str], bool] | None = None  # None for the pull request's head alone
         self.path_commits: dict[str, list[str]] = {}
         self.removed: dict[str, set[str]] = {}
 
@@ -357,7 +357,8 @@ class RecordingGitHub(GitHubClient):
     @override
     def list_pull_commit_ids(self, repository: str, number: int) -> tuple[dict[str, bool], bool]:
         self.calls.append(("list_pull_commit_ids", repository, number))
-        return dict.fromkeys(self.pull_commits[0], False), self.pull_commits[1]
+        listed, whole = self.pull_commits or ({self.pulls[0]["headRefOid"]}, True)
+        return dict.fromkeys(listed, False), whole
 
     @override
     def list_path_commit_ids(self, repository: str, head: str, path: str) -> tuple[list[str], bool]:
@@ -3544,6 +3545,25 @@ class GitHubBinaryFactTests(PrepareFixture):
         )
         self.assertNotIn(("removed_paths", REPOSITORY, "e" * 40), self.github.calls)
 
+    def test_a_push_while_the_review_is_prepared_leaves_an_earlier_deletion_unknown(self) -> None:
+        self.configure(checkout=False)
+        self.tarball.members = [
+            ("app/service.py", HEAD_FILES["app/service.py"].encode("utf-8"), "file"),
+            ("native/Foo.dll", b"MZ\0\1", "file"),
+        ]
+        self.github.diff = SERVICE_DIFF + BINARY_DIFF
+        # The branch was squashed and force-pushed, so GitHub lists the new commit, while the reviewed head's history
+        # still holds the commit that deleted the file.
+        self.github.path_commits = {"native/Foo.dll": [self.head, "d" * 40]}
+        self.github.removed = {"d" * 40: {"native/Foo.dll"}}
+        for listed, state in (({"f" * 40}, "unknown"), ({self.head}, "no"), ({self.head, "d" * 40}, "yes")):
+            with self.subTest(state=state):
+                shutil.rmtree(self.run_dir, ignore_errors=True)
+                self.github.pull_commits = (listed, True)
+                self.prepare()
+                facts = self.json_file("request.json")["coverage"]["binary_facts"]["native/Foo.dll"]
+                self.assertEqual(state, facts["deleted_earlier"]["state"])
+
     def test_the_snapshot_s_own_files_name_a_binary_only_by_its_own_name(self) -> None:
         self.configure(checkout=False)
         longer = PROJECT_TEXT.replace("Foo.dll", "Contoso.Foo.dll")
@@ -3554,7 +3574,6 @@ class GitHubBinaryFactTests(PrepareFixture):
             ("build/Contoso.csproj", longer.encode("utf-8"), "file"),
         ]
         self.github.diff = SERVICE_DIFF + BINARY_DIFF
-        self.github.pull_commits = (set(), True)
         self.prepare()
         facts = self.json_file("request.json")["coverage"]["binary_facts"]["native/Foo.dll"]
         self.assertEqual((["build/App.csproj"], True), (facts["references"], facts["references_complete"]))
