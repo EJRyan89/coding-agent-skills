@@ -13,6 +13,7 @@ from __future__ import annotations
 import itertools
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -33,10 +34,12 @@ sys.path.insert(0, str(sibling_scripts("dotnet-format")))
 sys.path.insert(0, str(sibling_scripts("github-activity-report")))
 sys.path.insert(0, str(sibling_scripts("update-pr-dashboard")))
 
+import dashboard_items
 import dashboard_pipeline
 import dotnet_format_targets
 import github_activity_report
 import review_flags
+import review_io
 import review_records
 import review_run
 import review_state
@@ -343,6 +346,30 @@ def test_the_dashboard_tracker_record_reads_back_as_the_update_wrote_it(tmp_path
         assert not record.exists(), "the update refused its input after writing the record"
         return
     assert dashboard_pipeline.read_tracker_record(record) == json.loads(record.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(("text", "status"), list(itertools.product(TEXT, TEXT)))
+def test_the_items_file_reads_back_every_item_written(tmp_path: Path, text: str, status: str) -> None:
+    path, dashboard = tmp_path / "items.json", tmp_path / "dashboard.md"
+    dashboard.write_text(f"{DASHBOARD_START_MARKER}\n{DASHBOARD_END_MARKER}\n", encoding="utf-8")
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    def change(held: dict[str, object]) -> tuple[dict[str, object], dict[str, object]]:
+        return dashboard_items.add_item(held, text, status=status, link="https://example.com/a", now=now)
+
+    try:
+        item = update_pr_dashboard.change_items(
+            path,
+            dashboard,
+            tmp_path / "tracker.json",
+            change,
+            start_marker=DASHBOARD_START_MARKER,
+            end_marker=DASHBOARD_END_MARKER,
+        )
+    except (dashboard_items.ItemError, review_io.PersistenceError):
+        assert not path.exists(), "the change was refused after the item was written"
+        return
+    assert dashboard_items.read_items(path) == {"schema_version": 1, "next_id": 2, "items": [item]}
 
 
 # Names git lists that a line reader alters: a leading space, a byte order mark, and the line separators it splits at.

@@ -63,6 +63,7 @@ import review_signals
 import review_specialists
 import review_synthesis
 from condition_entries import read_entries
+from dashboard_items import validate_items_file
 from review_archive import commit_record, current_ledger, pull_directory, pull_records
 from review_canary import validate_fixture_pull
 from review_config import validate_config
@@ -1185,6 +1186,24 @@ def tracker_fixtures() -> list[dict[str, Any]]:
     ]
 
 
+def items_fixtures() -> list[dict[str, Any]]:
+    """Tracked items with and without a link, in a built-in status and one of the user's own, after an item that was
+    removed, and a file whose every item was."""
+    item = {
+        "id": "T2",
+        "text": "Write the release notes",
+        "link": "https://example.com/notes",
+        "status": "in progress",
+        "added": "2026-12-30T09:30:00Z",
+        "changed": "2026-12-31T09:30:00Z",
+    }
+    blocked = {**item, "id": "T3", "text": "Move the server", "link": None, "status": "blocked"}
+    return [
+        {"schema_version": 1, "next_id": 4, "items": [item, blocked]},
+        {"schema_version": 1, "next_id": 4, "items": []},
+    ]
+
+
 # The guidance the insights fixtures' reviewer was built from, written to a checkout so each file's line takes each
 # status: the checklist fits the input, the guide is past its budget, the long file past the file limit, the missing
 # file has no copy, and the script is listed by path. The checklist and guide plant a conflict, a duplicate, and a
@@ -2240,6 +2259,10 @@ class FormatContractTest(unittest.TestCase):
             "tracker": [
                 Fixture(f"tracker {index}", value, _judge(validate_tracker_record))
                 for index, value in enumerate(tracker_fixtures())
+            ],
+            "items": [
+                Fixture(f"items {index}", value, _judge(validate_items_file))
+                for index, value in enumerate(items_fixtures())
             ],
             "condition-entry": condition_entry_fixtures(scratch),
             "specialist-result": specialist_fixtures(scratch),

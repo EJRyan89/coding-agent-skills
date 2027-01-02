@@ -24,6 +24,14 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from dashboard_items import (
+    ITEMS_END_MARKER,
+    ITEMS_START_MARKER,
+    items_block,
+    read_items,
+    table_row,
+    validate_items_file,
+)
 from pr_change import CHANGED, UNCHANGED, UNKNOWN, ChangeDetector, ComparisonError, Query
 from review_config import (
     COMPUTED_DASHBOARD_STATES,
@@ -893,10 +901,6 @@ def _status(row: Row) -> str:
     return STATUS_OPEN if item["user_review_state"] is None else STATUS_COMMENTED
 
 
-def _table_row(cells: list[str]) -> str:
-    return "| " + " | ".join(cells) + " |"
-
-
 def _section_lines(section: str, members: list[Row], summary: str) -> list[str]:
     lines = [
         f"### {markdown_line(section)} ({len(members)})",
@@ -907,11 +911,11 @@ def _section_lines(section: str, members: list[Row], summary: str) -> list[str]:
     ]
     columns = ["Repository", "PR", "Status", "AI Result", "Findings", "AI Review"]
     if section == SECTION_MINE:
-        lines += [_table_row(columns), _table_row([":---"] * len(columns))]
+        lines += [table_row(columns), table_row([":---"] * len(columns))]
         for row in sorted(members, key=lambda r: (not r.item["draft"], r.item["repository"], r.item["number"])):
-            lines.append(_table_row([*_pull_cells(row), _status(row), *_ai_cells(row)]))
+            lines.append(table_row([*_pull_cells(row), _status(row), *_ai_cells(row)]))
     else:
-        lines += [_table_row(["Requestor", *columns]), _table_row([":---"] * (len(columns) + 1))]
+        lines += [table_row(["Requestor", *columns]), table_row([":---"] * (len(columns) + 1))]
 
         def name(r: Row) -> str:
             author: str = r.item["author_name"] or r.item["author"]
@@ -921,7 +925,7 @@ def _section_lines(section: str, members: list[Row], summary: str) -> list[str]:
         for row in sorted(members, key=lambda r: (name(r).casefold(), r.item["repository"], r.item["number"])):
             requestor = markdown_line(name(row)) if name(row).casefold() != previous else ""
             previous = name(row).casefold()
-            lines.append(_table_row([requestor, *_pull_cells(row), _status(row), *_ai_cells(row)]))
+            lines.append(table_row([requestor, *_pull_cells(row), _status(row), *_ai_cells(row)]))
     return [*lines, "", "</details>", ""]
 
 
@@ -1051,25 +1055,21 @@ def _read_dashboard(dashboard: Path) -> str:
         raise TrackerError(str(exc)) from exc
 
 
-def _write_owned_section(dashboard: Path, target: Path, mode: int, owned: str, markers: tuple[str, str]) -> None:
-    """Replace the owned section of the dashboard as it is now, whose file is `target`, keeping every edit outside it.
+def _write_owned_section(dashboard: Path, target: Path, mode: int, spliced: Callable[[str], str]) -> None:
+    """Replace the owned section of the dashboard as it is now, whose file is `target`, keeping every edit outside it:
+    `spliced` gives the document a write leaves from the one it finds.
 
     An editor takes no lock, so the dashboard is read again just before each try of the replace, and one that changed
-    since it was spliced is spliced again, up to SPLICE_TRIES times in all, before it is refused as it was last saved.
-    Only a save between that last read and the replace itself is lost."""
-    start_marker, end_marker = markers
+    since it was spliced is spliced again, up to SPLICE_TRIES times in all, before a DashboardChanged leaves it as it
+    was last saved. Only a save between that last read and the replace itself is lost."""
     for _ in range(SPLICE_TRIES):
         current = _read_dashboard(dashboard)
-        spliced = splice(current, owned, start_marker=start_marker, end_marker=end_marker)
         try:
-            atomic_write_text(target, spliced, mode=mode, check=partial(_refuse_changed, dashboard, current))
+            atomic_write_text(target, spliced(current), mode=mode, check=partial(_refuse_changed, dashboard, current))
         except DashboardChanged:
             continue
         return
-    raise TrackerError(
-        f"Dashboard {dashboard} changed at each of {SPLICE_TRIES} tries to write its section, so nothing was written; "
-        "run the command again"
-    )
+    raise DashboardChanged(f"Dashboard {dashboard} changed at each of {SPLICE_TRIES} tries to write its section")
 
 
 def _refuse_changed(dashboard: Path, held: str) -> None:
@@ -1077,11 +1077,83 @@ def _refuse_changed(dashboard: Path, held: str) -> None:
         raise DashboardChanged(f"Dashboard {dashboard} changed while its section was being written")
 
 
+def show_items(owned: str, block: str | None) -> str:
+    """The owned section, its lines ended by line feeds, with the tracked items' block as `block`, or with none, and
+    every other line as it was: in the place of the block it holds, else right after its start marker line. One whose
+    two item marker lines are not one pair, the start first, is refused, since what lies between them is not known."""
+    starts, ends = _marker_lines(owned, ITEMS_START_MARKER), _marker_lines(owned, ITEMS_END_MARKER)
+    if not starts and not ends:
+        start_line, _, rest = owned.partition("\n")
+        return owned if block is None else f"{start_line}\n\n{block}\n{rest}"
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        raise TrackerError(
+            "The dashboard's marker lines for the tracked items are damaged; run an update of the dashboard, which "
+            "writes its whole section again, before changing an item"
+        )
+    before, after = owned[: starts[0]], owned[ends[0] + len(ITEMS_END_MARKER) :]
+    if block is None:
+        # The blank line written above the block goes with it, but never the end of a line the user left right above it.
+        return (before[:-1] if before.endswith("\n\n") else before) + after.removeprefix("\n")
+    return before + block + after
+
+
+def splice_items(document: str, block: str | None, *, start_marker: str, end_marker: str) -> str:
+    """The document with the tracked items' block of its owned section replaced, as `show_items` replaces it, and its
+    pull request rows as they were."""
+    start, end = _owned_span(document, start_marker, end_marker)
+    owned = show_items(document[start:end].replace("\r\n", "\n"), block)
+    return splice(document, owned, start_marker=start_marker, end_marker=end_marker)
+
+
+def change_items[T](
+    items_file: Path,
+    dashboard: Path,
+    record: Path,
+    change: Callable[[dict[str, Any]], tuple[dict[str, Any], T]],
+    *,
+    start_marker: str,
+    end_marker: str,
+) -> T:
+    """Make one change to the tracked items and show it on the dashboard, asking GitHub nothing, and return what
+    `change` returns beside the items it leaves. The items are read, changed, and written under `tracker_lock` of the
+    tracker record at `record`, which an update writes its section under, so of two changes at once neither is lost.
+
+    `change` also runs once before the lock is taken, since the lock makes a folder: whatever it refuses, a dashboard
+    the block cannot be put in, and a file `replacement` refuses leave everything as it was. The items are saved before
+    the dashboard is written, so a dashboard that then cannot be written is a TrackerError saying the change is saved
+    and not to be made again."""
+    target, mode = replacement(items_file, "the item change")
+    dashboard_file, dashboard_mode = replacement(dashboard, "the item change")
+    lock = tracker_lock(record)
+    splice_block = partial(splice_items, start_marker=start_marker, end_marker=end_marker)
+
+    def changed() -> tuple[dict[str, Any], str | None, T]:
+        held, result = change(read_items(items_file))
+        block = items_block(validate_items_file(held))
+        splice_block(_read_dashboard(dashboard), block)
+        return held, block, result
+
+    changed()
+    with lock:
+        held, block, result = changed()
+        atomic_write_json(target, held, validator=validate_items_file, mode=mode)
+        try:
+            _write_owned_section(
+                dashboard, dashboard_file, dashboard_mode, lambda document: splice_block(document, block)
+            )
+        except (TrackerError, PersistenceError, OSError) as exc:
+            raise TrackerError(
+                f"{exc}; the change to the tracked items is already saved in {items_file}, so do not make it again: "
+                "the next update of the dashboard shows it"
+            ) from exc
+    return result
+
+
 def tracker_lock(record: Path) -> ResourceLock:
-    """The lock the owned section of the dashboard and the tracker record at `record` are written under, so the two come
-    from one update. Every path that leads to the record has one lock, beside the record, whose folder is the
-    configuration's, and no other record shares it. It is not re-entrant, and it is held for the writes alone, never
-    while GitHub is asked."""
+    """The lock the owned section of the dashboard, the tracker record at `record`, and the tracked items beside it are
+    written under, so the section and the record come from one update and no change to an item is lost. Every path that
+    leads to the record has one lock, beside the record, whose folder is the configuration's, and no other record shares
+    it. It is not re-entrant, and it is held for the writes alone, never while GitHub is asked."""
     return ResourceLock(
         locks_folder(record) / f"{replaced_file(record)[0].name}.lock",
         place=CONFIG_LOCK_PLACE,
@@ -1103,6 +1175,7 @@ def update_dashboard_rows(
     config_path: str | None = None,
     record: Path | None = None,
     previous: dict[str, Any] | None = None,
+    items_file: Path | None = None,
 ) -> list[Row]:
     """Update the owned section and return the rendered rows, then, given a `record` path, write there the pull
     requests the tracker holds, each shown row's AI review, and the base each of the user's own reviews is compared
@@ -1112,7 +1185,10 @@ def update_dashboard_rows(
     before GitHub is asked anything, and a removal naming no pull request the tracker holds before anything but that
     call asks it. Each write replaces the file its path leads to, through any symbolic link, and keeps that file's
     mode. Given a `record`, both writes are made under `tracker_lock`, taken once GitHub has answered: an update that
-    cannot take it writes neither, and raises the lock's PersistenceError."""
+    cannot take it writes neither, and raises the lock's PersistenceError. Given an
+    `items_file`, the section shows the tracked items it holds, which the update reads and never writes: once before
+    GitHub is asked, so a file it cannot read is refused then, and again under the lock, so an item changed meanwhile
+    is shown."""
     try:
         document = read_json(input_path)
     except PersistenceError as exc:
@@ -1124,19 +1200,21 @@ def update_dashboard_rows(
     _owned_span(_read_dashboard(dashboard), start_marker, end_marker)
     dashboard_file, dashboard_mode = replacement(dashboard)
     record_file, record_mode = (None, NEW_FILE_MODE) if record is None else replacement(record)
+    if items_file is not None:
+        read_items(items_file)
     # Made here, so a lock that leads into a skills directory is refused now, and taken only for the writes below.
     lock = nullcontext() if record_file is None else tracker_lock(record_file)
     if callable(login):
         login = login()
     if not login:
         raise TrackerError("GitHub login is required")
-    excluded = normalize_pull_keys(removals or [], "removal")
+    excluded = normalize_pull_keys(removals or [], "excluded")
     tracked = tracked_pulls(items, login)
     unmatched = sorted(excluded - set(tracked))
     if unmatched:
         raise TrackerError(
-            f"Removal {unmatched[0]} names no collected pull request the configured user authored, is asked to "
-            "review, or has reviewed; check the number, or leave it out if the pull request has closed"
+            f"Excluded pull request {unmatched[0]} names no collected pull request the configured user authored, is "
+            "asked to review, or has reviewed; check the number, or leave it out if the pull request has closed"
         )
     bases = user_review_bases(items, login, previous)
     rows = evaluate(
@@ -1157,7 +1235,13 @@ def update_dashboard_rows(
     # into the dashboard as it is now. A refusal comes before the record is written, so the two still match, and no
     # other update writes either between the two writes.
     with lock:
-        _write_owned_section(dashboard, dashboard_file, dashboard_mode, owned, (start_marker, end_marker))
+        if items_file is not None:
+            owned = show_items(owned, items_block(read_items(items_file)))
+        spliced = partial(splice, owned_section=owned, start_marker=start_marker, end_marker=end_marker)
+        try:
+            _write_owned_section(dashboard, dashboard_file, dashboard_mode, spliced)
+        except DashboardChanged as exc:
+            raise TrackerError(f"{exc}, so nothing was written; run the command again") from exc
         if record_file is not None:
             held = {
                 "schema_version": TRACKER_SCHEMA_VERSION,

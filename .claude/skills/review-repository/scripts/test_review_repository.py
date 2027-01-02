@@ -131,6 +131,10 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{PIPELINE_SCRIPTS}/test_review_guard.py",
     f"{PIPELINE_SCRIPTS}/test_review_post.py",
     "skills/review-document/scripts/review_document.py",
+    # The dashboard's tracked items and the rows beside them, which write text copied from a pull request or a page.
+    "skills/update-pr-dashboard/scripts/dashboard_items.py",
+    "skills/update-pr-dashboard/scripts/dashboard_pipeline.py",
+    "skills/update-pr-dashboard/scripts/update_pr_dashboard.py",
     # audit-skill's measurement, which the suite's skill-audit condition runs over a pull request's skill folders on
     # the reviewer's machine, confined to the snapshot.
     "skills/audit-skill/scripts/audit_findings.py",
