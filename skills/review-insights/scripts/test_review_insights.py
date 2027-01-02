@@ -3576,6 +3576,30 @@ class ScopeTests(InsightFixture):
         self.recorded("primary", ("2026-01-20", "2026-01-31"))
         self.assertEqual(["LAST_PERIOD named 2026-01-01 2026-02-28", "NEXT_START named 2026-02-01"], self.named())
 
+    def test_the_last_day_covered_is_the_latest_of_any_period_and_one_that_ends_before_it_is_not_read(self) -> None:
+        def period(start: str, end: str) -> review_synthesis.Period:
+            return review_synthesis.Period(date.fromisoformat(start), date.fromisoformat(end), Path(end))
+
+        covered = {
+            period("2026-01-01", "2026-03-31"): date(2026, 2, 10),
+            period("2026-01-01", "2026-02-28"): date(2026, 1, 15),
+            period("2026-01-01", "2026-02-10"): date(2026, 2, 10),
+        }
+        read: list[review_synthesis.Period] = []
+
+        def covers(found: review_synthesis.Period) -> date:
+            read.append(found)
+            return covered[found]
+
+        self.assertEqual(date(2026, 2, 10), ri.last_covered(list(covered)[::-1], covers))
+        self.assertEqual(list(covered)[:2], read)
+        self.assertIsNone(ri.last_covered([], covers))
+
+    def test_an_unreadable_period_s_reason_is_printed_on_one_line(self) -> None:
+        self.recorded("primary", ("2026-02-01", "2026-02-28"))
+        with mock.patch.object(ri, "load_report", side_effect=ri.InsightError("Cannot read:\nNEXT_START x\u2028y")):
+            self.assertEqual("PERIOD_UNREADABLE named Cannot read: NEXT_START x y", self.named()[1])
+
     def test_a_repository_the_report_was_not_made_of_or_the_scope_no_longer_holds_reopens_no_day(self) -> None:
         self.recorded("both", ("2026-02-01", "2026-02-28"))
         self.recorded("primary", ("2026-02-01", "2026-02-28"))
