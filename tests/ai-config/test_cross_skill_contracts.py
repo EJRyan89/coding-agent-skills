@@ -1632,8 +1632,9 @@ class CrossSkillContractTests(unittest.TestCase):
             ("flag-review-finding", {"--repository", "--pull", "--review-version"}),
             ("github-activity-report", {"--org", "--user"}),
             ("repo-cleanup", set()),
-            ("review-insights", {"--repository"}),
             # `--inline` the agent mostly adds itself, and a user asks for it in words.
+            ("review-document", {"--inline"}),
+            ("review-insights", {"--repository"}),
             ("review-prs", {"--repository", "--inline", "--pull", "--re-review"}),
             ("update-coding-agent-skills", set()),
             ("update-pr-dashboard", {"--repository", "--remove"}),

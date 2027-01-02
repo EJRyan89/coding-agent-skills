@@ -848,6 +848,23 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual((shared.resolve(), None), (loaded["whole"].document, loaded["whole"].base))
         self.assertEqual("initial", loaded["whole"].mode)
 
+    def test_a_document_re_review_starts_the_skill_on_its_document_with_its_earlier_record(self) -> None:
+        ledger = {"kind": "ledger", "addressed": 1, "still_present": 0}
+        for name, fields, stage in (("plain", {}, []), ("staged", {"stage": "final"}, ["--stage", "final"])):
+            with self.subTest(name):
+                spec = scenario_spec(ledger, mode="re-review", document="draft.md", prior="prior.json", **fields)
+                directory = write_scenario(self.root, name, spec)
+                (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
+                (directory / "prior.json").write_text("{}", encoding="utf-8")
+                (scenario,) = skill_evals_scenarios.load_scenarios("demo", [name], root=self.root)
+                self.assertEqual(("re-review", directory / "prior.json"), (scenario.mode, scenario.prior))
+                place = self.root / f"{name} run"
+                staged = place / skill_evals_scenarios.DOCUMENT_FOLDER / "draft.md"
+                self.assertEqual(
+                    [str(staged), *stage, "--prior", str(directory / "prior.json")],
+                    skill_evals_scenarios.skill_arguments(scenario, place, GitClient()),
+                )
+
     def test_a_cited_needs_a_reviewer_that_cites_and_a_fixture_scenario(self) -> None:
         # The generic reviewer's manifest sets no cites, so no run of it gives cited, and the expectation never passes.
         found = {"kind": "finding", "path": "a.go", "lines": [1], "severity": "SHOULD_FIX"}
@@ -2957,6 +2974,30 @@ def prior_of(scenario: Scenario) -> Any:
     return json.loads(scenario.prior.read_text(encoding="utf-8"))
 
 
+def judged_again(
+    prior: dict[str, Any], expectations: Sequence[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The ledger of an ideal re-review of the prior record, each entry judged as the expectations say, and a finding
+    for each repeat they expect, at its entry's severity."""
+    judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
+    severities = {f"v{item['version']}:{item['id']}": item["severity"] for item in prior["ledger"]}
+    ledger = [
+        entry(item["version"], item["id"], (2, judged[name]), severity=item["severity"])
+        for name, item in zip(severities, prior["ledger"], strict=True)
+    ]
+    repeats = [item for item in expectations if item["kind"] == "repeats"]
+    return ledger, [
+        finding(
+            item["path"],
+            item["lines"][0],
+            severities[item["entry"]],
+            f"F{index:03}",
+            repeats={"version": 1, "id": item["entry"][3:]},
+        )
+        for index, item in enumerate(repeats, 1)
+    ]
+
+
 def constant(value: dict[str, Any]) -> skill_evals_runs.RecordSource:
     """A record source that returns the same record for every run."""
     return lambda _scenario, _model, _index: value
@@ -3237,29 +3278,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             value = {**record(found, verdict, reviewers=ran), "comment_dispositions": answered}
             value["noted"] = [{**note, "source": "generic-review"} for note in stub_notes(self.specs[name])]
             return with_ci(value, *accounts)
-        prior = prior_of(self.scenarios[name])
-        judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
-        ledger = [
-            entry(
-                item["version"],
-                item["id"],
-                (2, judged[f"v{item['version']}:{item['id']}"]),
-                severity=item["severity"],
-            )
-            for item in prior["ledger"]
-        ]
-        severities = {f"v{item['version']}:{item['id']}": item["severity"] for item in prior["ledger"]}
-        repeats = [item for item in expectations if item["kind"] == "repeats"]
-        found += [
-            finding(
-                item["path"],
-                item["lines"][0],
-                severities[item["entry"]],
-                f"F{index:03}",
-                repeats={"version": 1, "id": item["entry"][3:]},
-            )
-            for index, item in enumerate(repeats, 1)
-        ]
+        ledger, repeated = judged_again(prior_of(self.scenarios[name]), expectations)
+        found += repeated
         return {**record(found, verdict, version=2, ledger=ledger, reviewers=ran), "comment_dispositions": answered}
 
     def test_every_entry_still_present_is_pinned_as_a_repeat_on_its_prior_line(self) -> None:
@@ -3332,6 +3352,7 @@ class ReviewDocumentScenarioTests(unittest.TestCase):
                 "design-draft": ((REVIEW_DOCUMENT / "design-draft" / "export-sharing.md").resolve(), None),
                 "design-final": ((REVIEW_DOCUMENT / "design-final" / "export-link-expiry.md").resolve(), None),
                 "by-name": ((REVIEW_DOCUMENT / "design-final" / "export-link-expiry.md").resolve(), None),
+                "re-review": ((REVIEW_DOCUMENT / "committed-edit" / clean.name).resolve(), None),
             },
             {name: (scenario.document, scenario.base) for name, scenario in self.scenarios.items()},
         )
@@ -3347,7 +3368,28 @@ class ReviewDocumentScenarioTests(unittest.TestCase):
             for item in self.specs["design-final"]["expectations"]
         ]
         self.assertEqual([{"kind": "resolved"}, *staged], self.specs["by-name"]["expectations"])
-        self.assertEqual({"initial"}, {scenario.mode for scenario in self.scenarios.values()})
+        self.assertEqual(
+            ["re-review"], [name for name, scenario in self.scenarios.items() if scenario.mode == "re-review"]
+        )
+
+    def test_the_re_review_s_earlier_record_raised_one_finding_the_document_still_has_and_one_it_answers(self) -> None:
+        scenario = self.scenarios["re-review"]
+        prior = validate_record(prior_of(scenario))
+        document = document_of(scenario)
+        self.assertEqual([document.name], list(prior["review"]["patches"]))
+        expected = {item["entry"]: item for item in self.specs["re-review"]["expectations"] if "disposition" in item}
+        self.assertEqual({f"v1:{finding['id']}" for finding in prior["findings"]}, set(expected))
+        answers = {f"v1:{item['id']}": (item["category"], item["line"]) for item in prior["findings"]}
+        lines = lines_of(document)
+        # Still there: the design's expiry contradicts R3, and the record anchors it on the same line.
+        self.assertEqual("still_present", expected["v1:F001"]["disposition"])
+        self.assertEqual(("inconsistency", 17), answers["v1:F001"])
+        self.assertIn("expires 24 hours later", lines[17 - 1])
+        self.assertIn("15 minutes", lines[13 - 1])
+        # Answered since: the open question now names who decides it, and by when.
+        self.assertEqual("addressed", expected["v1:F002"]["disposition"])
+        self.assertEqual(("open-question", 35), answers["v1:F002"])
+        self.assertIn("Owner: the reports team lead, who decides before", lines[35 - 1])
 
     def test_a_whole_document_is_expected_to_get_what_its_review_prs_change_gets(self) -> None:
         for name in ("design-gaps", "design-clean"):
@@ -3444,6 +3486,9 @@ class ReviewDocumentScenarioTests(unittest.TestCase):
             ]
             verdict = next(item["verdict"] for item in expectations if item["kind"] == "verdict")
             ideal = record(found, verdict)
+            if scenario.mode == "re-review":
+                ledger, repeated = judged_again(prior_of(scenario), expectations)
+                ideal = record([*found, *repeated], verdict, version=2, ledger=ledger)
             if scenario.by_name:
                 # A by-name run's record carries the session's calls, which ran resolve and built what it found.
                 staged = Path("home", skill_evals_scenarios.BY_NAME_FOLDER, document_of(scenario).name)
@@ -4434,12 +4479,19 @@ class NoGitHub:
         raise AssertionError(f"a fixture canary called gh: {arguments}")
 
 
-def prior_severities(prepare: Sequence[str]) -> dict[str, str]:
-    """Each ledger entry of the prior record a re-review's prepare arguments name, with its severity; none otherwise."""
-    if "--prior" not in prepare:
+def prior_entries(prepare: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Each ledger entry, by its name, of the prior record a re-review's prepare arguments name or its fixture's
+    pull.json does, as review-document's build writes it; none for a first review."""
+    fixture = Path(prepare[list(prepare).index("--fixture") + 1])
+    named = json.loads((fixture / "pull.json").read_text(encoding="utf-8")).get("prior_record")
+    if "--prior" in prepare:
+        path = Path(prepare[list(prepare).index("--prior") + 1])
+    elif named is not None:
+        path = fixture / named
+    else:
         return {}
-    prior = json.loads(Path(prepare[list(prepare).index("--prior") + 1]).read_text(encoding="utf-8"))
-    return {f"v{item['version']}:{item['id']}": item["severity"] for item in prior["ledger"]}
+    prior = json.loads(path.read_text(encoding="utf-8"))
+    return {f"v{item['version']}:{item['id']}": item for item in prior["ledger"]}
 
 
 # The analyzer a stub finding names for each coverage, one the pipeline accepts for the scenario that expects it:
@@ -4498,17 +4550,18 @@ def stub_notes(spec: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
+def stub_result(spec: dict[str, Any], entries: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
-    expected repeat as a finding linked to its entry, at the entry's severity in `severities`, the prior record's,
-    since a repeat may not be more severe than what it repeats. A document
-    scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
-    fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
-    its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
-    of its lines, one that names `analyzer` that coverage, through stub_analyzer, and one that names `mentions` a title
-    of its first text. Each expected note is given at the first of its lines, in its first text."""
-    severities = severities or {}
+    expected repeat as a finding linked to its entry, at the entry's severity in `entries`, the prior record's,
+    since a repeat may not be more severe than what it repeats, and in a document scenario in the entry's category,
+    since finalize drops the link of a repeat in another. A document scenario's design reviewer gives every finding a
+    category, so one its expectation leaves open is `other`, the fallback, and a repository reviewer's manifest lists
+    the categories a finding may take, `Other` among them, so one its expectation leaves open is that. An expectation
+    that names `cited` gives its finding that cite, from the first of its lines, one that names `analyzer` that
+    coverage, through stub_analyzer, and one that names `mentions` a title of its first text. Each expected note is
+    given at the first of its lines, in its first text."""
+    entries = entries or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
     found = [
@@ -4531,10 +4584,11 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
         {
             "path": item["path"],
             "line": item["lines"][0],
-            "severity": severities[item["entry"]],
+            "severity": entries[item["entry"]]["severity"],
             "title": "Still there",
             "body": "x",
             "repeats": item["entry"],
+            **({"category": entries[item["entry"]]["category"]} if "document" in spec else {}),
         }
         for item in expectations
         if item["kind"] == "repeats"
@@ -4634,7 +4688,7 @@ class Pipeline:
                     + "\n",
                     encoding="utf-8",
                 )
-            result = stub_result(spec, prior_severities(prepare))
+            result = stub_result(spec, prior_entries(prepare))
             result["comment_dispositions"] = [
                 item for item in result["comment_dispositions"] if item["comment_id"] in answers.get(role["id"], set())
             ]
@@ -4671,9 +4725,9 @@ def spec_of(scenario: Scenario) -> dict[str, Any]:
     return spec
 
 
-def build_document(path: Path, stage: str | None = None) -> list[str]:
+def build_document(path: Path, stage: str | None = None, prior: Path | None = None) -> list[str]:
     """What review-document's build step prints for the document, as the skill's first step runs it."""
-    return review_document.build(path, None, None, GitClient(), stage)
+    return review_document.build(path, None, None, GitClient(), stage, priors=() if prior is None else (prior,))
 
 
 def fixture_of(built: Sequence[str]) -> str:
@@ -6018,8 +6072,9 @@ class StubClaude:
                 mock.patch.dict(os.environ, files),
             ):
                 if skill == "review-document":
-                    # The document's path, and the stage a staged scenario names, as --stage <stage>.
+                    # The document's path, and the stage and the earlier record a scenario names, each as its option.
                     stage = prepare[prepare.index("--stage") + 1] if "--stage" in prepare else None
+                    prior = Path(prepare[prepare.index("--prior") + 1]) if "--prior" in prepare else None
                     document = Path(prepare[0])
                     if not document.is_absolute():
                         found = self.resolved[f"{run.name} {model}"] = review_document.resolve(prepare[0], cwd)
@@ -6028,7 +6083,7 @@ class StubClaude:
                         )
                         document = cwd / found[-1].split(" ", 1)[1]
                         calls = self.named(prepare[0], document)
-                    built = self.built[f"{run.name} {model}"] = build_document(document, stage)
+                    built = self.built[f"{run.name} {model}"] = build_document(document, stage, prior)
                     prepare = ["--canary", "--fixture", fixture_of(built)]
                 pipeline = Pipeline(self.test, Path(environment["CODE_REVIEW_CONFIG"]))
                 written: Path | None = None
@@ -7218,7 +7273,7 @@ def test_each_review_prs_scenario_is_reviewed_by_its_roles_and_passes_every_expe
     case.assertEqual([], case.pipeline.github.calls)
 
 
-# Each review-document scenario's staged document, and the stage a scenario that names one starts the skill at.
+# Each review-document scenario's staged document, and the options a scenario that names any starts the skill with.
 REVIEW_DOCUMENT_STAGED = {
     "by-name": "export-link-expiry.md",
     "committed-edit": "export-download-links.md",
@@ -7227,12 +7282,15 @@ REVIEW_DOCUMENT_STAGED = {
     "design-final": "export-link-expiry.md",
     "design-gaps": "export-retention.md",
     "pdf-gaps": "export-retention.pdf",
+    "re-review": "export-download-links.md",
     "word-gaps": "export-retention.docx",
 }
-REVIEW_DOCUMENT_STAGES = {
+REVIEW_DOCUMENT_PRIOR = (REVIEW_DOCUMENT / "re-review" / "prior.json").resolve()
+REVIEW_DOCUMENT_OPTIONS = {
     "design-draft": ' --stage "draft"',
     "design-final": ' --stage "final"',
     "by-name": ' --stage "final"',
+    "re-review": f' --prior "{REVIEW_DOCUMENT_PRIOR}"',
 }
 # What review-document's build says a document is reviewed against: nothing, for one outside any checkout, and these for
 # the others.
@@ -7250,9 +7308,11 @@ REVIEW_DOCUMENT_EXPECTATIONS = {
     "design-final": 2,
     "design-gaps": 5,
     "pdf-gaps": 5,
+    "re-review": 6,
     "word-gaps": 5,
 }
 REVIEW_DOCUMENT_PASSES = {
+    "re-review": "PASS review-document re-review haiku ledger addressed=1 still_present=1",
     "committed-edit": "PASS review-document committed-edit haiku only_at export-download-links.md:17",
     "by-name": 'PASS review-document by-name haiku resolved "export-link-expiry.md"',
 }
@@ -7279,11 +7339,15 @@ def test_each_document_scenario_is_built_by_review_document_and_its_record_passe
         else:
             staged, *stage = skill_evals_scenarios.skill_arguments(scenario, case.root / scenario.name, GitClient())
             labelled = Path(staged).name
-        case.assertEqual([] if scenario.stage is None else ["--stage", scenario.stage], stage)
-        built = build_document(Path(staged), scenario.stage)
+        options = [] if scenario.stage is None else ["--stage", scenario.stage]
+        options += [] if scenario.prior is None else ["--prior", str(scenario.prior)]
+        case.assertEqual(options, stage)
+        built = build_document(Path(staged), scenario.stage, scenario.prior)
         case.assertEqual(f"DOCUMENT {labelled}", built[0])
         case.assertTrue(built[1].startswith(REVIEW_DOCUMENT_BASES.get(name, OUTSIDE_ANY_CHECKOUT)), built)
         case.assertEqual("ROUTE design-review", built[2])
+        said = [line for line in built if line.startswith(("PRIOR ", "RENAMED_FROM "))]
+        case.assertEqual([] if scenario.prior is None else [f"PRIOR v1 {scenario.prior}"], said)
         fixture = Path(fixture_of(built))
         pull = json.loads((fixture / "pull.json").read_text(encoding="utf-8"))
         case.assertEqual(scenario.stage or "review", pull["document_stage"])
@@ -7295,6 +7359,7 @@ def test_each_document_scenario_is_built_by_review_document_and_its_record_passe
         prepare = ["--canary", "--fixture", str(fixture)]
         written = json.loads(case.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
         case.assertEqual(["design-review"], [reviewer["id"] for reviewer in written["review"]["reviewers"]])
+        case.assertEqual(scenario.mode, written["review"]["mode"])
         if scenario.by_name:
             # As a run carries the session's calls when it followed the skill's first step.
             written[skill_evals_records.SESSION_CALLS] = resolve_calls(Path(staged).name, Path(staged))
@@ -7311,11 +7376,11 @@ def test_a_document_scenario_runs_the_skill_on_its_staged_document(scenario: str
     status, lines = case.evaluate(["--write", "--jobs", "1"], case.seams(claude), "review-document", [scenario])
     case.assertEqual(0, status, lines)
     name = REVIEW_DOCUMENT_STAGED[scenario]
-    # A scenario that names a stage starts the skill at it.
+    # A scenario that names a stage or an earlier record starts the skill with it.
     prompts = [arguments[2] for arguments, _, _ in claude.calls if arguments[1:] != ["--version"]]
     staged = [Path(re.findall(r'"([^"]*)"', prompt)[0]) for prompt in prompts]
     case.assertEqual(
-        [f'/review-document "{path}"' + REVIEW_DOCUMENT_STAGES.get(scenario, "") for path in staged], prompts
+        [f'/review-document "{path}"' + REVIEW_DOCUMENT_OPTIONS.get(scenario, "") for path in staged], prompts
     )
     models = skill_evals_records.MODELS
     if scenario == "committed-edit":
@@ -7481,7 +7546,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     # run's row gives on each model.
     for skill, cases, total in (
         ("review-prs", REVIEW_PRS_EXPECTATIONS, 84),
-        ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
+        ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 34),
         ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 35),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
@@ -7940,13 +8005,23 @@ def test_re_review_kinds_need_a_re_review(spec: dict[str, Any]) -> None:
         pytest.param({"document": ""}, "document must be a relative path", id="empty"),
         pytest.param({"base": "draft.md"}, "must have exactly", id="a base without a document"),
         pytest.param(
-            {"document": "draft.md", "mode": "re-review", "prior": "prior.json"},
-            "a document scenario is an initial review",
-            id="a re-review",
+            {"document": "draft.md", "mode": "re-review"},
+            "must have exactly",
+            id="a re-review without its prior record",
+        ),
+        pytest.param(
+            {"document": "draft.md", "mode": "re-review", "prior": "gone.json"},
+            "prior record gone.json is missing",
+            id="a missing prior record",
+        ),
+        pytest.param(
+            {"document": "draft.md", "mode": "re-review", "prior": "prior.json", "by_name": True},
+            "a by_name document scenario is an initial review",
+            id="a by-name re-review",
         ),
     ],
 )
-def test_a_document_is_a_file_among_the_scenarios_and_reviewed_once(
+def test_a_document_scenario_that_no_run_could_start_is_refused(
     fields: dict[str, Any], message: str, tmp_path: Path
 ) -> None:
     directory = write_scenario(tmp_path, "case", scenario_spec(**fields))

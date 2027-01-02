@@ -20,7 +20,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, cast, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -10341,13 +10341,110 @@ class FixtureCanaryTests(PipelineFixture):
         rp.finalize(again["run"])
         self.assertEqual(record_structure(archived_record(self.archive, 12)), record_structure(record))
 
-    def test_a_prior_record_that_is_not_this_pull_requests_first_review_fails_with_nothing_prepared(self) -> None:
+    def test_a_fixture_s_third_review_follows_its_second_and_keeps_every_finding_s_first_id(self) -> None:
+        first = self.prepare_fixture_run("--fixture", str(self.fixture("first", FIXTURE_HEAD)))
+        fixed = {**self.finding(), "severity": "MUST_FIX", "title": "total evaluates its input"}
+        kept = {**self.finding(), "title": "total joins text, not numbers", "body": "Items are numbers."}
+        root, one = self.canary_record(self.finish(first, findings=[fixed, kept]))
+        directory = pull_directory(root, "example/fixture", 3)
+        second = self.prepare_fixture_run(
+            "--fixture", str(self.fixture("second", FIXTURE_HEAD)), "--prior", str(directory / "review.json")
+        )
+        raised = {**self.finding(), "title": "total has no test", "body": "Nothing tests it."}
+        judged = [
+            {"finding_id": "v1:F001", "disposition": "addressed", "rationale": "No longer evaluated."},
+            {"finding_id": "v1:F002", "disposition": "still_present", "rationale": "Still joined."},
+        ]
+        root, two = self.canary_record(self.finish(second, findings=[raised], dispositions=judged))
+        directory = pull_directory(root, "example/fixture", 3)
+
+        third = self.prepare_fixture_run(
+            "--fixture", str(self.fixture("third", FIXTURE_HEAD)), "--prior", str(directory / "review-v2.json")
+        )
+        self.assertEqual(2, third["scope"]["since_version"])
+        self.assertEqual(archive_base(2, two["ledger"]), third["archive_base"])
+        request = json.loads(Path(third["request_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [("v1:F002", kept["body"]), ("v2:F001", raised["body"])],
+            [(item["id"], item["body"]) for item in request["prior_findings"]],
+        )
+        judged = [
+            {"finding_id": "v1:F002", "disposition": "addressed", "rationale": "Summed now."},
+            {"finding_id": "v2:F001", "disposition": "still_present", "rationale": "Still no test."},
+        ]
+        root, three = self.canary_record(self.finish(third, findings=[], dispositions=judged))
+        directory = pull_directory(root, "example/fixture", 3)
+        self.assertEqual([1, 2, 3], list_versions(directory))
+        self.assertEqual(3, three["review"]["version"])
+        self.assertEqual(
+            {"v1:F001": "closed", "v1:F002": "closed", "v2:F001": "open"},
+            {f"v{entry['version']}:{entry['id']}": entry["state"] for entry in three["ledger"]},
+        )
+        for name, record in (("review.json", one), ("review-v2.json", two)):
+            self.assertEqual(record["findings"], json.loads((directory / name).read_text(encoding="utf-8"))["findings"])
+
+    def test_fixtures_prepared_together_each_follow_the_prior_record_their_own_pull_json_names(self) -> None:
+        named = {}
+        for name, title in (("one", "total evaluates its input"), ("two", "total has no test")):
+            state = self.prepare_fixture_run("--fixture", str(self.fixture(f"{name} first", FIXTURE_HEAD)))
+            finding = {**self.finding(), "severity": "MUST_FIX", "title": title}
+            _, record = self.canary_record(self.finish(state, findings=[finding]))
+            again = self.fixture(f"{name} again", FIXTURE_HEAD, prior_record="prior/review.json")
+            review_canary.write_prior_records(again / "prior", [cast(ReviewRecord, record)])
+            named[str(again)] = title
+        fresh = self.fixture("fresh", FIXTURE_HEAD)
+        arguments = [part for directory in [*named, str(fresh)] for part in ("--fixture", directory)]
+        code, lines = self.fixture_main("prepare", "--host", "claude-code", "--canary", *arguments)
+        self.assertEqual(0, code, lines)
+        states: list[Any] = [
+            review_run.load_run(Path(line.split(" ", 2)[2])) for line in lines if line.startswith("RUN ")
+        ]
+        self.assertEqual(
+            [*((directory, "re-review", [title]) for directory, title in named.items()), (str(fresh), "initial", [])],
+            [
+                (
+                    state["fixture"]["directory"],
+                    state["mode"],
+                    [
+                        item["title"]
+                        for item in json.loads(Path(state["request_path"]).read_text("utf-8"))["prior_findings"]
+                    ],
+                )
+                for state in states
+            ],
+        )
+        self.assertEqual(
+            [str(Path(directory) / "prior" / "review.json") for directory in named],
+            [state["fixture"]["prior"] for state in states[:2]],
+        )
+
+    def test_a_fixture_that_names_its_prior_record_takes_no_other_and_must_hold_it(self) -> None:
+        directory = self.fixture("named", FIXTURE_HEAD, prior_record="prior/review.json")
+        for arguments, message in (
+            (("--prior", str(self.root / "other.json")), "names its own prior record, prior/review.json, so --prior"),
+            ((), "The prior record cannot be read"),
+        ):
+            with self.subTest(message):
+                code, lines = self.fixture_main("prepare", "--canary", "--fixture", str(directory), *arguments)
+                self.assertEqual(1, code)
+                self.assertTrue(lines[0].startswith(f"FAILED {directory} "), lines)
+                self.assertIn(message, lines[0])
+
+    def test_a_prior_record_this_pull_request_cannot_follow_fails_with_nothing_prepared(self) -> None:
         first = self.prepare_fixture_run("--fixture", str(self.fixture("first", FIXTURE_HEAD)))
         _, prior = self.canary_record(self.finish(first, findings=[{**self.finding(), "severity": "MUST_FIX"}]))
         cases = {
             "another pull request": ({"number": 4}, prior, "reviews example/fixture#3, not example/fixture#4"),
-            "a later version": ({}, {**prior, "review": {**prior["review"], "version": 2}}, "The prior record is"),
-            "an invalid record": ({}, {**prior, "findings": "none"}, "The prior record is invalid"),
+            "a later version alone": (
+                {},
+                {
+                    **prior,
+                    "review": {**prior["review"], "version": 2},
+                    "ledger": [{**entry, "version": 2, "judged_in": 2} for entry in prior["ledger"]],
+                },
+                "needs every version before it beside it",
+            ),
+            "an invalid record": ({}, {**prior, "findings": "none"}, "is invalid: record.findings must be an array"),
         }
         runs_before = sorted(self.temporary.glob(f"{guard.RUN_PREFIX}*"))
         for name, (pull, value, message) in cases.items():

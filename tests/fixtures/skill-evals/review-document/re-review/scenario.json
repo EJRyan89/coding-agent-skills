@@ -1,0 +1,14 @@
+{
+  "skill": "review-document",
+  "mode": "re-review",
+  "document": "../committed-edit/export-download-links.md",
+  "prior": "prior.json",
+  "expectations": [
+    {"kind": "disposition", "entry": "v1:F001", "disposition": "still_present"},
+    {"kind": "disposition", "entry": "v1:F002", "disposition": "addressed"},
+    {"kind": "ledger", "addressed": 1, "still_present": 1},
+    {"kind": "repeats", "path": "export-download-links.md", "lines": [13, 17], "entry": "v1:F001"},
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["export-download-links.md"], "lines": [11, 12, 21, 22, 27, 31, 35]},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

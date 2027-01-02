@@ -25,13 +25,31 @@ import review_canary
 import test_review_fixture as review_fixture
 from git_client import subprocess_runner
 from link_probe import is_link_or_junction
-from review_canary import FixtureError, FixtureFieldError, fixture_change, validate_fixture_pull, validate_prior_record
+from path_containment import resolved_path
+from review_archive import pull_directory, record_paths
+from review_canary import (
+    FixtureError,
+    FixtureFieldError,
+    fixture_change,
+    read_prior_records,
+    require_prior_of,
+    validate_fixture_pull,
+    write_prior_records,
+)
+from review_io import JSON_MAXIMUM_BYTES
 from review_operation import PULL_FIELDS, validate_canary_pull
+from review_vocabularies import SEVERITIES
 from test_atomic_file import attached_volume
 from test_review_archive import unstatable
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 from test_review_runtime_validation import directory_link
 from typed_fields import FieldError
+
+
+def review_fixture_counts(findings: Sequence[Any]) -> dict[str, int]:
+    """A record's counts of its findings by severity."""
+    return {severity: sum(item["severity"] == severity for item in findings) for severity in SEVERITIES}
+
 
 PULL: dict[str, Any] = {
     "schema_version": 1,
@@ -112,6 +130,14 @@ class PullTests(unittest.TestCase):
         for body in ("## Upgrade note\n\nNone\n", ""):
             with self.subTest(body=body):
                 self.assertEqual(body, validate_fixture_pull({**copy.deepcopy(PULL), "body": body})["body"])
+
+    def test_a_prior_record_is_named_by_a_safe_path_in_the_fixture(self) -> None:
+        named = validate_fixture_pull({**copy.deepcopy(PULL), "prior_record": "prior/review-v2.json"})
+        self.assertEqual("prior/review-v2.json", named["prior_record"])
+        self.assertNotIn("prior_record", validate_fixture_pull(copy.deepcopy(PULL)))
+        for other in ("../review.json", "/review.json", "", None, 2):
+            with self.subTest(other=other), self.assertRaisesRegex(FixtureError, "fixture-pull.prior_record"):
+                validate_fixture_pull({**copy.deepcopy(PULL), "prior_record": other})
 
     def test_a_document_stage_is_one_of_the_named_stages_and_never_other_text(self) -> None:
         for stage in ("draft", "review", "final"):
@@ -807,37 +833,186 @@ class PriorRecordTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.first, self.second = review_fixture.commit_fixture(Path(temporary.name), versions=2)
+        self.root = resolved_path(temporary.name)
+        self.first, self.second, self.third = review_fixture.commit_fixture(self.root / "archive", versions=3)
         self.repository, self.number = review_fixture.REPOSITORY, review_fixture.NUMBER
+        self.folder = pull_directory(self.root / "archive", self.repository, self.number)
 
-    def test_a_first_review_of_the_same_pull_request_is_the_prior(self) -> None:
-        prior = validate_prior_record(copy.deepcopy(self.first), repository=self.repository, number=self.number)
-        self.assertEqual(self.first, prior)
+    def write(self, name: str, value: object) -> Path:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def refused(self, path: Path) -> str:
+        with self.assertRaises(FixtureError) as caught:
+            read_prior_records(path)
+        self.assertIs(FixtureError, type(caught.exception))
+        return str(caught.exception)
+
+    def test_a_first_review_is_read_alone_under_any_name(self) -> None:
+        self.assertEqual([self.first], read_prior_records(self.write("kept/prior record.json", self.first)))
+
+    def test_a_later_review_is_read_with_every_version_before_it_from_beside_it(self) -> None:
+        self.assertEqual([self.first, self.second], read_prior_records(self.folder / "review-v2.json"))
+        self.assertEqual([self.first, self.second, self.third], read_prior_records(self.folder / "review-v3.json"))
+
+    def test_a_later_review_without_an_earlier_version_beside_it_is_refused_naming_the_file(self) -> None:
+        alone = self.write("alone/review-v2.json", self.second)
+        self.assertEqual(
+            f"The prior record {alone} is review version 2, which needs every version before it beside it: "
+            f"{alone.with_name('review.json')} is missing",
+            self.refused(alone),
+        )
+        (self.folder / "review-v2.json").unlink()
+        last = self.folder / "review-v3.json"
+        self.assertIn(f"{last.with_name('review-v2.json')} is missing", self.refused(last))
+
+    def test_an_earlier_version_that_is_not_the_one_followed_is_refused(self) -> None:
+        other: Any = copy.deepcopy(self.first)
+        other["findings"][0]["severity"] = "SUGGESTION"
+        other["review"]["counts"] = review_fixture_counts(other["findings"])
+        other["ledger"][0]["severity"] = "SUGGESTION"
+        cases: dict[str, tuple[object, str]] = {
+            "another pull request": (
+                {**self.first, "pull_request": {**self.first["pull_request"], "number": 13}},
+                f"reviews {self.repository}#13, not {self.repository}#{self.number}",
+            ),
+            "another version": (self.second, "is review version 2, not 1"),
+            "another review of it": (other, "is not the review version 2 follows"),
+            "an invalid one": ({**self.first, "findings": "none"}, "is invalid"),
+        }
+        for index, (name, (value, message)) in enumerate(cases.items()):
+            with self.subTest(name):
+                earlier = self.write(f"mixed-{index}/review.json", value)
+                reason = self.refused(self.write(f"mixed-{index}/review-v2.json", self.second))
+                self.assertIn(str(earlier), reason)
+                self.assertIn(message, reason)
+
+    def test_a_later_review_whose_ledger_names_a_finding_no_earlier_one_raised_is_refused(self) -> None:
+        bare: Any = copy.deepcopy(self.second)
+        bare["ledger"][0]["repeats"] = [{"version": 1, "id": "F009"}]
+        first = self.write("broken/review.json", self.first)
+        reason = self.refused(self.write("broken/review-v2.json", bare))
+        self.assertEqual(
+            f"The prior record {first} is not the review version 2 follows: it has no finding F009 as that review's "
+            "ledger names it",
+            reason,
+        )
+
+    def test_an_earlier_version_the_next_one_does_not_continue_is_refused_whatever_the_latest_says(self) -> None:
+        # Each record here is valid alone, and the latest's ledger names no finding the swapped one lacks.
+        clean_second: Any = copy.deepcopy(self.second)
+        clean_second["ledger"], clean_second["prior_dispositions"] = [], []
+        judged: Any = copy.deepcopy(self.second)
+        for entry, disposition in zip(judged["ledger"], judged["prior_dispositions"], strict=True):
+            entry["dispositions"][-1]["disposition"] = disposition["disposition"] = "still_present"
+            entry["state"] = "open"
+        repeated: Any = copy.deepcopy(self.second)
+        repeated["findings"] = [finding for finding in self.third["findings"] if "repeats" in finding]
+        repeated["review"]["counts"] = review_fixture_counts(repeated["findings"])
+        repeated["ledger"][0]["repeats"] = [{"version": 2, "id": "F001"}]
+        cases: dict[str, tuple[list[Any], int]] = {
+            "a first review that raised more": ([self.first, clean_second], 1),
+            "a second review that raised one again": ([self.first, repeated, self.third], 2),
+            "a second review that judged otherwise": ([self.first, judged, self.third], 2),
+        }
+        for index, (name, (records, swapped)) in enumerate(cases.items()):
+            with self.subTest(name):
+                written = [
+                    self.write(f"swap-{index}/{record_paths(Path(), version)[0]}", record)
+                    for version, record in enumerate(records, start=1)
+                ]
+                named, last = written[swapped - 1], written[-1]
+                self.assertIn(
+                    f"The prior record {named} is not the review version {swapped + 1} follows", self.refused(last)
+                )
+
+    def test_a_fresh_review_or_one_written_before_ledgers_follows_any_version_before_it(self) -> None:
+        # A fresh review starts its own ledger, and a record written before ledgers holds none to compare.
+        fresh: Any = copy.deepcopy(self.first)
+        fresh["review"]["version"] = 2
+        for entry in fresh["ledger"]:
+            entry["version"] = entry["judged_in"] = 2
+        old: Any = copy.deepcopy(self.second)
+        del old["ledger"]
+        old["schema_version"] = 2
+        older: Any = copy.deepcopy(self.first)
+        del older["ledger"]
+        older["schema_version"] = 2
+        cases = (("fresh", self.first, fresh), ("old", self.first, old), ("older", older, self.second))
+        for name, earlier, later in cases:
+            with self.subTest(name):
+                self.write(f"{name}/review.json", earlier)
+                read = read_prior_records(self.write(f"{name}/review-v2.json", later))
+                self.assertEqual([1, 2], [record["review"]["version"] for record in read])
+
+        # Without a ledger of its own, its findings are still held to what the latest ledger says it raised.
+        eased: Any = copy.deepcopy(older)
+        eased["findings"][0]["severity"] = "SUGGESTION"
+        eased["review"]["counts"] = review_fixture_counts(eased["findings"])
+        dropped: Any = copy.deepcopy(older)
+        dropped["findings"].pop()
+        dropped["review"]["counts"] = review_fixture_counts(dropped["findings"])
+        for name, earlier, gone in (("eased", eased, "F001"), ("dropped", dropped, "F002")):
+            with self.subTest(name):
+                self.write(f"{name}/review.json", earlier)
+                self.assertIn(
+                    f"it has no finding {gone} as that review's ledger names it",
+                    self.refused(self.write(f"{name}/review-v2.json", self.second)),
+                )
+
+    def test_a_record_that_cannot_be_read_is_refused_with_its_reason(self) -> None:
+        large = self.root / "large.json"
+        large.write_bytes(b" " * (JSON_MAXIMUM_BYTES + 1))
+        torn = self.root / "torn.json"
+        torn.write_text("{", encoding="utf-8")
+        folder = self.root / "folder.json"
+        folder.mkdir()
+        cases = {
+            large: f"exceeds {JSON_MAXIMUM_BYTES} bytes",
+            torn: "torn.json",
+            folder: "folder.json",
+            self.root / "gone.json": "gone.json",
+            self.write("list.json", []): "is invalid: record must be",
+            self.write("newer.json", {**self.first, "schema_version": 99}): (
+                "has record format version 99, which this version of the review does not read; it reads 1 to 5"
+            ),
+            self.write("unversioned.json", {**self.first, "schema_version": "5"}): "is invalid",
+            self.write("unnamed.json", {**self.first, "repository": "bad"}): (
+                f"The prior record {self.root / 'unnamed.json'} is invalid: Invalid repository identity: 'bad'"
+            ),
+        }
+        for path, message in cases.items():
+            with self.subTest(path.name):
+                self.assertIn(message, self.refused(path))
+
+    def test_records_written_for_a_run_are_read_back_as_they_were(self) -> None:
+        records = [self.first, self.second]
+        latest = write_prior_records(self.root / "run" / "prior", records)
+        self.assertEqual("review-v2.json", latest.name)
+        self.assertEqual(records, read_prior_records(latest))
 
     def test_a_prior_fixture_with_a_short_artifact_hash_is_refused_with_its_reason(self) -> None:
         for field in ("payload_sha256", "markdown_sha256"):
             with self.subTest(field=field):
                 record: Any = copy.deepcopy(self.first)
                 record["artifacts"][field] = "a" * 40
-                with self.assertRaises(FixtureError) as caught:
-                    validate_prior_record(record, repository=self.repository, number=self.number)
-                self.assertIs(FixtureError, type(caught.exception))
+                path = self.write(f"{field}.json", record)
                 self.assertEqual(
-                    f"The prior record is invalid: record.artifacts.{field} must be a lowercase hexadecimal digest of "
-                    "64 characters, found a string of 40 characters",
-                    str(caught.exception),
+                    f"The prior record {path} is invalid: record.artifacts.{field} must be a lowercase hexadecimal "
+                    "digest of 64 characters, found a string of 40 characters",
+                    self.refused(path),
                 )
 
-    def test_any_other_record_is_refused(self) -> None:
-        cases: dict[str, tuple[object, str, int, str]] = {
-            "an invalid record": ({**self.first, "review": {}}, self.repository, self.number, "is invalid"),
-            "another repository": (self.first, "example/two", self.number, "not example/two#12"),
-            "another pull request": (self.first, self.repository, 13, "reviews example/one#12, not example/one#13"),
-            "a later version": (self.second, self.repository, self.number, "must be the pull request's first review"),
-        }
-        for name, (value, repository, number, message) in cases.items():
-            with self.subTest(name), self.assertRaisesRegex(FixtureError, message):
-                validate_prior_record(copy.deepcopy(value), repository=repository, number=number)
+    def test_a_record_of_another_pull_request_is_refused_naming_both(self) -> None:
+        require_prior_of([self.first, self.second], repository=self.repository, number=self.number)
+        for repository, number, message in (
+            ("example/two", self.number, "reviews example/one#12, not example/two#12"),
+            (self.repository, 13, "reviews example/one#12, not example/one#13"),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(FixtureError, message):
+                require_prior_of([self.first], repository=repository, number=number)
 
 
 class GitLabelTests(unittest.TestCase):

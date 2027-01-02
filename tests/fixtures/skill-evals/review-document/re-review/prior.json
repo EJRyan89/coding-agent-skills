@@ -1,0 +1,133 @@
+{
+  "artifacts": {
+    "markdown_sha256": "811772914a0b49bf7f744b59a66cce3f1e52eafcd63531a548f781a7c15426dc",
+    "payload_sha256": "4623f552c0cc496c6ba41868785a879e1eb46ed1c6a6cf73f8abd3eea923cab2"
+  },
+  "findings": [
+    {
+      "body": "R3 says a link stops working 15 minutes after it is issued, and the risks rely on that, but the design issues a URL that expires 24 hours later. State one lifetime in both places.",
+      "candidate_key": "design-review-1",
+      "category": "inconsistency",
+      "evidence": "export-download-links.md:17 adds: When a member asks to download an export, the web service checks that they belong to the export's account and returns a signed object-storage URL that expires 24 hours later. The browser downloads the file from that URL. The service issues a new link on every request, so a member whose link expired asks again. Links are not stored.",
+      "id": "F001",
+      "line": 17,
+      "path": "export-download-links.md",
+      "severity": "MUST_FIX",
+      "source": "design-review",
+      "title": "The link expires after 24 hours, not the 15 minutes R3 requires"
+    },
+    {
+      "body": "The question decides whether the largest exports can use the new links, yet nothing says who answers it or by when. Name an owner and when it is decided.",
+      "candidate_key": "design-review-2",
+      "category": "open-question",
+      "evidence": "export-download-links.md:35 adds: - Should links be issued for exports larger than 5 GB, which some browsers fail to download in one request?",
+      "id": "F002",
+      "line": 35,
+      "path": "export-download-links.md",
+      "severity": "SHOULD_FIX",
+      "source": "design-review",
+      "title": "The open question on exports larger than 5 GB has no owner or deadline"
+    }
+  ],
+  "ledger": [
+    {
+      "category": "inconsistency",
+      "dispositions": [],
+      "id": "F001",
+      "judged_in": 1,
+      "repeats": [],
+      "severity": "MUST_FIX",
+      "state": "open",
+      "version": 1
+    },
+    {
+      "category": "open-question",
+      "dispositions": [],
+      "id": "F002",
+      "judged_in": 1,
+      "repeats": [],
+      "severity": "SHOULD_FIX",
+      "state": "open",
+      "version": 1
+    }
+  ],
+  "noted": [],
+  "prior_dispositions": [],
+  "pull_request": {
+    "base_ref": "none",
+    "base_sha": "951780bba9129f72e073b8843e5d02edef18b904",
+    "body_characters": 0,
+    "body_given": 0,
+    "head_ref": "working tree",
+    "head_sha": "ab988ff98420ea4ee172af56a8f87d00bbdbee4a",
+    "number": 1,
+    "title": "Review of export-download-links.md: the whole document",
+    "url": "https://github.com/review-document.local/document/pull/1"
+  },
+  "repository": "review-document.local/document",
+  "review": {
+    "adapter": {
+      "name": "review-document",
+      "protocol_version": 1,
+      "reviewer": "review-document",
+      "scope": "repository",
+      "source": "base",
+      "source_commit": "951780bba9129f72e073b8843e5d02edef18b904",
+      "source_hashes": {
+        "suite:design-review": "49a0f0411e3f8759f1c6dd7dfe8ae98791f1b813b5b33b508327dac7e3061827"
+      },
+      "status": "complete",
+      "usage": null
+    },
+    "counts": {
+      "MUST_FIX": 1,
+      "SHOULD_FIX": 1,
+      "SUGGESTION": 0
+    },
+    "dispatch": "subagents",
+    "mode": "initial",
+    "patches": {
+      "export-download-links.md": {
+        "lines": 35,
+        "sha256": "3cd0f319c75a532f2c99af88fe1459dff5b4f00781c7de1fb9d6d4909c407054"
+      }
+    },
+    "reviewed_at": "2027-01-02T15:45:24.605746+00:00",
+    "reviewers": [
+      {
+        "bytes_read": 0,
+        "category": "Design",
+        "diff_read": {
+          "lines": 41,
+          "read": 41,
+          "unread": []
+        },
+        "dispositions_only": false,
+        "files": 1,
+        "files_read": 0,
+        "findings": 2,
+        "id": "design-review",
+        "model": "stub",
+        "retries": 0,
+        "searches": 0,
+        "seconds": 0
+      }
+    ],
+    "runtime": "claude-code",
+    "snapshot": {
+      "bytes": 1979,
+      "excluded": {},
+      "files": 1,
+      "seconds": {
+        "fetch": 0.0,
+        "materialize": 0.1,
+        "prompts": 0.0
+      },
+      "source": "checkout-lazy"
+    },
+    "summary": "The design's link lifetime contradicts R3, and an open question has no owner.",
+    "verdict": "CHANGES_REQUESTED",
+    "version": 1
+  },
+  "schema_version": 5
+}

@@ -128,7 +128,8 @@ NOT_HELD: dict[str, str] = {
     "review_hosts.isolated_copilot_environment": RUN,
     "review_pipeline._write_request": RUN,
     "review_pipeline._write_roles": RUN,
-    "review_pipeline._run_fixture": RUN,
+    "review_canary.write_prior_records": "writes the records an earlier review left, once each is judged, into a new "
+    "run's folder or the new fixture review-document builds",
     "review_pipeline._prepare_run": RUN,
     "review_pipeline._run_enumerate": "removes the new temporary folder it made for a batch it then could not write",
     "review_pipeline._run_prepare": RUN,

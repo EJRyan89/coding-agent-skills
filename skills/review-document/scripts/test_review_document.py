@@ -116,10 +116,10 @@ def git(directory: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
-def write_finalized(recorded: Path, fixture: Path) -> Path:
+def write_finalized(recorded: Path, fixture: Path, document: str | None = None, version: int = 1) -> Path:
     """Write at `recorded`, and its record JSON beside it, the pair finalize records of a review of the fixture at
-    `fixture`: a record naming the pull request its pull.json gives, and the Markdown its digests hold. Returns
-    `recorded`."""
+    `fixture`: a record naming the pull request its pull.json gives, and the Markdown its digests hold. `document` is
+    the changed path the record names, and `version` the review's. Returns `recorded`."""
     pull = json.loads((fixture / "pull.json").read_text(encoding="utf-8"))
     head = "b" * 40
     result = validate_adapter_result(
@@ -150,11 +150,12 @@ def write_finalized(recorded: Path, fixture: Path) -> Path:
         "head_sha": head,
         "mode": "initial",
         "adapter": {"name": "generic", "scope": "generic", "source_commit": None, "source_hashes": {}},
+        "patches": None if document is None else {document: {"sha256": "c" * 64, "lines": 1}},
     }
     record = build_record(
         request,
         result,
-        version=1,
+        version=version,
         policy={"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3},
         reviewed_at="2026-01-15T12:00:00+00:00",
     )
@@ -1283,10 +1284,25 @@ class PipelineTestCase(DocumentTestCase):
         self.assertTrue(listed.endswith(" pending=0"), listed)
         return runs, listed.removeprefix("RUNS ").removesuffix(" pending=0")
 
-    def answer(self, run: Path, findings: list[dict[str, Any]], noted: list[dict[str, Any]] | None = None) -> None:
-        """Write the one reviewer's result of `run`, reporting `findings`, as its guarded subagent would."""
+    def answer(
+        self,
+        run: Path,
+        findings: list[dict[str, Any]],
+        noted: list[dict[str, Any]] | None = None,
+        judged: dict[str, str] | None = None,
+    ) -> None:
+        """Write the one reviewer's result of `run`, reporting `findings` and its disposition of each prior finding
+        `judged` names, as its guarded subagent would."""
         role = review_run.load_run(run)["roles"][0]
-        result = {"model": "fixture-model", "summary": "Reviewed.", "findings": findings, "prior_dispositions": []}
+        result = {
+            "model": "fixture-model",
+            "summary": "Reviewed.",
+            "findings": findings,
+            "prior_dispositions": [
+                {"finding_id": identifier, "disposition": disposition, "rationale": f"It is {disposition}."}
+                for identifier, disposition in (judged or {}).items()
+            ],
+        }
         if noted is not None:
             result["noted"] = noted
         # The guard's claim of the first attempt starts its log, and its PostToolUse hook logs the reviewer's one Read
@@ -1301,6 +1317,27 @@ class PipelineTestCase(DocumentTestCase):
         """Finalize the run list's valid runs and return the report each RECORDED line names, in order."""
         recorded = [fact for fact in self.pipeline("finalize", "--runs", runs) if fact.startswith("RECORDED ")]
         return [Path(fact.split(" ", 10)[10]) for fact in recorded]
+
+    def recorded_review(
+        self, fixture: Path, findings: list[tuple[str, int, str]], judged: dict[str, str] | None = None
+    ) -> Path:
+        """Review `fixture` with the finding each path, line, and title of `findings` gives, and return its record."""
+        (run,), runs = self.prepare_runs(fixture)
+        reported = [
+            {
+                "path": path,
+                "line": line,
+                "severity": "SHOULD_FIX",
+                "title": title,
+                "category": "requirement-gap",
+                "body": f"{title}, which leaves it unbuilt.",
+            }
+            for path, line, title in findings
+        ]
+        self.answer(run, reported, judged=judged)
+        self.assertEqual([f"ALL_VALID {review_run.load_run(run)['selector']}"], self.pipeline("check", "--runs", runs))
+        (report,) = self.finalized(runs)
+        return report.with_suffix(".json")
 
     def review(self, document: str, line: int, fixture: Path | None = None) -> tuple[str, dict[str, Any]]:
         """Prepare the fixture `build` wrote, have the design reviewer report one finding on `line` of `document`'s
@@ -2874,6 +2911,533 @@ STAGE_SENTENCES = {
     "review": "Document stage: review. The document is meant to be built from as written, so hold it to the review bar",
     "final": "Document stage: final. The document is about to be built or is already approved, so hold it to the final",
 }
+
+
+def pull_stub(files: list[tuple[str, str, str | None]], head: dict[str, bytes], base: dict[str, bytes]) -> StubGitHub:
+    """A pull request that changes `files`, each as its path, status, and path before a rename."""
+    return StubGitHub([[changed(*file) for file in files]], {MERGE_BASE: base, HEAD: head})
+
+
+# How a refusal names --same-document: as the user's to say, never as the way past it.
+SAME = "pass --same-document only when the user says they are the same document"
+SAME_OF_PULL = (
+    "pass --same-document, with --document, only when the user says the document it names is the one the record reviews"
+)
+
+
+class PriorReviewTests(PipelineTestCase):
+    """`build --prior`: a revised document re-reviewed against the record of its earlier review."""
+
+    DOCUMENT = "docs/design/retention.md"
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.builds = 0
+
+    def built(self, target: Path | str, *options: str, stub: StubGitHub | None = None) -> list[str]:
+        """The lines of a build into an output folder of its own."""
+        self.builds += 1
+        self.output = self.root / f"out put {self.builds}"
+        github = None if stub is None else stub.client()
+        code, lines = run_main("build", str(target), "--output", str(self.output), *options, github=github)
+        self.assertEqual(0, code, lines)
+        return lines
+
+    def refused(self, target: Path | str, *options: str, stub: StubGitHub | None = None) -> str:
+        """The reason a build is refused, once it left no output folder."""
+        output = self.root / "refused"
+        github = None if stub is None else stub.client()
+        code, lines = run_main("build", str(target), "--output", str(output), *options, github=github)
+        self.assertEqual((1, 1), (code, len(lines)), lines)
+        self.assertFalse(output.exists())
+        return lines[0].removeprefix("FAILED ")
+
+    def first_review(self, document: Path, *findings: tuple[int, str]) -> Path:
+        relative = facts(self.built(document, "--base", "none"))["DOCUMENT"]
+        return self.recorded_review(self.output / "fixture", [(relative, line, title) for line, title in findings])
+
+    def test_a_revised_document_is_reviewed_against_its_record_and_again_against_that_one(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document, (3, "No format"), (5, "No owner"))
+        document.write_bytes(EDITED)
+
+        lines = self.built(document, "--base", "none", "--prior", str(first))
+        fixture = self.output / "fixture"
+        self.assertEqual(
+            [
+                f"DOCUMENT {self.DOCUMENT}",
+                "BASE none the whole document was asked for",
+                "ROUTE design-review",
+                f"PRIOR v1 {first}",
+                f"FIXTURE {fixture}",
+                f"OUTPUT {self.output}",
+                prepare_line(fixture),
+            ],
+            lines,
+        )
+        # The fixture holds the record as build judged it, so one changed since is never read again.
+        second = self.recorded_review(
+            fixture, [(self.DOCUMENT, 3, "No deletion job")], {"v1:F001": "addressed", "v1:F002": "still_present"}
+        )
+        record = json.loads(second.read_text(encoding="utf-8"))
+        self.assertEqual((2, "re-review"), (record["review"]["version"], record["review"]["mode"]))
+        report = second.with_suffix(".md").read_text(encoding="utf-8")
+        for shown in ("v1 F001", "v1 F002", "v2 F001"):
+            self.assertIn(shown, report)
+
+        lines = self.built(document, "--base", "none", "--prior", str(second))
+        self.assertIn(f"PRIOR v2 {second}", lines)
+        third = self.recorded_review(self.output / "fixture", [], {"v1:F002": "addressed", "v2:F001": "still_present"})
+        record = json.loads(third.read_text(encoding="utf-8"))
+        self.assertEqual(3, record["review"]["version"])
+        self.assertEqual(
+            {(1, "F001"): "closed", (1, "F002"): "closed", (2, "F001"): "open"},
+            {(entry["version"], entry["id"]): entry["state"] for entry in record["ledger"]},
+        )
+
+    def test_the_reviewed_record_is_the_one_build_judged_whatever_becomes_of_the_file_given(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document, (3, "No format"))
+        self.built(document, "--base", "none", "--prior", str(first))
+        first.write_text("{}", encoding="utf-8")
+        (run,), _ = self.prepare_runs(self.output / "fixture")
+        request = json.loads((run / "request.json").read_text(encoding="utf-8"))
+        self.assertEqual(["No format"], [finding["title"] for finding in request["prior_findings"]])
+
+    def test_a_build_given_no_prior_record_says_nothing_of_one(self) -> None:
+        lines = self.built(self.checkout() / self.DOCUMENT, "--base", "none")
+        self.assertFalse([line for line in lines if line.startswith("PRIOR ")])
+        self.assertNotIn("prior_record", json.loads((self.output / "fixture" / "pull.json").read_text("utf-8")))
+        self.assertFalse((self.output / "fixture" / "prior").exists())
+
+    def test_a_word_document_and_a_file_outside_a_checkout_follow_their_own_records(self) -> None:
+        word = self.root / "queue.docx"
+        word.write_bytes(word_document(paragraph("Keep one queue."), paragraph("Retry forever.")))
+        notes = self.root / "notes.md"
+        notes.write_bytes(COMMITTED)
+        for document in (word, notes):
+            with self.subTest(document.name):
+                first = self.first_review(document, (1, "No owner"))
+                self.assertIn(f"PRIOR v1 {first}", self.built(document, "--prior", str(first)))
+                second = self.recorded_review(self.output / "fixture", [], {"v1:F001": "addressed"})
+                self.assertEqual(2, json.loads(second.read_text(encoding="utf-8"))["review"]["version"])
+
+    def test_a_record_of_another_document_is_refused_naming_both(self) -> None:
+        checkout = self.checkout()
+        document = checkout / self.DOCUMENT
+        first = self.first_review(document, (3, "No format"))
+        renamed = document.with_name("retention-v2.md")
+        renamed.write_bytes(EDITED)
+        loose = self.root / "retention.md"
+        loose.write_bytes(EDITED)
+        moved = self.root / "other notes"
+        shutil.copytree(checkout, moved)
+        here = f"The prior record {first} reviews {self.DOCUMENT} in the checkout design-notes, not "
+        stub = pull_stub([(self.DOCUMENT, "modified", None)], {self.DOCUMENT: EDITED}, {self.DOCUMENT: COMMITTED})
+        cases: dict[str, tuple[Path | str, StubGitHub | None, str]] = {
+            "a new draft file": (renamed, None, f"docs/design/retention-v2.md in the checkout design-notes; {SAME}"),
+            "a file outside a checkout": (loose, None, f"retention.md outside a checkout; {SAME}"),
+            "the same path in another checkout": (
+                moved / self.DOCUMENT,
+                None,
+                f"{self.DOCUMENT} in the checkout other-notes; {SAME}",
+            ),
+            "a pull request's document": (f"{REPOSITORY}#7", stub, f"a document of {REPOSITORY}#7"),
+        }
+        for name, (target, github, other) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(here + other, self.refused(target, "--prior", str(first), stub=github))
+
+    def test_a_record_that_is_no_document_review_or_does_not_say_which_document_is_refused(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document, (3, "No format"))
+        record = json.loads(first.read_text(encoding="utf-8"))
+        review = record["review"]
+        (patch,) = review["patches"].values()
+        cases = {
+            "another title": (
+                {**record, "pull_request": {**record["pull_request"], "title": "Ship exports"}},
+                "is not a review of one document",
+            ),
+            "two files": (
+                {**record, "review": {**review, "patches": {**review["patches"], "src/app.py": patch}}},
+                "is not a review of one document",
+            ),
+            "no patches": (
+                {**record, "review": {key: value for key, value in review.items() if key != "patches"}},
+                "does not say which document it reviewed",
+            ),
+            "a newer format": ({**record, "schema_version": 99}, "has record format version 99, which this version"),
+            "a malformed one": ({**record, "findings": "none"}, "is invalid: record.findings must be an array"),
+            "no record": ([], "is invalid: record must be an object"),
+        }
+        for name, (value, message) in cases.items():
+            with self.subTest(name):
+                path = self.root / f"{name}.json"
+                path.write_text(json.dumps(value), encoding="utf-8")
+                reason = self.refused(document, "--base", "none", "--prior", str(path))
+                self.assertIn(str(path), reason)
+                self.assertIn(message, reason)
+        large = self.root / "large.json"
+        large.write_bytes(b" " * (review_io.JSON_MAXIMUM_BYTES + 1))
+        self.assertIn(f"exceeds {review_io.JSON_MAXIMUM_BYTES} bytes", self.refused(document, "--prior", str(large)))
+        self.assertIn("gone.json", self.refused(document, "--prior", str(self.root / "gone.json")))
+
+    def test_an_earlier_version_of_another_document_beside_the_record_is_refused(self) -> None:
+        # Every file outside a checkout is recorded under one name, so its path alone tells two such files apart.
+        notes, other = self.root / "notes.md", self.root / "other.md"
+        for file in (notes, other):
+            file.write_bytes(COMMITTED)
+        swapped = self.first_review(other)
+        first = self.first_review(notes)
+        self.built(notes, "--prior", str(first))
+        second = self.recorded_review(self.output / "fixture", [])
+        beside = second.with_name("review.json")
+        beside.write_bytes(swapped.read_bytes())
+        self.assertEqual(
+            f"The prior record {beside} reviews other.md outside a checkout, not notes.md outside a checkout; {SAME}",
+            self.refused(notes, "--prior", str(second)),
+        )
+        beside.write_text("{}", encoding="utf-8")
+        self.assertIn(f"The prior record {beside} is invalid", self.refused(notes, "--prior", str(second)))
+        beside.unlink()
+        self.assertIn(f"{beside} is missing", self.refused(notes, "--prior", str(second)))
+
+    @LINKABLE
+    def test_a_record_named_through_a_link_is_read_with_the_versions_beside_the_file_it_leads_to(self) -> None:
+        notes = self.root / "notes.md"
+        notes.write_bytes(COMMITTED)
+        first = self.first_review(notes)
+        self.built(notes, "--prior", str(first))
+        second = self.recorded_review(self.output / "fixture", [])
+        link = self.root / "last review.json"
+        link.symlink_to(second)
+        self.assertIn(f"PRIOR v2 {second}", self.built(notes, "--prior", str(link)))
+
+    def test_a_document_takes_one_prior_record(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = str(self.first_review(document))
+        self.assertEqual(
+            "--prior is given once for a document, and once for each document of a pull request",
+            self.refused(document, "--prior", first, "--prior", first),
+        )
+
+    def test_each_document_of_a_pull_request_follows_its_own_record_and_a_new_one_is_said_to_be(self) -> None:
+        limits, moved, queue = "docs/limits.md", "docs/design/limits.md", "docs/queue.md"
+        base = {self.DOCUMENT: COMMITTED, limits: LIMITS}
+        earlier = pull_stub(
+            [(self.DOCUMENT, "modified", None), (limits, "modified", None)],
+            {self.DOCUMENT: EDITED, limits: LIMITS.replace(b"Ten", b"Twelve")},
+            base,
+        )
+        selector = f"{REPOSITORY}#7"
+        self.built(selector, stub=earlier)
+        records = [
+            self.recorded_review(self.output / str(index) / "fixture", [(path, 3, title)])
+            for index, path, title in ((1, self.DOCUMENT, "No format"), (2, limits, "No burst"))
+        ]
+        later = pull_stub(
+            [(queue, "added", None), (moved, "renamed", limits), (self.DOCUMENT, "modified", None)],
+            {self.DOCUMENT: EDITED + b"\nJSON.\n", moved: LIMITS.replace(b"Ten", b"Twenty"), queue: QUEUE_PLAN},
+            base,
+        )
+        given = [part for record in records for part in ("--prior", str(record))]
+        lines = self.built(selector, *given, stub=later)
+        self.assertEqual(
+            [
+                f"DOCUMENT {queue}",
+                "PRIOR none no record given reviews this document",
+                f"DOCUMENT {moved}",
+                f"PRIOR v1 {records[1]}",
+                f"RENAMED_FROM {limits}",
+                f"DOCUMENT {self.DOCUMENT}",
+                f"PRIOR v1 {records[0]}",
+            ],
+            [line for line in lines if line.startswith(("DOCUMENT ", "PRIOR ", "RENAMED_FROM ", "SAME_DOCUMENT "))],
+        )
+        runs, _ = self.prepare_runs(*(self.output / str(index) / "fixture" for index in (1, 2, 3)))
+        self.assertEqual(
+            [[], ["No burst"], ["No format"]],
+            [
+                [item["title"] for item in json.loads((run / "request.json").read_text("utf-8"))["prior_findings"]]
+                for run in runs
+            ],
+        )
+
+        # The renamed document's next review follows one whose own earlier version names the old path.
+        second = self.recorded_review(self.output / "2" / "fixture", [], {"v1:F001": "addressed"})
+        lines = self.built(selector, "--document", moved, "--prior", str(second), stub=later)
+        self.assertIn(f"PRIOR v2 {second}", lines)
+        self.assertFalse([line for line in lines if line.startswith(("RENAMED_FROM ", "SAME_DOCUMENT "))])
+
+        self.assertEqual(
+            f"{records[1]} and {second} both review {moved}; give one record for each document",
+            self.refused(selector, "--prior", str(records[1]), "--prior", str(second), stub=later),
+        )
+        self.assertEqual(
+            f"The prior record {records[0]} reviews {self.DOCUMENT} in {selector}, which is not a document under "
+            f"review; those are: {moved}; {SAME_OF_PULL}",
+            self.refused(selector, "--document", moved, "--prior", str(records[0]), stub=later),
+        )
+
+    def test_a_copied_document_does_not_follow_the_record_of_the_one_it_was_copied_from(self) -> None:
+        limits, copied = "docs/limits.md", "docs/design/limits.md"
+        selector = f"{REPOSITORY}#7"
+        base = {limits: LIMITS}
+        edited = LIMITS.replace(b"Ten", b"Twelve")
+        self.built(selector, stub=pull_stub([(limits, "modified", None)], {limits: edited}, base))
+        first = self.recorded_review(self.output / "1" / "fixture", [])
+        stub = pull_stub([(copied, "copied", limits)], {copied: edited, limits: LIMITS}, base)
+        self.assertIn("which is not a document under review", self.refused(selector, "--prior", str(first), stub=stub))
+
+    def test_a_moved_document_the_user_says_is_the_same_follows_its_record_and_the_chain_after_it(self) -> None:
+        checkout = self.checkout()
+        first = self.first_review(checkout / self.DOCUMENT, (3, "No format"))
+        document = checkout / "docs" / "retention-v2.md"
+        document.write_bytes(EDITED)
+        options = ("--base", "none", "--same-document", "--prior")
+        lines = self.built(document, *options, str(first))
+        self.assertEqual(
+            [f"PRIOR v1 {first}", f"SAME_DOCUMENT {self.DOCUMENT} in the checkout design-notes"],
+            [line for line in lines if line.startswith(("PRIOR ", "SAME_DOCUMENT ", "RENAMED_FROM "))],
+        )
+        second = self.recorded_review(self.output / "fixture", [], {"v1:F001": "still_present"})
+        self.assertEqual(2, json.loads(second.read_text(encoding="utf-8"))["review"]["version"])
+
+        # The next review's record names this path, and the version before it the old one, which is the user's to say
+        # again, since a swapped version looks the same.
+        before = second.with_name("review.json")
+        here = "in the checkout design-notes"
+        self.assertEqual(
+            f"The prior record {before} reviews {self.DOCUMENT} {here}, not docs/retention-v2.md {here}; {SAME}",
+            self.refused(document, "--base", "none", "--prior", str(second)),
+        )
+        lines = self.built(document, *options, str(second))
+        self.assertIn(f"PRIOR v2 {second}", lines)
+        self.assertIn(f"SAME_DOCUMENT {self.DOCUMENT} {here}", lines)
+
+        # The chain is still checked: a version the next one does not continue is refused all the same.
+        record = json.loads(before.read_text(encoding="utf-8"))
+        record["findings"], record["ledger"] = [], []
+        record["review"]["counts"] = dict.fromkeys(record["review"]["counts"], 0)
+        record["review"]["verdict"] = "APPROVED"
+        before.write_text(json.dumps(record), encoding="utf-8")
+        reason = self.refused(document, *options, str(second))
+        self.assertIn(f"The prior record {before} is not the review version 2 follows", reason)
+
+    def followed(self, document: Path, prior: Path, places: list[str], **judged: str) -> tuple[Path, dict[str, Any]]:
+        """Review `document` against `prior` on the user's word that they are one, which the build refuses without it
+        and then names each of `places` for, and return the record's path and the record."""
+        whole = ("--base", "none")
+        self.assertTrue(self.refused(document, *whole, "--prior", str(prior)).endswith(f"; {SAME}"))
+        lines = self.built(document, *whole, "--same-document", "--prior", str(prior))
+        said = [line.removeprefix("SAME_DOCUMENT ") for line in lines if line.startswith("SAME_DOCUMENT ")]
+        self.assertEqual(places, said)
+        path = self.recorded_review(
+            self.output / "fixture", [], {name.replace("_", ":"): value for name, value in judged.items()}
+        )
+        return path, json.loads(path.read_text(encoding="utf-8"))
+
+    def test_a_design_revised_in_another_linked_worktree_follows_its_record_through_a_third_pass(self) -> None:
+        checkout = self.checkout()
+        first = self.first_review(checkout / self.DOCUMENT, (3, "No format"), (5, "No owner"))
+        worktree = self.root / "revision two"
+        git(checkout, "worktree", "add", "--quiet", "--detach", str(worktree))
+        document = worktree / self.DOCUMENT
+        document.write_bytes(EDITED)
+        earlier = f"{self.DOCUMENT} in the checkout design-notes"
+        self.assertEqual(
+            f"The prior record {first} reviews {earlier}, not {self.DOCUMENT} in the checkout revision-two; {SAME}",
+            self.refused(document, "--base", "none", "--prior", str(first)),
+        )
+        second, record = self.followed(document, first, [earlier], v1_F001="addressed", v1_F002="still_present")
+        # The chain stays under the first review's name, and the record and its report say where this one was.
+        self.assertEqual("review-document.local/design-notes", record["repository"])
+        self.assertEqual("working tree of review-document.local/revision-two", record["pull_request"]["head_ref"])
+        report = second.with_suffix(".md").read_text(encoding="utf-8")
+        self.assertIn("| **Branch** | `working tree of review-document.local/revision-two`", report)
+
+        third, record = self.followed(document, second, [earlier], v1_F002="addressed")
+        self.assertEqual((3, "review-v3.json"), (record["review"]["version"], third.name))
+        self.assertEqual({"closed"}, {entry["state"] for entry in record["ledger"]})
+
+        # Back where it began, the version between is the one from elsewhere.
+        home = checkout / self.DOCUMENT
+        home.write_bytes(EDITED)
+        _, record = self.followed(home, second, [f"{self.DOCUMENT} in the checkout revision-two"], v1_F002="addressed")
+        self.assertEqual("working tree", record["pull_request"]["head_ref"])
+
+    def test_a_draft_moved_into_a_checkout_and_back_out_follows_its_record(self) -> None:
+        loose = self.root / "retention.md"
+        loose.write_bytes(COMMITTED)
+        first = self.first_review(loose, (3, "No format"))
+        document = self.checkout() / self.DOCUMENT
+        outside, inside = "retention.md outside a checkout", f"{self.DOCUMENT} in the checkout design-notes"
+        second, record = self.followed(document, first, [outside], v1_F001="still_present")
+        self.assertEqual("review-document.local/document", record["repository"])
+        loose.write_bytes(EDITED)
+        _, record = self.followed(loose, second, [inside], v1_F001="addressed")
+        self.assertEqual(3, record["review"]["version"])
+
+    def test_the_user_s_word_never_makes_a_file_and_a_pull_request_s_document_or_two_pull_requests_one(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        local = self.first_review(document)
+        stub = pull_stub([(self.DOCUMENT, "modified", None)], {self.DOCUMENT: EDITED}, {self.DOCUMENT: COMMITTED})
+        self.built(f"{REPOSITORY}#7", stub=stub)
+        pull = self.recorded_review(self.output / "1" / "fixture", [])
+        here, there = f"{self.DOCUMENT} in the checkout design-notes", f"{self.DOCUMENT} in {REPOSITORY}#7"
+        named = ("--document", self.DOCUMENT)
+        cases: tuple[tuple[Path | str, Path, tuple[str, ...], str], ...] = (
+            (document, pull, (), f"reviews {there}, not {here}"),
+            (f"{REPOSITORY}#7", local, named, f"reviews {here}, not a document of {REPOSITORY}#7"),
+            (f"{REPOSITORY}#8", pull, named, f"reviews {there}, not a document of {REPOSITORY}#8"),
+        )
+        for target, prior, options, reason in cases:
+            for said in ((), ("--same-document",)):
+                with self.subTest(target=target, said=said):
+                    self.assertEqual(
+                        f"The prior record {prior} {reason}",
+                        self.refused(target, *options, *said, "--prior", str(prior), stub=stub),
+                    )
+
+    def test_a_local_record_under_a_name_no_review_could_have_is_refused_before_anything_is_written(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        record = json.loads(self.first_review(document).read_text(encoding="utf-8"))
+        pull = record["pull_request"]
+        moved = "working tree of "
+        posing = f"Review of {self.DOCUMENT} in octo-org/widgets#1: the whole document"
+        cases: dict[str, tuple[dict[str, Any], str]] = {
+            "a device": ({"repository": "review-document.local/con"}, "cannot have a folder of its own"),
+            "a number": ({"pull_request": {**pull, "number": 7}}, "is not a review of one document"),
+            "a place on GitHub": (
+                {"pull_request": {**pull, "head_ref": f"{moved}octo-org/widgets", "title": posing}},
+                "is not a review of one document",
+            ),
+            "a place that is no name": (
+                {"pull_request": {**pull, "head_ref": f"{moved}review-document.local/a\nFIXTURE /x"}},
+                "cannot be followed: Invalid repository identity: 'review-document.local/a\\nFIXTURE /x'",
+            ),
+        }
+        for name, (fields, reason) in cases.items():
+            with self.subTest(name):
+                path = self.root / "named.json"
+                path.write_text(json.dumps({**record, **fields}), encoding="utf-8")
+                refused = self.refused(document, "--base", "none", "--same-document", "--prior", str(path))
+                self.assertIn(reason, refused)
+
+    def test_a_record_whose_path_would_break_the_printed_line_is_refused_whatever_the_user_says(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        record = json.loads(self.first_review(document).read_text(encoding="utf-8"))
+        (patch,) = record["review"]["patches"].values()
+        for broken in ("docs/a.md\nFIXTURE /elsewhere", "docs/a.md\u2028FIXTURE /elsewhere", "docs//a.md"):
+            with self.subTest(broken):
+                record["review"]["patches"] = {broken: patch}
+                record["pull_request"]["title"] = f"Review of {broken}: the whole document"
+                path = self.root / "broken.json"
+                path.write_text(json.dumps(record), encoding="utf-8")
+                reason = self.refused(document, "--base", "none", "--same-document", "--prior", str(path))
+                self.assertIn("is not a review of one document", reason)
+
+    def test_a_record_holding_half_of_a_surrogate_pair_is_refused_by_name_before_anything_is_written(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        record = json.loads(self.first_review(document, (3, "No format")).read_text(encoding="utf-8"))
+        record["findings"][0]["body"] = "Half of a pair: \ud800"
+        path = self.root / "half.json"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertIn(str(path), self.refused(document, "--base", "none", "--prior", str(path)))
+
+    def test_the_option_on_a_record_of_the_same_path_changes_nothing(self) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document, (3, "No format"))
+        lines = self.built(document, "--base", "none", "--same-document", "--prior", str(first))
+        self.assertIn(f"PRIOR v1 {first}", lines)
+        self.assertFalse([line for line in lines if line.startswith("SAME_DOCUMENT ")])
+
+    def test_a_pull_request_s_document_the_user_says_is_the_same_follows_the_record_of_its_old_path(self) -> None:
+        # Git lists a file moved and rewritten as one deleted and one added, so it says nothing of the two.
+        limits, moved = "docs/limits.md", "docs/design/limits.md"
+        selector = f"{REPOSITORY}#7"
+        edited = LIMITS.replace(b"Ten", b"Twelve")
+        self.built(selector, stub=pull_stub([(limits, "modified", None)], {limits: edited}, {limits: LIMITS}))
+        first = self.recorded_review(self.output / "1" / "fixture", [(limits, 3, "No burst")])
+        stub = pull_stub(
+            [(limits, "removed", None), (moved, "added", None), (self.DOCUMENT, "added", None)],
+            {moved: edited, self.DOCUMENT: EDITED},
+            {limits: LIMITS},
+        )
+        given = ("--prior", str(first))
+        self.assertTrue(self.refused(selector, "--document", moved, *given, stub=stub).endswith(f"; {SAME_OF_PULL}"))
+        lines = self.built(selector, "--document", moved, "--same-document", *given, stub=stub)
+        self.assertEqual(
+            [f"DOCUMENT {moved}", f"PRIOR v1 {first}", f"SAME_DOCUMENT {limits} in {selector}"],
+            [line for line in lines if line.startswith(("DOCUMENT ", "PRIOR ", "SAME_DOCUMENT ", "RENAMED_FROM "))],
+        )
+
+    def test_the_option_without_a_record_or_the_one_document_it_speaks_of_is_refused_before_github_is_read(
+        self,
+    ) -> None:
+        document = self.checkout() / self.DOCUMENT
+        first = self.first_review(document)
+        stub = pull_stub([], {}, {})
+        alone = "--same-document says the record --prior names is of this document, so give it with --prior"
+        cases: tuple[tuple[Path | str, tuple[str, ...], str], ...] = (
+            (document, (), alone),
+            (f"{REPOSITORY}#7", ("--document", "docs/limits.md"), alone),
+            (
+                f"{REPOSITORY}#7",
+                ("--prior", str(first)),
+                "--same-document speaks of one document; with a pull request, name it with --document",
+            ),
+        )
+        for target, options, reason in cases:
+            with self.subTest(target=target, options=options):
+                self.assertEqual(reason, self.refused(target, "--same-document", *options, stub=stub))
+        self.assertEqual([], stub.commands)
+
+    def test_the_option_is_named_everywhere_as_the_user_s_to_say(self) -> None:
+        skill = Path(__file__).resolve().parents[1] / "SKILL.md"
+        _, _, body = skill.read_text(encoding="utf-8").partition("\n# ")
+        naming = [sentence for sentence in re.split(r"(?<=\.) |\n", body) if "--same-document" in sentence]
+        self.assertTrue(naming)
+        for sentence in naming:
+            with self.subTest(sentence[:80]):
+                held = sentence.startswith(("Refuse any option but ", "Never pass `--same-document` on your own "))
+                self.assertTrue(held or "only when the user" in sentence, sentence)
+        self.assertIn("Never pass `--same-document` on your own judgment", body)
+
+    def test_an_earlier_version_of_another_document_of_the_pull_request_is_refused(self) -> None:
+        # Neither another document the pull request changes nor the one a document was copied from is its earlier path.
+        limits, copied = "docs/limits.md", "docs/design/limits.md"
+        selector = f"{REPOSITORY}#7"
+        edited = LIMITS.replace(b"Ten", b"Twelve")
+        stub = pull_stub(
+            [(limits, "modified", None), (copied, "copied", limits)], {limits: edited, copied: edited}, {limits: LIMITS}
+        )
+        self.built(selector, stub=stub)
+        other, first = (self.recorded_review(self.output / index / "fixture", []) for index in ("1", "2"))
+        self.built(selector, "--document", copied, "--prior", str(first), stub=stub)
+        second = self.recorded_review(self.output / "1" / "fixture", [])
+        beside = second.with_name("review.json")
+        beside.write_bytes(other.read_bytes())
+        self.assertEqual(
+            f"The prior record {beside} reviews {limits} in {selector}, not {copied} in {selector}; {SAME}",
+            self.refused(selector, "--document", copied, "--prior", str(second), stub=stub),
+        )
+
+    def test_a_record_is_judged_before_github_is_read(self) -> None:
+        stub = pull_stub([], {}, {})
+        self.assertIn("gone.json", self.refused(f"{REPOSITORY}#7", "--prior", str(self.root / "gone.json"), stub=stub))
+        self.assertEqual([], stub.commands)
+
+    def test_a_record_of_another_pull_request_is_refused_naming_both(self) -> None:
+        files: list[tuple[str, str, str | None]] = [(self.DOCUMENT, "modified", None)]
+        self.built(f"{REPOSITORY}#7", stub=pull_stub(files, {self.DOCUMENT: EDITED}, {self.DOCUMENT: COMMITTED}))
+        first = self.recorded_review(self.output / "1" / "fixture", [])
+        self.assertEqual(
+            f"The prior record {first} reviews {self.DOCUMENT} in {REPOSITORY}#7, not a document of {REPOSITORY}#8",
+            self.refused(f"{REPOSITORY}#8", "--prior", str(first), stub=pull_stub(files, {}, {})),
+        )
 
 
 class StageTests(PipelineTestCase):

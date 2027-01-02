@@ -101,6 +101,7 @@ A new skill follows the convention from the start. The skills written before it 
 | `--root PATH` | The folder to work in, where the first place holds something else |
 | `--runs N` | How many times to run |
 | `--runtime NAME ...` | The agent runtimes to run on |
+| `--same-document` | The earlier review's document is this one, renamed or moved since |
 | `--scenario NAME ...` | The scenarios to run |
 | `--scope CHOICE` | How much a repeated review covers |
 | `--since DATE`, `--since REF` | Where the range starts, a date or a Git reference |
