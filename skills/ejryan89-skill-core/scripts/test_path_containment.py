@@ -765,7 +765,7 @@ class RelativeWithinTests(unittest.TestCase):
 
     def test_which_parts_lie_below_the_tree_comes_from_the_compared_form_never_a_relative_to(self) -> None:
         # A case rule other than the one within compared by can never make the answer raise or disagree. within is
-        # stubbed, since Python 3.11's is_relative_to calls relative_to itself.
+        # stubbed, so only what relative_within does itself is held.
         with (
             mock.patch.object(path_containment, "within", return_value=True),
             mock.patch.object(Path, "relative_to", side_effect=AssertionError("relative_to is never called")),

@@ -223,9 +223,9 @@ WRAPPER = "def add(subparsers, name):\n    subparsers.add_parser(name)\n\n\nadd(
         ('COMMAND: str = "list"\n', {"list"}),
         ('if sys.platform == "win32":\n    COMMAND = "list"\nelse:\n    COMMAND = "show"\n', {"list", "show"}),
         ('try:\n    COMMAND = "list"\nexcept ImportError:\n    pass\n', {"list"}),
+        ('COMMAND = "list"\nCOMMAND, OTHER = "show", x\n', {"list", "show"}),
         # A binding of another form leaves the name unread, never the literal its assignment gives.
         ('COMMAND = "list"\nCOMMAND += "s"\n', set()),
-        ('COMMAND = "list"\nCOMMAND, OTHER = "show", x\n', {"list", "show"}),
         ('COMMAND = "list"\nCOMMAND, OTHER = shown()\n', set()),
         ('def COMMAND() -> None:\n    pass\n\n\nCOMMAND = "list"\n', set()),
         ('COMMAND = "list"\nmatch x:\n    case {**COMMAND}:\n        pass\n', set()),

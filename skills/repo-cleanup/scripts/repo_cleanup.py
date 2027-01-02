@@ -25,10 +25,11 @@ Every command prints one tab-separated fact per line. A confirmation prints `ALR
 branch whose worktree is gone. A sweep leaves both lines out, since nothing is left to do for what is gone.
 
 Exit status:
-  0  every repository was cleaned, or every confirmed deletion ran, was done already, or was preserved
-     because what it named changed since the plan: it moved, its worktree is gone, its commit left the default and
-     remote branches, or a directory no longer holds what the sweep offered; or report printed its summaries, its
-     MAIN_DIFFERS lines, and its closing count
+  0  every repository was cleaned, or every confirmed deletion ran, was done already, was a branch Git calls
+     unmerged, which stays and is reported UNMERGED to confirm with force-delete, or was preserved because what it
+     named changed since the plan: it moved, its worktree is gone, its commit left the default and remote branches,
+     or a directory no longer holds what the sweep offered; or report printed its summaries, its MAIN_DIFFERS lines,
+     and its closing count
   1  something needs the agent: a repository that stopped (DIRTY_MAIN, FETCH_FAILED) or was skipped with an ERROR
      line, a branch or path confirmed that the plan never offered, a deletion or removal Git refused, a deleted
      branch's settings Git could not remove, a confirmed worktree removal that did not happen because what the
@@ -1942,7 +1943,7 @@ def offer_orphan(plan: dict[str, Any], path: str) -> None:
 
 
 def tree_digest(directory: Path) -> str:
-    """The SHA-256 of what a directory holds, judged by each entry's metadata and never its content: a folder by its
+    """The SHA-256 of what a directory holds, judged by each entry's metadata: a folder by its
     path and file number, and anything else, a link included, by its path, mode, size, modification time, and file
     number. No link is followed. A `.DS_Store` Finder wrote and a folder's own times are left out, since opening a
     folder in Finder changes both, and so is `st_ctime`, which on macOS and Linux moves when a hard link to the same

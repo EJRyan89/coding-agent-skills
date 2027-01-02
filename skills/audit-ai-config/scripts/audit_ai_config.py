@@ -735,7 +735,7 @@ def is_redirecting_agents_md(content: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Check 1: Inventory
+# Inventory
 # ---------------------------------------------------------------------------
 
 # The project configuration Copilot CLI's pages say it loads beside its instructions, agents, skills, and .github MCP
@@ -2316,7 +2316,7 @@ def check_scope_and_roles(root: Path, manifest: dict[str, Any]) -> tuple[str, li
 
 
 # ---------------------------------------------------------------------------
-# Check 2: Authority classification
+# Authority classification
 # ---------------------------------------------------------------------------
 
 
@@ -2616,7 +2616,7 @@ def classify_authority(root: Path) -> tuple[str, dict[str, Any], list[Finding]]:
 
 
 # ---------------------------------------------------------------------------
-# Check 3: Parity validation
+# Parity validation
 # ---------------------------------------------------------------------------
 
 DEFAULT_COPILOT_SECTIONS: list[str] = [
@@ -2804,7 +2804,7 @@ def check_parity(
 
 
 # ---------------------------------------------------------------------------
-# Check 4: Orphan detection
+# Orphan detection
 # ---------------------------------------------------------------------------
 
 
@@ -2865,7 +2865,7 @@ def check_orphans(root: Path, manifest: dict[str, Any] | None = None) -> list[Fi
 
 
 # ---------------------------------------------------------------------------
-# Check 5: MCP configuration
+# MCP configuration
 # ---------------------------------------------------------------------------
 
 
@@ -3361,7 +3361,7 @@ def check_mcp(root: Path, manifest: dict[str, Any]) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Check 6: Instruction layering
+# Instruction layering
 # ---------------------------------------------------------------------------
 
 
@@ -6042,7 +6042,7 @@ def _prefix_rule_problems(call: ast.Call) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# Check 14: Copilot CLI hooks
+# Copilot CLI hooks
 # ---------------------------------------------------------------------------
 
 # Hook events: the table of "every supported event", each with the PascalCase name a heading or the Claude-format
@@ -6326,7 +6326,7 @@ def _copilot_matcher_problems(rules: HookRules, event: str, matcher: object) -> 
 
 
 # ---------------------------------------------------------------------------
-# Check 7: Behavioral constraints
+# Behavioral constraints
 # ---------------------------------------------------------------------------
 
 QUALITY_GATE_PATTERNS = (
@@ -6400,7 +6400,7 @@ def check_behavioral_constraints(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Check 8: Ownership tracking
+# Ownership tracking
 # ---------------------------------------------------------------------------
 
 
@@ -6432,7 +6432,7 @@ def check_ownership(
 
 
 # ---------------------------------------------------------------------------
-# Check 9: User-authored collisions
+# User-authored collisions
 # ---------------------------------------------------------------------------
 
 

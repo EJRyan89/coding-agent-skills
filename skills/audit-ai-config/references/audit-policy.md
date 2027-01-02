@@ -52,11 +52,11 @@ Independent signals:
 | Classification | Criteria |
 |---|---|
 | **Conforming** | Signal 1 alone, or two or more of signals 2 to 5 |
-| **Alternative** | The manifest names a canonical source other than `CLAUDE.md` |
+| **Alternative** | The manifest holds `generatedBy` and names a canonical source other than `CLAUDE.md` |
 | **Ambiguous** | Exactly one of signals 2 to 5 |
 | **Unconfigured** | No signals |
 
-A malformed or non-object manifest is a `WARNING` and is not a signal; a structurally valid manifest that fails schema validation produces `ERROR` findings.
+A malformed or non-object manifest is a `WARNING` and is not a signal; one with no `generatedBy` or no `canonicalSource` is not a signal either, and no finding says so; a structurally valid manifest that fails schema validation produces `ERROR` findings.
 
 **Why**: Prevents false drift reports on repositories that do not use `CLAUDE.md` as canonical. Ordinary user-authored `AGENTS.md` or Copilot instructions are not drift unless the repository is conforming.
 

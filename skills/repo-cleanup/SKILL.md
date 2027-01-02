@@ -18,7 +18,7 @@ Pass the user's argument as the target, or omit it to sweep every repository:
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/repo_cleanup.py" sweep --repos-root "{{REPOS_ROOT}}" --regenerable="{{REPO_CLEANUP_REGENERABLE}}" --regenerable-files="{{REPO_CLEANUP_REGENERABLE_FILES}}" --protected="{{REPO_CLEANUP_PROTECTED}}" "<target>"
 ```
 
-A single line `FAILED <reason>` (for example, the GitHub CLI is not signed in) means nothing ran and nothing was created: report it and stop. Otherwise it first prints `PLANS <directory>`, the new temporary directory that holds each repository's plan file, then the `POLICY`, `ADDED`, and `REFUSED_ENTRY` lines Step 5 shows, then one block per repository, starting with `REPO <path> <state>`, then `PLAN <plan file>` once a plan was applied, then only the lines that need you, and ends with `SWEPT <n>` and a count per state. Act on the blocks, not the exit status.
+A single line `FAILED <reason>` (for example, the GitHub CLI is not signed in) means no repository was cleaned and no plan was created: report it and stop. Otherwise it first prints `PLANS <directory>`, the new temporary directory that holds each repository's plan file, then the `POLICY`, `ADDED`, and `REFUSED_ENTRY` lines Step 5 shows, then one block per repository, starting with `REPO <path> <state>`, then `PLAN <plan file>` once a plan was applied, then only the lines that need you, and ends with `SWEPT <n>` and a count per state. Act on the blocks, not the exit status.
 
 ## 2. Each repository's state
 

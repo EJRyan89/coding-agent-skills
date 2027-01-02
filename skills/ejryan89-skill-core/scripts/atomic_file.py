@@ -187,11 +187,12 @@ def refuse_uncreatable(path: Path) -> None:
 def refuse_unwritable(path: Path, *, follow_link: bool = True) -> None:
     """Raise what a replace of `path` would meet only when it writes, so a command whose work ends in that write asks
     this before the work: a read-only file, a folder in the file's place, or a folder that takes no new file, the
-    nearest one there where the file's own is still to be made. Each is raised as an OSError naming the path. A link
-    at `path` is judged as a replace that takes its place meets it, so for a file the user names or keeps, which may be
-    one, the file replaced_file answers is what to ask about; `follow_link` is what that replace gives replace_bytes.
-    It makes no folder, and changes nothing but refuse_uncreatable's probe, made and removed. Its stated limit is
-    refuse_uncreatable's: a refusal no probe can foresee, such as a full disk, is still the replace's to raise."""
+    nearest one there where the file's own is still to be made. Each is raised as an OSError naming the path, or the
+    first folder still to be made above it where that is what cannot be. A link at `path` is judged as a replace that
+    takes its place meets it, so for a file the user names or keeps, which may be one, the file replaced_file answers is
+    what to ask about; `follow_link` is what that replace gives replace_bytes. It makes no folder, and changes nothing
+    but refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can
+    foresee, such as a full disk, is still the replace's to raise."""
     entry = own_entry(path)
     if entry is not None:
         _refuse_read_only(path, entry, follow_link=follow_link)
@@ -232,9 +233,10 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
     """Raise what a replace_tracked of `root / relative` would meet only when its turn came, so a caller that replaces
     several tracked files asks this of each before it changes the first: a link at a folder on the way, a read-only
     file, a folder in the file's place, or a folder that takes no new file, the nearest one there where the file's own
-    is still to be made. Each is raised as an OSError naming the path. A link at the file's own path, to a read-only
-    file, to a folder, or to nothing included, is no refusal, since the replace takes its place, except that Windows
-    never replaces a link made to a folder, so one is refused there as a folder is. It changes nothing but
+    is still to be made. Each is raised as an OSError: for a link on the way, refuse_linked_folders' own, naming that
+    link, and for the rest, one naming what refuse_unwritable names. A link at the file's own path, to a read-only file,
+    to a folder, or to nothing included, is no refusal, since the replace takes its place, except that Windows never
+    replaces a link made to a folder, so one is refused there as a folder is. It changes nothing but
     refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can
     foresee, such as one another process makes after it, is still the replace's to raise."""
     refuse_linked_folders(root, relative)
@@ -591,7 +593,7 @@ def create_exclusive(target: Path, flags: int, *, mode: int = 0o600) -> int:
     `os.O_RDWR`, with any others the caller needs) and in binary, as Python's own open opens a file, so Windows turns no
     line feed written through it into a carriage return and line feed; return its descriptor, or raise FileExistsError
     where any entry is. It is the one exclusive create of a new file that never makes a file where a link at `target`
-    leads, which `create_bytes`'s reservation, `file_lock`'s open, and the deployer's `fsops.write_file` share.
+    leads.
 
     The entry is looked for first, without following a link: Windows' exclusive create follows a link at `target`,
     making the file where it leads, even where it leads nowhere, as a test pins on Windows; Linux and macOS refuse any

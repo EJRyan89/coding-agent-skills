@@ -418,7 +418,8 @@ are otherwise as they are for one run:
                                                   tables cannot be read, or the home cannot be made, as in a
                                                   temporary directory another account could rename; or, last, in
                                                   place of WROTE, after the run was judged and its home kept, the
-                                                  results file, read again then, cannot be read or written
+                                                  results file, read again then, cannot be read or
+                                                  written, or changed after that read
 A run then prints, between a `CITATION BEGIN` and a `CITATION END` line, the Markdown a pull request's Validation
 section cites it with: the command, a table with one row per scenario and one column per model, each cell the
 expectations passed of those checked over every run, followed over several runs by `(<passed>/<runs> runs)`, the
@@ -445,8 +446,8 @@ is removed, the run keeps the home while it samples one: `REMOVED` then never fo
 `--sample-read agrees` or `--sample-read disagrees`, given with the skill alone, runs nothing: it marks the skill's
 unread samples row with the reading, `agrees` when the transcript shows what each verdict of that run says, and prints
 `WROTE <file>`, or `FAILED "<reason>"` when the results file cannot be read, has no row of the skill, the row was
-already read, or the file cannot be written. A model none of whose reviewers ran, and of which the skill has no row,
-is written in the results file as not run with a fixed
+already read, or the file changed after this read it or cannot be written. A model none of whose reviewers ran, and of
+which the skill has no row, is written in the results file as not run with a fixed
 phrase for its first reason, such as `timed out after 1800 seconds` or `denied 2 commands`, which names no path of the
 machine; the FAIL lines and the transcript keep the whole reason. --write reads the results table strictly before any
 run: the header, its separator, then rows of the header's columns, each naming a skill, and nothing else between the

@@ -462,7 +462,7 @@ def test_a_line_s_code_spans_are_read_with_work_in_proportion_to_it(
     assert_reads_per_character(code_spans, shape(large), SPAN_READ_PER_CHARACTER, [markdown_sections, text_lines])
 
 
-class HtmlCommentTests(unittest.TestCase):
+class ProseCodeSpanTests(unittest.TestCase):
     def test_prose_spans_skip_every_code_block_and_keep_the_line_index(self) -> None:
         text = "Run `a`.\n```bash\n`b`\n```\n> ~~~sh\n> `c`\n> ~~~\n    ```\n    `d`\n    ```\nthen `e`"
         self.assertEqual([(0, "a"), (10, "e")], prose_code_spans(text.split("\n")))

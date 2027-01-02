@@ -91,7 +91,7 @@ For a `GATE runtime-canary` line, run the `runtime-canary` repository skill for 
 
 For a `GATE evaluate-skill <name> if-prompt` line, decide whether the change touches that skill's prompt, model guidance, or reviewer instructions; when it does, also run the `evaluate-skill` repository skill for it, and commit the result it writes to `docs/skill-evaluations.md`. A gap the change makes, such as a line a script newly prints that the `SKILL.md` does not name, is fixed in this pull request even when fixing it owes this run or an audit; never file it as a follow-up to spare a gate ("Pull requests" in `docs/implementing-changes.md`).
 
-A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the skill's description, all the model reads when deciding whether to start it, is new or changed. Before the pull request, run the `evaluate-skill` repository skill for that skill, which runs its trigger scenario, and commit and cite its result the same way.
+A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the skill's description is new or changed. Before the pull request, run the `evaluate-skill` repository skill for that skill, which runs its trigger scenario, and commit and cite its result the same way.
 
 ## 6. Audit the cost
 

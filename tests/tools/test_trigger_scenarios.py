@@ -2,7 +2,7 @@
 each loads and judges a stub record, and the ones written from a description ask what it names. No model is called.
 
 It reads the SKILL.md files job_selection's CHANGE_REACHES adds it for, apart from tests/tools/test_skill_evals.py, one
-of the longest suites, so a change to a description runs these tests alone."""
+of the longest suites, so a change to a description does not run that suite."""
 
 from __future__ import annotations
 
