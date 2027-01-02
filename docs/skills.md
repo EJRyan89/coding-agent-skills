@@ -24,7 +24,7 @@ When a required argument is missing, a skill asks for it rather than guessing.
 | `draft\|final` | One of these words |
 | `owner/repo ...` | Repeatable |
 
-The skills are being brought to one convention for their arguments, which [Arguments](adding-a-skill.md#arguments) states. Until a skill is, its syntax may still write a value you supply another way, such as `<SkillName>` or `repository path`, and its own section below says what it takes.
+The skills are being brought to one convention for their arguments, which [Arguments](adding-a-skill.md#arguments) states. Until a skill is, its syntax may still write a value you supply another way, such as `<SkillName>` or `repository path`, and a choice of words with spaces or in angle brackets, such as `[--channel release | main]`. Its own section below says what it takes.
 
 ## Summary
 
