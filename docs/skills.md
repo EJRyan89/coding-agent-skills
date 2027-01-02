@@ -426,7 +426,7 @@ Each reviewer role runs as a subagent. The session works each role itself, one a
 
 It runs fully only in Claude Code; [Runtime support](#runtime-support) says what it lacks in Codex and Copilot CLI, and how reviewers run in each.
 
-`--force` reviews heads that already have a review. A review never posts to GitHub. Asked to post findings you choose, the skill drafts them as one pending review, which only you see until you submit it on GitHub, shows you the drafts, and posts them only on your yes; [Posting findings](code-review-operations.md#posting-findings) says what it refuses. It keeps its working files, such as a batch's list of pull requests and the list of its runs, in new temporary directories, never in a skill directory. [Code-review operations](code-review-operations.md) covers the configuration and the records it writes.
+`--force` reviews heads that already have a review. A second review of an unchanged head mostly repeats the first one's findings, so it is seldom worth its price. A review never posts to GitHub. Asked to post findings you choose, the skill drafts them as one pending review, which only you see until you submit it on GitHub, shows you the drafts, and posts them only on your yes; [Posting findings](code-review-operations.md#posting-findings) says what it refuses. It keeps its working files, such as a batch's list of pull requests and the list of its runs, in new temporary directories, never in a skill directory. [Code-review operations](code-review-operations.md) covers the configuration and the records it writes.
 
 ```text
 /review-prs --repository-set team
