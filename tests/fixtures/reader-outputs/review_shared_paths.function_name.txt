@@ -297,6 +297,60 @@ no name
 "cancelOrder"
 == JavaScript, cut: export const cancelOrder = async (
 "cancelOrder"
+== JavaScript: const cancelOrder = order => {
+"cancelOrder"
+== JavaScript: const cancelOrder = async order => {
+"cancelOrder"
+== JavaScript: const cancelOrder = function (order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = function (
+"cancelOrder"
+== JavaScript: const cancelOrder = async function (order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = async function (
+"cancelOrder"
+== JavaScript: const cancelOrder = function* (order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = function* (
+"cancelOrder"
+== JavaScript: const cancelOrder = function cancel(order) {
+"cancelOrder"
+== JavaScript, cut: const cancelOrder = function cancel(
+"cancelOrder"
+== JavaScript: exports.cancelOrder = async (order) => {
+"cancelOrder"
+== JavaScript, cut: exports.cancelOrder = async (
+"cancelOrder"
+== JavaScript: exports.cancelOrder = function (order) {
+"cancelOrder"
+== JavaScript, cut: exports.cancelOrder = function (
+"cancelOrder"
+== JavaScript: module.exports = function cancelOrder(order) {
+"cancelOrder"
+== JavaScript, cut: module.exports = function cancelOrder(
+"cancelOrder"
+== JavaScript: Gate.prototype.cancelOrder = function (order) {
+"cancelOrder"
+== JavaScript, cut: Gate.prototype.cancelOrder = function (
+"cancelOrder"
+== JavaScript: cancelOrder = (order) => {
+"cancelOrder"
+== JavaScript, cut: cancelOrder = (
+no name
+== JavaScript: static cancelOrder = async order => {
+"cancelOrder"
+== JavaScript: #cancelOrder = (order) => {
+"cancelOrder"
+== JavaScript, cut: #cancelOrder = (
+no name
+== JavaScript: cancelOrder: function (order) {
+"cancelOrder"
+== JavaScript, cut: cancelOrder: function (
+"cancelOrder"
+== JavaScript: cancelOrder: async (order) => {
+"cancelOrder"
+== JavaScript, cut: cancelOrder: async (
+"cancelOrder"
 == TypeScript: export async function cancelOrder<T>(order: T): Promise<T> {
 "cancelOrder"
 == TypeScript, cut: export async function cancelOrder<T>(
@@ -324,10 +378,22 @@ no name
 == TypeScript: export const cancelOrder: Handler = async (order) => {
 "cancelOrder"
 == TypeScript, cut: export const cancelOrder: Handler = async (
-no name
+"cancelOrder"
 == TypeScript: const cancelOrder = (order: Order): order is Open => true;
 "cancelOrder"
 == TypeScript, cut: const cancelOrder = (
+"cancelOrder"
+== TypeScript: const cancelOrder: (order: Order) => void = (order) => {
+"cancelOrder"
+== TypeScript, cut: const cancelOrder: (
+no name
+== TypeScript: private readonly cancelOrder: Handler<Order, void> = async (order) => {
+"cancelOrder"
+== TypeScript, cut: private readonly cancelOrder: Handler<Order, void> = async (
+"cancelOrder"
+== TypeScript: const cancelOrder = function <T>(order: T) {
+"cancelOrder"
+== TypeScript, cut: const cancelOrder = function <T>(
 "cancelOrder"
 == Python: def cancel_order(order: Order) -> bool:
 "cancel_order"
@@ -597,6 +663,26 @@ no name
 no name
 == a statement, cut: const total = (
 "total"
+== a statement: const total = (a || b).filter((item) => item);
+no name
+== a statement: const total = (() => {
+no name
+== a statement: const total = items.map(item => {
+no name
+== a statement, cut: const total = items.map(
+no name
+== a statement: module.exports = (order) => {
+no name
+== a statement, cut: module.exports = (
+no name
+== a statement: export default async (order) => {
+no name
+== a statement, cut: export default async (
+no name
+== a statement: handlers[key] = (event) => {
+no name
+== a statement, cut: handlers[key] = (
+no name
 == a statement: TOTALS = (
 no name
 == a statement: from orders import (

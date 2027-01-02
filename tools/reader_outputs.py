@@ -514,6 +514,21 @@ set cancelOrder(order) {
 #cancelOrder(order) {
 const cancelOrder = (order) => {
 export const cancelOrder = async ({ id }) => {
+const cancelOrder = order => {
+const cancelOrder = async order => {
+const cancelOrder = function (order) {
+const cancelOrder = async function (order) {
+const cancelOrder = function* (order) {
+const cancelOrder = function cancel(order) {
+exports.cancelOrder = async (order) => {
+exports.cancelOrder = function (order) {
+module.exports = function cancelOrder(order) {
+Gate.prototype.cancelOrder = function (order) {
+cancelOrder = (order) => {
+static cancelOrder = async order => {
+#cancelOrder = (order) => {
+cancelOrder: function (order) {
+cancelOrder: async (order) => {
 == TypeScript
 export async function cancelOrder<T>(order: T): Promise<T> {
 private async cancelOrder<T>(order: T): Promise<T> {
@@ -523,6 +538,9 @@ cancelOrder?(order: Order): void;
 const cancelOrder = <T,>(order: T): T => order;
 export const cancelOrder: Handler = async (order) => {
 const cancelOrder = (order: Order): order is Open => true;
+const cancelOrder: (order: Order) => void = (order) => {
+private readonly cancelOrder: Handler<Order, void> = async (order) => {
+const cancelOrder = function <T>(order: T) {
 == Python
 def cancel_order(order: Order) -> bool:
 async def cancel_order(*orders, **options):
@@ -608,6 +626,12 @@ return total(items)
 console.log(total)
 const total = sum(items);
 const total = (a + b) / 2;
+const total = (a || b).filter((item) => item);
+const total = (() => {
+const total = items.map(item => {
+module.exports = (order) => {
+export default async (order) => {
+handlers[key] = (event) => {
 TOTALS = (
 from orders import (
 import (

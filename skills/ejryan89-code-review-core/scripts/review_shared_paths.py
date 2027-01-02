@@ -84,7 +84,19 @@ WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # function's keyword, such as Python's `def export(`, it is a name.
 RESERVED = frozenset(
     {
-        *("abstract", "const", "export", "extern", "import", "internal", "let", "override", "private", "protected"),
+        *(
+            "abstract",
+            "const",
+            "default",
+            "export",
+            "extern",
+            "import",
+            "internal",
+            "let",
+            "override",
+            "private",
+            "protected",
+        ),
         *("public", "readonly", "sealed", "static", "unsafe", "var", "virtual", "param", "Param"),
         *("AND", "AS", "BY", "EXISTS", "FROM", "IN", "KEY", "NOT", "ON", "OR", "TABLE", "VALUES", "WHERE"),
     }
@@ -113,11 +125,11 @@ SQL_ROUTINE = re.compile(
     rf"(?:FUNCTION|PROC|PROCEDURE|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?{ROUTINE_NAME}(?=[\s(;]|\Z)",
     re.IGNORECASE,
 )
-# A header that opens with a routine's kind, past JavaScript's modifiers or what it assigns the function to, Pascal's
-# `class`, or Fortran's type with an argument, and past the outputs MATLAB writes before the name. What follows the name
-# tells a declaration from prose about a function.
+# A header that opens with a routine's kind, past JavaScript's modifiers, Pascal's `class`, or Fortran's type with an
+# argument, and past the outputs MATLAB writes before the name. What follows the name tells a declaration from prose
+# about a function.
 ROUTINE = re.compile(
-    r"(?:class\s+|(?:(?:async|declare|default|export)\s+)+|(?:(?:const|let|var)\s+)?[\w$.]++\s*=\s*(?:async\s+)?"
+    r"(?:class\s+|(?:(?:async|declare|default|export)\s+)+"
     r"|(?:\w+\s+)*?(?:character|class|complex|integer|logical|real|type)\s*\([^()]*\)\s*(?:\w+\s+)*?)?"
     r"(?:FILTER|FUNCTION|PROC|PROCEDURE)\s+(?:(?:\w+|\[[^\]]*\])\s*=\s*(?=\w))?"
     rf"{ROUTINE_NAME}\s*(?:\Z|[({{;:<#%]|(?<=\s)(?:--?\w|(?:AS|IS|RETURN)\b))",
@@ -133,12 +145,27 @@ GIT_HEADER_BYTES = 80
 DECLARATION = re.compile(
     r"(?:\"[^\"]*\"|::|[\w\s$.@*&?^~#])*?(?<![\w$])\$?(?P<name>[^\W\d]\w*+)(?:[?!]?\s*|(?<=\w)=)\Z"
 )
-# An arrow function a name is given, perhaps with its type, and the same header when its parameters stand on lines of
-# their own or git cut them, which a name with a type does not show and the first parameter does, as a value's group
-# opens the same way.
-ARROW = re.compile(r"[\w\s.@$?]*?\b(?P<name>[^\W\d]\w*+)(?:\s*:[\w\s.]*)?\s*=\s*(?:async\s*)?\Z")
-ARROW_OPENING = re.compile(r"(?:export\s+)?(?:const|let|var)\s[^:]*\Z")
-FIRST_PARAMETER = re.compile(r"\s*(?:\Z|[{\[]|\.{3}|[\w$]+\s*(?:,|\??\s*:|=(?!=)))")
+# A function that a name is given, as JavaScript writes one: the mark that gives it, then the function's keyword, an
+# arrow function's one parameter, or the parenthesis its parameters open with. An object's property is given one by a
+# colon, which a type's member also has, so only `async`, the keyword, or a body tells it.
+ASSIGNED = re.compile(
+    r"=\s*(?:(?:async\s+)?(?P<keyword>function)(?![\w$.])(?:\s*\*?\s*(?P<own>[\w$]++)\s*(?:[(<]|\Z))?"
+    r"|async\s+[\w$]++\s*=?\Z|(?P<waits>async\b\s*)?(?:[\w$]++\s*=>|(?:<[^()]*>\s*)?(?P<opens>\()))"
+)
+PROPERTY = re.compile(
+    r"\$?(?P<name>[^\W\d]\w*+)\s*:\s*(?:(?:async\s+)?function(?![\w$.])|async\s*\(|(?:async\s+)?[\w$]++\s*=>\s*\{"
+    r"|\((?:[^()]|\([^()]*\))*+\)[^=]*=>\s*\{)"
+)
+# What a function is given to: a name, past its modifiers, its decorators, a type before it, what it is a member of, and
+# the targets before it, perhaps with its own type.
+TARGET = re.compile(
+    r"(?:@[\w.$]++(?:\([^()]*\))?\s+)*(?P<words>(?:[\w$]++\s+)*(?:[\w$.]++(?:<[^()=]*>)?[\[\]?]*\s+)?)"
+    r"(?:[\w$.]++\s*=\s*)*(?:[\w$]++\.)*#?\$?(?P<name>[^\W\d]\w*+)[?!]?(?P<type>\s*:(?!:).*)?"
+)
+# The first of an arrow function's parameters, which tells it from a value's group where the parenthesis does not close.
+FIRST_PARAMETER = re.compile(r"\s*(?:\Z|[{\[]|\.{3}|[\w$]+\s*(?:,|\??\s*:|=(?![=>])))")
+# What stands for a module and not a name its callers write, as in `module.exports = (order) => {`.
+MODULE_NAMES = frozenset({"default", "exports"})
 # The declarator of a function pointer, or of a function that returns one, whose name is inside the parentheses, or as
 # much of it as git left, and the type before one that stands on the next line.
 POINTED_TYPE = re.compile(r"\b(?:bool|char|double|float|int|long|short|signed|unsigned|void)\s+\Z")
@@ -264,6 +291,42 @@ def split_at_parenthesis(text: str) -> tuple[str, str | None]:
     return " ".join(before if opened else [*before, text[start:]]), None
 
 
+def opens_an_arrow(text: str, cut: bool, declared: bool) -> bool:
+    """Whether `text`, which follows a parenthesis a value opens with, goes on as an arrow function: its parameters
+    close before an arrow or its return type, or, where the header ends first and a `declared` variable takes the
+    value, the first of them is one."""
+    depth = 1
+    for match in re.finditer(r"[()]", text):
+        depth += 1 if match.group() == "(" else -1
+        if depth == 0 and not (cut and match.end() == len(text)):
+            return re.match(r"\s*(?:=>|:)", text[match.end() :]) is not None
+    return declared and FIRST_PARAMETER.match(text) is not None and (bool(text.strip()) or not cut)
+
+
+def assigned_name(header: str, cut: bool) -> tuple[bool, str | None]:
+    """Whether the header gives a value to a name, and the name when the value is a function. A function's own name is
+    known only inside it, so it counts only where a module takes the function."""
+    value = ASSIGNED.search(header)
+    if value is None:
+        member = PROPERTY.match(header)
+        return member is not None, member["name"] if member is not None else None
+    left = header[: value.start()].rstrip()
+    target = TARGET.fullmatch(left)
+    if target is None:
+        # A default stands past the mark that opens a function's parameters or a template's.
+        return "(" not in left and left.count("<") <= left.count(">"), None
+    if value["opens"]:
+        declared = re.search(r"\b(?:const|let|var)\s", target["words"]) is not None and target["type"] is None
+        if not opens_an_arrow(header[value.end() :], cut, declared or bool(value["waits"])):
+            return FUNCTION_KEYWORD.match(header) is None, None  # Ruby's `def total=(value)` is a method
+    whole = not cut or value.end() < len(header)
+    if TYPE_HEADER.search(target["words"] + "x") or NOT_A_DECLARATION.search(target["words"] + "x"):
+        return True, None
+    if target["name"] in MODULE_NAMES:
+        return True, value["own"] if whole else None
+    return True, target["name"] if whole or value["keyword"] is None or value["own"] else None
+
+
 def declared_name(header: str, cut: bool) -> str | None:
     """The function a header names before its parameters, past a specifier's argument, a returned tuple, and a Go
     method's receiver; None when what stands before them does not read as a function's declaration, or when git may have
@@ -277,12 +340,8 @@ def declared_name(header: str, cut: bool) -> str | None:
         return None
     if POINTER.match(rest) and not FUNCTION_KEYWORD.search(before):  # Python's `def total(*items` is no pointer
         return None
-    if not rest.strip() and (POINTED_TYPE.search(before) or (cut and before[-1:] in {" ", "="})):
-        return None  # a function pointer's declarator, or a value's group, may follow
-    arrow = ARROW.match(before)
-    opens = ARROW_OPENING.match(before) and FIRST_PARAMETER.match(rest) and ")" not in rest
-    if arrow is not None and ("=>" in rest or opens):
-        return arrow["name"]
+    if not rest.strip() and (POINTED_TYPE.search(before) or (cut and before[-1:].isspace())):
+        return None  # a function pointer's declarator may follow
     declaration = DECLARATION.match(before)
     return declaration["name"] if declaration is not None else None
 
@@ -300,7 +359,8 @@ def function_name(header: str) -> str | None:
     if routine is not None:
         name = None if cut and routine.end("name") == len(header) else routine["name"]
     elif not SQL_STATEMENT.match(header):
-        name = declared_name(header, cut)
+        assigned, name = assigned_name(header, cut)
+        name = name if assigned else declared_name(header, cut)
     if name is None or name.casefold() in NOT_A_NAME or len(name) > MAX_NAME_CHARACTERS:
         return None
     return None if name in RESERVED and not FUNCTION_KEYWORD.search(header) else name

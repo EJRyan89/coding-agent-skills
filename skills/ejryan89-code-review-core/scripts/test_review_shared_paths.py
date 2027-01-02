@@ -328,9 +328,9 @@ def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: s
         ("proc foo {order} {", "foo"),
         ("export declare async function cancel<Order extends { id: number; op", "cancel"),
         ("export default function cancel<Order extends { id: number; op", "cancel"),
-        ("var cancel = function cancelOrder(order) {", "cancelOrder"),
-        ("const cancel = async function cancelOrder(order) {", "cancelOrder"),
-        ("Gate.prototype.cancel = function cancelOrder(order) {", "cancelOrder"),
+        ("var cancel = function cancelOrder(order) {", "cancel"),
+        ("const cancel = async function cancelOrder(order) {", "cancel"),
+        ("Gate.prototype.cancel = function cancelOrder(order) {", "cancel"),
         ("recursive integer(kind=8) function total(n)", "total"),
         *(
             (f"{kind}(kind=8) pure function total(n)", "total")
@@ -385,7 +385,7 @@ def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: s
         ("total (", "total"),
         ("let total = (order, count", "total"),
         ("var total = (order, count", "total"),
-        ("let sum = function total(items) {", "total"),
+        ("let sum = function total(items) {", "sum"),
         ("CREATE PROC total", "total"),
         ("ALTER PROCEDURE dbo.total @id int", "total"),
         ("public Cooperator total(int id)", "total"),
@@ -502,7 +502,55 @@ def test_a_header_that_reads_as_no_declaration_of_a_function_names_none(header: 
 
 
 # A header of each form that names a function, the name's place marked, and one that names none.
+# What JavaScript and TypeScript give a function to: a variable, a member, a class's field, and a chain of targets, each
+# perhaps with a type; and each way they write the function.
+FUNCTION_TARGETS = (
+    "const {}",
+    "let {}",
+    "export const {}",
+    "const {}: Handler",
+    "const {}: (order: Order) => void",
+    "{}",
+    "exports.{}",
+    "module.exports.{}",
+    "Gate.prototype.{}",
+    "this.{}",
+    "exports.close = exports.{}",
+    "static {}",
+    "private readonly {}: Handler<Order, void>",
+    "#{}",
+    "@bound {}",
+    "@debounce(10) {}",
+)
+FUNCTION_VALUES = (
+    "order => {",
+    "async order => {",
+    "_ => 1;",
+    "$order => {",
+    "() => {",
+    "async () => {",
+    "(order) =>",
+    "async (order) => {",
+    "({ id }, [first], ...rest) => {",
+    "(order = (1 + 2), done: (id: number) => void) => {",
+    "(order): order is Open => {",
+    "<T>(order: T) => {",
+    "async <T,>(order: T): Promise<T> => {",
+    "function (order) {",
+    "function(order) {",
+    "async function (order) {",
+    "function* (order) {",
+    "function *(order) {",
+    "async function* (order) {",
+    "function <T>(order: T) {",
+    "function cancelOrder(order) {",
+    "async function cancelOrder(order) {",
+    "function* cancelOrder(order) {",
+)
 CUT_HEADERS = (
+    "export const {} = async order => {{ await close(order); return order.total + order.tax; }};",
+    "export const {} = function cancelOrder(order, count) {{ return order.total + count; }};",
+    "export const {} = (order, count = (1 + 2)) => {{ return order.total + count; }};",
     "public async Task<Dictionary<string, (int Id, string Name)>> {}(string key, int count)",
     "private static (string Region, int Count) {}(IEnumerable<string> names, int count)",
     "export template <class T> requires (sizeof(T) > 4) T {}(T value, int count)",
@@ -520,6 +568,10 @@ CUT_HEADERS = (
     "create or replace function shop.{}(id int, count int) returns int",
 )
 NAMELESS_CUT_HEADERS = (
+    "const total{} = functionName(order, count) + orderTotals.reduce(add, 0);",
+    "const total{} = (() => {{ return order.total + order.tax; }})();",
+    "const total{} = asyncTotals(order, count) + orderTotals.reduce(add, 0);",
+    "module.exports = ({}) => {{ return order.total + order.tax; }};",
     "static int (*{})(const char *name, int count);",
     "static Order{} (*handler)(const char *name, int count);",
     "export const total{} = (basePrice + surcharge) * rate;",
@@ -537,6 +589,88 @@ def cuts(header: str) -> list[tuple[str, str]]:
     places, each with the name."""
     names = ["cancel" + "x" * extra for extra in range(75)]
     return [(header.format(name).encode()[:80].decode().strip(), name) for name in names]
+
+
+@pytest.mark.parametrize("value", FUNCTION_VALUES)
+@pytest.mark.parametrize("target", FUNCTION_TARGETS)
+def test_a_function_a_name_is_given_is_named_as_its_callers_name_it(target: str, value: str) -> None:
+    assert review_shared_paths.function_name(f"{target.format('cancel')} = {value}") == "cancel"
+
+
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        # A module takes the function, which keeps the name it has, if any.
+        ("module.exports = function total(items) {", "total"),
+        ("exports = module.exports = async function total(items) {", "total"),
+        ("exports.default = function total(items) {", "total"),
+        ("module.exports = function (items) {", None),
+        ("module.exports = (items) => {", None),
+        ("module.exports = items => {", None),
+        ("exports.default = async (items) => {", None),
+        # An object's property, which a type's member, without a body, is not.
+        ("total: function (items) {", "total"),
+        ("total: async function* (items) {", "total"),
+        ("total: async (items) => {", "total"),
+        ("total: async items => {", "total"),
+        ("total: items => {", "total"),
+        ("total: (items, done = (a) => a) => {", "total"),
+        ("total: (items: Item[]) => void;", None),
+        ("total: items.map((item) => {", None),
+        ("total: functions(items)", None),
+        ("const total = async items", "total"),
+        # Another language's function without a name, or its lambda.
+        ("M.total = function(items)", "total"),
+        ("local total = function(items)", "total"),
+        ("$total = function ($items) {", "total"),
+        ("let rec total = function", "total"),
+        ("Func<int, int>[] total = x => x + 1;", "total"),
+        ("Handler? total = x => x + 1;", "total"),
+        ("Func<int, int> total = x => x + 1;", "total"),
+        ("val total = (x: Int) => x + 1", "total"),
+        ("lazy val total: Int => Int = (x: Int) => x + 1", "total"),
+        # A value whose first parenthesis, arrow, or function is no function the name is given.
+        ("const total = (a || b).filter((item) => item);", None),
+        ("const total = (await load()).map((item) => {", None),
+        ("const total = (() => {", None),
+        ("const total = (async () => {", None),
+        ("const total = (function () {", None),
+        ("const total = await (async () => {", None),
+        ("const total = (price + tax) * ((rate) => rate)(1);", None),
+        ("const total = (price), rate = (tax) => {", None),
+        ("const total=(price||tax).map((item)=>item)", None),
+        ("const total = items.map(item => {", None),
+        ("const total = a >= b;", None),
+        ("const total = functions(a);", None),
+        ("const total = asyncMap(a, b => c);", None),
+        ("const total = class { run = (a) => {", None),
+        ("total == (a) => {", None),
+        ("button.onClick += event => {", None),
+        ("button.onClick += function (event) {", None),
+        ("total <= (a) => {", None),
+        ("Gate::$total = function ($items) {", None),
+        ("handlers[key] = (event) => {", None),
+        ("handlers['open'] = event => {", None),
+        ("const { a = (x) => {", None),
+        ("const [a] = (x) => {", None),
+        ("const cancel$order = (", None),
+        ("ORDER = (first, second,", None),
+        ("type Handler = (event: Event) => void;", None),
+        ("export type Handler<T> = (event: T) => void;", None),
+        ("export default (event) => {", None),
+        ("export default async event => {", None),
+        ("export default function (event) {", None),
+        # A default among a function's own parameters, or a template's.
+        ("async run(done = () => 1) {", "run"),
+        ("run(done = item => 1) {", "run"),
+        ("run(done = function () {}) {", "run"),
+        ("template <int N, bool B = (N < 3)> int pick(int value)", "pick"),
+        ("def total=(value)", "total"),
+        ("def total = (x: Int) => x + 1", "total"),
+    ],
+)
+def test_a_name_counts_only_where_it_is_given_a_function(header: str, name: str | None) -> None:
+    assert review_shared_paths.function_name(header) == name
 
 
 @pytest.mark.parametrize("header", CUT_HEADERS)
