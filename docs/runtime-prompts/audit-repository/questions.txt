@@ -1,0 +1,63 @@
+# Question sweep: the deployer
+
+Audit one area of this repository read-only: do not edit, commit, deploy, or open issues. Report what you find.
+
+The area's last whole read did not ask the questions below. Take them one at a time: search the files below at <head-commit> for every place the question applies to, and read there as much as answering it needs. Leave the rest unread.
+
+## Files
+
+Each path and ref in this brief is a JSON string in code formatting: unquote it before you use it, and quote it again for the shell.
+
+- `"deploy.py"`
+
+## Read beside them
+
+- `"CLAUDE.md"`
+- `".github/SECURITY.md"`
+- `"docs/installation.md"`
+- `"docs/recovery.md"`
+- `"docs/releasing.md"`
+- `"docs/upgrade-notes.md"`
+- `"tests/deployer/"`
+
+## Kinds of drift
+
+- **contract**: a statement a contract or document makes that the code does not keep.
+- **documents**: two documents that disagree.
+- **untested-claim**: a claim no test holds.
+- **grant**: a grant a skill declares and never uses, or a command it runs without one.
+- **dead-code**: dead or duplicated code.
+- **untested-change**: a changed behavior with no regression test.
+- **error-path**: an error path that swallows a failure or misreports it.
+- **trust-boundary**: anything an author controls that the threat model in .github/SECURITY.md does not cover.
+
+## Questions to ask of every file
+
+- **absence**: what each guard, gate, count, or measurement reports when its evidence was never produced, and whether its output tells "nothing found" from "nothing looked at".
+
+## Before you report a finding
+
+Confirm it against both sides: open the line that makes the statement and the line that breaks it, and quote both. Run the code or its test when reading cannot settle it. A suspicion you cannot confirm goes under Unconfirmed, never under Findings.
+
+## After each confirmed finding
+
+Do not stop at the first instance: read on for the next one in the rest of the same function, in the command it is paired with, and in every other reader and writer of the same record. Report each as a finding of its own, and say in the first one's evidence which of these you read.
+
+## Report
+
+Report these sections in this order:
+
+- **Findings**: each finding confirmed against both sides, as the TEMPLATE fields.
+- **Unconfirmed**: each suspicion not confirmed against both sides, and why.
+- **Answers**: each question by its name: what you searched for, each place it applies to and what that place does, or that it applies to none.
+
+Give each finding these fields:
+
+- **location**: path:line of each side, with forward slashes.
+- **kind**: one kind of drift.
+- **evidence**: both sides quoted: what one says and what the other does.
+- **introduced**: for a bug, the commit and pull request that wrote the line, from git log -S or -G or git blame, the first release tag holding it, and whether that pull request was a fix; for drift against an outside page, the upstream change that made it stale; or predates <tag> or unknown, naming what was searched; then a bug's origin label: hardening when only a crafted input or an injected fault triggers it, otherwise regression when that change is in the release under way or the last release tagged and latent when older, predates <tag> included, and no label for unknown; none for another template.
+- **severity**: defect (a user can hit it), drift (a statement and the code part ways), or polish.
+- **title**: a one-line issue title.
+- **template**: bug, documentation, or enhancement; a trust-boundary finding is a bug before 1.0.0 and an advisory from it.
+- **question**: the question that found it, by its name, or none.

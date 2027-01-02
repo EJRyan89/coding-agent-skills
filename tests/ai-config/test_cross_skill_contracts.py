@@ -1489,7 +1489,7 @@ class CrossSkillContractTests(unittest.TestCase):
         pipeline = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn('parser.error("--scope is required with --re-review and taken only with it")', pipeline)
+        self.assertIn('parser.error("--scope is required with --re-review and does not apply to --pull")', pipeline)
 
     def test_a_skill_whose_argument_was_renamed_takes_the_old_form_and_names_the_new_one(self) -> None:
         # The agent alone sees what the user typed, so the skill's own text carries the old form to the next major
@@ -1530,10 +1530,16 @@ class CrossSkillContractTests(unittest.TestCase):
         # An option the usage line names and this sentence does not is one the agent would refuse. So is one only the
         # script takes, which a message of the script may have told the user to pass.
         for name, scripts_own in (
+            # The script's own options, which a user could pass before the skill had a usage line.
+            ("audit-ai-config", {"--root", "--json", "--provenance"}),
+            ("audit-skill", set()),
             ("curate-agent-memory", {"--repo", "--file"}),
+            ("dotnet-dependencies", set()),
             ("flag-review-finding", {"--repository", "--pull", "--review-version"}),
             ("github-activity-report", {"--org", "--user"}),
+            ("repo-cleanup", set()),
             ("review-insights", {"--repository"}),
+            ("update-coding-agent-skills", set()),
         ):
             with self.subTest(skill=name):
                 text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
@@ -1541,9 +1547,9 @@ class CrossSkillContractTests(unittest.TestCase):
                 # The sentence alone: its paragraph names the same options again, which would hide one it leaves out.
                 refusals = re.findall(r"[^.\n]*\bby name before running anything", text)
                 self.assertEqual(1, len(refusals))
-                named = set(re.findall(r"--[a-z-]+", usage))
-                self.assertTrue(named, "the usage line names an option")
-                self.assertEqual(named | scripts_own, set(re.findall(r"--[a-z-]+", refusals[0])))
+                taken = set(re.findall(r"--[a-z-]+", usage)) | scripts_own
+                self.assertEqual(taken, set(re.findall(r"--[a-z-]+", refusals[0])))
+                self.assertEqual(not taken, "takes no option" in refusals[0])
 
     def test_no_skill_replays_another_skills_steps(self) -> None:
         # re-review replayed "steps 2 to 5" of review-prs, so renumbering review-prs silently broke it.

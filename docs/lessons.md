@@ -114,7 +114,13 @@ or removed fails validation until its pattern follows it.
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
   which run every command each area's driver table drives, with a file it reads unreadable, a directory, a FIFO, missing,
   or unstatable, with a regular file in the place of a folder the driver names, and with git exiting 128, git
-  timing out, and gh failing, and fail a run that exits 0 or never names what failed; a command a table names in NOT_RUN, with its reason, is not run, and
+  timing out, and gh failing, and fail a run that exits 0 or never names what failed,
+  `tests/malformed_input/test_faults_later_skills.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_repository.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_builders.py::test_each_command_says_what_failed_and_what_it_had_changed`, and
+  `tests/malformed_input/test_faults_later_tools.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  which fail each git command of a run after the first alone and hold the run to naming git's reason even where it exits
+  0, since a command read as nothing to report ends as one that found nothing; a command a table names in NOT_RUN, with its reason, is not run, and
   `tests/malformed_input/test_faults.py::test_every_command_of_every_entry_point_is_driven_or_named_not_run` fails a
   command neither driven nor named
 - **Search for:** `returncode == 0` or `returncode != 0` beside a `git` or `gh` command outside `git_client.py` and
@@ -227,6 +233,12 @@ or removed fails validation until its pattern follows it.
   `skills/repo-cleanup/scripts/test_repo_cleanup_stops.py::StopAndRefusalTests::test_a_branch_a_stopped_apply_never_offered_is_refused_and_the_stop_outlasts_later_commands`,
   `tests/validation/exit_tables.py::ExitTablePolicies::test_each_entry_point_s_exit_table_names_exactly_the_codes_it_can_exit_with`,
   `tests/malformed_input/test_faults_programs.py::test_each_command_refuses_a_git_or_gh_that_fails`,
+  `tests/malformed_input/test_faults_later_skills.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_repository.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  `tests/malformed_input/test_faults_later_builders.py::test_each_command_says_what_failed_and_what_it_had_changed`, and
+  `tests/malformed_input/test_faults_later_tools.py::test_each_command_says_what_failed_and_what_it_had_changed`,
+  which fail a later git command, or fill the disk before a later change, and hold a refusal to naming each file the run
+  had already changed,
   `tests/deployer/test_verify.py::ConverseTests::test_a_codex_answer_json_reader_refuses_fails_the_listing_at_once_never_as_a_timeout`,
   `skills/audit-ai-config/scripts/test_mcp_handshake.py::HandshakeTests::test_a_response_json_reader_refuses_fails_naming_the_refusal_at_once_never_as_a_timeout`,
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::AnswersRequestTests::test_a_response_nested_past_the_recursion_limit_is_told_by_its_id_wherever_the_id_stands`,
@@ -1005,8 +1017,9 @@ or removed fails validation until its pattern follows it.
   the guard refuses unless a `CONTAINMENT_ALLOWED` entry states why; a second judge of a path from input, such as a
   snapshot reader's own segment rules, that leaves out a rule `written_refusal` holds, a reserved device name or a
   trailing dot or space, or a writer and its readers whose rules differ in either direction; a `.resolve()`
-  compared as text with a path that was not resolved, where Windows may add its extended-length prefix to one.
-- **Examples:** #1780, #1782, #1818, #1905, #2050, #2195, #2196, #2226
+  compared as text with a path that was not resolved, where Windows may add its extended-length prefix to one; a path
+  built from a judged one and then written, such as a lock in a folder beside the file, that is not judged itself.
+- **Examples:** #1780, #1782, #1818, #1905, #2050, #2195, #2196, #2226, #4958
 
 ### Every check comes before the first write
 
@@ -1105,13 +1118,18 @@ or removed fails validation until its pattern follows it.
   the check that `atomic_file:replace_bytes` and `deployer.fsops:write_atomic` take, run before every try of the
   replace.
 - **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin`,
-  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceRefusedForAMomentTests::test_a_check_runs_before_every_try_so_a_save_made_during_a_wait_is_kept`
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceRefusedForAMomentTests::test_a_check_runs_before_every_try_so_a_save_made_during_a_wait_is_kept`,
+  `skills/repo-cleanup/scripts/test_repo_cleanup_moved_tip.py::CommitWhileDeletingTests::test_a_worktree_s_branch_keeps_a_commit_made_as_the_worktree_is_removed`,
+  `skills/repo-cleanup/scripts/test_repo_cleanup_leftovers.py::LeftoverTests::test_a_confirmed_orphan_whose_contents_changed_since_the_sweep_is_kept`
 - **Search for:** an option that overrides a refusal, such as `--unpin`, `--force`, or `branch -D`, that a script
   passes to another program because of what an earlier command printed, where no user gave it; a comment saying the
   program started later refuses a state that the option passed to it lets through; a file a person or another
   program also saves, replaced with content built from an earlier read of it, with no comparison, or with one made
-  before the replace rather than in its `check`.
-- **Examples:** #3375, #4924
+  before the replace rather than in its `check`; a confirmation that hands the step that acts only a path or a name,
+  where the thing there can have changed since it was offered; `"branch", "-D"` after a check of the branch's tip,
+  where `"update-ref", "-d"` given the commit checked refuses a tip that moved; a step run again after an interruption
+  that takes what it finds at a recorded path without asking whether it is its own.
+- **Examples:** #3375, #4921, #4924, #4951, #4959
 
 ### A bound on a file's size holds on the bytes read
 
@@ -1440,8 +1458,9 @@ or removed fails validation until its pattern follows it.
   `backup_hash`, tested before the state that tells the two copies apart; an `OSError` subclass such as
   `NotADirectoryError` or `FileNotFoundError` read as nothing there on a path a later step removes, with no
   `S_ISDIR` or `S_ISREG` check on an `lstat` first, which takes a user's file in a folder's place for a folder left
-  behind.
-- **Examples:** #1686, #1719, #1778, #2209, #3814
+  behind; a `"switch"` or a `"merge"` that changes a working tree without `"--no-overwrite-ignore"`, since git then
+  replaces an ignored file that a check for uncommitted files never names.
+- **Examples:** #1686, #1719, #1778, #2209, #3814, #4949
 
 ### A lock is one the operating system releases
 
@@ -1861,6 +1880,24 @@ or removed fails validation until its pattern follows it.
   `atomic_write_json(`, or `replace_text(` calls in a row, where the next run refuses either name as taken or compares
   one file with the other; a save of a list or a state after a `for` loop whose steps each change something for good.
 - **Examples:** #4860, #4873, #4922
+
+### Two runs that save one record lose neither's change
+
+- **Rule:** A command that changes a record holds one lock from its read of the record to its write, and where the
+  record already holds another run's value for the same key, the order of the writes never lets the less complete value
+  replace the more complete one.
+- **Why:** Two runs that each load a record, act, and save the whole of it both report success, and the last save drops
+  the other's change. A lock taken only for the write puts the two saves in order and loses the change all the same.
+- **Use:** `github_activity_report:_record`, which reads the history again under its lock and never lets a partial count
+  replace a finished one saved since the run began
+- **Guard:** `skills/github-activity-report/scripts/test_github_activity_report.py::test_a_month_another_run_finished_meanwhile_is_not_made_partial_again`,
+  `skills/github-activity-report/scripts/test_github_activity_report.py::test_two_runs_that_write_one_history_at_once_both_keep_their_rows`,
+  `tests/tools/test_outside_review_runs.py::RecordTests::test_a_run_recorded_while_another_is_being_written_is_refused_and_neither_is_lost`
+- **Search for:** a record loaded before a lock is taken, or with none, and saved whole later, as a `read_` of a file
+  and a `write_` of the same file in one command with a question, a search, or a git call between them; a merge of two
+  versions of a record in which the incoming one always wins, such as `{**held, **mine}`, where one value can be more
+  complete than the other; two files that must agree, each replaced under a lock of its own.
+- **Examples:** #4925, #4926, #4956, #4964
 
 ### A deletion stopped partway is told from a change
 

@@ -30,7 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -53,6 +53,7 @@ from fault_table import (
     GH_FAILURE,
     GIT_EXIT,
     GIT_TIMEOUT,
+    LATER_GIT,
     LINK_TO_NOTHING,
     MISSING,
     READ_ONLY,
@@ -513,12 +514,13 @@ def run_entry(
     variables: dict[str, str],
     repository: Path = REPOSITORY,
     writable: Path | None = None,
+    more: Mapping[str, Any] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
     """Run an entry point through fault_runner.py under the fault, in the fixture's work folder, and return how it
     ended and the runner's record. The run may write in `writable`, unless a caller names another the temporary folder
     and the folder private_folder keeps a script's state across runs in, the runtime directory where one is set, and
     never in this checkout, which lies under the temporary folder when the mutation gate runs the suite in a throwaway
-    worktree."""
+    worktree. `more` is what a fault adds to the runner's run file."""
     record_file = fixture.root / "record.json"
     spec = {
         "entry": str(entry),
@@ -530,6 +532,7 @@ def run_entry(
         "path": [str(repository / SKILL_CORE)],
         "repository": str(repository),
         "record": str(record_file),
+        **(more or {}),
     }
     spec_file = fixture.root / "run.json"
     spec_file.write_text(json.dumps(spec), encoding="utf-8")
@@ -553,14 +556,11 @@ def run_entry(
     return finished, json.loads(record_file.read_text(encoding="utf-8"))
 
 
-def changes(
-    before: dict[str, dict[str, bytes | None]],
-    after: dict[str, dict[str, bytes | None]],
-    target: Path | None,
-    root: Path,
+def changed_names(
+    before: dict[str, dict[str, bytes | None]], after: dict[str, dict[str, bytes | None]], target: Path | None
 ) -> list[str]:
-    """A problem naming each entry a run added, removed, or changed in the folders watched, the fault's own aside."""
-    changed = sorted(
+    """Each entry a run added, removed, or changed in the folders watched, in order, the fault's own aside."""
+    return sorted(
         {
             name
             for folder in before
@@ -569,6 +569,16 @@ def changes(
             if before[folder].get(name, b"\0absent") != after[folder].get(name, b"\0absent")
         }
     )
+
+
+def changes(
+    before: dict[str, dict[str, bytes | None]],
+    after: dict[str, dict[str, bytes | None]],
+    target: Path | None,
+    root: Path,
+) -> list[str]:
+    """A problem naming each entry changed_names gives."""
+    changed = changed_names(before, after, target)
     more = " and more" if len(changed) > CHANGES_SHOWN else ""
     shown_names = [shown(name, root) for name in changed[:CHANGES_SHOWN]]
     return [f"it changed {shown_names}{more} before it refused"] if changed else []
@@ -627,32 +637,45 @@ def fixture_for(root: Path, checkout: Path) -> Fixture:
     return fixture
 
 
-def changed(driver: Driver) -> None:
-    """Run a command that lists the files it changes with no fault, and fail naming each listed file the run left as it
-    found it, or a stop or a traceback: a file it never reaches would let its change faults pass unmet."""
+def gh_answers(driver: Driver, fault: str) -> dict[str, dict[str, str]]:
+    """What the runner's run file adds for gh: the driver's answers under a git fault, and, for a later git fault, gh's
+    failure of any other request, since git must have run before it; else nothing, so a run that starts gh is
+    stopped."""
+    given = fault == LATER_GIT or (bool(driver.gh_answers) and fault in {GIT_EXIT, GIT_TIMEOUT})
+    return {"gh_answers": dict(driver.gh_answers)} if driver.gh and given else {}
+
+
+@contextmanager
+def prepared(driver: Driver) -> Iterator[tuple[Fixture, Path]]:
+    """A throwaway fixture the driver's prepare built, and the repository its entry point runs from, put back after."""
     checkout = shared_checkout()
     with tempfile.TemporaryDirectory(prefix="fault run ") as temporary:
-        root = Path(temporary).resolve()
-        fixture = fixture_for(root, checkout)
+        fixture = fixture_for(Path(temporary).resolve(), checkout)
         with restored(fixture, driver.from_checkout):
             if driver.prepare is not None:
                 driver.prepare(fixture)
-            values = fixture.values()
-            listed = [Path(each.format(**values)) for each in driver.changes]
-            before = [tree(each) for each in listed]
-            repository = checkout if driver.from_checkout else REPOSITORY
-            finished, record = run_entry(
-                repository / driver.entry,
-                [argument.format(**values) for argument in driver.arguments],
-                "none",
-                None,
-                fixture,
-                environment(fixture, driver),
-                repository,
-            )
-            after = [tree(each) for each in listed]
+            yield fixture, checkout if driver.from_checkout else REPOSITORY
+
+
+def changed(driver: Driver) -> None:
+    """Run a command that lists the files it changes with no fault, and fail naming each listed file the run left as it
+    found it, or a stop or a traceback: a file it never reaches would let its change faults pass unmet."""
+    with prepared(driver) as (fixture, repository):
+        values = fixture.values()
+        listed = [Path(each.format(**values)) for each in driver.changes]
+        before = [tree(each) for each in listed]
+        finished, record = run_entry(
+            repository / driver.entry,
+            [argument.format(**values) for argument in driver.arguments],
+            "none",
+            None,
+            fixture,
+            environment(fixture, driver),
+            repository,
+        )
+        after = [tree(each) for each in listed]
     problems = [
-        f"it left {shown(each.as_posix(), root)} as it found it"
+        f"it left {shown(each.as_posix(), fixture.root)} as it found it"
         for each, old, new in zip(listed, before, after, strict=True)
         if old == new
     ]
@@ -668,52 +691,46 @@ def changed(driver: Driver) -> None:
 
 def check(driver: Driver, fault: str, path: str | None) -> None:
     """Run one command of an entry point under one fault and fail with what is wrong with how it ended."""
-    checkout = shared_checkout()
-    with tempfile.TemporaryDirectory(prefix="fault run ") as temporary:
-        root = Path(temporary).resolve()
-        fixture = fixture_for(root, checkout)
-        with restored(fixture, driver.from_checkout):
-            if driver.prepare is not None:
-                driver.prepare(fixture)
-            values = fixture.values()
-            repository = checkout if driver.from_checkout else REPOSITORY
-            target = Path(path.format(**values)) if path else None
-            assert target is None or target.is_relative_to(root) or target.is_relative_to(checkout), (
-                f"{path} lies outside the fixture and its checkout copy, where no fault may be placed"
+    with prepared(driver) as (fixture, repository):
+        root, values = fixture.root, fixture.values()
+        target = Path(path.format(**values)) if path else None
+        assert target is None or target.is_relative_to(root) or target.is_relative_to(fixture.checkout), (
+            f"{path} lies outside the fixture and its checkout copy, where no fault may be placed"
+        )
+        alone = fault in driver.refused_alone
+        named = (*driver.outputs, *driver.changes, *driver.asked)
+        watched = [fixture.home, fixture.work, *(Path(each.format(**values)) for each in named)]
+        if alone:
+            assert target is not None, f"{driver.name} refuses {fault} alone, which is no file's fault"
+            watched = [target]
+        if fault == FILE_FOR_FOLDER and target is not None:
+            watched.append(target)
+        # A read-only file, or one in a read-only folder, stays where it was, and a file in a folder's place is the
+        # user's, so each is compared with the rest; any other fault's own path is left aside, since the fault
+        # itself changed it.
+        aside = None if fault in {READ_ONLY, READ_ONLY_FOLDER, FILE_FOR_FOLDER} else target
+        with placed(fault, target):
+            before = {str(each): tree(each) for each in watched if each != aside}
+            finished, record = run_entry(
+                repository / driver.entry,
+                [argument.format(**values) for argument in driver.arguments],
+                fault,
+                reached_at(fault, target),
+                fixture,
+                environment(fixture, driver),
+                repository,
+                more=gh_answers(driver, fault),
             )
-            alone = fault in driver.refused_alone
-            named = (*driver.outputs, *driver.changes, *driver.asked)
-            watched = [fixture.home, fixture.work, *(Path(each.format(**values)) for each in named)]
-            if alone:
-                assert target is not None, f"{driver.name} refuses {fault} alone, which is no file's fault"
-                watched = [target]
-            if fault == FILE_FOR_FOLDER and target is not None:
-                watched.append(target)
-            # A read-only file, or one in a read-only folder, stays where it was, and a file in a folder's place is the
-            # user's, so each is compared with the rest; any other fault's own path is left aside, since the fault
-            # itself changed it.
-            aside = None if fault in {READ_ONLY, READ_ONLY_FOLDER, FILE_FOR_FOLDER} else target
-            with placed(fault, target):
-                before = {str(each): tree(each) for each in watched if each != aside}
-                finished, record = run_entry(
-                    repository / driver.entry,
-                    [argument.format(**values) for argument in driver.arguments],
-                    fault,
-                    reached_at(fault, target),
-                    fixture,
-                    environment(fixture, driver),
-                    repository,
-                )
-                after = {str(each): tree(each) for each in watched if each != aside}
-                written = written_through(fault, target)
-            docstring = ast.get_docstring(parse_python(REPOSITORY / driver.entry)) or ""
-            if path is not None and answers(driver, fault, path):
-                problems = read_as_absent(docstring, finished, record)
-            else:
-                problems = judged(docstring, fault, target, finished, record, driver.refusal_gap(fault, path))
-                problems += changes(before, less_lock_files(before, after, fixture.home, fixture.work), aside, root)
-                problems += stopped_part_way(finished) if alone else []
-            problems += written + named_another_kind(fault, finished)
+            after = {str(each): tree(each) for each in watched if each != aside}
+            written = written_through(fault, target)
+        docstring = ast.get_docstring(parse_python(REPOSITORY / driver.entry)) or ""
+        if path is not None and answers(driver, fault, path):
+            problems = read_as_absent(docstring, finished, record)
+        else:
+            problems = judged(docstring, fault, target, finished, record, driver.refusal_gap(fault, path))
+            problems += changes(before, less_lock_files(before, after, fixture.home, fixture.work), aside, root)
+            problems += stopped_part_way(finished) if alone else []
+        problems += written + named_another_kind(fault, finished)
     assert problems == [], (
         f"{driver.name} under {fault} ({FAULTS[fault]}){f' at {path}' if path else ''}: {'; '.join(problems)}\n"
         f"exit {record['exit']}\nstdout:\n{finished.stdout[-2000:]}\nstderr:\n{finished.stderr[-2000:]}"

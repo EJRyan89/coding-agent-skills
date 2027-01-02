@@ -147,8 +147,46 @@ QUESTIONS = (
         "rerun with --unpin repeated its stop over a user's pin showed; tests/deployer/test_installed_update.py, "
         "which runs the latest release's installed update against a clone of the current tree, holds the answer",
     ),
+    (
+        "finished-write",
+        "for each handler that cleans up after a failure or an interrupt, what it undoes when the write it guards had "
+        "already taken place; for each pair of files that must agree, what holds them together when the second write "
+        "fails or another run lands between; and for each check made before a write that is tried again, whether the "
+        "check is made again too",
+    ),
+    (
+        "overlapping-runs",
+        "for each record a command loads, changes, and saves, and each key two runs may write: started twice at once, "
+        "or with a long step between the load and the save, which value wins, and is it the right one? A lock that "
+        "orders two writes does not choose between them",
+    ),
+    (
+        "stale-target",
+        "for each path, branch, commit, or name that is checked, offered, or confirmed and then acted on or read by, "
+        "whether it can stand for something else by then, and whether the step that acts compares its content or "
+        "commit, not only its name",
+    ),
+    (
+        "reach-past-check",
+        "for each command that changes files, what it overwrites or deletes by default that the check before it leaves "
+        "out; for each checked path, which other paths are built from it and written, a lock among them; and for each "
+        "rule that leaves out the thing at hand, which others of its kind it should leave out",
+    ),
+    (
+        "two-answers",
+        "where a document, a docstring, or a printed line says one command shows what another does, whether one "
+        "function gives both answers or a test runs both on each kind of input either treats specially; and where two "
+        "parts of one tool decide the same thing, such as which files are read or which values are accepted, whether "
+        "they decide it in one place",
+    ),
+    (
+        "short-answer",
+        "for each answer built from evidence that can be cut short (a shallow history, a page of a longer list, a file "
+        "cut at a limit, an entry dropped earlier, a read that failed), what it says when part is missing",
+    ),
 )
 QUESTION_LINES = [f"QUESTION {name} {what}" for name, what in QUESTIONS]
+QUESTION_NAMES = [name for name, _ in QUESTIONS]
 # What a finding's or a twin's introduced field asks for, which a bug's `## Introduced` section records, written out
 # here rather than read from the script so a change to either is seen.
 INTRODUCED = (
@@ -533,8 +571,8 @@ class RecordTests(AuditTestCase):
         self.assertEqual("other-skills", audit.next_area(list(reversed(entries))).name)
 
     def test_this_repository_record_starts_with_the_first_rotation_audit(self) -> None:
-        entries = audit.read_record(REPOSITORY / RECORD)
-        self.assertEqual(audit.Entry("2026-10-09", "v0.4.0", "deployer"), entries[0])
+        record = audit.read_record(REPOSITORY / RECORD)
+        self.assertEqual(audit.Entry("2026-10-09", "v0.4.0", "deployer"), record.audits[0])
 
 
 class NotARepositoryTests(AuditTestCase):
@@ -747,7 +785,7 @@ class RotationTests(Fixture):
                 "NEXT code-review",
                 "FILES 4",
             ],
-            lines[:8],
+            [line for line in lines if not line.startswith("UNASKED ")][:8],
         )
         briefs = self.briefs(lines)
         self.assertEqual(["code-review"], list(briefs))
@@ -790,7 +828,13 @@ class RotationTests(Fixture):
             record_text(
                 [
                     {"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer"},
-                    {"date": "2026-03-04", "tag": "v0.2.0", "area": "code-review", "unread": []},
+                    {
+                        "date": "2026-03-04",
+                        "tag": "v0.2.0",
+                        "area": "code-review",
+                        "unread": [],
+                        "questions": QUESTION_NAMES,
+                    },
                 ]
             ),
             written,
@@ -1478,6 +1522,11 @@ class CoverageTests(CoverageFixture):
             ("briefs", {"code-review": [1]}),
             ("briefs", {"code-review": ["a.md", "a.md"]}),
             ("briefs", {"code-review": "a.md"}),
+            ("questions", None),
+            ("questions", []),
+            ("questions", ["absence", "absence"]),
+            ("whole", None),
+            ("whole", 1),
         ):
             with self.subTest(key=key, value=value):
                 marker.write_text(json.dumps(whole | {key: value}), encoding="utf-8")
@@ -1505,8 +1554,23 @@ class RecordCoverageTests(CoverageFixture):
         code, lines = self.record()
         self.assertEqual((0, "RECORDED v0.2.0 code-review 2026-03-04"), (code, lines[-1]))
         self.assertEqual(
-            {"date": "2026-03-04", "tag": "v0.2.0", "area": "code-review", "unread": []}, self.entries()[-1]
+            {
+                "date": "2026-03-04",
+                "tag": "v0.2.0",
+                "area": "code-review",
+                "unread": [],
+                "questions": QUESTION_NAMES,
+            },
+            self.entries()[-1],
         )
+
+    def test_an_area_is_recorded_as_asked_what_its_briefs_asked_never_what_the_script_asks_now(self) -> None:
+        self.cover(*ALL_READ)
+        marker = self.directory / ".audit-repository-briefs.json"
+        plan = json.loads(marker.read_text(encoding="utf-8"))
+        marker.write_text(json.dumps(plan | {"questions": ["absence", "since-renamed"]}), encoding="utf-8")
+        self.assertEqual(0, self.record()[0])
+        self.assertEqual(["absence", "since-renamed"], self.entries()[-1]["questions"])
 
     def test_an_area_with_a_file_not_read_whole_is_not_recorded_and_the_file_is_named(self) -> None:
         before = (self.linked / RECORD).read_bytes()
@@ -1637,6 +1701,274 @@ class RecordCoverageTests(CoverageFixture):
         commit(self.linked, message)
 
 
+class QuestionTests(CoverageFixture):
+    """Questions newer than an area's last whole read, asked of it alone. The record's next area is code-review."""
+
+    LAST_ASKED: ClassVar[Mapping[str, Sequence[str] | None]] = MappingProxyType(
+        {
+            "code-review": None,
+            "other-skills": QUESTION_NAMES,
+            "infrastructure": QUESTION_NAMES[:-1],
+            "deployer": QUESTION_NAMES[2:],
+        }
+    )
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        audits = [
+            {"date": "2026-01-02", "tag": f"v0.0.{number}", "area": area}
+            | ({} if questions is None else {"questions": questions})
+            for number, (area, questions) in enumerate(self.LAST_ASKED.items(), start=1)
+        ]
+        write(self.linked, {RECORD: record_text(audits)})
+
+    def unasked(self) -> list[str]:
+        code, lines = self.run_main("rotation", repository=self.linked)
+        self.assertEqual(0, code, lines)
+        self.briefs(lines)
+        return [line for line in lines if line.startswith("UNASKED ")]
+
+    def ask(self, area: str) -> tuple[list[str], dict[str, str], Path]:
+        """What `rotation --ask` prints for an area, its briefs, and their directory."""
+        code, lines = self.run_main("rotation", "--ask", area, repository=self.linked)
+        self.assertEqual(0, code, lines)
+        directory = next(Path(line.split(" ", 1)[1].strip('"')) for line in lines if line.startswith("BRIEFS "))
+        return lines, self.briefs(lines), directory
+
+    def test_each_question_an_area_s_last_read_did_not_ask_is_listed_but_for_the_area_read_next(self) -> None:
+        self.assertEqual(
+            ["UNASKED deployer absence", "UNASKED deployer universal-claim", "UNASKED infrastructure short-answer"],
+            self.unasked(),
+        )
+
+    def test_an_area_whose_last_read_names_no_questions_was_asked_none(self) -> None:
+        audits = self.entries()
+        del audits[2]["questions"]
+        write(self.linked, {RECORD: record_text(audits)})
+        self.assertEqual(
+            [f"UNASKED infrastructure {name}" for name in QUESTION_NAMES],
+            [line for line in self.unasked() if "infrastructure" in line],
+        )
+
+    def test_an_older_read_s_questions_do_not_count_for_the_last(self) -> None:
+        older = {"date": "2026-01-01", "tag": "v0.0.0", "area": "deployer", "questions": QUESTION_NAMES}
+        write(self.linked, {RECORD: record_text([older, *self.entries()])})
+        self.assertIn("UNASKED deployer absence", self.unasked())
+
+    def test_ask_briefs_an_area_with_the_questions_it_was_not_asked_alone(self) -> None:
+        lines, briefs, _ = self.ask("deployer")
+        self.assertEqual(QUESTION_LINES[:2], [line for line in lines if line.startswith("QUESTION ")])
+        self.assertEqual([], [line for line in lines if line.startswith(("NEXT ", "READ ", "UNASKED ", "CARRIED "))])
+        self.assertIn("READERS deployer-questions 1", lines)
+        self.assertEqual(
+            "MILESTONE defect", next(line for line in lines if line.startswith("MILESTONE ")).rsplit(" ", 1)[0]
+        )
+        head = git(self.linked, "rev-parse", "HEAD")
+        self.assertIn(
+            f'PROVENANCE "Found by the question sweep after v0.2.0, the deployer area searched at commit {head[:7]}, '
+            'on 2026-03-04."',
+            lines,
+        )
+        self.assertEqual(
+            ["findings", "unconfirmed", "answers"],
+            [line.split(" ")[1] for line in lines if line.startswith("SECTION ")],
+        )
+        self.assertEqual(["deployer-questions"], list(briefs))
+        text = briefs["deployer-questions"]
+        self.assertIn("# Question sweep: the deployer\n", text)
+        self.assertIn(f"at {head}", text)
+        asked = markdown_section(text, "## Questions to ask of every file")
+        assert asked is not None
+        self.assertEqual([f"- **{name}**: {what}." for name, what in QUESTIONS[:2]], asked.strip().splitlines())
+        self.assertIn('\n- `"deployer/plan.py"`\n', text)
+        self.assertIsNone(markdown_section(text, "## Coverage"))
+        self.assertIn("- **Answers**: each question by its name", text)
+
+    def test_a_question_sweep_of_a_file_over_the_limit_never_asks_for_it_whole(self) -> None:
+        write(self.linked, {"deployer/big.py": "x\n" * 300_001})
+        commit(self.linked, "a large file")
+        briefs = self.ask("deployer")[1]
+        text = next(text for text in briefs.values() if "deployer/big.py" in text)
+        self.assertIn("This brief is part ", text)
+        self.assertNotIn("consecutive parts", text)
+
+    def test_ask_for_an_area_asked_every_question_is_refused(self) -> None:
+        self.assertEqual(
+            (1, ["FAILED the other-skills area was asked every question, at its last whole read or since"]),
+            self.run_main("rotation", "--ask", "other-skills", repository=self.linked),
+        )
+
+    def test_a_recorded_sweep_is_asked_and_is_no_whole_read(self) -> None:
+        directory = self.ask("deployer")[2]
+        audits = self.entries()
+        code, lines = self.record(directory=directory)
+        self.assertEqual((0, ["RECORDED_QUESTIONS v0.2.0 deployer 2"]), (code, lines))
+        self.assertEqual(audits, self.entries())
+        self.assertEqual(
+            [
+                {
+                    "date": "2026-03-04",
+                    "tag": "v0.2.0",
+                    "area": "deployer",
+                    "questions": ["absence", "universal-claim"],
+                }
+            ],
+            json.loads((self.linked / RECORD).read_text(encoding="utf-8"))["asked"],
+        )
+        self.assertEqual(["UNASKED infrastructure short-answer"], self.unasked())
+
+    def test_a_second_sweep_is_recorded_beside_the_first(self) -> None:
+        for area in ("deployer", "infrastructure"):
+            self.assertEqual(0, self.record(directory=self.ask(area)[2])[0])
+        asked = json.loads((self.linked / RECORD).read_text(encoding="utf-8"))["asked"]
+        self.assertEqual(["deployer", "infrastructure"], [sweep["area"] for sweep in asked])
+        self.assertEqual([], self.unasked())
+
+    def test_recording_a_whole_read_keeps_the_sweeps_recorded_before(self) -> None:
+        self.record(directory=self.ask("deployer")[2])
+        brief, directory = self.rotate()
+        self.cover(*ALL_READ, path=brief)
+        self.assertEqual(0, self.record(directory=directory)[0])
+        self.assertEqual(1, len(json.loads((self.linked / RECORD).read_text(encoding="utf-8"))["asked"]))
+
+    def refused_recording(self, directory: Path, reason: str, *options: str, tag: str = "v0.2.0") -> None:
+        before = (self.linked / RECORD).read_bytes()
+        self.assertEqual((1, [f"FAILED {reason}"]), self.record(*options, tag=tag, directory=directory))
+        self.assertEqual(before, (self.linked / RECORD).read_bytes())
+
+    def test_a_sweep_recorded_already_is_refused(self) -> None:
+        directory = self.ask("deployer")[2]
+        self.record(directory=directory)
+        shown = directory.resolve().as_posix()
+        self.refused_recording(directory, f"{shown}: the record already holds its questions for the deployer area")
+
+    def test_a_sweep_leaves_no_file_unread(self) -> None:
+        directory = self.ask("deployer")[2]
+        shown = directory.resolve().as_posix()
+        self.refused_recording(
+            directory, f"{shown}: its briefs ask questions alone, so no file of theirs is left unread", "--unread"
+        )
+
+    def test_a_sweep_is_recorded_for_a_release_tag_the_repository_holds(self) -> None:
+        directory = self.ask("deployer")[2]
+        self.refused_recording(directory, "1.0 is not a release tag vX.Y.Z", tag="1.0")
+        self.refused_recording(
+            directory, f"refs/tags/v9.9.9 names no commit in {self.linked.resolve().as_posix()}", tag="v9.9.9"
+        )
+
+    def test_a_sweep_s_write_that_fails_says_the_record_is_unchanged(self) -> None:
+        directory = self.ask("deployer")[2]
+        with mock.patch("pathlib.Path.replace", side_effect=OSError("disk full")):
+            self.refused_recording(
+                directory, f"cannot write the rotation record {RECORD}, which is unchanged: disk full"
+            )
+
+    def test_a_sweep_whose_briefs_leave_out_a_file_of_its_area_is_not_recorded(self) -> None:
+        directory = self.ask("deployer")[2]
+        marker = directory / ".audit-repository-briefs.json"
+        plan = json.loads(marker.read_text(encoding="utf-8"))
+        plan["briefs"]["deployer-questions"].remove("deployer/plan.py")
+        marker.write_text(json.dumps(plan), encoding="utf-8")
+        code, lines = self.record(directory=directory)
+        self.assertEqual(1, code)
+        self.assertIn('its briefs leave out "deployer/plan.py", which the deployer area holds at', lines[-1])
+
+    def test_coverage_of_a_sweep_s_briefs_is_refused(self) -> None:
+        directory = self.ask("deployer")[2]
+        refusal = (
+            f"FAILED {directory.resolve().as_posix()} holds a question sweep's briefs, whose files are not counted"
+        )
+        self.assertEqual((1, [refusal]), self.cover(path=directory))
+        self.assertEqual((1, [refusal]), self.cover("1=1", path=directory / "deployer-questions.md"))
+
+    def test_ask_takes_an_area_and_no_record(self) -> None:
+        for arguments, reason in (
+            (("--ask", "elsewhere"), "invalid choice: 'elsewhere'"),
+            (("--ask", "deployer", "--record", "v0.2.0", "--briefs", str(self.directory)), "--ask takes no --record"),
+        ):
+            with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as ended:
+                    self.run_main("rotation", *arguments, repository=self.linked)
+                self.assertEqual(2, ended.exception.code)
+                self.assertIn(reason, errors.getvalue())
+
+
+READ_ENTRY = {"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer"}
+
+
+@pytest.mark.parametrize(
+    "questions", ["absence", [1], [""], ["absence", "absence"], None], ids=["text", "number", "empty", "twice", "null"]
+)
+@pytest.mark.parametrize("held", ["audits", "asked"])
+def test_an_entry_whose_questions_are_no_list_of_names_is_refused(tmp_path: Path, held: str, questions: object) -> None:
+    path = tmp_path / "rotation.json"
+    path.write_text(json.dumps({"audits": []} | {held: [{**READ_ENTRY, "questions": questions}]}), encoding="utf-8")
+    with pytest.raises(audit.AuditError, match=r" 1 has questions that are not a list of names, each once$"):
+        audit.read_record(path)
+
+
+@pytest.mark.parametrize(
+    ("document", "reason"),
+    [
+        pytest.param(
+            {"audits": [], "asked": {}},
+            "must be an object of audits and, optionally, asked, each a list",
+            id="asked-object",
+        ),
+        pytest.param(
+            {"audits": [], "more": []},
+            "must be an object of audits and, optionally, asked, each a list",
+            id="unknown-key",
+        ),
+        pytest.param(
+            {"audits": [{**READ_ENTRY, "more": []}]},
+            "audit 1 must have exactly a date, a tag, and an area, and may have its unread files and its questions",
+            id="audit-unknown-key",
+        ),
+        pytest.param(
+            {"audits": [], "asked": [READ_ENTRY]},
+            "sweep 1 must have exactly a date, a tag, an area, and questions",
+            id="no-questions",
+        ),
+        pytest.param(
+            {"audits": [], "asked": [{**READ_ENTRY, "questions": []}]}, "sweep 1 asks no question", id="none-asked"
+        ),
+        pytest.param(
+            {"audits": [], "asked": [{**READ_ENTRY, "questions": ["a"], "unread": []}]},
+            "sweep 1 must have exactly a date, a tag, an area, and questions",
+            id="unread",
+        ),
+        pytest.param(
+            {"audits": [], "asked": [{**READ_ENTRY, "questions": ["a"], "tag": "1"}]},
+            "sweep 1 has a tag that is not a release tag vX.Y.Z",
+            id="tag",
+        ),
+    ],
+)
+def test_a_malformed_sweep_or_document_is_refused(tmp_path: Path, document: object, reason: str) -> None:
+    path = tmp_path / "rotation.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(audit.AuditError) as refused:
+        audit.read_record(path)
+    assert str(refused.value) == f"{path.as_posix()} {reason}"
+
+
+def test_a_question_asked_in_any_sweep_of_the_area_is_asked_and_one_of_another_area_is_not() -> None:
+    read = audit.Entry("2026-01-02", "v0.1.0", "deployer", None, tuple(QUESTION_NAMES[3:]))
+    asked = [
+        audit.Asked("2026-01-03", "v0.2.0", "deployer", ("absence",)),
+        audit.Asked("2026-01-03", "v0.2.0", "deployer", ("universal-claim",)),
+        audit.Asked("2026-01-03", "v0.2.0", "code-review", ("malformed-input",)),
+    ]
+    assert audit.unasked(audit.Record([read], asked), audit.DEPLOYER) == ["malformed-input"]
+
+
+def test_this_repository_s_record_names_what_each_area_s_last_read_asked() -> None:
+    record = audit.read_record(REPOSITORY / RECORD)
+    assert [area for area, entry in audit.last_reads(record.audits).items() if entry.questions is None] == []
+
+
 def test_the_files_left_unread_are_those_of_the_latest_release_s_audit_wherever_it_stands() -> None:
     latest = audit.Entry("2026-01-03", "v0.10.0", "deployer", ("b.md",))
     older = audit.Entry("2026-01-02", "v0.9.0", "code-review", ("a.md",))
@@ -1657,7 +1989,7 @@ def test_an_entry_s_unread_files_are_read_back_and_an_entry_without_them_says_no
     entry = {"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer"}
     path = tmp_path / "rotation.json"
     path.write_text(json.dumps({"audits": [entry, {**entry, "tag": "v0.2.0", "unread": ["a b.md"]}]}), encoding="utf-8")
-    assert [found.unread for found in audit.read_record(path)] == [None, ("a b.md",)]
+    assert [found.unread for found in audit.read_record(path).audits] == [None, ("a b.md",)]
 
 
 @pytest.mark.parametrize(
@@ -2105,7 +2437,7 @@ def test_a_code_literal_of_a_printable_path_is_its_json_string_in_backticks() ->
             id="nested-past-the-recursion-limit",
         ),
         pytest.param('{"audits": [], "audits": []}', "repeats the key 'audits'", id="repeated-key"),
-        pytest.param("[]", "must be an object whose audits is a list", id="a-list"),
+        pytest.param("[]", "must be an object of audits and, optionally, asked, each a list", id="a-list"),
         pytest.param(
             '{"audits": [{"date": "2026-01-01", "tag": "v1"}]}', "exactly a date, a tag, and an area", id="no-area"
         ),
@@ -2164,7 +2496,7 @@ def test_a_record_date_that_is_not_an_existing_ascii_date_fails(tmp_path: Path, 
 def test_a_leap_day_is_a_record_date(tmp_path: Path) -> None:
     path = tmp_path / "rotation.json"
     path.write_text('{"audits": [{"date": "2028-02-29", "tag": "v1.0.0", "area": "code-review"}]}', encoding="utf-8")
-    assert [audit.Entry("2028-02-29", "v1.0.0", "code-review")] == audit.read_record(path)
+    assert [audit.Entry("2028-02-29", "v1.0.0", "code-review")] == audit.read_record(path).audits
 
 
 def test_a_record_is_read_as_utf_8_whatever_the_platform_s_codec(tmp_path: Path) -> None:

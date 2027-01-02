@@ -180,6 +180,7 @@ DRIVERS: list[Driver] = [
         inputs=("{work}/terms.txt",),
         git=True,
         not_run={GIT_EXIT: PROBE_GIT_TEXT},
+        unnamed_git={"rev-parse": PROBE_GIT_TEXT, "cat-file": PROBE_GIT_TEXT},
     ),
     Driver(
         "tools/context_probe.py",
@@ -198,6 +199,7 @@ DRIVERS: list[Driver] = [
         inputs=("{work}/terms.txt",),
         git=True,
         not_run={GIT_EXIT: PROBE_GIT_TEXT},
+        unnamed_git={"rev-parse": PROBE_GIT_TEXT, "cat-file": PROBE_GIT_TEXT},
     ),
     Driver(
         "tools/deployable_report.py",
@@ -461,6 +463,9 @@ DRIVERS: list[Driver] = [
         git=True,
         from_checkout=True,
         outputs=("{checkout}/docs/runtime-prompts",),
+        unnamed_git={
+            "grep": "a caller search that fails costs its prompt one lead, as in a review, which goes on without it"
+        },
     ),
     Driver(
         "tools/skill_evals.py",
@@ -532,7 +537,17 @@ DRIVERS: list[Driver] = [
         outputs=("{checkout}/.agents",),
         changes=tuple(f"{{checkout}}/{name}" for name in STALE_SHIMS),
     ),
-    Driver("tools/worktrees.py", "list", ("list",), prepare=hub, git=True),
+    Driver(
+        "tools/worktrees.py",
+        "list",
+        ("list",),
+        prepare=hub,
+        git=True,
+        unnamed_git={
+            "rev-list": "a count git could not take is shown as `?`, one cell of a table that lists the rest",
+            "status": "a worktree git could not read is shown as `unreadable`, one row of a table that lists the rest",
+        },
+    ),
     Driver(
         "tools/worktrees.py",
         "new",

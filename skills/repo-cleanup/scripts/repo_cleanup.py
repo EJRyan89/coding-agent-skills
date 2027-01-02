@@ -654,9 +654,15 @@ def discover(target: str | None, repos_root: str, services: Services) -> list[st
         raise CleanupError(f"--repos-root {repos_root} is not an absolute path")
     if target:
         candidate = Path(target)
-        if not candidate.is_absolute():
-            if target in (".", "..") or any(separator in target for separator in "/\\:"):
-                raise CleanupError(f"{target} is not a repository name or an absolute path")
+        # A path only when its first part is a dot or two: a name may start with a dot, as `.github` does.
+        if target.replace("\\", "/").partition("/")[0] in (".", ".."):
+            candidate = candidate.resolve()
+            target = candidate.as_posix()
+        elif not candidate.is_absolute():
+            if any(separator in target for separator in "/\\:"):
+                raise CleanupError(
+                    f"{target} is not a repository name, an absolute path, or a path starting with ./ or ../"
+                )
             candidate = Path(repos_root) / target
         if not is_repository(candidate):
             raise CleanupError(f"{target} is not a git repository")

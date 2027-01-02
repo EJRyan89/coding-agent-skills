@@ -56,7 +56,8 @@ RUN_STATUSES = ("published", "valid", "failed", "recorded")
 
 
 # What a run list has still to prepare: a pull request to review or re-review, or a fixture directory.
-PENDING_KINDS = ("pull", "re-review", "fixture")
+# A "review" follows the pull request's recorded review, or is its first; the archive says which once it is prepared.
+PENDING_KINDS = ("review", "pull", "re-review", "fixture")
 
 
 # What a listed run may also hold, each a line of text: the fixture directory prepare reviewed it from, for a fixture's
