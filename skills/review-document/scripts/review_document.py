@@ -80,13 +80,13 @@ document git lists as renamed also follows a record of its old path. `--same-doc
 record's document is the one under review though it has another path, or was in another checkout or outside any: it
 lifts that check alone, for every version, and each place it let through is printed. A file's record is still never a
 pull request's document's, nor one pull request's another's, and the chain of versions is checked all the same. The new
-review is filed under the earlier record's repository name, so the chain stays one, and its head branch, `working tree
-of <repository>`, says where the document was. With a pull request it needs `--document`, so it speaks of one document.
-Two files outside a checkout that share a name are recorded alike, and so are two at one path in checkouts whose folders
-share a name, so a record of one is taken for the other; the PRIOR line names the record followed. The judged records
-are written into the fixture, in the folder `prior`, which pull.json's `prior_record` names, so prepare follows what
-build judged, whatever becomes of the file named. What a record's findings say is not checked: it reaches the reviewer
-as untrusted data, as every prior finding does.
+review is filed under the earlier record's repository name, so the chain stays one. When that is not the name for where
+the document is now, its head branch, `working tree of <repository>`, gives that name. With a pull request it needs
+`--document`, so it speaks of one document. Two files outside a checkout that share a name are recorded alike, and so
+are two at one path in checkouts whose folders share a name, so a record of one is taken for the other; the PRIOR line
+names the record followed. The judged records are written into the fixture, in the folder `prior`, which pull.json's
+`prior_record` names, so prepare follows what build judged, whatever becomes of the file named. What a record's findings
+say is not checked: it reaches the reviewer as untrusted data, as every prior finding does.
 
 A Word document or a PDF, a format `review_documents.document_format` names, is written to the fixture as its exact
 bytes, so the fixture canary's snapshot extracts its text as it does a pull request's; one whose text would not be
@@ -388,8 +388,8 @@ class Reviewed:
         return None if self.repository.split("/")[0] == LOCAL_OWNER else f"{self.repository}#{self.number}"
 
     def head_ref(self, filed: str) -> str:
-        """The head branch a local review is recorded with, which says where the document is when the record is kept
-        under another place's name, `filed`."""
+        """The head branch a local review is recorded with, which names where the document is at this review when the
+        record is filed under another name, `filed`."""
         return WORKING_TREE if self.repository == filed.lower() else f"{MOVED}{self.repository}"
 
     def title(self, *, whole: bool) -> str:
@@ -407,7 +407,7 @@ class Reviewed:
         return f"{self.relative} in the checkout {self.repository.split('/')[1]}"
 
 
-# The head branch of a local review, and how it opens when the document has moved since the review it follows.
+# The head branch of a local review, and how it opens when the record is filed under another place than the document's.
 WORKING_TREE = "working tree"
 MOVED = f"{WORKING_TREE} of "
 
@@ -463,8 +463,8 @@ def beside(path: Path, record: ReviewRecord) -> Path:
 
 
 def reviewed_place(filed: str, pull: Mapping[str, Any]) -> str | None:
-    """The repository of the document a record filed under `filed` reviewed: that one, or, when its head branch says
-    the document had moved, the local one it names. None for a local record no build writes."""
+    """The repository of the document a record filed under `filed` reviewed: that one, or, when its head branch names
+    another, the local one it names. None for a local record no build writes."""
     if filed.split("/")[0] != LOCAL_OWNER:
         return filed
     head = pull.get("head_ref") or ""

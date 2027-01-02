@@ -979,6 +979,9 @@ class PriorRecordTests(unittest.TestCase):
                 "has record format version 99, which this version of the review does not read; it reads 1 to 5"
             ),
             self.write("unversioned.json", {**self.first, "schema_version": "5"}): "is invalid",
+            self.write("unnamed.json", {**self.first, "repository": "bad"}): (
+                f"The prior record {self.root / 'unnamed.json'} is invalid: Invalid repository identity: 'bad'"
+            ),
         }
         for path, message in cases.items():
             with self.subTest(path.name):
