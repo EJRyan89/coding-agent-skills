@@ -50,9 +50,9 @@ from link_targets import Cover, link_spans, link_target
 from markdown_sections import PROSE_BLOCKS, blocks, code_block_lines, code_spans
 from path_containment import resolved_path, written_refusal
 from path_keys import path_order
+from prose_files import is_prose
 from prose_paths import PATH_CHARACTER, PATH_START
 from review_config import safe_repository_path
-from review_documents import is_prose
 from review_records import ReviewRecord, is_suite_profile
 from review_words import STOPWORDS
 from text_lines import text_lines

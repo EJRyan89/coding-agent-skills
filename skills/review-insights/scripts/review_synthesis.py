@@ -62,9 +62,9 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from name_lists import listed_names
 from path_containment import resolved_path
+from prose_files import is_prose
 from review_analyzers import rule_key, tool_key
 from review_config import safe_repository_path
-from review_documents import is_prose
 from review_guard import (
     RUN_FILE,
     RUN_PREFIX,

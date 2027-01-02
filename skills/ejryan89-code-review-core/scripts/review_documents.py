@@ -60,8 +60,6 @@ DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 # The other documents the design-review specialist reviews: Markdown and plain-text markup, matched by suffix, ignoring
 # case.
 DESIGN_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc"})
-# The suffixes of a file read as prose and not as code, ignoring case.
-PROSE_SUFFIXES = DESIGN_SUFFIXES | {".mdx"}
 # A PDF is extracted whether or not the snapshot's NUL test finds it binary: one written without compressed streams
 # holds no NUL byte, and its bytes are page-description operators, not the text a reader sees.
 EXTRACTED_WHEN_TEXT = frozenset({"pdf"})
@@ -219,11 +217,6 @@ def document_format(path: str) -> str | None:
 def reviewed_by_design(relative: str) -> bool:
     """Whether the design-review specialist reviews a document at `relative`, by its suffix ignoring case."""
     return document_format(relative) is not None or PurePosixPath(relative).suffix.lower() in DESIGN_SUFFIXES
-
-
-def is_prose(path: str) -> bool:
-    """Whether the file at a repository path is read as prose and not as code, by its suffix."""
-    return PurePosixPath(path).suffix.lower() in PROSE_SUFFIXES
 
 
 def extract(form: str, content: bytes) -> bytes:

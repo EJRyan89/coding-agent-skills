@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import whole_number
 from diff_paths import HUNK_HEADER
-from review_documents import is_prose
+from prose_files import is_prose
 
 # The request's key for the leads, present only when there is one, or one the run left unchecked.
 SHARED_PATH_LEADS: Final = "shared_path_leads"
@@ -430,7 +430,7 @@ class _Walk:
         """Whether a line ends the function above it, and may declare the next."""
         return (SQL_END if self.sql else HEADER_LINE).match(text) is not None
 
-    def open(self, header: str) -> None:
+    def start(self, header: str) -> None:
         """Starts a hunk. git takes its header from the base file, so one that repeats the last such line read stands
         where that line's hunk ended, in a function the change may have renamed or split."""
         if header != self.base_header:
@@ -477,10 +477,10 @@ def hunks(path: str, block: str) -> list[Hunk]:
         match = HUNK_HEADER.match(line)
         if match is not None:
             finish()
-            start = whole_number.parse(match.group(1))
+            first = whole_number.parse(match.group(1))
             # git numbers a hunk in ASCII digits; one it did not write names no line to read.
-            reading, new_line = start is not None, start or 0
-            walk.open(line[match.end() :].strip())
+            reading, new_line = first is not None, first or 0
+            walk.start(line[match.end() :].strip())
             continue
         side, text = line[:1], line[1:]
         if not reading or side not in {"+", "-", " ", ""}:
