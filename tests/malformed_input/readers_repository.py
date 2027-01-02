@@ -565,7 +565,7 @@ def _briefs_plan(path: Path) -> object:
     return audit_repository.read_plan(path)
 
 
-def _coverage_report(path: Path) -> object:
+def _briefs_report(path: Path) -> object:
     return audit_repository.read_report(path, audit_repository.Plan("0" * 40, "deployer", {"deployer": ["deploy.py"]}))
 
 
@@ -1120,7 +1120,7 @@ READERS = [
         "audit_repository.read_report",
         "json",
         b'{"brief": "deployer", "read": {"1": 12}}',
-        _coverage_report,
+        _briefs_report,
         (audit_repository.AuditError,),
     ),
     Reader(
