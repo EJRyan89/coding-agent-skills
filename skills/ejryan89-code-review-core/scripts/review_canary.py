@@ -9,17 +9,21 @@ A fixture directory holds a change as two trees and the pull request around them
 The suite's generic reviewer reviews a fixture, unless pull.json names a `manifest_path`: a specialists manifest in
 the base tree, which `prepare` reads from the base commit as it reads a configured repository's `manifest_path`.
 
-A fixture is trusted input, as the configuration is: pull.json, a prior record, and the reviewer manifest it names,
-which names the condition scripts a review runs. It is trusted because the user running the canary vouches for it as
-for the checkout that holds it, not because of where it lives: a fixture another author proposes by pull request is
-that author's input until the user has read it, as the pull request's code is, and a document copied into a fixture
-stays its author's input whatever the fixture says. It still takes the real path from the commits on. `fixture_change`
-commits both trees, byte for byte, to a throwaway repository whose origin names the fixture's repository, so `prepare`
-snapshots the head from that repository's objects as it snapshots a checkout's, with the same exclusions, and reads the
-diff git computes between the two commits as GitHub would serve it. Nothing here calls GitHub. The trees' files are
-committed but for the AppleDouble `._<name>` sidecars macOS writes beside `<name>` on a FAT, exFAT, or SMB volume,
-which ejryan89-skill-core's `apple_double` recognizes, and the `.DS_Store` Finder writes into each folder it opens,
-which its `folder_walk.is_ds_store_entry` recognizes; `_tree_files` leaves both out.
+A fixture is trusted input, as the configuration is: pull.json and the reviewer manifest it names, which names the
+condition scripts a review runs. It is trusted because the user running the canary vouches for it as for the checkout
+that holds it, not because of where it lives: a fixture another author proposes by pull request is that author's input
+until the user has read it, as the pull request's code is, and a document copied into a fixture stays its author's
+input whatever the fixture says. It still takes the real path from the commits on. `fixture_change` commits both trees,
+byte for byte, to a throwaway repository whose origin names the fixture's repository, so `prepare` snapshots the head
+from that repository's objects as it snapshots a checkout's, with the same exclusions, and reads the diff git computes
+between the two commits as GitHub would serve it. Nothing here calls GitHub. The trees' files are committed but for the
+AppleDouble `._<name>` sidecars macOS writes beside `<name>` on a FAT, exFAT, or SMB volume, which
+ejryan89-skill-core's `apple_double` recognizes, and the `.DS_Store` Finder writes into each folder it opens, which its
+`folder_walk.is_ds_store_entry` recognizes; `_tree_files` leaves both out.
+
+A prior record is untrusted, whether the caller or pull.json names it: `read_prior_records` judges it, and every
+version before it that it finds beside it, before anything is written. What a record that passes says of its findings
+is not checked, and reaches a reviewer as untrusted data.
 """
 
 from __future__ import annotations
