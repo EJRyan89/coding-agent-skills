@@ -168,7 +168,7 @@ from review_config import LOCAL_OWNER, ConfigurationError, refuse_pi
 from review_documents import ExtractionRefused, document_format, extract, reviewed_by_design, unlabeled
 from review_github import GitHubClient, NotOneFile
 from review_io import PersistenceError, working_path
-from review_operation import parse_pull_selector
+from review_operation import ReviewOperationError, parse_pull_selector, pull_selector
 from review_records import RecordError, another_review, artifact_hashes, sha256_text, validate_record_pair
 from review_run import PipelineError
 from review_runtime import (
@@ -186,9 +186,6 @@ from review_specialists import reviewable_path
 from tree_reader import TreeReader, TreeRefused
 
 ROUTED_KINDS = "a Markdown, plain-text, Word, or PDF document"
-# A pull request's URL, as GitHub shows it; anything after its number, such as /files, is refused.
-PULL_URL = re.compile(r"(?ai:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
-PULL_URL_FORM = "https://github.com/<owner>/<repo>/pull/<number>"
 # Where the fixture keeps its specialists manifest, in both trees, so the manifest is never part of the change.
 MANIFEST_PATH = ".review-document/specialists.json"
 FINDING_CATEGORIES = ["requirement-gap", "alternative-unstated", "risk", "open-question", "inconsistency", "rollout"]
@@ -927,14 +924,14 @@ def _is_a_path(argument: str) -> bool:
 def pull_reference(argument: str) -> tuple[str, int] | None:
     """The pull request `argument` names, as owner/repo#number or its URL, or None for a path. A file that exists is
     always a path; any other argument holding a `#`, and any URL, must name a pull request."""
-    url = PULL_URL.fullmatch(argument)
-    if url is None:
-        if argument.casefold().startswith(("http://", "https://")):
-            raise DocumentError(f"{argument} is not a pull request URL; name one as {PULL_URL_FORM}")
-        if "#" not in argument or _is_a_path(argument):
-            return None
     try:
-        return parse_pull_selector(f"{url.group(1)}#{url.group(2)}" if url else argument)
+        selector = pull_selector(argument)
+    except ReviewOperationError as exc:
+        raise DocumentError(str(exc)) from exc
+    if selector == argument and ("#" not in argument or _is_a_path(argument)):
+        return None
+    try:
+        return parse_pull_selector(selector)
     except ValueError as exc:
         raise DocumentError(f"{argument} names no pull request: {exc}") from exc
 

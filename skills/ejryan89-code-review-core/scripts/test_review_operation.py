@@ -38,6 +38,7 @@ from review_operation import (
     latest_reviewed_commits,
     merged_date,
     parse_pull_selector,
+    pull_selector,
     safe_watermark,
     select_eligible_pulls,
     validate_canary_pull,
@@ -86,6 +87,33 @@ class ReviewOperationTests(unittest.TestCase):
         self.assertTrue(validate_canary_pull(draft, repository="example/one", number=42)["isDraft"])
         with self.assertRaisesRegex(ReviewOperationError, "does not match"):
             validate_canary_pull(self._pull(41), repository="example/one", number=42)
+
+    def test_a_pull_request_is_named_by_its_selector_or_by_its_url(self) -> None:
+        for argument in (
+            "Example/One#42",
+            "https://github.com/Example/One/pull/42",
+            "HTTPS://GitHub.com/Example/One/pull/42/",
+        ):
+            with self.subTest(argument=argument):
+                self.assertEqual("Example/One#42", pull_selector(argument))
+        # What is no URL is left for parse_pull_selector to refuse.
+        for argument in ("", "example/one", "42", "github.com/example/one/pull/42"):
+            with self.subTest(argument=argument):
+                self.assertEqual(argument, pull_selector(argument))
+        for argument in (
+            "https://github.com/example/one/pull/42/files",
+            "https://github.com/example/one/issues/42",
+            "http://github.com/example/one/pull/42",
+            "https://example.com/example/one/pull/42",
+            # A host of its own, which Unicode case folding reads as github.com's.
+            "https://g\u0131thub.com/example/one/pull/42",
+        ):
+            with self.subTest(argument=argument), self.assertRaises(ReviewOperationError) as context:
+                pull_selector(argument)
+            self.assertEqual(
+                f"{argument} is not a pull request URL; name one as https://github.com/<owner>/<repo>/pull/<number>",
+                str(context.exception),
+            )
 
     def test_pull_metadata_and_selectors_of_the_wrong_kind_are_field_errors(self) -> None:
         def changed(**fields: Any) -> dict[str, Any]:
