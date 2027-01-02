@@ -107,6 +107,7 @@ REVIEW_PRS_EXPECTATIONS = {
     "binary-from-package": 2,
     "binary-referenced": 2,
     "clean-change": 2,
+    "cross-file-break": 3,
     "design-clean": 2,
     "design-gaps": 5,
     "documented-convention-decoy": 1,
@@ -140,6 +141,7 @@ SKILL_AUDITED = ("skill-audit", "generic-review")
 REVIEW_PRS_ROLES = {
     "analyzer-coverage": ("service-review", "sql-review", "upgrade-review", "client-review"),
     "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
+    "cross-file-break": ("service-review", "sql-review", "upgrade-review"),
     "design-clean": ("design-review",),
     "design-gaps": ("design-review",),
     "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
@@ -2979,6 +2981,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "planted-defects": "initial",
                 "typescript-guidance": "initial",
                 "clean-change": "initial",
+                "cross-file-break": "initial",
                 "noted-elsewhere": "initial",
                 "re-review": "re-review",
                 "shared-path-gated": "initial",
@@ -3075,6 +3078,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             [
                 "analyzer-coverage",
                 "base-guideline-rule",
+                "cross-file-break",
                 "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
@@ -3743,6 +3747,7 @@ class ReviewerScenarioTests(unittest.TestCase):
             [
                 "analyzer-coverage",
                 "base-guideline-rule",
+                "cross-file-break",
                 "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
@@ -6544,7 +6549,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-6 | high | none | 0/81 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-6 | high | none | 0/84 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -6662,7 +6667,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/81 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/84 | 1 | the run recorded no review |",
             plain(self.results.read_text(encoding="utf-8")),
         )
 
@@ -6754,7 +6759,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/81 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/84 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -7475,7 +7480,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
     # run's row gives on each model.
     for skill, cases, total in (
-        ("review-prs", REVIEW_PRS_EXPECTATIONS, 81),
+        ("review-prs", REVIEW_PRS_EXPECTATIONS, 84),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
         ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 35),
     ):

@@ -111,9 +111,10 @@ NOTE_MAXIMUM_LENGTH = 300
 # A record's finding may also say where in a changed document its line is, which the suite adds and no reviewer gives.
 RECORD_OPTIONAL_FINDING_FIELDS = OPTIONAL_FINDING_FIELDS | {"location"}
 MAX_LOCATION_CHARACTERS = 200
-# The finding ledger: one entry per problem raised on a pull request since its latest initial review, identified by
-# the version and finding ID where it first appeared. A repeat is linked to the finding it repeats, never counted
-# twice, so a repeat needs a target at least as severe. A disposition of a prior finding judges its entry.
+# The finding ledger: one entry per finding raised on a pull request since its latest initial review, except one linked
+# as a repeat, which joins the entry it repeats. An entry is identified by the version and finding ID where it first
+# appeared. A repeat is never counted twice, so it needs a target at least as severe. A disposition of a prior finding
+# judges its entry.
 FINDING_ID = re.compile(r"F[0-9]{3,}")
 LEDGER_ID = re.compile(r"v([1-9][0-9]*):(F[0-9]{3,})")
 LEDGER_FIELDS = frozenset({"version", "id", "severity", "category", "state", "judged_in", "dispositions", "repeats"})
@@ -328,8 +329,8 @@ class LedgerJudgment(TypedDict):
 
 
 class LedgerEntry(TypedDict):
-    """One problem raised on a pull request: where it first appeared, how each later review judged it, and where it
-    was raised again."""
+    """One finding raised on a pull request, with the repeats linked to it: where it first appeared, how each later
+    review judged it, and where it was raised again."""
 
     version: int
     id: str

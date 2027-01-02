@@ -29,7 +29,7 @@ import skill_roots
 import snapshot_manifest
 from flat_text import flat_text
 from review_io import PersistenceError, atomic_write_json, read_json
-from review_records import CarriedFinding, Comment, validate_adapter_result
+from review_records import CarriedFinding, Comment, LedgerEntry, ReviewRecord, build_record, validate_adapter_result
 from review_runtime import (
     GENERIC_SPECIALIST,
     RuntimeContractError,
@@ -3576,6 +3576,147 @@ class DedupeTests(unittest.TestCase):
             self.assertEqual(expected, merged[0].get("analyzer"), (qualifier, csharp))
 
 
+# A procedure and the code that reads its result, each pair as a database and a service reviewer would report it: one
+# renamed column, and two defects that name the same columns. Each pair's text reads alike enough to be one issue.
+PROCEDURE, READER = "db/loans_list_for_member.sql", "src/LoanStore.cs"
+RENAMED_COLUMN = (
+    (
+        "loans_list_for_member renames item_name and breaks LoanStore",
+        'The result column `item_name` is now `item_title`, but `LoanStore` still calls `GetOrdinal("item_name")`.',
+    ),
+    (
+        "LoanStore reads item_name, which loans_list_for_member renames",
+        '`GetOrdinal("item_name")` throws in `LoanStore`, since the procedure now returns `item_title`.',
+    ),
+)
+TWO_DEFECTS_IN_THE_SAME_COLUMNS = (
+    (
+        "loans_list_for_member returns item_code and item_title of closed loans",
+        "`loans_list_for_member` selects `item_code` and `item_title` with no filter on `returned_at`.",
+    ),
+    (
+        "LoanStore swaps item_code and item_title of loans_list_for_member",
+        "The reader fills the code from `item_title` and the title from `item_code` of `loans_list_for_member`.",
+    ),
+)
+
+
+class OneDefectAtTwoFilesTests(unittest.TestCase):
+    """Two reviewers' findings at two files, neither citing code elsewhere, are two ledger entries however alike they
+    read, whether one defect caused both or not: each counts, and closing one leaves the other open."""
+
+    PAIRS: ClassVar[dict[str, tuple[tuple[str, str], tuple[str, str]]]] = {
+        "one defect": RENAMED_COLUMN,
+        "two defects that read alike": TWO_DEFECTS_IN_THE_SAME_COLUMNS,
+    }
+
+    def record(
+        self,
+        pair: tuple[tuple[str, str], tuple[str, str]],
+        severity: str,
+        *others: dict[str, Any],
+    ) -> ReviewRecord:
+        """The review of a pair's two findings, the first at the procedure and the second at its reader, with `others`
+        from the service reviewer."""
+        (procedure, reader) = (
+            {"path": path, "line": 4, "severity": severity, "title": title, "body": body}
+            for path, (title, body) in zip((PROCEDURE, READER), pair, strict=True)
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            plan: dict[str, Any] = {
+                "reviewer": "fixture",
+                "added_lines": {PROCEDURE: {"4": "x"}, READER: {"4": "x", "9": "x"}},
+                "roles": [],
+            }
+            for identity, category, path, findings in (
+                ("sql-review", "Database", PROCEDURE, [procedure]),
+                ("service-review", "Service", READER, [reader, *others]),
+            ):
+                result_file = Path(temporary) / f"{identity}.json"
+                result = {"model": "m", "summary": "s", "findings": findings, "prior_dispositions": []}
+                result_file.write_text(json.dumps(result), encoding="utf-8")
+                plan["roles"].append(
+                    {
+                        "id": identity,
+                        "category": category,
+                        "files": [path],
+                        "result_file": str(result_file),
+                        "prior_ids": [],
+                        "dispositions_only": False,
+                    }
+                )
+            request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
+            return self.built(rs.assemble(plan, request), 1)
+
+    def built(self, result: Any, version: int, prior: Sequence[LedgerEntry] = ()) -> ReviewRecord:
+        request = {
+            "repository": "example/one",
+            "pull_number": 7,
+            "pull_url": "https://github.com/example/one/pull/7",
+            "title": "Rename a column",
+            "base_ref": "main",
+            "base_sha": "a" * 40,
+            "head_sha": "b" * 40,
+            "mode": "re-review" if prior else "initial",
+            "adapter": {"name": "fixture", "scope": "fixture"},
+        }
+        return build_record(request, result, version=version, policy={}, prior_ledger=prior)
+
+    def test_each_pair_s_text_would_be_one_issue_at_one_place(self) -> None:
+        # So what keeps them apart below is where they are, not how they read.
+        for name, ((title, body), (other_title, other_body)) in self.PAIRS.items():
+            with self.subTest(name):
+                first = located(body, "sql-review", title=title)
+                self.assertTrue(rs.same_issue(first, located(other_body, "service-review", title=other_title)))
+
+    def test_each_finding_keeps_its_own_place_and_text_and_opens_its_own_entry(self) -> None:
+        for name, pair in self.PAIRS.items():
+            with self.subTest(name):
+                record = self.record(pair, "MUST_FIX")
+                self.assertEqual(
+                    [
+                        (PROCEDURE, "sql-review", "Database", pair[0][1]),
+                        (READER, "service-review", "Service", pair[1][1]),
+                    ],
+                    [(one["path"], one["source"], one["category"], one["body"]) for one in record["findings"]],
+                )
+                self.assertEqual(
+                    [("F001", "open", []), ("F002", "open", [])],
+                    [(entry["id"], entry["state"], entry["repeats"]) for entry in record["ledger"]],
+                )
+
+    def test_closing_one_leaves_the_other_open_and_counted(self) -> None:
+        for (name, pair), closed in itertools.product(self.PAIRS.items(), (("F001",), ("F002",), ("F001", "F002"))):
+            with self.subTest(name, closed=closed):
+                first = self.record(pair, "MUST_FIX")
+                judged = {
+                    "reviewer": "fixture",
+                    "summary": "s",
+                    "status": "complete",
+                    "findings": [],
+                    "prior_dispositions": [
+                        {
+                            "finding_id": f"v1:{entry['id']}",
+                            "disposition": "addressed" if entry["id"] in closed else "still_present",
+                            "rationale": "Checked.",
+                        }
+                        for entry in first["ledger"]
+                    ],
+                }
+                second = self.built(judged, 2, first["ledger"])
+                still = [entry["id"] for entry in second["ledger"] if entry["state"] == "open"]
+                self.assertEqual([one for one in ("F001", "F002") if one not in closed], still)
+                self.assertEqual("CHANGES_REQUESTED" if still else "APPROVED", second["review"]["verdict"])
+
+    def test_each_counts_toward_the_should_fix_threshold(self) -> None:
+        # The default threshold is three: the pair alone is below it, and with one more finding it is reached.
+        other = {"path": READER, "line": 9, "severity": "SHOULD_FIX", "title": "Leaks", "body": "Dispose the reader."}
+        for name, pair in self.PAIRS.items():
+            with self.subTest(name):
+                self.assertEqual("APPROVED", self.record(pair, "SHOULD_FIX")["review"]["verdict"])
+                self.assertEqual("CHANGES_REQUESTED", self.record(pair, "SHOULD_FIX", other)["review"]["verdict"])
+
+
 class RepeatLinkTests(unittest.TestCase):
     """A reviewer links a finding that repeats another one, so the verdict counts the problem once."""
 
@@ -6538,6 +6679,20 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
             self.cites({"path": "src/Other.cs", "line": 3}, body="Reset leaves count stale"),
         )
         self.assertEqual(2, len([finding for finding in result["findings"] if finding["category"] == "C#"]))
+
+    def test_two_reviewers_findings_on_one_line_stay_apart_when_one_cites_code_elsewhere(self) -> None:
+        # db-review cites nothing, so its finding is at its own line, and csharp-review's is at the code it cites.
+        for cited, count in (({"path": "src/Other.cs", "line": 3}, 2), ({"path": "src/A.cs", "line": 2}, 1)):
+            with self.subTest(cited=cited):
+                plan = self.plan()
+                for role in plan["roles"]:
+                    role["files"] = sorted({*role["files"], "src/A.cs"})
+                finding = self.cites(cited)
+                self.write(plan, "csharp-review", [finding])
+                self.write(plan, "db-review", [{name: value for name, value in finding.items() if name != "cited"}])
+                request = json.loads(self.request_path.read_text(encoding="utf-8"))
+                self.assertEqual(count, len(rs.assemble(plan, request, self.source())["findings"]))
+                shutil.rmtree(self.root / "work-initial")
 
 
 class NotedTests(SpecialistFixture, unittest.TestCase):
