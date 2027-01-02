@@ -233,11 +233,12 @@ def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
     """Raise what a replace_tracked of `root / relative` would meet only when its turn came, so a caller that replaces
     several tracked files asks this of each before it changes the first: a link at a folder on the way, a read-only
     file, a folder in the file's place, or a folder that takes no new file, the nearest one there where the file's own
-    is still to be made. Each is raised as an OSError naming what refuse_unwritable names. A link at the file's own
-    path, to a read-only file, to a folder, or to nothing included, is no refusal, since the replace takes its place,
-    except that Windows never replaces a link made to a folder, so one is refused there as a folder is. It changes
-    nothing but refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no
-    probe can foresee, such as one another process makes after it, is still the replace's to raise."""
+    is still to be made. Each is raised as an OSError: for a link on the way, refuse_linked_folders' own, naming that
+    link, and for the rest, one naming what refuse_unwritable names. A link at the file's own path, to a read-only file,
+    to a folder, or to nothing included, is no refusal, since the replace takes its place, except that Windows never
+    replaces a link made to a folder, so one is refused there as a folder is. It changes nothing but
+    refuse_uncreatable's probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can
+    foresee, such as one another process makes after it, is still the replace's to raise."""
     refuse_linked_folders(root, relative)
     refuse_unwritable(root / relative, follow_link=False)
 
