@@ -7,6 +7,7 @@ import re
 import stat
 import sys
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -26,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_change import CHANGED, UNCHANGED, UNKNOWN, ChangeDetector, ComparisonError, Query
 from review_config import (
     COMPUTED_DASHBOARD_STATES,
+    CONFIG_LOCK_PLACE,
     DASHBOARD_AI_REVIEW_CURRENT,
     DASHBOARD_AI_REVIEW_INCOMPLETE,
     DASHBOARD_AI_REVIEW_MISSING,
@@ -47,7 +49,7 @@ from review_config import (
     validate_repository_identity,
 )
 from review_github import GitHubClient
-from review_io import PersistenceError, atomic_write_json, atomic_write_text, read_json
+from review_io import PersistenceError, ResourceLock, atomic_write_json, atomic_write_text, locks_folder, read_json
 from review_vocabularies import SEVERITIES as SEVERITY_KEYS
 from typed_fields import FieldError, FieldReader
 
@@ -1075,6 +1077,18 @@ def _refuse_changed(dashboard: Path, held: str) -> None:
         raise DashboardChanged(f"Dashboard {dashboard} changed while its section was being written")
 
 
+def tracker_lock(record: Path) -> ResourceLock:
+    """The lock the owned section of the dashboard and the tracker record at `record` are written under, so the two come
+    from one update. Every path that leads to the record has one lock, beside the record, whose folder is the
+    configuration's, and no other record shares it. It is not re-entrant, and it is held for the writes alone, never
+    while GitHub is asked."""
+    return ResourceLock(
+        locks_folder(record) / f"{replaced_file(record)[0].name}.lock",
+        place=CONFIG_LOCK_PLACE,
+        work="update of the pull request dashboard",
+    )
+
+
 def update_dashboard_rows(
     input_path: Path,
     dashboard: Path,
@@ -1097,7 +1111,8 @@ def update_dashboard_rows(
     only once the dashboard and record are known to be writable. A dashboard or record `replacement` refuses is refused
     before GitHub is asked anything, and a removal naming no pull request the tracker holds before anything but that
     call asks it. Each write replaces the file its path leads to, through any symbolic link, and keeps that file's
-    mode."""
+    mode. Given a `record`, both writes are made under `tracker_lock`, taken once GitHub has answered: an update that
+    cannot take it writes neither, and raises the lock's PersistenceError."""
     try:
         document = read_json(input_path)
     except PersistenceError as exc:
@@ -1109,6 +1124,8 @@ def update_dashboard_rows(
     _owned_span(_read_dashboard(dashboard), start_marker, end_marker)
     dashboard_file, dashboard_mode = replacement(dashboard)
     record_file, record_mode = (None, NEW_FILE_MODE) if record is None else replacement(record)
+    # Made here, so a lock that leads into a skills directory is refused now, and taken only for the writes below.
+    lock = nullcontext() if record_file is None else tracker_lock(record_file)
     if callable(login):
         login = login()
     if not login:
@@ -1137,14 +1154,21 @@ def update_dashboard_rows(
         config_path=config_path,
     )
     # The GitHub calls above take seconds, and the owned section is rendered from the input alone, so it is spliced
-    # into the dashboard as it is now. A refusal comes before the record is written, so the two still match.
-    _write_owned_section(dashboard, dashboard_file, dashboard_mode, owned, (start_marker, end_marker))
-    if record_file is not None:
-        held = {
-            "schema_version": TRACKER_SCHEMA_VERSION,
-            "pulls": tracked,
-            "reviews": _record_reviews(rows),
-            "user_reviews": bases,
-        }
-        atomic_write_json(record_file, held, validator=validate_tracker_record, mode=record_mode)
+    # into the dashboard as it is now. A refusal comes before the record is written, so the two still match, and no
+    # other update writes either between the two writes.
+    with lock:
+        _write_owned_section(dashboard, dashboard_file, dashboard_mode, owned, (start_marker, end_marker))
+        if record_file is not None:
+            held = {
+                "schema_version": TRACKER_SCHEMA_VERSION,
+                "pulls": tracked,
+                "reviews": _record_reviews(rows),
+                "user_reviews": bases,
+            }
+            try:
+                atomic_write_json(record_file, held, validator=validate_tracker_record, mode=record_mode)
+            except PersistenceError as exc:
+                raise TrackerError(
+                    f"{exc}; the dashboard {dashboard} was already updated, so run the update again to write the record"
+                ) from exc
     return rows

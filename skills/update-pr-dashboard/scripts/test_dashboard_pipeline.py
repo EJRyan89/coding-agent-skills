@@ -2658,6 +2658,17 @@ class LinkedLocksFolderTests(TrackerPipelineFixture):
             with self.subTest(command=" ".join(arguments)):
                 assert_locks_folder_judged(self, self.config_path.parent, run)
 
+    def test_an_update_judges_where_a_linked_locks_folder_leads(self) -> None:
+        self.serve_default_pages()
+        self.assertEqual(0, self.run_main("collect", "--output", str(self.input))[0])
+
+        def run() -> str:
+            code, out, err = self.run_main("update", "--input", str(self.input))
+            self.assertEqual("", err)
+            return out if code else ""
+
+        assert_locks_folder_judged(self, self.config_path.parent, run)
+
 
 class ConfigurationInsideASkillsDirectoryTests(TrackerPipelineFixture):
     """A configuration named inside a skills directory, the running skills' own or one the deployer owns, which
