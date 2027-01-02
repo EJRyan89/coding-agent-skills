@@ -4165,6 +4165,14 @@ class EntrypointPromptTests(AdversarialFixture):
                 "The result gives ci_dispositions, but an entrypoint reviewer is given no check runs to account for; "
                 "leave ci_dispositions out",
             ),
+            "a note": (
+                {
+                    "noted": [
+                        {"path": marker, "line": 1, "note": marker, "evidence": marker, "source": marker},
+                    ]
+                },
+                "The result gives noted, which the entrypoint protocol does not take; leave noted out",
+            ),
         }
         for name, (changed, reason) in cases.items():
             with self.subTest(name):
@@ -4865,6 +4873,20 @@ class ReviewerResultTests(AdversarialFixture):
                 {"ci_dispositions": []},
                 "ci_dispositions gives no account of K1: give each failing check CI_RESULTS_FILE lists one entry",
             ),
+            "a note's field": (
+                {"noted": [{"path": "app/service.py", "line": 1, "note": "It returns 0.", marker: 1}]},
+                "specialist-result.noted[0] must be an object of known fields, found an unknown field",
+            ),
+            "a note's text": (
+                {"noted": [{"path": "app/service.py", "line": 1, "note": marker * 11}]},
+                "specialist-result.noted[0].note must be a non-empty trimmed single-line string of at most 300 "
+                "characters, found a string of 330 characters",
+            ),
+            "a note's path": (
+                {"noted": [{"path": f"app/{marker}.py", "line": 1, "note": marker}]},
+                "noted[0] cites a path which is no file of the head commit the snapshot can hold; name it in your "
+                "summary instead",
+            ),
         }
         for name, (changed, reason) in cases.items():
             with self.subTest(name):
@@ -4954,12 +4976,30 @@ class CitedPathTests(AdversarialFixture):
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         return ready
 
+    def noted(self, path: str) -> dict[str, Any]:
+        """A run whose generic reviewer found nothing and noted line 1 of `path`."""
+        ready = self.prepare()
+        for role in ready["roles"]:
+            claim(role)
+            note = {"path": path, "line": 1, "note": "The helper has no test."}
+            result = {"model": "fixture-model", "summary": "Clean.", "findings": [], "noted": [note]}
+            result["prior_dispositions"] = []
+            Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
+        return ready
+
     @staticmethod
     def held(ready: dict[str, Any]) -> list[str]:
         source = Path(ready["run"]) / "source"
         return sorted(path.relative_to(source).as_posix() for path in source.rglob("*"))
 
     def test_a_hostile_cited_path_is_its_roles_retry_with_nothing_written_followed_or_quoted(self) -> None:
+        self.refuses_each_hostile_path(lambda path: self.cited({"path": path, "line": 1}))
+
+    def test_a_hostile_noted_path_is_its_roles_retry_with_nothing_written_followed_or_quoted(self) -> None:
+        self.refuses_each_hostile_path(self.noted)
+
+    def refuses_each_hostile_path(self, run_naming: Callable[[str], dict[str, Any]]) -> None:
+        """`check` refuses the role of each run `run_naming` a hostile path, and takes the one that names a file."""
         shape = "a path a diff header may name"
         written = "is where the snapshot holds a document's text or an agent folder's code"
         not_held = "is no file of the head commit the snapshot can hold"
@@ -4982,9 +5022,9 @@ class CitedPathTests(AdversarialFixture):
             "app/HELPER~1.PY": not_held,
             "app": not_held,
         }
-        runs = {relative: self.cited({"path": relative, "line": 1}) for relative in hostile}
+        runs = {relative: run_naming(relative) for relative in hostile}
         before = {relative: self.held(ready) for relative, ready in runs.items()}
-        clean = self.cited({"path": "app/helper.py", "line": 1})
+        clean = run_naming("app/helper.py")
         code, out, err, statuses = self.check_runs([ready["run"] for ready in [*runs.values(), clean]])
         self.assertEqual((1, ""), (code, err), "a RETRY line is for the skill to act on")
         self.assertNotIn("never quoted", out)

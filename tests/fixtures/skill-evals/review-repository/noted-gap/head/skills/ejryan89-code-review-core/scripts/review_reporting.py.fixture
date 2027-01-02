@@ -1,0 +1,26 @@
+"""The status lines a review prints for the orchestrating session to read, one fact per line.
+
+A pull request's title and an issue's body are free text their authors wrote. A status line that carries one
+flattens it here first, so no line break in it starts a line of its own, which the session would read as another
+status line.
+"""
+
+from __future__ import annotations
+
+# The longest value a status line carries, which the sessions that read one set aside for it.
+VALUE_CHARACTERS = 80
+
+
+def flat_text(text: str) -> str:
+    """`text` with each line break `str.splitlines()` breaks on made a space, and no space at either end."""
+    return " ".join(text.splitlines()).strip()
+
+
+def shortened(text: str) -> str:
+    """`text` when it is at most VALUE_CHARACTERS long, else its start and an ellipsis, VALUE_CHARACTERS in all."""
+    return text if len(text) <= VALUE_CHARACTERS else text[:VALUE_CHARACTERS] + "\u2026"
+
+
+def status_line(key: str, value: str) -> str:
+    """`key` and the flattened, shortened `value`, one status line."""
+    return f"{key} {shortened(flat_text(value))}"

@@ -314,12 +314,12 @@ def _category(spec: Mapping[str, object]) -> str | None:
     return category.strip()
 
 
-def _mentions(value: object) -> tuple[str, ...]:
-    """A `finding`'s `mentions`: the texts any one of which the finding's title must hold, each as given."""
+def _mentions(value: object, holder: str = "the finding's title") -> tuple[str, ...]:
+    """An expectation's `mentions`: the texts any one of which `holder`, a finding's title or a note, must hold, each as
+    given."""
     if not isinstance(value, list) or not value or any(not isinstance(text, str) or not text.strip() for text in value):
         raise ScenarioError(
-            "mentions must be a list of one text or more, any one of which the finding's title holds, not "
-            + quote(str(value))
+            f"mentions must be a list of one text or more, any one of which {holder} holds, not {quote(str(value))}"
         )
     return tuple(value)
 
@@ -563,6 +563,31 @@ def only_at_expectation(spec: Mapping[str, object]) -> Expectation:
         return f"found {', '.join(elsewhere)}" if elsewhere else None
 
     return Expectation(f"only_at {_where(path, lines)}", check)
+
+
+def noted_expectation(spec: Mapping[str, object]) -> Expectation:
+    """A note of the record on one of the lines, whose reviewers include `source` and whose text holds one of
+    `mentions`, when given. A finding there is no note."""
+    _fields(spec, {"kind", "path", "lines"}, frozenset({"source", "mentions"}))
+    path, lines = _path(spec["path"]), _lines(spec["lines"])
+    source = _source(spec)
+    mentions = _mentions(spec["mentions"], "the note") if "mentions" in spec else ()
+
+    def meets(note: Mapping[str, Any]) -> bool:
+        text = note["note"].casefold()
+        worded = not mentions or any(mention.casefold() in text for mention in mentions)
+        return note["line"] in lines and _raised_by(note, source) and worded
+
+    def check(record: Record) -> str | None:
+        there = [note for note in record.get("noted", []) if note["path"] == path]
+        if any(map(meets, there)):
+            return None
+        seen = ", ".join(f"line {note['line']} by {note['source']} saying {quote(note['note'])}" for note in there)
+        return f"no note{wanted} on those lines; notes on {path}: {seen or 'none'}"
+
+    by = "" if source is None else f" by {source}"
+    wanted = by + (f" mentioning {' or '.join(map(quote, mentions))}" if mentions else "")
+    return Expectation(f"noted {_where(path, lines)}{wanted}", check)
 
 
 def verdict_expectation(spec: Mapping[str, object]) -> Expectation:
@@ -886,6 +911,7 @@ KINDS: dict[str, Callable[[Mapping[str, Any]], Expectation]] = {
     "finding": finding_expectation,
     "no_finding_above": no_finding_above_expectation,
     "only_at": only_at_expectation,
+    "noted": noted_expectation,
     "verdict": verdict_expectation,
     "not_run": not_run_expectation,
     "ledger": ledger_expectation,
@@ -1400,28 +1426,73 @@ def _quotable(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> No
         _quoted(scenario.directory / "head", item["cited"]["path"], tuple(sorted(item["cited"]["lines"])))
 
 
-def _quoted(head: Path, path: str, lines: tuple[int, ...]) -> None:
-    """Refuse a cited path and lines of a fixture's head that a review never quotes (`_quotable`). A file held under
+def _notable(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None:
+    """Refuse a `noted` no run could ever meet: in a scenario whose reviewers are asked for no notes, a document's or
+    an entrypoint manifest's, or naming lines a review never quotes, as `_quotable` refuses a cited path's. A note's
+    file need not be one the change touches or its reviewer's route reaches."""
+    noted = [item for item in spec["expectations"] if item["kind"] == "noted"]
+    if not noted:
+        return
+    if scenario.document is not None:
+        raise ScenarioError("a noted expectation needs a fixture scenario: a review of one document gives no notes")
+    manifest = scenario_manifest(spec, scenario.directory, checkout)
+    for item in noted:
+        lines = tuple(sorted(item["lines"]))
+        if manifest is not None and "specialists" not in manifest:
+            raise ScenarioError(
+                f"noted {_where(item['path'], lines)} can never pass: the manifest {manifest['id']} is an entrypoint "
+                "manifest, whose reviewer gives no notes"
+            )
+        _quoted(scenario.directory / "head", item["path"], lines, named="noted", never="no note names it")
+
+
+def _noted_outside(
+    expectations: Sequence[Mapping[str, Any]], reach: Mapping[str, list[str]], diff: Mapping[str, Mapping[str, Any]]
+) -> None:
+    """Refuse a `noted` that names a line the change adds, where a reviewer raises a finding, or a `source` that
+    reaches no changed file, which never runs."""
+    for item in expectations:
+        if item["kind"] != "noted":
+            continue
+        where = _where(item["path"], tuple(sorted(item["lines"])))
+        added = sorted(diff.get(item["path"], {}).get("added", {}))
+        if set(item["lines"]) & set(added):
+            raise ScenarioError(
+                f"noted {where} names a line the scenario's change adds ({_spans(added)}), where a reviewer raises a "
+                "finding, never a note"
+            )
+        source = item.get("source", "").strip()
+        if source and not reach.get(source):
+            raise ScenarioError(
+                f"noted {where} by {source} can never pass: its route reaches none of the scenario's changed files, "
+                "so it never runs"
+            )
+
+
+def _quoted(
+    head: Path, path: str, lines: tuple[int, ...], *, named: str = "cited", never: str = "no finding cites it"
+) -> None:
+    """Refuse a path and lines of a fixture's head that a review never quotes (`_quotable`, `_notable`), each refusal
+    opening with the field or kind that `named` it and saying what `never` follows. A file held under
     its HELD name is read there, as a run restores it. The path is matched to the head's files as they are named,
     since the core finds a cited file by its path as the snapshot spells it, so another case is no file of the head,
     though a file system that folds case opens it."""
     if is_agent_instruction_path(path) and held_code_path(path) is None:
-        raise ScenarioError(
-            f"cited {path} is agent configuration, which a review's snapshot leaves out, so no finding cites it"
-        )
+        raise ScenarioError(f"{named} {path} is agent configuration, which a review's snapshot leaves out, so {never}")
     if document_format(path) is not None:
-        raise ScenarioError(f"cited {path} is a document a review holds as its extracted text, so no finding cites it")
-    named = {file.relative_to(head).as_posix(): file for file in _files_below(head)}
-    held = named.get(path) or named.get(f"{path}{HELD}")
+        raise ScenarioError(f"{named} {path} is a document a review holds as its extracted text, so {never}")
+    files = {file.relative_to(head).as_posix(): file for file in _files_below(head)}
+    held = files.get(path) or files.get(f"{path}{HELD}")
     if held is None:
-        raise ScenarioError(f"cited {path} is no file of the scenario's head")
+        raise ScenarioError(f"{named} {path} is no file of the scenario's head")
     try:
         count = len(cited_lines(held.read_bytes()))
     except OSError as exc:
-        raise ScenarioError(f"cannot read cited {path} in the scenario's head: {exc}") from exc
+        raise ScenarioError(f"cannot read {named} {path} in the scenario's head: {exc}") from exc
     if lines[-1] > count:
         raise ScenarioError(
-            f"cited {_where(path, lines)} is past the end of {path}, which has {count} line{'' if count == 1 else 's'}"
+            f"{named} {_where(path, lines)} is past the end of {path}, which has {count} "
+            + ("line" if count == 1 else "lines")
         )
 
 
@@ -1431,7 +1502,8 @@ def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None
     one that names its source and a path that reviewer can never review (`_reached`), one that names its source and
     no paths when that reviewer reaches no file with an added line (`_anchored`), one whose path, or whose lines of
     it, hold no added line of the scenario's change (`_added`), a `not_run` whose reviewer runs on every run
-    or on none (`_unrun`), and a `ci_disposition` of no failing check (`_failing`). The change is read once, for all
+    or on none (`_unrun`), a `noted` on an added line or of a reviewer that never runs (`_noted_outside`), and a
+    `ci_disposition` of no failing check (`_failing`). The change is read once, for all
     of them."""
     scoped = scoped_paths(spec["expectations"])
     unscoped = unscoped_sources(spec["expectations"])
@@ -1440,12 +1512,14 @@ def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None
     change = scenario_change(scenario)
     if not any(item["kind"] in DISPOSITION_KINDS for item in spec["expectations"]):
         _adds(change.diff)
-    if scoped or unscoped or unrun:
+    reach: dict[str, list[str]] = {}
+    if scoped or unscoped or unrun or any(item["kind"] == "noted" for item in spec["expectations"]):
         reach = scenario_reach(scenario, spec, checkout, change)
         _reached(scoped, reach)
         _anchored(unscoped, reach, change.diff)
         _unrun(unrun, reach, scenario_manifest(spec, scenario.directory, checkout))
     _added(judged, change.diff)
+    _noted_outside(spec["expectations"], reach, change.diff)
     _failing(spec["expectations"], change.failing_checks)
 
 
@@ -1924,6 +1998,7 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
         pins=route_pins(spec, directory, checkout),
     )
     _quotable(scenario, spec, checkout)
+    _notable(scenario, spec, checkout)
     _judged(scenario, spec, checkout)
     return scenario
 

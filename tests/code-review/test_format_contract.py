@@ -60,6 +60,7 @@ import review_languages
 import review_runtime
 import review_shared_paths
 import review_signals
+import review_specialists
 import review_synthesis
 from review_archive import commit_record, current_ledger, pull_directory, pull_records
 from review_canary import validate_fixture_pull
@@ -79,7 +80,7 @@ from review_records import (
     validate_record,
 )
 from review_runtime import AdapterRequest, build_adapter_request, validate_adapter_manifest
-from review_specialists import load_role_result
+from review_specialists import CitedSource, load_role_result
 from review_state import validate_state
 from update_pr_dashboard import validate_tracker_record
 
@@ -700,6 +701,15 @@ def record_fixtures() -> list[ReviewRecord]:
             ci_dispositions=[
                 {"check": "K1", "reviewer": "generic-review", "disposition": "reported", "finding": "a"},
                 {"check": "K2", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "A timeout."},
+            ],
+            noted=[
+                {
+                    "path": "src/retry.cs",
+                    "line": 9,
+                    "note": "The timeout is never read.",
+                    "evidence": "src/retry.cs:9 holds: var timeout = 5;",
+                    "source": "generic-review",
+                }
             ],
         ),
         version=1,
@@ -1599,13 +1609,17 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "comment_ids": [],
     }
 
+    source = CitedSource(root=scratch, checkout=None, repository="example/one", commit=SHA, staging=scratch)
+
     def judge(role: dict[str, Any]) -> Accepts:
         def accepts(value: Any) -> bool:
             Path(role["result_file"]).write_text(json.dumps(value), encoding="utf-8")
-            try:
-                load_role_result(role, added, ["ruff"])
-            except ValueError:
-                return False
+            # The snapshot holds the one file a note names, without a run to hold it.
+            with mock.patch.object(review_specialists, "cited_file", return_value=b"one\ntwo\n"):
+                try:
+                    load_role_result(role, added, ["ruff"], cited_source=source)
+                except ValueError:
+                    return False
             return True
 
         return accepts
@@ -1661,6 +1675,7 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "model": "unknown",
         "summary": "One defect.",
         "findings": [finding(6, "SUGGESTION", body="Unused import.")],
+        "noted": [{"path": "src/other.py", "line": 2, "note": "The sibling divides by zero too."}],
         "prior_dispositions": [],
     }
     return [
@@ -1834,6 +1849,15 @@ def adapter_fixtures() -> list[Fixture]:
             {"check": "K1", "reviewer": "app-review", "disposition": "reported", "finding": "a"},
             {"check": "K1", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "Not these files."},
         ],
+        noted=[
+            {
+                "path": "src/retry.cs",
+                "line": 9,
+                "note": "The timeout is never read.",
+                "evidence": "src/retry.cs:9 holds: var timeout = 5;",
+                "source": "generic-review",
+            }
+        ],
         usage={"input_tokens": 1200, "output_tokens": 300},
     )
 
@@ -1898,6 +1922,7 @@ def schema_tables(schema: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         ("adapter-result.prior_dispositions[]", schema["properties"]["prior_dispositions"]["items"]),
         ("adapter-result.comment_dispositions[]", schema["properties"]["comment_dispositions"]["items"]),
         ("adapter-result.ci_dispositions[]", schema["properties"]["ci_dispositions"]["items"]),
+        ("adapter-result.noted[]", schema["properties"]["noted"]["items"]),
     ]
 
 
@@ -1934,6 +1959,8 @@ STRING_PROBES = (
     "a" * 101,
     "a" * 120,
     "a" * 121,
+    "a" * 300,
+    "a" * 301,
     "b" * 40,
     "b" * 50,
     "b" * 64,

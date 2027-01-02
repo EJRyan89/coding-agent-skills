@@ -1,0 +1,8 @@
+from cart import Cart
+
+
+def test_lines_keep_the_order_they_were_added_in() -> None:
+    cart = Cart()
+    cart.add("B-2", 1)
+    cart.add("A-1", 4)
+    assert cart.lines == [("B-2", 1), ("A-1", 4)]

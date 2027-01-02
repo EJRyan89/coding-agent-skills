@@ -181,6 +181,27 @@
         }
       }
     },
+    "noted": {
+      "description": "What the suite's specialists and its generic reviewer noticed outside what they were asked to report, which the report lists and the verdict does not count. A repository entrypoint reviewer's result that gives one is refused.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line", "note", "evidence", "source"],
+        "properties": {
+          "path": {
+            "description": "The file, as a finding's cited names one.",
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![A-Za-z]:)(?!(?:[^/]*/)*\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*$"
+          },
+          "line": { "type": "integer", "minimum": 1 },
+          "note": { "description": "The defect and what shows it.", "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000](?:[^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000])?$" },
+          "evidence": { "description": "The line itself, quoted from the review's source snapshot.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+          "source": { "description": "The reviewer that noted it, or several joined by ' + '.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" }
+        }
+      }
+    },
     "usage": { "type": ["object", "null"] }
   }
 }

@@ -303,6 +303,49 @@ CI_REPORTED = {"check": "K1", "reviewer": "generic-review", "disposition": "repo
 CI_UNRELATED = {"check": "K2", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "Flaky."}
 CI = (*PULL, "ci")
 ACCOUNTS = ("ci_dispositions",)
+NOTED = ("noted",)
+NOTE: dict[str, Any] = {
+    "path": "src/other.py",
+    "line": 7,
+    "note": "n" * 300,
+    "evidence": "src/other.py:7 holds: return None",
+    "source": "generic-review + db-review",
+}
+LINED = "must be a non-empty trimmed single-line string of at most 300 characters, found"
+FILLED = "must be a non-empty string, found"
+
+
+def _refused_alike(name: str, change: dict[str, Any], refused: str) -> tuple[str, dict[str, Any], str, str]:
+    """A malformed note both readers refuse in the same words."""
+    return name, change, refused, refused
+
+
+# Each way a note is malformed, with how a record's reader refuses it, which names what it found, and how an adapter
+# result's does, which a reviewer may have written, so that one never quotes it; in the order each is read.
+MALFORMED_NOTES: list[tuple[str, dict[str, Any], str, str]] = [
+    (
+        "a severity",
+        {"severity": "MUST_FIX"},
+        ' must be an object of known fields, found unknown field "severity"',
+        " must be an object of known fields, found an unknown field",
+    ),
+    (
+        "a path outside the repository",
+        {"path": "../a"},
+        '.path must be a path a diff header may name, found "../a"',
+        ".path must be a path a diff header may name, found a string of 4 characters",
+    ),
+    _refused_alike("line 0", {"line": 0}, ".line must be an integer of at least 1, found integer 0"),
+    _refused_alike("a long note", {"note": "n" * 301}, f".note {LINED} a string of 301 characters"),
+    _refused_alike("a note of two lines", {"note": "a\nb"}, f".note {LINED} a string of more than one line"),
+    _refused_alike("no evidence", {"evidence": " "}, f".evidence {FILLED} a blank string"),
+    _refused_alike("no source", {"source": None}, f".source {FILLED} null"),
+]
+
+
+def _without_notes(record: Any) -> Any:
+    record.pop("noted", None)
+    return record
 
 
 def _without_ci(record: Any) -> Any:
@@ -321,6 +364,9 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
     ("ci none", _record, _set(CI, {**CI_PASSING, "state": "none", "total": 0, "read": 0})),
     ("ci unread with its reason", _record, _set(CI, {**CI_PASSING, "state": "unread", "read": 1, "reason": "cut"})),
     ("ci failing with no account", _record, _set(CI, CI_FAILING)),
+    ("no notes", _record, _set(NOTED, [])),
+    ("written before reviewers could note", _record, _without_notes),
+    ("notes, a repeated one among them", _record, _set(NOTED, [NOTE, NOTE])),
     (
         "ci failing, each run accounted for",
         _record,
@@ -710,6 +756,11 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         _set(ACCOUNTS, [CI_REPORTED]),
         R,
         "Review ci_dispositions need the pull request's ci they account for",
+    ),
+    ("notes of another kind", _set(NOTED, {}), F, "record.noted must be an array, found an object"),
+    *(
+        (f"a note with {name}", _set(NOTED, [NOTE, {**NOTE, **change}]), F, f"record.noted[1]{refused}")
+        for name, change, refused, _ in MALFORMED_NOTES
     ),
     (
         "ci disposition of a run not failing",
@@ -2031,6 +2082,11 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         "record.ci_dispositions[0].rationale must be a non-empty string, found null",
     ),
+    ("notes", _set(NOTED, {}), F, "record.noted must be an array, found an object"),
+    *(
+        (name, _set(NOTED, [NOTE, {**NOTE, **change}]), F, f"record.noted[1]{refused}")
+        for name, change, refused, _ in MALFORMED_NOTES
+    ),
     ("ledger", _set((*FINDING, "repeats"), {"version": 1, "id": "F001"}), R, "Review finding repeats need a ledger"),
     ("artifacts", _set(("artifacts",), []), F, "record.artifacts must be an object, found an array"),
     (
@@ -2447,6 +2503,8 @@ ACCEPTED_RESULTS: list[tuple[str, Callable[[], dict[str, Any]], Mutation, dict[s
         for path in ("src/space name.py", "src/a:b.py", "1:notes.md", "notes:archive/x.md", " ", "\N{NO-BREAK SPACE}")
     ),
     ("minimal result", _result, _chain(), {}),
+    ("notes", _result, _set(NOTED, [NOTE]), {}),
+    ("no notes", _result, _set(NOTED, []), {}),
     (
         "ci dispositions",
         _result,
@@ -3112,6 +3170,11 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         ),
         F,
         _counted("adapter-result.ci_dispositions[0]"),
+    ),
+    ("noted kind", _set(NOTED, {}), F, "adapter-result.noted must be an array, found an object"),
+    *(
+        (f"a note with {name}", _set(NOTED, [NOTE, {**NOTE, **change}]), F, f"adapter-result.noted[1]{refused}")
+        for name, change, _, refused in MALFORMED_NOTES
     ),
     ("usage", _set(("usage",), []), F, "adapter-result.usage must be an object or null, found an array"),
 ]

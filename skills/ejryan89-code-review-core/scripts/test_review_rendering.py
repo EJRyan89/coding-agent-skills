@@ -157,6 +157,28 @@ class LiteralReportTests(unittest.TestCase):
         self.assertEqual(before, record)
         self.assertEqual(PROSE, record["review"]["summary"])
 
+    def test_notes_are_literal_in_a_section_of_their_own_after_the_findings(self) -> None:
+        hostile = "[x](https://example.invalid) <img> `a` @octo **bold** \u2028 # no"
+        result = valid_adapter_result()
+        result["noted"] = [
+            {"path": "src/a`b.cs", "line": 7, "note": hostile, "evidence": "x", "source": "one-review + two-review"},
+            {"path": "src/c.cs", "line": 1, "note": "Never closed.", "evidence": "x", "source": "one-review"},
+        ]
+        record = records.build_record(valid_request(), result, version=1, policy={})
+        report = records.render_markdown(record, record_payload_hash="0" * 64)
+        literal = (
+            "&#91;x&#93;&#40;https&#58;&#47;&#47;example&#46;invalid&#41; &lt;img&gt; &#96;a&#96; &#64;octo "
+            "&#42;&#42;bold&#42;&#42; &#35; no"
+        )
+        self.assertIn(
+            "</details>\n\n## Noted\n\nReviewers noticed these outside what they were asked to report. They do not "
+            "count toward the verdict.\n\n"
+            f"- ``src/a`b.cs:7`` (one&#45;review &#43; two&#45;review): {literal}\n"
+            "- `src/c.cs:1` (one&#45;review): Never closed&#46;\n\n",
+            report,
+        )
+        self.assertLess(report.index("## Findings"), report.index("## Noted"))
+
     def test_each_specialist_summary_is_literal_under_its_bold_role(self) -> None:
         request = valid_request()
         run = {"category": "Style", "files": 1, "findings": 0, "retries": 0, "dispositions_only": False}
