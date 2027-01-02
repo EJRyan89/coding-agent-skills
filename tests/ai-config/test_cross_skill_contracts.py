@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1101,12 +1102,11 @@ class CrossSkillContractTests(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertIn(f'"{option}"', printed)
         review_prs = read("review-prs")
+        # The tracker prints the earlier forms, which the skill passes on unchanged.
         self.assertIn(
-            "--pull owner/repo#number ... --re-review owner/repo#number ...",
-            skill_frontmatter.parse(review_prs).string("argument-hint") or "",
-        )
-        self.assertIn(
-            "the skill's own `--pull`, `--re-review`, `--scope`, and `--canary` arguments as given", review_prs
+            "The earlier forms, `--pull` and `--re-review`, still work: `--pull` means the same as `--fresh`, and "
+            "`--re-review` the same as no option. Pass them to the pipeline as given,",
+            review_prs,
         )
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py"
         options = declared_options(pipeline, "prepare_parser")
@@ -1431,7 +1431,7 @@ class CrossSkillContractTests(unittest.TestCase):
     def test_review_prs_states_its_runtime_instead_of_leaving_it_to_path(self) -> None:
         # PATH says which CLIs are installed, not which one is orchestrating, so review-prs names its host.
         skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn('review_pipeline.py" prepare --host "<runtime>" --pull', skill)
+        self.assertIn('review_pipeline.py" prepare --host "<runtime>" "<owner/repo#number>"', skill)
         self.assertIn(
             "`--host` names the runtime this session is running in: `claude-code`, `codex`, or `copilot-cli`.", skill
         )
@@ -1443,16 +1443,19 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertEqual(["claude-code", "codex", "copilot-cli"], list(review_runtime.REVIEW_DISPATCHES))
 
     def test_review_prs_prepares_canaries_in_the_shape_the_pipeline_accepts(self) -> None:
-        # The skill takes `--canary owner/repo#number`, and the pipeline's --canary once was only a bare flag before
-        # --pull selectors; a canary run tried `--canary <selector>` first. The pipeline now takes the skill's form, so
-        # the skill passes its arguments through and translates nothing.
+        # A canary run once tried `--canary <selector>` when the pipeline took only a bare flag. The pipeline takes it
+        # both ways now, so the skill passes its arguments through and translates nothing.
         skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
         _, body = frontmatter_and_body(skill)
-        self.assertIn("the skill's own `--pull`, `--re-review`, `--scope`, and `--canary` arguments as given", body)
+        self.assertIn(
+            "the pull requests, together and before any other option but `--host`, then "
+            '`--scope "<scope>"`, `--fresh`, `--canary`, and `--force`, each only when given.',
+            body,
+        )
         self.assertNotIn("bare `--canary`", body)
         # A fixture canary passes the skill's own arguments through, the fixture directory after --fixture.
         self.assertIn('review_pipeline.py" prepare --host "<runtime>" --canary --fixture "<directory>"', body)
-        self.assertIn('adding `--re-review --prior "<record>"` when given', body)
+        self.assertIn('adding `--prior "<record>"` when given', body)
         parser = review_pipeline._build_parser()
         given = parser.parse_args(["prepare", "--canary", "example/app#1", "--canary", "example/app#2"])
         self.assertEqual(["example/app#1", "example/app#2"], given.canaries)
@@ -1464,8 +1467,68 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertEqual(("'?'", "''"), (options["--re-review"].get("nargs"), options["--re-review"].get("const")))
         self.assertEqual(("'?'", "''"), (options["--canary"].get("nargs"), options["--canary"].get("const")))
 
-    def test_a_re_review_scope_is_asked_for_and_never_assumed(self) -> None:
-        # A full or incremental pass is the user's call: the tracker asks once per run, a direct call asks itself.
+    def test_the_command_review_prs_gives_lists_each_pull_request_for_the_archive_to_decide(self) -> None:
+        # No evaluation scenario gives the skill a bare pull request, since each reviews a fixture, so the command an
+        # agent copies is read here, and by the pipeline's own parser and checks.
+        skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
+        commands = re.findall(r'review_pipeline\.py" (prepare --host "<runtime>" "<owner/repo#number>".*)', skill)
+        self.assertEqual(1, len(commands))
+        # Shown with no scope, so an agent neither fills one in nor asks for one.
+        self.assertNotIn("--scope", commands[0])
+        words = shlex.split(commands[0])
+        self.assertEqual(2, words.count("<owner/repo#number>"))
+        selectors = iter(("example/app#1", "https://github.com/example/app/pull/2"))
+        given = [next(selectors) if word == "<owner/repo#number>" else word for word in words]
+        given[given.index("<runtime>")] = "claude-code"
+        for added, kind, scope in (
+            ([], "review", None),
+            (["--scope", "full"], "review", "full"),
+            (["--force"], "review", None),
+            (["--fresh"], "pull", None),
+            (["--canary"], "pull", None),
+        ):
+            with self.subTest(added=added):
+                parser = review_pipeline._build_parser()
+                args = parser.parse_args([*given, *added])
+                review_pipeline._check_prepare(parser, args)
+                listed = review_pipeline._first_run_list(args)
+                self.assertEqual(
+                    [{"kind": kind, "target": "example/app#1"}, {"kind": kind, "target": "example/app#2"}],
+                    listed["pending"],
+                )
+                self.assertEqual(scope, listed["options"]["scope"])
+
+    def test_review_prs_passes_force_to_prepare_in_batch_mode_too(self) -> None:
+        # The batch file holds selectors alone, so a batch enumerated with --force and prepared without it skips every
+        # pull request already reviewed.
+        skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
+        batch, otherwise, named = re.findall(r"in one command: in batch mode (.*?), (and otherwise) (.*?)\. ", skill)[0]
+        self.assertEqual("and otherwise", otherwise)
+        for mode, text in (("batch", batch), ("named", named)):
+            with self.subTest(mode=mode):
+                self.assertIn("`--force`", text)
+                self.assertIn("when given", text)
+        # What both modes take has a sentence of its own, after the two.
+        self.assertIn(". Add `--inline` when this session cannot start subagents,", skill.partition(named)[2])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "batch.json"
+            with mock.patch.object(review_pipeline, "batch_selectors", return_value=["example/app#1"]):
+                for added, forced in (([], False), (["--force"], True)):
+                    with self.subTest(added=added):
+                        parser = review_pipeline._build_parser()
+                        args = parser.parse_args(["prepare", "--host", "claude-code", "--batch", str(path), *added])
+                        review_pipeline._check_prepare(parser, args)
+                        self.assertEqual(forced, review_pipeline._first_run_list(args)["options"]["force"])
+
+    def test_review_prs_says_the_user_s_form_serves_a_first_review_and_a_re_review(self) -> None:
+        skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
+        self.assertIn("with no option, for a first review and a re-review alike;", skill)
+        # How the pipeline tells the two apart is the user's to read, and no step acts on it.
+        reference = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
+        self.assertIn("One with no review gets its first.", reference)
+
+    def test_a_re_review_scope_is_asked_for_by_the_tracker_and_never_by_review_prs(self) -> None:
+        # The tracker asks once per run. A direct call names a scope or takes the pipeline's, and is asked nothing.
         def read(name: str) -> tuple[list[str], str]:
             text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
             return allowed_tools(text), text
@@ -1473,10 +1536,12 @@ class CrossSkillContractTests(unittest.TestCase):
         for name in ("review-prs", "update-pr-dashboard"):
             with self.subTest(asks=name):
                 self.assertIn("AskUserQuestion", read(name)[0])
+        review_prs = read("review-prs")[1]
+        self.assertIn("and `auto` picks per pull request. Never ask the user for one.", review_prs)
         self.assertIn(
-            "If `--re-review` was given without `--scope`, ask the user once with AskUserQuestion, offering "
-            "`auto`, `full`, and `incremental` in that order; never choose one yourself.",
-            read("review-prs")[1],
+            "adding `--scope auto`, or `--scope full` with `--force`, when `--re-review` has no `--scope` and no "
+            "`--fixture`.",
+            review_prs,
         )
         tracker = read("update-pr-dashboard")[1]
         self.assertIn("Ask once for the run, never per pull request.", tracker)
@@ -1496,8 +1561,17 @@ class CrossSkillContractTests(unittest.TestCase):
         # release ("Arguments" in docs/adding-a-skill.md), and the script still takes the options it is passed as.
         for name, script, parser, usage, old, new, options in (
             (
+                "review-prs",
+                "skills/ejryan89-code-review-core/scripts/review_pipeline.py",
+                "prepare_parser",
+                "[owner/repo#number ... |",
+                "The earlier forms, `--pull` and `--re-review`, still work:",
+                "`owner/repo#number`",
+                ("--pull", "--re-review", "--fresh"),
+            ),
+            (
                 "review-insights",
-                "review_insights.py",
+                "skills/review-insights/scripts/review_insights.py",
                 "report_parser",
                 "--since DATE [--until DATE]",
                 "Two bare dates, the earlier form,",
@@ -1506,7 +1580,7 @@ class CrossSkillContractTests(unittest.TestCase):
             ),
             (
                 "flag-review-finding",
-                "flag_review_finding.py",
+                "skills/flag-review-finding/scripts/flag_review_finding.py",
                 "findings",
                 "findings owner/repo#number",
                 "The earlier form, `--repository owner/repo --pull N`,",
@@ -1523,7 +1597,7 @@ class CrossSkillContractTests(unittest.TestCase):
                 self.assertIn("means the same", sentence.replace("mean the same", "means the same"))
                 self.assertIn("say once in your report", sentence)
                 self.assertIn(new, sentence)
-                declared = declared_options(REPOSITORY_ROOT / "skills" / name / "scripts" / script, parser)
+                declared = declared_options(REPOSITORY_ROOT / script, parser)
                 self.assertLessEqual(set(options), set(declared))
 
     def test_a_skill_brought_to_the_argument_convention_refuses_an_option_it_does_not_take(self) -> None:
@@ -1539,6 +1613,8 @@ class CrossSkillContractTests(unittest.TestCase):
             ("github-activity-report", {"--org", "--user"}),
             ("repo-cleanup", set()),
             ("review-insights", {"--repository"}),
+            # `--inline` the agent mostly adds itself, and a user asks for it in words.
+            ("review-prs", {"--repository", "--inline", "--pull", "--re-review"}),
             ("update-coding-agent-skills", set()),
         ):
             with self.subTest(skill=name):
@@ -1588,8 +1664,8 @@ class CrossSkillContractTests(unittest.TestCase):
         review_prs = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
         # It now interprets every re-review-specific line of the pipeline itself.
         for line in (
-            "(for a re-review, `has no review yet` means it needs `--pull` instead)",
-            "A re-review's `NOTE` that the review supersedes a migrated legacy review means there were no structured "
+            "(`has no review yet` means `--re-review` named one never reviewed; name it with no option instead)",
+            "A `NOTE` that the review supersedes a migrated legacy review means there were no structured "
             "findings to carry forward, so it runs as an initial review that becomes version 1; say so in the report.",
             "A version race or archive failure is that pull request's failure, never permission to guess the next "
             "version.",

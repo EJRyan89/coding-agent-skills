@@ -1957,7 +1957,7 @@ def prepare_arguments(scenario: Scenario, fixture: Path | None = None) -> list[s
     take: a fixture canary of the scenario, or of the copy of it given, and for a re-review its prior record."""
     arguments = ["--canary", "--fixture", str(scenario.directory if fixture is None else fixture)]
     if scenario.prior is not None:
-        arguments += ["--re-review", "--prior", str(scenario.prior)]
+        arguments += ["--prior", str(scenario.prior)]
     return arguments
 
 

@@ -816,7 +816,7 @@ class LoaderTests(unittest.TestCase):
             ["--canary", "--fixture", str(initial)], skill_evals_scenarios.prepare_arguments(loaded["first"])
         )
         self.assertEqual(
-            ["--canary", "--fixture", str(again), "--re-review", "--prior", str(again / "prior.json")],
+            ["--canary", "--fixture", str(again), "--prior", str(again / "prior.json")],
             skill_evals_scenarios.prepare_arguments(loaded["again"]),
         )
 
@@ -4594,7 +4594,7 @@ class RunPieceTests(unittest.TestCase):
 
         self.assertEqual(f'/review-prs --canary --fixture "{self.initial.directory}"', prompt(self.initial))
         self.assertEqual(
-            f'/review-prs --canary --fixture "{self.re_review.directory}" --re-review --prior "{self.re_review.prior}"',
+            f'/review-prs --canary --fixture "{self.re_review.directory}" --prior "{self.re_review.prior}"',
             prompt(self.re_review),
         )
 

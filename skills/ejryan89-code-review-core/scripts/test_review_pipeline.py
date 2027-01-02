@@ -4304,7 +4304,7 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual([], self.github.calls, "nothing is fetched for a refused command")
 
     def test_re_review_needs_an_earlier_review(self) -> None:
-        with self.assertRaisesRegex(review_run.PipelineError, "review-prs --pull example/one#12"):
+        with self.assertRaisesRegex(review_run.PipelineError, "run review-prs example/one#12"):
             self.prepare(re_review=True, scope="full")
 
     def test_legacy_review_is_superseded_by_an_initial_review(self) -> None:
