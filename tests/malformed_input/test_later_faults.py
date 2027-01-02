@@ -323,13 +323,13 @@ def test_a_file_is_said_by_its_name_or_that_of_the_file_beside_it_with_another_e
     ],
 )
 def test_git_s_reason_or_a_part_of_another_name_says_no_changed_file(output: str) -> None:
-    changed = ["home/config.json", "work/repo/.git/config"]
+    changed = ["store/config.json", "work/repo/.git/config"]
     assert later_faults.unsaid(changed, output) == changed
 
 
-@pytest.mark.parametrize("output", ["WROTE config.json", "wrote '/home/config.json'.", "C:\\home\\config.json: new"])
+@pytest.mark.parametrize("output", ["WROTE config.json", "wrote '/store/config.json'.", "C:\\store\\config.json: new"])
 def test_a_file_s_whole_name_says_it(output: str) -> None:
-    assert later_faults.unsaid(["home/config.json"], output) == []
+    assert later_faults.unsaid(["store/config.json"], output) == []
 
 
 def test_a_changed_config_the_command_never_names_is_refused_though_git_s_reason_names_one(entry: Any) -> None:
