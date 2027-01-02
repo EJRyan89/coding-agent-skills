@@ -92,6 +92,7 @@ from review_binaries import (
 )
 from review_canary import (
     fixture_change,
+    fixture_prior,
     read_fixture_pull,
     read_prior_records,
     require_prior_of,
@@ -1022,11 +1023,11 @@ def prepare_fixture(
 ) -> dict[str, Any]:
     """A canary of the pull request a fixture directory holds (see review_canary.py), reading nothing from GitHub.
 
-    With `prior`, a review record of the same pull request at an earlier head, it is a re-review that carries that
-    record's ledger and covers the full scope. finalize archives the prior record in the canary root first, with every
-    version before it, which `read_prior_records` reads from beside it, so the re-review is recorded as a real one is.
-    The suite's generic reviewer reviews a fixture, unless its pull.json names a `manifest_path`, which is read from the
-    fixture's base commit as a configured repository's is.
+    With `prior`, or the `prior_record` its pull.json names, a review record of the same pull request at an earlier
+    head, it is a re-review that carries that record's ledger and covers the full scope. finalize archives the prior
+    record in the canary root first, with every version before it, which `read_prior_records` reads from beside it, so
+    the re-review is recorded as a real one is. The suite's generic reviewer reviews a fixture, unless its pull.json
+    names a `manifest_path`, which is read from the fixture's base commit as a configured repository's is.
     """
     services = services or Services()
     config_path = resolved_path(config_path or default_config_path())
@@ -1034,6 +1035,7 @@ def prepare_fixture(
     notes: list[str] = []
     # pull.json and the prior records are validated before the throwaway repository is written.
     fixture_pull = read_fixture_pull(directory)
+    prior = fixture_prior(directory, fixture_pull, prior)
     records = [] if prior is None else read_prior_records(prior)
     if records:
         require_prior_of(records, repository=fixture_pull["repository"], number=fixture_pull["number"])

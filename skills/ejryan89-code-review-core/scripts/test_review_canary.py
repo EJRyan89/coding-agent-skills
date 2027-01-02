@@ -26,7 +26,7 @@ import test_review_fixture as review_fixture
 from git_client import subprocess_runner
 from link_probe import is_link_or_junction
 from path_containment import resolved_path
-from review_archive import pull_directory
+from review_archive import pull_directory, record_paths
 from review_canary import (
     FixtureError,
     FixtureFieldError,
@@ -130,6 +130,14 @@ class PullTests(unittest.TestCase):
         for body in ("## Upgrade note\n\nNone\n", ""):
             with self.subTest(body=body):
                 self.assertEqual(body, validate_fixture_pull({**copy.deepcopy(PULL), "body": body})["body"])
+
+    def test_a_prior_record_is_named_by_a_safe_path_in_the_fixture(self) -> None:
+        named = validate_fixture_pull({**copy.deepcopy(PULL), "prior_record": "prior/review-v2.json"})
+        self.assertEqual("prior/review-v2.json", named["prior_record"])
+        self.assertNotIn("prior_record", validate_fixture_pull(copy.deepcopy(PULL)))
+        for other in ("../review.json", "/review.json", "", None, 2):
+            with self.subTest(other=other), self.assertRaisesRegex(FixtureError, "fixture-pull.prior_record"):
+                validate_fixture_pull({**copy.deepcopy(PULL), "prior_record": other})
 
     def test_a_document_stage_is_one_of_the_named_stages_and_never_other_text(self) -> None:
         for stage in ("draft", "review", "final"):
@@ -891,6 +899,42 @@ class PriorRecordTests(unittest.TestCase):
             "ledger names it",
             reason,
         )
+
+    def test_an_earlier_version_the_next_one_does_not_continue_is_refused_whatever_the_latest_says(self) -> None:
+        # Each record here is valid alone, and the latest's ledger names no finding the swapped one lacks.
+        clean_second: Any = copy.deepcopy(self.second)
+        clean_second["ledger"], clean_second["prior_dispositions"] = [], []
+        judged: Any = copy.deepcopy(self.second)
+        for entry, disposition in zip(judged["ledger"], judged["prior_dispositions"], strict=True):
+            entry["dispositions"][-1]["disposition"] = disposition["disposition"] = "still_present"
+            entry["state"] = "open"
+        cases: dict[str, tuple[list[Any], int]] = {
+            "a first review that raised more": ([self.first, clean_second], 1),
+            "a second review that judged otherwise": ([self.first, judged, self.third], 2),
+        }
+        for index, (name, (records, swapped)) in enumerate(cases.items()):
+            with self.subTest(name):
+                for version, record in enumerate(records, start=1):
+                    last = self.write(f"swap-{index}/{record_paths(Path(), version)[0]}", record)
+                named = record_paths(last.parent, swapped)[0]
+                self.assertIn(
+                    f"The prior record {named} is not the review version {swapped + 1} follows", self.refused(last)
+                )
+
+    def test_a_fresh_review_or_one_written_before_ledgers_follows_any_version_before_it(self) -> None:
+        # A fresh review starts its own ledger, and a record written before ledgers holds none to compare.
+        fresh: Any = copy.deepcopy(self.first)
+        fresh["review"]["version"] = 2
+        for entry in fresh["ledger"]:
+            entry["version"] = entry["judged_in"] = 2
+        old: Any = copy.deepcopy(self.second)
+        del old["ledger"]
+        old["schema_version"] = 2
+        for name, later in (("fresh", fresh), ("old", old)):
+            with self.subTest(name):
+                self.write(f"{name}/review.json", self.first)
+                read = read_prior_records(self.write(f"{name}/review-v2.json", later))
+                self.assertEqual([1, 2], [record["review"]["version"] for record in read])
 
     def test_a_record_that_cannot_be_read_is_refused_with_its_reason(self) -> None:
         large = self.root / "large.json"

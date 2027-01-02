@@ -24,6 +24,7 @@ which its `folder_walk.is_ds_store_entry` recognizes; `_tree_files` leaves both 
 
 from __future__ import annotations
 
+import itertools
 import os
 import stat
 import sys
@@ -49,7 +50,7 @@ from review_archive import record_paths
 from review_config import ConfigurationError, validate_repository_identity
 from review_github import CHECK_RUN_PAGE, read_annotations, read_check_runs
 from review_io import PersistenceError, atomic_write_json, read_json
-from review_records import READABLE_RECORD_VERSIONS, Comment, RecordError, ReviewRecord, validate_record
+from review_records import READABLE_RECORD_VERSIONS, Comment, LedgerEntry, RecordError, ReviewRecord, validate_record
 from review_runtime import (
     DOCUMENT_STAGES,
     GIT_DIFF_OPTIONS,
@@ -65,8 +66,12 @@ PULL_FIELDS = frozenset({"schema_version", "repository", "number", "title", "bas
 # A reviewer manifest in the base tree, so a fixture can exercise specialists as a configured repository does, and
 # the pull request's description, which reviewers are given as they are a real one's, and the stage of a design
 # document, one of review_runtime.DOCUMENT_STAGES, which the design-review specialist's prompt names, and the issues
-# the pull request closes, which a specialist whose `inputs` name `closing-issues` is given as GitHub's would be.
-OPTIONAL_PULL_FIELDS = frozenset({"manifest_path", "body", "document_stage", "closing_issues", "check_runs"})
+# the pull request closes, which a specialist whose `inputs` name `closing-issues` is given as GitHub's would be, and
+# the prior record a re-review follows, by its path in the fixture folder, so that each of several fixtures prepared
+# together can follow its own.
+OPTIONAL_PULL_FIELDS = frozenset(
+    {"manifest_path", "body", "document_stage", "closing_issues", "check_runs", "prior_record"}
+)
 # A fixture's check runs at its head, as GitHub's checks API gives them: `total_count` and `check_runs`, as one page
 # of a commit's runs, and `annotations`, each run's annotations by its ID. A fixture that names them gives every
 # reviewer of specialists the CI results, as a review of GitHub's pull request does; one that does not gives none.
@@ -165,11 +170,12 @@ def validate_fixture_pull(value: Any) -> dict[str, Any]:
         pull["closing_issues"] = [{"repository": repository, **issue} for issue in issues]
     if "check_runs" in given:
         pull["check_runs"] = _check_runs(given["check_runs"])
-    if "manifest_path" in given:
-        try:
-            pull["manifest_path"] = _safe_relative_path(given["manifest_path"], "fixture-pull.manifest_path", READ)
-        except RuntimeContractError as exc:
-            raise FixtureError(str(exc)) from exc
+    for name in ("manifest_path", "prior_record"):
+        if name in given:
+            try:
+                pull[name] = _safe_relative_path(given[name], f"fixture-pull.{name}", READ)
+            except RuntimeContractError as exc:
+                raise FixtureError(str(exc)) from exc
     return pull
 
 
@@ -228,6 +234,32 @@ def _require_followed(path: Path, earlier: ReviewRecord, later: ReviewRecord) ->
             raise refusal(entry["id"])
 
 
+def _require_continued(path: Path, earlier: ReviewRecord, following: ReviewRecord) -> None:
+    """Refuse `earlier`, the record at `path`, unless the ledger of `following`, the next version, is its ledger with
+    only that version's judgments, repeats, and findings added, as a re-review writes one. A fresh review starts its own
+    ledger and a record written before ledgers holds none, so neither says what it follows."""
+    if following["review"]["mode"] == "initial" or "ledger" not in earlier or "ledger" not in following:
+        return
+    version = following["review"]["version"]
+
+    def held(ledger: list[LedgerEntry]) -> list[object]:
+        return [
+            (
+                *(entry["version"], entry["id"], entry["severity"], entry["category"]),
+                [item for item in entry["dispositions"] if item["version"] < version],
+                [item for item in entry["repeats"] if item["version"] < version],
+            )
+            for entry in ledger
+            if entry["version"] < version
+        ]
+
+    if held(following["ledger"]) != held(earlier["ledger"]):
+        raise FixtureError(
+            f"The prior record {path} is not the review version {version} follows: that review's ledger does not "
+            "continue this one's"
+        )
+
+
 def read_prior_records(path: Path) -> list[ReviewRecord]:
     """The reviews a fixture re-review starts from, oldest first: the record at `path`, and, for a later version, every
     version before it, read from beside it under the name `finalize` gives it there. Refused, naming the file, when one
@@ -252,11 +284,24 @@ def read_prior_records(path: Path) -> list[ReviewRecord]:
             )
         _require_followed(beside, earlier, latest)
         records.append(earlier)
+    for earlier, following in itertools.pairwise([*records, latest]):
+        _require_continued(record_paths(path.parent, earlier["review"]["version"])[0], earlier, following)
     return [*records, latest]
 
 
 def _selector(record: ReviewRecord) -> str:
     return f"{record['repository'].lower()}#{record['pull_request']['number']}"
+
+
+def fixture_prior(directory: Path, pull: dict[str, Any], prior: Path | None) -> Path | None:
+    """The prior record a fixture's review follows, or None for a first review: `prior`, which the caller was given, or
+    the one the fixture's pull.json names, which takes no other beside it."""
+    named = pull.get("prior_record")
+    if named is None:
+        return prior
+    if prior is not None:
+        raise FixtureError(f"{PULL_FILE} names its own prior record, {named}, so --prior is not taken with it")
+    return resolved_path(directory) / str(named)
 
 
 def require_prior_of(records: list[ReviewRecord], *, repository: str, number: int) -> None:

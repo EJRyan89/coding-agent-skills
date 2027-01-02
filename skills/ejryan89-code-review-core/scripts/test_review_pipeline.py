@@ -20,7 +20,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, cast, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -10382,6 +10382,51 @@ class FixtureCanaryTests(PipelineFixture):
         )
         for name, record in (("review.json", one), ("review-v2.json", two)):
             self.assertEqual(record["findings"], json.loads((directory / name).read_text(encoding="utf-8"))["findings"])
+
+    def test_fixtures_prepared_together_each_follow_the_prior_record_their_own_pull_json_names(self) -> None:
+        named = {}
+        for name, title in (("one", "total evaluates its input"), ("two", "total has no test")):
+            state = self.prepare_fixture_run("--fixture", str(self.fixture(f"{name} first", FIXTURE_HEAD)))
+            finding = {**self.finding(), "severity": "MUST_FIX", "title": title}
+            _, record = self.canary_record(self.finish(state, findings=[finding]))
+            again = self.fixture(f"{name} again", FIXTURE_HEAD, prior_record="prior/review.json")
+            review_canary.write_prior_records(again / "prior", [cast(ReviewRecord, record)])
+            named[str(again)] = title
+        fresh = self.fixture("fresh", FIXTURE_HEAD)
+        arguments = [part for directory in [*named, str(fresh)] for part in ("--fixture", directory)]
+        code, lines = self.fixture_main("prepare", "--host", "claude-code", "--canary", *arguments)
+        self.assertEqual(0, code, lines)
+        states = [review_run.load_run(Path(line.split(" ", 2)[2])) for line in lines if line.startswith("RUN ")]
+        self.assertEqual(
+            [*((directory, "re-review", [title]) for directory, title in named.items()), (str(fresh), "initial", [])],
+            [
+                (
+                    state["fixture"]["directory"],
+                    state["mode"],
+                    [
+                        item["title"]
+                        for item in json.loads(Path(state["request_path"]).read_text("utf-8"))["prior_findings"]
+                    ],
+                )
+                for state in states
+            ],
+        )
+        self.assertEqual(
+            [str(Path(directory) / "prior" / "review.json") for directory in named],
+            [state["fixture"]["prior"] for state in states[:2]],
+        )
+
+    def test_a_fixture_that_names_its_prior_record_takes_no_other_and_must_hold_it(self) -> None:
+        directory = self.fixture("named", FIXTURE_HEAD, prior_record="prior/review.json")
+        for arguments, message in (
+            (("--prior", str(self.root / "other.json")), "names its own prior record, prior/review.json, so --prior"),
+            ((), "The prior record cannot be read"),
+        ):
+            with self.subTest(message):
+                code, lines = self.fixture_main("prepare", "--canary", "--fixture", str(directory), *arguments)
+                self.assertEqual(1, code)
+                self.assertTrue(lines[0].startswith(f"FAILED {directory} "), lines)
+                self.assertIn(message, lines[0])
 
     def test_a_prior_record_this_pull_request_cannot_follow_fails_with_nothing_prepared(self) -> None:
         first = self.prepare_fixture_run("--fixture", str(self.fixture("first", FIXTURE_HEAD)))
