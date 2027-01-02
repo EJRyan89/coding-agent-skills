@@ -44,8 +44,9 @@
 #                    deployed
 #   FAILED <reason>  alone, before anything is merged or deployed and with the clone on the branch it was found on: a
 #                    step failed rather than answering, and the reason names the step and why, with Git's or the
-#                    operating system's own words where they failed, such as a clone that is not a repository, a Python
-#                    that cannot start, or WSL's bash given a clone path that is not POSIX-absolute
+#                    operating system's own words where they failed, such as a clone that is not a repository or is
+#                    a shallow one, a Python that cannot start, or WSL's bash given a clone path that is not
+#                    POSIX-absolute
 # Each list of commits above that git cannot read, or that has no commit to start from, as when check names no deployed
 # commit the clone holds and the clone has no local main, is one UNLISTED <range> <reason> line in its place, after any
 # status line, never an empty list.
@@ -409,6 +410,25 @@ elif [ -n "$GIT_OUT" ]; then
   echo "FAILED $CLONE is the folder $(whole_name "$GIT_OUT") inside a clone, not the clone's top folder"
   exit 1
 fi
+# A shallow clone's history ends at its cut, and git answers from what is left: a release tag past the cut reaches no
+# branch, a commit main holds reads as one it lacks, and a clone of one branch holds no tag at all. So no question below
+# about the pin, a release, or a commit has a true answer in one, and the update stops before the first.
+if ! git_quiet rev-parse --is-shallow-repository; then
+  echo "FAILED cannot read whether $CLONE is a shallow clone: ${GIT_REASON:-git answered no}"
+  exit 1
+fi
+case "$GIT_OUT" in
+  false) ;;
+  true)
+    echo "FAILED $CLONE is a shallow clone, whose cut history cannot show which releases and commits main holds;" \
+      "run 'git fetch --unshallow' in the clone, then retry"
+    exit 1
+    ;;
+  *)
+    echo "FAILED cannot read whether $CLONE is a shallow clone: git answered '$(whole_name "$GIT_OUT")'"
+    exit 1
+    ;;
+esac
 
 # A regular file at deploy.py in the root of a tree, read from git, as the update runs deploy.py from main's tree: the
 # first argument names the tree or commit, the second the ref it was read from, for the reason. Nothing printed when it

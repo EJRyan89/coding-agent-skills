@@ -25,10 +25,12 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import update_pr_dashboard
 from github_client import CommandResult, GitHubError
 from pr_change import CHANGED, UNCHANGED, UNKNOWN, ChangeDetector, ComparisonError, Query
 from review_config import ConfigurationError, dashboard_status_heading, dashboard_status_key
 from review_github import GitHubClient
+from review_io import PersistenceError, ResourceLock, atomic_write_json
 from review_vocabularies import VERDICTS as REVIEW_VERDICTS
 from test_permission_denial import can_deny_access
 from typed_fields import FieldError
@@ -49,6 +51,7 @@ from update_pr_dashboard import (
     review_candidates,
     stale_since,
     tracked_pulls,
+    tracker_lock,
     update_dashboard_rows,
     user_review_bases,
     validate_items,
@@ -1037,13 +1040,139 @@ class DashboardReadRefusedForAMomentTests(unittest.TestCase):
         self.assertEqual(self.DASHBOARD, written)
 
 
+class OverlappingUpdateTests(unittest.TestCase):
+    """Two updates with one tracker record, whose two writes, the dashboard and then the record, never interleave."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.record = self.root / "tracker.json"
+        _, self.dashboard = dashboard_files(self.root, f"{START_MARKER}\nold\n{END_MARKER}\n".encode())
+
+    def update(self, number: int, detector: FakeDetector | None = None) -> None:
+        """An update whose input holds the pull request `number` alone."""
+        source = self.root / f"input-{number}.json"
+        source.write_text(json.dumps([item(number=number)]), encoding="utf-8")
+        update_dashboard_rows(
+            source, self.dashboard, "reviewer", detector=detector or FakeDetector(), record=self.record
+        )
+
+    def shown(self) -> list[str]:
+        return re.findall(r"\[#(\d+) ", self.dashboard.read_text(encoding="utf-8"))
+
+    def recorded(self) -> list[str]:
+        return [key.rpartition("#")[2] for key in json.loads(self.record.read_text(encoding="utf-8"))["pulls"]]
+
+    def test_an_update_that_comes_between_another_s_two_writes_waits_then_leaves_both_files_its_own(self) -> None:
+        met = threading.Event()
+        errors: list[Exception] = []
+        write, sleep = atomic_write_json, time.sleep
+
+        def second() -> None:
+            try:
+                self.update(2)
+            except (PersistenceError, TrackerError) as error:
+                errors.append(error)
+            finally:
+                met.set()
+
+        other = threading.Thread(target=second)
+
+        def between(*args: Any, **kwargs: Any) -> None:
+            # The first update has written the dashboard and not yet its record. It goes on once the second one waits
+            # for it, or, where nothing makes it wait, has finished.
+            if other.ident is None:
+                other.start()
+                self.assertTrue(met.wait(60), "the second update neither waited nor finished")
+            write(*args, **kwargs)
+
+        def waiting(seconds: float) -> None:
+            if threading.current_thread() is other:
+                met.set()
+            sleep(seconds)
+
+        with (
+            mock.patch.object(update_pr_dashboard, "atomic_write_json", between),
+            mock.patch.object(time, "sleep", waiting),
+        ):
+            self.update(1)
+            other.join(60)
+        self.assertEqual([], errors)
+        self.assertFalse(other.is_alive())
+        self.assertEqual((["2"], ["2"]), (self.shown(), self.recorded()))
+
+    def test_an_update_that_never_gets_the_lock_changes_neither_file(self) -> None:
+        self.update(1)
+        before = self.dashboard.read_bytes(), self.record.read_bytes()
+
+        def brief(record: Path) -> ResourceLock:
+            waiter = tracker_lock(record)
+            waiter.timeout_seconds = 0.01
+            return waiter
+
+        with (
+            tracker_lock(self.record) as held,
+            mock.patch.object(update_pr_dashboard, "tracker_lock", brief),
+            self.assertRaises(PersistenceError) as raised,
+        ):
+            self.update(2)
+        self.assertEqual(
+            f"Timed out waiting for lock {held.directory}: another update of the pull request dashboard holds it",
+            str(raised.exception),
+        )
+        self.assertEqual(before, (self.dashboard.read_bytes(), self.record.read_bytes()))
+
+    def test_the_lock_is_free_while_github_is_asked(self) -> None:
+        taken: list[bool] = []
+
+        def asked() -> None:
+            with tracker_lock(self.record):
+                taken.append(True)
+
+        self.update(1, RecordingDetector(asked))
+        self.assertEqual([True], taken)
+        self.assertEqual((["1"], ["1"]), (self.shown(), self.recorded()))
+
+    def test_a_link_to_the_record_takes_the_lock_of_the_file_it_leads_to_and_another_record_its_own(self) -> None:
+        self.record.write_text("{}", encoding="utf-8")
+        link = self.root / "elsewhere" / "linked.json"
+        link.parent.mkdir()
+        link.symlink_to(self.record)
+        self.assertEqual(self.root / ".locks" / "tracker.json.lock", tracker_lock(self.record).directory)
+        self.assertEqual("the code-review configuration", tracker_lock(self.record).place)
+        self.assertEqual(tracker_lock(self.record).directory, tracker_lock(link).directory)
+        self.assertNotEqual(
+            tracker_lock(self.record).directory, tracker_lock(self.root / "work.tracker.json").directory
+        )
+
+    def test_a_record_that_cannot_be_written_says_the_dashboard_was_updated_and_what_writes_it(self) -> None:
+        refused = PersistenceError(f"Cannot atomically replace {self.record}: refused by the test")
+        with (
+            mock.patch.object(update_pr_dashboard, "atomic_write_json", side_effect=refused),
+            self.assertRaises(TrackerError) as raised,
+        ):
+            self.update(1)
+        self.assertEqual(
+            f"{refused}; the dashboard {self.dashboard} was already updated, so run the update again to write the "
+            "record",
+            str(raised.exception),
+        )
+        self.assertEqual(["1"], self.shown())
+        self.assertFalse(self.record.exists())
+        self.update(1)
+        self.assertEqual((["1"], ["1"]), (self.shown(), self.recorded()))
+
+
 class DashboardSavedDuringTheWriteTests(unittest.TestCase):
     """A dashboard an editor, which takes no lock, saves while the update writes its section into it."""
 
     def update(self, saves: Sequence[bytes], *, refused: bool = False) -> tuple[Any, bytes, list[str], int]:
         """update_dashboard_rows with a tracker record, where an editor saves each of `saves` in turn, one as each new
         dashboard is staged, or, when `refused`, as Windows refuses the replace because the editor holds the file.
-        Returns the rows or what it raised, the dashboard's bytes, the files left, and how often GitHub was asked."""
+        Returns the rows or what it raised, the dashboard's bytes, the files left beside the lock's folder, and how
+        often GitHub was asked."""
         pending = list(saves)
         fsync, replace = os.fsync, Path.replace
         detector = RecordingDetector()
@@ -1074,7 +1203,7 @@ class DashboardSavedDuringTheWriteTests(unittest.TestCase):
                 except TrackerError as error:
                     result = error
             self.assertEqual([], pending, "the editor made every save")
-            left = sorted(path.name for path in root.iterdir() if path != source)
+            left = sorted(path.name for path in root.iterdir() if path not in (source, root / ".locks"))
             return result, dashboard.read_bytes(), left, len(detector.calls)
 
     @staticmethod

@@ -392,6 +392,57 @@ expect_failed "FAILED cannot read the short name of main after the fast-forward:
   "git rev-parse --short silent"
 expect_not_deployed "git rev-parse --short silent"
 
+# A shallow clone's cut history hides releases and commits, so on either channel the update stops in it before it reads a
+# pin, calls origin, or runs deploy.py, and git fetch --unshallow alone is what the next run needs: a clone of depth 1
+# follows one branch and holds no tag, and that fetch brings main's history and its release tags.
+begin_case 'shallow clone'
+URL="file://$UPSTREAM"
+case "${OSTYPE:-}" in
+  # Git for Windows opens a file URL of a drive-letter path.
+  msys* | cygwin*) URL="file:///$(cygpath -m "$UPSTREAM")" ;;
+esac
+RELEASE=$(git -C "$SEED" tag --list 'v*' --merged HEAD --sort=-version:refname)
+RELEASE=${RELEASE%%$'\n'*}
+publish "after the last release, before the shallow clones"
+for CHANNEL in release main; do
+  CLONE="$FIXTURE/shallow $CHANNEL clone"
+  git_quiet clone --depth 1 "$URL" "$CLONE"
+  [ -z "$(git -C "$CLONE" tag)" ] || fail "shallow $CHANNEL: the clone holds a tag"
+  BEFORE=$(git -C "$CLONE" rev-parse HEAD)
+  printf '%s\n%s\n' "$BEFORE" v4.0.0 >"$CLONE/.fake-deployed"
+  publish "change past the shallow $CHANNEL clone"
+  run_subject "$CLONE" "$CHANNEL"
+  expect_failed "FAILED $CLONE is a shallow clone, whose cut history cannot show which releases and commits main holds;\
+ run 'git fetch --unshallow' in the clone, then retry" "shallow $CHANNEL"
+  expect_nothing_run "shallow $CHANNEL"
+  [ "$(git -C "$CLONE" rev-parse HEAD origin/main)" = "$BEFORE"$'\n'"$BEFORE" ] ||
+    fail "shallow $CHANNEL: the clone was fetched or moved"
+  printf '%s\n' "$BEFORE" >"$CLONE/.fake-deployed"
+  git_quiet -C "$CLONE" fetch --unshallow
+  run_subject "$CLONE" "$CHANNEL"
+  expect_status 0 "unshallowed $CHANNEL"
+  expect_no_stderr "unshallowed $CHANNEL"
+  if [ "$CHANNEL" = release ]; then
+    expect_first_line "UPDATED $(head_of "$CLONE" "$BEFORE")..$RELEASE" "unshallowed release"
+    expect_listed "NOT_IN_RELEASE $RELEASE..$(head_of "$CLONE" "$BEFORE")
+$(git -C "$CLONE" log --oneline --no-decorate "$RELEASE..$BEFORE")" "unshallowed release"
+    expect_deployed "unshallowed release" "--all --at refs/tags/$RELEASE"
+  else
+    expect_first_line "UPDATED $(head_of "$CLONE" "$BEFORE")..$(head_of "$SEED" HEAD)" "unshallowed main"
+    expect_deployed "unshallowed main"
+  fi
+done
+
+# A git that cannot say whether the clone is shallow, or answers neither true nor false, as one from before the question
+# was known repeats it, is a named failure, never a complete clone.
+begin_case 'shallow answer git cannot give'
+new_clone
+for ANSWER in "3|git rev-parse exited 3 and printed nothing" "1|git answered no" "0|git answered ''"; do
+  PATH="$WRAPPER:$PATH" FAKE_GIT_SILENT="rev-parse --is-shallow-repository=>${ANSWER%%|*}" run_subject "$CLONE" main
+  expect_failed "FAILED cannot read whether $CLONE is a shallow clone: ${ANSWER#*|}" "shallow answer ${ANSWER%%|*}"
+  expect_nothing_run "shallow answer ${ANSWER%%|*}"
+done
+
 # A git that floods its stderr is quoted by the start of what it said, ending in "..." where it is cut, in each line that
 # quotes it. A stand-in for git answers the form FAKE_GIT_FLOOD names with a first line, far more after it than the
 # update reads, and exit 3.
