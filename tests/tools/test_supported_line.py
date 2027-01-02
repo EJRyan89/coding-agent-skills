@@ -1,5 +1,5 @@
-"""Regression suite for the supported line: .github/SECURITY.md, the Updating section, and the update skill must
-agree."""
+"""Regression suite for the supported line: .github/SECURITY.md, the Updating section of docs/installation.md, and the
+update skill's section of docs/skills.md must agree."""
 
 from __future__ import annotations
 
@@ -14,9 +14,11 @@ from markdown_sections import markdown_section
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SECURITY = REPOSITORY_ROOT / ".github/SECURITY.md"
 INSTALLATION = REPOSITORY_ROOT / "docs" / "installation.md"
+SKILLS = REPOSITORY_ROOT / "docs" / "skills.md"
 UPDATE_SKILL = REPOSITORY_ROOT / "skills" / "update-coding-agent-skills" / "SKILL.md"
 # The one phrase each document states the line with, pinned here as a literal rather than read from any of them: an
-# installation follows releases, and following main is the opt-in.
+# installation follows releases, and following main is the opt-in. The update skill's own SKILL.md states no such line,
+# since its script follows it and its agent acts on none of it; the skill's section of docs/skills.md tells the user.
 SUPPORTED_LINE = "land on `main` and reach users at the next release tag"
 # The line before installations followed releases, which no document may state any longer.
 FORMER_LINE = "`main` is the supported line"
@@ -41,11 +43,12 @@ class SupportedLineTest(unittest.TestCase):
         text = section(INSTALLATION.read_text(encoding="utf-8"), "Updating")
         self.assertIn(SUPPORTED_LINE, text)
 
-    def test_update_skill_names_the_same_line(self) -> None:
-        self.assertIn(SUPPORTED_LINE, UPDATE_SKILL.read_text(encoding="utf-8"))
+    def test_the_update_skills_reference_section_names_the_same_line(self) -> None:
+        text = section(SKILLS.read_text(encoding="utf-8"), "`update-coding-agent-skills`")
+        self.assertIn(SUPPORTED_LINE, text)
 
     def test_no_document_still_names_main_as_the_supported_line(self) -> None:
-        for path in (SECURITY, INSTALLATION, UPDATE_SKILL):
+        for path in (SECURITY, INSTALLATION, SKILLS, UPDATE_SKILL):
             with self.subTest(path=path.name):
                 self.assertNotIn(FORMER_LINE, path.read_text(encoding="utf-8"))
 

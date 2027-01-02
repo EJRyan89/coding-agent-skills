@@ -455,7 +455,7 @@ DOC_TOC_LINE_LIMIT = 100
 # Why a file the skill loads cannot be measured.
 NOT_UTF8 = "not UTF-8 text"
 SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-USAGE = "usage: audit-skill [<plugin>:]<SkillName> [<plugin folder>]"
+USAGE = "usage: audit-skill SKILL [PLUGIN_DIR], where SKILL is a skill's name or <plugin>:<name>"
 KNOWN_TOOLS = (
     "Agent",
     "AskUserQuestion",
@@ -737,8 +737,8 @@ LANGUAGE_READER_ALLOWED = {
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
     "VALUE_PART": "a part of a decomposed-value cue's candidate, judged by the agent, never a span acted on",
 }
-# locate's name is "" when the user named no skill, as SKILL.md's "<SKILL_NAME>" renders then, and locate prints STOP
-# with the usage for it and searches nothing, given empty or left out alike.
+# locate's name is "" when no skill was named, and locate prints STOP with the usage for it and searches nothing, given
+# empty or left out alike.
 OPTION_DEFAULT_ALLOWED = {
     "name": "an empty name and no name both mean the user named no skill: locate prints STOP with the usage and "
     "searches nothing",

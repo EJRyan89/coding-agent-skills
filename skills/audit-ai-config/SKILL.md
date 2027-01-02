@@ -1,6 +1,7 @@
 ---
 name: audit-ai-config
 description: "Read-only assessment of a repository's AI agent configuration for Claude Code, Codex, and Copilot that reports findings and never writes files. Use it when asked to audit or check a repository's agent instructions or setup, not to create or change them."
+argument-hint: "[DIR]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "Read", "AskUserQuestion"]
 ---
 
@@ -10,7 +11,7 @@ Never write, modify, or delete files, and do not read the audit engine to redo i
 
 ## 1. Run the engine
 
-Run it; it audits the Git repository holding the current folder, or the one `--root "<repository>"` names when the user names another:
+Run it; it audits the Git repository holding the current folder, or the one `--root "<repository>"` names when the user names another's folder. Refuse any option but `--json`, `--provenance`, and `--root`, which means the folder after it, by name before running anything.
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py" --relay

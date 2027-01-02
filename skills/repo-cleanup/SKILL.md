@@ -1,7 +1,7 @@
 ---
 name: repo-cleanup
 description: "Clean up GitHub repos: switch to default branch, prune gone branches, remove stale worktrees, and fast-forward remaining branches. Sweeps all repos under {{REPOS_ROOT}} or targets a single repo by name/path."
-argument-hint: "[<repo-name-or-path>]"
+argument-hint: "[NAME|DIR]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/repo_cleanup.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/repo_cleanup.py\" *)", "AskUserQuestion"]
 disable-model-invocation: true
 ---
@@ -12,7 +12,7 @@ Every step is one command of `repo_cleanup.py`, run exactly as shown. Do not run
 
 ## 1. Sweep
 
-Pass the user's argument as the target, or omit it to sweep every repository:
+Pass the repository the user named as the target, its name or its folder as they gave it, or omit it to sweep every repository. The skill takes no option: refuse any by name before running anything.
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/repo_cleanup.py" sweep --repos-root "{{REPOS_ROOT}}" --regenerable="{{REPO_CLEANUP_REGENERABLE}}" --regenerable-files="{{REPO_CLEANUP_REGENERABLE_FILES}}" --protected="{{REPO_CLEANUP_PROTECTED}}" "<target>"

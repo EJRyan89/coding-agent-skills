@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -28,6 +30,7 @@ import atomic_file
 import dependency_graph
 import dotnet_solution
 import file_presence
+import frontmatter
 import link_probe
 import msbuild_evaluation
 import msbuild_reader
@@ -3747,6 +3750,24 @@ class SkillContractTests(unittest.TestCase):
         self.assertLessEqual({"PATH", "TRUNCATED", "REACHES", "WHERE", "WROTE", "SUMMARY"}, labels)
         skill = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8")
         self.assertEqual([], sorted(label for label in labels if f"`{label}" not in skill))
+
+    def test_the_usage_line_shows_every_query_and_option_the_script_takes(self) -> None:
+        # It once showed neither --root nor graph's two options.
+        usage = frontmatter.read(SCRIPT.parents[1] / "SKILL.md").string("argument-hint") or ""
+        queries = next(
+            action.choices
+            for action in dependency_graph.parser()._actions
+            if isinstance(action, argparse._SubParsersAction)
+        )
+        options = {
+            option
+            for query in queries.values()
+            for action in query._actions
+            for option in action.option_strings
+            if option.startswith("--") and option != "--help"
+        }
+        self.assertEqual(options, set(re.findall(r"--[a-z]+", usage)))
+        self.assertEqual(set(queries), set(re.findall(r"(?:\(|\| )([a-z]{3,})(?= |\))", usage)))
 
     def test_skill_md_handles_each_reason_an_sdk_not_asked_line_ends_with(self) -> None:
         # Each ending the script prints is named in SKILL.md with what to do: one names a query that does not ask the
