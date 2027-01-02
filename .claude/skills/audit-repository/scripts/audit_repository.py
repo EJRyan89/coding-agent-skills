@@ -185,8 +185,8 @@ PYTHON_TITLE = "Python"
 COVERAGE_SUFFIX = ".coverage.json"
 # What a reader gives in place of the last line it read of a file, and why a file is not read whole: a line short of the
 # file's end or past it, what the reader gave, or nothing. The first that holds of any report is the one named.
-NOT_READ = ("skimmed", "unread")
-UNCOVERED_REASONS = ("short", "past-end", *NOT_READ, "not-reported")
+UNREAD_WORDS = ("skimmed", "unread")
+UNCOVERED_REASONS = ("short", "past-end", *UNREAD_WORDS, "not-reported")
 # What `coverage` takes items from standard input by, for a list a command line cannot hold.
 FROM_INPUT = "-"
 # The most open issues one duplicate search lists, and one milestone's open issues the rotation brief names.
@@ -732,7 +732,7 @@ def line_counts(git: GitClient, repository: Path, commit: str) -> dict[str, int]
     the last one. An empty file and one git reads as binary hold none and are left out."""
     # -I passes a binary file over, and the empty pattern is on every line; the two last options keep a setting from
     # colouring the listing or reading a submodule.
-    arguments = ["grep", "-c", "-I", "-F", "-z", "--no-color", "--no-recurse-submodules", "-e", "", commit, "--"]
+    arguments = ["grep", "-z", "-c", "-I", "-F", "--no-color", "--no-recurse-submodules", "-e", "", commit, "--"]
     try:
         listing = git.quiet_output(arguments, directory=repository)
     except GitError as exc:
@@ -1160,14 +1160,14 @@ def read_plan(marker: Path) -> Plan:
 
 
 def read_items(items: Sequence[str], brief: str, count: int) -> dict[str, int | str]:
-    """What each item says was read of the file it numbers, by that number: a last line, or one of NOT_READ."""
+    """What each item says was read of the file it numbers, by that number: a last line, or one of UNREAD_WORDS."""
     read: dict[str, int | str] = {}
     for item in items:
         number, _, value = item.partition("=")
         file, last = whole_number.parse(number), whole_number.parse(value)
-        if file is None or (last is None and value not in NOT_READ):
-            forms = ", ".join(("<number>=<last line>", *(f"<number>={word}" for word in NOT_READ[:-1])))
-            raise AuditError(f"{item} is not {forms}, or <number>={NOT_READ[-1]}")
+        if file is None or (last is None and value not in UNREAD_WORDS):
+            forms = ", ".join(("<number>=<last line>", *(f"<number>={word}" for word in UNREAD_WORDS[:-1])))
+            raise AuditError(f"{item} is not {forms}, or <number>={UNREAD_WORDS[-1]}")
         if not 1 <= file <= count:
             raise AuditError(f"{item} names no file of {brief}, which holds {count}")
         if str(file) in read:
@@ -1193,7 +1193,7 @@ def read_report(report: Path, plan: Plan) -> tuple[str, dict[int, int | str]]:
         file = whole_number.parse(number)
         if file is None or not 1 <= file <= len(plan.briefs[brief]):
             raise AuditError(refusal)
-        if value not in NOT_READ and not (type(value) is int and value >= 0):
+        if value not in UNREAD_WORDS and not (type(value) is int and value >= 0):
             raise AuditError(refusal)
         found[file] = value
     return brief, found
@@ -1215,7 +1215,11 @@ def uncovered_files(git: GitClient, repository: Path, directory: Path, plan: Pla
     lines = line_counts(git, repository, commit_of(git, repository, plan.head))
     reasons: dict[str, dict[int, set[str]]] = {brief: {} for brief in plan.briefs}
     covered: dict[str, set[int]] = {brief: set() for brief in plan.briefs}
-    for report in sorted(directory.glob(f"*{COVERAGE_SUFFIX}")):
+    try:
+        reports = file_presence.matching(directory, f"*{COVERAGE_SUFFIX}")
+    except OSError as exc:
+        raise AuditError(f"cannot list the coverage reports in {directory.as_posix()}: {exc.strerror or exc}") from exc
+    for report in reports:
         brief, read = read_report(report, plan)
         for number, value in read.items():
             reason = judged(value, lines.get(plan.briefs[brief][number - 1], 0))
@@ -2499,7 +2503,9 @@ def main(
             gh = github or GitHubClient(partial(subprocess_runner, cwd=options.repository))
             lines = audit_lines(options, client, gh, today)
     except AuditError as exc:
-        print("\n".join([*(single_line(line) for line in exc.lines), f"FAILED {flat_text(str(exc))}"]))
+        for line in exc.lines:
+            print(single_line(line))
+        print(f"FAILED {flat_text(str(exc))}")
         return 1
     # A ref --since names, such as v0.1.0^{/<pattern>}, is printed as typed and may hold a line break.
     print("\n".join(single_line(line) for line in lines))

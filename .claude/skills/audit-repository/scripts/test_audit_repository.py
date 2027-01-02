@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 
 import audit_repository as audit
 import file_lock
+import file_presence
 import json_writer
 from fixture_template import FixtureTemplate, repository_shape
 from git_client import GitClient, GitError, GitResult, subprocess_runner
@@ -1436,6 +1437,12 @@ class CoverageTests(CoverageFixture):
         self.assertEqual(
             (1, [f"FAILED cannot write a coverage report in {self.directory.as_posix()}: disk full"]), (code, lines)
         )
+
+    def test_a_directory_whose_reports_cannot_be_listed_ends_the_run(self) -> None:
+        with mock.patch.object(file_presence, "matching", side_effect=OSError("refused")):
+            self.assertEqual(
+                (1, [f"FAILED cannot list the coverage reports in {self.directory.as_posix()}: refused"]), self.cover()
+            )
 
     def test_a_report_it_cannot_read_ends_the_run_naming_it(self) -> None:
         report = self.directory / "code-review.0.coverage.json"
