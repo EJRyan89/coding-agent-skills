@@ -908,8 +908,13 @@ class PriorRecordTests(unittest.TestCase):
         for entry, disposition in zip(judged["ledger"], judged["prior_dispositions"], strict=True):
             entry["dispositions"][-1]["disposition"] = disposition["disposition"] = "still_present"
             entry["state"] = "open"
+        repeated: Any = copy.deepcopy(self.second)
+        repeated["findings"] = [finding for finding in self.third["findings"] if "repeats" in finding]
+        repeated["review"]["counts"] = review_fixture_counts(repeated["findings"])
+        repeated["ledger"][0]["repeats"] = [{"version": 2, "id": "F001"}]
         cases: dict[str, tuple[list[Any], int]] = {
             "a first review that raised more": ([self.first, clean_second], 1),
+            "a second review that raised one again": ([self.first, repeated, self.third], 2),
             "a second review that judged otherwise": ([self.first, judged, self.third], 2),
         }
         for index, (name, (records, swapped)) in enumerate(cases.items()):
@@ -932,11 +937,30 @@ class PriorRecordTests(unittest.TestCase):
         old: Any = copy.deepcopy(self.second)
         del old["ledger"]
         old["schema_version"] = 2
-        for name, later in (("fresh", fresh), ("old", old)):
+        older: Any = copy.deepcopy(self.first)
+        del older["ledger"]
+        older["schema_version"] = 2
+        cases = (("fresh", self.first, fresh), ("old", self.first, old), ("older", older, self.second))
+        for name, earlier, later in cases:
             with self.subTest(name):
-                self.write(f"{name}/review.json", self.first)
+                self.write(f"{name}/review.json", earlier)
                 read = read_prior_records(self.write(f"{name}/review-v2.json", later))
                 self.assertEqual([1, 2], [record["review"]["version"] for record in read])
+
+        # Without a ledger of its own, its findings are still held to what the latest ledger says it raised.
+        eased: Any = copy.deepcopy(older)
+        eased["findings"][0]["severity"] = "SUGGESTION"
+        eased["review"]["counts"] = review_fixture_counts(eased["findings"])
+        dropped: Any = copy.deepcopy(older)
+        dropped["findings"].pop()
+        dropped["review"]["counts"] = review_fixture_counts(dropped["findings"])
+        for name, earlier, gone in (("eased", eased, "F001"), ("dropped", dropped, "F002")):
+            with self.subTest(name):
+                self.write(f"{name}/review.json", earlier)
+                self.assertIn(
+                    f"it has no finding {gone} as that review's ledger names it",
+                    self.refused(self.write(f"{name}/review-v2.json", self.second)),
+                )
 
     def test_a_record_that_cannot_be_read_is_refused_with_its_reason(self) -> None:
         large = self.root / "large.json"

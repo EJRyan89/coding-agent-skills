@@ -3184,6 +3184,25 @@ class PriorReviewTests(PipelineTestCase):
         stub = pull_stub([(copied, "copied", limits)], {copied: edited, limits: LIMITS}, base)
         self.assertIn("which is not a document under review", self.refused(selector, "--prior", str(first), stub=stub))
 
+    def test_an_earlier_version_of_another_document_of_the_pull_request_is_refused(self) -> None:
+        # Neither another document the pull request changes nor the one a document was copied from is its earlier path.
+        limits, copied = "docs/limits.md", "docs/design/limits.md"
+        selector = f"{REPOSITORY}#7"
+        edited = LIMITS.replace(b"Ten", b"Twelve")
+        stub = pull_stub(
+            [(limits, "modified", None), (copied, "copied", limits)], {limits: edited, copied: edited}, {limits: LIMITS}
+        )
+        self.built(selector, stub=stub)
+        other, first = (self.recorded_review(self.output / index / "fixture", []) for index in ("1", "2"))
+        self.built(selector, "--document", copied, "--prior", str(first), stub=stub)
+        second = self.recorded_review(self.output / "1" / "fixture", [])
+        beside = second.with_name("review.json")
+        beside.write_bytes(other.read_bytes())
+        self.assertEqual(
+            f"The prior record {beside} reviews {limits} in {selector}, not {copied} in {selector}",
+            self.refused(selector, "--document", copied, "--prior", str(second), stub=stub),
+        )
+
     def test_a_record_is_judged_before_github_is_read(self) -> None:
         stub = pull_stub([], {}, {})
         self.assertIn("gone.json", self.refused(f"{REPOSITORY}#7", "--prior", str(self.root / "gone.json"), stub=stub))

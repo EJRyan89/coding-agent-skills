@@ -1214,16 +1214,14 @@ def pull_documents(
 
 
 def read_pull_priors(paths: Sequence[Path], repository: str, number: int) -> list[Prior]:
-    """The earlier reviews at `paths`, each refused unless it and every version before it are of a document of the
-    pull request."""
+    """The earlier reviews at `paths`, each refused unless it is of a document of the pull request, which every version
+    before it, as `read_prior_records` holds them, then is too."""
     priors = [read_prior(path) for path in paths]
     for prior in priors:
-        for record, reviewed in zip(prior.records, prior.documents, strict=True):
-            if (reviewed.repository, reviewed.number) != (repository, number):
-                raise DocumentError(
-                    f"The prior record {prior.named(record)} reviews {reviewed}, not a document of "
-                    f"{repository}#{number}"
-                )
+        if (prior.latest.repository, prior.latest.number) != (repository, number):
+            raise DocumentError(
+                f"The prior record {prior.path} reviews {prior.latest}, not a document of {repository}#{number}"
+            )
     return priors
 
 
