@@ -237,8 +237,9 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
     if not files:
         return [nothing_read("skill's SKILL.md", "status line")]
     problems: list[str] = []
+    readings = skill_inventory.ScriptReadings()  # this run's own, so no reading outlives the files it was made from
     for skill_md in files:
-        for line in skill_inventory.status_lines(skill_md.parent):
+        for line in skill_inventory.status_lines(skill_md.parent, readings):
             kind, _, detail = line.partition(" ")
             if kind == "UNREAD_EXIT":
                 continue

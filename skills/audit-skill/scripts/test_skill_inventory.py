@@ -15,9 +15,9 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from functools import partial
-from itertools import combinations_with_replacement, pairwise
+from itertools import combinations_with_replacement, pairwise, permutations
 from pathlib import Path
-from typing import Any, override
+from typing import Any, NoReturn, override
 from unittest import mock
 
 import pytest
@@ -41,7 +41,7 @@ import tree_reader
 from file_presence import NotAFile
 from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
-from path_containment import resolved_path
+from path_containment import resolved_path, within
 from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from test_permission_denial import makes_file_links
 from test_powershell_commands import unhurried
@@ -9897,6 +9897,126 @@ def test_a_reference_to_a_print_an_import_names_otherwise_kept_out_of_sight_may_
 ) -> None:
     script = f"{alias}handlers = [say]\ntry:\n    go()\nexcept E as out:\n    out('READY x')\n"
     assert skill_inventory.python_facts(script).lines == printed
+
+
+# A script whose exit is a constant a module beside it gives, so what it exits with depends on the skill that holds it.
+BESIDE_EXIT = "from settings import CODE\nraise SystemExit(CODE)\n"
+
+
+@pytest.mark.parametrize("order", list(permutations(("three", "four", "none"))), ids="-".join)
+def test_skills_judged_with_the_same_readings_each_get_the_code_their_own_module_gives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: tuple[str, ...]
+) -> None:
+    # The same script text stands in each skill, and the module it imports gives another code in one and is missing
+    # from another, so a reading kept for one skill answers for another only where its imports resolve alike.
+    expected = {"three": [], "four": ["EXIT_MISMATCH"], "none": ["EXIT_UNREAD", "UNREAD_EXIT", "UNREAD_EXIT"]}
+    for name, code in (("three", 3), ("four", 4), ("none", None)):
+        folder = tmp_path / "skills" / name
+        write(folder / "SKILL.md", IMPORTED_EXIT_SKILL.replace("{code}", "3"))
+        write(folder / "scripts" / "demo.py", BESIDE_EXIT)
+        if code is not None:
+            write(folder / "scripts" / "settings.py", f"CODE = {code}\n")
+    readings = skill_inventory.ScriptReadings()
+    kinds = {
+        name: [line.split()[0] for line in skill_inventory.status_lines(tmp_path / "skills" / name, readings)]
+        for name in order
+    }
+    assert kinds == expected
+    # Each reading kept answers again, whichever was kept first.
+    monkeypatch.setattr(skill_inventory, "script_facts", mock.Mock(side_effect=AssertionError("read again")))
+    for name in order:
+        lines = skill_inventory.status_lines(tmp_path / "skills" / name, readings)
+        assert [line.split()[0] for line in lines] == expected[name]
+
+
+@pytest.mark.parametrize("order", [("plain", "packaged"), ("packaged", "plain")], ids="-".join)
+def test_skills_judged_with_the_same_readings_each_read_python_s_own_module_or_the_package_before_it(
+    tmp_path: Path, order: tuple[str, ...]
+) -> None:
+    for name in order:
+        folder = tmp_path / "skills" / name
+        write(folder / "SKILL.md", IMPORTED_EXIT_SKILL.replace("{code}", "3"))
+        write(folder / "scripts" / "demo.py", "from json import Usage\nraise Usage(3)\n")
+    write(tmp_path / "skills" / "packaged" / "scripts" / "json" / "__init__.py", "class Usage(SystemExit):\n    pass\n")
+    readings = skill_inventory.ScriptReadings()
+    kinds = {
+        name: [line.split()[0] for line in skill_inventory.status_lines(tmp_path / "skills" / name, readings)]
+        for name in order
+    }
+    assert kinds == {"plain": ["EXIT_MISMATCH"], "packaged": ["EXIT_UNREAD", "UNREAD_EXIT"]}
+
+
+def test_a_script_refused_for_one_skill_is_refused_for_the_next_judged_with_the_same_readings(tmp_path: Path) -> None:
+    readings = skill_inventory.ScriptReadings()
+    for name in ("first", "second"):
+        folder = tmp_path / "skills" / name
+        write(folder / "SKILL.md", IMPORTED_EXIT_SKILL.replace("{code}", "3"))
+        script = write(folder / "scripts" / "demo.py", "def (\n")
+        with pytest.raises(skill_inventory.InputError, match=re.escape(f"{script.as_posix()}: not valid Python")):
+            skill_inventory.status_lines(folder, readings)
+
+
+@pytest.mark.parametrize("found", [exit_constants.ModuleConstants({"CODE": frozenset({3})}, frozenset(), {}), None])
+@pytest.mark.parametrize("known", [True, False])
+def test_a_lookup_that_fails_for_one_skill_reuses_no_reading_and_keeps_none(
+    tmp_path: Path, found: exit_constants.ModuleConstants | None, known: bool
+) -> None:
+    # A failed lookup is no answer, so it matches none kept, a module not found and one not read included.
+    script = tmp_path / "demo.py"
+
+    def located(_dotted: str) -> exit_constants.ModuleConstants | None:
+        return found
+
+    def reads(_dotted: str) -> bool:
+        return known
+
+    def refuses(dotted: str) -> NoReturn:
+        raise OSError(f"cannot look for {dotted}")
+
+    readings = skill_inventory.ScriptReadings()
+    for locate, read in ((refuses, reads), (located, refuses)):
+        for _ in range(2):  # before the first reading is kept, and again beside it
+            with pytest.raises(OSError, match="cannot look for settings"):
+                readings.facts(script, BESIDE_EXIT, locate, read)
+            expected = skill_inventory.script_facts(script, BESIDE_EXIT, located, reads)
+            assert readings.facts(script, BESIDE_EXIT, located, reads) == expected
+
+
+def test_a_reading_is_kept_for_its_suffix_as_written(tmp_path: Path) -> None:
+    # A script in a language the inventory does not read is named by its suffix as written, and the same text under
+    # another suffix is another language.
+    readings = skill_inventory.ScriptReadings()
+    text = "echo READY\n"
+    for name in ("run.mjs", "run.MJS", "run.sh"):
+        path = tmp_path / name
+        found = readings.facts(path, text, skill_inventory.no_modules, skill_inventory.standard_module)
+        assert found == skill_inventory.script_facts(path, text)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "listed"),
+    [
+        pytest.param("tool.py", "import runpy\nrunpy.run_path('stop.py')\n", False, id="a Python script's own names"),
+        pytest.param("tool.sh", "python scripts/stop.py\n", False, id="a Bash script's own names"),
+        pytest.param("tool.py", "import runpy\nrunpy.run_path(NAME)\n", True, id="a Python load by no string"),
+        pytest.param("tool.sh", "python ejryan89-skill-core/$NAME\n", True, id="a Bash line that names no script"),
+    ],
+)
+def test_every_core_script_is_listed_only_for_a_script_that_may_reach_any(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, listed: bool
+) -> None:
+    core = tmp_path / "core"
+    scripts: dict[Path, None] = {core / "stop.py": None, core / "other.py": None}
+    compared: list[Path] = []
+
+    def recording(path: Path, folder: Path, strict: bool = False) -> bool:
+        compared.append(path)
+        return within(path, folder, strict=strict)
+
+    monkeypatch.setattr(skill_inventory, "within", recording)
+    tree = ast.parse(text) if name.endswith(".py") else None
+    named = skill_inventory.named_scripts(tmp_path / name, text, tree, [core], scripts)
+    assert (set(compared), named == set(scripts)) == ((set(scripts), True) if listed else (set(), False))
 
 
 BIN_EXIT_SKILL = IMPORTED_EXIT_SKILL.replace("/scripts/demo.py", "/bin/demo.py")
