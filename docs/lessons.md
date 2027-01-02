@@ -1872,8 +1872,8 @@ or removed fails validation until its pattern follows it.
 ### Two runs that save one record lose neither's change
 
 - **Rule:** A command that changes a record holds one lock from its read of the record to its write, and where the
-  record already holds another run's value for the same key, it decides which value stands by what the values say, never
-  by which run wrote last.
+  record already holds another run's value for the same key, the order of the writes never lets the less complete value
+  replace the more complete one.
 - **Why:** Two runs that each load a record, act, and save the whole of it both report success, and the last save drops
   the other's change. A lock taken only for the write puts the two saves in order and loses the change all the same.
 - **Use:** `github_activity_report:_record`, which reads the history again under its lock and never lets a partial count
