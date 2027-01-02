@@ -2840,6 +2840,39 @@ class ConditionFileTests(AdversarialFixture):
             render_markdown(record, record_payload_hash="0" * 64),
         )
 
+    def test_a_condition_file_with_entries_holds_at_most_64_kib_and_forty_of_them(self) -> None:
+        # The script writes more than its text's bound, then an entry quoting each line the pull request adds.
+        condition = self.CONDITION.rpartition(b"Path(")[0] + (
+            b"import json\n"
+            b"Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT']).write_bytes(b'B' * 40_000)\n"
+            b"found = [{'path': 'app/service.py', 'line': n, 'name': f'entry{n}', 'text': text}"
+            b" for n, text in enumerate(added, 1)]\n"
+            b"Path(os.environ['CODE_REVIEW_CONDITION_ENTRIES']).write_text(json.dumps(found), encoding='utf-8')\n"
+        )
+        reviewer = files(
+            {
+                "review/specialists.json": json.dumps(self.MANIFEST).encode("utf-8"),
+                "review/python.md": b"Review the Python.\n",
+                "review/copies.py": condition,
+            }
+        )
+        # Fifty long lines meet the file's bound first, and fifty short ones the count's.
+        for length, held in ((1000, 32), (100, 40)):
+            with self.subTest(length=length):
+                hostile = b"".join(b"# %02d " % number + b"A" * (length - 5) + b"\n" for number in range(1, 51))
+                self.pull_request({**BASE, **reviewer, **files({"app/service.py": hostile})}, {**BASE, **reviewer})
+                ready = self.prepare()
+                given = (ready["run"] / "work" / "python-review.condition.txt").read_bytes()
+                self.assertEqual(b"B" * 32 * 1024 + b"\n\nE1 # 01 AAA", given[: 32 * 1024 + 13])
+                self.assertEqual(held, given.count(b"AAA\n"))
+                self.assertLessEqual(len(given), 64 * 1024)
+                plan = json.loads((ready["run"] / "work" / "plan.json").read_text(encoding="utf-8"))
+                entries = plan["roles"][0]["entries"]
+                self.assertEqual(
+                    (50, held, 50 - held), (entries["found"], len(entries["given"]), len(entries["not_given"]))
+                )
+                self.assertNotIn("entry50", self.prompts(ready))
+
     def test_an_error_quoting_the_author_s_text_is_one_quoted_note_and_in_no_prompt_or_file(self) -> None:
         # The script exits 1 on an error whose message holds every line the pull request adds.
         condition = self.CONDITION.rpartition(b"Path(")[0] + b"raise ValueError('refused ' + '\\n'.join(added))\n"
