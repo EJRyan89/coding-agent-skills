@@ -293,7 +293,7 @@ OUTSIDE_THE_BOUNDARY = {
         "splits text it is given into its content words, opening and starting nothing; the routed review_specialists' "
         "same_issue decides which findings are one, and its assemble what a merged finding keeps"
     ),
-    f"{SKILL_CORE}/prose_files.py": "reads a path's suffix, opening and starting nothing",
+    f"{SKILL_CORE}/prose_files.py": "reads a path's name, opening and starting nothing",
     f"{SKILL_CORE}/removed_statements.py": (
         "takes the added lines of a diff unified_diff has already read, opening and starting nothing"
     ),
