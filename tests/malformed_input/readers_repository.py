@@ -566,7 +566,8 @@ def _briefs_plan(path: Path) -> object:
 
 
 def _briefs_report(path: Path) -> object:
-    return audit_repository.read_report(path, audit_repository.Plan("0" * 40, "deployer", {"deployer": ["deploy.py"]}))
+    plan = audit_repository.Plan("0" * 40, "deployer", {"deployer": ["deploy.py"]}, ("absence",), whole=True)
+    return audit_repository.read_report(path, plan)
 
 
 def _train_members(path: Path) -> object:
@@ -611,7 +612,9 @@ READERS = [
     Reader(
         "audit_repository.read_record",
         "json",
-        (REPOSITORY / audit_repository.RECORD_PATH).read_bytes(),
+        b'{"audits": [{"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer", "unread": ["a.md"], "questions": '
+        b'["absence"]}], "asked": [{"date": "2026-01-02", "tag": "v0.1.0", "area": "deployer", "questions": '
+        b'["sibling"]}]}',
         _rotation,
         (audit_repository.AuditError,),
     ),
@@ -1112,7 +1115,8 @@ READERS = [
     Reader(
         "audit_repository.read_plan",
         "json",
-        b'{"head": "%s", "area": "deployer", "briefs": {"deployer": ["deploy.py"]}}' % (b"0" * 40),
+        b'{"head": "%s", "area": "deployer", "briefs": {"deployer": ["deploy.py"]}, "questions": ["absence"], '
+        b'"whole": true}' % (b"0" * 40),
         _briefs_plan,
         (audit_repository.AuditError,),
     ),

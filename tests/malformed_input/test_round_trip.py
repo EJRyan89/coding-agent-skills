@@ -56,19 +56,25 @@ AREAS = audit_repository.AREA_NAMES
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_rotation_record_reads_back_every_entry_written(tmp_path: Path, size: int) -> None:
+def test_the_rotation_record_reads_back_every_entry_and_sweep_written(tmp_path: Path, size: int) -> None:
     entries = [
         audit_repository.Entry(
             f"2026-{index % 12 + 1:02d}-{index % 28 + 1:02d}",
             f"v0.{index}.0",
             AREAS[index % len(AREAS)],
             (None, (), ("a b.md", "日本語.md"))[index % 3],
+            (None, (), ("absence", "sibling"))[index // 3 % 3],
         )
         for index in range(size)
     ]
+    sweeps = [
+        audit_repository.Asked("2026-01-02", f"v0.{index}.0", AREAS[index % len(AREAS)], ("absence", "sibling"))
+        for index in range(size)
+    ]
+    record = audit_repository.Record(entries, sweeps)
     path = tmp_path / audit_repository.RECORD_PATH
-    audit_repository.write_record(tmp_path, entries)
-    assert audit_repository.read_record(path) == entries
+    audit_repository.write_record(tmp_path, record)
+    assert audit_repository.read_record(path) == record
 
 
 def _pages(size: int, governs: str, reads: int) -> list[Page]:

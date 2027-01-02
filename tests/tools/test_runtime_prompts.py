@@ -522,6 +522,7 @@ class RuntimePromptsTestCase(unittest.TestCase):
         self.assertEqual(
             [
                 "audit-repository/guidance.txt",
+                "audit-repository/questions.txt",
                 "audit-repository/release.txt",
                 "audit-repository/rotation.txt",
                 "audit-repository/twins.txt",
