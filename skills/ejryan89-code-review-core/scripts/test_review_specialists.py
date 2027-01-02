@@ -3602,8 +3602,8 @@ TWO_DEFECTS_IN_THE_SAME_COLUMNS = (
 
 
 class OneDefectAtTwoFilesTests(unittest.TestCase):
-    """Two reviewers' findings at two files are two ledger entries however alike they read, whether one defect caused
-    both or not: each counts, and closing one leaves the other open."""
+    """Two reviewers' findings at two files, neither citing code elsewhere, are two ledger entries however alike they
+    read, whether one defect caused both or not: each counts, and closing one leaves the other open."""
 
     PAIRS: ClassVar[dict[str, tuple[tuple[str, str], tuple[str, str]]]] = {
         "one defect": RENAMED_COLUMN,
