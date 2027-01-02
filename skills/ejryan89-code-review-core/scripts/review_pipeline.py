@@ -158,6 +158,7 @@ from review_records import (
     diff_state,
     ledger_history,
     ledger_summary,
+    noted_count,
     payload_hash,
     snapshot_seconds,
     validate_record,
@@ -1560,6 +1561,7 @@ def _finalized(
         "unverified": sum(ledger["unverified"].values()),
         "flagged": len(record["review"].get("flagged", {})),
         "addressed": ledger["addressed"],
+        "noted": noted_count(record),
         # Whether every reviewer that reviews files read all of its diff, as the reviewer guard counted it.
         "diff": diff_state(record["review"]),
         "canary_root": canary_root,
@@ -2276,7 +2278,7 @@ def _print_recorded(result: dict[str, Any]) -> None:
         single_line(
             f"RECORDED {result['selector']} verdict={result['verdict']} new={result['new']} open={result['open']} "
             f"unverified={result['unverified']} flagged={result['flagged']} addressed={result['addressed']} "
-            f"diff={result['diff']} {result['markdown']}"
+            f"noted={result['noted']} diff={result['diff']} {result['markdown']}"
         ),
         flush=True,
     )

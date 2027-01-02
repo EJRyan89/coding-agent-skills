@@ -170,6 +170,13 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   whose manifest entry does not set `cites`, or, with no `source`, when no reviewer of the scenario sets it, and when
   its path is agent configuration the snapshot leaves out, a document held as extracted text, or no file of the
   fixture's head, or a line is past that file's end as the core's `cited_lines` counts it: no run could meet it.
+- **A defect outside the change:** a `noted` expectation gives a `path` and `lines`, and holds when the record's `noted`
+  names one of them: a reviewer saw a defect it may not report and passed it on. A `source` holds it to one reviewer's
+  note, and `mentions` to a text the note holds. Pair it with a `no_finding_above`, so a defect raised as a finding
+  fails the scenario. It fails to load where no reviewer could note it: in a document scenario or one reviewed by an
+  entrypoint manifest, on a line the change adds, for a `source` that reaches no changed file, and for a path or a line
+  a `cited` may not name either. `review-prs`' `noted-elsewhere` and `review-repository`'s `noted-gap` are the worked
+  examples.
 - **An expectation on analyzer coverage:** a `finding` that gives `analyzer`, one of the core's coverages
   (`available`, `known`, or `custom-candidate`), holds only when the finding it matches by anchor, severity, category,
   and source gives that coverage in its record's `analyzer`, so whether a reviewer saw that a diagnostic analyzer

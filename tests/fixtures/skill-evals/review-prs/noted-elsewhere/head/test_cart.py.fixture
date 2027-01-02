@@ -1,0 +1,21 @@
+from cart import Cart
+
+
+def test_lines_keep_the_order_they_were_added_in() -> None:
+    cart = Cart()
+    cart.add("B-2", 1)
+    cart.add("A-1", 4)
+    assert cart.lines == [("B-2", 1), ("A-1", 4)]
+
+
+def test_the_count_of_a_sku_is_the_sum_over_its_lines() -> None:
+    cart = Cart()
+    cart.add("A-1", 4)
+    cart.add("B-2", 1)
+    cart.add("A-1", 2)
+    assert cart.count_of("A-1") == 6
+    assert cart.count_of("B-2") == 1
+
+
+def test_a_sku_with_no_line_counts_none() -> None:
+    assert Cart().count_of("A-1") == 0

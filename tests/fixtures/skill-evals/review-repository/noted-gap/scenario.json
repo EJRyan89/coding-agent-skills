@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "reviewer": "review-repository",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "noted", "path": "skills/ejryan89-code-review-core/scripts/review_reporting.py", "lines": [19, 20, 21], "source": "sibling-spellings"},
+    {"kind": "no_finding_above", "severity": "SHOULD_FIX", "source": "sibling-spellings"}
+  ]
+}

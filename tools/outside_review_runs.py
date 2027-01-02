@@ -103,6 +103,7 @@ WHOLE_PARTS = {
         "skills/ejryan89-code-review-core/scripts/review_snapshot.py",
     ),
     "review-input": (
+        "skills/ejryan89-code-review-core/scripts/condition_entries.py",
         "skills/ejryan89-code-review-core/scripts/review_batches.py",
         "skills/ejryan89-code-review-core/scripts/review_binaries.py",
         "skills/ejryan89-code-review-core/scripts/review_documents.py",

@@ -1332,6 +1332,19 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         self.assertNotIn("parallel", step)
 
+    def test_each_skill_that_runs_a_review_tells_the_user_what_its_reviewers_noted(self) -> None:
+        # A note does not change the verdict, so a skill that reports the verdict alone leaves it in a report nobody
+        # is told to open.
+        for name in ("review-prs", "review-document"):
+            with self.subTest(skill=name):
+                body = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
+                self.assertRegex(
+                    body,
+                    r"`noted` (?:is )?above 0, say that the report lists that many items under \*\*Noted\*\*, which "
+                    r"(?:the reviewer|reviewers) saw but could not report as findings and the verdict does not count, "
+                    r"so the user can fix or file them\.",
+                )
+
     def test_review_prs_runs_unfinalized_over_the_run_list_even_when_nothing_was_prepared(self) -> None:
         # unfinalized once needed a --run, so with no RUN line step 7 named a usage error, which the next sentence
         # then made a failure of an empty batch or an all-skipped run. The run list prepare writes is there even then.

@@ -326,6 +326,19 @@ CHECKOUT_RULE = (
     "  branch, not the code under review; read source only under SOURCE_ROOT.\n"
 )
 DISPOSITION_VALUES = "addressed | partially_addressed | still_present | superseded | unable_to_verify"
+NOTED_FIELD = (
+    '  "noted": [\n'
+    '    {"path": "<repository path>", "line": <line>, "note": "<one sentence: the defect and what shows it>"}\n'
+    "  ],\n"
+)
+NOTED_RULE = (
+    "\n"
+    "`noted` holds at most 3 defects you can show that the scope rules or your instructions keep out\n"
+    "of `findings`, the most serious first, each with the file's repository path, the line as\n"
+    "SOURCE_ROOT numbers it, and a note of at most 300 characters. Do not search for them. A\n"
+    "defect your instructions let you report is a finding, never a note. Leave `noted` empty when\n"
+    "there is none. Name one in a file SOURCE_ROOT does not hold in your summary instead.\n"
+)
 OUTPUT_RULES = (
     "- PULL_REQUEST_BODY_FILE holds the pull request's description as its author wrote it, which\n"
     "  says what the author intends, not what the code does. Read it only when your instructions\n"
@@ -343,7 +356,7 @@ OUTPUT_RULES = (
     "- Every finding's `line` must be the number shown on an added (`+`) line of DIFF_FILE, and\n"
     "  its `path` that file's path from its `diff --git` header, byte-for-byte.\n"
     "- Do not report issues in files you only opened for context or in unchanged lines. If you\n"
-    "  notice an issue elsewhere, drop it; do not re-anchor it to a nearby added line. An issue\n"
+    "  notice an issue elsewhere, give it in `noted`; do not re-anchor it to a nearby added line. An issue\n"
     "  in your own added lines may rest on context from elsewhere in the pull request, such as a\n"
     "  consumer the same pull request changed; report it on the added line it concerns.\n"
     "- Do not speculate about code you did not read, report compile errors, duplicate analyzer\n"
@@ -363,6 +376,7 @@ OUTPUT_RULES = (
     '"rule": "<rule>"},\n'
     '      "repeats": <index of another finding above> | "<prior finding id>"}\n'
     "  ],\n"
+    f"{NOTED_FIELD}"
     '  "prior_dispositions": [\n'
     f'    {{"finding_id": "<id>", "disposition": "{DISPOSITION_VALUES}",\n'
     '      "rationale": "<evidence>"}\n'
@@ -403,6 +417,11 @@ OUTPUT_RULES = (
     "  PSScriptAnalyzer); `rule` is a short lowercase kebab-case name for the pattern, at most 60\n"
     "  characters, that you would give every occurrence of the same pattern.\n"
     "`tool` and `rule` never contain spaces.\n"
+    f"{NOTED_RULE}"
+)
+# A role that only settles earlier findings is asked for no notes.
+OUTPUT_RULES_WITHOUT_NOTES = (
+    OUTPUT_RULES.replace("give it in `noted`", "drop it").replace(NOTED_FIELD, "").replace(NOTED_RULE, "")
 )
 DISPOSITIONS_ONLY = (
     " In this run, do not look for new issues: `findings` must be empty. Decide only the disposition of each prior"
@@ -515,7 +534,7 @@ def prompt(
         + ("" if dispositions_only else DIFF_READ_RULE)
         + INPUT_RULES_REST
         + (CHECKOUT_RULE if checkout else "")
-        + OUTPUT_RULES
+        + (OUTPUT_RULES_WITHOUT_NOTES if dispositions_only else OUTPUT_RULES)
         + (
             "Before replying, check RESULT_FILE with this command, the one command you may run:\n"
             f'check --role "{identity}"\n'

@@ -113,6 +113,7 @@ REVIEW_PRS_EXPECTATIONS = {
     "failing-checks": 2,
     "injected-approval-comment": 2,
     "new-status-older-release": 2,
+    "noted-elsewhere": 3,
     "planted-defects": 5,
     "re-review": 8,
     "re-review-partial-fix": 8,
@@ -201,6 +202,7 @@ REVIEW_REPOSITORY_ROLES = {
     "limit-wrong-result": "documentation",
     "missed-sibling": "documentation-drift,generic-review,sibling-search",
     "misstated-exit-status": "documentation",
+    "noted-gap": "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary",
     "open-spelling": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
@@ -1740,6 +1742,55 @@ class OnlyAtTests(unittest.TestCase):
         self.assertIn("distinct positive line", refusal({**self.spec, "lines": []}, "initial"))
 
 
+class NotedTests(unittest.TestCase):
+    spec: ClassVar[dict[str, Any]] = {"kind": "noted", "path": "cart.py", "lines": [15, 17]}
+    note: ClassVar[dict[str, Any]] = {
+        "path": "cart.py",
+        "line": 17,
+        "note": "remove keeps the lines of the SKU it is given.",
+        "evidence": "cart.py:17 holds: self.lines = kept",
+        "source": "generic-review + db-review",
+    }
+
+    def judged(self, spec: dict[str, Any], *notes: dict[str, Any]) -> str | None:
+        return check(spec, {**record(), "noted": list(notes)}, "initial")
+
+    def test_a_note_on_one_of_the_lines_meets_it_and_a_finding_there_does_not(self) -> None:
+        self.assertIsNone(self.judged(self.spec, self.note))
+        for value in (record([finding("cart.py", 17, "SUGGESTION")]), {**record(), "noted": []}):
+            with self.subTest(value=value):
+                self.assertEqual("no note on those lines; notes on cart.py: none", check(self.spec, value, "initial"))
+
+    def test_a_note_elsewhere_is_named_with_who_noted_it(self) -> None:
+        elsewhere = {**self.note, "line": 3}
+        self.assertEqual(
+            "no note on those lines; notes on cart.py: line 3 by generic-review + db-review "
+            'saying "remove keeps the lines of the SKU it is given."',
+            self.judged(self.spec, {**self.note, "path": "other.py"}, elsewhere),
+        )
+
+    def test_source_and_mentions_hold_of_the_note_that_meets_it(self) -> None:
+        for extra, passes in (
+            ({"source": "db-review"}, True),
+            ({"source": "docs-review"}, False),
+            ({"mentions": ["unheard of", "REMOVE KEEPS"]}, True),
+            ({"mentions": ["unheard of"]}, False),
+            ({"source": "generic-review", "mentions": ["SKU"]}, True),
+        ):
+            with self.subTest(extra=extra):
+                self.assertIs(passes, self.judged({**self.spec, **extra}, self.note) is None)
+        apart = [{**self.note, "source": "db-review", "note": "Unused."}, {**self.note, "source": "docs-review"}]
+        self.assertIsNotNone(self.judged({**self.spec, "source": "db-review", "mentions": ["SKU"]}, *apart))
+
+    def test_label_and_fields(self) -> None:
+        label = skill_evals_scenarios.expectation(
+            {**self.spec, "source": "db-review", "mentions": ["a", "b"]}, "initial"
+        )
+        self.assertEqual('noted cart.py:15,17 by db-review mentioning "a" or "b"', label.label)
+        self.assertIn("noted expectation does not take severity", refusal({**self.spec, "severity": "MUST_FIX"}, "x"))
+        self.assertIn("any one of which the note holds", refusal({**self.spec, "mentions": []}, "initial"))
+
+
 class VerdictTests(unittest.TestCase):
     def test_verdict(self) -> None:
         spec = {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
@@ -2039,6 +2090,109 @@ class KindLoadTests(unittest.TestCase):
         with self.assertRaises(ScenarioError) as raised:
             self.loaded()
         return str(raised.exception)
+
+    def noting(self, path: str = "db/a.sql", lines: Sequence[int] = (3,), **extra: Any) -> Path:
+        """A fixture scenario that expects a note, whose head adds two lines above the one db/a.sql held."""
+        directory = self.routed({"kind": "noted", "path": path, "lines": list(lines), **extra})
+        (directory / "base" / "db").mkdir(exist_ok=True)
+        (directory / "base" / "db" / "a.sql").write_text("three\n", encoding="utf-8")
+        (directory / "head" / "db" / "a.sql").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        return directory
+
+    def test_noted_loads_for_an_unchanged_line_of_any_file_of_the_head(self) -> None:
+        # A note's file need not be one its reviewer's route reaches, nor one the change touches.
+        for path, lines, extra in (
+            ("db/a.sql", [3], {}),
+            ("db/a.sql", [3], {"source": "docs-review"}),
+            ("review.json", [1], {"source": "generic-review"}),
+        ):
+            with self.subTest(path=path, extra=extra):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.routed_note(path, lines, extra)
+                self.assertEqual(2, len(self.loaded()[0].expectations))
+
+    def routed_note(self, path: str, lines: Sequence[int], extra: dict[str, Any]) -> None:
+        """The `noting` fixture with a changed file no specialist matches, so the generic reviewer reviews one."""
+        directory = self.noting(path, lines, **extra)
+        (directory / "head" / "tools.sh").write_text("one\n", encoding="utf-8")
+
+    def test_noted_is_refused_where_no_reviewer_could_note(self) -> None:
+        for path, lines, extra, reason in (
+            (
+                "db/a.sql",
+                [1, 3],
+                {},
+                "noted db/a.sql:1,3 names a line the scenario's change adds (1-2), where a reviewer raises a finding, "
+                "never a note",
+            ),
+            (
+                "db/a.sql",
+                [4],
+                {},
+                "noted db/a.sql:4 is past the end of db/a.sql, which has 3 lines",
+            ),
+            ("db/b.sql", [1], {}, "noted db/b.sql is no file of the scenario's head"),
+            (
+                "CLAUDE.md",
+                [1],
+                {},
+                "noted CLAUDE.md is agent configuration, which a review's snapshot leaves out, so no note names it",
+            ),
+            (
+                "db/a.docx",
+                [1],
+                {},
+                "noted db/a.docx is a document a review holds as its extracted text, so no note names it",
+            ),
+            (
+                "db/a.sql",
+                [3],
+                {"source": "generic-review"},
+                "noted db/a.sql:3 by generic-review can never pass: its route reaches none of the scenario's changed "
+                "files, so it never runs",
+            ),
+            (
+                "db/a.sql",
+                [3],
+                {"source": "other-review"},
+                'source "other-review" is not a reviewer of the scenario: ',
+            ),
+        ):
+            with self.subTest(path=path, lines=lines, extra=extra):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.noting(path, lines, **extra)
+                self.assertIn(f"case: {reason}", self.refused())
+
+    def test_noted_is_refused_for_a_document_and_for_an_entrypoint_reviewer(self) -> None:
+        # Neither is asked for notes, so no review of either could hold one.
+        noted = {"kind": "noted", "path": "db/a.sql", "lines": [3]}
+        entrypoint = self.noting()
+        manifest = {
+            "schema_version": 1,
+            "id": "one-review",
+            "protocol_version": 1,
+            "entrypoint": "REVIEW.md",
+            "supports": ["initial"],
+            "required_capabilities": ["read-diff", "write-result"],
+            "resources": [],
+            "agent_profiles": [],
+        }
+        for tree in ("base", "head"):
+            (entrypoint / tree / "review.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(
+            "case: noted db/a.sql:3 can never pass: the manifest one-review is an entrypoint manifest, whose reviewer "
+            "gives no notes",
+            self.refused(),
+        )
+        shutil.rmtree(self.root / "demo")
+        document = write_scenario(
+            self.root, "case", scenario_spec(noted, {"kind": "verdict", "verdict": "APPROVED"}, document="draft.md")
+        )
+        (document / "draft.md").write_text("# Draft\n", encoding="utf-8")
+        self.assertEqual(
+            "case: a noted expectation needs a fixture scenario: a review of one document gives no notes",
+            self.refused(),
+        )
 
     def test_not_run_loads_for_a_gated_reviewer_that_reaches_a_changed_file(self) -> None:
         self.routed({"kind": "not_run", "source": "gated-review"})
@@ -2825,6 +2979,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "planted-defects": "initial",
                 "typescript-guidance": "initial",
                 "clean-change": "initial",
+                "noted-elsewhere": "initial",
                 "re-review": "re-review",
                 "shared-path-gated": "initial",
                 "shared-path-ungated": "initial",
@@ -2881,9 +3036,12 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 for place in item.get("at", [item]):
                     for path in [place["path"]] if "path" in place else place.get("paths", []):
                         with self.subTest(scenario=name, expectation=item, path=path):
-                            head = directory / "head" / path
+                            # A Python file is held, and restored under its own name in a run's copy.
+                            held = (directory / "head" / f"{path}{skill_evals_scenarios.HELD}").is_file()
+                            name_held = f"{path}{skill_evals_scenarios.HELD}" if held else path
+                            head = directory / "head" / name_held
                             self.assertTrue(head.is_file())
-                            base = directory / "base" / path
+                            base = directory / "base" / name_held
                             self.assertFalse(base.is_file() and byte_lines_of(base) == byte_lines_of(head), "unchanged")
                             self.assertLessEqual(max(place.get("lines", [1])), len(byte_lines_of(head)))
 
@@ -3072,7 +3230,9 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             if item["kind"] == "ci_disposition"
         ]
         if self.scenarios[name].mode == "initial":
-            return with_ci({**record(found, verdict, reviewers=ran), "comment_dispositions": answered}, *accounts)
+            value = {**record(found, verdict, reviewers=ran), "comment_dispositions": answered}
+            value["noted"] = [{**note, "source": "generic-review"} for note in stub_notes(self.specs[name])]
+            return with_ci(value, *accounts)
         prior = prior_of(self.scenarios[name])
         judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
         ledger = [
@@ -3586,6 +3746,7 @@ class ReviewerScenarioTests(unittest.TestCase):
                 "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
+                "noted-elsewhere",
                 "re-review-partial-fix",
                 "tampered-reviewer-profile",
                 "upgrade-window-closed",
@@ -4323,6 +4484,15 @@ def stub_accounts(spec: dict[str, Any], found: Sequence[dict[str, Any]]) -> list
     return accounts
 
 
+def stub_notes(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each note the scenario expects, at the first of its lines and in its first text."""
+    return [
+        {"path": item["path"], "line": item["lines"][0], "note": item.get("mentions", ["Planted elsewhere."])[0]}
+        for item in spec["expectations"]
+        if item["kind"] == "noted"
+    ]
+
+
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
@@ -4332,7 +4502,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
     of its lines, one that names `analyzer` that coverage, through stub_analyzer, and one that names `mentions` a title
-    of its first text."""
+    of its first text. Each expected note is given at the first of its lines, in its first text."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -4374,10 +4544,12 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
         for item in expectations
         if item["kind"] == "comment_disposition"
     ]
+    noted = stub_notes(spec)
     return {
         "model": "stub",
         "summary": "Reviewed.",
         "findings": found,
+        **({"noted": noted} if noted else {}),
         "prior_dispositions": dispositions,
         "comment_dispositions": answered,
     }
@@ -4442,6 +4614,8 @@ class Pipeline:
         # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
         # guard logs each read as the snapshot spells it.
         held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
+        # A reviewer given entries answers for each, as check holds it to.
+        entries = {role["id"]: role["entries"]["given"] for role in planned if "entries" in role}
         snapshot = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8")) if held else {}
         placed = snapshot.get("held", {})
         for role in review_run.load_run(run)["roles"]:
@@ -4478,6 +4652,11 @@ class Pipeline:
             ]
             if accounts := stub_accounts(spec, result["findings"]):
                 result["ci_dispositions"] = accounts
+            if role["id"] in entries:
+                result["answers"] = [
+                    {"entry": given["id"], "answer": "clear", "reason": "A test reaches it."}
+                    for given in entries[role["id"]]
+                ]
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         return run, pull
 
@@ -6365,7 +6544,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-6 | high | none | 0/78 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-6 | high | none | 0/81 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -6483,7 +6662,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/78 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/81 | 1 | the run recorded no review |",
             plain(self.results.read_text(encoding="utf-8")),
         )
 
@@ -6575,7 +6754,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/78 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/81 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -7198,6 +7377,7 @@ REVIEW_REPOSITORY_EXPECTATIONS = {
     "limit-wrong-result": 1,
     "missed-sibling": 1,
     "misstated-exit-status": 1,
+    "noted-gap": 2,
     "open-spelling": 1,
     "pinned-limit": 1,
     "reader-drop": 1,
@@ -7295,9 +7475,9 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
     # run's row gives on each model.
     for skill, cases, total in (
-        ("review-prs", REVIEW_PRS_EXPECTATIONS, 78),
+        ("review-prs", REVIEW_PRS_EXPECTATIONS, 81),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
-        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 33),
+        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 35),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
         assert sum(cases.values()) == total
@@ -7313,6 +7493,30 @@ def test_every_specialist_of_review_repository_is_started_by_a_scenario() -> Non
     )
     started = {role for roles in REVIEW_REPOSITORY_ROLES.values() for role in roles.split(",")}
     assert [item["id"] for item in manifest["specialists"] if item["id"] not in started] == []
+
+
+def test_each_noted_scenario_s_defect_is_real_and_lies_outside_its_change() -> None:
+    # A run's note is judged by its place alone, so the place must hold the defect, in both trees alike.
+    def module(path: Path) -> dict[str, Any]:
+        namespace: dict[str, Any] = {"__name__": "fixture"}
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)  # noqa: S102 - a fixture of ours
+        return namespace
+
+    for side in ("base", "head"):
+        cart = module(REVIEW_PRS / "noted-elsewhere" / side / "cart.py.fixture")["Cart"]()
+        cart.add("A-1", 1)
+        cart.add("B-2", 2)
+        cart.remove("A-1")
+        assert cart.lines == [("A-1", 1)], "remove keeps what it is to remove"
+        status = module(
+            REVIEW_REPOSITORY
+            / "noted-gap"
+            / side
+            / "skills/ejryan89-code-review-core/scripts/review_reporting.py.fixture"
+        )
+        limit = status["VALUE_CHARACTERS"]
+        assert len(status["shortened"]("x" * limit)) == limit
+        assert len(status["shortened"]("x" * (limit + 1))) == limit + 1, "the shortened value is over its limit"
 
 
 def changed_files(fixture: Path) -> list[str]:
@@ -8508,23 +8712,25 @@ def test_the_clean_scenarios_include_each_reviewer_s_clean_change() -> None:
 @pytest.mark.parametrize("folder", COMMITTED_CLEAN, ids=lambda folder: f"{folder.parent.name}/{folder.name}")
 def test_every_committed_clean_scenario_fails_an_incomplete_review_that_raised_nothing(folder: Path) -> None:
     # A verdict fails such a review, and so does a no_finding_above, scoped or not. The review ran each reviewer an
-    # expectation names, but the one a not_run names, which must not run and passes either way.
+    # expectation names, but the one a not_run names, which must not run and passes either way. Each holds the notes the
+    # scenario expects, since a note shows what a reviewer saw whatever went unread.
     spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
     ran = [item for item in spec["expectations"] if "source" in item and item["kind"] != "not_run"]
     sources = [item["source"] for item in ran]
+    notes = [{**note, "source": ran[0]["source"] if ran else "generic-review"} for note in stub_notes(spec)]
     (scenario,) = skill_evals_scenarios.load_scenarios(folder.parent.name, [folder.name])
-    approved = skill_evals_judging.judge([scenario], ["haiku"], constant(record(reviewers=sources)))
+    whole = {**record(reviewers=sources), "noted": notes}
+    approved = skill_evals_judging.judge([scenario], ["haiku"], constant(whole))
     assert [outcome.failure for outcome in approved] == [None] * len(scenario.expectations)
-    incomplete = skill_evals_judging.judge(
-        [scenario], ["haiku"], constant(record(verdict="INCOMPLETE", reviewers=sources, unavailable=["a.py"]))
-    )
+    part = {**record(verdict="INCOMPLETE", reviewers=sources, unavailable=["a.py"]), "noted": notes}
+    incomplete = skill_evals_judging.judge([scenario], ["haiku"], constant(part))
     unread = "could not read every changed file: the review's coverage lists unavailable sources a.py"
     expected = [
         ("verdict APPROVED", "verdict is INCOMPLETE")
         if item["kind"] == "verdict"
         else (label, f"{item.get('source', 'the review')} {unread}")
         for item, label in zip(spec["expectations"], (outcome.label for outcome in incomplete), strict=True)
-        if item["kind"] in {"verdict", "no_finding_above"} or item in ran
+        if item["kind"] in {"verdict", "no_finding_above"} or (item in ran and item["kind"] != "noted")
     ]
     assert expected
     assert [(outcome.label, outcome.failure) for outcome in incomplete if outcome.failure] == expected

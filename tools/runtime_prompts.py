@@ -245,13 +245,19 @@ def review_document_prompts(directory: Path) -> dict[str, str]:
 
 
 def review_repository(directory: Path) -> dict[str, str]:
-    """Two specialists' prompts, each from a scenario that routes it, with the reviewer placed as a run places it: the
+    """Three specialists' prompts, each from a scenario that routes it, with the reviewer placed as a run places it: the
     sibling-spellings specialist's, which a fix's title routes and which is given the closing issue, from the scenario
-    that plants a fix closing only the reproduced spelling; and the reader-change specialist's, which names each file
-    it must read, from the scenario whose refactor drops a form a reader reported. They are the roles sampled for this
-    skill: the closing issue and the files to read are what review-repository adds to a prompt, and the other
-    specialists the scenarios route are written by the same pipeline that writes review-prs' samples."""
-    sampled = {"sibling-spellings": "open-spelling", "reader-change": "reader-drop"}
+    that plants a fix closing only the reproduced spelling; the reader-change specialist's, which names each file it
+    must read, from the scenario whose refactor drops a form a reader reported; and the untested-changes specialist's,
+    which asks for an answer for each entry its condition found, from the scenario that plants a change no test reaches.
+    They are the roles sampled for this skill: the closing issue, the files to read, and the answers are what
+    review-repository adds to a prompt, and the other specialists the scenarios route are written by the same pipeline
+    that writes review-prs' samples."""
+    sampled = {
+        "sibling-spellings": "open-spelling",
+        "reader-change": "reader-drop",
+        "untested-changes": "untested-change",
+    }
     prompts: dict[str, str] = {}
     for role, name in sampled.items():
         scenario = skill_evals_scenarios.load_scenario("review-repository", REVIEWER_SCENARIOS / name)

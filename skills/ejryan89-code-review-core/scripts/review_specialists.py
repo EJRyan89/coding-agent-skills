@@ -23,7 +23,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -33,6 +33,19 @@ import json_writer
 import private_folder
 from analyzer_config import roslyn_lower
 from bounded_process import non_interactive_environment, run_bounded
+from condition_entries import (
+    ANSWERS_FIELD,
+    Entry,
+    EntryAnswer,
+    GivenEntry,
+    RecordedAnswer,
+    ReviewerEntries,
+    answers_rule,
+    give,
+    given_range,
+    read_answers,
+    read_entries,
+)
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
 from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
@@ -79,9 +92,12 @@ from review_languages import bounded as bounded_guidance
 from review_languages import read_guidance as read_language_guidance
 from review_records import (
     CI_DISPOSITIONS,
+    NOTE_MAXIMUM_LENGTH,
+    NOTES_PER_REVIEWER,
     SUITE_PROFILE_PREFIX,
     TITLE_MAXIMUM_LENGTH,
     Cited,
+    RecordedNote,
     RecordError,
     cited_place,
     cites_elsewhere,
@@ -90,6 +106,7 @@ from review_records import (
     read_analyzer,
     read_cited,
     read_model,
+    read_note,
     read_title,
     validate_dispositions,
     validate_repeat,
@@ -161,6 +178,10 @@ DUPLICATION_ALLOWED = {
         "skills/audit-skill/scripts/review_input.py reads it too, a condition that starts no process, which this "
         "module's imports would reach"
     ),
+    "CONDITION_ENTRIES_VARIABLE": (
+        ".claude/skills/review-repository/scripts/conditions.py reads it, from a reviewer folder that holds only the "
+        "resources its manifest declares, where this module and its imports are not"
+    ),
 }
 
 PLAN_SCHEMA_VERSION = 1
@@ -172,9 +193,11 @@ CONDITION_OUTPUT_BYTES = 64 * 1024
 # where the other runs.
 PLAN_BYTES = 64 * 1024 * 1024
 # The environment variables that name a condition script's inputs, beside its usual environment and its
-# `--source-root` argument: the run's unified diff, and the file it may write for the specialists it opens.
+# `--source-root` argument: the run's unified diff, the file it may write for the specialists it opens, and the file it
+# may write what it found in, as data, for each of those to answer one by one.
 CONDITION_DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
 CONDITION_OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
+CONDITION_ENTRIES_VARIABLE = "CODE_REVIEW_CONDITION_ENTRIES"
 # Bytes of an open condition's file each specialist it opened is given. It holds what a script derived from the
 # author's diff and head, such as the passages of documents that name a changed file, and a reviewer that reads it
 # carries it on every later turn, so it is cut here rather than left to fill the reviewer's context.
@@ -188,7 +211,16 @@ SEVERITY: dict[str, Severity] = {
     spelling: severity for severity in SEVERITIES for spelling in (severity, severity.replace("_", " "))
 }
 # The fields OUTPUT gives a result and each of its findings; a result with any other is invalid.
-RESULT_FIELDS = {"model", "summary", "findings", "prior_dispositions", "comment_dispositions", "ci_dispositions"}
+RESULT_FIELDS = {
+    "model",
+    "summary",
+    "findings",
+    "noted",
+    "answers",
+    "prior_dispositions",
+    "comment_dispositions",
+    "ci_dispositions",
+}
 FINDING_FIELDS = {"path", "line", "severity", "title", "category", "body", "analyzer", "repeats"}
 SOURCE_TAG = re.compile(r"^\s*\[[^\]]+\]\s*")
 DEFAULT_GENERIC_INSTRUCTIONS = Path(__file__).resolve().parents[1] / "references" / "generic-reviewer.md"
@@ -553,6 +585,11 @@ PYTHON_ERROR = re.compile(r'Traceback \(most recent call last\):|^\s*File "', re
 ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
+def entries_beside(output: Path) -> Path:
+    """Where a condition may write its entries, given where it may write its text."""
+    return output.with_suffix(".entries.json")
+
+
 def evaluate_condition(
     reviewer_root: Path,
     script: str,
@@ -568,12 +605,13 @@ def evaluate_condition(
     Python ends a script with exit 1 on an exception it does not catch too. A repository's script that exits 1 and wrote
     such an error still closes its condition, and `notes` gains a note naming the script and quoting the error.
 
-    Its environment names the run's diff, `diff_file`, in CONDITION_DIFF_VARIABLE, and the file it may write, `output`,
-    in CONDITION_OUTPUT_VARIABLE; `output`'s folder is made for it. It reads no stdin, at most CONDITION_OUTPUT_BYTES of
-    each output stream is kept, for the failure's detail, and it is killed at CONDITION_TIMEOUT_SECONDS; every process
-    it started that stays in its process tree is ended with it either way. One that cannot start, or that no job object
-    can hold to end what it starts, is ended and fails the review. One whose processes could not be ended fails it
-    too, saying that it started and they may still run, never that it could not run.
+    Its environment names the run's diff, `diff_file`, in CONDITION_DIFF_VARIABLE, and the files it may write, `output`
+    in CONDITION_OUTPUT_VARIABLE and its `entries_beside` in CONDITION_ENTRIES_VARIABLE; `output`'s folder is made for
+    it. It reads no stdin, at most CONDITION_OUTPUT_BYTES of each output stream is kept, for the failure's detail, and
+    it is killed at CONDITION_TIMEOUT_SECONDS; every process it started that stays in its process tree is ended with it
+    either way. One that cannot start, or that no job object can hold to end what it starts, is ended and fails the
+    review. One whose processes could not be ended fails it too, saying that it started and they may still run, never
+    that it could not run.
     """
     suite = script.startswith(SUITE_PROFILE_PREFIX)
     try:
@@ -586,6 +624,7 @@ def evaluate_condition(
         **non_interactive_environment(),
         CONDITION_DIFF_VARIABLE: str(diff_file),
         CONDITION_OUTPUT_VARIABLE: str(output),
+        CONDITION_ENTRIES_VARIABLE: str(entries_beside(output)),
     }
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -649,6 +688,15 @@ def _stated_close(output: Path) -> bool:
         return False
     line = text.removesuffix("\n")
     return line.startswith(CLOSED_WORD) and bool(line.removeprefix(CLOSED_WORD).strip()) and "\n" not in line
+
+
+class ConditionOutput(NamedTuple):
+    """What an open condition wrote: its text cut to CONDITION_FILE_BYTES, that text's whole length, and its entries,
+    None for a script that gives none as data."""
+
+    text: bytes
+    size: int
+    entries: list[Entry] | None
 
 
 def condition_output(path: Path) -> tuple[bytes, int] | None:
@@ -1015,6 +1063,12 @@ def reviews_document(role: Mapping[str, Any]) -> bool:
     return "document_stage" in role
 
 
+def takes_notes(role: Mapping[str, Any]) -> bool:
+    """Whether a role is asked for what it notices outside its scope: one that reviews a pull request's files. One that
+    only gives dispositions looks for nothing new, and a document's review has its whole document in scope."""
+    return not role["dispositions_only"] and not reviews_document(role)
+
+
 def specialist_rules(inputs: Sequence[str], *, document: bool = False, others: bool = True) -> str:
     """A specialist's input contract and scope rules, naming only the pull-request texts in `inputs`, each among
     PULL_REQUEST_INPUTS: the description's rule and the closing issues' come in that order, and the untrusted-data rule
@@ -1065,7 +1119,7 @@ Scope rules (violating them invalidates your result):
 - Every finding's `line` must be the number shown on an added (`+`) line of DIFF_FILE, and
   its `path` that file's path from its `diff --git` header, byte-for-byte.
 - Do not report issues in files you only opened for context or in unchanged lines. If you
-  notice an issue elsewhere, drop it; do not re-anchor it to a nearby added line. An issue
+  notice an issue elsewhere, {elsewhere}; do not re-anchor it to a nearby added line. An issue
   in your own added lines may rest on context from elsewhere in the pull request, such as a
   consumer the same pull request changed; report it on the added line it concerns.{cited_scope}
 """
@@ -1290,6 +1344,22 @@ holds as extracted text, or a file excluded for its size or kind, cannot be cite
 finding's own added line and name the site in its body. A cited file the snapshot does not
 hold, or a line past its end, is refused."""
 
+# What a role is told to do with an issue outside its scope, and, for a role asked to note it (`takes_notes`), the
+# output field and the rule for filling it in.
+GIVE_IN_NOTED = "give it in `noted`"
+DROP_IT = "drop it"
+NOTED_FIELD = """
+  "noted": [
+    {"path": "<repository path>", "line": <line>, "note": "<one sentence: the defect and what shows it>"}
+  ],"""
+NOTED_RULE = """
+
+`noted` holds at most {most} defects you can show that the scope rules or your instructions keep out
+of `findings`, the most serious first, each with the file's repository path, the line as
+SOURCE_ROOT numbers it, and a note of at most {length} characters. Do not search for them. A
+defect your instructions let you report is a finding, never a note. Leave `noted` empty when
+there is none. Name one in a file SOURCE_ROOT does not hold in your summary instead."""
+
 # The finding's analyzer coverage, which no document's review is asked for: no analyzer reads a design.
 ANALYZER_FIELD = """
       "analyzer": {"coverage": "available | known | custom-candidate", "tool": "<analyzer>", "rule": "<rule>"},"""
@@ -1339,7 +1409,7 @@ Write exactly one JSON object to RESULT_FILE and nothing else:
       "title": "<one-line headline naming the defect, at most {title_maximum} characters>",{category_field}
       "body": "<the issue and the rule it breaks>",{cited_field}{analyzer_field}
       "repeats": <index of another finding above>{prior_repeat}}}
-  ],
+  ],{noted_field}
 {dispositions}
 }}
 """
@@ -1473,6 +1543,19 @@ def prompt_comments(comments: Sequence[dict[str, Any]], whole: str = "GITHUB_COM
     return prompt_json(listed)
 
 
+def _entries_state(size: int, given: int, entries: int, found: int) -> str:
+    """What the condition rule says of a file that holds entries, and how much of the script's own text, if any, it
+    opens with."""
+    own = ""
+    if size:
+        own = f"the {size:,} bytes" if given == size else f"the first {given:,} of {size:,} bytes"
+        own = f" {own} of its other lines, then"
+    if found == 1:
+        return f"The file holds{own} the one entry the script found, which opens with its ID, E1."
+    some = f"{entries:,} of the {found:,} entries" if found > entries else f"all {found:,} entries"
+    return f"The file holds{own} {some} the script found, each opening with its ID, {given_range(entries)}."
+
+
 def condition_input(role: dict[str, Any]) -> tuple[str, str]:
     """A role's `CONDITION_FILE` input line and its rule, from the role's own counts, so text in the file cannot
     claim another length; both empty for a role no condition gave a file."""
@@ -1480,7 +1563,9 @@ def condition_input(role: dict[str, Any]) -> tuple[str, str]:
     if condition is None:
         return "", ""
     size, given = condition["bytes"], condition["given"]
-    if given == size:
+    if entries := len(_entries_given(role)):
+        state = _entries_state(size, given, entries, role["entries"]["found"])
+    elif given == size:
         state = f"The file holds all {size:,} bytes the script wrote."
     else:
         state = f"The file holds the first {given:,} of {size:,} bytes the script wrote; the rest is not given."
@@ -1670,6 +1755,8 @@ def render_prompt(
     condition_line, condition_rule = condition_input(role)
     given = _prompt_inputs(role, request["pull_request"], comments)
     document = reviews_document(role)
+    notes = takes_notes(role)
+    answered = len(_entries_given(role))
     listed = not document or bool(prior or comments)
     others = bool(other_files)
     inputs = specialist_inputs_block(
@@ -1732,14 +1819,20 @@ def render_prompt(
                 closing_state=closing_state,
                 ci_state=ci_state,
                 piece=CLOSING_ISSUE_LINE_CHARACTERS,
+                elsewhere=GIVE_IN_NOTED if notes else DROP_IT,
             ),
             "",
             output_contract(document=document, listed=listed).format(
-                extra=extra + ci_disposition_rule(role.get("ci_ids", [])) + (CITED_RULE if role.get("cites") else ""),
+                extra=extra
+                + ci_disposition_rule(role.get("ci_ids", []))
+                + (CITED_RULE if role.get("cites") else "")
+                + (NOTED_RULE.format(most=NOTES_PER_REVIEWER, length=NOTE_MAXIMUM_LENGTH) if notes else "")
+                + (answers_rule(answered, role["entries"]["found"]) if answered else ""),
                 category_field=category_field,
                 cited_field=CITED_FIELD.format() if role.get("cites") else "",
                 analyzer_field="" if document else ANALYZER_FIELD,
                 prior_repeat=PRIOR_REPEAT if listed else "",
+                noted_field=(NOTED_FIELD if notes else "") + (ANSWERS_FIELD if answered else ""),
                 dispositions=(DISPOSITIONS if listed else NO_DISPOSITIONS)
                 + (CI_DISPOSITIONS_FIELD if role.get("ci_ids") else ""),
                 result_file=role["result_file"],
@@ -2365,12 +2458,12 @@ def _route_files(
     diff_file: Path,
     title: str,
     notes: list[str],
-) -> tuple[dict[str, list[str]], dict[str, tuple[bytes, int]], dict[str, list[str]]]:
+) -> tuple[dict[str, list[str]], dict[str, ConditionOutput], dict[str, list[str]]]:
     """Each routed specialist's files, running a condition only for specialists that matched files and the pull
-    request's `title`, what each open condition wrote, by condition, from `condition_output`, and, for each suite
-    condition that ran in a snapshot holding the suite's own copies of what it measures with, or any trace of them,
-    the source paths of those copies that differ from the deployed files, from `suite_copies_differ`. `notes` gains
-    what `evaluate_condition` notes of a condition.
+    request's `title`, what each open condition wrote, by condition, and, for each suite condition that ran in a
+    snapshot holding the suite's own copies of what it measures with, or any trace of them, the source paths of those
+    copies that differ from the deployed files, from `suite_copies_differ`. `notes` gains what `evaluate_condition`
+    notes of a condition.
 
     A condition writes its file in a throwaway folder outside `work`, which is read and removed before anything is
     written there, so a condition that fails leaves `work` as empty as it found it."""
@@ -2401,28 +2494,45 @@ def _route_files(
         measured: dict[str, list[str]] = {}
         routes = route(manifest, changed, condition, renamed, title=title)
         opened = {specialist["when"] for specialist in manifest["specialists"] if specialist["id"] in routes}
-        written = {name: condition_output(outputs / f"{name}.txt") for name in sorted(opened - {None})}
-    return routes, {name: output for name, output in written.items() if output is not None}, measured
+        written: dict[str, ConditionOutput] = {}
+        for name in sorted(opened - {None}):
+            output = outputs / f"{name}.txt"
+            text = condition_output(output)
+            entries = read_entries(entries_beside(output), changed, READ, f"Condition {name}'s entries")
+            if text is not None or entries:
+                written[name] = ConditionOutput(*(text or (b"", 0)), entries)
+    return routes, written, measured
 
 
 def _give_condition_files(
     manifest: dict[str, Any],
     roles: list[dict[str, Any]],
     work: Path,
-    outputs: dict[str, tuple[bytes, int]],
+    outputs: dict[str, ConditionOutput],
     measured: Mapping[str, list[str]],
 ) -> None:
     """Give each role whose specialist an open condition routed what that condition wrote, cut to
     CONDITION_FILE_BYTES, as its own file holding those bytes unchanged, recording the condition, the file, how much
-    of it the file holds, and the copies of what a suite condition measured with that `measured` names differing."""
+    of it the file holds, and the copies of what a suite condition measured with that `measured` names differing. A
+    role that reviews files is given the condition's entries in them after that text, as `give` bounds and numbers
+    them, and the role records them."""
     conditions = {specialist["id"]: specialist["when"] for specialist in manifest["specialists"]}
     for role in roles:
         name = conditions.get(role["id"])
         if name is None or name not in outputs:
             continue
-        kept, size = outputs[name]
+        kept, size, entries = outputs[name]
+        text = kept
+        if entries and not role["dispositions_only"]:
+            text, found = give(entries, role["files"], kept)
+            if found["found"]:
+                role["entries"] = found
+            else:
+                text = kept
+        if not text:
+            continue
         given = work / f"{role['id']}.condition.txt"
-        atomic_write_bytes(given, kept)
+        atomic_write_bytes(given, text)
         role["condition"] = {"name": name, "file": str(given), "bytes": size, "given": len(kept)}
         if measured.get(name):
             role["condition"]["differs"] = measured[name]
@@ -3372,6 +3482,8 @@ def _check_finding(
 # which can be quoted asks of a role whose manifest sets it.
 UNASKED_CITED = "leave cited out; your manifest does not set cites"
 CITE_THE_ANCHOR = "cite the finding's own added line instead, and name the site in its body"
+# What a note asks when no line of the file it names can be quoted.
+NAME_IN_THE_SUMMARY = "name it in your summary instead"
 # What a finding on a file whose changed lines the diff leaves out asks when no line of that file can be quoted.
 DROP_THE_FINDING = "leave the finding out, and name the file in your summary"
 # Why each kind of path `cited_file` will not quote is refused, by its reason; any other reason is an exclusion's.
@@ -3445,6 +3557,71 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
     return f"{cited_place(cited)} holds: {cited_text(lines[cited['line'] - 1])}"
 
 
+def _entries_given(role: Mapping[str, Any]) -> list[GivenEntry]:
+    """The entries a role is to answer, none for one its plan gives none."""
+    given: list[GivenEntry] = role.get("entries", {}).get("given", [])
+    return given
+
+
+def _role_notes(role: Mapping[str, Any], value: Any, source: CitedSource | None) -> list[RecordedNote]:
+    """What a role noticed outside its scope, each note with the line it names as the review's snapshot holds it,
+    quoted as a cited line is. A role not asked for notes (`takes_notes`) may give an empty list alone."""
+    name = role["id"]
+    root = f"{name}: specialist-result.noted"
+    notes = RESULT.array(value, root)
+    if notes and not takes_notes(role):
+        raise SpecialistError(
+            f"{name}: result gives noted, which its output contract does not ask for; leave noted out"
+        )
+    if len(notes) > NOTES_PER_REVIEWER:
+        raise SpecialistError(
+            f"{name}: noted gives {len(notes)} notes, more than the {NOTES_PER_REVIEWER} a reviewer may give; keep "
+            "the most serious"
+        )
+    read = [read_note(RESULT, note, f"{root}[{index}]") for index, note in enumerate(notes)]
+    return [
+        {
+            **note,
+            "evidence": _cited_evidence(
+                {"path": note["path"], "line": note["line"]}, source, f"{name}: noted[{index}]", NAME_IN_THE_SUMMARY
+            ),
+            "source": name,
+        }
+        for index, note in enumerate(read)
+    ]
+
+
+def _merge_notes(notes: Sequence[RecordedNote], findings: Iterable[dict[str, Any]]) -> list[RecordedNote]:
+    """The notes `assemble` records, in the order their first reviewer ran: none that one of `findings`, each as its
+    reviewer wrote it, already reports, and one for each defect several reviewers noted, the most detailed, naming
+    them all. Each is compared as a finding with no title is (`same_issue`), so a note is dropped only for text that
+    says the same thing at its line, never for sharing the line alone."""
+    reported = list(findings)
+    compared = [
+        {
+            "path": note["path"],
+            "line": note["line"],
+            "severity": "SUGGESTION",  # no note has one; `_issue_groups` orders by it, so it is the same for all
+            "title": "",
+            "body": note["note"],
+            "sources": [note["source"]],
+            "note": note,
+        }
+        for note in notes
+    ]
+    position = {id(one): index for index, one in enumerate(compared)}
+    kept = [one for one in compared if not any(same_issue(finding, one) for finding in reported)]
+    groups = [(group[0], sorted(group, key=lambda one: position[id(one)])) for group in _issue_groups(kept)]
+    groups.sort(key=lambda pair: position[id(pair[1][0])])
+    return [
+        {
+            **cast("RecordedNote", lead["note"]),
+            "source": joined_source(list(dict.fromkeys(source for one in ran for source in one["sources"]))),
+        }
+        for lead, ran in groups
+    ]
+
+
 def load_role_result(
     role: dict[str, Any],
     added: dict[str, dict[str, str]],
@@ -3460,7 +3637,7 @@ def load_role_result(
     Its `cited_evidence` holds, for each finding, the evidence of the code it cites elsewhere, or of its anchor in a
     file whose changed lines the diff leaves out, built here so that a line that cannot be quoted is refused while the
     role can still be retried, or None for one whose evidence is its anchor's added line. `cited_source` is where such
-    a file is read; with none, a finding that needs one raises CitedFileError."""
+    a file is read; with none, a finding that needs one raises CitedFileError, as a note does."""
     name = role["id"]
     listed = _analyzer_listing(analyzer_tools, analyzer_rules, analyzer_families, truncated=rules_truncated)
     path = Path(role["result_file"])
@@ -3510,6 +3687,14 @@ def load_role_result(
         "prior_dispositions": dispositions,
         "comment_dispositions": comment_dispositions,
         "ci_dispositions": ci_dispositions,
+        "noted": _role_notes(role, result.get("noted", []), cited_source),
+        "answers": read_answers(
+            RESULT,
+            result.get("answers", []),
+            f"{root}.answers",
+            _entries_given(role),
+            len(findings),
+        ),
     }
 
 
@@ -3736,6 +3921,22 @@ def _one_disposition_each(given: Iterable[tuple[str, dict[str, Any]]]) -> list[d
     return combined
 
 
+def _recorded_answer(given: GivenEntry, answer: EntryAnswer, keys: Sequence[str]) -> RecordedAnswer:
+    """An answer with the entry it is for, `keys` the candidate key each of the role's findings landed under."""
+    recorded: RecordedAnswer = {
+        "entry": given["id"],
+        "path": given["path"],
+        "line": given["line"],
+        "name": given["name"],
+        "answer": answer["answer"],
+    }
+    if "finding" in answer:
+        recorded["finding"] = keys[answer["finding"]]
+    if "reason" in answer:
+        recorded["reason"] = answer["reason"]
+    return recorded
+
+
 def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
     base = {
         "protocol_version": 1,
@@ -3757,9 +3958,12 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
     summaries: list[tuple[str, str]] = []
     dispositions: list[tuple[str, dict[str, Any]]] = []
     comment_dispositions: list[dict[str, Any]] = []
+    notes: list[RecordedNote] = []
     prior_severities: dict[str, str] = {}
     # Each role's account of each failing check, with the finding of its own it names.
     ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
+    # Each role that was given entries, with its answers and its own findings, which they name.
+    answering: list[tuple[dict[str, Any], list[EntryAnswer], list[dict[str, Any]]]] = []
     for role in plan["roles"]:
         result = _load(plan, role, cited_source)
         summaries.append((role["id"], result["summary"]))
@@ -3768,6 +3972,9 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
         prior_severities.update(role.get("prior_severities", {}))
         own = _role_findings(plan, request, role, result)
         findings.extend(own)
+        notes.extend(result["noted"])
+        if "entries" in role:
+            answering.append((role, result["answers"], own))
         ci_accounts.extend(
             (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
@@ -3792,6 +3999,18 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             **({"finding": key_of[id(landed[id(item)])]} if item is not None else {"rationale": account["rationale"]}),
         }
         for reviewer, account, item in ci_accounts
+    ]
+    entries: list[ReviewerEntries] = [
+        {
+            "reviewer": role["id"],
+            "found": role["entries"]["found"],
+            "not_given": role["entries"]["not_given"],
+            "answers": [
+                _recorded_answer(given, answer, [key_of[id(landed[id(item)])] for item in own])
+                for given, answer in zip(_entries_given(role), answers, strict=True)
+            ],
+        }
+        for role, answers, own in answering
     ]
     # One paragraph per specialist, labelled only when there is more than one. The label is plain text: the report
     # escapes the summary, and bolds each role itself from the role summaries its reviewer runs hold.
@@ -3824,4 +4043,6 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
         "prior_dispositions": _one_disposition_each(dispositions),
         **({"comment_dispositions": comment_dispositions} if request.get("github_comments") else {}),
         **({"ci_dispositions": ci_dispositions} if ci_dispositions else {}),
+        "noted": _merge_notes(notes, findings),
+        **({"entries": entries} if entries else {}),
     }

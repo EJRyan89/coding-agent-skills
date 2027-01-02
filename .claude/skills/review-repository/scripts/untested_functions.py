@@ -45,10 +45,15 @@ Python file with a lone CR, which Python ends a line at and git does not, a defi
 numbers a line one higher than git for each lone CR before it, so the definition is matched to the wrong added lines
 and its `UNTESTED` line names a line git does not.
 
+Where the environment names a file in CODE_REVIEW_CONDITION_ENTRIES, as a review that has its reviewer answer each
+entry does, it writes every entry there as JSON instead of in that text: its file, the line of its definition or null
+for a whole file's, a name, and, for the first MAX_TEXTS, the text below, with those no test names first. Without it,
+the text holds the first MAX_ENTRIES in the order of the files.
+
 It writes each unnamed definition as `UNTESTED <file>:<line> <kind> <name>, added lines <lines>, hunk <header>, tests
 of its file <tests>`, the tests that import its module or name its file, where a reviewer looks for one that reaches
 it through a caller, at most MAX_RELATED_TESTS of them and then `and <n> more`, followed by that hunk, cut at
-MAX_HUNK_CHARACTERS; at most MAX_ENTRIES of them, with an `OMITTED <n>` line for the rest; and `UNPARSED <file>:
+MAX_HUNK_CHARACTERS, with an `OMITTED <n>` line for those past the text's bound; and `UNPARSED <file>:
 <reason>` for a changed Python file `ast` cannot read or a changed Bash file the Bash grammar refuses, as Bash would,
 or reads only up to a command that turns on an option the grammar does not read.
 
@@ -99,7 +104,7 @@ A snapshot it cannot read its evidence from, one that is not a directory, whose 
 a changed script the diff leaves at the head with no exclusion recorded for it, ends it with `FAILED MissingEvidence:
 <what is missing>`, so an absent snapshot never reads as every changed definition tested.
 
-Prints `UNTESTED <found> given=<n>`, counting every entry.
+Prints `UNTESTED <found> given=<n>`, counting every entry and those given with their text.
 
 Exit status:
   0  it wrote entries or REFUSED lines, which opens the route
@@ -132,6 +137,7 @@ import python_reader
 from bash_syntax import FunctionDefinition, every_command, uncommented_text
 from conditions import (
     DIFF_VARIABLE,
+    ENTRIES_VARIABLE,
     FAILURE_STATUS,
     FIXTURES,
     OUTPUT_VARIABLE,
@@ -172,8 +178,12 @@ SUITE_ROOTS = ("tests", "skills/**/scripts", ".claude/skills/*/scripts")
 # extension, since a glob cannot test a stem, so a suite-name pattern that ends in its stem takes any extension; the
 # suite rule then picks the suites from what the snapshot holds.
 SUITE_READ_NAMES = tuple(pattern if pattern.endswith("*") else f"{pattern}.*" for pattern in SUITE_NAME_PATTERNS)
-# A reviewer asks for a test for each entry in turn; past this many, the change is one to review whole.
+# The most entries its text holds for a review that reads no entries as data.
 MAX_ENTRIES = 20
+# The entries given as data past this many have no text: a review names them without giving them to its reviewer.
+MAX_TEXTS = 200
+# The longest name a review takes for an entry.
+MAX_NAME_CHARACTERS = 200
 # Each entry's hunk is cut to this many characters, so the file stays under the CONDITION_FILE_BYTES a review gives.
 MAX_HUNK_CHARACTERS = 900
 # An entry names at most this many runs of the lines it adds; any one of them is where its finding sits.
@@ -216,6 +226,18 @@ POWERSHELL_HEADER = re.compile(
 )
 # A call: a dotted name, not itself an attribute of something else, followed by its opening parenthesis.
 CALL = re.compile(r"(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
+
+
+@dataclass(frozen=True)
+class Found:
+    """One entry: its changed file, the line its definition is at, None for one about the whole file, a name for it,
+    its text, and whether a test names its definition, which is listed for a call it converts."""
+
+    path: str
+    line: int | None
+    name: str
+    text: str
+    tested: bool = False
 
 
 @dataclass(frozen=True)
@@ -887,6 +909,19 @@ def converted_entry(change: FileChange, definition: Definition, calls: list[tupl
     )
 
 
+def _found(change: FileChange, definition: Definition, text: str, *, tested: bool = False) -> Found:
+    """A definition's entry, named as its text names it."""
+    owner = f"{definition.owner}." if definition.owner else ""
+    name = f"{definition.kind} {owner}{definition.name}"
+    if len(name) > MAX_NAME_CHARACTERS:
+        name = f"{name[: MAX_NAME_CHARACTERS - 1]}…"
+    return Found(change.path, definition.line, name, text, tested)
+
+
+def _whole_file(change: FileChange, text: str) -> Found:
+    return Found(change.path, None, "the whole file", text)
+
+
 def _definitions(path: str, text: str) -> list[Definition]:
     return python_definitions(path, text) if path.endswith(".py") else shell_definitions(path, text)
 
@@ -946,8 +981,8 @@ def untested_entry(
     )
 
 
-def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | None = None) -> list[str]:
-    """One block for each changed script the snapshot leaves out by a recorded exclusion, then for each changed
+def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | None = None) -> list[Found]:
+    """One entry for each changed script the snapshot leaves out by a recorded exclusion, then for each changed
     definition no test names, and for each changed Python file `ast` cannot read or changed Bash file the Bash grammar
     refuses; `unreadable` gains each test it
     consulted and could not read, with the reason. A changed script the snapshot lacks without a recorded exclusion,
@@ -972,7 +1007,7 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
             )
         if reason is not None:
             raise MissingEvidence(f"the snapshot's {json_writer.dumps(change.path)} {reason}")
-    blocks = [excluded_entry(change, excluded[change.path]) for change in withheld]
+    found = [_whole_file(change, excluded_entry(change, excluded[change.path])) for change in withheld]
     unread = unread_suites(excluded)
     changes = [change for change in changes if change not in withheld]
     tests = Tests(suites(root), {} if unreadable is None else unreadable)
@@ -985,7 +1020,8 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
         try:
             definitions = _definitions(change.path, text)
         except (SyntaxError, ValueError) as error:
-            blocks.append(f"UNPARSED {change.path}: {failed_line(error).removeprefix('FAILED ')}\n")
+            reason = failed_line(error).removeprefix("FAILED ")
+            found.append(_whole_file(change, f"UNPARSED {change.path}: {reason}\n"))
             continue
         changed = changed_definitions(change, definitions, text)
         if change.copied_from is not None:
@@ -999,11 +1035,13 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
             if tests.names(definition):
                 calls = converted_calls(change, lines, changed[definition].added, imported)
                 if calls:
-                    blocks.append(converted_entry(change, definition, calls, tests.of_file(definition)))
+                    block = converted_entry(change, definition, calls, tests.of_file(definition))
+                    found.append(_found(change, definition, block, tested=True))
                 continue
             related, left_out = tests.of_file(definition), unread_part(definition, unread)
-            blocks.append(untested_entry(change, definition, changed[definition], related, left_out, text))
-    return blocks
+            block = untested_entry(change, definition, changed[definition], related, left_out, text)
+            found.append(_found(change, definition, block))
+    return found
 
 
 def render(blocks: list[str], unread: list[str] | None = None) -> str:
@@ -1014,6 +1052,19 @@ def render(blocks: list[str], unread: list[str] | None = None) -> str:
     if len(blocks) > MAX_ENTRIES:
         given.append(f"OMITTED {len(blocks) - MAX_ENTRIES} more entries past the first {MAX_ENTRIES}\n")
     return "\n".join(given)
+
+
+def as_data(found: Sequence[Found]) -> list[dict[str, str | int | None]]:
+    """The entries as a review reads them, each past the first MAX_TEXTS without its text."""
+    return [
+        {
+            "path": entry.path,
+            "line": entry.line,
+            "name": entry.name,
+            **({"text": entry.text.removesuffix("\n")} if index < MAX_TEXTS else {}),
+        }
+        for index, entry in enumerate(found)
+    ]
 
 
 def _run() -> int:
@@ -1029,12 +1080,20 @@ def _run() -> int:
     changes, refused = read_diff(diff, arguments.source_root)
     unreadable: dict[str, str] = {}
     found = entries(arguments.source_root, changes, unreadable)
+    data = os.environ.get(ENTRIES_VARIABLE)
+    bound = MAX_TEXTS if data else MAX_ENTRIES
     unread = [f"UNREADABLE {json_writer.dumps(path)}: {reason}" for path, reason in sorted(unreadable.items())]
     unread.extend(refusal_line(path, "no definition in it was read") for path in refused)
-    print(f"UNTESTED {len(found)} given={min(len(found), MAX_ENTRIES)}")
+    print(f"UNTESTED {len(found)} given={min(len(found), bound)}")
     if not found and not refused:
         return 1
-    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, unread).encode("utf-8"))
+    if data:
+        # A review numbers these and has each answered, so those no test names come before those a test does.
+        ordered = sorted(found, key=lambda entry: entry.tested)
+        Path(data).write_bytes(json_writer.dumps(as_data(ordered)).encode("utf-8"))
+    text = render([] if data else [entry.text for entry in found], unread)
+    if text:
+        Path(os.environ[OUTPUT_VARIABLE]).write_bytes(text.encode("utf-8"))
     return 0
 
 

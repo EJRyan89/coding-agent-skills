@@ -14,7 +14,7 @@ Report:
 
 You own no earlier finding or comment: in a re-review, the roles that review these files give the dispositions of your earlier findings.
 
-Anchor each finding on an added line of the change that causes it, such as the rewritten condition, since your findings must sit on added lines. A change that only removes lines has none: name it in your summary.
+Anchor each finding on an added line of the change that causes it, such as the rewritten condition, since your findings must sit on added lines. A change that only removes lines has none: give it in `noted`.
 
 Categories: `Correctness` for a form the reader now drops or misreports; `Test coverage` for a dropped form no record holds, or a moved record no Reader output line explains.
 

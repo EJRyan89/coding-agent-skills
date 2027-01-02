@@ -1,0 +1,20 @@
+"""A shopping cart: its lines, each a SKU and how many of it, in the order they were added."""
+
+from __future__ import annotations
+
+
+class Cart:
+    def __init__(self) -> None:
+        self.lines: list[tuple[str, int]] = []
+
+    def add(self, sku: str, count: int) -> None:
+        """Add a line of `count` of `sku` after the others; a SKU may have several lines."""
+        self.lines.append((sku, count))
+
+    def count_of(self, sku: str) -> int:
+        """How many of `sku` the cart holds over all its lines; none of a SKU it has no line for."""
+        return sum(count for held, count in self.lines if held == sku)
+
+    def remove(self, sku: str) -> None:
+        """Remove every line of `sku`, and keep the others in their order."""
+        self.lines = [line for line in self.lines if line[0] == sku]
