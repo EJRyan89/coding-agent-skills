@@ -376,6 +376,8 @@ def test_a_function_is_named_past_a_type_s_keyword_and_type_parameters(header: s
         ("Order *find(int id)", "find"),
         ("def total(*items):", "total"),
         ("def total(*items", "total"),
+        ("def and(other)", "and"),
+        ("fn or(self, other: bool) -> bool {", "or"),
         ("const total = (order, count", "total"),
         ("const total = (order?: Order", "total"),
         ("const total = (order = first", "total"),
@@ -484,6 +486,11 @@ def test_a_function_is_named_whole_past_its_return_type_outputs_scope_and_attrib
         "Run the tests (see below) before a push",
         "The gate (see below) opens",
         "A gate (see below) opens",
+        # C++'s operators spelled as words, which join or negate a template's constraints.
+        "export template <class T> requires (sizeof(T) > 4) and (sizeof(T) < 9) struct Gate {",
+        "export template <class T> requires (sizeof(T) > 4) or (sizeof(T) < 9) class Gate {",
+        "export template <class T> requires not (sizeof(T) > 4) struct Gate {",
+        "export template <class T> requires (sizeof(T) > 4) and not (sizeof(T) < 9) struct Gate {",
         # A value's group, and the type before a function pointer, that the next line goes on with.
         "const total = (price + surcharge",
         "const total = (await load",
@@ -605,6 +612,10 @@ def test_a_function_a_name_is_given_is_named_as_its_callers_name_it(target: str,
         ("exports = module.exports = async function total(items) {", "total"),
         ("exports.default = function total(items) {", "total"),
         ("module.exports = function (items) {", None),
+        # A `$` is no character of a lead's name, as the search for callers reads it as the end of a line.
+        ("module.exports = function $(items) {", None),
+        ("module.exports = function total$1(items) {", None),
+        ("exports.default = async function $total(items) {", None),
         ("module.exports = (items) => {", None),
         ("module.exports = items => {", None),
         ("exports.default = async (items) => {", None),
@@ -699,6 +710,12 @@ def test_a_name_with_a_hyphen_is_searched_for_whole() -> None:
     pattern = re.compile(review_shared_paths.search_pattern("Get-Foo"))
     assert pattern.search("$foo = Get-Foo -Name x")
     assert not pattern.search("Get-FooBar")
+    assert not pattern.search("Get-Foo-Bar")
+    assert not pattern.search("Invoke-Get-Foo")
+    assert pattern.search("Get-Foo")
+    assert pattern.search("(Get-Foo)")
+    # A hyphen ends a name that holds none, as a minus does.
+    assert re.search(review_shared_paths.search_pattern("total"), "x = total-1")
     assert not pattern.search("Get Foo")
 
 

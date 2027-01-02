@@ -433,6 +433,17 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(['"cancel"'], reader_outputs.shared_path_output("def cancel(order):"))
         self.assertEqual(["no name"], reader_outputs.shared_path_output("class Gate(Base):"))
 
+    def test_every_shared_path_name_recorded_holds_only_the_characters_the_contract_allows(self) -> None:
+        # Literal: the `function` row of a shared-path lead in docs/code-review-operations-contract.md. The search for
+        # callers puts the name in an expression as it is.
+        allowed = re.compile(r"[\w-]{1,100}")
+        name = "review_shared_paths.function_name"
+        recorded = next(recorded for recorded in reader_outputs.RECORDED if recorded.name == name)
+        forms = {**recorded.grid(), **reader_outputs.reproductions(reader_outputs.REPOSITORY_ROOT, name)}
+        names = [json.loads(line) for text in forms.values() for line in recorded.output(text) if line != "no name"]
+        self.assertTrue(names)
+        self.assertEqual([], [found for found in names if not allowed.fullmatch(found)])
+
     def test_the_shared_path_grid_holds_each_header_whole_and_cut_inside_its_first_parenthesis(self) -> None:
         headers = "\n== Go\nfunc a(b int) {\nfunc a(\n== a type\ntype Gate struct {\n"
         with mock.patch.object(reader_outputs, "SHARED_PATH_HEADERS", headers):

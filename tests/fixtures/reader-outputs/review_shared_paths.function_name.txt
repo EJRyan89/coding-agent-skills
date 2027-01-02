@@ -623,6 +623,14 @@ no name
 no name
 == a type, cut: typedef void (
 no name
+== a type: export template <class T> requires (sizeof(T) > 4) and (sizeof(T) < 9) struct Gate {
+no name
+== a type, cut: export template <class T> requires (
+no name
+== a type: export template <class T> requires not (sizeof(T) > 4) struct Gate {
+no name
+== a type, cut: export template <class T> requires not (
+no name
 == a type: Public Class Gate(Of T)
 no name
 == a type, cut: Public Class Gate(
@@ -674,6 +682,14 @@ no name
 == a statement: module.exports = (order) => {
 no name
 == a statement, cut: module.exports = (
+no name
+== a statement: module.exports = function $(selector) {
+no name
+== a statement, cut: module.exports = function $(
+no name
+== a statement: module.exports = function cancel$order(order) {
+no name
+== a statement, cut: module.exports = function cancel$order(
 no name
 == a statement: export default async (order) => {
 no name

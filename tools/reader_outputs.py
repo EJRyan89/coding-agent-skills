@@ -428,8 +428,10 @@ def remote_url_output(text: str) -> list[str]:
     return [as_json(shown)] + (["the token stays"] if "TOKEN" in shown or "KEN" in shown else [])
 
 
-# review_shared_paths.function_name: the plain declarations of each language, whose names must stay, then the types, the
-# statements, and the prose that name none, one header to a line under the kind its `==` line names.
+# review_shared_paths.function_name: the plain declarations of each language, whose names must stay, then types,
+# statements, and prose, one header to a line under the kind its `==` line names. Those last declare no function and
+# name none, apart from two whose text a declaration could also have: `const total = (`, which may open an arrow
+# function's parameters, and the prose that gives `true`.
 SHARED_PATH_HEADERS = r"""
 == C
 static int cancel_order(int id)
@@ -615,6 +617,8 @@ interface Gate { open(id: number): void }
 extension Gate where Item == (Int, Int) {
 using Gate = void (*)(int);
 typedef void (*gate_t)(int);
+export template <class T> requires (sizeof(T) > 4) and (sizeof(T) < 9) struct Gate {
+export template <class T> requires not (sizeof(T) > 4) struct Gate {
 Public Class Gate(Of T)
 @interface Gate (Private)
 public delegate void Gate(object sender);
@@ -630,6 +634,8 @@ const total = (a || b).filter((item) => item);
 const total = (() => {
 const total = items.map(item => {
 module.exports = (order) => {
+module.exports = function $(selector) {
+module.exports = function cancel$order(order) {
 export default async (order) => {
 handlers[key] = (event) => {
 TOTALS = (

@@ -391,7 +391,7 @@ What `prepare` found by rule about changes to functions the base branch already 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `path` | string | yes | The modified file. |
-| `function` | string | yes | The function the hunk header names, whole: letters, digits, underscores, and the hyphens a PowerShell or a shell name holds, at most 100 characters. |
+| `function` | string | yes | The function the hunk header names, whole: letters, digits, underscores, and hyphens, at most 100 characters. |
 | `header` | string | yes | The hunk header's text after its second `@@`, at most 200 characters; the author's text. |
 | `added_lines` | array | yes | The lines the function's hunks add, in the new file. |
 | `callers` | integer | yes | How many lines of other head files the base already had name the function: neither its own file nor a file the change adds. |

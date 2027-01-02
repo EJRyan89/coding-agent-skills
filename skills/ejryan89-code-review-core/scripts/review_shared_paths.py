@@ -80,8 +80,8 @@ NOT_A_NAME = frozenset(
 )
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # A word that stands before a parenthesis and is never the name a header declares, as written: a modifier, the keyword
-# of a group or of PowerShell's parameters, or one of SQL's. Written otherwise, such as C#'s `Import(`, or after a
-# function's keyword, such as Python's `def export(`, it is a name.
+# of a group or of PowerShell's parameters, an operator C++ spells as a word, or one of SQL's. Written otherwise, as in
+# C#'s `Import(`, or after a function's keyword, as in Python's `def export(`, it is a name.
 RESERVED = frozenset(
     {
         *(
@@ -98,6 +98,7 @@ RESERVED = frozenset(
             "protected",
         ),
         *("public", "readonly", "sealed", "static", "unsafe", "var", "virtual", "param", "Param"),
+        *("and", "not", "or"),
         *("AND", "AS", "BY", "EXISTS", "FROM", "IN", "KEY", "NOT", "ON", "OR", "TABLE", "VALUES", "WHERE"),
     }
 )
@@ -138,6 +139,9 @@ ROUTINE = re.compile(
 
 # The most bytes of a line git writes in a hunk header; it then trims the spaces the cut leaves at the end.
 GIT_HEADER_BYTES = 80
+
+# What a name holds, which the search for its callers reads as it is: no character that means another in an expression.
+NAME = re.compile(r"[^\W\d]\w*+(?:-\w++)*+")
 
 # What may stand before a function's parameters, once the lists and the specifiers' arguments before them are out:
 # words, perhaps qualified, and the marks of a pointer, a reference, a nullable type, or an annotation, then the name,
@@ -349,8 +353,10 @@ def declared_name(header: str, cut: bool) -> str | None:
 def function_name(header: str) -> str | None:
     """The function a hunk header names, whole: a routine's name after its kind, hyphens included, else the name before
     the header's parameters. None when the header does not read as a function's declaration, such as a type's, whatever
-    its base, its constraints, or its body holds, a statement's, prose, or one git cut inside or before the name: a
-    missing name costs a reviewer a lead, and a wrong one sends them to other code."""
+    its base, its constraints, or its body holds, or one git cut inside or before the name: a missing name costs a
+    reviewer a lead, and a wrong one sends them to other code. A statement or a line of prose gives none only where its
+    words or marks show it is one: a call on its own, such as `register(loader)`, and a short line of prose with a
+    parenthesis read as a declaration does, and give the word before the parenthesis."""
     if VISUAL_BASIC_TYPE.search(header):
         return None
     cut = len(header.encode(errors="replace")) >= GIT_HEADER_BYTES - 1
@@ -361,7 +367,9 @@ def function_name(header: str) -> str | None:
     elif not SQL_STATEMENT.match(header):
         assigned, name = assigned_name(header, cut)
         name = name if assigned else declared_name(header, cut)
-    if name is None or name.casefold() in NOT_A_NAME or len(name) > MAX_NAME_CHARACTERS:
+    if name is None or NAME.fullmatch(name) is None or len(name) > MAX_NAME_CHARACTERS:
+        return None
+    if name.casefold() in NOT_A_NAME:
         return None
     return None if name in RESERVED and not FUNCTION_KEYWORD.search(header) else name
 
@@ -424,8 +432,9 @@ def hunks(path: str, block: str) -> list[Hunk]:
 
 def search_pattern(name: str) -> str:
     """An extended regular expression matching `name` as a whole word; a name is letters, digits, underscores, and
-    hyphens."""
-    return f"(^|[^A-Za-z0-9_]){name}([^A-Za-z0-9_]|$)"
+    hyphens, and one that holds a hyphen does not end at another."""
+    other = "[^A-Za-z0-9_-]" if "-" in name else "[^A-Za-z0-9_]"
+    return f"(^|{other}){name}({other}|$)"
 
 
 def gather(
