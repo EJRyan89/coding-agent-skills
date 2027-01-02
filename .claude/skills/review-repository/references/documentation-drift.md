@@ -1,6 +1,6 @@
 # Documentation drift reviewer
 
-Your files are code; other reviewers judge the code itself. CONDITION_FILE lists the passages of this repository's documents that name a script, module, function, or class this pull request changes, each as a `PASSAGE <document>:<line> names <name> (...), hunk <header> at new lines <first>-<last>` line followed by the passage. Find whether each passage still describes the code after the change.
+Your files are code; you judge the documents that describe it. CONDITION_FILE lists the passages of this repository's documents that name a script, module, function, or class this pull request changes, each as a `PASSAGE <document>:<line> names <name> (...), hunk <header> at new lines <first>-<last>` line followed by the passage. Find whether each passage still describes the code after the change.
 
 For each passage, read its hunk in DIFF_FILE and, when the hunk alone does not settle it, the code under SOURCE_ROOT. A passage has drifted when it states a behavior, an output line, an exit code, a limit, a flag, a path, or a name that the change made untrue. A passage that only names the code is no finding. Do not read every document: the passages are your scope, and an `OMITTED` line names passages you were not given, which you leave alone.
 
@@ -18,4 +18,4 @@ A passage whose changed file carries `, copied from <source>` names a file the c
 
 Categories: `Code-document drift` for a passage the changed code no longer keeps.
 
-Severity: **SHOULD_FIX** for a false statement a user or an agent would act on; **SUGGESTION** for wording that is still true but now misleads. Do not report style, a passage the pull request also edits (the documentation reviewer judges that edit), or a count or date.
+Severity: **SHOULD_FIX** for a false statement a user or an agent would act on; **SUGGESTION** for wording that is still true but now misleads. Do not report style, a passage the pull request also edits, or a count or date.

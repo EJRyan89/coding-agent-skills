@@ -412,7 +412,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `github_client:GitHubClient.capped_list`, which asks gh for one more item than its limit and says whether
   GitHub held more; `bounded_process:run_bounded`, `pr_status:_list_pulls`, `audit_repository:duplicates`,
   `review_guidance:overlaps`, `tools.mutation_gate:unfinished_line`, `deployer.plan:reported_diff`, and
-  `review_github:PullFiles.cut`, which says whether a pull request's file listing holds the files it changes.
+  `review_github:PullFiles.cut`, which says whether a pull request's file listing holds the files it changes. For git's
+  history, `git_worktrees:is_shallow`, which says whether a clone's is cut.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_no_gh_listing_is_capped_outside_the_client`,
   which refuses a limit passed to gh by hand outside the GitHub client unless its module states why,
   `skills/ejryan89-skill-core/scripts/test_github_client.py::CappedListTests`,
@@ -421,12 +422,15 @@ or removed fails validation until its pattern follows it.
   `tests/tools/test_mutation_gate.py::SummaryFixtures::test_a_run_the_cap_cut_short_says_so_on_its_first_line_naming_each_module_and_its_counts`,
   `skills/review-document/scripts/test_review_document.py::PullRequestTests::test_a_file_listing_shorter_than_the_files_the_pull_request_changes_fails_before_any_document_is_read`,
   `skills/ejryan89-code-review-core/scripts/test_adversarial_inputs.py::ChangeSizeTests::test_a_file_listing_cut_short_or_read_at_a_moved_head_is_refused_by_each_of_its_readers`,
-  `tests/deployer/test_plan.py::UnmanagedDiffTests`
+  `tests/deployer/test_plan.py::UnmanagedDiffTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_binaries.py::test_a_shallow_checkout_that_lacks_the_deletion_answers_unknown_and_never_no`
 - **Search for:** `"--limit"` in a `gh` call whose result is never compared with the limit; a pull request's
   `pulls/<n>/files` pages read outside `review_github:GitHubClient.list_pull_files`, or its `PullFiles` used without
   comparing `files` with `changed`, since GitHub's files API lists at most 3,000; a slice such as
   `[:MAX_RELATED_TESTS]` or `rg -n "\[:[A-Z_a-z]*(LIMIT|MAX|BUDGET|CAP)[A-Z_a-z]*\]"` with no flag beside it; a
-  `break` on a counter in a loop that returns no sign it stopped.
+  `break` on a counter in a loop that returns no sign it stopped; `"log"`, `"rev-list"`, or `"merge-base"` in a git
+  call under `skills` or `deployer`, which reads a user's checkout, with no `--is-shallow-repository` asked, since a
+  shallow clone's history is cut and git does not say so.
 - **Examples:** #1845, #1857, #1864, #1891, #2213, #2220, #2482
 
 ### One source that cannot be read costs only its own findings
@@ -1083,6 +1087,25 @@ or removed fails validation until its pattern follows it.
   preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s; a
   preview of a run that writes, made without asking whether it can write there.
 - **Examples:** #2293, #2313, #3377, #3387
+
+### Two answers that must agree come from one place
+
+- **Rule:** Where a document, a docstring, or a printed line says one command shows what another does, one function
+  gives both answers, or a test runs both on each kind of input either treats specially. Where two parts of one tool
+  decide the same thing, such as which files are read or which values are accepted, they decide it in one place.
+- **Why:** Each part passes its own tests while the two disagree: the command a user asks first promises what the other
+  does not do, or a tool names a file as a source that its reading step never read.
+- **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::SnapshotSizeTests::test_the_measurement_matches_the_snapshot_prepare_writes`
+  and `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::ReviewerSourceTests::test_validation_shows_a_title_route_as_a_review_takes_it`,
+  each of which holds one pair of commands;
+  `skills/audit-ai-config/scripts/test_mcp_handshake.py::HandshakeTests::test_a_server_only_claude_code_skips_is_a_config_error_and_still_started`
+  and `skills/audit-ai-config/scripts/test_audit_ai_config.py::LayoutsOutsideTheSchemeTests::test_a_nested_file_a_copilot_surface_reads_and_cannot_is_an_inventory_error`,
+  which hold two parts of one tool to one list of server types and one reading of each file. Nothing finds a new pair,
+  so a review asks for its function or its test.
+- **Search for:** `rg -n "as .?(prepare|check|finalize|the (deployment|run)).? (does|reads|refuses|takes|would)"` in a
+  document, a docstring, or a comment, with neither a function both call nor a test that runs both; in one tool, a
+  second list of the file names or values another of its functions reads or accepts.
+- **Examples:** #4953, #4954, #4955, #4962
 
 ### A re-check compares with the first read its answer rests on
 
@@ -2488,6 +2511,6 @@ brief repeats or stands in for.
 - **Search for:** `Grep or Glob` or `Glob and Grep` in a reviewer prompt or `agents/code-review-reviewer.md`, where a
   runtime that lists `Bash` leaves both out; a sentence of a file under `.claude/skills/review-repository/references/`
   or `skills/ejryan89-code-review-core/references/` that names a rule or an output line a script in the same change
-  replaced.
+  replaced; `other reviewers` or `another reviewer` in such a file, where a route gives the question to no other.
 - **Caught by:** an outside audit, the guidance audit, and outside review passes.
 - **Examples:** #1642, #2144, #2471, #2698

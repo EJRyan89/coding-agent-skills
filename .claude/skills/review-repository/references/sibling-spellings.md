@@ -25,7 +25,7 @@ Do not report:
 - a form the issue's rule does not cover;
 - a form the contract names in its limits with a reason;
 - the fix's tests, wording, or style;
-- a gap outside the issue's scope: name it in your summary as one to file against the next milestone.
+- a gap outside the issue's scope: give it in `noted`.
 
 End your summary with the number of open findings, reproduced or quoted, then the number of questions, then `reproduced` when you report a reproduction, otherwise `clear`, as in `open 2, questions 1, reproduced`.
 

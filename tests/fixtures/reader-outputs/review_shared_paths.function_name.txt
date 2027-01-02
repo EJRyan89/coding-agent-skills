@@ -783,3 +783,11 @@ no name
 no name
 == #4899 a Swift actor with its body
 no name
+== #5085 a shell function with a colon in its name
+no name
+== #5085 a shell function with a colon in its name and parentheses
+no name
+== #5085 a Lua method
+"cancel"
+== #5085 a Pascal function with its type
+"Now"

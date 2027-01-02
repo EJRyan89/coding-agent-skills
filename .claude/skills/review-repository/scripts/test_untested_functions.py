@@ -743,6 +743,73 @@ def outer():
         self.assertLess(len(written.encode("utf-8")), 32 * 1024)
         self.assertIn("y…\n", written)
 
+    def entries(self, before: dict[str, str], after: dict[str, str]) -> tuple[int, str, list[dict[str, Any]], str]:
+        """The condition's exit status, its stdout, the entries it gave as data, and its text, run as a review that
+        reads entries runs it."""
+        data = self.output.with_name("entries.json")
+        data.unlink(missing_ok=True)
+        environment = {
+            "CODE_REVIEW_DIFF_FILE": str(self.diff),
+            "CODE_REVIEW_CONDITION_OUTPUT": str(self.output),
+            "CODE_REVIEW_CONDITION_ENTRIES": str(data),
+        }
+        code, out, written = self.run_condition(before, after, environment)
+        return code, out, json.loads(data.read_bytes()) if data.exists() else [], written
+
+    def test_a_review_that_reads_entries_is_given_each_as_data_and_no_list_in_the_text(self) -> None:
+        after = {"app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0")}
+        code, out, entries, written = self.entries({"app/service.py": SERVICE}, after)
+        self.assertEqual((0, "UNTESTED 1 given=1\n", ""), (code, out, written))
+        text = self.run_condition({"app/service.py": SERVICE}, after)[2]
+        self.assertEqual(
+            [{"path": "app/service.py", "line": 4, "name": "function total", "text": text.removesuffix("\n")}],
+            entries,
+        )
+
+    def test_every_entry_is_given_as_data_and_those_past_two_hundred_without_text(self) -> None:
+        before = {"app/service.py": "".join(f"def f{n}():\n    return 1\n" for n in range(205))}
+        after = {"app/service.py": before["app/service.py"].replace("return 1", "return 2")}
+        code, out, entries, written = self.entries(before, after)
+        self.assertEqual((0, "UNTESTED 205 given=200\n", ""), (code, out, written))
+        self.assertEqual([f"function f{n}" for n in range(205)], [entry["name"] for entry in entries])
+        self.assertEqual([True] * 200 + [False] * 5, ["text" in entry for entry in entries])
+
+    def test_entries_no_test_names_come_before_converted_ones(self) -> None:
+        source = (
+            "import json_writer\nimport json\n\n\ndef save(value):\n    return json.dumps(value)\n\n\n"
+            "class Store:\n    def put(self, value):\n        return 1\n"
+        )
+        test = {"tests/test_service.py": "import service\n\nservice.save(1)\n"}
+        before = {"app/service.py": source, **test}
+        changed = source.replace("return json.dumps(value)", "return json_writer.dumps(value)")
+        after = {"app/service.py": changed.replace("return 1", "return 2"), **test}
+        _, _, entries, _ = self.entries(before, after)
+        self.assertEqual(["method Store.put", "function save"], [entry["name"] for entry in entries])
+        self.assertTrue(entries[1]["text"].startswith("CONVERTED "))
+        text = self.run_condition(before, after)[2]
+        self.assertLess(text.index("CONVERTED "), text.index("UNTESTED "), "an older review's file keeps its order")
+
+    def test_a_file_s_own_entry_has_no_line_and_a_long_name_is_cut(self) -> None:
+        name = "f" * 300
+        after = {"app/bad.py": "def (:\n", "app/long.py": f"def {name}():\n    return 1\n"}
+        _, _, entries, _ = self.entries({}, after)
+        self.assertEqual(
+            [("app/bad.py", None, "the whole file"), ("app/long.py", 1, f"function {'f' * 190}…")],
+            [(entry["path"], entry["line"], entry["name"]) for entry in entries],
+        )
+        self.assertEqual(200, len(entries[1]["name"]))
+
+    def test_lines_about_unread_files_stay_in_the_text_beside_entries(self) -> None:
+        before = {"app/service.py": SERVICE, "tests/test_service.py": "import service\ndef x(:\n"}
+        after = {**before, "app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0")}
+        _, _, entries, written = self.entries(before, after)
+        self.assertEqual(1, len(entries))
+        self.assertTrue(written.startswith('UNREADABLE "tests/test_service.py": '), written)
+        self.assertNotIn("UNTESTED", written)
+
+    def test_a_route_that_closes_gives_no_entries(self) -> None:
+        self.assertEqual((1, "UNTESTED 0 given=0\n", [], ""), self.entries({}, {"README.md": "x\n"}))
+
     def test_a_header_is_read_only_before_a_file_s_first_hunk_and_a_quoted_one_is_decoded(self) -> None:
         # Added lines that begin `++ ` read `+++ ` in the diff, as a removed `-- ` line reads `--- `: content, which
         # names no file and holds no quoting to decode, however it is written.
@@ -1290,7 +1357,7 @@ class PresenceReadTests(unittest.TestCase):
                 "EXCLUDED folder.py: the snapshot leaves it out (file-size-limit), so no definition in it was read; "
                 "review its hunks from the diff, hunks @@ -1 +1 @@\n@@ -1 +1 @@\n-A = 1\n+A = 2\n\n"
             ],
-            self.module.entries(self.root, [change]),
+            [found.text for found in self.module.entries(self.root, [change])],
         )
 
 

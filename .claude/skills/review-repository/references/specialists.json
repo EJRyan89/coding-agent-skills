@@ -167,6 +167,7 @@
         "(?i)^skills/dotnet-format/scripts/",
         "(?i)^skills/ejryan89-code-review-core/references/[^/]+-reviewer\\.md$",
         "(?i)^skills/ejryan89-code-review-core/references/languages/",
+        "(?i)^skills/ejryan89-code-review-core/scripts/condition_entries\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/pr_change\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/review_analyzers\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/review_batches\\.py$",
@@ -390,6 +391,7 @@
         "(?i)^skills/dotnet-format/scripts/",
         "(?i)^skills/ejryan89-code-review-core/references/[^/]+-reviewer\\.md$",
         "(?i)^skills/ejryan89-code-review-core/references/languages/",
+        "(?i)^skills/ejryan89-code-review-core/scripts/condition_entries\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/pr_change\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/review_analyzers\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/review_batches\\.py$",
@@ -577,6 +579,7 @@
         "(?i)^skills/audit-ai-config/scripts/audit_ai_config\\.py$",
         "(?i)^skills/ejryan89-code-review-core/scripts/review_shared_paths\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/catalogue_tests\\.py$",
+        "(?i)^skills/ejryan89-skill-core/scripts/diff_paths\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/frontmatter\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/hidden_comments\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/json_reader\\.py$",
@@ -585,7 +588,8 @@
         "(?i)^skills/ejryan89-skill-core/scripts/python_names\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/python_reader\\.py$",
         "(?i)^skills/ejryan89-skill-core/scripts/remote_url\\.py$",
-        "(?i)^skills/ejryan89-skill-core/scripts/text_lines\\.py$"
+        "(?i)^skills/ejryan89-skill-core/scripts/text_lines\\.py$",
+        "(?i)^skills/ejryan89-skill-core/scripts/whole_number\\.py$"
       ],
       "exclude": [],
       "resources": [],

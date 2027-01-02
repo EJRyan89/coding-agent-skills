@@ -8,6 +8,7 @@ import re
 import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 
@@ -17,6 +18,7 @@ import calendar_date
 import file_presence
 import json_writer
 import whole_number
+from condition_entries import RecordedAnswer, ReviewerEntries, entry_label, read_reviewer_entries
 from flat_text import flat_text
 from markdown_literal import markdown_line as _text
 from markdown_literal import markdown_literal as _literal
@@ -100,6 +102,12 @@ OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats", "cited"})
 # its shape alone.
 CITED_FIELDS = frozenset({"path", "line"})
 OPTIONAL_CITED_FIELDS = frozenset({"end_line"})
+NOTE_FIELDS = frozenset({"path", "line", "note"})
+RECORDED_NOTE_FIELDS = NOTE_FIELDS | {"evidence", "source"}
+# How many defects outside its scope a reviewer may note, and how long each may be, so the notes never crowd out the
+# findings they stand beside.
+NOTES_PER_REVIEWER = 3
+NOTE_MAXIMUM_LENGTH = 300
 # A record's finding may also say where in a changed document its line is, which the suite adds and no reviewer gives.
 RECORD_OPTIONAL_FINDING_FIELDS = OPTIONAL_FINDING_FIELDS | {"location"}
 MAX_LOCATION_CHARACTERS = 200
@@ -273,6 +281,21 @@ class CommentDisposition(TypedDict):
     rationale: str
 
 
+class Note(TypedDict):
+    """A defect a reviewer noticed that its scope keeps out of its findings: one line of a file the snapshot holds."""
+
+    path: str
+    line: int
+    note: str
+
+
+class RecordedNote(Note):
+    """A note as the adapter result and the record hold it: with the line it names, quoted, and who noticed it."""
+
+    evidence: str
+    source: str
+
+
 class AdapterResult(TypedDict):
     """A reviewer's result. A repository reviewer that predates comment dispositions gives none."""
 
@@ -287,6 +310,8 @@ class AdapterResult(TypedDict):
     prior_dispositions: NotRequired[list[PriorDisposition]]
     comment_dispositions: NotRequired[list[CommentDisposition]]
     ci_dispositions: NotRequired[list[CiDisposition]]
+    noted: NotRequired[list[RecordedNote]]
+    entries: NotRequired[list[ReviewerEntries]]
     usage: NotRequired[dict[str, object] | None]
 
 
@@ -546,8 +571,9 @@ class Artifacts(TypedDict):
 
 
 class ReviewRecord(TypedDict):
-    """A review record. One written before ledgers has no `ledger`, and one without open review comments neither
-    `github_comments` nor `comment_dispositions`."""
+    """A review record. One written before ledgers has no `ledger`, one written before reviewers could note a defect
+    outside their scope no `noted`, and one without open review comments neither `github_comments` nor
+    `comment_dispositions`."""
 
     schema_version: int
     repository: str
@@ -558,6 +584,8 @@ class ReviewRecord(TypedDict):
     github_comments: NotRequired[list[Comment]]
     comment_dispositions: NotRequired[list[CommentDisposition]]
     ci_dispositions: NotRequired[list[CiDisposition]]
+    noted: NotRequired[list[RecordedNote]]
+    entries: NotRequired[list[ReviewerEntries]]
     artifacts: NotRequired[Artifacts | None]
     ledger: NotRequired[list[LedgerEntry]]
 
@@ -631,16 +659,43 @@ def read_cited(reader: FieldReader, value: object, path: str) -> Cited:
     first line, and, when given, a last line no earlier than the first. Whether the review's snapshot holds those
     lines is the run's `check`'s to judge."""
     cited = reader.json_object(value, path, required=CITED_FIELDS, optional=OPTIONAL_CITED_FIELDS)
-    relative = reader.repository_path(cited["path"], f"{path}.path")
+    read = _read_site(reader, cited, path)
+    if "end_line" in cited:
+        read["end_line"] = reader.integer(cited["end_line"], f"{path}.end_line", minimum=read["line"])
+    return read
+
+
+def _read_site(reader: FieldReader, value: Mapping[str, Any], path: str) -> Cited:
+    """The `path` and first `line` of a `cited` or a note: a path a diff header may name, and a line from 1."""
+    relative = reader.repository_path(value["path"], f"{path}.path")
     if reviewable_path(relative) is None:
         # The path whole, as a record names it, or by its length alone for a reader that quotes no string.
         found = json_writer.dumps(relative) if reader.quote_strings else reader.describe(relative)
         raise reader.fail(f"{path}.path", "a path a diff header may name", found)
-    line = reader.integer(cited["line"], f"{path}.line", minimum=1)
-    read: Cited = {"path": relative, "line": line}
-    if "end_line" in cited:
-        read["end_line"] = reader.integer(cited["end_line"], f"{path}.end_line", minimum=line)
-    return read
+    return {"path": relative, "line": reader.integer(value["line"], f"{path}.line", minimum=1)}
+
+
+def read_note(reader: FieldReader, value: object, path: str) -> Note:
+    """A note as a reviewer writes it, by its shape: a path and a line as `read_cited` reads them, and one line of
+    text. Whether the review's snapshot holds that line is the run's `check`'s to judge."""
+    given = reader.json_object(value, path, required=NOTE_FIELDS)
+    return _read_note(reader, given, path)
+
+
+def read_recorded_note(reader: FieldReader, value: object, path: str) -> RecordedNote:
+    """A note as the adapter result and the record hold it."""
+    given = reader.json_object(value, path, required=RECORDED_NOTE_FIELDS)
+    return {
+        **_read_note(reader, given, path),
+        "evidence": reader.string(given["evidence"], f"{path}.evidence"),
+        "source": reader.string(given["source"], f"{path}.source"),
+    }
+
+
+def _read_note(reader: FieldReader, given: Mapping[str, Any], path: str) -> Note:
+    site = _read_site(reader, given, path)
+    text = reader.string(given["note"], f"{path}.note", single_line=True, trimmed=True, maximum=NOTE_MAXIMUM_LENGTH)
+    return {"path": site["path"], "line": site["line"], "note": text}
 
 
 def cited_place(cited: Cited) -> str:
@@ -743,6 +798,8 @@ ADAPTER_RESULT_FIELDS = frozenset(
         "prior_dispositions",
         "comment_dispositions",
         "ci_dispositions",
+        "noted",
+        "entries",
         "usage",
     }
 )
@@ -779,6 +836,11 @@ def validate_adapter_result(
     if "ci_dispositions" in result:
         keys = {finding["candidate_key"] for finding in findings}
         _validate_ci_dispositions(result["ci_dispositions"], "adapter-result.ci_dispositions", keys, None, RESULT)
+    if "noted" in result:
+        RESULT.array(result["noted"], "adapter-result.noted", partial(read_recorded_note, RESULT))
+    if "entries" in result:
+        keys = {finding["candidate_key"] for finding in findings}
+        read_reviewer_entries(RESULT, result["entries"], "adapter-result.entries", keys)
     RESULT.optional(RESULT.json_object, result.get("usage"), "adapter-result.usage")
     # Every field the shape gives a type was read above.
     return cast(AdapterResult, result)
@@ -1398,6 +1460,8 @@ def build_record(
         },
         "findings": findings,
         "prior_dispositions": copy.deepcopy(adapter_result.get("prior_dispositions", [])),
+        # Always written, so a record without it is one from before reviewers could note.
+        "noted": copy.deepcopy(adapter_result.get("noted", [])),
         "ledger": ledger,
     }
     if request.get("head_ref"):
@@ -1409,6 +1473,8 @@ def build_record(
         record["pull_request"]["ci"] = copy.deepcopy(request["ci"])
     if adapter_result.get("ci_dispositions"):
         record["ci_dispositions"] = _record_ci_dispositions(adapter_result["ci_dispositions"], identifiers)
+    if adapter_result.get("entries"):
+        record["entries"] = _record_entries(adapter_result["entries"], identifiers)
     if request.get("closing_issues") is not None:
         closing = request["closing_issues"]
         record["pull_request"]["closing_issues"] = {
@@ -1458,6 +1524,16 @@ def _record_ci_dispositions(accounts: list[CiDisposition], identifiers: dict[str
         if "rationale" in account:
             entry["rationale"] = account["rationale"]
         kept.append(entry)
+    return kept
+
+
+def _record_entries(reviewers: list[ReviewerEntries], identifiers: dict[str, str]) -> list[ReviewerEntries]:
+    """The reviewers' entries as the record keeps them, each reported answer naming the record's ID of its finding."""
+    kept = copy.deepcopy(reviewers)
+    for reviewer in kept:
+        for answer in reviewer["answers"]:
+            if "finding" in answer:
+                answer["finding"] = identifiers[answer["finding"]]
     return kept
 
 
@@ -2168,6 +2244,8 @@ RECORD_FIELDS = frozenset(
         "github_comments",
         "comment_dispositions",
         "ci_dispositions",
+        "noted",
+        "entries",
         "artifacts",
         "ledger",
     }
@@ -2509,6 +2587,10 @@ def validate_record(value: object) -> ReviewRecord:
         failing = {run["id"] for run in pull["ci"]["failing"]}
         identifiers = {finding["id"] for finding in findings}
         _validate_ci_dispositions(record["ci_dispositions"], "record.ci_dispositions", identifiers, failing)
+    if "noted" in record:
+        READ.array(record["noted"], "record.noted", partial(read_recorded_note, READ))
+    if "entries" in record:
+        read_reviewer_entries(READ, record["entries"], "record.entries", {finding["id"] for finding in findings})
     _validate_ledger(record, review["version"], review["mode"])
     _validate_set_aside(review, record.get("ledger"), version)
     _validate_artifacts(record.get("artifacts"))
@@ -2685,6 +2767,76 @@ def _ci_section(record: ReviewRecord) -> list[str]:
         run = f"{account['check']} {_text(names.get(account['check'], ''))}"
         lines.append(f"| {run} | {_code_cell(account['reviewer'])} | {said} |")
     return [*lines, ""]
+
+
+def _note_place(note: Note) -> str:
+    return code_span(cited_place({"path": note["path"], "line": note["line"]}))
+
+
+def _unreported_answers(record: ReviewRecord) -> list[tuple[str, RecordedAnswer]]:
+    """Each entry a reviewer answered as unreported, with that reviewer."""
+    return [
+        (reviewer["reviewer"], answer)
+        for reviewer in record.get("entries", [])
+        for answer in reviewer["answers"]
+        if answer["answer"] == "unreported"
+    ]
+
+
+def noted_count(record: ReviewRecord) -> int:
+    """How many items the report lists under **Noted**."""
+    return len(record.get("noted", [])) + len(_unreported_answers(record))
+
+
+def _noted_section(record: ReviewRecord) -> list[str]:
+    """The report's list of what reviewers noticed outside what they were asked to report, and of each entry a
+    reviewer answered as unreported; none when there is neither, or for a record written before they could."""
+    notes = record.get("noted", [])
+    unreported = [
+        f"- {code_span(entry_label(answer))} ({_text(reviewer)}): {_text(answer['reason'])}"
+        for reviewer, answer in _unreported_answers(record)
+    ]
+    lines = ["## Noted", ""] if notes or unreported else []
+    if notes:
+        lines.extend(
+            [
+                "Reviewers noticed these outside what they were asked to report. They do not count toward the verdict.",
+                "",
+                *(f"- {_note_place(note)} ({_text(note['source'])}): {_text(note['note'])}" for note in notes),
+                "",
+            ]
+        )
+    if unreported:
+        lines.extend(
+            [
+                "Reviewers were asked about these and could not raise a finding, because no added line can hold it or "
+                "they could not judge it. They do not count toward the verdict.",
+                "",
+                *unreported,
+                "",
+            ]
+        )
+    return lines
+
+
+def _entries_notes(record: ReviewRecord) -> list[str]:
+    """The report's note for each reviewer given only some of the entries found for it, naming those it was not."""
+    lines: list[str] = []
+    for reviewer in record.get("entries", []):
+        given, found, named = len(reviewer["answers"]), reviewer["found"], reviewer["not_given"]
+        if found == given:
+            continue
+        unnamed = found - given - len(named)
+        lines.extend(
+            [
+                f"> **Entries not reviewed:** {code_span(reviewer['reviewer'])} was given {given:,} of the {found:,} "
+                f"entries found for it. Not reviewed: {', '.join(code_span(name) for name in named)}"
+                + (f", and {unnamed:,} more" if unnamed else "")
+                + ".",
+                "",
+            ]
+        )
+    return lines
 
 
 def _closing_issues_row(pull: PullRequest) -> list[str]:
@@ -3019,12 +3171,13 @@ def render_markdown(
                 "",
             ]
         )
+    lines.extend(_entries_notes(record))
     lines.extend(_dispatch_notes(review))
     lines.extend(_diff_notes(review))
     lines.extend(_unread_source(review, unread_source_lines))
     lines.extend(["---", "", "## Summary", "", _summary(review), "", "## Findings", ""])
     lines.extend(_findings_section(ledger, re_review))
-    lines.extend([*_comments_section(record), *_ci_section(record)])
+    lines.extend([*_noted_section(record), *_comments_section(record), *_ci_section(record)])
     names = model_names or {}
     mapped: list[str] = []
     if review.get("reviewers"):

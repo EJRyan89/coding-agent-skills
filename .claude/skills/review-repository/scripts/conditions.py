@@ -46,6 +46,11 @@ DUPLICATION_ALLOWED = {
         "the manifest's declared resources, and that module's imports reach most of ejryan89-code-review-core, so each "
         "side of the protocol names it"
     ),
+    "ENTRIES_VARIABLE": (
+        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition; a condition runs from "
+        "a reviewer folder holding only the manifest's declared resources, and that module's imports reach most of "
+        "ejryan89-code-review-core, so each side of the protocol names it"
+    ),
     "SNAPSHOT_MANIFEST": (
         "skills/ejryan89-code-review-core/scripts/snapshot_manifest.py names the manifest a snapshot's root holds, "
         "which review_runtime.py writes by it; a condition runs from a reviewer folder holding only the manifest's "
@@ -62,6 +67,9 @@ DUPLICATION_ALLOWED = {
 # The pull request's unified diff, and the file a condition writes for its route's reviewer.
 DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
 OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
+# The file a condition may write what it found in, as data its reviewer must answer one by one. A release of the suite
+# from before it read one leaves this unset.
+ENTRIES_VARIABLE = "CODE_REVIEW_CONDITION_ENTRIES"
 # The manifest a review writes at the snapshot's root, whose `excluded_paths` records each path the snapshot leaves out
 # and why.
 SNAPSHOT_MANIFEST = "source-snapshot.json"

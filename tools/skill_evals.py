@@ -16,8 +16,8 @@ so its result is a pass count of several runs wherever one run could not tell a 
 A scenario is a directory tests/fixtures/skill-evals/<skill>/<scenario>/, which never ships, holding a scenario.json.
 A fixture scenario is a code-review fixture, which `review_pipeline.py prepare --canary --fixture <scenario>` reviews
 in place of a pull request: the change as two trees, base/ and head/, and the pull request in pull.json (see
-review_canary.py in ejryan89-code-review-core). A re-review scenario's run adds `--re-review --prior
-<scenario>/<prior>`, its prior a plain relative path inside the scenario's folder. A
+review_canary.py in ejryan89-code-review-core). A re-review scenario's run adds
+`--prior <scenario>/<prior>`, its prior a plain relative path inside the scenario's folder. A
 document scenario names a document instead, for a skill started on one file's path, as review-document is: the run
 writes it under its own file name into a new folder and starts the skill with that path alone. With a base, that
 folder is in the run's folder and is a new git checkout whose one commit holds the base under the same name, and the
@@ -167,6 +167,10 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
       every finding, whatever its severity, is at P on one of the lines, as a review of one edited line should be. It
       fails a review that left a changed file or a line of a reviewer's diff unread, as an unscoped `no_finding_above`
       does
+  {"kind": "noted", "path": P, "lines": [N, ...], "source": R, "mentions": ["<text>", ...]}
+      a note in the record's `noted`, what a reviewer noticed outside what it was asked to report, at P on one of the
+      lines; noted by the reviewer R, one of those its `source` names, when `source` is given, and holding one of the
+      texts, ignoring case, when `mentions` is given. A finding there is no note
   {"kind": "verdict", "verdict": "APPROVED" | "CHANGES_REQUESTED" | "INCOMPLETE"}
   {"kind": "not_run", "source": R}
       the review names no run of the reviewer R among its reviewers, so a route gated by a `when` condition stayed
@@ -233,30 +237,32 @@ whose `paths`, holds no added line of the scenario's change, or whose `lines` ar
 a `not_run` whose reviewer reaches no changed file, which never runs, or has no `when` condition and reaches one, which
 runs on every run, the generic reviewer included, a `comment_disposition` in a document scenario, whose review answers
 no comment, or naming a comment past the fixture's threads, a `ci_disposition` naming no failing check of the fixture,
-and a scenario whose change adds no line to any file, unless it holds a `disposition` or `ledger` expectation, which a
-re-review judges from the prior findings without an added line, and a `finding`'s `cited` no run could meet, one in a
-document scenario, one whose `source` names a reviewer whose
-manifest entry does not set cites, or, with no `source`, one in a scenario none of whose reviewers sets it, or one
-naming agent configuration the snapshot leaves out, a document held as extracted text, a path the fixture's head lacks,
-or a line past its end as the core's `cited_lines` counts it, fails the whole run before anything is judged. A cited
-path need hold no added line, since a finding cites code outside the diff. A reviewer anchors a finding only on an added
-line of a file it reviews, so such a `finding` is never met, such an `only_at` passes only a review that raises nothing,
-such a `repeats` or `no_finding_above` never fails, and a review of a change that adds no line raises nothing whatever
-its verdict: a file the change deletes, one it only removes lines from, and one it moves unchanged hold none. The added
-lines are the ones review_specialists' `parse_unified_diff` records from the same diff that decides which files a
-reviewer reaches, read once; a document scenario's change is its document under the path review-document reviews it by,
-over its base, or whole without one. The lines of a Word document or a PDF, a file review_documents' `document_format`
-names a format for, are not checked, since a run diffs its extracted text, not its bytes, and a loader that extracted it
-would need the PDF extractor installed to load a scenario: it counts as a file the change may add a line to, unless the
-change deletes it or does not hold it. The manifest is the one the fixture's pull.json names in its base tree, the
-checkout's for a repository reviewer's scenario, or review-document's design manifest for a document scenario. Which
-files a reviewer reviews is decided by the pipeline's own routing, review_specialists' `route`, `uncovered`, and
-`ignores_uncovered`, on the scenario's changed files, a renamed one by either path, and its pull request's title, every
-`when` condition taken as open, since a run decides those: a fixture's changed files are the ones the diff git computes
-between its trees names, a repository reviewer's fixture as its run's copy holds it, and a document scenario's is its
-document alone, under the path review-document reviews it by. An entrypoint manifest routes nothing, so a path-scoped
-expectation with one fails the load. A manifest that sets `uncovered` to `ignore` gives the generic reviewer no file
-once a specialist matches any, as the pipeline decides it.
+a `noted` in a document scenario or one with an entrypoint manifest, whose reviewer gives no notes, one on a line the
+change adds, where a reviewer raises a finding, one whose `source` reaches no changed file, or one naming a path or a
+line a `cited` may not name, and a scenario whose change adds no line to any file, unless it holds a `disposition` or
+`ledger` expectation, which a re-review judges from the prior findings without an added line, and a `finding`'s `cited`
+no run could meet, one in a document scenario, one whose `source` names a reviewer whose manifest entry does not set
+cites, or, with no `source`, one in a scenario none of whose reviewers sets it, or one naming agent configuration the
+snapshot leaves out, a document held as extracted text, a path the fixture's head lacks, or a line past its end as the
+core's `cited_lines` counts it, fails the whole run before anything is judged. A cited path need hold no added line,
+since a finding cites code outside the diff. A reviewer anchors a finding only on an added line of a file it reviews, so
+such a `finding` is never met, such an `only_at` passes only a review that raises nothing, such a `repeats` or
+`no_finding_above` never fails, and a review of a change that adds no line raises nothing whatever its verdict: a file
+the change deletes, one it only removes lines from, and one it moves unchanged hold none. The added lines are the ones
+review_specialists' `parse_unified_diff` records from the same diff that decides which files a reviewer reaches, read
+once; a document scenario's change is its document under the path review-document reviews it by, over its base, or whole
+without one. The lines of a Word document or a PDF, a file review_documents' `document_format` names a format for, are
+not checked, since a run diffs its extracted text, not its bytes, and a loader that extracted it would need the PDF
+extractor installed to load a scenario: it counts as a file the change may add a line to, unless the change deletes it
+or does not hold it. The manifest is the one the fixture's pull.json names in its base tree, the checkout's for a
+repository reviewer's scenario, or review-document's design manifest for a document scenario. Which files a reviewer
+reviews is decided by the pipeline's own routing, review_specialists' `route`, `uncovered`, and `ignores_uncovered`, on
+the scenario's changed files, a renamed one by either path, and its pull request's title, every `when` condition taken
+as open, since a run decides those: a fixture's changed files are the ones the diff git computes between its trees
+names, a repository reviewer's fixture as its run's copy holds it, and a document scenario's is its document alone,
+under the path review-document reviews it by. An entrypoint manifest routes nothing, so a path-scoped expectation with
+one fails the load. A manifest that sets `uncovered` to `ignore` gives the generic reviewer no file once a specialist
+matches any, as the pipeline decides it.
 
 Records come from a record source, a function of a scenario, a model, and which run, that returns the record that run
 wrote. --records DIR reads DIR/<scenario>/<model>.json, or with --runs N above 1, or for a scenario marked varies,

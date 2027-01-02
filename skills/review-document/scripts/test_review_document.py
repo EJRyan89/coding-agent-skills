@@ -1283,10 +1283,12 @@ class PipelineTestCase(DocumentTestCase):
         self.assertTrue(listed.endswith(" pending=0"), listed)
         return runs, listed.removeprefix("RUNS ").removesuffix(" pending=0")
 
-    def answer(self, run: Path, findings: list[dict[str, Any]]) -> None:
-        """Write the design reviewer's result of `run`, reporting `findings`, as its guarded subagent would."""
+    def answer(self, run: Path, findings: list[dict[str, Any]], noted: list[dict[str, Any]] | None = None) -> None:
+        """Write the one reviewer's result of `run`, reporting `findings`, as its guarded subagent would."""
         role = review_run.load_run(run)["roles"][0]
         result = {"model": "fixture-model", "summary": "Reviewed.", "findings": findings, "prior_dispositions": []}
+        if noted is not None:
+            result["noted"] = noted
         # The guard's claim of the first attempt starts its log, and its PostToolUse hook logs the reviewer's one Read
         # of the whole diff, which Read numbers one line past its line feeds.
         total = Path(role["diff_file"]).read_bytes().count(b"\n") + 1
@@ -1298,7 +1300,7 @@ class PipelineTestCase(DocumentTestCase):
     def finalized(self, runs: str) -> list[Path]:
         """Finalize the run list's valid runs and return the report each RECORDED line names, in order."""
         recorded = [fact for fact in self.pipeline("finalize", "--runs", runs) if fact.startswith("RECORDED ")]
-        return [Path(fact.split(" ", 9)[9]) for fact in recorded]
+        return [Path(fact.split(" ", 10)[10]) for fact in recorded]
 
     def review(self, document: str, line: int, fixture: Path | None = None) -> tuple[str, dict[str, Any]]:
         """Prepare the fixture `build` wrote, have the design reviewer report one finding on `line` of `document`'s
@@ -1548,6 +1550,26 @@ def long_path(units: int) -> str:
     120, so no segment is too long and its folder is shorter than any room the path itself fits."""
     folders = (units - 20) // 101
     return ("d" * 100 + "/") * folders + "p" * (units - 101 * folders - 3) + ".md"
+
+
+class GenericDocumentTests(PipelineTestCase):
+    """A text file that is no design document goes to the generic reviewer, which may give notes."""
+
+    def test_a_note_on_an_unchanged_line_is_counted_for_the_user(self) -> None:
+        checkout = self.checkout()
+        document = checkout / "limits.toml"
+        document.write_bytes(b"retries = forever\nqueues = 1\n")
+        git(checkout, "add", ".")
+        git(checkout, "commit", "--quiet", "--no-gpg-sign", "-m", "limits")
+        document.write_bytes(b"retries = forever\nqueues = 2\n")
+        self.assertEqual("generic", self.build(document)["ROUTE"])
+        (run,), runs = self.prepare_runs(self.output / "fixture")
+        [role] = review_run.load_run(run)["roles"]
+        self.assertIn('"noted"', Path(role["prompt_file"]).read_text(encoding="utf-8"))
+        self.answer(run, [], [{"path": "limits.toml", "line": 1, "note": "Retries have no bound."}])
+        self.assertEqual([f"ALL_VALID {review_run.load_run(run)['selector']}"], self.pipeline("check", "--runs", runs))
+        [recorded] = [fact for fact in self.pipeline("finalize", "--runs", runs) if fact.startswith("RECORDED ")]
+        self.assertIn(" verdict=APPROVED new=0 open=0 unverified=0 flagged=0 addressed=0 noted=1 diff=full ", recorded)
 
 
 class PullRequestTests(PipelineTestCase):

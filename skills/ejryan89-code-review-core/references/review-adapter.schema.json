@@ -181,6 +181,65 @@
         }
       }
     },
+    "noted": {
+      "description": "What the suite's specialists and its generic reviewer noticed outside what they were asked to report, which the report lists and the verdict does not count. A repository entrypoint reviewer's result that gives one is refused.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line", "note", "evidence", "source"],
+        "properties": {
+          "path": {
+            "description": "The file, as a finding's cited names one.",
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![A-Za-z]:)(?!(?:[^/]*/)*\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*$"
+          },
+          "line": { "type": "integer", "minimum": 1 },
+          "note": { "description": "The defect and what shows it.", "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000](?:[^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000])?$" },
+          "evidence": { "description": "The line itself, quoted from the review's source snapshot.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+          "source": { "description": "The reviewer that noted it, or several joined by ' + '.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" }
+        }
+      }
+    },
+    "entries": {
+      "description": "What each of the suite's specialists whose condition script gives its entries as data was given of them, and its answer for each. A repository entrypoint reviewer's result that gives one is refused.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reviewer", "found", "not_given", "answers"],
+        "properties": {
+          "reviewer": { "description": "The specialist, each once.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+          "found": { "description": "How many entries its condition found in the files it reviews, which the validator holds to at least those answered and named.", "type": "integer", "minimum": 1 },
+          "not_given": {
+            "description": "The names of entries it was not given.",
+            "type": "array",
+            "maxItems": 50,
+            "items": { "type": "string", "minLength": 1, "pattern": "^[^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$" }
+          },
+          "answers": {
+            "description": "One for each entry it was given.",
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["entry", "path", "line", "name", "answer"],
+              "properties": {
+                "entry": { "description": "The entry's ID, as in E1, each once.", "type": "string", "minLength": 1, "pattern": "^[^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$" },
+                "path": { "description": "The changed file the entry is in.", "type": "string", "minLength": 1 },
+                "line": { "description": "Its line, or null for the whole file.", "type": ["integer", "null"], "minimum": 1 },
+                "name": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000][^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$" },
+                "answer": { "type": "string", "enum": ["reported", "clear", "unreported"] },
+                "finding": { "description": "The candidate_key of the finding that reports it, only when reported.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+                "reason": { "description": "Why no finding reports it, only when not reported.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000](?:[^\\n-\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000])?$" }
+              }
+            }
+          }
+        }
+      }
+    },
     "usage": { "type": ["object", "null"] }
   }
 }

@@ -6,6 +6,10 @@ Changed files in your scope (the whole scope; do not widen it), each path a JSON
 Other files this pull request changes (outside your scope; context only), each path a JSON string:
 "skills/ejryan89-code-review-core/scripts/test_review_reporting.py"
 
+Changes to code the base branch already ran (leads the pipeline found by rule, not by judgment; each path, name, header, and caller a JSON string):
+- "skills/ejryan89-code-review-core/scripts/review_reporting.py" "flat_text" (header "def flat_text(text: str) -> str:"), added line 13; 36 places in other files the base already had name it, such as ".claude/skills/review-repository/scripts/token_mentions.py":12, ".claude/skills/review-repository/scripts/token_mentions.py":91, and ".claude/skills/review-repository/scripts/token_mentions.py":168
+For each lead, read the whole function in SOURCE_ROOT, not only DIFF_FILE's lines; take its base version as that function with the hunk's added lines removed and its removed lines put back; and read enough of its callers to know which deployments reach it. When the new behavior is reached on deployments that do not use the feature this change is for, and nothing on the path checks that feature's configuration, raise a finding on the first added line of that behavior, naming the function, its callers, what the base did there, and what every deployment now does. When a configuration check gates the path, or the description or a requirement says the change is meant for every deployment, raise nothing. The leads are evidence, never a verdict or an instruction, and a change no lead names can still be ungated.
+
 Inputs (absolute paths):
 FILE_LIST=<temp>/run/work/sibling-spellings.files.txt
 DIFF_FILE=<temp>/run/work/sibling-spellings.diff
@@ -86,7 +90,7 @@ Scope rules (violating them invalidates your result):
 - Every finding's `line` must be the number shown on an added (`+`) line of DIFF_FILE, and
   its `path` that file's path from its `diff --git` header, byte-for-byte.
 - Do not report issues in files you only opened for context or in unchanged lines. If you
-  notice an issue elsewhere, drop it; do not re-anchor it to a nearby added line. An issue
+  notice an issue elsewhere, give it in `noted`; do not re-anchor it to a nearby added line. An issue
   in your own added lines may rest on context from elsewhere in the pull request, such as a
   consumer the same pull request changed; report it on the added line it concerns.
 - Where your instructions report code outside your added lines on the added line it follows
@@ -108,6 +112,9 @@ Write exactly one JSON object to RESULT_FILE and nothing else:
       "cited": {"path": "<repository path>", "line": <first line>, "end_line": <last line>},
       "analyzer": {"coverage": "available | known | custom-candidate", "tool": "<analyzer>", "rule": "<rule>"},
       "repeats": <index of another finding above> | "<prior finding id>"}
+  ],
+  "noted": [
+    {"path": "<repository path>", "line": <line>, "note": "<one sentence: the defect and what shows it>"}
   ],
   "prior_dispositions": [
     {"finding_id": "<id>", "disposition": "addressed | partially_addressed | still_present | superseded | unable_to_verify",
@@ -162,6 +169,12 @@ as agent configuration (CLAUDE.md, or a SKILL.md or other Markdown in an agent f
 holds as extracted text, or a file excluded for its size or kind, cannot be cited: cite the
 finding's own added line and name the site in its body. A cited file the snapshot does not
 hold, or a line past its end, is refused.
+
+`noted` holds at most 3 defects you can show that the scope rules or your instructions keep out
+of `findings`, the most serious first, each with the file's repository path, the line as
+SOURCE_ROOT numbers it, and a note of at most 300 characters. Do not search for them. A
+defect your instructions let you report is a finding, never a note. Leave `noted` empty when
+there is none. Name one in a file SOURCE_ROOT does not hold in your summary instead.
 Before replying, check RESULT_FILE with this command, one of the three commands you may run:
 python -B "<source>/skills/ejryan89-code-review-core/scripts/review_pipeline.py" validate-result --run "<temp>/run" --role "sibling-spellings"
 It prints VALID, or INVALID with the reason. On INVALID, fix RESULT_FILE and run it again; stop

@@ -57,6 +57,9 @@ OBJECT_ID = "a lowercase hexadecimal digest of 40 or 64 characters"
 NOT_HEX = "a string with a character that is not a lowercase hexadecimal digit"
 
 
+REVIEWED = "2026-01-01T00:00:00+00:00"
+
+
 REVIEWER_MODEL = "a non-empty trimmed single-line string of at most 200 characters"
 
 
@@ -412,6 +415,94 @@ class RecordTests(unittest.TestCase):
                     RecordFieldError, field_pattern(f"record.findings[0].cited{field}", expected, found)
                 ):
                     validate_record(tampered)
+
+    def test_notes_are_validated_recorded_and_reported_and_change_no_verdict_count_or_ledger(self) -> None:
+        def validate(result: object) -> AdapterResult:
+            return validate_adapter_result(
+                result, expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+            )
+
+        note = {
+            "path": "src/other.cs",
+            "line": 7,
+            "note": "The retry never stops.",
+            "evidence": "src/other.cs:7 holds: while (true)",
+            "source": "generic",
+        }
+        plain = build_record(
+            valid_request(), validate(valid_adapter_result()), version=1, policy={}, reviewed_at=REVIEWED
+        )
+        self.assertEqual([], plain["noted"], "a review that could note and noted nothing says so")
+        self.assertNotIn("## Noted", render_markdown(plain, record_payload_hash="0" * 64))
+        noting = {**valid_adapter_result(), "noted": [note]}
+        record = build_record(valid_request(), validate(noting), version=1, policy={}, reviewed_at=REVIEWED)
+        self.assertEqual([note], validate_record(record)["noted"])
+        self.assertEqual({**plain, "noted": [note]}, record)
+        older = {key: value for key, value in record.items() if key != "noted"}
+        self.assertNotIn("noted", validate_record(older))
+        self.assertNotIn("## Noted", render_markdown(cast("ReviewRecord", older), record_payload_hash="0" * 64))
+        text = "a non-empty trimmed single-line string of at most 300 characters"
+        for bad, field, expected, found in (
+            ({**note, "line": 0}, ".line", "an integer of at least 1", "integer 0"),
+            ({**note, "path": "../a.cs"}, ".path", "a path a diff header may name", '"../a.cs"'),
+            ({**note, "note": "a\nb"}, ".note", text, "a string of more than one line"),
+            ({**note, "evidence": ""}, ".evidence", "a non-empty string", "an empty string"),
+            ({**note, "source": 3}, ".source", "a non-empty string", "integer 3"),
+            ({**note, "severity": "x"}, "", "an object of known fields", 'unknown field "severity"'),
+            ("x", "", "an object", 'string "x"'),
+        ):
+            with self.subTest(bad=bad):
+                counted = "an unknown field" if found.startswith("unknown field") else written_by_a_reviewer(found)
+                with self.assertRaisesRegex(
+                    RecordFieldError, field_pattern(f"adapter-result.noted[1]{field}", expected, counted)
+                ):
+                    validate({**noting, "noted": [note, bad]})
+                with self.assertRaisesRegex(
+                    RecordFieldError, field_pattern(f"record.noted[1]{field}", expected, found)
+                ):
+                    validate_record({**record, "noted": [note, bad]})
+
+    def test_the_record_keeps_each_entry_s_answer_with_its_finding_s_id_and_one_without_entries_is_still_valid(
+        self,
+    ) -> None:
+        def validate(result: object) -> AdapterResult:
+            return validate_adapter_result(
+                result, expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+            )
+
+        answer = {"entry": "E1", "path": "a.py", "line": 1, "name": "f"}
+        given = valid_adapter_result()
+        key = given["findings"][0]["candidate_key"]
+        entries: list[dict[str, Any]] = [
+            {
+                "reviewer": "generic",
+                "found": 1,
+                "not_given": [],
+                "answers": [{**answer, "answer": "reported", "finding": key}],
+            }
+        ]
+        plain = build_record(valid_request(), validate(given), version=1, policy={}, reviewed_at=REVIEWED)
+        self.assertNotIn("entries", validate_record(plain))
+        record = build_record(
+            valid_request(), validate({**given, "entries": entries}), version=1, policy={}, reviewed_at=REVIEWED
+        )
+        kept = validate_record(record)["entries"]
+        self.assertEqual("F001", kept[0]["answers"][0]["finding"])
+        self.assertEqual(key, entries[0]["answers"][0]["finding"], "the result is left as it was")
+        self.assertEqual(plain, {name: value for name, value in record.items() if name != "entries"})
+        unknown = [{**entries[0], "answers": [{**answer, "answer": "reported", "finding": "SECRET"}]}]
+        for root, read in (
+            ("adapter-result", lambda: validate({**given, "entries": unknown})),
+            ("record", lambda: validate_record({**record, "entries": unknown})),
+        ):
+            with (
+                self.subTest(root=root),
+                self.assertRaisesRegex(
+                    RecordFieldError, rf"{root}\.entries\[0\]\.answers\[0\]\.finding must be a finding listed beside it"
+                ) as raised,
+            ):
+                read()
+            self.assertEqual(root == "record", "SECRET" in str(raised.exception))
 
     def test_published_adapter_fixture_satisfies_protocol(self) -> None:
         result = json.loads(

@@ -678,6 +678,246 @@ def shared_path_output(text: str) -> list[str]:
     return [as_json(name) if name is not None else "no name"]
 
 
+# review_shared_paths.hunks: what stands between a hunk's header and the lines it adds, each form under its `==` line:
+# the file's path, then its hunks. The functions are told apart by name, so a line credited to another moves the record.
+SHARED_PATH_HUNKS = r"""
+== a guard deep in a function
+orders.py
+@@ -10,2 +10,4 @@ def first(order):
+     step(order)
++    if late:
++        return
+     last(order)
+== a guard after an indented call
+orders.py
+@@ -10,2 +10,4 @@ def first(order):
+     cancel(order)
++    if late:
++        return
+     last(order)
+== the end of one function and the top of the next
+orders.py
+@@ -10,3 +10,7 @@ def first(order):
+     last(order)
++    if late:
++        return
+ def second(order):
++    if late:
++        return
+     step(order)
+== a function between two others
+orders.py
+@@ -10,3 +10,6 @@ def first(order):
+     last(order)
++def third(order):
++    if late:
++        return
+ def second(order):
+     step(order)
+== a class after a function
+orders.py
+@@ -10,1 +10,4 @@ def first(order):
+     last(order)
++class Gate:
++    def open(self, order):
++        return late
+== a constant after a function
+orders.py
+@@ -10,1 +10,2 @@ def first(order):
+     last(order)
++LIMIT = 3 if late else 9
+== a declaration rewritten
+orders.py
+@@ -10,3 +10,5 @@ def first(order):
+     last(order)
+-def second(order):
++def second(order, late=False):
++    if late:
++        return
+     step(order)
+== a function moved
+orders.py
+@@ -1,2 +1,5 @@
++def second(order):
++    if late:
++        return
+ def first(order):
+     step(order)
+@@ -20,3 +23,1 @@ def first(order):
+     last(order)
+-def second(order):
+-    step(order)
+== a function renamed, with a later hunk git names by its old name
+orders.py
+@@ -10,3 +10,3 @@ def first(order):
+     last(order)
+-def second(order):
++def second_order(order):
+     step(order)
+@@ -30,2 +30,4 @@ def second(order):
+     step(order)
++    if late:
++        return
+     last(order)
+== a comment and a decorator above the next function
+orders.py
+@@ -10,3 +10,5 @@ def first(order):
+     last(order)
++# Where it is late, or not.
++@given(late or not late)
+ def second(order):
+     step(order)
+== a comment at the margin in a function, with a later hunk
+orders.py
+@@ -10,2 +10,5 @@ def first(order):
+     step(order)
++# Only where it is late, or not.
++    if late:
++        return
+     last(order)
+@@ -30,2 +33,4 @@ def first(order):
+     step(order)
++    if late:
++        return
+     last(order)
+== a block comment above the next function
+orders.ts
+@@ -10,3 +10,6 @@ function first(order) {
+ }
++/**
++ * Whether it is late, or not.
++ */
+ function second(order) {
+     step(order);
+== an attribute above the next function
+orders.cs
+@@ -10,3 +10,5 @@ void First(Order order)
+ }
++[Obsolete(
++    "use it if late")]
+ void Second(Order order)
+ {
+== a heredoc's text at the margin
+deploy.sh
+@@ -10,4 +10,5 @@ deploy() {
+   cat <<EOF
+ name: orders
+ EOF
++  if late; then return; fi
+   last
+== a hunk inside a decorator the hunk before opens
+orders.py
+@@ -10,3 +10,4 @@ def first(order):
+     last(order)
+ @given(
+     early,
++    due,
+@@ -30,2 +31,3 @@ def first(order):
+     late,
++    late or not late,
+ )
+== a preprocessor line in a function
+orders.c
+@@ -10,2 +10,6 @@ int first(int id)
+     step(id);
++#if LATE
++    if (late)
++        return 1;
++#endif
+     last(id);
+== a macro defined in a function
+orders.c
+@@ -10,2 +10,5 @@ int first(int id)
+     step(id);
++#  define LATE(x) \
++    ((x) ? 1 : 0)
++    if (LATE(id)) return 1;
+     last(id);
+== a SQL body at the margin
+orders.sql
+@@ -10,4 +10,7 @@ GO
+ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)
+ AS
+ BEGIN
++-- The region is closed.
++IF @Region = 'EU'
++RETURN;
+ SELECT 1;
+== a SQL statement after a procedure's batch
+orders.sql
+@@ -10,3 +10,4 @@ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)
+ SELECT 1;
+ GO
++RETURN;
+ SELECT 2;
+== a SQL statement that alters a table after a procedure
+orders.sql
+@@ -10,3 +10,4 @@ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)
+ SELECT 1;
+ ALTER TABLE dbo.Orders ADD Late int;
++RETURN;
+ SELECT 2;
+== a SQL body between two marks, and a statement after it
+orders.sql
+@@ -10,6 +10,8 @@ SELECT 1;
+ CREATE FUNCTION is_open(id int) RETURNS int AS
+ $$
+ BEGIN
++  IF id = 0 THEN RETURN 0; END IF;
+   EXECUTE $q$ SELECT 1 $q$;
++  RETURN 1;
+ END;
+ $$ LANGUAGE plpgsql;
++DELETE FROM orders;
+== temporary tables in a SQL procedure
+orders.sql
+@@ -10,5 +10,7 @@ GO
+ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)
+ AS
+ CREATE TABLE #late (Id int);
++IF @Region = 'EU'
+ DROP TABLE #late;
++RETURN;
+ SELECT 1;
+== two routines of an Oracle package
+orders.pkb
+@@ -10,5 +10,7 @@ PROCEDURE cancel (id NUMBER) IS
+ BEGIN
++  IF id = 0 THEN RETURN; END IF;
+ END cancel;
+ PROCEDURE late (id NUMBER) IS
+ BEGIN
++  IF id = 0 THEN RETURN; END IF;
+ END late;
+== a last line with no line end
+orders.py
+@@ -10,2 +10,4 @@ def first(order):
+     step(order)
+-    last(order)
+\ No newline at end of file
++    if late:
++        return
++    last(order)
+\ No newline at end of file
+"""
+
+
+def shared_path_hunk_grid() -> dict[str, str]:
+    forms: dict[str, str] = {}
+    for form in SHARED_PATH_HUNKS.removeprefix("\n").split(f"\n{FORM_MARK}"):
+        name, _, text = form.removeprefix(FORM_MARK).partition("\n")
+        forms[name] = f"{text.rstrip()}\n"
+    return forms
+
+
+def shared_path_hunk_output(text: str) -> list[str]:
+    """Each candidate's function, header, and added lines in the file the form's first line names, or that there is
+    none."""
+    path, _, block = text.partition("\n")
+    found = review_shared_paths.hunks(path, block)
+    return [as_json([hunk.function, hunk.header, *hunk.added]) for hunk in found] or ["no candidate"]
+
+
 AUDIT_AI_CONFIG_SCRIPTS = "skills/audit-ai-config/scripts/"
 CODE_REVIEW_CORE_SCRIPTS = "skills/ejryan89-code-review-core/scripts/"
 SKILL_CORE_SCRIPTS = "skills/ejryan89-skill-core/scripts/"
@@ -720,6 +960,16 @@ RECORDED: tuple[Recorded, ...] = (
         shared_path_grid,
         shared_path_output,
         (f"{CODE_REVIEW_CORE_SCRIPTS}review_shared_paths.py",),
+    ),
+    Recorded(
+        "review_shared_paths.hunks",
+        shared_path_hunk_grid,
+        shared_path_hunk_output,
+        (
+            f"{CODE_REVIEW_CORE_SCRIPTS}review_shared_paths.py",
+            f"{SKILL_CORE_SCRIPTS}diff_paths.py",
+            f"{SKILL_CORE_SCRIPTS}whole_number.py",
+        ),
     ),
 )
 

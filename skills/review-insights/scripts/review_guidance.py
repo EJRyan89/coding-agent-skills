@@ -50,6 +50,7 @@ from link_targets import Cover, link_spans, link_target
 from markdown_sections import PROSE_BLOCKS, blocks, code_block_lines, code_spans
 from path_containment import resolved_path, written_refusal
 from path_keys import path_order
+from prose_files import is_prose
 from prose_paths import PATH_CHARACTER, PATH_START
 from review_config import safe_repository_path
 from review_records import ReviewRecord, is_suite_profile
@@ -66,7 +67,6 @@ LANGUAGE_READER_ALLOWED = {
     ),
 }
 
-PROSE_SUFFIXES = frozenset({".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc"})
 # The text the input carries: each file at most FILE_CHARS, all of them at most TOTAL_CHARS, near 12k tokens.
 FILE_CHARS = 16_000
 TOTAL_CHARS = 48_000
@@ -250,10 +250,6 @@ def guidance_files(repositories: list[str], records: Mapping[Path, ReviewRecord]
         repository: sorted({path for source in by_name.values() for path in source.hashes})
         for repository, by_name in reviewer_sources(repositories, records).items()
     }
-
-
-def is_prose(path: str) -> bool:
-    return PurePosixPath(path).suffix.lower() in PROSE_SUFFIXES
 
 
 # Why a guidance file is not read when a symbolic link or junction lies on its path in the checkout.
