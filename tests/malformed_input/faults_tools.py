@@ -463,9 +463,6 @@ DRIVERS: list[Driver] = [
         git=True,
         from_checkout=True,
         outputs=("{checkout}/docs/runtime-prompts",),
-        unnamed_git={
-            "grep": "a caller search that fails costs its prompt one lead, as in a review, which goes on without it"
-        },
     ),
     Driver(
         "tools/skill_evals.py",
