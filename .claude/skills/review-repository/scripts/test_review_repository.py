@@ -430,6 +430,7 @@ READER_SOURCES = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
     "skills/ejryan89-code-review-core/scripts/review_shared_paths.py",
     "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+    "skills/ejryan89-skill-core/scripts/diff_paths.py",
     "skills/ejryan89-skill-core/scripts/frontmatter.py",
     "skills/ejryan89-skill-core/scripts/hidden_comments.py",
     "skills/ejryan89-skill-core/scripts/json_reader.py",
@@ -439,6 +440,7 @@ READER_SOURCES = (
     "skills/ejryan89-skill-core/scripts/python_reader.py",
     "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
+    "skills/ejryan89-skill-core/scripts/whole_number.py",
 )
 # The scripts the threat model names that another route holds, each with its reason.
 NAMED_ELSEWHERE = {

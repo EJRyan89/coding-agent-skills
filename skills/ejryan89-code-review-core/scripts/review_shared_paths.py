@@ -455,19 +455,19 @@ class _Walk:
 
 
 def hunks(path: str, block: str) -> list[Hunk]:
-    """The candidates of one modified file's diff block, in order: each function the base had to which a hunk that
-    keeps a line of the base adds a line that adds behavior. A function's hunks are joined."""
+    """The candidates of one modified file's diff block, in order: each function the base had to which a hunk adds a
+    line that adds behavior, with every line such a hunk adds to it. A function's hunks are joined."""
     lines = [raw.removesuffix("\r") for raw in block.split("\n")]
     walk = _Walk(path, lines)
     found: dict[str, Hunk] = {}
     added: dict[Declaration, list[int]] = {}
     behaves: set[Declaration] = set()
-    reading = kept = False
+    reading = False
     new_line = 0
 
     def finish() -> None:
         for function, numbers in added.items():
-            if kept and function in behaves:
+            if function in behaves:
                 earlier = found.get(function.function, Hunk(path, function.function, function.header, ()))
                 found[function.function] = earlier._replace(added=(*earlier.added, *numbers))
         added.clear()
@@ -479,14 +479,13 @@ def hunks(path: str, block: str) -> list[Hunk]:
             finish()
             start = whole_number.parse(match.group(1))
             # git numbers a hunk in ASCII digits; one it did not write names no line to read.
-            reading, kept, new_line = start is not None, False, start or 0
+            reading, new_line = start is not None, start or 0
             walk.open(line[match.end() :].strip())
             continue
         side, text = line[:1], line[1:]
         if not reading or side not in {"+", "-", " ", ""}:
             continue
         function = walk.read(side, text)
-        kept = kept or side in {"-", " "}
         if side == "+" and function is not None:
             added.setdefault(function, []).append(new_line)
             if adds_behavior(text):

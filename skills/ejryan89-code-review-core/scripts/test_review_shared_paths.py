@@ -801,7 +801,7 @@ def test_an_uppercase_guard_in_a_sql_procedure_is_a_candidate() -> None:
     ]
 
 
-def test_a_hunk_that_keeps_base_lines_names_a_function_and_adds_behavior_is_a_candidate() -> None:
+def test_a_hunk_whose_header_names_a_function_and_that_adds_behavior_is_a_candidate() -> None:
     assert review_shared_paths.hunks("src/Orders/OrderGate.cs", GATE) == [
         review_shared_paths.Hunk("src/Orders/OrderGate.cs", "CanCancel", "public bool CanCancel(Order order)", (41, 42))
     ]
@@ -810,8 +810,8 @@ def test_a_hunk_that_keeps_base_lines_names_a_function_and_adds_behavior_is_a_ca
 @pytest.mark.parametrize(
     "block",
     [
-        # Only added lines: the hunk keeps nothing the base ran.
-        "diff --git a/a.cs b/a.cs\n--- a/a.cs\n+++ b/a.cs\n@@ -0,0 +1,2 @@ bool Open()\n+if (x)\n+  return y;\n",
+        # A function added to a file the base had empty.
+        "diff --git a/a.cs b/a.cs\n--- a/a.cs\n+++ b/a.cs\n@@ -0,0 +1,2 @@\n+bool Open()\n+  => x ? y : z;\n",
         # No function in its header.
         GATE.replace(" public bool CanCancel(Order order)", ""),
         # No line that adds behavior.
@@ -940,6 +940,26 @@ def test_a_hunk_inside_a_decorator_an_earlier_hunk_opened_is_not_credited_to_the
         f"@@ -30,2 +31,3 @@ {FIRST}\n     c,\n+    d if e else f,\n     g,\n"
     )
     assert credited(block) == []
+
+
+def test_a_line_the_change_takes_out_ends_no_function() -> None:
+    # `second` is folded into `first`, and a comment at the margin is deleted from it.
+    for gone in (SECOND, "# The order is late."):
+        block = f"@@ -10,3 +10,4 @@ {FIRST}\n     step(order)\n-{gone}\n{GUARD}     last(order)\n"
+        assert credited(block) == [("first", (11, 12))]
+
+
+def test_a_hunk_that_adds_no_behavior_to_a_function_gives_it_no_line_another_hunk_s_lead_holds() -> None:
+    block = (
+        f"@@ -10,2 +10,4 @@ {FIRST}\n     step(order)\n{GUARD}     last(order)\n"
+        f"@@ -30,2 +32,3 @@ {FIRST}\n     step(order)\n+    log(order)\n     last(order)\n"
+    )
+    assert credited(block) == [("first", (11, 12))]
+
+
+def test_a_blank_line_whose_leading_space_was_trimmed_is_counted() -> None:
+    block = f"@@ -10,3 +10,5 @@ {FIRST}\n     step(order)\n\n{GUARD}     last(order)\n"
+    assert credited(block) == [("first", (12, 13))]
 
 
 @pytest.mark.parametrize("directive", ["#if EU", "#ifdef EU", "#else", "#endif", "#pragma once", "#region Guards"])
