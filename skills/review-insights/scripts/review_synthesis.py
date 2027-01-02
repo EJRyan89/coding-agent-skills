@@ -64,6 +64,7 @@ from name_lists import listed_names
 from path_containment import resolved_path
 from review_analyzers import rule_key, tool_key
 from review_config import safe_repository_path
+from review_documents import is_prose
 from review_guard import (
     RUN_FILE,
     RUN_PREFIX,
@@ -73,7 +74,7 @@ from review_guard import (
     quoted_value_refusal,
     synthesis_run_refusal,
 )
-from review_guidance import Guidance, is_prose
+from review_guidance import Guidance
 from review_io import PersistenceError, atomic_write_text, read_json, require_folder_above
 from review_records import (
     ANALYZER_COVERAGES,

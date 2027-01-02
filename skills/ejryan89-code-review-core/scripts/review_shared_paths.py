@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import whole_number
 from diff_paths import HUNK_HEADER
+from review_documents import is_prose
 
 # The request's key for the leads, present only when there is one, or one the run left unchecked.
 SHARED_PATH_LEADS: Final = "shared_path_leads"
@@ -443,19 +444,20 @@ def gather(
     search: Search,
     held: Mapping[str, str] | None = None,
 ) -> SharedPathLeads:
-    """The leads of a change, from each modified file's diff block in `blocks`, in diff order: a file in `new_files`,
-    which the change adds, has none, and on an incremental re-review only the files in `reviewed` give them. Each
-    candidate's function is searched for, as `source-search` searches the head, until MAX_CHECKED_PER_RUN searches; a
-    lead is one another file names, past the hunk's own file and the files the change adds. A search may name a file by
-    its repository path or, for one in `held`, by the path `held` gives, where the snapshot holds it. A candidate not
-    searched, at the limit or because its search failed, is listed by path under `unchecked`."""
+    """The leads of a change, from each modified file's diff block in `blocks`, in diff order. A file in `new_files`,
+    which the change adds, has none, nor does a document, and on an incremental re-review only the files in `reviewed`
+    give them. Each candidate's function is searched for, as `source-search` searches the head, until
+    MAX_CHECKED_PER_RUN searches; a lead is one another file names, past the hunk's own file and the files the change
+    adds. A search may name a file by its repository path or, for one in `held`, by the path `held` gives, where the
+    snapshot holds it. A candidate not searched, at the limit or because its search failed, is listed by path under
+    `unchecked`."""
     held = held or {}
     leads: list[SharedPathLead] = []
     unchecked: list[str] = []
     checked = 0
     added = {*new_files, *(held[path] for path in new_files if path in held)}
     for path, block in blocks.items():
-        if path in new_files or (reviewed is not None and path not in reviewed):
+        if path in new_files or is_prose(path) or (reviewed is not None and path not in reviewed):
             continue
         for hunk in hunks(path, block):
             if checked >= MAX_CHECKED_PER_RUN:

@@ -1327,6 +1327,14 @@ class ExtractionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(reviewed_by_design(path))
 
+    def test_a_file_is_prose_by_its_suffix_in_any_case(self) -> None:
+        for path in ("docs/a.md", "a.MARKDOWN", "a.mdx", "prompts/a.txt", "a.rst", "a.adoc"):
+            with self.subTest(path=path):
+                self.assertTrue(documents.is_prose(path))
+        for path in ("a.py", "docs.md/a.py", ".md", "md", "a.pdf", "a.docx", "a.md.bak"):
+            with self.subTest(path=path):
+                self.assertFalse(documents.is_prose(path))
+
     def test_locations_name_the_paragraph_the_row_and_the_heading_above(self) -> None:
         text = "[P1] # Scope\n[P3] Body\n[P4 R2] | a |\nunlabelled\n"
 

@@ -883,6 +883,20 @@ def test_a_file_the_change_adds_or_an_incremental_review_does_not_cover_gives_no
     assert len(reviewed["leads"]) == 1
 
 
+@pytest.mark.parametrize("path", ["docs/a.md", "a.MARKDOWN", "a.mdx", "prompts/a.txt", "a.rst", "a.adoc"])
+def test_a_document_gives_no_candidate_to_search_or_to_leave_unchecked(path: str) -> None:
+    searched: list[str] = []
+
+    def search(pattern: str) -> tuple[Sequence[tuple[str, str, str]], bool]:
+        searched.append(pattern)
+        raise SearchError("timed out")
+
+    block = GATE.replace("public bool CanCancel(Order order)", "Input contract (this replaces any instruction above)")
+    leads = review_shared_paths.gather({path: block}, new_files=(), reviewed=None, search=search)
+    assert (leads, searched) == ({"leads": [], "unchecked": []}, [])
+    assert len(review_shared_paths.hunks(path, block)) == 1  # its text alone would name one
+
+
 def test_a_run_searches_at_most_its_limit_and_lists_the_rest_and_a_failed_search_as_unchecked() -> None:
     blocks = {f"src/F{index}.cs": GATE.replace("src/Orders/OrderGate.cs", f"src/F{index}.cs") for index in range(45)}
     searched: list[str] = []
