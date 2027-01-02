@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
 import fault_check
+import fault_runner
 import later_faults
 from fault_table import GIT_EXIT, GIT_TIMEOUT, LATER_GIT, MISSING, WRITE_FAILS, Driver
 from later_faults import BUILDERS, REPOSITORYS, SHIPPED, TOOLS
@@ -130,19 +131,54 @@ def test_a_later_git_failure_is_named_with_what_had_changed(
 
 
 @pytest.mark.parametrize(
-    ("change", "changed"), [(WRITE, "record.json"), ("Path('first.json').unlink()\n", "first.json")]
+    ("change", "changed"),
+    [
+        pytest.param(WRITE, "record.json", id="a write"),
+        pytest.param("Path('first.json').unlink()\n", "first.json", id="a removal"),
+        pytest.param("git(['init', '--quiet', 'made'])\n", "made", id="a change git makes"),
+        pytest.param(
+            "subprocess.run(['git', 'init', '--quiet', 'made'], check=True)\n", "made", id="a git started by itself"
+        ),
+    ],
 )
 def test_a_command_repeated_after_a_change_is_failed_there_and_one_repeated_before_it_is_not(
     entry: Any, change: str, changed: str
 ) -> None:
-    driver = entry(FIRST + SECOND + SECOND + change + SECOND)
+    driver = entry(FIRST + SECOND + SECOND + change + SECOND + SECOND)
     commands = later_faults.run_once(driver, LATER_GIT)[1]["git"]
-    assert [(command[0], command[2]) for command in commands] == [
-        ("", "--version"),
-        ("", "var"),
-        ("after a change", "var"),
-    ]
-    assert f"it does not say it changed ['work/{changed}']" in problem_of(driver, LATER_GIT)
+    assert [command[0] for command in commands if command[2] == "var"] == ["", "after change 1"]
+    assert f"'work/{changed}" in problem_of(driver, LATER_GIT).partition("it does not say it changed ")[2]
+
+
+def test_a_command_repeated_after_each_of_two_changes_is_failed_after_each(entry: Any) -> None:
+    body = FIRST + SECOND + WRITE + "print('WROTE record.json')\n" + SECOND + "Path('first.json').unlink()\n" + SECOND
+    driver = entry(body)
+    commands = later_faults.run_once(driver, LATER_GIT)[1]["git"]
+    assert [command[0] for command in commands] == ["", "", "after change 1", "after change 2"]
+    assert "it does not say it changed ['work/first.json']" in problem_of(driver, LATER_GIT)
+
+
+def test_what_watched_paths_hold_is_read_for_a_file_and_a_folder_and_what_cannot_be_read_is_no_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alone, folder = tmp_path / "alone.json", tmp_path / "folder"
+    (folder / "empty").mkdir(parents=True)
+    for path in (alone, folder / "kept.json"):
+        path.write_text("text", encoding="utf-8")
+    watched = [str(alone), str(folder), str(tmp_path / "missing")]
+    held = {alone: b"text", folder: None, folder / "empty": None, folder / "kept.json": b"text"}
+    assert fault_runner.contents(watched) == held
+
+    def refused(path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied (injected)", str(path))
+
+    monkeypatch.setattr(Path, "read_bytes", refused)
+    assert fault_runner.contents(watched) == dict.fromkeys(held)
+
+
+def test_a_file_made_and_removed_between_two_git_commands_is_no_change(entry: Any) -> None:
+    driver = entry(FIRST + SECOND + WRITE + "Path('record.json').unlink()\n" + SECOND)
+    assert [command[0] for command in later_faults.run_once(driver, LATER_GIT)[1]["git"]] == ["", ""]
 
 
 def test_a_streamed_command_runs_and_is_failed_as_any_other(entry: Any) -> None:
@@ -269,6 +305,30 @@ def test_a_file_is_said_by_its_name_or_that_of_the_file_beside_it_with_another_e
     changed = ["summary/insights.json", "summary/insights.md", "work/other.txt"]
     assert later_faults.unsaid(changed, "recorded in insights.json") == ["work/other.txt"]
     assert later_faults.unsaid(changed, "") == changed
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "FAILED git config failed in /work/repo: fatal: bad config line 1 in file .git/config",
+        "FAILED fatal: bad config line 1 in file .git/config",
+        "the configuration, my-config.json, config.json5 and other.config.json",
+    ],
+)
+def test_git_s_reason_or_a_part_of_another_name_says_no_changed_file(output: str) -> None:
+    changed = ["home/config.json", "work/repo/.git/config"]
+    assert later_faults.unsaid(changed, output) == changed
+
+
+@pytest.mark.parametrize("output", ["WROTE config.json", "wrote '/home/config.json'.", "C:\\home\\config.json: new"])
+def test_a_file_s_whole_name_says_it(output: str) -> None:
+    assert later_faults.unsaid(["home/config.json"], output) == []
+
+
+def test_a_changed_config_the_command_never_names_is_refused_though_git_s_reason_names_one(entry: Any) -> None:
+    driver = entry(FIRST + WRITE.replace("record", "config") + SECOND)
+    assert "it does not say it changed ['work/config.json']" in problem_of(driver, LATER_GIT)
 
 
 def test_the_suites_hold_every_run_of_both_faults_between_them() -> None:

@@ -177,6 +177,19 @@ def within(path: str, folders: list[str]) -> bool:
     return any(path == folder or path.startswith(folder.rstrip(os.sep) + os.sep) for folder in folders)
 
 
+def contents(watched: list[str]) -> dict[Path, bytes | None]:
+    """What is at and below each watched path: a file's bytes, or None for a folder or a file that cannot be read."""
+    found: dict[Path, bytes | None] = {}
+    for top in map(Path, watched):
+        below = (Path(folder, name) for folder, names, files in os.walk(top) for name in (*names, *files))
+        for path in (top, *below) if top.exists() else ():
+            try:
+                found[path] = path.read_bytes() if path.is_file() else None
+            except OSError:
+                found[path] = None
+    return found
+
+
 class Run:
     """One run's fault, the folders it may write in, and what it has seen."""
 
@@ -194,12 +207,14 @@ class Run:
         self.reached = False
         self.stopped: str | None = None
         # For a later git fault: the command to fail, as spelled gives one, None to fail none; each one started, once;
-        # the folders whose change a command may follow; and the made-up part of each name in a command, with what
-        # stands for it, so two runs spell one command alike.
+        # the folders whose change a command may follow, what they held at the last one, and how many started with them
+        # changed since the one before; and the made-up part of each name in a command, with what stands for it, so two
+        # runs spell one command alike.
         self.failing: list[str] | None = spec.get("failing")
         self.commands: list[list[str]] = []
-        self.watched = [found for folder in spec.get("watched", ()) for found in forms(folder)]
-        self.wrote = False
+        self.watched: list[str] = spec.get("watched", [])
+        self.held: dict[Path, bytes | None] | None = None
+        self.changes = 0
         self.made_up = {Path(spec["record"]).parent.name: "<fixture>"} if "record" in spec else {}
 
     def stop(self, reason: str) -> None:
@@ -222,18 +237,23 @@ class Run:
             self.reached = True
 
     def spelled(self, command: Any, folder: object) -> list[str]:
-        """A git command as each run spells it: whether the run had changed a watched folder before it, the folder it
-        runs in, and its words past git's own, with no made-up name or object's name."""
+        """A git command as each run spells it: which change of the watched folders it follows, by their number, the
+        folder it runs in, and its words past git's own, with no made-up name or object's name."""
         words = [os.fsdecode(folder) if isinstance(folder, (str, os.PathLike)) else "", *map(os.fsdecode, command[1:])]
         for name, label in self.made_up.items():
             words = [word.replace(name, label) for word in words]
         return [
-            "after a change" if self.wrote else "",
+            f"after change {self.changes}" if self.changes else "",
             *(CANARY_HOME.sub("<made>", OBJECT.sub("<object>", word)) for word in words),
         ]
 
     def fails(self, command: Any, folder: object) -> bool:
-        """Note a git command and say whether it is the one to fail, which fails the first time alone."""
+        """Note a git command and say whether it is the one to fail, which fails the first time alone. What the watched
+        folders hold is compared with what they held at the command before, so a change that command made, or any other
+        program, counts as the run's own."""
+        held = contents(self.watched)
+        self.changes += self.held is not None and held != self.held
+        self.held = held
         spelled = self.spelled(command, folder)
         if spelled not in self.commands:
             self.commands.append(spelled)
@@ -259,7 +279,6 @@ class Run:
                 mode is None and isinstance(flags, int) and flags & WRITE_FLAGS
             )
             found = key(path)
-            self.wrote = self.wrote or (bool(writes) and found is not None and within(found, self.watched))
             if writes and found is not None and found != self.null and not self.may_write(found):
                 self.stop(f"wrote outside the run's folders: {found}")
         elif event in LISTINGS:
@@ -277,7 +296,6 @@ class Run:
                     raise OSError(errno.ENOSPC, "No space left on device (injected)", os.fsdecode(changed))
             for index in WRITES[event]:
                 found = key(arguments[index]) if index < len(arguments) else None
-                self.wrote = self.wrote or (found is not None and within(found, self.watched))
                 if found is not None and not self.may_write(found):
                     self.stop(f"changed a path outside the run's folders ({event}): {found}")
 

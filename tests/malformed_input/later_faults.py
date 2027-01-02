@@ -4,13 +4,14 @@ these runs are held to what the command says, where fault_check.judged holds the
 nothing.
 
 A later git fault runs a driver once with git as it is, to read the git commands it starts, then once for each after
-the first, which fails alone. A command that repeats an earlier one's words in the same folder is left out, unless the
-run changed a watched folder in between; the names tempfile makes up and the names of Git's objects are set aside. A
-run that starts no git command fails, since none of its later ones could. Each run must reach its fault and end with a
-code its docstring names, no traceback, and git's reason in its output, whatever its exit, since a run that reads a
-failed command as nothing to report ends as an unfaulted one does; and a run that exits nonzero says what it had
-changed. A driver names the git subcommands whose failure its command leaves out of its output in unnamed_git, and
-those whose failure leaves a change unsaid in unsaid_git, each with why.
+the first, which fails alone. A command that repeats an earlier one's words in the same folder is left out, unless what
+the watched folders hold changed in between, by the run or by a program it started, git included; the names tempfile
+makes up and the names of Git's objects are set aside. A run that starts no git command fails, since none of its later
+ones could. Each run must reach its fault and end with a code its docstring names, no traceback, and git's reason in
+its output, whatever its exit, since a run that reads a failed command as nothing to report ends as an unfaulted one
+does; and a run that exits nonzero says what it had changed. A driver names the git subcommands whose failure its
+command leaves out of its output in unnamed_git, and those whose failure leaves a change unsaid in unsaid_git, each
+with why.
 
 A full disk refuses the replace or the removal of one file of a driver's `changes`, each but the first in turn. The run
 must refuse as fault_check.judged says, and name each listed file it had changed.
@@ -42,6 +43,10 @@ GROUPS = {
     TOOLS: ("tools/",),
 }
 Run = tuple[Driver, str, str | None]
+# Git's reason as the runner gives it, with GitClient's words before it, and a name that stands whole, no part of a
+# longer one.
+REASON = re.compile(r"(?:git [\w-]+ failed[^\n]*?)?(?:fatal: )?bad config line 1 in file \.git/config")
+WHOLE = r"(?<![\w.-]){}(?![\w-]|\.\w)"
 
 
 def group_of(entry: str) -> str:
@@ -143,10 +148,14 @@ def ended_badly(docstring: str, output: str, record: Mapping[str, Any], stops: s
 
 
 def unsaid(changed: Collection[str], output: str) -> list[str]:
-    """Each changed entry the output does not name. A file is named by its name but for its ending, so a report's
-    Markdown is named with the JSON beside it, and one mention names every changed file of that name, as the name of a
-    branch does its ref and its log."""
-    return [name for name in changed if Path(name).stem not in output]
+    """Each changed entry the output does not name, git's reason and the words that lead to it set aside, since they
+    name the command and the file git read, not what the run changed. An entry is named by its whole name, or by that of
+    a changed file beside it with another ending, so a report's Markdown is named with the JSON beside it. One mention
+    names every changed entry of that name, as the name of a branch does its ref and its log."""
+    output = REASON.sub("", output)
+    named = {name for name in changed if re.search(WHOLE.format(re.escape(Path(name).name)), output)}
+    beside = {Path(name).with_suffix("") for name in named}
+    return [name for name in changed if Path(name).with_suffix("") not in beside]
 
 
 def full_disk_run(driver: Driver, path: str) -> list[str]:
