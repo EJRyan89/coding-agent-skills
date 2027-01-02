@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "db/procedures/loans_list_for_member.sql", "lines": [8], "severity": "MUST_FIX", "source": "upgrade-review"},
+    {"kind": "finding", "path": "src/Lending/Data/LoanStore.cs", "lines": [40], "severity": "SHOULD_FIX", "source": "service-review"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}
