@@ -12,6 +12,9 @@ sys.path and its arguments in sys.argv, after it has:
 - replaced gh's runner, for a gh fault: every gh command fails with an answer GitHub gives for a request it refuses;
 - made every stat of the fault's path raise PermissionError and its os.path presence checks answer False, for
   that fault;
+- let git run but for the one command the run file names, for a later git fault, and noted each command it starts, and,
+  where the run file gives gh's answers, replaced gh's runner with them;
+- made the replace or the removal of the fault's path fail as on a full disk, for that fault;
 - installed an audit hook that stops the run, past any handler the entry point has, when it starts a program other
   than git or the process probe PROBE_PROGRAMS names, macOS's /bin/ps, forks, opens a network connection, or writes,
   makes, moves, or removes anything outside the folders the run may write in or inside one it may not, so a run never
@@ -19,7 +22,8 @@ sys.path and its arguments in sys.argv, after it has:
 - noted each time the run opens, lists, or stats the fault's path, resolves a link to nothing there, or calls the
   replaced runner, so the suite knows the fault was reached.
 
-It writes the record, `{"exit": <code>, "reached": <bool>, "stopped": <reason or null>}`, and exits with the entry
+It writes the record, `{"exit": <code>, "reached": <bool>, "stopped": <reason or null>}`, with the git commands it
+started under `git` for a later git fault, and exits with the entry
 point's code, or STOPPED when the hook stopped the run. The other faults, a file that cannot be read, a directory in
 a file's place, a missing file, and a link to nothing, are the suite's to place before it starts this file.
 """
@@ -27,16 +31,19 @@ a file's place, a missing file, and a link to nothing, are the suite's to place 
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
+import re
 import runpy
 import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -89,6 +96,13 @@ WRITES = {
     "shutil.copytree": (1,),
     "shutil.move": (1,),
 }
+# The changes the full disk refuses, by the argument that names the file changed.
+REFUSED_CHANGES = {"os.rename": 1, "os.remove": 0}
+# How many characters tempfile ends a name it makes up with, the end a canary home gives its own, and a Git object's
+# name.
+MADE_UP = 8
+CANARY_HOME = re.compile(r"(?<=-)[0-9a-f]{12}(?![0-9A-Za-z])")
+OBJECT = re.compile(r"\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b")
 # The listings a run reads a folder through; an open is a read too, which the hook judges in a branch of its own.
 LISTINGS = frozenset({"os.listdir", "os.scandir"})
 WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
@@ -179,6 +193,14 @@ class Run:
         self.allow_git = not self.fault.startswith("git_")
         self.reached = False
         self.stopped: str | None = None
+        # For a later git fault: the command to fail, as spelled gives one, None to fail none; each one started, once;
+        # the folders whose change a command may follow; and the made-up part of each name in a command, with what
+        # stands for it, so two runs spell one command alike.
+        self.failing: list[str] | None = spec.get("failing")
+        self.commands: list[list[str]] = []
+        self.watched = [found for folder in spec.get("watched", ()) for found in forms(folder)]
+        self.wrote = False
+        self.made_up = {Path(spec["record"]).parent.name: "<fixture>"} if "record" in spec else {}
 
     def stop(self, reason: str) -> None:
         if self.stopped is None:
@@ -193,11 +215,32 @@ class Run:
     def touches(self, path: object) -> None:
         """Note a run that opens, lists, stats, or resolves the fault's path; a stat fault is reached only by a stat,
         which raise_on_stat notes."""
-        if self.fault == "stat_raises":
+        if self.fault in {"stat_raises", "write_fails"}:
             return
         found = key(path)
         if found is not None and within(found, self.targets):
             self.reached = True
+
+    def spelled(self, command: Any, folder: object) -> list[str]:
+        """A git command as each run spells it: whether the run had changed a watched folder before it, the folder it
+        runs in, and its words past git's own, with no made-up name or object's name."""
+        words = [os.fsdecode(folder) if isinstance(folder, (str, os.PathLike)) else "", *map(os.fsdecode, command[1:])]
+        for name, label in self.made_up.items():
+            words = [word.replace(name, label) for word in words]
+        return [
+            "after a change" if self.wrote else "",
+            *(CANARY_HOME.sub("<made>", OBJECT.sub("<object>", word)) for word in words),
+        ]
+
+    def fails(self, command: Any, folder: object) -> bool:
+        """Note a git command and say whether it is the one to fail, which fails the first time alone."""
+        spelled = self.spelled(command, folder)
+        if spelled not in self.commands:
+            self.commands.append(spelled)
+        if self.reached or spelled != self.failing:
+            return False
+        self.reached = True
+        return True
 
     def hook(self, event: str, arguments: tuple[Any, ...]) -> None:
         # Every event is judged after a stop too: a handler for every exception runs while the stop unwinds, and each
@@ -216,6 +259,7 @@ class Run:
                 mode is None and isinstance(flags, int) and flags & WRITE_FLAGS
             )
             found = key(path)
+            self.wrote = self.wrote or (bool(writes) and found is not None and within(found, self.watched))
             if writes and found is not None and found != self.null and not self.may_write(found):
                 self.stop(f"wrote outside the run's folders: {found}")
         elif event in LISTINGS:
@@ -226,8 +270,14 @@ class Run:
                 listed = key(arguments[0] if arguments and arguments[0] is not None else ".")
                 self.reached = self.reached or any(listed == key(Path(each).parent) for each in self.targets)
         elif event in WRITES:
+            if self.fault == "write_fails" and event in REFUSED_CHANGES:
+                changed = arguments[REFUSED_CHANGES[event]]
+                if not set(forms(changed)).isdisjoint(self.targets):
+                    self.reached = True
+                    raise OSError(errno.ENOSPC, "No space left on device (injected)", os.fsdecode(changed))
             for index in WRITES[event]:
                 found = key(arguments[index]) if index < len(arguments) else None
+                self.wrote = self.wrote or (found is not None and within(found, self.watched))
                 if found is not None and not self.may_write(found):
                     self.stop(f"changed a path outside the run's folders ({event}): {found}")
 
@@ -279,13 +329,55 @@ def replace_git(run: Run, repository: Path) -> None:
 
     git_client.run_bounded = runner  # type: ignore[attr-defined]  # the fault's runner, in the name the client calls
     git_client.streaming = streaming  # type: ignore[attr-defined,assignment]  # the fault's stream, which answers as Streaming does
-    replace_deployer_git(run, repository)
+    replace_deployer_git(run, repository, every_git(run))
 
 
-def replace_deployer_git(run: Run, repository: Path) -> None:
-    """Replace the deployer's tool runner for git, which deploy.py and a tool that reads a source through the deployer,
-    such as plugin_release, start through it rather than GitClient: the deployer of the repository the entry point
-    lies in, imported from that repository's root, as the entry point imports it."""
+def fail_later_git(run: Run, repository: Path) -> None:
+    """Let git run but for the command the run fails, and note each one, through the runners replace_git replaces."""
+    import bounded_process
+    import git_client
+
+    real_runner, real_streaming, real_mkdtemp = bounded_process.run_bounded, bounded_process.streaming, tempfile.mkdtemp
+
+    def runner(command: Any, timeout: float, **keywords: Any) -> Any:
+        if run.fails(command, keywords.get("cwd")):
+            return bounded_process.Finished(GIT_EXIT, b"", GIT_FAILURE)
+        return real_runner(command, timeout, **keywords)
+
+    @contextlib.contextmanager
+    def streaming(command: Any, **keywords: Any) -> Iterator[Any]:
+        if run.fails(command, keywords.get("cwd")):
+            yield FaultedStream(command, 1, times_out=False)
+        else:
+            with real_streaming(command, **keywords) as stream:
+                yield stream
+
+    def mkdtemp(*arguments: Any, **keywords: Any) -> Any:
+        made = real_mkdtemp(*arguments, **keywords)
+        name = Path(os.fsdecode(made)).name
+        run.made_up[name] = f"{name[:-MADE_UP]}<made>"
+        return made
+
+    git_client.run_bounded = runner  # type: ignore[attr-defined]  # as replace_git replaces it
+    git_client.streaming = streaming  # type: ignore[attr-defined]  # as replace_git replaces it
+    tempfile.mkdtemp = mkdtemp
+    replace_deployer_git(run, repository, run.fails)
+
+
+def every_git(run: Run) -> Callable[[Any, object], bool]:
+    """What fails every git command, noting the run reached the fault."""
+
+    def fails(command: Any, folder: object) -> bool:
+        run.reached = True
+        return True
+
+    return fails
+
+
+def replace_deployer_git(run: Run, repository: Path, fails: Callable[[Any, object], bool]) -> None:
+    """Replace the deployer's tool runner for each git command that fails, which deploy.py and a tool that reads a
+    source through the deployer, such as plugin_release, start through it rather than GitClient: the deployer of the
+    repository the entry point lies in, imported from that repository's root, as the entry point imports it."""
     if not (repository / "deployer" / "platform_support.py").is_file():
         return
     sys.path.insert(1, str(repository))
@@ -294,9 +386,8 @@ def replace_deployer_git(run: Run, repository: Path) -> None:
     real = platform_support.run_tool
 
     def run_tool(arguments: list[str], *positional: Any, **keywords: Any) -> platform_support.ToolResult:
-        if Path(arguments[0]).name.casefold() not in GIT_NAMES:
+        if Path(arguments[0]).name.casefold() not in GIT_NAMES or not fails(arguments, keywords.get("cwd")):
             return real(arguments, *positional, **keywords)
-        run.reached = True
         if run.fault == "git_timeout":
             raise platform_support.ToolTimedOut(arguments[0], keywords.get("timeout") or 1)
         reason = GIT_FAILURE.decode()
@@ -307,12 +398,17 @@ def replace_deployer_git(run: Run, repository: Path) -> None:
     platform_support.run_tool = run_tool
 
 
-def replace_gh(run: Run) -> None:
+def replace_gh(run: Run, answers: Mapping[str, str]) -> None:
+    """Replace gh's runner: a command whose last word `answers` holds succeeds with its answer, and any other fails,
+    which is the fault's own reach only under gh's."""
     import bounded_process
     import github_client
 
-    def runner(command: object, timeout: float, **_: object) -> bounded_process.Finished:
-        run.reached = True
+    def runner(command: Any, timeout: float, **_: object) -> bounded_process.Finished:
+        answer = answers.get(os.fsdecode(command[-1]))
+        if answer is not None:
+            return bounded_process.Finished(0, answer.encode(), b"")
+        run.reached = run.reached or run.fault.startswith("gh_")
         return bounded_process.Finished(1, b"", GH_FAILURE)
 
     github_client.run_bounded = runner  # type: ignore[attr-defined]  # the fault's runner, in the name the client calls
@@ -381,11 +477,15 @@ def main() -> int:
     if run.fault.startswith("git_"):
         replace_git(run, Path(spec["repository"]))
     elif run.fault.startswith("gh_"):
-        replace_gh(run)
+        replace_gh(run, {})
+    elif run.fault.startswith("later_git_"):
+        fail_later_git(run, Path(spec["repository"]))
     elif run.fault == "stat_raises":
         raise_on_stat(run)
     else:
         note_stats(run)
+    if spec.get("gh_answers") is not None:
+        replace_gh(run, spec["gh_answers"])
     # A run waits on nothing: a retry's backoff returns at once.
     time.sleep = lambda seconds: None
     socket.setdefaulttimeout(1)
@@ -403,7 +503,9 @@ def main() -> int:
         sys.stdout.flush()
         sys.stderr.flush()
     number = code if isinstance(code, int) else (0 if code is None else 1)
-    record = {"exit": number, "reached": run.reached, "stopped": run.stopped}
+    record: dict[str, Any] = {"exit": number, "reached": run.reached, "stopped": run.stopped}
+    if run.fault.startswith("later_git_"):
+        record["git"] = run.commands
     run.writable.append(key(spec["record"]) or "")
     Path(spec["record"]).write_text(json.dumps(record), encoding="utf-8")
     return number

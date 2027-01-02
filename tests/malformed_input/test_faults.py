@@ -9,7 +9,8 @@ by a symbolic link to nothing, or given a stat that raises, a file the command c
 directory's place, or held in a folder made read-only, and git exiting 128, git timing out, and gh failing; a member of
 a record of another type is the content corpus's, test_malformed_input.py's field cases. The runs themselves are the
 suites test_faults_<group>.py, one per group of faults, each judged by fault_check.py; the tests below show the harness
-stopping and judging a run.
+stopping and judging a run. The faults a command meets only after its first step are later_faults.py's, whose harness
+test_later_faults.py shows.
 """
 
 from __future__ import annotations
@@ -76,6 +77,8 @@ from fault_table import (
     READ_ONLY_FOLDER,
     STAT_RAISES,
     UNREADABLE,
+    WRITE_FAILS,
+    WRITE_FAULTS,
     Driver,
     Fixture,
     git_environment,
@@ -311,6 +314,7 @@ def could_run(driver: Driver, fault: str, path: str) -> bool:
         *(driver.inputs if fault in FILE_FAULTS else ()),
         *((driver.changes[1:] or driver.changes) if fault in CHANGE_FAULTS else ()),
         *(driver.folders if fault in FOLDER_FAULTS else ()),
+        *(driver.changes[1:] if fault in WRITE_FAULTS else ()),
     ]
     if path:
         return path in places
@@ -330,13 +334,15 @@ def test_a_change_fault_is_placed_once_at_each_file_a_driver_changes_but_the_fir
         (READ_ONLY, "{work}/a.json"),
         (READ_ONLY_FOLDER, "{work}/a.json"),
         *((fault, "{work}/c.json") for fault in CHANGE_FAULTS),
+        (WRITE_FAILS, "{work}/a.json"),
+        (WRITE_FAILS, "{work}/c.json"),
     ]
     excused = Driver(
         "tools/one.py",
         "",
         (),
         changes=("{work}/a.json", "{work}/b.json"),
-        not_run={DIRECTORY: "why", f"{READ_ONLY_FOLDER} {{work}}/b.json": "why"},
+        not_run={DIRECTORY: "why", f"{READ_ONLY_FOLDER} {{work}}/b.json": "why", WRITE_FAILS: "why"},
     )
     assert excused.runs() == [(READ_ONLY, "{work}/b.json")]
     alone = Driver("tools/one.py", "", (), changes=("{work}/a.json",))
