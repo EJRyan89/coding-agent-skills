@@ -197,6 +197,11 @@ def _lines(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def whole(period: rs.Period) -> date:
+    """A period whose report no review was recorded after covers its last day."""
+    return period.end
+
+
 class ScreeningTests(unittest.TestCase):
     def test_a_value_is_flattened_to_one_line_and_each_character_a_shell_expands_is_marked(self) -> None:
         self.assertEqual("a b ?x? ? ?", rs.screened(' a\n\t b $x" \x1b `\u2028'))
@@ -1740,15 +1745,103 @@ class StageTests(unittest.TestCase):
 
         period("2025-12-01--2025-12-24")  # eight days before 2026-01-01
         period("2026-01-01--2026-01-31")  # this period itself
-        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
         week = period("2025-12-01--2025-12-25")
-        found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        found = rs.previous_period(set_root, date(2026, 1, 1), load, whole)
         self.assertEqual((week, "2025-12-25"), (found[0], found[1]["end"]) if found else None)
         # A set folder or report it cannot stat is refused, never read as no earlier period.
         for path in (set_root, week):
             with self.subTest(path=path.name), unstatable(path), self.assertRaises(PermissionError) as raised:
-                rs.previous_period(set_root, date(2026, 1, 1), load)
+                rs.previous_period(set_root, date(2026, 1, 1), load, whole)
             self.assertEqual(str(path), raised.exception.filename)
+
+    def test_the_previous_period_is_the_one_covering_the_latest_day_within_the_week_before_this_one(self) -> None:
+        overlapping, whole_one, narrow = "2025-12-01--2026-01-31", "2025-12-05--2025-12-30", "2025-12-20--2025-12-30"
+        cases: dict[str, tuple[dict[str, str], str | None, list[str]]] = {
+            "the overlapping one covers the latest day, so no other is read": (
+                {overlapping: "2025-12-31"},
+                overlapping,
+                [overlapping],
+            ),
+            "it covers this one's first day": ({overlapping: "2026-01-01"}, whole_one, [overlapping, whole_one]),
+            "another covers a later day": ({overlapping: "2025-12-29"}, whole_one, [overlapping, whole_one]),
+            "it covers the day another does and starts first": (
+                {overlapping: "2025-12-30"},
+                overlapping,
+                [overlapping],
+            ),
+            "the wider one covers less than the narrow one": (
+                {overlapping: "2026-01-01", whole_one: "2025-12-29"},
+                narrow,
+                [overlapping, whole_one, narrow],
+            ),
+            "a period that ended within the week covers only days before it": (
+                {overlapping: "2026-01-01", whole_one: "2025-12-10", narrow: "2025-12-09"},
+                whole_one,
+                [overlapping, whole_one, narrow],
+            ),
+        }
+        for name, (days, expected, read) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                # The last one starts when this one does, so it is no earlier one whatever it covers.
+                for folder in (overlapping, whole_one, narrow, "2026-01-01--2026-01-31"):
+                    (Path(temporary) / folder).mkdir()
+                    (Path(temporary) / folder / "insights.json").write_text("{}", encoding="utf-8")
+                self.assertEqual((expected, read), self.previous_read(Path(temporary), days))
+
+    def test_an_overlapping_period_that_covers_no_day_of_the_week_before_is_no_previous_one(self) -> None:
+        overlapping = "2025-12-01--2026-01-31"
+        with tempfile.TemporaryDirectory() as temporary:
+            (Path(temporary) / overlapping).mkdir()
+            (Path(temporary) / overlapping / "insights.json").write_text("{}", encoding="utf-8")
+            for last, expected in (("2025-12-25", overlapping), ("2025-12-24", None)):
+                with self.subTest(last):
+                    found, _ = self.previous_read(Path(temporary), {overlapping: last})
+                    self.assertEqual(expected, found)
+
+    def previous_read(self, set_root: Path, covered: dict[str, str]) -> tuple[str | None, list[str]]:
+        """The folder of the period found before 2026, and those whose covered day was asked for; a period `covered`
+        does not name covers its last day."""
+        read: list[str] = []
+
+        def covers(period: rs.Period) -> date:
+            name = period.report.parent.name
+            if name not in read:
+                read.append(name)
+            return date.fromisoformat(covered[name]) if name in covered else period.end
+
+        def load(path: Path) -> dict[str, Any]:
+            start, end = path.parent.name.split("--")
+            return {
+                "start_date": start,
+                "end_date": end,
+                "category_counts": {},
+                "synthesis": None,
+                "recommendations": [],
+            }
+
+        found = rs.previous_period(set_root, date(2026, 1, 1), load, covers)
+        return (found[0].parent.name if found else None), read
+
+    def test_the_period_covering_the_latest_day_is_found_reading_none_that_cannot_cover_it(self) -> None:
+        def period(start: str, end: str) -> rs.Period:
+            return rs.Period(date.fromisoformat(start), date.fromisoformat(end), Path(end))
+
+        covers = {
+            period("2026-01-01", "2026-03-31"): date(2026, 2, 10),
+            period("2026-01-01", "2026-02-28"): date(2026, 1, 15),
+            period("2026-01-01", "2026-02-10"): date(2026, 2, 10),
+        }
+        read: list[rs.Period] = []
+
+        def day(found: rs.Period) -> date:
+            read.append(found)
+            return covers[found]
+
+        first = next(iter(covers))
+        self.assertEqual((date(2026, 2, 10), first), rs.covers_latest(list(covers)[::-1], day))
+        self.assertEqual(list(covers)[:2], read)
+        self.assertIsNone(rs.covers_latest([], day))
 
     def test_a_period_ending_on_the_start_day_is_no_previous_period(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -1768,18 +1861,20 @@ class StageTests(unittest.TestCase):
                 "recommendations": [],
             }
 
-        found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        found = rs.previous_period(set_root, date(2026, 1, 1), load, whole)
         self.assertEqual("2025-12-31", found[1]["end"] if found else None)
         (set_root / "2025-12-01--2025-12-31" / "insights.json").unlink()
-        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
 
-    def test_the_latest_period_is_the_one_ending_last_not_the_one_starting_last(self) -> None:
+    def test_the_latest_period_is_the_one_ending_last_and_of_those_the_one_starting_first(self) -> None:
         ends_last = rs.Period(date(2026, 1, 1), date(2026, 1, 31), Path("a"))
         starts_last = rs.Period(date(2026, 1, 15), date(2026, 1, 20), Path("b"))
-        ties_later_start = rs.Period(date(2026, 1, 10), date(2026, 1, 31), Path("c"))
+        narrower = rs.Period(date(2026, 1, 10), date(2026, 1, 31), Path("c"))
         self.assertEqual(ends_last, rs.latest([starts_last, ends_last]))
         self.assertEqual(ends_last, rs.latest([ends_last, starts_last]))
-        self.assertEqual(ties_later_start, rs.latest([ties_later_start, starts_last, ends_last]))
+        # A narrower report is left behind when the same last day is reported again from an earlier start.
+        self.assertEqual(ends_last, rs.latest([narrower, starts_last, ends_last]))
+        self.assertEqual(ends_last, rs.latest([ends_last, starts_last, narrower]))
         self.assertIsNone(rs.latest([]))
 
     def test_a_folder_whose_name_is_no_period_the_report_writes_is_passed_over(self) -> None:
@@ -1816,12 +1911,12 @@ class StageTests(unittest.TestCase):
                 set_root = base / str(index)
                 (set_root / name).mkdir(parents=True)
                 (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
-                self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+                self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
         # A one-day period is a period.
         (base / "day" / "2025-12-30--2025-12-30").mkdir(parents=True)
         day = base / "day" / "2025-12-30--2025-12-30" / "insights.json"
         day.write_text("{}", encoding="utf-8")
-        found = rs.previous_period(base / "day", date(2026, 1, 1), load)
+        found = rs.previous_period(base / "day", date(2026, 1, 1), load, whole)
         self.assertEqual(day, found[0] if found else None)
 
     def test_a_previous_report_hidden_for_a_while_is_found_never_taken_for_no_previous_period(self) -> None:
@@ -1844,7 +1939,7 @@ class StageTests(unittest.TestCase):
             }
 
         with hidden_for_a_moment(report, 2) as waits:
-            found = rs.previous_period(set_root, date(2026, 1, 1), load)
+            found = rs.previous_period(set_root, date(2026, 1, 1), load, whole)
         self.assertEqual(report, found[0] if found else None)
         self.assertEqual(BACK_OFF[:2], waits)
 
@@ -1856,7 +1951,7 @@ class StageTests(unittest.TestCase):
         def load(path: Path) -> dict[str, Any]:
             self.fail(f"read {path} under a set root that does not exist")
 
-        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load, whole))
 
     def test_the_recorded_periods_are_the_folders_named_for_a_period_that_hold_a_report(self) -> None:
         # The one reader of a set's periods, which `scope`, `report`'s gap, and the previous period all read.

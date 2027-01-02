@@ -43,7 +43,7 @@ import re
 import shutil
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Container, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -442,23 +442,46 @@ def recorded_periods(set_root: Path) -> list[Period]:
     return sorted(periods)
 
 
+def _rank(last: date, period: Period) -> tuple[date, int]:
+    """Orders periods by a last day, and of those with one day puts the one that starts first highest."""
+    return last, -period.start.toordinal()
+
+
 def latest(periods: Sequence[Period]) -> Period | None:
-    """The period that ends last, of those that end on the same day the one that starts last."""
-    return max(periods, key=lambda period: (period.end, period.start), default=None)
+    """The period that ends last, and of those that end on one day the one that starts first, whose range holds each
+    narrower one's."""
+    return max(periods, key=lambda period: _rank(period.end, period), default=None)
+
+
+def covers_latest(periods: Iterable[Period], covers: Callable[[Period], date]) -> tuple[date, Period] | None:
+    """The period that covers the latest day, and that day, and of those that cover one day the one that starts first;
+    None for no period. `covers` gives the last day a period covers, which is never after it ends, and is not asked of
+    a period that could not be the one."""
+    found: tuple[date, Period] | None = None
+    for period in sorted(periods, key=lambda period: _rank(period.end, period), reverse=True):
+        if found is not None and _rank(*found) >= _rank(period.end, period):
+            break
+        covered = covers(period)
+        if found is None or _rank(covered, period) > _rank(*found):
+            found = covered, period
+    return found
 
 
 def previous_period(
-    set_root: Path, start: date, load: Callable[[Path], dict[str, Any]]
+    set_root: Path, start: date, load: Callable[[Path], dict[str, Any]], covers: Callable[[Period], date]
 ) -> tuple[Path, dict[str, Any]] | None:
-    """The report for the period that ends within a week before this one starts, the latest such, of the periods
-    `recorded_periods` reads."""
-    found = latest(
-        [
-            period
-            for period in recorded_periods(set_root)
-            if period.end < start and (start - period.end).days <= ADJACENT_DAYS
-        ]
-    )
+    """The report to compare with this period's: of the periods `recorded_periods` reads that start before this one and
+    end within a week before it, the one that covers the latest day (see covers_latest). A period that ends on this
+    one's first day or later is one too when the last day it covers is within that week."""
+
+    def near(period: Period) -> bool:
+        if period.start >= start:
+            return False
+        last = period.end if period.end < start else covers(period)
+        return 0 < (start - last).days <= ADJACENT_DAYS
+
+    nearest = covers_latest([period for period in recorded_periods(set_root) if near(period)], covers)
+    found = nearest[1] if nearest else None
     if found is None:
         return None
     path = found.report
