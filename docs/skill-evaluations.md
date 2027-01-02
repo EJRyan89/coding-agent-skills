@@ -12,7 +12,8 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   path such as `review-document`, a `scenario.json` that names the document. The run writes that document into a
   folder of its own and starts the skill on its path; with a base, the folder is a throwaway git checkout where the
   base is committed and the document is an uncommitted edit of it, so only the edit is reviewed. A scenario may name
-  the document's stage, which the skill is started with as `--stage`. A document may be
+  the document's stage, which the skill is started with as `--stage`, and a re-review names the record of the
+  document's earlier review, which the skill is started with as `--prior`. A document may be
   another scenario's file, so `review-document` reviews the `review-prs` design documents without copies.
   The checkout's Git commands read hooks from the null device, which holds none. The base commit also disables
   signing, and both settings apply only to those commands. A skill's trigger scenario, `"mode": "trigger"`, holds a

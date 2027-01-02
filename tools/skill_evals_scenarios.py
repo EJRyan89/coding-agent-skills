@@ -1960,12 +1960,13 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
     stage: str | None = None
     by_name = False
     if "document" in spec:
-        if mode != "initial":
-            raise ScenarioError("a document scenario is an initial review: its mode is initial")
         document = _document(directory, spec["document"], "document")
         base = _document(directory, spec["base"], "base") if "base" in spec else None
         stage = _choice(spec["stage"], tuple(DOCUMENT_STAGES), "stage") if "stage" in spec else None
         by_name = _by_name(spec)
+        if by_name and mode != "initial":
+            # Its document's record names the checkout it was reviewed in, which here is each model's own home.
+            raise ScenarioError("a by_name document scenario is an initial review: its mode is initial")
     elif reviewer is None:
         held = _fixture_held(directory)  # a reviewer's scenario had its fixture checked in _reviewer
     prior = None
@@ -2107,8 +2108,8 @@ def document_place(scenario: Scenario, run: Path) -> Iterator[Path]:
 
 def skill_arguments(scenario: Scenario, place: Path, git: GitClient, fixture: Path | None = None) -> list[str]:
     """What the skill is started with: a fixture scenario's prepare arguments, on the fixture given when it is a
-    copy, or the path of a document scenario's document, staged in a new folder in `place` (`document_place`), and its
-    stage, if it names one."""
+    copy, or a document scenario's document, staged in a new folder in `place` (`document_place`), and its options
+    (`document_arguments`)."""
     if scenario.document is None:
         return prepare_arguments(scenario, fixture)
     if scenario.by_name:
@@ -2118,8 +2119,13 @@ def skill_arguments(scenario: Scenario, place: Path, git: GitClient, fixture: Pa
 
 def document_arguments(scenario: Scenario, document: str) -> list[str]:
     """What a document scenario starts the skill with: the document, by its staged path or, for a by-name scenario,
-    its file name alone, and its stage, if it names one."""
-    return [document] if scenario.stage is None else [document, "--stage", scenario.stage]
+    its file name alone, its stage, if it names one, and for a re-review its prior record."""
+    arguments = [document]
+    if scenario.stage is not None:
+        arguments += ["--stage", scenario.stage]
+    if scenario.prior is not None:
+        arguments += ["--prior", str(scenario.prior)]
+    return arguments
 
 
 def load_scenarios(

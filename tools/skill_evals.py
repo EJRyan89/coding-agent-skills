@@ -54,11 +54,12 @@ places fails the load.
 The scenario.json:
 
   {"skill": "<skill>", "mode": "initial" | "re-review",
-   "prior": "<prior record file in the scenario>"  (re-review only),
+   "prior": "<prior record file in the scenario>"  (re-review only; a document scenario's is the record of an earlier
+      review of its document under the same file name, which the skill is started with as --prior),
    "document": "<path>",  "base": "<path>",  "stage": "<stage>"
-      (a document scenario, initial only; base optional; stage optional, one of draft, review, and final, which the
+      (a document scenario; base optional; stage optional, one of draft, review, and final, which the
       skill is started with as --stage),
-   "by_name": true  (a document scenario with no base, started with the document's file name alone),
+   "by_name": true  (an initial document scenario with no base, started with the document's file name alone),
    "reviewer": "<reviewer>"  (a repository reviewer's scenario, whose skill is review-prs),
    "varies": true  (a scenario of any mode known to pass inconsistently on unchanged code; left out otherwise),
    "expectations": [<expectation>, ...]}
