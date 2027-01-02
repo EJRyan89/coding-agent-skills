@@ -1,7 +1,7 @@
 ---
 name: curate-agent-memory
 description: "Audit and clean up Claude Code auto-memory for a project: find stale, duplicated, or misplaced memories, move durable rules to their proper home, and apply only the changes the user approves. Use it when asked which of a project's memories are stale, out of date, or repeated, or to review, tidy, or prune them; not to save a new memory."
-argument-hint: "[repository path] [--memory-dir DIR]"
+argument-hint: "[DIR] [--memory-dir DIR]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/memory_audit.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/memory_audit.py\" *)", "Read", "Edit", "Grep", "AskUserQuestion", "Skill"]
 ---
 
@@ -13,7 +13,8 @@ Memory is for facts about the user and their work that nothing else records. Rul
 
 Everything later deletes or rewrites files, so the target must be the store Claude Code actually uses.
 
-- **Repository**: the argument, else the current Git repository root. Worktrees of one repository share a single store.
+- **Repository**: the folder the user names, else the current Git repository root. Worktrees of one repository share a single store.
+- **Options**: refuse any but `--memory-dir`, and `--repo`, which means the folder after it, by name before running anything.
 - **Memory directory**: use `--memory-dir` when given. Otherwise resolve it. The command below resolves it for the current repository; when the user named another repository, add `--repo "<repository>"`:
 
   ```bash

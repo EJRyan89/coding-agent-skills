@@ -1,13 +1,15 @@
 ---
 name: flag-review-finding
 description: "Add, list, edit, or resolve a structured code-review improvement flag. Use it when the user says a review finding was wrong, noisy, or missed something and wants that recorded."
-argument-hint: "add CATEGORY BODY [--repository owner/repo --pull N [--finding LABEL]] | list | findings --repository owner/repo --pull N | edit ID [--category CATEGORY] [--body BODY] | resolve ID RESOLUTION"
+argument-hint: "add [owner/repo#number [--finding LABEL]] CATEGORY BODY | list | findings owner/repo#number | edit ID [--category CATEGORY] [--body BODY] | resolve ID RESOLUTION"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py\" *)"]
 ---
 
 # Flag a review finding
 
 Use the configured code-review flag store through the commands below; do not edit the store, a Markdown ledger, or a review report. Each command prints one fact per line. A failure prints `FAILED <reason>` and changes nothing; show the reason. Keep each command's form: `--` before the free-text values lets one begin with `-`, and each value in a word of its own lets one hold braces. The commands pass a category, rationale, or resolution inside double quotes, where the shell changes some characters, so write each without dollar signs, backticks, backslashes, straight or curly double quotes, tabs, or line breaks, rephrasing any part that holds one, such as `5 dollars` for `$5`.
+
+The user names a pull request as `owner/repo#number` or by its URL; pass it below as `--repository` and `--pull`. The earlier form, `--repository owner/repo --pull N`, means the same: go on with it, and say once in your report that the pull request is now given as `owner/repo#number`. Refuse any option but those two, `--finding`, its older companion `--review-version`, `--category`, and `--body` by name before running anything. When the user names no job, ask whether to add a flag or list the open ones.
 
 Add a flag with a category and rationale. Where evidence is available, support the rationale with it, such as the reviewer's instructions that bear on the finding or the part of its output that shows the cause. Add a flag without evidence just the same, and never delay or refuse one to gather it. Associate the flag with a pull request and finding when it concerns one, using the full `owner/repo` identity and the finding's label, such as `v2 F002`, as the review report shows it. When neither the user nor the conversation gives the label, list the pull request's open findings and ask the user which one they mean:
 

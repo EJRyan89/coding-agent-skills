@@ -1491,6 +1491,59 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         self.assertIn('parser.error("--scope is required with --re-review and taken only with it")', pipeline)
 
+    def test_a_skill_whose_argument_was_renamed_takes_the_old_form_and_names_the_new_one(self) -> None:
+        # The agent alone sees what the user typed, so the skill's own text carries the old form to the next major
+        # release ("Arguments" in docs/adding-a-skill.md), and the script still takes the options it is passed as.
+        for name, script, parser, usage, old, new, options in (
+            (
+                "review-insights",
+                "review_insights.py",
+                "report_parser",
+                "--since DATE [--until DATE]",
+                "Two bare dates, the earlier form,",
+                "`--since DATE --until DATE`",
+                ("--start", "--end"),
+            ),
+            (
+                "flag-review-finding",
+                "flag_review_finding.py",
+                "findings",
+                "findings owner/repo#number",
+                "The earlier form, `--repository owner/repo --pull N`,",
+                "`owner/repo#number`",
+                ("--repository", "--pull"),
+            ),
+        ):
+            with self.subTest(skill=name):
+                text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
+                self.assertIn(usage, skill_frontmatter.parse(text).string("argument-hint") or "")
+                _, found, rest = text.partition(old)
+                self.assertTrue(found, "the skill says what the old form means")
+                sentence = rest.split("\n", 1)[0]
+                self.assertIn("means the same", sentence.replace("mean the same", "means the same"))
+                self.assertIn("say once in your report", sentence)
+                self.assertIn(new, sentence)
+                declared = declared_options(REPOSITORY_ROOT / "skills" / name / "scripts" / script, parser)
+                self.assertLessEqual(set(options), set(declared))
+
+    def test_a_skill_brought_to_the_argument_convention_refuses_an_option_it_does_not_take(self) -> None:
+        # An option the usage line names and this sentence does not is one the agent would refuse. So is one only the
+        # script takes, which a message of the script may have told the user to pass.
+        for name, scripts_own in (
+            ("curate-agent-memory", {"--repo"}),
+            ("flag-review-finding", {"--repository", "--pull", "--review-version"}),
+            ("github-activity-report", {"--org", "--user"}),
+            ("review-insights", {"--repository"}),
+        ):
+            with self.subTest(skill=name):
+                text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
+                usage = skill_frontmatter.parse(text).string("argument-hint") or ""
+                refusals = [line for line in text.splitlines() if "by name before running anything" in line]
+                self.assertEqual(1, len(refusals))
+                named = set(re.findall(r"--[a-z-]+", usage))
+                self.assertTrue(named, "the usage line names an option")
+                self.assertEqual(named | scripts_own, set(re.findall(r"--[a-z-]+", refusals[0])))
+
     def test_no_skill_replays_another_skills_steps(self) -> None:
         # re-review replayed "steps 2 to 5" of review-prs, so renumbering review-prs silently broke it.
         # A skill invokes another skill by name instead; it never reads that skill's SKILL.md or cites its steps.

@@ -98,20 +98,20 @@ from which the guidance text is read, and a flag store, flags.json:
   {"skill": "review-insights", "mode": "synthesis", "start": "<YYYY-MM-DD>", "end": "<YYYY-MM-DD>",
    "repository": "<owner/name>", "expectations": [<expectation>, ...]}
 
-A run copies the three into its own folder, writes there a code-review configuration naming the copies, the
-repository, and a summaries folder, gives the session that configuration and the copied flag store, and starts
-`/review-insights "<start>" "<end>" "<repository>"`; the fixture itself is never written. The session gets the reviewer
+A run copies the three into its own folder, writes there a code-review configuration naming the copies, the repository,
+and a summaries folder, gives the session that configuration and the copied flag store, and starts `/review-insights
+"<repository>" --since "<start>" --until "<end>"`; the fixture itself is never written. The session gets the reviewer
 agent a review run gets, and the synthesis agent's self-check is granted at the deployed review_insights.py's resolved
 path, as the prompt names it, in both shells; no review command is. The record judged is the one insights report the
 run's summaries folder holds, read by review-insights' own report reader, when it covers the scenario's range and
 repository and its synthesis is recorded: a run that wrote no report or more than one, or one of another range or
 repository, or whose synthesis is still pending, as when the session stops after the report, recorded no synthesis of
-the scenario's own and fails with that reason. A run counts only when each of the session's own commands
-that recorded the synthesis named claude-code as its host and was not --inline, since `synthesize` records such a
-result only once the reviewer guard claimed the synthesis role. The report keeps no trace of the guard, and the
-synthesis run is removed once its result is recorded, so the session's commands are what shows it: a session that
-recorded the synthesis through a command spelled otherwise, such as from a script file, shows none and counts for
-nothing. A run is held to the recording commands its stream shows, not to which of them recorded the synthesis.
+the scenario's own and fails with that reason. A run counts only when each of the session's own commands that recorded
+the synthesis named claude-code as its host and was not --inline, since `synthesize` records such a result only once the
+reviewer guard claimed the synthesis role. The report keeps no trace of the guard, and the synthesis run is removed once
+its result is recorded, so the session's commands are what shows it: a session that recorded the synthesis through a
+command spelled otherwise, such as from a script file, shows none and counts for nothing. A run is held to the recording
+commands its stream shows, not to which of them recorded the synthesis.
 
 Its expectations are about the synthesized recommendations, never the category and analyzer ones the report computes:
 

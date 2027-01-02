@@ -223,14 +223,14 @@ def synthesis_config(run: Path, repository: str) -> dict[str, Any]:
 
 def stage_synthesis(scenario: Scenario, run: Path) -> list[str]:
     """Copy a synthesis scenario's archive, checkout, and flag store into the run's folder, the store where the run's
-    environment names it, write the run's configuration there, and return what the skill is started with: the date
-    range and the repository. The fixture itself is never written."""
+    environment names it, write the run's configuration there, and return what the skill is started with: the
+    repository and the date range. The fixture itself is never written."""
     period, repository = synthesis_scope(scenario)
     for folder in SYNTHESIS_FOLDERS:
         shutil.copytree(scenario.directory / folder, run / folder, ignore=file_presence.sidecars)
     shutil.copyfile(scenario.directory / FLAGS, run / FLAGS)
     json_writer.write(run / SYNTHESIS_CONFIG, synthesis_config(run, repository), indent=2)
-    return [*period, repository]
+    return [repository, "--since", period[0], "--until", period[1]]
 
 
 def find_synthesis(run: Path, scenario: Scenario) -> Record:
