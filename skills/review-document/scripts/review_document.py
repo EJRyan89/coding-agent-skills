@@ -488,8 +488,8 @@ def reviewed_document(record: ReviewRecord, path: Path) -> Reviewed:
         place = reviewed_place(filed, pull)
     except ConfigurationError as exc:
         raise DocumentError(f"The prior record {path} cannot be followed: {exc}") from exc
-    for relative in patches if len(patches) == 1 and place is not None else ():
-        if reviewable_path(relative) is None:
+    for relative in patches if len(patches) == 1 else ():
+        if place is None or reviewable_path(relative) is None:
             break  # No build reviews such a path, and one holding a line break would forge a printed line.
         reviewed = Reviewed(relative, place, pull["number"])
         if pull["title"] in {reviewed.title(whole=True), reviewed.title(whole=False)}:
