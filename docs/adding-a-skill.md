@@ -87,6 +87,7 @@ A new skill follows the convention from the start. The skills written before it 
 | `--format CHOICE` | The format of what is written |
 | `--fresh` | Ignore what earlier runs recorded |
 | `--history PATH` | The file that keeps each run's results |
+| `--link URL` | The address a record points to |
 | `--memory-dir DIR` | The memory directory |
 | `--metric METRIC` | The figure to compare |
 | `--model NAME ...` | The models to run on |
@@ -104,7 +105,9 @@ A new skill follows the convention from the start. The skills written before it 
 | `--scope CHOICE` | How much a repeated review covers |
 | `--since DATE`, `--since REF` | Where the range starts, a date or a Git reference |
 | `--stage CHOICE` | The stage a document is at |
+| `--status STATUS` | Where a record stands |
 | `--team SLUG` | A team, in place of its members' names |
+| `--text TEXT` | The new words of a record |
 | `--unpin` | Replace a pinned version |
 | `--until DATE` | Where the range ends, that day included |
 

@@ -182,7 +182,8 @@ def pinned_models(root: Path) -> dict[str, str]:
 
 
 def declared_options(path: Path, parser: str) -> dict[str, dict[str, str]]:
-    """Each option `<parser>.add_argument` declares, with its keywords as source, however the call is wrapped."""
+    """Each option `<parser>.add_argument` declares, by each of its names, with its keywords as source, however the
+    call is wrapped."""
     options: dict[str, dict[str, str]] = {}
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))):
         if (
@@ -191,14 +192,11 @@ def declared_options(path: Path, parser: str) -> dict[str, dict[str, str]]:
             and node.func.attr == "add_argument"
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == parser
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
         ):
             # A keyword without a name is a ** unpacking, which names no option setting.
-            options[node.args[0].value] = {
-                keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords if keyword.arg is not None
-            }
+            keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords if keyword.arg is not None}
+            names = [name.value for name in node.args if isinstance(name, ast.Constant) and isinstance(name.value, str)]
+            options |= dict.fromkeys(names, keywords)
     return options
 
 
@@ -1077,7 +1075,7 @@ class CrossSkillContractTests(unittest.TestCase):
                 self.assertEqual(sorted(COMPUTED_DASHBOARD_STATES), sorted(named))
 
     def test_a_computed_state_list_is_read_from_its_one_line(self) -> None:
-        line = "- `dashboard.status_overrides`: `on hold`, not a computed state (`drafts` or `stale`); see `--remove`."
+        line = "- `dashboard.status_overrides`: `on hold`, not a computed state (`drafts` or `stale`); see `--exclude`."
         self.assertEqual(["drafts", "stale"], computed_states_named(f"intro `drafts`\n{line}\nafter `missing`"))
         for text in ("no such line", f"{line}\n{line}"):
             with self.subTest(text=text), self.assertRaises(AssertionError):
@@ -1600,6 +1598,15 @@ class CrossSkillContractTests(unittest.TestCase):
                 "`owner/repo#number`",
                 ("--repository", "--pull"),
             ),
+            (
+                "update-pr-dashboard",
+                "skills/update-pr-dashboard/scripts/dashboard_pipeline.py",
+                "update_parser",
+                "[--exclude owner/repo#number ...]",
+                "The earlier form, `--remove owner/repo#number`,",
+                "`--exclude owner/repo#number`",
+                ("--exclude", "--remove"),
+            ),
         ):
             with self.subTest(skill=name):
                 text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")
@@ -1629,6 +1636,7 @@ class CrossSkillContractTests(unittest.TestCase):
             # `--inline` the agent mostly adds itself, and a user asks for it in words.
             ("review-prs", {"--repository", "--inline", "--pull", "--re-review"}),
             ("update-coding-agent-skills", set()),
+            ("update-pr-dashboard", {"--repository", "--remove"}),
         ):
             with self.subTest(skill=name):
                 text = (REPOSITORY_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8-sig")

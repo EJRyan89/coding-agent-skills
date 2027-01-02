@@ -1907,14 +1907,14 @@ class UpdateTests(TrackerPipelineFixture):
             "| Changes Requested | 1M open, 1S unverified (1 flagged) · 1 new, 1 addressed since your review |", row
         )
 
-    def test_remove_drops_one_row_and_no_candidates_without_the_flag(self) -> None:
+    def test_exclude_drops_one_row_and_no_candidates_without_the_flag(self) -> None:
         self.collect()
-        code, out, err = self.run_main("update", "--input", str(self.input), "--remove", "Example/One#1")
+        code, out, err = self.run_main("update", "--input", str(self.input), "--exclude", "Example/One#1")
         self.assertEqual(0, code, err)
         self.assertEqual([f"UPDATED {self.dashboard} rows=3", "GITHUB_CALLS 3"], out.splitlines())
         self.assertNotIn("example/one/pull/1)", self.dashboard.read_text(encoding="utf-8"))
 
-    def test_a_removal_naming_no_tracked_pull_request_is_refused_before_github_is_asked(self) -> None:
+    def test_an_exclusion_naming_no_tracked_pull_request_is_refused_before_github_is_asked(self) -> None:
         self.collect()
         before = self.dashboard.read_bytes()
         reason = (
@@ -1930,13 +1930,13 @@ class UpdateTests(TrackerPipelineFixture):
             with self.subTest(key=key):
                 calls = len(self.github.calls)
                 code, out, err = self.run_main(
-                    "update", "--input", str(self.input), "--remove", "example/one#1", "--remove", key
+                    "update", "--input", str(self.input), "--exclude", "example/one#1", "--exclude", key
                 )
-                expected = f"FAILED Removal {key.lower()} {reason}"
+                expected = f"FAILED Excluded pull request {key.lower()} {reason}"
                 self.assertEqual((1, "", [expected]), (code, err, out.splitlines()))
                 self.assertEqual(calls, len(self.github.calls), "GitHub is asked nothing")
                 self.assertEqual(before, self.dashboard.read_bytes())
-        code, out, err = self.run_main("update", "--input", str(self.input), "--remove", "example/one#1")
+        code, out, err = self.run_main("update", "--input", str(self.input), "--exclude", "example/one#1")
         self.assertEqual(0, code, err)
         self.assertNotIn("example/one/pull/1)", self.dashboard.read_text(encoding="utf-8"))
 
@@ -1948,16 +1948,18 @@ class UpdateTests(TrackerPipelineFixture):
         other = self.root / "other name.md"
         os.link(self.dashboard, other)
         calls = len(self.github.calls)
-        code, out, err = self.run_main("update", "--input", str(self.input), "--remove", "example/one#4")
+        code, out, err = self.run_main("update", "--input", str(self.input), "--exclude", "example/one#4")
         self.assertEqual((1, ""), (code, err))
         self.assertTrue(out.startswith(f"FAILED {self.dashboard} has another hard link"), out)
         self.assertEqual([], self.github.calls[calls:])
         other.unlink()
-        # A removal naming no tracked pull request needs the user, so only the login lookup runs before it.
+        # An exclusion naming no tracked pull request needs the user, so only the login lookup runs before it.
         calls = len(self.github.calls)
-        code, out, err = self.run_main("update", "--input", str(self.input), "--remove", "example/one#4")
+        code, out, err = self.run_main("update", "--input", str(self.input), "--exclude", "example/one#4")
         self.assertEqual((1, ""), (code, err))
-        self.assertTrue(out.startswith("FAILED Removal example/one#4 names no collected pull request"), out)
+        self.assertTrue(
+            out.startswith("FAILED Excluded pull request example/one#4 names no collected pull request"), out
+        )
         self.assertEqual([["gh", "api", "user"]], self.github.calls[calls:])
         self.assertEqual(before, self.dashboard.read_bytes())
         self.assertFalse(self.record.exists())
@@ -2640,7 +2642,9 @@ class ConfigurationChangedByAnotherRunTests(TrackerPipelineFixture):
 
 
 class LinkedLocksFolderTests(TrackerPipelineFixture):
-    def test_each_command_that_changes_the_configuration_judges_where_a_linked_locks_folder_leads(self) -> None:
+    def test_each_command_that_changes_a_file_beside_the_configuration_judges_where_a_linked_locks_folder_leads(
+        self,
+    ) -> None:
         tp.tracker_record_path(self.config_path).write_text(
             json.dumps({"schema_version": 1, "pulls": ["example/one#1"]}), encoding="utf-8"
         )
@@ -2648,6 +2652,7 @@ class LinkedLocksFolderTests(TrackerPipelineFixture):
             ("override", "--set", "example/one#1=blocked"),
             ("repository", "--add", "example/three"),
             ("repository", "--ignore", "other/*"),
+            ("item", "add", "--", "One"),
         ):
 
             def run(arguments: tuple[str, ...] = arguments) -> str:
@@ -2672,13 +2677,14 @@ class LinkedLocksFolderTests(TrackerPipelineFixture):
 
 class ConfigurationInsideASkillsDirectoryTests(TrackerPipelineFixture):
     """A configuration named inside a skills directory, the running skills' own or one the deployer owns, which
-    `override`, `repository`, and `update` would rewrite or write the tracker record beside: each refuses it before
-    reading or locking anything, as `review_config.py write` refuses one, leaving that skill as it was."""
+    `override`, `repository`, `item`, and `update` would rewrite or write a file of theirs beside: each refuses it
+    before reading or locking anything, as `review_config.py write` refuses one, leaving that skill as it was."""
 
     COMMANDS: ClassVar[dict[str, tuple[str, ...]]] = {
         "override --set": ("override", "--set", "example/one#1=blocked"),
         "repository --add": ("repository", "--add", "example/three"),
         "repository --ignore": ("repository", "--ignore", "other/*"),
+        "item add": ("item", "add", "--", "One"),
         "update": ("update", "--input", "tracker input.json"),
     }
 

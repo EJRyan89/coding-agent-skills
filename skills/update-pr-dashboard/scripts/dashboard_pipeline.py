@@ -11,6 +11,9 @@
              before it is written; a set must name a pull request that record holds, and the listing marks each override
              it does not hold or that pins no row, but it reads nothing from GitHub, so a closed pull request's override
              clears like any other, as does any key the configuration loads
+    item     add, list, edit, or remove an item the user asked the dashboard to hold, each with a status, in a file
+             beside the configuration, and show the change at once in the dashboard's owned section, asking GitHub
+             nothing and leaving the pull request rows as they were; text follows -- after the options
     repository
              add a repository to the configuration and to a repository set, by default the one `collect` reads, or
              mute or unmute a repository or pattern `collect` names as untracked, validating the whole configuration
@@ -44,7 +47,7 @@ import argparse
 import copy
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from skill_roots import sibling_scripts
@@ -55,7 +58,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import calendar_date
 import json_writer
 from atomic_file import read_refusals, refuse_unwritable, while_refused
-from flat_text import flat_text, single_line
+from dashboard_items import (
+    STATUS_TO_DO,
+    ItemError,
+    add_item,
+    edit_item,
+    is_configuration,
+    read_items,
+    remove_items,
+)
+from flat_text import fact_line, flat_text, single_line
 from github_client import GitHubError
 from path_containment import resolved_path
 from path_keys import opens_as
@@ -98,6 +110,7 @@ from update_pr_dashboard import (
     ComparisonFailures,
     Row,
     TrackerError,
+    change_items,
     is_pull_key,
     normalize_overrides,
     normalize_pull_keys,
@@ -113,8 +126,8 @@ from update_pr_dashboard import (
 
 # Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for the skill.
 WRITES_OUTSIDE_WORKSPACE = (
-    "the code-review configuration and its lock, in the home folder, and the dashboard file and its record, where it "
-    "names them"
+    "the code-review configuration, its lock, and the dashboard's tracked items, in the home folder, and the dashboard "
+    "file and its record, where it names them"
 )
 # One query per page of 50 open pull requests. A pull request with more than 100 review requests has that connection
 # read again, whole, by `CONNECTION_QUERIES`, so no item is tracked from partial data. The user's latest review is read
@@ -236,6 +249,8 @@ GENERIC_REPOSITORY_ENTRY: dict[str, Any] = {
 GHOST_LOGIN = "ghost"
 # The record beside the configuration; the default configuration, named `DEFAULT_CONFIG_NAME`, keeps this plain name.
 TRACKER_RECORD = "tracker.json"
+# The user's tracked items beside the configuration, named by the same rule.
+TRACKED_ITEMS = "items.json"
 # The suffix of a configuration whose record drops it, `<name>.tracker.json`; any other name keeps its whole name.
 CONFIG_SUFFIX = ".json"
 # Whether a repository's first commit is its second commit or an ancestor of it; None when that cannot be told.
@@ -250,6 +265,7 @@ EXPECTED_ERRORS = (
     CollectionError,
     json_writer.JsonWriteRefused,
     TrackerError,
+    ItemError,
     ConfigurationError,
     GitHubError,
     ArchiveError,
@@ -266,6 +282,7 @@ class Services:
 
     github: GitHubClient = field(default_factory=GitHubClient)
     flags_path: Callable[[], Path] = default_flags_path
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
 
 def configured_login(config: dict[str, Any], github: GitHubClient) -> str:
@@ -712,6 +729,7 @@ def update(
         removals=removals or [],
         config_path=str(config_path),
         record=record,
+        items_file=tracked_items_path(config_path),
     )
     pins, duplicates = read_overrides(config["dashboard"]["status_overrides"])
     return Update(
@@ -724,21 +742,32 @@ def update(
 
 
 def tracker_record_path(config_path: Path) -> Path:
-    """Where `update` records the pull requests the tracker holds, the one derivation every command reads it by: beside
-    the file the configuration path leads to, through any link, so a configuration reached through a link in another
-    folder has the record `update` wrote. It is named after that file as its folder opens it: `tracker.json` for the
-    file `DEFAULT_CONFIG_NAME` opens, `<name>.tracker.json` for the file `<name>.json` opens, and the whole file name
-    followed by `-tracker.json` for any other, so no two files in one folder share a record, whatever their suffixes.
-    `opens_as` asks the folder, so a name given in another case than the folder stores, such as `config.JSON`, has the
-    record of the file it opens where the folder folds case, unless that file has a second hard link, which `opens_as`
-    never takes for the name it opens, and one of its own where the folder does not fold case."""
+    """Where `update` records the pull requests the tracker holds, the one derivation every command reads it by: the
+    file `_beside_configuration` names `tracker.json`."""
+    return _beside_configuration(config_path, TRACKER_RECORD)
+
+
+def tracked_items_path(config_path: Path) -> Path:
+    """Where the user's tracked items are kept: the file `_beside_configuration` names `items.json`."""
+    return _beside_configuration(config_path, TRACKED_ITEMS)
+
+
+def _beside_configuration(config_path: Path, file_name: str) -> Path:
+    """A configuration's own `file_name`: beside the file the configuration path leads to, through any link, so a
+    configuration reached through a link in another folder has the files every other path to it has. It is named after
+    that file as its folder opens it: `file_name` for the file `DEFAULT_CONFIG_NAME` opens, `<name>.<file_name>` for the
+    file `<name>.json` opens, and the whole configuration file name followed by `-<file_name>` for any other, so no two
+    configurations in one folder share a file, whatever their suffixes. `opens_as` asks the folder, so a name given in
+    another case than the folder stores, such as `config.JSON`, has the files of the one it opens where the folder
+    folds case, unless that one has a second hard link, which `opens_as` never takes for the name it opens, and files
+    of its own where the folder does not fold case."""
     resolved = resolved_path(config_path)
     if opens_as(resolved, DEFAULT_CONFIG_NAME):
-        name = TRACKER_RECORD
+        name = file_name
     elif opens_as(resolved, f"{resolved.stem}{CONFIG_SUFFIX}"):
-        name = f"{resolved.stem}.{TRACKER_RECORD}"
+        name = f"{resolved.stem}.{file_name}"
     else:
-        name = f"{resolved.name}-{TRACKER_RECORD}"
+        name = f"{resolved.name}-{file_name}"
     return resolved.parent / name
 
 
@@ -755,21 +784,12 @@ def read_tracker_record(record: Path) -> dict[str, Any] | None:
     try:
         return validate_tracker_record(value)
     except TrackerError:
-        if not _is_configuration(value):
+        if not is_configuration(value):
             raise
     raise TrackerError(
         f"{record} holds a code-review configuration, not a tracker record: a configuration sits at the tracker "
         "record path; rename that configuration"
     )
-
-
-def _is_configuration(value: Any) -> bool:
-    """Whether `value` is a valid code-review configuration, which no tracker record is."""
-    try:
-        validate_config(value)
-    except ConfigurationError:
-        return False
-    return True
 
 
 def held_pulls(config_path: Path) -> set[str] | None:
@@ -1017,8 +1037,7 @@ def review_arguments(
     return arguments + (["--scope", scope] if scope is not None else []), []
 
 
-def main(arguments: list[str] | None = None, services: Services | None = None) -> int:
-    services = services or Services()
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, help="defaults to CODE_REVIEW_CONFIG or the standard config path")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1029,7 +1048,15 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     collect_parser.add_argument("--output", type=Path, help="input file; defaults to a new temporary directory")
     update_parser = commands.add_parser("update")
     update_parser.add_argument("--input", required=True, type=Path)
-    update_parser.add_argument("--remove", action="append", default=[], help="owner/repo#number; repeatable")
+    update_parser.add_argument(
+        "--exclude",
+        "--remove",
+        action="append",
+        default=[],
+        dest="exclusions",
+        metavar="OWNER/REPO#N",
+        help="a pull request this update leaves out; repeatable; --remove is the earlier name",
+    )
     update_parser.add_argument("--candidates", action="store_true", help="list missing or stale AI reviews")
     override_parser = commands.add_parser("override")
     override_parser.add_argument(
@@ -1043,16 +1070,8 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
         metavar="OWNER/REPO#N",
         help="repeatable; join a key that starts with - as --clear=KEY",
     )
-    repository_parser = commands.add_parser("repository")
-    change = repository_parser.add_mutually_exclusive_group(required=True)
-    change.add_argument("--add", action="append", dest="additions", metavar="OWNER/REPO", help="repeatable")
-    change.add_argument(
-        "--ignore", action="append", dest="ignores", metavar="OWNER/REPO", help="a repository or pattern; repeatable"
-    )
-    change.add_argument(
-        "--unignore", action="append", dest="unignores", metavar="OWNER/REPO", help="an ignored entry; repeatable"
-    )
-    repository_parser.add_argument("--repository-set", help="defaults to the set collect reads without a scope")
+    _add_item_parsers(commands.add_parser("item"))
+    _add_repository_parser(commands.add_parser("repository"))
     arguments_parser = commands.add_parser("review-arguments")
     arguments_parser.add_argument(
         "--confirm",
@@ -1065,12 +1084,50 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     arguments_parser.add_argument(
         "--scope", choices=RE_REVIEW_SCOPES, help="how review-prs re-reviews the stale ones; taken only when one is"
     )
+    return parser
+
+
+def _add_item_parsers(item_parser: argparse.ArgumentParser) -> None:
+    """Each change to an item as a command of its own, its free text a positional that may follow `--`."""
+    changes = item_parser.add_subparsers(dest="change", required=True)
+    status = "to do, in progress, finished, or one of the user's own"
+    add = changes.add_parser("add")
+    add.add_argument("--link", metavar="URL", help="an https:// address")
+    add.add_argument("--status", default=STATUS_TO_DO, help=f"{status}; defaults to {STATUS_TO_DO}")
+    add.add_argument("text")
+    changes.add_parser("list")
+    edit = changes.add_parser("edit")
+    edit.add_argument("--link", metavar="URL", help="an https:// address, or none to take the link away")
+    edit.add_argument("--status", help=status)
+    edit.add_argument("item_id", metavar="ID")
+    edit.add_argument("text", nargs="?", help="a new text; without one the item keeps its own")
+    remove = changes.add_parser("remove")
+    remove.add_argument("item_ids", nargs="+", metavar="ID")
+
+
+def _add_repository_parser(repository_parser: argparse.ArgumentParser) -> None:
+    change = repository_parser.add_mutually_exclusive_group(required=True)
+    change.add_argument("--add", action="append", dest="additions", metavar="OWNER/REPO", help="repeatable")
+    change.add_argument(
+        "--ignore", action="append", dest="ignores", metavar="OWNER/REPO", help="a repository or pattern; repeatable"
+    )
+    change.add_argument(
+        "--unignore", action="append", dest="unignores", metavar="OWNER/REPO", help="an ignored entry; repeatable"
+    )
+    repository_parser.add_argument("--repository-set", help="defaults to the set collect reads without a scope")
+
+
+def main(arguments: list[str] | None = None, services: Services | None = None) -> int:
+    services = services or Services()
+    parser = build_parser()
     args = parser.parse_args(arguments)
     if args.command == "repository" and args.repository_set is not None and args.additions is None:
-        repository_parser.error("--repository-set is taken only with --add")
+        parser.error("--repository-set is taken only with --add")
     try:
         if args.command == "override":
             return _override(args.sets, args.clears, args.config)
+        if args.command == "item":
+            return _item(args, services)
         if args.command == "review-arguments":
             return _review_arguments(args.confirmed, args.scope, args.config)
         if args.command == "repository" and args.additions is None:
@@ -1079,20 +1136,7 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
             return _repository(args.additions, args.repository_set, args.config)
         if args.command == "collect":
             return _collect(args, services)
-        calls = services.github.call_count
-        result = update(args.input, removals=args.remove, config_path=args.config, services=services)
-        print(single_line(f"UPDATED {result.dashboard} rows={len(result.rows)}"))
-        print(single_line(f"GITHUB_CALLS {services.github.call_count - calls}"))
-        for key in result.stale:
-            print(single_line(f"STALE_SINCE_LAST_UPDATE {key}"))
-        for key in result.unmatchable:
-            print(single_line(f"OVERRIDE_UNMATCHABLE {key}"))
-        for key in result.duplicates:
-            print(single_line(f"OVERRIDE_DUPLICATE {key}"))
-        if args.candidates:
-            for candidate in review_candidates(result.rows):
-                print(single_line(f"CANDIDATE {candidate['status']} {candidate['repository']}#{candidate['number']}"))
-        return 0
+        return _update(args, services)
     except ComparisonFailures as exc:
         for failure in exc.failures:
             print(single_line(f"PULL_FAILED {failure.pull} {flat_text(failure.reason)}"))
@@ -1101,6 +1145,23 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     except EXPECTED_ERRORS as exc:
         print(f"FAILED {flat_text(str(exc))}")
         return 1
+
+
+def _update(args: argparse.Namespace, services: Services) -> int:
+    calls = services.github.call_count
+    result = update(args.input, removals=args.exclusions, config_path=args.config, services=services)
+    print(single_line(f"UPDATED {result.dashboard} rows={len(result.rows)}"))
+    print(single_line(f"GITHUB_CALLS {services.github.call_count - calls}"))
+    for key in result.stale:
+        print(single_line(f"STALE_SINCE_LAST_UPDATE {key}"))
+    for key in result.unmatchable:
+        print(single_line(f"OVERRIDE_UNMATCHABLE {key}"))
+    for key in result.duplicates:
+        print(single_line(f"OVERRIDE_DUPLICATE {key}"))
+    if args.candidates:
+        for candidate in review_candidates(result.rows):
+            print(single_line(f"CANDIDATE {candidate['status']} {candidate['repository']}#{candidate['number']}"))
+    return 0
 
 
 def _collect(args: argparse.Namespace, services: Services) -> int:
@@ -1161,6 +1222,45 @@ def _override(sets: list[str], clears: list[str], config_path: Path | None) -> i
         for line in [f"CLEARED {raw_key}" for raw_key in removed[key]] if change is None else [f"SET {key} {change}"]:
             print(single_line(line))
     print(single_line(f"WROTE {path}"))
+    return 0
+
+
+def _item(args: argparse.Namespace, services: Services) -> int:
+    config_path = resolved_path(args.config or default_config_path())
+    if args.change == "list":
+        load_config(config_path)  # A mistyped configuration is refused, never read as one with no items.
+        items = read_items(tracked_items_path(config_path))["items"]
+        for item in items:
+            fields = (item[name] for name in ("id", "status", "added", "changed"))
+            print(fact_line("ITEM", *fields, item["link"] or "-", item["text"]))
+        print(single_line(f"ITEMS {len(items)}"))
+        return 0
+    refuse_configuration_in_skills_directory(config_path)
+    config = load_config(config_path)
+    dashboard = Path(config["dashboard_file"])
+
+    def change(held: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """The changed items, and the line each item it changed is named on."""
+        if args.change == "remove":
+            held, removed = remove_items(held, args.item_ids)
+            return held, [f"REMOVED_ITEM {item['id']} {flat_text(item['text'])}" for item in removed]
+        now, link, status = services.now(), args.link, args.status
+        if args.change == "add":
+            held, item = add_item(held, args.text, status=status, link=link, now=now)
+            return held, [f"ADDED_ITEM {item['id']}"]
+        held, item = edit_item(held, args.item_id, text=args.text, status=status, link=link, now=now)
+        return held, [f"EDITED_ITEM {item['id']}"]
+
+    lines = change_items(
+        tracked_items_path(config_path),
+        dashboard,
+        tracker_record_path(config_path),
+        change,
+        start_marker=config["dashboard"]["start_marker"],
+        end_marker=config["dashboard"]["end_marker"],
+    )
+    for line in [*lines, f"WROTE {dashboard}"]:
+        print(single_line(line))
     return 0
 
 

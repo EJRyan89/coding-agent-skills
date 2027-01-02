@@ -861,6 +861,10 @@ def confirmation(command: str) -> Driver:
 INSIGHTS = "skills/review-insights/scripts/review_insights.py"
 DASHBOARD = "skills/update-pr-dashboard/scripts/dashboard_pipeline.py"
 TRACKER = f"{CODE_REVIEW}/tracker.json"
+TRACKED_ITEMS = f"{CODE_REVIEW}/items.json"
+TRACKER_LOCK = f"{CODE_REVIEW}/.locks/tracker.json.lock"
+# The tracked items' absent case, which dashboard_items.read_items documents.
+NO_ITEMS = "no items file is one no item was added to, as dashboard_items.read_items documents"
 REVIEW_RECORD = "{root}/archive/owner/repo/pulls/7/review.json"
 INSIGHTS_REPORT = "{root}/summary/both/2026-01-01--2026-01-31/insights.json"
 INSIGHTS_MARKDOWN = INSIGHTS_REPORT.replace(".json", ".md")
@@ -869,6 +873,8 @@ SYNTHESIS_CONTEXT = INSIGHTS_REPORT.replace("insights.json", "synthesis-context.
 SYNTHESIS_INPUT = INSIGHTS_REPORT.replace("insights.json", "synthesis-input.jsonl")
 SYNTHESIS_RESULT = "{root}/synthesis-result.json"
 DASHBOARD_FILE = "{root}/dashboard.md"
+# The dashboard the item commands change, in a folder of its own, so the harness can make that folder read-only.
+ITEM_DASHBOARD = "{root}/board/dashboard.md"
 TRACKER_INPUT = "{root}/tracker-input.json"
 REPORT_ARGUMENTS = ("report", "--start", "2026-01-01", "--end", "2026-01-31")
 SUMMARY = "{root}/summary"
@@ -997,7 +1003,7 @@ def synthesized(fixture: Fixture) -> None:
 
 def dashboard_fixture(fixture: Fixture) -> None:
     """The configuration, an empty archive and flag store, a dashboard with its markers, a tracker record holding
-    owner/repo#1 with a missing review, and a collected input holding no pull request."""
+    owner/repo#1 with a missing review, an items file holding T1, and a collected input holding no pull request."""
     code_review_config(fixture)
     code_review = fixture.home / ".coding-agent-skills" / "code-review"
     (code_review / "flags.json").write_text(
@@ -1013,11 +1019,39 @@ def dashboard_fixture(fixture: Fixture) -> None:
         ),
         encoding="utf-8",
     )
+    item = {
+        "id": "T1",
+        "text": "Write the notes",
+        "link": None,
+        "status": "to do",
+        "added": "2026-01-02T03:04:05Z",
+        "changed": "2026-01-02T03:04:05Z",
+    }
+    (code_review / "items.json").write_text(
+        json.dumps({"schema_version": 1, "next_id": 2, "items": [item]}), encoding="utf-8"
+    )
     (fixture.root / "archive").mkdir()
     (fixture.root / "dashboard.md").write_text(
         "# Dashboard\n\n<!-- code-review-pr-tracker:start -->\n<!-- code-review-pr-tracker:end -->\n", encoding="utf-8"
     )
     (fixture.root / "tracker-input.json").write_text("[]\n", encoding="utf-8")
+
+
+def items_fixture(fixture: Fixture) -> None:
+    """dashboard_fixture's files, with a dashboard in a folder of its own that shows T1, and the locks folder that
+    writing the configuration made."""
+    dashboard_fixture(fixture)
+    code_review = fixture.home / ".coding-agent-skills" / "code-review"
+    (code_review / ".locks").mkdir()
+    dashboard = fixture.root / "board" / "dashboard.md"
+    dashboard.parent.mkdir()
+    (fixture.root / "dashboard.md").rename(dashboard)
+    shown = "<!-- code-review-pr-tracker:items:start -->\nWrite the notes\n<!-- code-review-pr-tracker:items:end -->\n"
+    end = "<!-- code-review-pr-tracker:end -->"
+    dashboard.write_text(dashboard.read_text(encoding="utf-8").replace(end, shown + end), encoding="utf-8")
+    config_path = code_review / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config_path.write_text(json.dumps({**config, "dashboard_file": str(dashboard)}), encoding="utf-8")
 
 
 DRIVERS: list[Driver] = [
@@ -1917,7 +1951,8 @@ DRIVERS: list[Driver] = [
         "update",
         ("update", "--input", TRACKER_INPUT),
         prepare=dashboard_fixture,
-        inputs=(TRACKER_INPUT, CONFIG, DASHBOARD_FILE),
+        inputs=(TRACKER_INPUT, CONFIG, DASHBOARD_FILE, TRACKED_ITEMS),
+        not_run={f"{MISSING} {TRACKED_ITEMS}": NO_ITEMS + ", so the update shows none"},
         outputs=(DASHBOARD_FILE,),
     ),
     Driver(
@@ -1949,6 +1984,34 @@ DRIVERS: list[Driver] = [
         changes=(CONFIG,),
         folders=(CODE_REVIEW, CONFIG_LOCK),
     ),
+    *(
+        Driver(
+            DASHBOARD,
+            arguments[0],
+            ("item", *arguments),
+            prepare=items_fixture,
+            inputs=(CONFIG, ITEM_DASHBOARD, TRACKED_ITEMS),
+            not_run={f"{MISSING} {TRACKED_ITEMS}": NO_ITEMS + without},
+            handed_to_writer=(TRACKED_ITEMS,),
+            outputs=(ITEM_DASHBOARD,),
+            changes=(TRACKED_ITEMS, ITEM_DASHBOARD),
+            folders=(CODE_REVIEW, TRACKER_LOCK),
+        )
+        for arguments, without in (
+            (("add", "--", "Read the design"), ", which add starts with its first item"),
+            (("edit", "--status", "finished", "--", "T1"), ", so it holds no item to edit"),
+            (("remove", "--", "T1"), ", so it holds no item to remove"),
+        )
+    ),
+    Driver(
+        DASHBOARD,
+        "list",
+        ("item", "list"),
+        prepare=dashboard_fixture,
+        inputs=(CONFIG, TRACKED_ITEMS),
+        not_run={f"{MISSING} {TRACKED_ITEMS}": NO_ITEMS + ", which list prints as ITEMS 0"},
+        folders=(CODE_REVIEW,),
+    ),
     Driver(
         DASHBOARD,
         "repository",
@@ -1968,6 +2031,7 @@ DRIVERS: list[Driver] = [
     ),
 ]
 NOT_RUN: dict[str, str] = {
+    f"{DASHBOARD} item": "does nothing by itself: it takes add, list, edit, or remove, each driven by that name",
     f"{SKILL_INVENTORY} report": "reads no file: it makes a new folder under the temporary directory that "
     "private_folder judges, which test_private_folder.py holds, and names a path in it; test_audit_findings.py holds "
     "the folder it makes",
