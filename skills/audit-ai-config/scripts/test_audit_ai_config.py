@@ -8123,6 +8123,124 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     settings_rows(settings),
                 )
 
+    def session_start_mcp_tool(self, **group: Any) -> list[tuple[str, str]]:
+        """The problems of a SessionStart matcher group that holds one mcp_tool hook and the fields of `group`."""
+        hook = {"type": "mcp_tool", "server": "s", "tool": "t", "timeout": 5}
+        return audit.hook_problems(audit.CLAUDE_HOOKS, {"SessionStart": [{**group, "hooks": [hook]}]})
+
+    def session_start_warning(self, runs: str) -> list[tuple[str, str]]:
+        """The one warning on such a hook, whose words on when it runs are `runs`."""
+        return [
+            (
+                "WARNING",
+                "Hook on 'SessionStart': Claude Code skips an mcp_tool hook when the session starts, continues, or "
+                f"resumes, since the session's MCP servers are not yet available, and runs it only after {runs} "
+                "use a command hook for what the session needs at launch",
+            )
+        ]
+
+    # The hooks page's matcher table: SessionStart's matcher filters how the session started, startup, resume, clear,
+    # compact, or fork; and "When SessionStart fires again later in the session, after /clear or a compaction, its
+    # mcp_tool hooks run." "Matcher patterns": "*", "", or no matcher matches all; one of letters, digits, _, -, spaces,
+    # commas, and | alone is an exact string or a list of them; any other is an unanchored regular expression.
+    def test_an_mcp_tool_hook_whose_matcher_takes_in_only_clear_and_compact_draws_no_finding(self) -> None:
+        for matcher in (
+            *("clear", "compact", "clear|compact", "compact,clear", "clear | compact", " clear , compact ", "clear|"),
+            *("clear|Bash", "^clear$", "^(clear|compact)$", "^(?:clear|compact)$", "^clear$|^compact$", "(clear)"),
+            *("^c", "^cl", "act$", "clear.*", ".*clear", "^.*clear.*$", "^(clear|compact)", "^compact|clear$", "(c.*)"),
+        ):
+            with self.subTest(matcher=matcher):
+                self.assertEqual([], self.session_start_mcp_tool(matcher=matcher))
+
+    def test_an_mcp_tool_hook_whose_matcher_takes_in_a_launch_is_told_when_it_runs(self) -> None:
+        both = "/clear or a compaction;"
+        self.assertEqual(self.session_start_warning(both), self.session_start_mcp_tool())
+        for matcher, runs in (
+            *((every, both) for every in ("", "*", ".*", "^", "^.*$", "(.*)", "startup|resume|clear|compact|fork")),
+            ("startup|clear|compact", both),
+            ("^(resume|clear|compact)$", both),
+            ("startup|clear", "/clear;"),
+            ("clear, resume", "/clear;"),
+            ("^(fork|clear)$", "/clear;"),
+            ("startup|compact", "a compaction;"),
+            ("t$|^resume", "a compaction;"),
+        ):
+            with self.subTest(matcher=matcher):
+                self.assertEqual(self.session_start_warning(runs), self.session_start_mcp_tool(matcher=matcher))
+
+    def test_an_mcp_tool_hook_whose_matcher_leaves_out_clear_and_compact_is_told_so(self) -> None:
+        for matcher in (
+            *("startup", "resume", "fork", "startup|resume", "startup, resume", "^startup$", "^(startup|resume)$"),
+            # An exact string takes in no value it is only a part of, and a name the event does not give takes in none.
+            *("c", "clea", "Clear", "Bash", "|", "^lear", "clea$", "start.*"),
+        ):
+            with self.subTest(matcher=matcher):
+                self.assertEqual(
+                    self.session_start_warning(f"/clear or a compaction, which the matcher {matcher!r} leaves out;"),
+                    self.session_start_mcp_tool(matcher=matcher),
+                )
+
+    def test_an_mcp_tool_hook_whose_matcher_the_audit_does_not_read_is_told_what_to_check(self) -> None:
+        for matcher in (
+            *(
+                "(?!startup).*",
+                "^[c]",
+                "cl?ear",
+                "clear+",
+                "c.ear",
+                "(clear",
+                "clear)",
+                "(clear)|(compact)",
+                "\\bclear",
+            ),
+            *("^(c(lear|ompact))$", "^^clear", "clear$$", "(a*)*b", "(|" * 40),
+        ):
+            with self.subTest(matcher=matcher):
+                self.assertEqual(
+                    self.session_start_warning(
+                        f"/clear or a compaction; the audit does not read the regular expression {matcher!r}, so check "
+                        "that it takes in clear or compact alone, and"
+                    ),
+                    self.session_start_mcp_tool(matcher=matcher),
+                )
+
+    def test_a_matcher_the_audit_reads_takes_in_what_its_regular_expression_matches(self) -> None:
+        values = ("startup", "resume", "clear", "compact", "fork")
+        wraps = ("{}", "({})", "^({})$", "^(?:{})", ".*({})$", "^.*({}).*$")
+        read = 0
+        for text in short_texts(["^", "$", ".*", "c", "clear", "t", "|"], 4):
+            for matcher in (wrap.format(text) for wrap in wraps):
+                # The page reads one that holds no other character as an exact string or a list of them.
+                if audit.EXACT_MATCHER.fullmatch(matcher):
+                    continue
+                matched = audit._matched_values(matcher, values)
+                if matched is not None:
+                    read += 1
+                    self.assertEqual([value for value in values if re.search(matcher, value)], matched, matcher)
+        self.assertGreater(read, 1000)
+
+    def test_an_mcp_tool_hook_whose_matcher_is_not_text_is_told_that_alone(self) -> None:
+        matchers: tuple[object, ...] = (None, ["clear"], 5, {})
+        for matcher in matchers:
+            with self.subTest(matcher=matcher):
+                self.assertEqual(
+                    [("ERROR", "Hook event 'SessionStart': a matcher must be text naming the tools it matches")],
+                    self.session_start_mcp_tool(matcher=matcher),
+                )
+
+    def test_the_matcher_of_an_mcp_tool_hook_is_read_on_the_launch_event_alone(self) -> None:
+        hook = {"type": "mcp_tool", "server": "s", "tool": "t", "timeout": 5}
+        for event in sorted(
+            audit.CLAUDE_HOOKS.events - {"SessionStart", "Setup"} - audit.CLAUDE_HOOKS.matcherless_events
+        ):
+            with self.subTest(event=event):
+                hooks = {event: [{"matcher": "startup", "hooks": [hook]}]}
+                self.assertEqual([], audit.hook_problems(audit.CLAUDE_HOOKS, hooks))
+        # A command hook runs at launch, whatever its matcher.
+        command = {"type": "command", "command": "x", "timeout": 5}
+        hooks = {"SessionStart": [{"matcher": "startup", "hooks": [command]}]}
+        self.assertEqual([], audit.hook_problems(audit.CLAUDE_HOOKS, hooks))
+
     def test_a_claude_md_over_the_target_length_is_a_warning(self) -> None:
         for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"):
             with self.subTest(name=name):
@@ -10833,7 +10951,7 @@ class CodexConfigurationTests(unittest.TestCase):
                     set(rules.if_events or ()),
                     rules.matcherless_events,
                     rules.matcher_unstated_events,
-                    rules.launch_skipped_mcp_events,
+                    set(rules.launch_skipped_mcp_events),
                 ):
                     self.assertLessEqual(events, rules.events)
                 for event, kinds in rules.event_types.items():

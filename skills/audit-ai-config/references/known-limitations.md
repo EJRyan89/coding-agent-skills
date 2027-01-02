@@ -84,6 +84,11 @@ such as `args`, `cwd`, `env`, and `headers`; and the hooks of `.claude/settings.
 Copilot CLI reads too but which are judged as Claude Code's alone, since the page does not say
 how Copilot CLI reads their matcher groups.
 
+A Claude Code `SessionStart` matcher that is a regular expression is never run, since a repository's own expression can
+be written to take without end. The audit reads alternatives, in one group or none, that are each literal text with `^`,
+`$`, or `.*` around it, such as `^(clear|compact)$`. Any other, such as `(?!startup).*`, keeps the `WARNING` on an
+`mcp_tool` hook, which then says to check what the matcher takes in.
+
 The other settings of `.github/copilot/settings.json`, the personal
 `.github/copilot/settings.local.json`, hooks included, Copilot CLI's language servers in
 `.github/lsp.json`, its extensions in `.github/extensions`, and the MCP servers of a project
