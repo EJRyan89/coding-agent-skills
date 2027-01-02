@@ -1078,19 +1078,33 @@ def shared_fact_owner_problems(root: Path) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def _restating_lines(tree: ast.Module, fact: SharedFact, members: frozenset[str]) -> list[int]:
-    """The lines where the module restates the fact, docstrings aside."""
-    stem = PurePath(fact.owner).stem
-    imports_owner = any(stem in found.module.split(".") for found in module_imports(tree))
+@dataclass(frozen=True)
+class _FactReading:
+    """What every shared fact's test reads of one module: its expressions, docstrings aside, each part of the dotted
+    names of the modules it imports from, and its resolver."""
+
+    expressions: list[ast.expr]
+    imported: frozenset[str]
+    resolver: CallableResolver
+
+
+def _fact_reading(tree: ast.Module) -> _FactReading:
     prose = _docstring_nodes(tree)
-    resolver = CallableResolver(tree)
+    return _FactReading(
+        [node for node in ast.walk(tree) if isinstance(node, ast.expr) and id(node) not in prose],
+        frozenset(part for found in module_imports(tree) for part in found.module.split(".")),
+        CallableResolver(tree),
+    )
+
+
+def _restating_lines(reading: _FactReading, fact: SharedFact, members: frozenset[str]) -> list[int]:
+    """The lines where the module restates the fact."""
+    imports_owner = PurePath(fact.owner).stem in reading.imported
     return sorted(
         {
             node.lineno
-            for node in ast.walk(tree)
-            if isinstance(node, ast.expr)
-            and id(node) not in prose
-            and fact.restates(node, members, imports_owner, fact.name, resolver)
+            for node in reading.expressions
+            if fact.restates(node, members, imports_owner, fact.name, reading.resolver)
         }
     )
 
@@ -1101,12 +1115,19 @@ def _restatement_problems(
     """Each restatement of a shared fact outside its owner, and each sanction of one whose reason does not name the
     owner. A restating module sanctions the copy under the fact's name, and copied records the sanction as needed."""
     owners = dict(trees)
+    held = [
+        (fact, members)
+        for fact in _shared_facts()
+        if fact.owner in owners and (members := _fact_members(owners[fact.owner], fact.name))
+    ]
     found: list[str] = []
     problems: list[str] = []
-    for fact in _shared_facts():
-        members = _fact_members(owners[fact.owner], fact.name) if fact.owner in owners else None
-        for module, tree in trees:
-            lines = _restating_lines(tree, fact, members) if members and module != fact.owner else []
+    # Each module is read once for every fact, and dropped before the next, since reading it costs far more than asking
+    # one fact of it.
+    for module, tree in trees:
+        reading = _fact_reading(tree)
+        for fact, members in held:
+            lines = _restating_lines(reading, fact, members) if module != fact.owner else []
             if not lines:
                 continue
             copied.setdefault(module, set()).add(fact.name)
