@@ -28,13 +28,21 @@ sets `is_global` to any value, each giving its preamble to every file and a sect
 it names, the higher `global_level` winning, read as .NET's int.TryParse reads it, an optional sign and ASCII digits
 within a 32-bit integer (100 for a `.globalconfig` that sets none or another value, 0 for any other file) and a key two
 files at one level both set left unset. Keys, and the values compared, are lowered as the compiler lowers them, one
-character for one, never by Unicode case folding. A global config a project names in `GlobalAnalyzerConfigFiles` is not
-read. With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig
-that applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED
-<.editorconfig> <key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding
-its bytes are not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository
-already sets. A setting still missing, because --apply was not given or could not write it, is a finding; another value
-is not, since it is the repository's choice.
+character for one, never by Unicode case folding. A section applies to the files the compiler applies it to, which
+differs from the EditorConfig specification: `**/` needs a folder, `?` and `[!x]` match a `/` too, braces always hold a
+choice, one option included, and a name the compiler cannot read, such as one with an unclosed bracket or brace, applies
+to no file. Limits: a global config a project names in `GlobalAnalyzerConfigFiles` is not read; and in a section's name,
+a letter or digit escaped inside a bracket, as in `[\\d]`, is read as itself, where .NET reads some as a class, a
+character beyond 16 bits counts as one, where .NET counts two, and a bracket that opens with a `]` takes the text up to
+the next `]` as written, so `[]?]` holds a `?`, where .NET holds the `.` the compiler makes of it.
+
+With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig that
+applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED <.editorconfig>
+<key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding its bytes are
+not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository already sets.
+Where no ordinary .editorconfig applies and the root's is a global config, whose sections each name one file, it adds
+nothing there and prints `REFUSED <.editorconfig> <reason>`. A setting still missing, because --apply was not given or
+could not write it, is a finding; another value is not, since it is the repository's choice.
 
 Both act only inside the repository. Each reads a FILE_LIST entry only when it lies inside the repository root, judged
 from its text before anything touches it and then by its links: an absolute entry, one whose `..` segments leave the
@@ -61,11 +69,15 @@ lies below one, or is read-only, checks it unfixed, and fixes the rest, and `con
 writes whole, keeping its encoding, byte order mark, and permissions, so a write that fails part way leaves the file as
 it was.
 
+Each compares a file with the bytes it read just before replacing it. One another program saved, removed, or made a link
+since is left as it then is and is `REFUSED` too, and the run goes on with the rest; `check --fix` prints no `VIOLATION`
+for it, since what it read is gone. No lock is taken, so a save between that comparison and the replace is lost.
+
 A failure, such as a listed entry that names no regular file, a FILE_LIST or analyzer configuration it cannot read, or a
 write that fails, prints `FAILED <reason>` as the last line; a listed file it cannot read is UNREADABLE instead, and the
 run goes on. A write that fails after the checks, such as a full disk, a folder the script may not create a file in, or
-a file another process holds or made read-only since, ends the run there: the `FIXED` or `ADDED` lines before the
-`FAILED` line name changes already written, and the files after it are unchanged.
+a file another process holds, made read-only, or replaced with a folder since, ends the run there: the `FIXED` or
+`ADDED` lines before the `FAILED` line name changes already written, and the files after it are unchanged.
 
 Exit status:
   0  check left no VIOLATION, UNREADABLE, or REFUSED line; config left no setting missing and no FILE_LIST entry or
@@ -107,7 +119,7 @@ from dotnet_format_targets import (
     read_file_list,
     write_refusal,
 )
-from dotnet_solution import FileRefused
+from dotnet_solution import FileRefused, decode_text
 from flat_text import fact_line, flat_text
 from text_lines import text_lines
 from tree_reader import TreeReader, TreeRefused
@@ -116,10 +128,8 @@ DIRECTIVE = re.compile(r"[ \t]*#[ \t]*([A-Za-z]+)")
 GLOBAL_CONFIG = ".globalconfig"
 # The global_level the compiler gives a global analyzer config that sets none: 100 for a file named .globalconfig.
 NAMED_GLOBAL_LEVEL = 100
-# A global_level as the compiler reads it, with .NET's int.TryParse: an optional sign and ASCII digits, the value a
-# 32-bit integer holds. Any other text, such as an underscore, another script's digits, or a value past that range,
-# sets no level.
-GLOBAL_LEVEL = re.compile(r"([+-]?)([0-9]+)")
+# A number as .NET's int.TryParse reads one, which the compiler reads a global_level and a section's numeric range with.
+SIGNED_DIGITS = re.compile(r"([+-]?)([0-9]+)")
 INT32_LIMIT = 1 << 31
 # The layout rules the analyzers enforce; the dotnet-format section of docs/skills.md says which rule each covers.
 SETTINGS = (
@@ -518,6 +528,14 @@ class Source:
     text: str
     bom: bytes
     encoding: str
+    data: bytes | None  # the bytes the text was read from, or None for a file that was not there
+
+
+class ChangedSinceRead(Exception):
+    """A file to write no longer holds what the run read, so writing it would drop what another program saved."""
+
+    def __init__(self) -> None:
+        super().__init__("it changed after this run read it, so it is left as it now is")
 
 
 class Unreadable(ValueError):
@@ -526,43 +544,70 @@ class Unreadable(ValueError):
 
 
 def read_source(reader: TreeReader, path: Path) -> Source:
-    """Decode a source file, read through `reader`, so that it can be written back byte-for-byte except where it was
-    changed.
-
-    A file with a byte order mark is decoded strictly in the encoding the mark names, and raises `Unreadable` when its
-    bytes are not in it: reading it any other way would write it back changed. A file that cannot be read raises
-    `Unreadable` too, and so does one `reader` refuses or does not read, such as one that is no regular file or is
-    larger than its bound."""
+    """`decode_source` of the file, read through `reader`. A file that cannot be read raises `Unreadable` too, and so
+    does one `reader` refuses or does not read, such as one that is no regular file or is larger than its bound."""
     try:
         data = reader.contents(path)
     except (FileRefused, TreeRefused) as error:
         raise Unreadable(f"it cannot be read: {error.reason}") from None
     except OSError as error:
         raise Unreadable(f"it cannot be read: {error.strerror or error}") from None
+    return decode_source(data)
+
+
+def decode_source(data: bytes) -> Source:
+    """Decode a file's bytes so that it can be written back byte-for-byte except where it was changed.
+
+    A file with a byte order mark is decoded strictly in the encoding the mark names, and raises `Unreadable` when its
+    bytes are not in it: reading it any other way would write it back changed."""
     for bom, encoding in ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
         if data.startswith(bom):
             try:
-                return Source(data[len(bom) :].decode(encoding, errors="surrogatepass"), bom, encoding)
+                return Source(data[len(bom) :].decode(encoding, errors="surrogatepass"), bom, encoding, data)
             except UnicodeDecodeError as error:
                 raise Unreadable(
                     f"it starts with a {encoding.upper()} byte order mark, but byte {len(bom) + error.start} is not"
                     f" {encoding.upper()} text ({error.reason})"
                 ) from None
     try:
-        return Source(data.decode("utf-8"), b"", "utf-8")
+        return Source(data.decode("utf-8"), b"", "utf-8", data)
     except UnicodeDecodeError:
-        return Source(data.decode("latin-1"), b"", "latin-1")
+        return Source(data.decode("latin-1"), b"", "latin-1", data)
 
 
 def write_source(reader: TreeReader, path: Path, source: Source, text: str) -> None:
     """Replace `path` with `text` in the encoding and byte order mark it was read in, through ejryan89-skill-core's
     `atomic_file`, so a write that fails part way leaves the file as it was. The file keeps its permissions, and a new
-    one, such as an .editorconfig the script adds, takes ejryan89-skill-core's `TRACKED_FILE_MODE`."""
+    one, such as an .editorconfig the script adds, takes ejryan89-skill-core's `TRACKED_FILE_MODE`.
+
+    Raises `ChangedSinceRead`, writing nothing, when `path` no longer holds the bytes `source` was read from, or is a
+    link now. It is compared just before each try of the replace, since an editor takes no lock."""
     try:
         mode = stat.S_IMODE(reader.status(path).st_mode)
     except FileNotFoundError:
         mode = TRACKED_FILE_MODE
-    replace_bytes(path, source.bom + text.encode(source.encoding, errors="surrogatepass"), mode=mode)
+    except TreeRefused:
+        raise ChangedSinceRead from None
+
+    def unchanged() -> None:
+        if bytes_now(reader, path) != source.data:
+            raise ChangedSinceRead
+
+    data = source.bom + text.encode(source.encoding, errors="surrogatepass")
+    replace_bytes(path, data, mode=mode, check=unchanged)
+
+
+def bytes_now(reader: TreeReader, path: Path) -> bytes | None:
+    """The bytes of the file at `path`, or None when nothing is there. Raises `ChangedSinceRead` for a link, which the
+    script never writes through, and the error that refused any other read, so a PermissionError is waited out."""
+    try:
+        if reader.is_link(path):
+            raise ChangedSinceRead
+        return reader.contents(path)
+    except FileNotFoundError:
+        return None
+    except FileRefused as refused:
+        raise refused.error or refused from None
 
 
 class Failed(Exception):
@@ -574,8 +619,9 @@ def check_files(root: Path, listed: list[str], fix: bool, emit: Callable[[str], 
     refused. An entry `inside_root` refuses is never opened, and one `read_source` cannot decode is reported and left
     alone while the rest are checked. With `fix`, every file is read and its fix worked out before the first write, and
     a file with a fix pending that `write_refusal` refuses is reported, checked, and left unfixed, so a refusal never
-    stops the run part way. A listed file that is missing, a link to nothing included, is not a file, or cannot be
-    examined fails the run before any is read, named as each."""
+    stops the run part way. One that changed since it was read is reported and left alone, its violations unknown. A
+    listed file that is missing, a link to nothing included, is not a file, or cannot be examined fails the run before
+    any is read, named as each."""
     names = inside_root(root, listed, emit)
     reader = TreeReader(root)
     for name in names:
@@ -599,101 +645,184 @@ def check_files(root: Path, listed: list[str], fix: bool, emit: Callable[[str], 
         elif fixed:
             pending.append((name, source, text, fixed))
         checked.append((name, text))
+    changed: set[str] = set()
     for name, source, text, fixed in pending:
-        write_source(reader, root / name, source, text)
+        try:
+            write_source(reader, root / name, source, text)
+        except ChangedSinceRead as error:
+            emit(fact_line("REFUSED", name, error))
+            changed.add(name)
+            continue
         for violation in fixed:
             emit(fact_line("FIXED", name, violation.line + 1, violation.rule))
-    remaining = [(name, violation) for name, text in checked for violation in check_text(text)]
+    remaining = [(name, violation) for name, text in checked if name not in changed for violation in check_text(text)]
     for name, violation in remaining:
         emit(fact_line("VIOLATION", name, violation.line + 1, violation.severity, violation.rule, violation.message))
     rules = sorted({violation.rule for _, violation in remaining})
     emit(fact_line("SUMMARY", len(remaining), len({name for name, _ in remaining}), ",".join(rules) or "-"))
-    return bool(remaining) or unreadable or len(names) < len(listed)
+    return bool(remaining or changed) or unreadable or len(names) < len(listed)
 
 
 # ------------------------------------------------------------------------------------------ configuration
 
 
-# The EditorConfig glob engine below is hand-rolled by decision: skills use only the standard library, whose fnmatch
-# and glob lack EditorConfig's braces, numeric ranges, and separator rules, so test_csharp_layout.py pins its cases.
-NUMERIC_RANGE = re.compile(r"([+-]?[0-9]+)\.\.([+-]?[0-9]+)")
+# The matcher of section names below is hand-rolled by decision. It answers as the compiler does, whose own matcher
+# (Roslyn's AnalyzerConfig.SectionNameMatching.cs) departs from the EditorConfig specification, which the standard
+# library's fnmatch and glob do not follow either, and a regular expression built from a name takes exponential time on
+# one holding many stars. test_csharp_layout.py pins the compiler's answers and says how to ask it for more.
+# One item of a section's name. A `{` opens a choice unless a whole numeric range follows it, and a bracket's first
+# character is a member even when it is `]`. No item matches at a `[` left unclosed or at a backslash ending the name.
+SECTION_ITEM = re.compile(
+    r"(?P<stars>\*++)|(?P<any>\?)|\{(?P<low>-?\d++)\.\.(?P<high>-?\d++)\}|(?P<choice>[{},])"
+    r"|\[(?P<negated>!?+)(?P<members>\]?+(?:[^\]\\]|\\.)*+)\]|\\(?P<escaped>.)|(?P<plain>[^\[\\])",
+    re.DOTALL,
+)
+BRACKET_MEMBER = re.compile(r"\\?.", re.DOTALL)
+ANY_CHARACTER = re.compile(".")
+NO_SEPARATOR = re.compile("[^/]")
+MINUS = re.compile("-")
+DIGIT = re.compile("[0-9]")
 
 
-def _skip(pattern: str, index: int) -> int:
-    """The index after the character at index, treating a backslash and the character it escapes as one."""
-    return index + 2 if pattern[index] == "\\" else index + 1
+@dataclass
+class Step:
+    """One step of a section's matcher: it takes one character matching `takes`, or none where that is None, and goes
+    on to one of the steps in `after`, tried in order. `marks` is whether a numeric range starts or ends here."""
+
+    takes: re.Pattern[str] | None
+    after: list[int]
+    marks: bool = False
 
 
-def _closing_brace(pattern: str, start: int) -> int | None:
-    depth = 0
-    index = start
-    while index < len(pattern):
-        if pattern[index] == "{":
-            depth += 1
-        elif pattern[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return index
-        index = _skip(pattern, index)
-    return None
+@dataclass(frozen=True)
+class Mark:
+    """Where a numeric range starts or ends in a path, and the mark before it."""
+
+    position: int
+    before: Mark | None
 
 
-def _alternatives(body: str) -> list[str]:
-    """body split at its top-level commas."""
-    parts: list[str] = []
-    depth = start = index = 0
-    while index < len(body):
-        if body[index] == "{":
-            depth += 1
-        elif body[index] == "}":
-            depth -= 1
-        elif body[index] == "," and depth == 0:
-            parts.append(body[start:index])
-            start = index + 1
-        index = _skip(body, index)
-    return [*parts, body[start:]]
+@dataclass(frozen=True)
+class SectionGlob:
+    """A section name's matcher: its steps, ending one past the last, and its numeric ranges in the name's order."""
+
+    steps: list[Step]
+    ranges: list[tuple[int, int]]
+
+    def matches(self, path: str) -> bool:
+        """Whether the section applies to `path`, which starts with the `/` after its .editorconfig's folder.
+
+        The first way through the steps decides, as in the compiler, whose numeric ranges then each have to hold the
+        number it took, so a range in a choice's option not taken fails. A step is tried once at each position, since
+        what follows it there is the same whatever came before."""
+        tried: set[tuple[int, int]] = set()
+        waiting: list[tuple[int, int, Mark | None]] = [(0, 0, None)]
+        while waiting:
+            index, position, mark = waiting.pop()
+            if (index, position) in tried:
+                continue
+            tried.add((index, position))
+            if index == len(self.steps):
+                if position == len(path):
+                    return self._ranges_hold(path, mark)
+                continue
+            step = self.steps[index]
+            if step.takes is not None:
+                if step.takes.match(path, position) is None:
+                    continue
+                position += 1
+            if step.marks:
+                mark = Mark(position, mark)
+            waiting.extend((after, position, mark) for after in reversed(step.after))
+        return False
+
+    def _ranges_hold(self, path: str, mark: Mark | None) -> bool:
+        taken: list[str] = []
+        while mark is not None and mark.before is not None:
+            taken.append(path[mark.before.position : mark.position])
+            mark = mark.before.before
+        if len(taken) != len(self.ranges):
+            return False
+        numbers = [int32(text) for text in reversed(taken)]
+        return all(
+            number is not None and low <= number <= high
+            for number, (low, high) in zip(numbers, self.ranges, strict=True)
+        )
 
 
-def _bracket(pattern: str, start: int) -> tuple[str, int] | None:
-    """A regular expression for the [seq] or [!seq] at start, and the index after it; None when it is unclosed.
+class _SectionReader:
+    """Builds a section name's steps an item at a time."""
 
-    A bracket containing a path separator is a literal, and a negated one never matches a separator.
-    """
-    index = start + 1
-    negated = pattern.startswith("!", index)
-    index += negated
-    body_start = index
-    while index < len(pattern) and pattern[index] != "]":
-        index = _skip(pattern, index)
-    if index >= len(pattern) or index == body_start:
-        return None
-    body = pattern[body_start:index]
-    if "/" in body:
-        return re.escape(pattern[start : index + 1]), index + 1
-    members: list[str] = []
-    position = 0
-    while position < len(body):
-        if body[position] == "\\" and position + 1 < len(body):
-            position += 1
-        low = body[position]
-        position += 1
-        if body.startswith("-", position) and position + 1 < len(body) and body[position + 1] >= low:
-            members.append(f"{re.escape(low)}-{re.escape(body[position + 1])}")
-            position += 2
+    def __init__(self) -> None:
+        self.steps: list[Step] = []
+        self.ranges: list[tuple[int, int]] = []
+        # Each choice still open: the step that leads to its options, and the steps that end an option before the last.
+        self.choices: list[tuple[Step, list[Step]]] = []
+
+    def step(self, takes: re.Pattern[str] | None = None, *, marks: bool = False) -> Step:
+        """Add a step that leads to the one after it."""
+        step = Step(takes, [len(self.steps) + 1], marks)
+        self.steps.append(step)
+        return step
+
+    def repeat(self, takes: re.Pattern[str]) -> None:
+        """Add steps that take as many characters as match, then fewer, down to none."""
+        start = len(self.steps)
+        self.step().after = [start + 1, start + 2]
+        self.step(takes).after = [start]
+
+    def add(self, item: re.Match[str]) -> bool:
+        """Add an item's steps; return False for one that makes the compiler pass over the whole section."""
+        kind = item.lastgroup
+        if kind == "high":
+            return self.number(item["low"], item["high"])
+        if kind == "choice":
+            return self.choice(item.group())
+        if kind == "stars":
+            self.repeat(NO_SEPARATOR if item.end() - item.start() == 1 else ANY_CHARACTER)
+        elif kind == "any":
+            self.step(ANY_CHARACTER)
+        elif kind == "members":
+            members = _bracket_members(item["members"])
+            if members is None:
+                return False
+            self.step(re.compile(f"[{'^' if item['negated'] else ''}{members}]"))
         else:
-            members.append(re.escape(low))
-    return ("[^/" if negated else "[") + "".join(members) + "]", index + 1
+            self.step(re.compile(re.escape(item.group()[-1])))
+        return True
 
+    def number(self, low: str, high: str) -> bool:
+        """Add a numeric range's steps, an optional minus and digits; return False for a bound no 32 bits hold."""
+        bounds = int32(low), int32(high)
+        if bounds[0] is None or bounds[1] is None:
+            return False
+        self.ranges.append((min(bounds[0], bounds[1]), max(bounds[0], bounds[1])))
+        self.step(marks=True)
+        optional = self.step()
+        self.step(MINUS)
+        optional.after.append(len(self.steps))
+        self.step(DIGIT)
+        self.repeat(DIGIT)
+        self.step(marks=True)
+        return True
 
-def _range_bound(text: str) -> int:
-    """A bound of a {num1..num2} range, an optional sign and its digits, or Failed when it has more digits than
-    whole_number reads."""
-    digits = text.lstrip("+-")
-    refused = Failed(
-        f"an .editorconfig section's numeric range has a bound of more than {whole_number.DIGIT_LIMIT} digits"
-    )
-    value = whole_number.read(digits, refused)
-    return -value if text.startswith("-") else value
+    def choice(self, character: str) -> bool:
+        """Add a brace's or a comma's steps; return False for a closing brace or a comma outside every choice."""
+        if character == "{":
+            _brace_level(len(self.choices))
+            self.choices.append((self.step(), []))
+            return True
+        if not self.choices:
+            return False
+        opening, ends = self.choices[-1]
+        if character == ",":
+            ends.append(self.step())
+            opening.after.append(len(self.steps))
+        else:
+            for end in ends:
+                end.after = [len(self.steps)]
+            self.choices.pop()
+        return True
 
 
 def _brace_level(depth: int) -> int:
@@ -702,85 +831,76 @@ def _brace_level(depth: int) -> int:
     return nesting_depth.deeper(depth, refused)
 
 
-def _translate(pattern: str, ranges: list[tuple[int, int]], depth: int = 0) -> tuple[str, bool]:
-    """A regular expression for an EditorConfig glob, and whether it has a path separator outside brackets.
-
-    Each {num1..num2} becomes a capturing group, the only one, whose bounds are appended to ranges in group order.
-    `depth` is how many braces enclose `pattern`; one more than nesting_depth's limit is Failed.
-    """
+def _bracket_members(text: str) -> str | None:
+    """A bracket's members as a regular expression's, or None for a range that runs backwards, which .NET refuses."""
+    members = BRACKET_MEMBER.findall(text)
     out: list[str] = []
-    separator = False
     index = 0
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\" and index + 1 < len(pattern):
-            out.append(re.escape(pattern[index + 1]))
-            separator |= pattern[index + 1] == "/"
-            index += 2
-        elif pattern.startswith("**/", index) and (index == 0 or pattern[index - 1] == "/"):
-            out.append("(?:.*/)?")  # zero or more whole directories
-            separator = True
+    while index < len(members):
+        low = members[index][-1]
+        if members[index + 1 : index + 2] == ["-"] and index + 2 < len(members):
+            high = members[index + 2][-1]
+            if high < low:
+                return None
+            out.append(f"{re.escape(low)}-{re.escape(high)}")
             index += 3
-        elif pattern.startswith("**", index):
-            out.append(".*")
-            index += 2
-        elif char == "*":
-            out.append("[^/]*")
-            index += 1
-        elif char == "?":
-            out.append("[^/]")
-            index += 1
-        elif char == "[" and (bracket := _bracket(pattern, index)) is not None:
-            out.append(bracket[0])
-            index = bracket[1]
-        elif char == "{" and (end := _closing_brace(pattern, index)) is not None:
-            body = pattern[index + 1 : end]
-            if numbers := NUMERIC_RANGE.fullmatch(body):
-                low, high = sorted(_range_bound(value) for value in numbers.groups())
-                ranges.append((low, high))
-                out.append(r"([+-]?[0-9]+)")
-            elif len(options := _alternatives(body)) == 1:  # braces without a comma are literal
-                inner, inner_separator = _translate(body, ranges, _brace_level(depth))
-                out.append(r"\{" + inner + r"\}")
-                separator |= inner_separator
-            else:
-                level = _brace_level(depth)
-                translated = [_translate(option, ranges, level) for option in options]
-                out.append("(?:" + "|".join(regex for regex, _ in translated) + ")")
-                separator |= any(has for _, has in translated)
-            index = end + 1
         else:
-            out.append(re.escape(char))
-            separator |= char == "/"
+            out.append(re.escape(low))
             index += 1
-    return "".join(out), separator
+    return "".join(out)
 
 
 @functools.cache
-def section_glob(section: str) -> tuple[re.Pattern[str], tuple[tuple[int, int], ...]]:
-    """The compiled EditorConfig glob for a section name (https://spec.editorconfig.org/#glob-expressions).
+def section_glob(section: str) -> SectionGlob | None:
+    """The matcher of a section name of an .editorconfig, or None for one the compiler applies to no file, whatever
+    its path: one holding an unclosed bracket or brace, a closing brace or a comma outside braces, a numeric range with
+    a bound no 32 bits hold, or a bracket .NET refuses, or ending in a backslash.
 
-    A glob with a path separator is relative to the .editorconfig's directory; any other matches at every level.
-    """
-    ranges: list[tuple[int, int]] = []
-    anchored = section.startswith("/")
-    regex, separator = _translate(section[1:] if anchored else section, ranges)
-    prefix = "" if anchored or separator else "(?:.*/)?"
-    return re.compile(prefix + regex, re.DOTALL), tuple(ranges)
-
-
-INT_PARSE_ALLOWED = {
-    "section_matches": "the digits lie in one component of a path, which a file system holds far below the limit",
-}
+    A name holding a `/`, one inside a bracket or a choice included, is matched from the .editorconfig's folder, and
+    any other at every level."""
+    reader = _SectionReader()
+    if "/" not in section:
+        reader.repeat(ANY_CHARACTER)
+    if not section.startswith("/"):
+        reader.step(re.compile("/"))
+    index = 0
+    while index < len(section):
+        item = SECTION_ITEM.match(section, index)
+        if item is None or not reader.add(item):
+            return None
+        index = item.end()
+    return None if reader.choices else SectionGlob(reader.steps, reader.ranges)
 
 
 def section_matches(section: str, relative_path: str) -> bool:
     """Whether an .editorconfig section applies to a file at relative_path from that .editorconfig's directory."""
-    regex, ranges = section_glob(section)
-    match = regex.fullmatch(relative_path)
-    return match is not None and all(
-        value is None or low <= int(value) <= high for value, (low, high) in zip(match.groups(), ranges, strict=True)
-    )
+    glob = section_glob(section)
+    return glob is not None and glob.matches(f"/{relative_path}")
+
+
+def unescaped_name(section: str) -> str | None:
+    """The path a global config's section names, each character a backslash escapes as itself, or None for a name
+    holding a glob's own character unescaped, which the compiler passes over."""
+    name: list[str] = []
+    index = 0
+    while index < len(section):
+        item = SECTION_ITEM.match(section, index)
+        if item is None or item.lastgroup not in ("escaped", "plain"):
+            return None
+        name.append(item.group()[-1])
+        index = item.end()
+    return "".join(name)
+
+
+def int32(text: str) -> int | None:
+    """The number .NET's int.TryParse reads in `text`, an optional sign and ASCII digits within a 32-bit integer, or
+    None for any other text, such as an underscore, another script's digits, or a value past that range."""
+    written = SIGNED_DIGITS.fullmatch(text)
+    digits = None if written is None else whole_number.parse(written.group(2))
+    if written is None or digits is None:
+        return None
+    number = -digits if written.group(1) == "-" else digits
+    return number if -INT32_LIMIT <= number < INT32_LIMIT else None
 
 
 @dataclass(frozen=True)
@@ -792,6 +912,7 @@ class AnalyzerConfig:
     path: Path
     preamble: dict[str, str]
     sections: list[tuple[str, dict[str, str]]]
+    data: bytes = b""  # the file's bytes, as they were read
 
     @property
     def named_global(self) -> bool:
@@ -812,12 +933,9 @@ class AnalyzerConfig:
 
     @property
     def global_level(self) -> int:
-        written = GLOBAL_LEVEL.fullmatch(self.preamble.get("global_level", ""))
-        digits = None if written is None else whole_number.parse(written.group(2))
-        if written is not None and digits is not None:
-            level = -digits if written.group(1) == "-" else digits
-            if -INT32_LIMIT <= level < INT32_LIMIT:
-                return level
+        level = int32(self.preamble.get("global_level", ""))
+        if level is not None:
+            return level
         return NAMED_GLOBAL_LEVEL if self.named_global else 0
 
 
@@ -828,20 +946,25 @@ def read_analyzer_config(reader: TreeReader, path: Path) -> AnalyzerConfig:
     preamble: dict[str, str] = {}
     sections: list[tuple[str, dict[str, str]]] = []
     current = preamble
-    for terminated in analyzer_config_lines(reader.text(path)):
+    data = reader.contents(path)
+    for terminated in analyzer_config_lines(decode_text(data)):
         line = read_line(terminated)
         if line.kind == "section":
             current = {}
             sections.append((line.name, current))
         elif line.kind == "property":
             current[roslyn_lower(line.name)] = roslyn_lower(line.value)
-    return AnalyzerConfig(path, preamble, sections)
+    return AnalyzerConfig(path, preamble, sections, data)
 
 
 def names_file(reader: TreeReader, section: str, probe: Path) -> bool:
-    """Whether a global config's section applies to the file: its name is the file's absolute path, compared by
-    `TreeReader.key`, so a name outside the repository is compared by its text, listing no folder outside it."""
-    named = Path(section.replace("\\", "/"))
+    """Whether a global config's section applies to the file: its name, as `unescaped_name` reads it, is the file's
+    absolute path, compared by `TreeReader.key`, so a name outside the repository is compared by its text, listing no
+    folder outside it."""
+    name = unescaped_name(section)
+    if name is None:
+        return False
+    named = Path(name)
     return named.is_absolute() and reader.key(named) == reader.key(probe)
 
 
@@ -947,10 +1070,10 @@ def insert_settings(source: Source, settings: list[tuple[str, str]]) -> str:
 
 def configure(root: Path, listed: list[str], apply: bool, emit: Callable[[str], None]) -> bool:
     """Report each setting as the changed files see it; with apply, fill only the gaps. Return whether a setting
-    is still missing, which an .editorconfig `write_refusal` refuses to write, or `read_source` cannot read, leaves
+    is still missing, which an .editorconfig `write_refusal` refuses to write, or `decode_source` cannot decode, leaves
     so, or an entry was refused. An entry `inside_root` refuses is never judged, and a list it refuses whole fails.
     With apply, every .editorconfig is judged and read before the first is written, so a refusal never stops it part
-    way."""
+    way, and one that no longer holds the bytes its settings were judged from is reported and left alone."""
     files = inside_root(root, listed, emit)
     if not files:
         raise Failed("no listed file lies inside the repository root")
@@ -979,20 +1102,28 @@ def configure(root: Path, listed: list[str], apply: bool, emit: Callable[[str], 
     reader = configs.reader
     pending: list[tuple[Path, Source, list[tuple[str, str]]]] = []
     for target, missing in gaps.items():
+        config = configs.config(target)
         refused = write_refusal(root, target)
+        if refused is None and config is not None and config.is_global:
+            refused = "it is a global analyzer config, where a [*.cs] section applies to no file"
         if refused:
             emit(fact_line("REFUSED", target.relative_to(root).as_posix(), refused))
             still_missing = True
             continue
         try:
-            source = read_source(reader, target) if reader.present(target) else Source("", b"", "utf-8")
+            source = Source("", b"", "utf-8", None) if config is None else decode_source(config.data)
         except Unreadable as error:
             emit(fact_line("UNREADABLE", target.relative_to(root).as_posix(), error))
             still_missing = True
             continue
         pending.append((target, source, missing))
     for target, source, missing in pending:
-        write_source(reader, target, source, insert_settings(source, missing))
+        try:
+            write_source(reader, target, source, insert_settings(source, missing))
+        except ChangedSinceRead as error:
+            emit(fact_line("REFUSED", target.relative_to(root).as_posix(), error))
+            still_missing = True
+            continue
         for key, value in missing:
             emit(fact_line("ADDED", target.relative_to(root).as_posix(), key, value))
     return still_missing or left_out
