@@ -1,0 +1,36 @@
+# What review_shared_paths.hunks returns on each of its forms. Written by python tools/reader_outputs.py --write.
+== a guard deep in a function
+["first", "def first(order):", 11, 12]
+== a guard after an indented call
+["first", "def first(order):", 11, 12]
+== the end of one function and the top of the next
+["first", "def first(order):", 11, 12]
+["second", "def second(order):", 14, 15]
+== a function between two others
+no candidate
+== a class after a function
+no candidate
+== a constant after a function
+no candidate
+== a declaration rewritten
+["second", "def second(order, late=False):", 11, 12, 13]
+== a function moved
+["second", "def second(order):", 1, 2, 3]
+== a function renamed, with a later hunk git names by its old name
+no candidate
+== a comment and a decorator above the next function
+no candidate
+== a hunk inside a decorator the hunk before opens
+no candidate
+== a preprocessor line in a function
+["first", "int first(int id)", 12, 13]
+== a SQL body at the margin
+["CancelOrder", "CREATE PROCEDURE dbo.CancelOrder @Region varchar(2)", 13, 14, 15]
+== a SQL statement after a procedure's batch
+no candidate
+== #5085 a guard at the top of a function
+["second", "def second(order):", 12, 13]
+== #5085 a new function after another
+no candidate
+== #5085 an uppercase guard in a SQL procedure
+["CancelOrder", "CREATE PROCEDURE dbo.CancelOrder @Region varchar(2) AS", 9, 10]

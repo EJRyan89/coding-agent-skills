@@ -1,0 +1,27 @@
+{
+  "#5085 a guard at the top of a function": [
+    "orders.py",
+    "@@ -10,3 +10,5 @@ def first(order):",
+    "     last(order)",
+    " def second(order):",
+    "+    if not order.open:",
+    "+        return",
+    "     step(order)"
+  ],
+  "#5085 a new function after another": [
+    "orders.py",
+    "@@ -10,1 +10,4 @@ def first(order):",
+    "     last(order)",
+    "+def third(order):",
+    "+    if not order.open:",
+    "+        return"
+  ],
+  "#5085 an uppercase guard in a SQL procedure": [
+    "orders.sql",
+    "@@ -8,2 +8,4 @@ CREATE PROCEDURE dbo.CancelOrder @Region varchar(2) AS",
+    "     DECLARE @Total int;",
+    "+    IF @Region = 'EU'",
+    "+        RETURN;",
+    "     SELECT @Total;"
+  ]
+}
